@@ -43,7 +43,8 @@ internal static class Program
         uint ContextFlags = 0,
         int ExpectedDiscardedNodeCount = 0,
         int ExpectedDiscardedIdentifierCount = 0,
-        int ExpectedDiscardedTextCount = 0);
+        int ExpectedDiscardedTextCount = 0,
+        bool UseLiteralInitializerHook = false);
 
     private static readonly TestCase[] Cases =
     [
@@ -138,6 +139,74 @@ internal static class Program
         new("tuple-named-rest", "[...rest: string[]]", CaseMode.Valid),
         new("tuple-mixed", "[A.B, \"x\", -1, true, null]", CaseMode.Valid),
         new("tuple-parenthesized-type", "[name?: (A | B)[]]", CaseMode.Valid),
+        new("tuple-optional-leading", "[A?, B]", CaseMode.Valid),
+        new("tuple-named-all-forms", "[first: A, second?: B, ...rest: C[]]", CaseMode.Valid),
+        new("tuple-rest-of-tuple", "[...[A, B]]", CaseMode.Valid),
+        new("tuple-spaced-trailing-comma", "[A, B, ]", CaseMode.Valid),
+        new("tuple-function-elements", "[() => void, (x: T) => U]", CaseMode.Valid),
+        new("tuple-object-elements", "[{ x: T }, { y?: U }]", CaseMode.Valid),
+        new("tuple-mapped-element", "[{ [K in keyof T]: T[K] }]", CaseMode.Valid),
+        new("function-zero-params", "() => void", CaseMode.Valid),
+        new("function-param-return", "(x: string) => number", CaseMode.Valid),
+        new("function-optional-rest-params", "(x?: string, ...rest: any[]) => void", CaseMode.Valid),
+        new("function-this-param", "(this: Foo, x: T) => U", CaseMode.Valid),
+        new("function-public-param", "(public x: T) => U", CaseMode.Valid),
+        new("function-readonly-optional-name", "(readonly?: T) => U", CaseMode.Valid),
+        new("function-static-params", "(public static x: T) => U", CaseMode.Valid),
+        new("function-untyped-param", "(x, y) => T", CaseMode.Valid),
+        new("function-generic", "<T>(x: T) => T", CaseMode.Valid),
+        new("function-generic-const-default", "<const T extends Foo<T> = Foo<string>>(value: T) => T", CaseMode.Valid),
+        new("function-generic-variance", "<in T, out U extends A | B>(x: T) => U", CaseMode.Valid),
+        new("constructor-type", "new (x: T) => Foo<T>", CaseMode.Valid),
+        new("constructor-abstract-generic", "abstract new <T>(x: T) => Foo<T>", CaseMode.Valid),
+        new("function-return-predicate", "(x: T) => x is T", CaseMode.Valid),
+        new("function-return-asserts", "(x: T) => asserts x is T", CaseMode.Valid),
+        new("function-return-function", "() => (x: T) => U", CaseMode.Valid),
+        new("function-param-function", "(callback: (x: T) => U) => void", CaseMode.Valid),
+        new("function-parenthesized-array", "((x: T) => U)[]", CaseMode.Valid),
+        new("function-union-member", "A | ((x: T) => U)", CaseMode.Valid),
+        new("constructor-intersection-member", "A & (new () => B)", CaseMode.Valid),
+        new("function-jsdoc-flags", "/** doc */ (x: T) => U", CaseMode.Valid),
+        new("function-jsdoc-deprecated-flags", "/** @deprecated doc */ () => void", CaseMode.Valid),
+        new("function-return-conditional", "(x: T) => T extends U ? X : Y", CaseMode.Valid),
+        new("function-context-flags", "(x: T) => U", CaseMode.Valid, ContextFlags: (uint)(NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext | NodeFlags.Ambient)),
+        new("function-disallow-conditional-context", "(x: T) => T extends U ? X : Y", CaseMode.Valid, ContextFlags: (uint)NodeFlags.DisallowConditionalTypesContext),
+        new("function-literal-default-initializer", "(x: T = 1) => U", CaseMode.Valid, UseLiteralInitializerHook: true),
+        new("object-empty", "{}", CaseMode.Valid),
+        new("object-property", "{ x: string }", CaseMode.Valid),
+        new("object-multi-properties", "{ x: string; y?: number, readonly z: boolean }", CaseMode.Valid),
+        new("object-literal-property-names", "{ \"quoted\": T; 42: U }", CaseMode.Valid),
+        new("object-method", "{ method(x: T): U }", CaseMode.Valid),
+        new("object-optional-generic-method", "{ method?<T>(x: T): T }", CaseMode.Valid),
+        new("object-call-signature", "{ (x: T): U }", CaseMode.Valid),
+        new("object-generic-call-signature", "{ <T>(x: T): T }", CaseMode.Valid),
+        new("object-construct-signature", "{ new (x: T): Foo<T> }", CaseMode.Valid),
+        new("object-generic-construct-signature", "{ new <T>(x: T): Foo<T> }", CaseMode.Valid),
+        new("object-string-index", "{ [key: string]: T }", CaseMode.Valid),
+        new("object-readonly-number-index", "{ readonly [key: number]: T }", CaseMode.Valid),
+        new("object-index-and-property", "{ [key: string]: T; fixed: U }", CaseMode.Valid),
+        new("object-getter-setter", "{ get value(): T; set value(v: T); }", CaseMode.Valid),
+        new("object-getter-trailing-comma", "{ get value(): T, }", CaseMode.Valid),
+        new("object-jsdoc-property", "{\n/** doc */\nx: T\n}", CaseMode.Valid),
+        new("object-jsdoc-deprecated-property", "{\n/** @deprecated doc */\nx: T\n}", CaseMode.Valid),
+        new("object-array", "{ x: T }[]", CaseMode.Valid),
+        new("object-union", "A | { x: T }", CaseMode.Valid),
+        new("object-nested", "{ a: { b: T } }", CaseMode.Valid),
+        new("object-function-property", "{ callback: (x: T) => U }", CaseMode.Valid),
+        new("object-generic-method", "{ map<U>(fn: (x: T) => U): U[] }", CaseMode.Valid),
+        new("object-asi-members", "{\n x: T\n y?: U\n}", CaseMode.Valid),
+        new("object-trailing-comma", "{ x: T, y: U, }", CaseMode.Valid),
+        new("object-context-flags", "{ x: T }", CaseMode.Valid, ContextFlags: (uint)(NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext | NodeFlags.Ambient)),
+        new("object-literal-property-initializer", "{ x: T = 1 }", CaseMode.Valid, UseLiteralInitializerHook: true),
+        new("mapped-basic", "{ [K in keyof T]: T[K] }", CaseMode.Valid),
+        new("mapped-readonly-optional", "{ readonly [K in keyof T]?: T[K] }", CaseMode.Valid),
+        new("mapped-minus-modifiers", "{ -readonly [K in keyof T]-?: T[K] }", CaseMode.Valid),
+        new("mapped-plus-modifiers", "{ +readonly [K in keyof T]+?: T[K] }", CaseMode.Valid),
+        new("mapped-key-remap", "{ [K in keyof T as Exclude<K, \"x\">]: T[K] }", CaseMode.Valid),
+        new("mapped-generic-keys", "{ [K in Keys]: V }", CaseMode.Valid),
+        new("mapped-union", "{ [K in keyof T]?: T[K] } | null", CaseMode.Valid),
+        new("mapped-extra-member", "{ [K in keyof T]: T[K]; extra: U }", CaseMode.Valid),
+        new("mapped-untyped-value", "{ [K in keyof T]; }", CaseMode.Valid),
         new("utf8-leading-trivia", "/*é*/ A.B<T>[] | C", CaseMode.Valid),
         new("utf8-identifiers", "É.类型<\"😀\">", CaseMode.Valid),
         new("asserts-linebreak-falls-back-to-reference", "asserts\nx", CaseMode.Valid),
@@ -178,22 +247,31 @@ internal static class Program
         new("asserts-missing-type", "asserts x is", CaseMode.Diagnostic),
         new("private-in-entity-name", "A.#p", CaseMode.Diagnostic),
         new("linebreak-right-side-of-dot", "A.\nB C", CaseMode.Diagnostic),
-        new("unsupported-function-type", "() => void", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-function-optional-modifier-name", "(readonly?: T) => U", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-function-static-parameter", "(public static x: T) => U", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-constructor-type", "new () => A", CaseMode.Unsupported, Kind.ConstructorType),
-        new("unsupported-abstract-constructor", "abstract new () => A", CaseMode.Unsupported, Kind.ConstructorType),
-        new("unsupported-generic-function", "<T>(x: T) => T", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-type-literal", "{ a: string }", CaseMode.Unsupported, Kind.TypeLiteral),
-        new("unsupported-mapped-type", "{ readonly [K in keyof T]?: T[K] }", CaseMode.Unsupported, Kind.MappedType),
+        new("function-missing-return-type", "() =>", CaseMode.Diagnostic),
+        new("function-missing-param-type", "(x:) => U", CaseMode.Diagnostic),
+        new("function-generic-missing-return", "new <T>() =>", CaseMode.Diagnostic),
+        new("function-params-missing-comma", "(x: T y: U) => V", CaseMode.Diagnostic),
+        new("function-params-missing-close", "(x: T => U", CaseMode.Diagnostic),
+        new("function-type-params-missing-close", "<T(x: T) => T", CaseMode.Diagnostic),
+        new("union-unparenthesized-function", "A | () => B", CaseMode.Diagnostic),
+        new("union-unparenthesized-constructor", "| new () => T", CaseMode.Diagnostic),
+        new("intersection-unparenthesized-constructor", "A & new () => B", CaseMode.Diagnostic),
+        new("object-missing-property-type", "{ x: }", CaseMode.Diagnostic),
+        new("object-index-missing-colon", "{ [key: string] T }", CaseMode.Diagnostic),
+        new("object-getter-missing-return-type", "{ get x(): }", CaseMode.Diagnostic),
+        new("object-missing-member-separator", "{ x: T y: U }", CaseMode.Diagnostic),
+        new("mapped-missing-value-type", "{ [K in keyof T]: }", CaseMode.Diagnostic),
+        new("parenthesized-name-not-type", "(x: T)", CaseMode.Diagnostic),
         new("unsupported-template-type", "`a${string}b`", CaseMode.Unsupported, Kind.TemplateLiteralType),
         new("unsupported-import-attributes", "import(\"x\", { with: { type: \"json\" } })", CaseMode.Unsupported, Kind.ImportType),
-        new("unsupported-parenthesized-function-branch", "(x: string) => number | boolean", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-function-in-union", "A | (() => void)", CaseMode.Unsupported, Kind.UnionType),
-        new("unsupported-constructor-in-intersection", "A & (new () => B)", CaseMode.Unsupported, Kind.IntersectionType),
-        new("unsupported-type-literal-under-keyof", "keyof { a: B }", CaseMode.Unsupported, Kind.TypeOperator),
-        new("unsupported-type-literal-in-conditional", "T extends { a: U } ? X : Y", CaseMode.Unsupported, Kind.ConditionalType),
-        new("unsupported-type-literal-in-tuple", "[{ a: string }]", CaseMode.Unsupported, Kind.TupleType),
+        new("unsupported-computed-property", "{ [foo]: T }", CaseMode.Unsupported, Kind.TypeLiteral),
+        new("unsupported-property-initializer", "{ x: T = 1 }", CaseMode.Unsupported, Kind.TypeLiteral),
+        new("unsupported-parameter-initializer", "(x: T = 1) => U", CaseMode.Unsupported, Kind.FunctionType),
+        new("unsupported-object-binding-parameter", "({ x }: T) => U", CaseMode.Unsupported, Kind.FunctionType),
+        new("unsupported-array-binding-parameter", "([x]: T) => U", CaseMode.Unsupported, Kind.FunctionType),
+        new("parenthesized-parameter-decorator-shape", "(@dec x: T) => U", CaseMode.Diagnostic),
+        new("unsupported-accessor-body", "{ get x() { return 1; } }", CaseMode.Unsupported, Kind.TypeLiteral),
+        new("unsupported-expression-constraint", "<T extends +1>(x: T) => T", CaseMode.Unsupported, Kind.FunctionType),
     ];
 
     public static async Task<int> Main(string[] args)
@@ -437,6 +515,10 @@ internal static class Program
             var parser = new Parser();
             parser.InitializeState(testCase.Source, ScriptKind.TS);
             parser.ContextFlags = (NodeFlags)testCase.ContextFlags;
+            if (testCase.UseLiteralInitializerHook)
+            {
+                parser.ParseAssignmentExpressionOrHigherHook = () => parser.ParseLiteralExpression();
+            }
             parser.NextToken();
             Node node = parser.ParseType();
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
@@ -653,6 +735,118 @@ internal static class Program
                 result.Modifiers = SnapshotList(data.Modifiers);
                 break;
             }
+            case Kind.Parameter:
+            {
+                var data = (ParameterDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.DotDotDotToken = SnapshotOptionalNode(data.DotDotDotToken);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.QuestionToken = SnapshotOptionalNode(data.QuestionToken);
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.Initializer = SnapshotOptionalNode(data.Initializer);
+                break;
+            }
+            case Kind.FunctionType:
+            {
+                var data = (FunctionTypeNode)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.ConstructorType:
+            {
+                var data = (ConstructorTypeNode)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.TypeLiteral:
+                result.Members = SnapshotList(((TypeLiteralNode)node).Members);
+                break;
+            case Kind.MappedType:
+            {
+                var data = (MappedTypeNode)node;
+                result.ReadonlyToken = SnapshotOptionalNode(data.ReadonlyToken);
+                result.TypeParameter = SnapshotOptionalNode(data.TypeParameter);
+                result.NameType = SnapshotOptionalNode(data.NameType);
+                result.QuestionToken = SnapshotOptionalNode(data.QuestionToken);
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.Members = SnapshotList(data.Members);
+                break;
+            }
+            case Kind.CallSignature:
+            {
+                var data = (CallSignatureDeclaration)node;
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.ConstructSignature:
+            {
+                var data = (ConstructSignatureDeclaration)node;
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.IndexSignature:
+            {
+                var data = (IndexSignatureDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.MethodSignature:
+            {
+                var data = (MethodSignatureDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.PostfixToken = SnapshotOptionalNode(data.PostfixToken);
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                break;
+            }
+            case Kind.PropertySignature:
+            {
+                var data = (PropertySignatureDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.PostfixToken = SnapshotOptionalNode(data.PostfixToken);
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.Initializer = SnapshotOptionalNode(data.Initializer);
+                break;
+            }
+            case Kind.GetAccessor:
+            {
+                var data = (GetAccessorDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.FullSignature = SnapshotOptionalNode(data.FullSignature);
+                result.Body = SnapshotOptionalNode(data.Body);
+                break;
+            }
+            case Kind.SetAccessor:
+            {
+                var data = (SetAccessorDeclaration)node;
+                result.Modifiers = SnapshotList(data.Modifiers);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.TypeParameters = SnapshotList(data.TypeParameters);
+                result.Parameters = SnapshotList(data.Parameters);
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.FullSignature = SnapshotOptionalNode(data.FullSignature);
+                result.Body = SnapshotOptionalNode(data.Body);
+                break;
+            }
             case Kind.TypePredicate:
             {
                 var data = (TypePredicateNode)node;
@@ -836,7 +1030,10 @@ internal static class Program
         public NodeSnapshot? Right { get; set; }
         public NodeSnapshot? TypeName { get; set; }
         public ListSnapshot? TypeArguments { get; set; }
+        public ListSnapshot? TypeParameters { get; set; }
+        public ListSnapshot? Parameters { get; set; }
         public NodeSnapshot? Literal { get; set; }
+        public NodeSnapshot? Initializer { get; set; }
         public NodeSnapshot? ElementType { get; set; }
         public NodeSnapshot? ObjectType { get; set; }
         public NodeSnapshot? IndexType { get; set; }
@@ -854,6 +1051,12 @@ internal static class Program
         public NodeSnapshot? Expression { get; set; }
         public NodeSnapshot? DefaultType { get; set; }
         public ListSnapshot? Modifiers { get; set; }
+        public ListSnapshot? Members { get; set; }
+        public NodeSnapshot? ReadonlyToken { get; set; }
+        public NodeSnapshot? NameType { get; set; }
+        public NodeSnapshot? PostfixToken { get; set; }
+        public NodeSnapshot? FullSignature { get; set; }
+        public NodeSnapshot? Body { get; set; }
         public NodeSnapshot? AssertsModifier { get; set; }
         public NodeSnapshot? ParameterName { get; set; }
         public NodeSnapshot? ExprName { get; set; }

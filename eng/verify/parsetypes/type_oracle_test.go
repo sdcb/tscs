@@ -44,7 +44,10 @@ type oracleNode struct {
 	Right         *oracleNode     `json:"right"`
 	TypeName      *oracleNode     `json:"typeName"`
 	TypeArguments *oracleList     `json:"typeArguments"`
+	TypeParameters *oracleList    `json:"typeParameters"`
+	Parameters    *oracleList     `json:"parameters"`
 	Literal       *oracleNode     `json:"literal"`
+	Initializer   *oracleNode     `json:"initializer"`
 	ElementType   *oracleNode     `json:"elementType"`
 	ObjectType    *oracleNode     `json:"objectType"`
 	IndexType     *oracleNode     `json:"indexType"`
@@ -62,6 +65,12 @@ type oracleNode struct {
 	Expression    *oracleNode     `json:"expression"`
 	DefaultType   *oracleNode     `json:"defaultType"`
 	Modifiers     *oracleList     `json:"modifiers"`
+	Members       *oracleList     `json:"members"`
+	ReadonlyToken *oracleNode     `json:"readonlyToken"`
+	NameType      *oracleNode     `json:"nameType"`
+	PostfixToken  *oracleNode     `json:"postfixToken"`
+	FullSignature *oracleNode     `json:"fullSignature"`
+	Body          *oracleNode     `json:"body"`
 	AssertsModifier *oracleNode   `json:"assertsModifier"`
 	ParameterName *oracleNode     `json:"parameterName"`
 	ExprName      *oracleNode     `json:"exprName"`
@@ -283,6 +292,85 @@ func snapNode(node *ast.Node) *oracleNode {
 		result.Expression = snapNode(data.Expression)
 		result.DefaultType = snapNode(data.DefaultType)
 		result.Modifiers = snapModifierList(data.Modifiers())
+	case ast.KindParameter:
+		data := node.AsParameterDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.DotDotDotToken = snapNode(data.DotDotDotToken)
+		result.Name = snapNode(data.Name())
+		result.QuestionToken = snapNode(data.QuestionToken)
+		result.Type = snapNode(data.Type)
+		result.Initializer = snapNode(data.Initializer)
+	case ast.KindFunctionType:
+		data := node.AsFunctionTypeNode()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindConstructorType:
+		data := node.AsConstructorTypeNode()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindTypeLiteral:
+		data := node.AsTypeLiteralNode()
+		result.Members = snapNodeList(data.Members)
+	case ast.KindMappedType:
+		data := node.AsMappedTypeNode()
+		result.ReadonlyToken = snapNode(data.ReadonlyToken)
+		result.TypeParameter = snapNode(data.TypeParameter)
+		result.NameType = snapNode(data.NameType)
+		result.QuestionToken = snapNode(data.QuestionToken)
+		result.Type = snapNode(data.Type)
+		result.Members = snapNodeList(data.Members)
+	case ast.KindCallSignature:
+		data := node.AsCallSignatureDeclaration()
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindConstructSignature:
+		data := node.AsConstructSignatureDeclaration()
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindIndexSignature:
+		data := node.AsIndexSignatureDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindMethodSignature:
+		data := node.AsMethodSignatureDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.Name = snapNode(data.Name())
+		result.PostfixToken = snapNode(data.PostfixToken)
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+	case ast.KindPropertySignature:
+		data := node.AsPropertySignatureDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.Name = snapNode(data.Name())
+		result.PostfixToken = snapNode(data.PostfixToken)
+		result.Type = snapNode(data.Type)
+		result.Initializer = snapNode(data.Initializer)
+	case ast.KindGetAccessor:
+		data := node.AsGetAccessorDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.Name = snapNode(data.Name())
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+		result.FullSignature = snapNode(data.FullSignature)
+		result.Body = snapNode(data.Body)
+	case ast.KindSetAccessor:
+		data := node.AsSetAccessorDeclaration()
+		result.Modifiers = snapModifierList(data.Modifiers())
+		result.Name = snapNode(data.Name())
+		result.TypeParameters = snapNodeList(data.TypeParameters)
+		result.Parameters = snapNodeList(data.Parameters)
+		result.Type = snapNode(data.Type)
+		result.FullSignature = snapNode(data.FullSignature)
+		result.Body = snapNode(data.Body)
 	case ast.KindTypePredicate:
 		data := node.AsTypePredicateNode()
 		result.AssertsModifier = snapNode(data.AssertsModifier)

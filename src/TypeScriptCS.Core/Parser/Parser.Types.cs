@@ -329,8 +329,12 @@ internal partial class Parser
 
                 return ParseTypeQuery();
             case Kind.OpenBraceToken:
-                // Object type literals and mapped types require the type-member and parameter slices.
-                throw UnsupportedTypeSlice("type literals and mapped types", Token);
+                if (LookAhead(p => p.NextIsStartOfMappedType()))
+                {
+                    return ParseMappedType();
+                }
+
+                return ParseTypeLiteral();
             case Kind.OpenBracketToken:
                 return ParseTupleType();
             case Kind.OpenParenToken:
@@ -622,6 +626,385 @@ internal partial class Parser
     }
 
     /// <summary>
+    /// Speculatively recognizes the start of a mapped type.
+    /// </summary>
+    internal bool NextIsStartOfMappedType()
+    {
+        NextToken();
+        if (Token == Kind.PlusToken || Token == Kind.MinusToken)
+        {
+            return NextToken() == Kind.ReadonlyKeyword;
+        }
+
+        if (Token == Kind.ReadonlyKeyword)
+        {
+            NextToken();
+        }
+
+        return Token == Kind.OpenBracketToken
+            && NextTokenIsIdentifier()
+            && NextToken() == Kind.InKeyword;
+    }
+
+    /// <summary>
+    /// Parses a mapped type, its key remapping, modifiers, value type, and optional trailing members.
+    /// </summary>
+    internal Node ParseMappedType()
+    {
+        int pos = NodePos();
+        ParseExpected(Kind.OpenBraceToken);
+        Node? readonlyToken = null;
+        if (Token == Kind.ReadonlyKeyword || Token == Kind.PlusToken || Token == Kind.MinusToken)
+        {
+            readonlyToken = ParseTokenNode();
+            if (readonlyToken.Kind != Kind.ReadonlyKeyword)
+            {
+                ParseExpected(Kind.ReadonlyKeyword);
+            }
+        }
+
+        ParseExpected(Kind.OpenBracketToken);
+        Node typeParameter = ParseMappedTypeParameter();
+        Node? nameType = null;
+        if (ParseOptional(Kind.AsKeyword))
+        {
+            nameType = ParseType();
+        }
+
+        ParseExpected(Kind.CloseBracketToken);
+        Node? questionToken = null;
+        if (Token == Kind.QuestionToken || Token == Kind.PlusToken || Token == Kind.MinusToken)
+        {
+            questionToken = ParseTokenNode();
+            if (questionToken.Kind != Kind.QuestionToken)
+            {
+                ParseExpected(Kind.QuestionToken);
+            }
+        }
+
+        Node? typeNode = ParseTypeAnnotationForTypes();
+        ParseSemicolon();
+        NodeList members = ParseList(ParsingContext.TypeMembers, p => p.ParseTypeMember());
+        ParseExpected(Kind.CloseBraceToken);
+        return FinishNode(
+            Factory.NewMappedTypeNode(readonlyToken, typeParameter, nameType, questionToken, typeNode, members),
+            pos);
+    }
+
+    /// <summary>
+    /// Parses the key parameter of a mapped type.
+    /// </summary>
+    internal Node ParseMappedTypeParameter()
+    {
+        int pos = NodePos();
+        Node name = ParseIdentifierName();
+        ParseExpected(Kind.InKeyword);
+        Node typeNode = ParseType();
+        return FinishNode(
+            Factory.NewTypeParameterDeclaration(null, name, typeNode, null, null),
+            pos);
+    }
+
+    /// <summary>
+    /// Parses an object type literal and its member list.
+    /// </summary>
+    internal Node ParseTypeLiteral()
+    {
+        int pos = NodePos();
+        NodeList members = ParseObjectTypeMembers();
+        return FinishNode(Factory.NewTypeLiteralNode(members), pos);
+    }
+
+    /// <summary>
+    /// Parses the brace-delimited members of an object type and captures their UTF-8 range.
+    /// </summary>
+    internal NodeList ParseObjectTypeMembers()
+    {
+        if (ParseExpected(Kind.OpenBraceToken))
+        {
+            NodeList members = ParseList(ParsingContext.TypeMembers, p => p.ParseTypeMember());
+            ParseExpected(Kind.CloseBraceToken);
+            return members;
+        }
+
+        return CreateMissingList();
+    }
+
+    /// <summary>
+    /// Parses a call signature, construct signature, accessor, index signature, property, or method signature.
+    /// </summary>
+    internal Node ParseTypeMember()
+    {
+        if (Token == Kind.OpenParenToken || Token == Kind.LessThanToken)
+        {
+            return ParseSignatureMember(Kind.CallSignature);
+        }
+
+        if (Token == Kind.NewKeyword && LookAhead(p => p.NextTokenIsOpenParenOrLessThanForTypes()))
+        {
+            return ParseSignatureMember(Kind.ConstructSignature);
+        }
+
+        int pos = NodePos();
+        JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
+        ModifierList? modifiers = ParseModifiers();
+        if (ParseContextualModifier(Kind.GetKeyword))
+        {
+            return ParseAccessorDeclaration(pos, jsdoc, modifiers, Kind.GetAccessor, ParseFlags.Type);
+        }
+
+        if (ParseContextualModifier(Kind.SetKeyword))
+        {
+            return ParseAccessorDeclaration(pos, jsdoc, modifiers, Kind.SetAccessor, ParseFlags.Type);
+        }
+
+        if (IsIndexSignature())
+        {
+            return ParseIndexSignatureDeclaration(pos, jsdoc, modifiers);
+        }
+
+        return ParsePropertyOrMethodSignature(pos, jsdoc, modifiers);
+    }
+
+    /// <summary>
+    /// Advances speculatively and tests whether the next token opens a call signature or type parameter list.
+    /// </summary>
+    private bool NextTokenIsOpenParenOrLessThanForTypes()
+    {
+        NextToken();
+        return Token == Kind.OpenParenToken || Token == Kind.LessThanToken;
+    }
+
+    /// <summary>
+    /// Parses a call or construct signature member.
+    /// </summary>
+    internal Node ParseSignatureMember(Kind kind)
+    {
+        int pos = NodePos();
+        JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
+        if (kind == Kind.ConstructSignature)
+        {
+            ParseExpected(Kind.NewKeyword);
+        }
+
+        NodeList? typeParameters = ParseTypeParameters();
+        NodeList? parameters = ParseParameters(ParseFlags.Type);
+        Node? typeNode = ParseReturnType(Kind.ColonToken, true);
+        ParseTypeMemberSemicolon();
+        Node result = kind == Kind.CallSignature
+            ? Factory.NewCallSignatureDeclaration(typeParameters, parameters, typeNode)
+            : Factory.NewConstructSignatureDeclaration(typeParameters, parameters, typeNode);
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses a get or set accessor in a type-member context.
+    /// </summary>
+    internal Node ParseAccessorDeclaration(
+        int pos,
+        JSDocScannerInfo jsdoc,
+        ModifierList? modifiers,
+        Kind kind,
+        ParseFlags flags)
+    {
+        Node name = ParsePropertyName();
+        NodeList? typeParameters = ParseTypeParameters();
+        NodeList? parameters = ParseParameters(ParseFlags.None);
+        Node? returnType = ParseReturnType(Kind.ColonToken, false);
+        Node? body = ParseFunctionBlockOrSemicolonForTypes(flags);
+        Node result = kind == Kind.GetAccessor
+            ? Factory.NewGetAccessorDeclaration(modifiers, name, typeParameters, parameters, returnType, null, body)
+            : Factory.NewSetAccessorDeclaration(modifiers, name, typeParameters, parameters, returnType, null, body);
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        if ((flags & ParseFlags.Type) == 0)
+        {
+            CheckTypeJSSyntaxForTypes(result);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Consumes a type-member terminator when no accessor body is parsed.
+    /// </summary>
+    private Node? ParseFunctionBlockOrSemicolonForTypes(ParseFlags flags)
+    {
+        if (Token != Kind.OpenBraceToken && (flags & ParseFlags.Type) != 0)
+        {
+            ParseTypeMemberSemicolon();
+            return null;
+        }
+
+        throw UnsupportedTypeSlice("accessor bodies in type members", Token);
+    }
+
+    /// <summary>
+    /// Parses a property or method signature member.
+    /// </summary>
+    internal Node ParsePropertyOrMethodSignature(
+        int pos,
+        JSDocScannerInfo jsdoc,
+        ModifierList? modifiers)
+    {
+        Node name = ParsePropertyName();
+        Node? questionToken = ParseOptionalToken(Kind.QuestionToken);
+        Node result;
+        if (Token == Kind.OpenParenToken || Token == Kind.LessThanToken)
+        {
+            NodeList? typeParameters = ParseTypeParameters();
+            NodeList? parameters = ParseParameters(ParseFlags.Type);
+            Node? returnType = ParseReturnType(Kind.ColonToken, true);
+            result = Factory.NewMethodSignatureDeclaration(
+                modifiers,
+                name,
+                questionToken,
+                typeParameters,
+                parameters,
+                returnType);
+        }
+        else
+        {
+            Node? typeNode = ParseTypeAnnotationForTypes();
+            Node? initializer = ParseInitializerForTypes();
+            result = Factory.NewPropertySignatureDeclaration(modifiers, name, questionToken, typeNode, initializer);
+        }
+
+        ParseTypeMemberSemicolon();
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses a comma or semicolon terminator between type members.
+    /// </summary>
+    internal void ParseTypeMemberSemicolon()
+    {
+        if (ParseOptional(Kind.CommaToken))
+        {
+            return;
+        }
+
+        ParseSemicolon();
+    }
+
+    /// <summary>
+    /// Determines whether the current open bracket begins an index signature rather than a computed property name.
+    /// </summary>
+    internal bool IsIndexSignature()
+    {
+        return Token == Kind.OpenBracketToken && LookAhead(p => p.NextIsUnambiguouslyIndexSignature());
+    }
+
+    /// <summary>
+    /// Speculatively recognizes the parameter-like shape of an index signature.
+    /// </summary>
+    internal bool NextIsUnambiguouslyIndexSignature()
+    {
+        NextToken();
+        if (Token == Kind.DotDotDotToken || Token == Kind.CloseBracketToken)
+        {
+            return true;
+        }
+
+        if (AstHelpers.IsModifierKind(Token))
+        {
+            NextToken();
+            if (IsIdentifier())
+            {
+                return true;
+            }
+        }
+        else if (!IsIdentifier())
+        {
+            return false;
+        }
+        else
+        {
+            NextToken();
+        }
+
+        if (Token == Kind.ColonToken || Token == Kind.CommaToken)
+        {
+            return true;
+        }
+
+        if (Token != Kind.QuestionToken)
+        {
+            return false;
+        }
+
+        NextToken();
+        return Token == Kind.ColonToken || Token == Kind.CommaToken || Token == Kind.CloseBracketToken;
+    }
+
+    /// <summary>
+    /// Parses an index signature declaration, its bracketed parameter, and its value type.
+    /// </summary>
+    internal Node ParseIndexSignatureDeclaration(
+        int pos,
+        JSDocScannerInfo jsdoc,
+        ModifierList? modifiers)
+    {
+        NodeList? parameters = ParseBracketedList(
+            ParsingContext.Parameters,
+            p => p.ParseParameter(),
+            Kind.OpenBracketToken,
+            Kind.CloseBracketToken);
+        Node? typeNode = ParseTypeAnnotationForTypes();
+        ParseTypeMemberSemicolon();
+        Node result = Factory.NewIndexSignatureDeclaration(modifiers, parameters, typeNode);
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses a property name while preserving the statement await-identifier flag.
+    /// </summary>
+    internal Node ParsePropertyName()
+    {
+        bool saveHasAwaitIdentifier = StatementHasAwaitIdentifier;
+        Node property = ParsePropertyNameWorker(true);
+        StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
+        return property;
+    }
+
+    /// <summary>
+    /// Parses a literal, computed, private, or identifier property name.
+    /// </summary>
+    internal Node ParsePropertyNameWorker(bool allowComputedPropertyNames)
+    {
+        if (Token == Kind.StringLiteral || Token == Kind.NumericLiteral || Token == Kind.BigIntLiteral)
+        {
+            return ParseLiteralExpression();
+        }
+
+        if (allowComputedPropertyNames && Token == Kind.OpenBracketToken)
+        {
+            return ParseComputedPropertyName();
+        }
+
+        if (Token == Kind.PrivateIdentifier)
+        {
+            return ParsePrivateIdentifier();
+        }
+
+        return ParseIdentifierName();
+    }
+
+    /// <summary>
+    /// Parses a computed property name when expression parsing is integrated.
+    /// </summary>
+    internal Node ParseComputedPropertyName()
+    {
+        throw UnsupportedTypeSlice("computed property names without expression-parser integration", Token);
+    }
+
+    /// <summary>
     /// Parses a tuple type and its named, rest, and optional elements.
     /// </summary>
     internal Node ParseTupleType()
@@ -768,12 +1151,313 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses a function or constructor type when that grammar slice is available.
+    /// Parses a function or constructor type, including type parameters, parameters, and return type.
     /// </summary>
     internal Node ParseFunctionOrConstructorType()
     {
-        // Parameter, modifier, return-type, and JSDoc production slices are owned by other parser parts.
-        throw UnsupportedTypeSlice("function and constructor types", Token);
+        int pos = NodePos();
+        JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
+        ModifierList? modifiers = ParseModifiersForConstructorType();
+        bool isConstructorType = ParseOptional(Kind.NewKeyword);
+        if (modifiers is not null && !isConstructorType)
+        {
+            throw new InvalidOperationException("A function type cannot have modifiers.");
+        }
+
+        NodeList? typeParameters = ParseTypeParameters();
+        NodeList? parameters = ParseParameters(ParseFlags.Type);
+        Node? returnType = ParseReturnType(Kind.EqualsGreaterThanToken, false);
+        Node result = isConstructorType
+            ? Factory.NewConstructorTypeNode(modifiers, typeParameters, parameters, returnType)
+            : Factory.NewFunctionTypeNode(typeParameters, parameters, returnType);
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses an optional angle-bracketed type parameter list.
+    /// </summary>
+    internal NodeList? ParseTypeParameters()
+    {
+        if (Token == Kind.LessThanToken)
+        {
+            return ParseBracketedList(
+                ParsingContext.TypeParameters,
+                p => p.ParseTypeParameter(),
+                Kind.LessThanToken,
+                Kind.GreaterThanToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Parses a type parameter with modifiers, an optional constraint, and an optional default type.
+    /// </summary>
+    internal Node ParseTypeParameter()
+    {
+        int pos = NodePos();
+        ModifierList? modifiers = ParseModifiersEx(
+            allowDecorators: false,
+            permitConstAsModifier: true,
+            stopOnStartOfClassStaticBlock: false);
+        Node name = ParseIdentifier();
+        Node? constraint = null;
+        Node? expression = null;
+        if (ParseOptional(Kind.ExtendsKeyword))
+        {
+            if (IsStartOfType(false) || !IsStartOfExpression())
+            {
+                constraint = ParseType();
+            }
+            else
+            {
+                throw UnsupportedTypeSlice("expression constraints in type parameter lists", Token);
+            }
+        }
+
+        Node? defaultType = null;
+        if (ParseOptional(Kind.EqualsToken))
+        {
+            defaultType = ParseType();
+        }
+
+        return FinishNode(
+            Factory.NewTypeParameterDeclaration(modifiers, name, constraint, expression, defaultType),
+            pos);
+    }
+
+    /// <summary>
+    /// Parses a parenthesized formal parameter list.
+    /// </summary>
+    internal NodeList? ParseParameters(ParseFlags flags)
+    {
+        if (ParseExpected(Kind.OpenParenToken))
+        {
+            NodeList? parameters = ParseParametersWorker(flags, true);
+            ParseExpected(Kind.CloseParenToken);
+            return parameters;
+        }
+
+        return CreateMissingList();
+    }
+
+    /// <summary>
+    /// Parses a comma-delimited parameter list under the requested Yield/Await flags.
+    /// </summary>
+    internal NodeList? ParseParametersWorker(ParseFlags flags, bool allowAmbiguity)
+    {
+        bool inAwaitContext = (ContextFlags & NodeFlags.AwaitContext) != NodeFlags.None;
+        NodeFlags saveContextFlags = ContextFlags;
+        SetContextFlags(NodeFlags.YieldContext, (flags & ParseFlags.Yield) != 0);
+        SetContextFlags(NodeFlags.AwaitContext, (flags & ParseFlags.Await) != 0);
+        NodeList? parameters = ParseDelimitedListCore(ParsingContext.Parameters, p =>
+        {
+            Node? parameter = p.ParseParameterEx(inAwaitContext, allowAmbiguity);
+            if (parameter is not null && (flags & ParseFlags.Type) == 0)
+            {
+                CheckTypeJSSyntaxForTypes(parameter);
+            }
+
+            return parameter;
+        });
+        ContextFlags = saveContextFlags;
+        return parameters;
+    }
+
+    /// <summary>
+    /// Parses one parameter with ambiguity checks enabled.
+    /// </summary>
+    internal Node ParseParameter()
+    {
+        return ParseParameterEx(false, true)!;
+    }
+
+    /// <summary>
+    /// Parses a parameter in the outer Await context while applying decorators and modifiers before that context changes.
+    /// </summary>
+    internal Node? ParseParameterEx(bool inOuterAwaitContext, bool allowAmbiguity)
+    {
+        int pos = NodePos();
+        JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
+        NodeFlags saveContextFlags = ContextFlags;
+        SetContextFlags(NodeFlags.AwaitContext, inOuterAwaitContext);
+        ModifierList? modifiers;
+        try
+        {
+            modifiers = ParseModifiersEx(
+                allowDecorators: true,
+                permitConstAsModifier: false,
+                stopOnStartOfClassStaticBlock: false);
+        }
+        catch (NotSupportedException exception) when (exception.Message.Contains("Decorator expressions", StringComparison.Ordinal))
+        {
+            throw UnsupportedTypeSlice("parameter decorators", Token);
+        }
+
+        ContextFlags = saveContextFlags;
+        Node result;
+        if (Token == Kind.ThisKeyword)
+        {
+            result = Factory.NewParameterDeclaration(
+                modifiers,
+                null,
+                CreateIdentifier(true),
+                null,
+                ParseTypeAnnotationForTypes(),
+                null);
+            if (modifiers is not null)
+            {
+                ParseErrorAtRange(
+                    modifiers.Nodes![0].Loc,
+                    DiagnosticMessages.NeitherDecoratorsNorModifiersMayBeAppliedToThisParameters);
+            }
+
+            FinishNode(result, pos);
+            ApplyTypeJSDocForTypes(result, jsdoc);
+            return result;
+        }
+
+        Node? dotDotDotToken = ParseOptionalToken(Kind.DotDotDotToken);
+        if (!allowAmbiguity && !IsParameterNameStart())
+        {
+            return null;
+        }
+
+        if (Token == Kind.OpenBracketToken || Token == Kind.OpenBraceToken)
+        {
+            throw UnsupportedTypeSlice("destructuring parameters", Token);
+        }
+
+        Node name = ParseNameOfParameterForTypes(modifiers);
+        Node? questionToken = ParseOptionalToken(Kind.QuestionToken);
+        Node? typeNode = ParseTypeAnnotationForTypes();
+        Node? initializer = ParseInitializerForTypes();
+        result = Factory.NewParameterDeclaration(
+            modifiers,
+            dotDotDotToken,
+            name,
+            questionToken,
+            typeNode,
+            initializer);
+        FinishNode(result, pos);
+        ApplyTypeJSDocForTypes(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses a parameter name and advances past a modifier token that could not become a name.
+    /// </summary>
+    private Node ParseNameOfParameterForTypes(ModifierList? modifiers)
+    {
+        Node name = ParseIdentifierOrPatternWithDiagnostic(
+            DiagnosticMessages.PrivateIdentifiersCannotBeUsedAsParameters);
+        if (
+            name.Loc.Len() == 0
+            && modifiers is null
+            && AstHelpers.IsModifierKind(Token))
+        {
+            NextToken();
+        }
+
+        return name;
+    }
+
+    /// <summary>
+    /// Parses a colon-prefixed type annotation using the type parser in this slice.
+    /// </summary>
+    private Node? ParseTypeAnnotationForTypes()
+    {
+        if (ParseOptional(Kind.ColonToken))
+        {
+            return ParseType();
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Parses an optional equals-token initializer through the mainline assignment-expression integration seam.
+    /// </summary>
+    private Node? ParseInitializerForTypes()
+    {
+        if (Token != Kind.EqualsToken)
+        {
+            return null;
+        }
+
+        if (ParseAssignmentExpressionOrHigherHook is null)
+        {
+            throw UnsupportedTypeSlice("parameter and property initializers", Token);
+        }
+
+        return ParseInitializer();
+    }
+
+    /// <summary>
+    /// Parses an optional colon or arrow return type.
+    /// </summary>
+    internal Node? ParseReturnType(Kind returnToken, bool isType)
+    {
+        if (ShouldParseReturnType(returnToken, isType))
+        {
+            return DoInContext(
+                NodeFlags.DisallowConditionalTypesContext,
+                false,
+                p => p.ParseTypeOrTypePredicate());
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Consumes the return-type introducer and reports whether a return type follows.
+    /// </summary>
+    internal bool ShouldParseReturnType(Kind returnToken, bool isType)
+    {
+        if (returnToken == Kind.EqualsGreaterThanToken)
+        {
+            ParseExpected(returnToken);
+            return true;
+        }
+
+        if (ParseOptional(Kind.ColonToken))
+        {
+            return true;
+        }
+
+        if (isType && Token == Kind.EqualsGreaterThanToken)
+        {
+            // Type positions must use a colon; parse the following type after reporting the recoverable mistake.
+            ParseErrorAtCurrentToken(DiagnosticMessages.X0Expected, ScannerClass.TokenToString(Kind.ColonToken));
+            NextToken();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Parses a return type, speculatively recognizing identifier-is type predicates.
+    /// </summary>
+    internal Node ParseTypeOrTypePredicate()
+    {
+        if (IsIdentifier())
+        {
+            ParserState state = Mark();
+            int pos = NodePos();
+            Node id = ParseIdentifier();
+            if (Token == Kind.IsKeyword && !HasPrecedingLineBreak())
+            {
+                NextToken();
+                return FinishNode(Factory.NewTypePredicateNode(null, id, ParseType()), pos);
+            }
+
+            Rewind(state);
+        }
+
+        return ParseType();
     }
 
     /// <summary>
@@ -906,6 +1590,47 @@ internal partial class Parser
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Applies deferred TypeScript JSDoc flags to a node produced by this slice.
+    /// </summary>
+    private void ApplyTypeJSDocForTypes(Node node, JSDocScannerInfo info)
+    {
+        if ((info & JSDocScannerInfo.HasJSDoc) == 0)
+        {
+            return;
+        }
+
+        if (!IsJavaScript())
+        {
+            node.Flags |= NodeFlags.HasJSDoc;
+            if ((info & JSDocScannerInfo.HasDeprecated) != 0)
+            {
+                node.Flags |= NodeFlags.PossiblyContainsDeprecatedTag;
+            }
+
+            if ((info & JSDocScannerInfo.HasSeeOrLink) == 0)
+            {
+                return;
+            }
+        }
+
+        throw UnsupportedTypeSlice("eager JSDoc parsing", Token);
+    }
+
+    /// <summary>
+    /// Preserves the mainline JavaScript-syntax diagnostic boundary for type-derived nodes.
+    /// </summary>
+    private Node CheckTypeJSSyntaxForTypes(Node node)
+    {
+        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
+            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
+        {
+            return node;
+        }
+
+        throw UnsupportedTypeSlice("JavaScript syntax checking for type-derived nodes", Token);
     }
 
     /// <summary>

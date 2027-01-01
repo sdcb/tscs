@@ -10,10 +10,15 @@ Comparisons cover:
 
 - Simple, qualified, and generic type references, including nested names and type arguments.
 - All keyword type nodes, literal types (including negative numbers and bigints), arrays, and indexed-access types.
-- Union and intersection precedence, leading operators, conditional types, type operators, infer constraints, predicates, `this` types, type queries, import types without attribute clauses, and tuples with named, optional, and rest members.
+- Union and intersection precedence, leading operators, conditional types, type operators, infer constraints, predicates, `this` types, and type queries.
+- Function and constructor types with type parameters, variance/const modifiers, constraints and defaults, modifiers, `this`, optional, rest, and untyped parameters, return predicates, and JSDoc flags. Literal parameter initializers exercise the mainline `ParseAssignmentExpressionOrHigherHook` seam.
+- Object type literals with properties, methods, call/construct signatures, index signatures, getters/setters, ASI and trailing separators, JSDoc flags, and nested combinations with functions, tuples, unions, and arrays. Literal property initializers exercise the same assignment-expression hook seam.
+- Mapped types with readonly/optional modifiers, key remapping via `as`, missing value annotations, extra members, and nested type forms.
+- Tuples with empty, trailing-comma, optional, rest, named, function, object, and mapped element types.
+- Import types without attribute clauses.
 - UTF-8 byte ranges, node flags, token/template flags, list ranges, parser/factory state, identifier and node counts, and child-parent reference identity.
 - First reported diagnostic code and UTF-8 range for malformed inputs.
-- Explicit `NotSupportedException` boundaries for function/constructor types, type literals, mapped types, template literal types, and import-type attributes; the Go oracle confirms those boundary inputs parse successfully upstream.
+- Explicit `NotSupportedException` boundaries for template literal types, import-type attributes, computed property names, initializer expressions when the assignment hook is absent, destructuring parameters, accessor bodies in type members, and expression constraints in type parameter lists; the Go oracle confirms those boundary inputs parse successfully upstream.
 
 One narrow boundary remains for parenthesized tuple-like types such as `([A, B])`: upstream speculatively parses the leading bracketed shape as a binding pattern and leaves its discarded factory and identifier counters incremented. Until the shared binding-pattern parser is integrated, the type-slice probe skips that shape without creating discarded nodes. The verifier checks the returned AST, offsets, flags, parents, and token state exactly, and separately checks the documented counter delta (`+5` nodes, `+2` identifiers, `+2` texts for the explicit fixture).
 
