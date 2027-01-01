@@ -1,0 +1,23 @@
+{
+  "assemblyName": "LSPNavigationVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ls/symbols.go",
+    "ls/languageservice.go",
+    "ls/lsconv/converters.go",
+    "ls/lsconv/linemap.go",
+    "parser/parser.go",
+    "lsp/lsproto/lsp_generated.go",
+    "core/text.go",
+    "core/core.go",
+    "collections/set.go",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "spanmap/spanmap.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
