@@ -25,8 +25,15 @@ This verifier exercises the checker type contract against the real
   redundant literal removal, `any`/`unknown`/wildcard/error absorption, strict
   versus loose null handling, boolean union registration, and both union cache
   layers with repeated-identity checks.
+- Intersection construction and caching with insertion-order preservation,
+  nested intersection flattening, duplicate removal, literal regularization,
+  disjoint-domain and unit-conflict `never` reduction, `unknown` filtering,
+  supertype removal plus `NoSupertypeReduction`, `missing`-to-`undefined`
+  normalization, alias/flag cache keys, primitive-union intersection, union
+  distribution/cross-products, and undefined/null union specializations.
+- `MapType`/`MapTypeEx` and regular literal mapping of union constituent lists.
 - Shared `Checker.Links.CacheHashKey` and upstream key-builder byte streams for
-  type-list, alias, origin, and union caches. The shared 128-bit key is filled
+  type-list, alias, origin, union, and intersection caches. The shared 128-bit key is filled
   with deterministic FNV-1a over those bytes until the external xxh3 digest is
   available; cache equality and reference identity are verified against Go.
 - Value/type symbol links, lazy extra allocation, node links, nil aliases,
@@ -65,12 +72,16 @@ extension points on the partial classes:
   property materialization) that depends on the mapper slice.
 - `Ast.EntityName`-backed JSX factory fields on `SourceFileLinks` and the
   evaluator-backed `EnumMemberLinks` model.
-- Union mapping branches in regular/fresh/widening/base-type helpers still await
-  the general `MapType` and mapper slices. Enum-like base resolution awaits
-  declared enum symbol links.
+- Remaining widening and comparison base-type union branches await mapper and
+  declared-enum slices. Enum-like base resolution awaits declared enum symbol
+  links.
 - `CompareTypes` object ordering, cross-file node ordering, template-literal
   union matching, constrained-type-variable reduction, and subtype reduction
   fail explicitly until their dependency slices are available.
+- Intersection normalization for object types, empty anonymous objects,
+  template literal matching, relation-based type-variable constraints, and
+  cross-product sizes at the diagnostic limit fails explicitly until those
+  slices are available.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not
   expected to equal xxh3 output.

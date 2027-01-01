@@ -28,7 +28,7 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
-                "primitive singletons, literal interning, fresh/regular, widening, unions, guards, and links.");
+                "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -855,6 +855,188 @@ internal static class Program
         Emit("union.loose.wideningUndefinedWithMissing", ReferenceEquals(looseChecker.GetUnionType([looseChecker.UndefinedWideningType!, looseChecker.MissingType!]), looseChecker.UndefinedType));
         Emit("union.loose.nullUndefined", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullType!, looseChecker.UndefinedType!]), looseChecker.NullType));
         Emit("union.loose.wideningNullUndefined", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullWideningType!, looseChecker.UndefinedWideningType!]), looseChecker.NullWideningType));
+
+        var intersections = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        intersections.InitializePrimitiveTypes();
+        Emit("inter.init.cacheSize", intersections.IntersectionTypeCount());
+        Emit("inter.empty.nilUnknown", ReferenceEquals(intersections.GetIntersectionType(null), intersections.UnknownType));
+        Emit("inter.empty.sliceUnknown", ReferenceEquals(intersections.GetIntersectionType([]), intersections.UnknownType));
+
+        Type interSA = intersections.GetStringLiteralType("a");
+        Type interSB = intersections.GetStringLiteralType("b");
+        Type interN2 = intersections.GetNumberLiteralType(new Number(2));
+
+        Emit("inter.single.identity", ReferenceEquals(intersections.GetIntersectionType([interSA]), interSA));
+        Emit("inter.single.cacheSize", intersections.IntersectionTypeCount());
+        Emit("inter.never", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.NeverType!]), intersections.NeverType));
+        Emit("inter.silentNever", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.SilentNeverType!]), intersections.SilentNeverType));
+        Emit("inter.duplicate.single", ReferenceEquals(intersections.GetIntersectionType([interSA, interSA]), interSA));
+
+        Type interUS = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, null);
+        Type interSU = intersections.GetIntersectionTypeEx([interSA, intersections.StringType!], IntersectionFlags.NoSupertypeReduction, null);
+        Emit("inter.two.cacheIdentity", ReferenceEquals(intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, null), interUS));
+        Emit("inter.two.reversedDistinct", !ReferenceEquals(interUS, interSU));
+        Emit("inter.two.firstOrder", ReferenceEquals(interUS.Types()![0], intersections.StringType) && ReferenceEquals(interUS.Types()![1], interSA));
+        Emit("inter.two.reverseOrder", ReferenceEquals(interSU.Types()![0], interSA) && ReferenceEquals(interSU.Types()![1], intersections.StringType));
+        Emit("inter.two.flags", (uint)interUS.Flags());
+        Emit("inter.two.objectFlags", (uint)interUS.ObjectFlags());
+        Emit("inter.two.cacheSize", intersections.IntersectionTypeCount());
+
+        Type interInner = interUS;
+        Type interFlattened = intersections.GetIntersectionTypeEx([interInner, intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, null);
+        Type interFlatDirect = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, null);
+        Emit("inter.flatten.identity", ReferenceEquals(interFlattened, interFlatDirect));
+        Emit("inter.flatten.count", interFlattened.Types()!.Length);
+        Emit("inter.flatten.order",
+            ReferenceEquals(interFlattened.Types()![0], intersections.StringType) &&
+            ReferenceEquals(interFlattened.Types()![1], interSA));
+
+        Emit("inter.disjoint.stringNumber", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.NumberType!]), intersections.NeverType));
+        Emit("inter.disjoint.stringBigInt", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.BigIntType!]), intersections.NeverType));
+        Emit("inter.disjoint.stringLiteralNumber", ReferenceEquals(intersections.GetIntersectionType([interSA, intersections.NumberType!]), intersections.NeverType));
+        Emit("inter.disjoint.stringSymbol", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.ESSymbolType!]), intersections.NeverType));
+        Emit("inter.disjoint.voidString", ReferenceEquals(intersections.GetIntersectionType([intersections.VoidType!, intersections.StringType!]), intersections.NeverType));
+        Emit("inter.disjoint.nonPrimitiveString", ReferenceEquals(intersections.GetIntersectionType([intersections.NonPrimitiveType!, intersections.StringType!]), intersections.NeverType));
+        Emit("inter.disjoint.nullString", ReferenceEquals(intersections.GetIntersectionType([intersections.NullType!, intersections.StringType!]), intersections.NeverType));
+        Emit("inter.undefinedString.never", ReferenceEquals(
+            intersections.GetIntersectionType([intersections.UndefinedType!, intersections.StringType!]),
+            intersections.NeverType));
+        Emit("inter.undefinedNull.never", ReferenceEquals(
+            intersections.GetIntersectionType([intersections.UndefinedType!, intersections.NullType!]),
+            intersections.NeverType));
+
+        Emit("inter.absorb.any", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, intersections.AnyType!]), intersections.AnyType));
+        Emit("inter.unknown.reduced", ReferenceEquals(
+            intersections.GetIntersectionType([intersections.UnknownType!, intersections.StringType!]),
+            intersections.StringType));
+        Emit("inter.unknown.duplicate", ReferenceEquals(intersections.GetIntersectionType([intersections.UnknownType!, intersections.UnknownType!]), intersections.UnknownType));
+        Emit("inter.absorb.wildcard", ReferenceEquals(intersections.GetIntersectionType([intersections.WildcardType!, intersections.StringType!]), intersections.WildcardType));
+        Emit("inter.absorb.error", ReferenceEquals(intersections.GetIntersectionType([intersections.ErrorType!, intersections.StringType!]), intersections.ErrorType));
+
+        Type interUnique = intersections.NewUniqueESSymbolType(Symbol.NewSymbol(), "u");
+        Emit("inter.supertype.stringLiteral", ReferenceEquals(intersections.GetIntersectionType([intersections.StringType!, interSA]), interSA));
+        Emit("inter.supertype.stringLiteralReverse", ReferenceEquals(intersections.GetIntersectionType([interSA, intersections.StringType!]), interSA));
+        Emit("inter.supertype.numberLiteral", ReferenceEquals(intersections.GetIntersectionType([intersections.NumberType!, interN2]), interN2));
+        Emit("inter.supertype.bigint", ReferenceEquals(intersections.GetIntersectionType([intersections.BigIntType!, intersections.ZeroBigIntType!]), intersections.ZeroBigIntType));
+        Emit("inter.supertype.symbol", ReferenceEquals(intersections.GetIntersectionType([intersections.ESSymbolType!, interUnique]), interUnique));
+        Emit("inter.supertype.voidUndefined", ReferenceEquals(intersections.GetIntersectionType([intersections.VoidType!, intersections.UndefinedType!]), intersections.UndefinedType));
+        Type interNoSuper = intersections.GetIntersectionTypeEx(
+            [intersections.StringType!, interSA],
+            IntersectionFlags.NoSupertypeReduction,
+            null);
+        Emit("inter.noSupertype.count", interNoSuper.Types()!.Length);
+        Emit("inter.noSupertype.order",
+            ReferenceEquals(interNoSuper.Types()![0], intersections.StringType) &&
+            ReferenceEquals(interNoSuper.Types()![1], interSA));
+        Type interFreshA = intersections.GetFreshTypeOfLiteralType(interSA);
+        Type interRegularized = intersections.GetIntersectionType([interFreshA, intersections.StringType!]);
+        Emit("inter.freshRegularized.identity", ReferenceEquals(interRegularized, interSA));
+        Emit("inter.freshRegularized.notFresh", !ReferenceEquals(interRegularized, interFreshA));
+
+        Emit("inter.unitConflict", ReferenceEquals(intersections.GetIntersectionType([interSA, interSB]), intersections.NeverType));
+        Type interPlainE = intersections.GetStringLiteralType("E");
+        Symbol interEnumSymbol = Symbol.NewSymbol();
+        Symbol interMemberSymbol = Symbol.NewSymbol();
+        Type interEnumE = intersections.GetEnumLiteralType("E", interEnumSymbol, interMemberSymbol);
+        Emit("inter.enumReplace.plainFirst", ReferenceEquals(intersections.GetIntersectionType([interPlainE, interEnumE]), interEnumE));
+        Emit("inter.enumReplace.enumFirst", ReferenceEquals(intersections.GetIntersectionType([interEnumE, interPlainE]), interEnumE));
+        Emit("inter.missingUndefined", ReferenceEquals(intersections.GetIntersectionType([intersections.MissingType!, intersections.UndefinedType!]), intersections.MissingType));
+        Emit("inter.missingString.never", ReferenceEquals(
+            intersections.GetIntersectionType([intersections.MissingType!, intersections.StringType!]),
+            intersections.NeverType));
+
+        var interLoose = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        interLoose.InitializePrimitiveTypes();
+        Emit("inter.loose.nullString", ReferenceEquals(interLoose.GetIntersectionType([interLoose.NullType!, interLoose.StringType!]), interLoose.NullType));
+        Emit("inter.loose.undefinedString", ReferenceEquals(interLoose.GetIntersectionType([interLoose.UndefinedType!, interLoose.StringType!]), interLoose.UndefinedType));
+        Emit("inter.loose.nullUndefined", ReferenceEquals(interLoose.GetIntersectionType([interLoose.NullType!, interLoose.UndefinedType!]), interLoose.UndefinedType));
+
+        Symbol interAliasSymbol = Symbol.NewSymbol();
+        var interAlias1 = new TypeAlias(interAliasSymbol, [interSA]);
+        var interAlias2 = new TypeAlias(interAliasSymbol, [interSA]);
+        var interAliasOther = new TypeAlias(interAliasSymbol, [interN2]);
+        Type interAliased = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, interAlias1);
+        Type interAliasedSame = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, interAlias2);
+        Type interAliasedOther = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction, interAliasOther);
+        Emit("inter.alias.cacheIdentity", ReferenceEquals(interAliased, interAliasedSame));
+        Emit("inter.alias.differentArgs", !ReferenceEquals(interAliased, interAliasedOther));
+        Emit("inter.alias.firstAliasIdentity", ReferenceEquals(interAliased.Alias(), interAlias1));
+        Type interNoConstraint1 = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction | IntersectionFlags.NoConstraintReduction, interAlias1);
+        Type interNoConstraint2 = intersections.GetIntersectionTypeEx([intersections.StringType!, interSA], IntersectionFlags.NoSupertypeReduction | IntersectionFlags.NoConstraintReduction, interAliasOther);
+        Emit("inter.alias.noConstraintIgnoresAlias", ReferenceEquals(interNoConstraint1, interNoConstraint2));
+        Emit("inter.alias.noConstraintFirstAlias", ReferenceEquals(interNoConstraint1.Alias(), interAlias1));
+        Emit("inter.intersectTypes.leftNil", ReferenceEquals(intersections.IntersectTypes(null, interSA), interSA));
+        Emit("inter.intersectTypes.rightNil", ReferenceEquals(intersections.IntersectTypes(interSA, null), interSA));
+        Emit("inter.intersectTypes.conflict", ReferenceEquals(intersections.IntersectTypes(interSA, interSB), intersections.NeverType));
+
+        Type interUStringNumber = intersections.GetUnionType([intersections.StringType!, intersections.NumberType!]);
+        Type interUNumberBoolean = intersections.GetUnionType([intersections.NumberType!, intersections.BooleanType!]);
+        Emit("inter.primitiveUnions.common", ReferenceEquals(
+            intersections.GetIntersectionType([interUStringNumber, interUNumberBoolean]),
+            intersections.NumberType));
+        Type interUBigIntBoolean = intersections.GetUnionType([intersections.BigIntType!, intersections.BooleanType!]);
+        Emit("inter.primitiveUnions.empty", ReferenceEquals(
+            intersections.GetIntersectionType([interUStringNumber, interUBigIntBoolean]),
+            intersections.NeverType));
+        Type interUVoidStringLiteral = intersections.GetUnionType([intersections.VoidType!, interSA]);
+        Emit("inter.distribute.literal", ReferenceEquals(
+            intersections.GetIntersectionType([interUVoidStringLiteral, interSA]),
+            interSA));
+        Type interUVoidUndefined = intersections.GetUnionType([intersections.VoidType!, intersections.UndefinedType!]);
+        Type interUUndefinedString = intersections.GetUnionType([intersections.UndefinedType!, intersections.StringType!]);
+        Emit("inter.unionUndefined", ReferenceEquals(
+            intersections.GetIntersectionType([interUVoidUndefined, interUUndefinedString]),
+            intersections.UndefinedType));
+        Type interUNullVoid = intersections.GetUnionType([intersections.NullType!, intersections.VoidType!]);
+        Type interUNullString = intersections.GetUnionType([intersections.NullType!, intersections.StringType!]);
+        Emit("inter.unionNull", ReferenceEquals(
+            intersections.GetIntersectionType([interUNullVoid, interUNullString]),
+            intersections.NullType));
+
+        CacheHashKey interKey1 = Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, null);
+        CacheHashKey interKey2 = Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, null);
+        CacheHashKey interKeyOrder = Checker.GetIntersectionKey([interN2, interSA], IntersectionFlags.None, null);
+        Emit("inter.key.same", interKey1 == interKey2);
+        Emit("inter.key.orderDiffers", interKey1 != interKeyOrder);
+        Emit("inter.key.aliasDiffers",
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, interAlias1) !=
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, null));
+        Emit("inter.key.aliasSame",
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, interAlias1) ==
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, interAlias2));
+        Emit("inter.key.noConstraintIgnoresAlias",
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.NoConstraintReduction, interAlias1) ==
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.NoConstraintReduction, interAliasOther));
+        Emit("inter.key.noConstraintDiffers",
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.NoConstraintReduction, null) !=
+            Checker.GetIntersectionKey([interSA, interN2], IntersectionFlags.None, null));
+
+        Type interRawFreshUnion = intersections.NewUnionType(ObjectFlags.None, [interSA, interFreshA]);
+        Type interRegularFreshUnion = intersections.GetRegularTypeOfLiteralType(interRawFreshUnion)!;
+        Emit("inter.regularUnion.mappedIdentity", ReferenceEquals(interRegularFreshUnion, interSA));
+        Emit("inter.regularUnion.cache", ReferenceEquals(interRawFreshUnion.AsUnionType().RegularType, interSA));
+        Type interRawRegularUnion = intersections.NewUnionType(ObjectFlags.None, [interSA, interN2]);
+        Type interRegularRegularUnion = intersections.GetRegularTypeOfLiteralType(interRawRegularUnion)!;
+        Emit("inter.regularUnion.unchangedIdentity", ReferenceEquals(interRegularRegularUnion, interRawRegularUnion));
+        Emit("inter.regularUnion.unchangedCache", ReferenceEquals(interRawRegularUnion.AsUnionType().RegularType, interRawRegularUnion));
+
+        Type objectForIntersection = intersections.NewObjectType(ObjectFlags.Anonymous, null);
+        if (!DidPanic(() => _ = intersections.GetIntersectionType([objectForIntersection, interSA])))
+        {
+            throw new InvalidDataException("Object intersection normalization must fail explicitly until member resolution exists.");
+        }
+
+        Type templateForIntersection = intersections.NewIntrinsicType(TypeFlags.TemplateLiteral, "template");
+        if (!DidPanic(() => _ = intersections.GetIntersectionType([templateForIntersection, interSA])))
+        {
+            throw new InvalidDataException("Template literal intersection reduction must fail explicitly until template matching exists.");
+        }
+
+        Type typeParameterForIntersection = intersections.NewTypeParameter(Symbol.NewSymbol());
+        if (!DidPanic(() => _ = intersections.GetIntersectionType([typeParameterForIntersection, intersections.StringType!])))
+        {
+            throw new InvalidDataException("Type-variable intersection reduction must fail explicitly until relations exist.");
+        }
 
         if (!DidPanic(() => _ = literals.GetUnionTypeEx([unionSA, unionN2], UnionReduction.Subtype, null, null)))
         {

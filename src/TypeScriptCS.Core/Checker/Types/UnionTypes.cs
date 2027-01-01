@@ -655,13 +655,85 @@ internal partial class Checker
     private bool ContainsType(IReadOnlyList<Type> sortedTypes, Type target) =>
         BinarySearchType(sortedTypes, target) >= 0;
 
-    private void InsertType(List<Type> sortedTypes, Type target)
+    private bool InsertType(List<Type> sortedTypes, Type target)
     {
         int index = BinarySearchType(sortedTypes, target);
         if (index < 0)
         {
             sortedTypes.Insert(~index, target);
+            return true;
         }
+
+        return false;
+    }
+
+    /// <summary>Maps every constituent of a union and interns the result when it changes.</summary>
+    internal Type? MapType(Type type, Func<Type, Type?> mapper) =>
+        MapTypeEx(type, mapper, noReductions: false);
+
+    /// <summary>Maps a type or union constituents, optionally suppressing union reductions.</summary>
+    internal Type? MapTypeEx(Type type, Func<Type, Type?> mapper, bool noReductions)
+    {
+        if ((type.Flags() & TypeFlags.Never) != 0)
+        {
+            return type;
+        }
+
+        if ((type.Flags() & TypeFlags.Union) == 0)
+        {
+            return mapper(type);
+        }
+
+        UnionType union = type.AsUnionType();
+        Type[]? types = union.TypesData;
+        if (union.OriginData is not null && (union.OriginData.Flags() & TypeFlags.Union) != 0)
+        {
+            types = union.OriginData.Types();
+        }
+
+        if (types is null)
+        {
+            return type;
+        }
+
+        var mappedTypes = new List<Type>();
+        bool changed = false;
+        for (int index = 0; index < types.Length; index++)
+        {
+            Type source = types[index];
+            Type? mapped = (source.Flags() & TypeFlags.Union) != 0
+                ? MapTypeEx(source, mapper, noReductions)
+                : mapper(source);
+            if (!ReferenceEquals(mapped, source) && !changed)
+            {
+                changed = true;
+                for (int prefixIndex = 0; prefixIndex < index; prefixIndex++)
+                {
+                    mappedTypes.Add(types[prefixIndex]);
+                }
+            }
+
+            if (changed && mapped is not null)
+            {
+                mappedTypes.Add(mapped);
+            }
+        }
+
+        if (!changed)
+        {
+            return type;
+        }
+
+        if (mappedTypes.Count == 0)
+        {
+            return null;
+        }
+
+        return GetUnionTypeEx(
+            mappedTypes.ToArray(),
+            noReductions ? UnionReduction.None : UnionReduction.Literal,
+            null,
+            null);
     }
 
     private int BinarySearchType(IReadOnlyList<Type> sortedTypes, Type target)

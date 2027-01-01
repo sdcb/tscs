@@ -424,7 +424,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...)
+	return append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -435,6 +435,7 @@ func initializePrimitiveOracle(c *Checker) {
 	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
+	c.intersectionTypes = make(map[CacheHashKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -871,6 +872,146 @@ func runUnionTypeOracle() []string {
 	emit("union.loose.wideningUndefinedWithMissing", loose.getUnionType([]*Type{loose.undefinedWideningType, loose.missingType}) == loose.undefinedType)
 	emit("union.loose.nullUndefined", loose.getUnionType([]*Type{loose.nullType, loose.undefinedType}) == loose.nullType)
 	emit("union.loose.wideningNullUndefined", loose.getUnionType([]*Type{loose.nullWideningType, loose.undefinedWideningType}) == loose.nullWideningType)
+
+	return lines
+}
+
+func runIntersectionTypeOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(c)
+	emit("inter.init.cacheSize", len(c.intersectionTypes))
+	emit("inter.empty.nilUnknown", c.getIntersectionType(nil) == c.unknownType)
+	emit("inter.empty.sliceUnknown", c.getIntersectionType([]*Type{}) == c.unknownType)
+
+	sA := c.getStringLiteralType("a")
+	sB := c.getStringLiteralType("b")
+	n2 := c.getNumberLiteralType(2)
+
+	emit("inter.single.identity", c.getIntersectionType([]*Type{sA}) == sA)
+	emit("inter.single.cacheSize", len(c.intersectionTypes))
+	emit("inter.never", c.getIntersectionType([]*Type{c.stringType, c.neverType}) == c.neverType)
+	emit("inter.silentNever", c.getIntersectionType([]*Type{c.stringType, c.silentNeverType}) == c.silentNeverType)
+	emit("inter.duplicate.single", c.getIntersectionType([]*Type{sA, sA}) == sA)
+
+	interUS := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil)
+	interSU := c.getIntersectionTypeEx([]*Type{sA, c.stringType}, IntersectionFlagsNoSupertypeReduction, nil)
+	emit("inter.two.cacheIdentity", c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil) == interUS)
+	emit("inter.two.reversedDistinct", interUS != interSU)
+	emit("inter.two.firstOrder", interUS.Types()[0] == c.stringType && interUS.Types()[1] == sA)
+	emit("inter.two.reverseOrder", interSU.Types()[0] == sA && interSU.Types()[1] == c.stringType)
+	emit("inter.two.flags", uint32(interUS.flags))
+	emit("inter.two.objectFlags", uint32(interUS.objectFlags))
+	emit("inter.two.cacheSize", len(c.intersectionTypes))
+
+	inner := interUS
+	flattened := c.getIntersectionTypeEx([]*Type{inner, c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil)
+	flatDirect := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil)
+	emit("inter.flatten.identity", flattened == flatDirect)
+	emit("inter.flatten.count", len(flattened.Types()))
+	emit("inter.flatten.order", flattened.Types()[0] == c.stringType && flattened.Types()[1] == sA)
+
+	emit("inter.disjoint.stringNumber", c.getIntersectionType([]*Type{c.stringType, c.numberType}) == c.neverType)
+	emit("inter.disjoint.stringBigInt", c.getIntersectionType([]*Type{c.stringType, c.bigintType}) == c.neverType)
+	emit("inter.disjoint.stringLiteralNumber", c.getIntersectionType([]*Type{sA, c.numberType}) == c.neverType)
+	emit("inter.disjoint.stringSymbol", c.getIntersectionType([]*Type{c.stringType, c.esSymbolType}) == c.neverType)
+	emit("inter.disjoint.voidString", c.getIntersectionType([]*Type{c.voidType, c.stringType}) == c.neverType)
+	emit("inter.disjoint.nonPrimitiveString", c.getIntersectionType([]*Type{c.nonPrimitiveType, c.stringType}) == c.neverType)
+	emit("inter.disjoint.nullString", c.getIntersectionType([]*Type{c.nullType, c.stringType}) == c.neverType)
+	emit("inter.undefinedString.never", c.getIntersectionType([]*Type{c.undefinedType, c.stringType}) == c.neverType)
+	emit("inter.undefinedNull.never", c.getIntersectionType([]*Type{c.undefinedType, c.nullType}) == c.neverType)
+
+	emit("inter.absorb.any", c.getIntersectionType([]*Type{c.stringType, c.anyType}) == c.anyType)
+	emit("inter.unknown.reduced", c.getIntersectionType([]*Type{c.unknownType, c.stringType}) == c.stringType)
+	emit("inter.unknown.duplicate", c.getIntersectionType([]*Type{c.unknownType, c.unknownType}) == c.unknownType)
+	emit("inter.absorb.wildcard", c.getIntersectionType([]*Type{c.wildcardType, c.stringType}) == c.wildcardType)
+	emit("inter.absorb.error", c.getIntersectionType([]*Type{c.errorType, c.stringType}) == c.errorType)
+
+	unique := c.newUniqueESSymbolType(ast.NewSymbol(), "u")
+	emit("inter.supertype.stringLiteral", c.getIntersectionType([]*Type{c.stringType, sA}) == sA)
+	emit("inter.supertype.stringLiteralReverse", c.getIntersectionType([]*Type{sA, c.stringType}) == sA)
+	emit("inter.supertype.numberLiteral", c.getIntersectionType([]*Type{c.numberType, n2}) == n2)
+	emit("inter.supertype.bigint", c.getIntersectionType([]*Type{c.bigintType, c.zeroBigIntType}) == c.zeroBigIntType)
+	emit("inter.supertype.symbol", c.getIntersectionType([]*Type{c.esSymbolType, unique}) == unique)
+	emit("inter.supertype.voidUndefined", c.getIntersectionType([]*Type{c.voidType, c.undefinedType}) == c.undefinedType)
+	noSuper := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil)
+	emit("inter.noSupertype.count", len(noSuper.Types()))
+	emit("inter.noSupertype.order", noSuper.Types()[0] == c.stringType && noSuper.Types()[1] == sA)
+	freshA := c.getFreshTypeOfLiteralType(sA)
+	regularized := c.getIntersectionType([]*Type{freshA, c.stringType})
+	emit("inter.freshRegularized.identity", regularized == sA)
+	emit("inter.freshRegularized.notFresh", regularized != freshA)
+
+	emit("inter.unitConflict", c.getIntersectionType([]*Type{sA, sB}) == c.neverType)
+	plainE := c.getStringLiteralType("E")
+	enumSymbol := ast.NewSymbol()
+	memberSymbol := ast.NewSymbol()
+	enumE := c.getEnumLiteralType("E", enumSymbol, memberSymbol)
+	emit("inter.enumReplace.plainFirst", c.getIntersectionType([]*Type{plainE, enumE}) == enumE)
+	emit("inter.enumReplace.enumFirst", c.getIntersectionType([]*Type{enumE, plainE}) == enumE)
+	emit("inter.missingUndefined", c.getIntersectionType([]*Type{c.missingType, c.undefinedType}) == c.missingType)
+	emit("inter.missingString.never", c.getIntersectionType([]*Type{c.missingType, c.stringType}) == c.neverType)
+
+	loose := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(loose)
+	emit("inter.loose.nullString", loose.getIntersectionType([]*Type{loose.nullType, loose.stringType}) == loose.nullType)
+	emit("inter.loose.undefinedString", loose.getIntersectionType([]*Type{loose.undefinedType, loose.stringType}) == loose.undefinedType)
+	emit("inter.loose.nullUndefined", loose.getIntersectionType([]*Type{loose.nullType, loose.undefinedType}) == loose.undefinedType)
+
+	aliasSymbol := ast.NewSymbol()
+	alias1 := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{sA}}
+	alias2 := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{sA}}
+	aliasOther := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{n2}}
+	aliased := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, alias1)
+	aliasedSame := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, alias2)
+	aliasedOther := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction, aliasOther)
+	emit("inter.alias.cacheIdentity", aliased == aliasedSame)
+	emit("inter.alias.differentArgs", aliased != aliasedOther)
+	emit("inter.alias.firstAliasIdentity", aliased.alias == alias1)
+	noConstraint1 := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction|IntersectionFlagsNoConstraintReduction, alias1)
+	noConstraint2 := c.getIntersectionTypeEx([]*Type{c.stringType, sA}, IntersectionFlagsNoSupertypeReduction|IntersectionFlagsNoConstraintReduction, aliasOther)
+	emit("inter.alias.noConstraintIgnoresAlias", noConstraint1 == noConstraint2)
+	emit("inter.alias.noConstraintFirstAlias", noConstraint1.alias == alias1)
+	emit("inter.intersectTypes.leftNil", c.intersectTypes(nil, sA) == sA)
+	emit("inter.intersectTypes.rightNil", c.intersectTypes(sA, nil) == sA)
+	emit("inter.intersectTypes.conflict", c.intersectTypes(sA, sB) == c.neverType)
+
+	uStringNumber := c.getUnionType([]*Type{c.stringType, c.numberType})
+	uNumberBoolean := c.getUnionType([]*Type{c.numberType, c.booleanType})
+	emit("inter.primitiveUnions.common", c.getIntersectionType([]*Type{uStringNumber, uNumberBoolean}) == c.numberType)
+	uBigIntBoolean := c.getUnionType([]*Type{c.bigintType, c.booleanType})
+	emit("inter.primitiveUnions.empty", c.getIntersectionType([]*Type{uStringNumber, uBigIntBoolean}) == c.neverType)
+	uVoidStringLiteral := c.getUnionType([]*Type{c.voidType, sA})
+	emit("inter.distribute.literal", c.getIntersectionType([]*Type{uVoidStringLiteral, sA}) == sA)
+	uVoidUndefined := c.getUnionType([]*Type{c.voidType, c.undefinedType})
+	uUndefinedString := c.getUnionType([]*Type{c.undefinedType, c.stringType})
+	emit("inter.unionUndefined", c.getIntersectionType([]*Type{uVoidUndefined, uUndefinedString}) == c.undefinedType)
+	uNullVoid := c.getUnionType([]*Type{c.nullType, c.voidType})
+	uNullString := c.getUnionType([]*Type{c.nullType, c.stringType})
+	emit("inter.unionNull", c.getIntersectionType([]*Type{uNullVoid, uNullString}) == c.nullType)
+
+	interListKey1 := getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, nil)
+	interListKey2 := getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, nil)
+	interListKeyOrder := getIntersectionKey([]*Type{n2, sA}, IntersectionFlagsNone, nil)
+	emit("inter.key.same", interListKey1 == interListKey2)
+	emit("inter.key.orderDiffers", interListKey1 != interListKeyOrder)
+	emit("inter.key.aliasDiffers", getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, alias1) != getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, nil))
+	emit("inter.key.aliasSame", getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, alias1) == getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, alias2))
+	emit("inter.key.noConstraintIgnoresAlias", getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNoConstraintReduction, alias1) == getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNoConstraintReduction, aliasOther))
+	emit("inter.key.noConstraintDiffers", getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNoConstraintReduction, nil) != getIntersectionKey([]*Type{sA, n2}, IntersectionFlagsNone, nil))
+
+	rawFreshUnion := c.newUnionType(ObjectFlagsNone, []*Type{sA, freshA})
+	regularFreshUnion := c.getRegularTypeOfLiteralType(rawFreshUnion)
+	emit("inter.regularUnion.mappedIdentity", regularFreshUnion == sA)
+	emit("inter.regularUnion.cache", rawFreshUnion.AsUnionType().regularType == sA)
+	rawRegularUnion := c.newUnionType(ObjectFlagsNone, []*Type{sA, n2})
+	regularRegularUnion := c.getRegularTypeOfLiteralType(rawRegularUnion)
+	emit("inter.regularUnion.unchangedIdentity", regularRegularUnion == rawRegularUnion)
+	emit("inter.regularUnion.unchangedCache", rawRegularUnion.AsUnionType().regularType == rawRegularUnion)
 
 	return lines
 }

@@ -167,8 +167,13 @@ internal partial class Checker
 
         if ((type.Flags() & TypeFlags.Union) != 0)
         {
-            throw new InvalidOperationException(
-                "Union literal mapping requires the union-type and mapper slice.");
+            UnionType union = type.AsUnionType();
+            if (union.RegularType is null)
+            {
+                union.RegularType = MapType(type, GetRegularTypeOfLiteralType);
+            }
+
+            return union.RegularType;
         }
 
         return type;
