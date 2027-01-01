@@ -6,7 +6,6 @@
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
-using ScannerClass = TypeScriptCS.Scanner.Scanner;
 
 namespace TypeScriptCS.Parser;
 
@@ -33,7 +32,7 @@ internal partial class Parser
             Factory.NewInterfaceDeclaration(modifiers, name, typeParameters, heritageClauses, members),
             pos);
         _ = WithJSDoc(result, jsdoc);
-        CheckTypeDeclarationJSSyntax(result);
+        CheckJSSyntax(result);
         return result;
     }
 
@@ -70,7 +69,7 @@ internal partial class Parser
             Factory.NewTypeAliasDeclaration(modifiers, name, typeParameters, typeNode),
             pos);
         _ = WithJSDoc(result, jsdoc);
-        CheckTypeDeclarationJSSyntax(result);
+        CheckJSSyntax(result);
         return result;
     }
 
@@ -115,7 +114,7 @@ internal partial class Parser
             ? p => p.ParseTypeHeritageClauseElement()
             : p => p.ParseExpressionWithTypeArguments();
         NodeList? types = ParseDelimitedList(ParsingContext.HeritageClauseElement, parseElement);
-        return CheckTypeDeclarationJSSyntax(
+        return CheckJSSyntax(
             FinishNode(Factory.NewHeritageClause(kind, types), pos));
     }
 
@@ -199,67 +198,5 @@ internal partial class Parser
     {
         return node is not null
             && !(node.Pos() == node.End() && node.Pos() >= 0 && node.Kind != Kind.EndOfFile);
-    }
-
-    /// <summary>
-    /// Applies the upstream JavaScript-only diagnostics for heritage clauses, interfaces, and type aliases.
-    /// </summary>
-    private Node CheckTypeDeclarationJSSyntax(Node node)
-    {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        switch (node.Kind)
-        {
-            case Kind.HeritageClause:
-                if (node is HeritageClause { Token: Kind.ImplementsKeyword })
-                {
-                    RaiseTypeDeclarationJavaScriptError(
-                        node.Loc,
-                        DiagnosticMessages.XImplementsClausesCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                break;
-            case Kind.InterfaceDeclaration:
-                if (node is InterfaceDeclaration { Name: { } interfaceName })
-                {
-                    RaiseTypeDeclarationJavaScriptError(
-                        interfaceName.Loc,
-                        DiagnosticMessages.X0DeclarationsCanOnlyBeUsedInTypeScriptFiles,
-                        "interface");
-                }
-
-                break;
-            case Kind.TypeAliasDeclaration:
-                if (node is TypeAliasDeclaration { Name: { } aliasName })
-                {
-                    RaiseTypeDeclarationJavaScriptError(
-                        aliasName.Loc,
-                        DiagnosticMessages.TypeAliasesCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                break;
-        }
-
-        return node;
-    }
-
-    /// <summary>
-    /// Reports a JavaScript syntax error with upstream's leading-trivia skipping behavior.
-    /// </summary>
-    private void RaiseTypeDeclarationJavaScriptError(
-        TypeScriptCS.Core.TextRange loc,
-        Message message,
-        params object?[]? args)
-    {
-        ParseErrorAtRange(
-            new TypeScriptCS.Core.TextRange(
-                ScannerClass.SkipTrivia(SourceText, loc.Pos),
-                loc.End),
-            message,
-            args);
     }
 }
