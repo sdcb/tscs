@@ -1,5 +1,6 @@
 // Apache-2.0 modifications: differential verifier for the variable declaration
-// slice ported from microsoft/TypeScript v7.1.2 internal/parser/parser.go.
+// slice ported from microsoft/TypeScript v7.1.2 internal/parser/parser.go,
+// including ordered production diagnostics, UTF-8 ranges, deduplication, and recovery.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -39,6 +40,15 @@ internal static class Program
         "let {a: [b, c]};",
     ];
 
+    private static readonly string[] DiagnosticSources =
+    [
+        "const = ; let y = 2;",
+        "const x = ; const y = 2;",
+        "var x y = 1;",
+        "const x = 1 ) y = 2;",
+        "const 名 = ; const 值 = 2;",
+    ];
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -59,7 +69,7 @@ internal static class Program
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, const/let/var/using/await using, default list and binding-pattern nodes, parent links, context ordering, and explicit null-callback branches)");
+                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, {DiagnosticSources.Length} diagnostic/recovery comparisons, const/let/var/using/await using, default list and binding-pattern nodes, parent links, context ordering, and explicit null-callback branches)");
             return 0;
         }
         catch (Exception exception)
@@ -349,21 +359,31 @@ internal static class Program
 
     private static async Task VerifyAgainstGoOracleAsync(string internalDirectory)
     {
-        string json = await RunGoOracleAsync(internalDirectory, Sources);
+        string[] allSources = [.. Sources, .. DiagnosticSources];
+        string json = await RunGoOracleAsync(internalDirectory, allSources);
         OracleResponse? response = JsonSerializer.Deserialize<OracleResponse>(json, JsonOptions)
             ?? throw new InvalidDataException("Go oracle returned an empty response.");
-        Require(response.Trees.Length == Sources.Length, "Go oracle tree count mismatch");
+        Require(response.Trees.Length == allSources.Length, "Go oracle tree count mismatch");
+        Require(response.Diagnostics.Length == allSources.Length, "Go oracle diagnostic count mismatch");
 
         int totalStatementNodes = 0;
-        for (int sourceIndex = 0; sourceIndex < Sources.Length; sourceIndex++)
+        for (int sourceIndex = 0; sourceIndex < allSources.Length; sourceIndex++)
         {
-            totalStatementNodes += VerifyOracleTree(Sources[sourceIndex], response.Trees[sourceIndex]);
+            totalStatementNodes += VerifyOracleTree(
+                allSources[sourceIndex],
+                response.Trees[sourceIndex],
+                response.Diagnostics[sourceIndex],
+                expectsDiagnostics: sourceIndex >= Sources.Length);
         }
 
         Require(totalStatementNodes > 0, "Go oracle returned no variable statements");
     }
 
-    private static int VerifyOracleTree(string source, OracleNode[] oracleTree)
+    private static int VerifyOracleTree(
+        string source,
+        OracleNode[] oracleTree,
+        DiagnosticSnapshot[] expectedDiagnostics,
+        bool expectsDiagnostics)
     {
         Require(oracleTree.Length >= 3, $"Oracle tree too short for source: {source}");
         Require(oracleTree[0].Kind == (short)Kind.SourceFile, "oracle tree must begin with SourceFile");
@@ -383,7 +403,7 @@ internal static class Program
             }
         }
 
-        Parser parser = CreateParser(source);
+        Parser parser = expectsDiagnostics ? NewInitializedParser(source) : CreateParser(source);
         var actual = new List<OracleNode>();
         int statementCount = 0;
         while (parser.Token != Kind.EndOfFile)
@@ -400,6 +420,31 @@ internal static class Program
         }
 
         Require(statementCount > 0, $"C# parser produced no statements for source: {source}");
+        Require(parser.ParsingContexts == ParsingContexts.None, $"parsing contexts leaked for source: {source}");
+        Require(parser.ContextFlags == NodeFlags.None, $"context flags leaked for source: {source}");
+        Require(!parser.HasParseError, $"unfinished parse error leaked for source: {source}");
+        DiagnosticSnapshot[] actualDiagnostics = parser.ParseDiagnostics
+            .Select(static diagnostic => new DiagnosticSnapshot(diagnostic.Code(), diagnostic.Pos(), diagnostic.End()))
+            .ToArray();
+        Require(
+            actualDiagnostics.Length == expectedDiagnostics.Length,
+            $"diagnostic count mismatch for source `{source}`: Go={expectedDiagnostics.Length}, C#={actualDiagnostics.Length}");
+        for (int index = 0; index < expectedDiagnostics.Length; index++)
+        {
+            Require(
+                expectedDiagnostics[index] == actualDiagnostics[index],
+                $"diagnostic {index} differs for source `{source}`: Go={expectedDiagnostics[index]}, C#={actualDiagnostics[index]}");
+        }
+
+        if (expectsDiagnostics)
+        {
+            Require(actualDiagnostics.Length > 0, $"expected production diagnostics for source: {source}");
+        }
+        else
+        {
+            Require(actualDiagnostics.Length == 0, $"unexpected production diagnostics for source: {source}");
+        }
+
         Require(
             actual.Count == expected.Length,
             $"AST node count mismatch for source `{source}`: Go={expected.Length}, C#={actual.Count}");
@@ -660,7 +705,9 @@ internal static class Program
 
     private sealed record OracleRequest(string[] Sources);
 
-    private sealed record OracleResponse(OracleNode[][] Trees);
+    private sealed record OracleResponse(OracleNode[][] Trees, DiagnosticSnapshot[][] Diagnostics);
+
+    private sealed record DiagnosticSnapshot(int Code, int Pos, int End);
 
     private sealed record OracleNode(
         int Kind,

@@ -11,6 +11,12 @@ locked upstream Go parser to produce real AST metadata and compares kind, UTF-8
 byte range, flags, token flags, literal text, and relative parent kind for every
 node in the variable statement subtrees.
 
+Five malformed-input cases compare ordered production parser diagnostics with
+the Go oracle by numeric code and UTF-8 byte range, together with recovered
+statement trees and context state. They cover missing variable names, missing
+initializer expressions, missing declaration commas, same-offset deduplication,
+Unicode byte offsets, and recovery into later declarations and statements.
+
 Variable declaration lists and array/object binding patterns use the default
 production entry points (`ParseDelimitedListCore`,
 `ParseArrayBindingPatternCore`, and `ParseObjectBindingPatternCore`) without
