@@ -19,6 +19,14 @@ overlay view. The upstream tree is never modified. Differential cases cover:
 - `project/watch.go` and watch URI conversion: resolution-lookup glob mapping,
   typings globs, external path aggregation, network path omission, recursive
   relative-pattern configuration, and watcher reference counts.
+- `ProgramGraphWatchDriver`: real-VFS watch events routed through the ignore
+  filter and event accumulator, configuration mtime/event checks, relevant-file
+  filtering, full `ProgramGraph` reconstruction, incremental snapshot transition,
+  and affected-file collection. Real temporary files exercise sequential and
+  batched edits, non-source and ignored events, new included files, new imports,
+  deleted dependencies, overflow rediscovery, include and compiler-option changes,
+  invalid-config retention/recovery, and global-scope expansion. Every rebuilt
+  graph is compared with an independent full `ProgramGraphLoader` build.
 
 Run only this verifier from the repository root:
 
@@ -30,3 +38,21 @@ The verifier is framework-only (`supportsAot: false`). It also performs direct
 checks for concurrent event aggregation, watcher ID stability, and desired-dir
 resolution through the mainline `OsVfs.FS()` implementation on a temporary real
 directory.
+
+## Current watch-driver limits
+
+`ProgramGraphWatchDriver` consumes real watch events from a caller-supplied
+source; platform event backends (`ReadDirectoryChangesW`, inotify/fanotify,
+FSEvents, kqueue) and debounce timers remain outside this slice. Relevant events
+currently use the full graph-build branch because the graph stage has no
+single-file `ReuseProgram`/`UpdateProgram` fast path.
+
+The graph stage also has no declaration emitter. Without a caller-supplied
+`computeDtsSignature` provider, the driver selects the upstream version fallback
+and adds a conservative reverse-reference closure over the incremental handler
+result, so dependency cycles and reference-only changes cannot miss consumers.
+This can include more transitive dependents than a checker-backed declaration
+signature build. Supplying a signature provider selects the exact
+`AffectedFilesHandler` shape-pruned behavior. Content mappers, project
+references, checker-dependent const-enum alias invalidation, emit, and build-info
+persistence are not yet wired into this driver.

@@ -35,6 +35,7 @@ internal static class Program
             RequireSame(expected.Project, actual.Project, "project");
 
             CSharpOracle.RunDirectChecks();
+            WatchDriverVerifier.Run();
 
             Console.WriteLine(
                 $"PASS watchbase: {input.EventCases.Length.ToString(CultureInfo.InvariantCulture)} event cases, " +
@@ -43,7 +44,8 @@ internal static class Program
                 $"{input.DesiredCases.Length.ToString(CultureInfo.InvariantCulture)} desired-dir cases, " +
                 $"{input.ReconcileCases.Length.ToString(CultureInfo.InvariantCulture)} reconcile cases, " +
                 $"{input.MapperCases.Length.ToString(CultureInfo.InvariantCulture)} mapper cases, and " +
-                $"{input.UriPaths.Length.ToString(CultureInfo.InvariantCulture)} URI cases matched Go; direct checks passed.");
+                $"{input.UriPaths.Length.ToString(CultureInfo.InvariantCulture)} URI cases matched Go; " +
+                "real-VFS watch-to-graph cycles matched full rebuilds and direct checks passed.");
             return 0;
         }
         catch (Exception exception)
