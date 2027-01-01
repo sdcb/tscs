@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
-// types.go, and parser/parser.go.
+// types.go, parser/parser.go, binder/binder.go, and binder/nameresolver.go.
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline oracle hook compiled only into a temporary
 // overlay of the pinned upstream checker package; it invokes the real Go
@@ -10,8 +10,10 @@ package checker
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
@@ -81,6 +83,52 @@ var typeNodeOracleFixtures = []typeNodeOracleFixture{
 	{"parenthesized.double", "type T = ((string | number));", "root"},
 	{"predicate.type", "function f(x: any): x is string { return true; }", "functionReturn"},
 	{"predicate.asserts", "function f(x: any): asserts x is string { return; }", "functionReturn"},
+	{"tuple.empty", "type T = [];", "root"},
+	{"tuple.required1", "type T = [string];", "root"},
+	{"tuple.required2", "type T = [string, number];", "root"},
+	{"tuple.nested", "type T = [[string], number];", "root"},
+	{"tuple.compositeElements", "type T = [string, number | undefined, \"a\" | \"b\"];", "root"},
+	{"tuple.readonly", "type T = readonly [string, number];", "root"},
+	{"tuple.readonlyEmpty", "type T = readonly [];", "root"},
+	{"tuple.optional", "type T = [string?];", "root"},
+	{"tuple.optionalMulti", "type T = [string, number?];", "root"},
+	{"tuple.optionalBeforeRequired", "type T = [string?, number];", "root"},
+	{"tuple.rest", "type T = [string, ...number[]];", "root"},
+	{"tuple.restTail", "type T = [string, ...number[], boolean];", "root"},
+	{"tuple.restCollapse", "type T = [string, ...number[], boolean?];", "root"},
+	{"tuple.named", "type T = [name: string, age: number];", "root"},
+	{"tuple.namedOptional", "type T = [name: string, age?: number];", "root"},
+	{"tuple.namedRest", "type T = [name: string, ...rest: number[]];", "root"},
+	{"tuple.nestedOptional", "type T = [[string, number?], boolean?];", "root"},
+	{"typeparam.aliasReference", "type A<T> = T;", "root"},
+	{"typeparam.functionReturn", "function f<T>(x: T): T { return x; }", "functionReturn"},
+	{"typeparam.functionParameter", "function f<T>(x: T): T { return x; }", "functionParameter"},
+	{"typeparam.secondParameter", "function f<T, U>(x: U): T { return x as any; }", "functionParameter"},
+	{"typeparam.outerReturn", "function f<T>(x: T) { function g<U>(y: U): T { return x; } }", "nestedFunctionReturn"},
+	{"typeparam.tuple", "function f<T>(x: T): [T, number?] { return [x]; }", "functionReturn"},
+	{"typeparam.optionalTuple", "function f<T>(x: T): [T?] { return [x]; }", "functionReturn"},
+	{"typeparam.union", "function f<T>(x: T): T | string { return x; }", "functionReturn"},
+	{"typeparam.interfaceProperty", "interface I<T> { x: T; }", "containerMemberType"},
+	{"typeparam.classMethodReturn", "class C<T> { m(): T { return null as any; } }", "containerMemberType"},
+	{"typeparam.variadicTuple", "function f<T>(x: T): [...T] { return [x]; }", "functionReturn"},
+}
+
+var declaredTypeParameterOracleFixtures = []struct {
+	key      string
+	source   string
+	selector string
+}{
+	{"typeparam.declared.alias", "type A<T> = T;", "root"},
+	{"typeparam.declared.function", "function f<T>(x: T): T { return x; }", "functionReturn"},
+}
+
+var tupleCacheOracleFixtures = []struct {
+	key    string
+	source string
+}{
+	{"tuple.cache.shared", "type A = [string, number]; type B = [string, number];"},
+	{"tuple.cache.readonlyDistinct", "type A = [string]; type B = readonly [string];"},
+	{"tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"},
 }
 
 func initializeTypeNodePrimitiveOracle(c *Checker) {
@@ -92,6 +140,7 @@ func initializeTypeNodePrimitiveOracle(c *Checker) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -144,6 +193,41 @@ func parseTypeNodeOracleSource(source string) *ast.SourceFile {
 	}, source, core.ScriptKindTS)
 }
 
+func parseAndBindTypeNodeOracleSource(source string) *ast.SourceFile {
+	file := parseTypeNodeOracleSource(source)
+	binder.BindSourceFile(file)
+	return file
+}
+
+func newTypeNodeOracleChecker(strictNullChecks bool) *Checker {
+	c := &Checker{
+		strictNullChecks:          strictNullChecks,
+		exactOptionalPropertyTypes: false,
+	}
+	initializeTypeNodePrimitiveOracle(c)
+	c.compilerOptions = &core.CompilerOptions{}
+	c.globals = ast.NewSymbolTable()
+	c.resolveName = c.createNameResolver().Resolve
+	return c
+}
+
+func findFirstTypeNodeOracleNode(root *ast.Node, kind ast.Kind) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == kind {
+			found = node
+			return true
+		}
+		return node.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
+	if found == nil {
+		panic("oracle node not found: " + kind.String())
+	}
+	return found
+}
+
 func selectTypeNodeOracleFixture(file *ast.SourceFile, selector string) *ast.Node {
 	statement := file.Statements.Nodes[0]
 	switch selector {
@@ -153,6 +237,15 @@ func selectTypeNodeOracleFixture(file *ast.SourceFile, selector string) *ast.Nod
 		return statement.AsTypeAliasDeclaration().Type.AsTupleTypeNode().Elements.Nodes[0]
 	case "functionReturn":
 		return statement.AsFunctionDeclaration().Type
+	case "functionParameter":
+		return statement.AsFunctionDeclaration().Parameters.Nodes[0].Type()
+	case "nestedFunctionReturn":
+		return statement.AsFunctionDeclaration().Body.AsBlock().Statements.Nodes[0].AsFunctionDeclaration().Type
+	case "containerMemberType":
+		if statement.Kind == ast.KindInterfaceDeclaration {
+			return statement.AsInterfaceDeclaration().Members.Nodes[0].Type()
+		}
+		return statement.AsClassDeclaration().Members.Nodes[0].Type()
 	default:
 		panic("unknown oracle node selector: " + selector)
 	}
@@ -166,7 +259,86 @@ func RunTSCSCheckTypeNodesOracle() []string {
 		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
 	}
 
-	emitType := func(prefix string, t *Type) {
+	emitSymbol := func(prefix string, symbol *ast.Symbol) {
+		emit(prefix+".null", symbol == nil)
+		if symbol != nil {
+			emit(prefix+".name", symbol.Name())
+			emit(prefix+".flags", uint32(symbol.Flags()))
+			emit(prefix+".checkFlags", uint32(symbol.CheckFlags()))
+		}
+	}
+
+	emitReference := func(prefix string, reference *TypeReference) {
+		target := reference.target
+		emit(prefix+".target.null", target == nil)
+		if target != nil {
+			emit(prefix+".target.id", uint32(target.id))
+			emit(prefix+".target.flags", uint32(target.flags))
+			emit(prefix+".target.objectFlags", uint32(target.objectFlags))
+			emit(prefix+".target.kind", uint8(target.kind))
+		}
+		emit(prefix+".typeArguments.length", len(reference.resolvedTypeArguments))
+		for index, argument := range reference.resolvedTypeArguments {
+			emit(fmt.Sprintf("%s.typeArguments.%d.id", prefix, index), uint32(argument.id))
+			emit(fmt.Sprintf("%s.typeArguments.%d.flags", prefix, index), uint32(argument.flags))
+		}
+	}
+
+	emitInterface := func(prefix string, interfaceType *InterfaceType, c *Checker) {
+		emit(prefix+".interface.allTypeParameters.length", len(interfaceType.allTypeParameters))
+		for index, parameter := range interfaceType.allTypeParameters {
+			emit(fmt.Sprintf("%s.interface.allTypeParameters.%d.id", prefix, index), uint32(parameter.id))
+			emit(fmt.Sprintf("%s.interface.allTypeParameters.%d.flags", prefix, index), uint32(parameter.flags))
+		}
+		thisType := interfaceType.thisType
+		emit(prefix+".interface.thisType.null", thisType == nil)
+		if thisType != nil {
+			emit(prefix+".interface.thisType.id", uint32(thisType.id))
+			typeParameter := thisType.AsTypeParameter()
+			emit(prefix+".interface.thisType.isThisType", typeParameter.isThisType)
+			emit(prefix+".interface.thisType.constraintNull", typeParameter.constraint == nil)
+			if typeParameter.constraint != nil {
+				emit(prefix+".interface.thisType.constraint.id", uint32(typeParameter.constraint.id))
+			}
+		}
+		typeParameters := interfaceType.TypeParameters()
+		emit(prefix+".interface.typeParameters.length", len(typeParameters))
+		for index, parameter := range typeParameters {
+			emit(fmt.Sprintf("%s.interface.typeParameters.%d.id", prefix, index), uint32(parameter.id))
+		}
+		emit(prefix+".interface.instantiations.length", len(interfaceType.instantiations))
+		emit(prefix+".interface.declaredMembersResolved", interfaceType.declaredMembersResolved)
+		members := interfaceType.declaredMembers
+		emit(prefix+".interface.members.length", members.Len())
+		for index := 0; index < members.Len(); index++ {
+			memberPrefix := fmt.Sprintf("%s.interface.members.%d", prefix, index)
+			member := members.SymbolAt(index)
+			emit(memberPrefix+".key", members.KeyAt(index))
+			emitSymbol(memberPrefix+".symbol", member)
+			if member != nil {
+				resolvedType := c.valueSymbolLinks.Get(member).resolvedType
+				emit(memberPrefix+".resolvedType.null", resolvedType == nil)
+				if resolvedType != nil {
+					emit(memberPrefix+".resolvedType.id", uint32(resolvedType.id))
+				}
+			}
+		}
+	}
+
+	emitTuple := func(prefix string, tuple *TupleType) {
+		emit(prefix+".tuple.minLength", tuple.minLength)
+		emit(prefix+".tuple.fixedLength", tuple.fixedLength)
+		emit(prefix+".tuple.combinedFlags", uint32(tuple.combinedFlags))
+		emit(prefix+".tuple.readonly", tuple.readonly)
+		emit(prefix+".tuple.elementInfo.length", len(tuple.elementInfos))
+		for index, info := range tuple.elementInfos {
+			emit(fmt.Sprintf("%s.tuple.elementInfo.%d.flags", prefix, index), uint32(info.flags))
+			emit(fmt.Sprintf("%s.tuple.elementInfo.%d.labeled", prefix, index), info.labeledDeclaration != nil)
+		}
+	}
+
+	var emitType func(string, *Type, *Checker)
+	emitType = func(prefix string, t *Type, c *Checker) {
 		emit(prefix+".id", uint32(t.id))
 		emit(prefix+".flags", uint32(t.flags))
 		emit(prefix+".objectFlags", uint32(t.objectFlags))
@@ -184,11 +356,35 @@ func RunTSCSCheckTypeNodesOracle() []string {
 				emit(fmt.Sprintf("%s.%d.id", prefix, index), uint32(constituent.id))
 				emit(fmt.Sprintf("%s.%d.flags", prefix, index), uint32(constituent.flags))
 			}
+		case typeKindTypeParameter:
+			typeParameter := t.AsTypeParameter()
+			emitSymbol(prefix+".symbol", t.symbol)
+			emit(prefix+".constraintNull", typeParameter.constraint == nil)
+			if typeParameter.constraint != nil {
+				emit(prefix+".constraint.id", uint32(typeParameter.constraint.id))
+			}
+			emit(prefix+".thisType", typeParameter.isThisType)
+		case typeKindTypeReference:
+			reference := t.AsTypeReference()
+			emitReference(prefix, reference)
+			if reference.target != nil && reference.target.kind == typeKindTuple {
+				emitType(prefix+".target", reference.target, c)
+			}
+		case typeKindTuple:
+			tuple := t.AsTupleType()
+			emitReference(prefix, tuple.AsTypeReference())
+			emitInterface(prefix, tuple.AsInterfaceType(), c)
+			emitTuple(prefix, tuple)
 		}
 	}
 
 	for _, fixture := range typeNodeOracleFixtures {
-		file := parseTypeNodeOracleSource(fixture.source)
+		var file *ast.SourceFile
+		if strings.HasPrefix(fixture.key, "typeparam.") {
+			file = parseAndBindTypeNodeOracleSource(fixture.source)
+		} else {
+			file = parseTypeNodeOracleSource(fixture.source)
+		}
 		typeNode := selectTypeNodeOracleFixture(file, fixture.selector)
 		emit(fixture.key+".parse.kind", int16(typeNode.Kind))
 		emit(fixture.key+".parse.pos", typeNode.Pos())
@@ -199,20 +395,64 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			if strictNullChecks {
 				prefix = fixture.key + ".strict"
 			}
-			c := &Checker{
-				strictNullChecks:          strictNullChecks,
-				exactOptionalPropertyTypes: false,
-			}
-			initializeTypeNodePrimitiveOracle(c)
+			c := newTypeNodeOracleChecker(strictNullChecks)
 			emit(prefix+".baseCount", c.TypeCount)
 
 			first := c.getTypeFromTypeNode(typeNode)
 			emit(prefix+".count", c.TypeCount)
-			emitType(prefix+".type", first)
+			emitType(prefix+".type", first, c)
 
 			second := c.getTypeFromTypeNode(typeNode)
 			emit(prefix+".repeat.identity", first == second)
 			emit(prefix+".repeat.count", c.TypeCount)
+		}
+	}
+
+	for _, fixture := range declaredTypeParameterOracleFixtures {
+		file := parseAndBindTypeNodeOracleSource(fixture.source)
+		typeNode := selectTypeNodeOracleFixture(file, fixture.selector)
+		declaration := findFirstTypeNodeOracleNode(file.AsNode(), ast.KindTypeParameter)
+		symbol := declaration.Symbol()
+		if symbol == nil {
+			panic("bound type parameter declaration has no symbol: " + fixture.key)
+		}
+		for _, strictNullChecks := range []bool{true, false} {
+			prefix := fixture.key + ".loose"
+			if strictNullChecks {
+				prefix = fixture.key + ".strict"
+			}
+			c := newTypeNodeOracleChecker(strictNullChecks)
+			emit(prefix+".baseCount", c.TypeCount)
+			first := c.getDeclaredTypeOfTypeParameter(symbol)
+			emit(prefix+".count", c.TypeCount)
+			emitType(prefix+".type", first, c)
+			second := c.getDeclaredTypeOfTypeParameter(symbol)
+			emit(prefix+".repeat.identity", first == second)
+			emit(prefix+".repeat.count", c.TypeCount)
+			resolved := c.getTypeFromTypeNode(typeNode)
+			emit(prefix+".node.identity", first == resolved)
+			emit(prefix+".node.count", c.TypeCount)
+		}
+	}
+
+	for _, fixture := range tupleCacheOracleFixtures {
+		for _, strictNullChecks := range []bool{true, false} {
+			prefix := fixture.key + ".loose"
+			if strictNullChecks {
+				prefix = fixture.key + ".strict"
+			}
+			file := parseTypeNodeOracleSource(fixture.source)
+			firstNode := file.Statements.Nodes[0].AsTypeAliasDeclaration().Type
+			secondNode := file.Statements.Nodes[1].AsTypeAliasDeclaration().Type
+			c := newTypeNodeOracleChecker(strictNullChecks)
+			first := c.getTypeFromTypeNode(firstNode)
+			firstCount := c.TypeCount
+			second := c.getTypeFromTypeNode(secondNode)
+			emit(prefix+".firstCount", firstCount)
+			emit(prefix+".identity", first == second)
+			emit(prefix+".targetIdentity", first.AsTypeReference().target == second.AsTypeReference().target)
+			emit(prefix+".count", c.TypeCount)
+			emit(prefix+".tupleCacheCount", len(c.tupleTypes))
 		}
 	}
 

@@ -6,8 +6,9 @@
 // Apache-2.0 modifications: ports the supported AST type-node slice to C#;
 // preserves cache placement, allocation order, literal freshness side effects,
 // reference identity, nullable unions, and conditional-flow constraints for
-// supported types. Expression checking, TypeReference, symbol resolution, and
-// unsupported type-node families fail explicitly instead of fabricating types.
+// supported types. Expression checking, general TypeReference resolution, and
+// unsupported type-node families fail explicitly instead of fabricating types;
+// arrays, tuples, and locally bound type parameters live in CompositeTypeNodes.
 
 using System;
 using System.Collections.Generic;
@@ -29,7 +30,8 @@ internal partial class Checker
     /// <summary>
     /// Resolves a real parsed type node to its checker type for the supported
     /// primitive, literal, union, intersection, parenthesized, operator,
-    /// optional, nullable, and predicate families.
+    /// optional, nullable, predicate, array/tuple, and local type-parameter
+    /// reference families.
     /// </summary>
     internal Type GetTypeFromTypeNode(Node node)
     {
@@ -94,8 +96,14 @@ internal partial class Checker
                 return GetTypeFromTypeOperatorNode(node);
             case Kind.TypeReference:
             case Kind.ExpressionWithTypeArguments:
-                throw new NotSupportedException(
-                    "TypeReference resolution is outside the Checker/TypeNodes slice.");
+                return GetTypeFromTypeReference(node);
+            case Kind.ArrayType:
+            case Kind.TupleType:
+                return GetTypeFromArrayOrTupleTypeNode(node);
+            case Kind.NamedTupleMember:
+                return GetTypeFromNamedTupleTypeNode(node);
+            case Kind.RestType:
+                return GetTypeFromRestTypeNode(node);
             default:
                 throw new NotSupportedException(
                     $"Type node kind '{node.KindString()}' is not supported by the Checker/TypeNodes slice.");
@@ -352,7 +360,7 @@ internal partial class Checker
             if (symbol is not null)
             {
                 throw new NotSupportedException(
-                    "Bound type-alias symbols require the TypeReference and type-parameter slices.");
+                    "Bound type-alias metadata and deferred TypeReference creation are outside the Checker/TypeNodes slice.");
             }
         }
 

@@ -6,27 +6,46 @@ Apache-2.0 modifications: standalone differential verification for TypeScriptCS.
 
 This project references the real `TypeScriptCS.Core` project and uses the exact
 `InternalsVisibleTo("CheckTypeNodesVerifier")` grant beside `Checker/TypeNodes`.
-It parses real source text through the production `ParseSourceFile` path, then
-compares the C# type-node slice against the pinned upstream Go implementation
-through a temporary `-overlay` hook. Nothing is written under the upstream tree.
+It parses and, where symbols are required, binds real source text through the
+production `ParseSourceFile` and `BindSourceFile` paths, then compares the C#
+type-node slice against the pinned upstream Go implementation through a
+temporary `-overlay` hook. Nothing is written under the upstream tree.
 
 Coverage includes primitive keywords, literal types (strings, templates,
 numbers including signed forms, bigints, booleans, and null), unions,
 intersections, parenthesized types, readonly operators, nullable and optional
-types, and type predicates. Both strict and loose null checking are checked for
-type identity, type count, flags, constituent ordering, literal values, and
-UTF-8 source spans. Unsupported families such as `TypeReference`, arrays,
-tuples, type literals, template literal types, and `keyof` are checked to fail
-explicitly with `NotSupportedException`.
+types, and type predicates. Tuple coverage includes empty, required, nested,
+composite-element, readonly, optional, rest, named, and normalized rest/optional
+shapes, with observations for target identity, instantiation caches, synthesized
+member symbols, length types, element metadata, and UTF-8 source spans. Locally
+bound type-parameter coverage includes type aliases, function parameters and
+returns, nested scopes, class and interface members, tuple elements, unions,
+declared-type links, and identity with the resolved `TypeReference` node. Both
+strict and loose null checking retain literal value and allocation-order checks.
+Tuple construction and normalization are reused from the production
+`Checker/Types/TupleTypes.cs` slice, including variadic tuple elements.
+
+The Go oracle initializes the real name resolver from the standalone checker
+state for bound type-parameter fixtures. Tuple fixtures remain parse-only so
+the C# and Go checkers execute the same eager path; the standalone oracle has no
+program globals or standard library. No replacement standard-library `Array` or
+`ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
+explicitly until the real global array targets are initialized by the checker
+program slice. Deferred alias references, generic or qualified `TypeReference`
+nodes, `ExpressionWithTypeArguments`, type literals, template literal types,
+and `keyof` also fail explicitly with `NotSupportedException`. Structured
+variadic normalization cases owned by `TupleTypes` retain that slice's explicit
+failures.
 
 Build and run from the repository root:
 
 ```powershell
 dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false --disable-build-servers
 dotnet build eng/verify/checktypenodes/CheckTypeNodesVerifier.csproj -c Release -m:1 -nr:false --disable-build-servers
-dotnet eng/verify/checktypenodes/bin/Release/net11.0/CheckTypeNodesVerifier.dll --upstream .reference/TypeScript/tsc/internal
+pwsh eng/verify/run.ps1 -Name checktypenodes -UpstreamRoot .reference/TypeScript/tsc/internal -Configuration Release
 ```
 
 Only expression forms used directly as literal-type operands are handled in
-the type-node slice. General expression checking, `TypeReference` resolution,
-bound type-alias symbols, and the remaining type-node families are deferred.
+the type-node slice. General expression checking, full symbol and alias
+resolution, deferred type references, array target initialization, and the
+remaining type-node families are deferred to their owning slices.

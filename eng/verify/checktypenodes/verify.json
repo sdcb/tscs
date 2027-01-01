@@ -9,6 +9,8 @@
     "ast/ast_generated.go",
     "ast/parseoptions.go",
     "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
     "checker/checker.go",
     "checker/types.go",
     "checker/utilities.go",

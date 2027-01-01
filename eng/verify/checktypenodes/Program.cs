@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
-// types.go, parser/parser.go, and ast/parseoptions.go.
+// types.go, parser/parser.go, binder/binder.go, and ast/parseoptions.go.
 // Apache-2.0 modifications: offline differential verifier for the TypeScriptCS
 // checker type-node slice using real parsed source files and a temporary Go overlay.
 
@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
@@ -24,12 +25,16 @@ internal static class Program
         Root,
         TupleFirstElement,
         FunctionReturn,
+        FunctionParameter,
+        NestedFunctionReturn,
+        ContainerMemberType,
     }
 
     private readonly record struct Fixture(
         string Key,
         string Source,
-        NodeSelector Selector = NodeSelector.Root);
+        NodeSelector Selector = NodeSelector.Root,
+        bool Bind = false);
 
     private static async Task<int> Main(string[] args)
     {
@@ -45,7 +50,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker type nodes: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover real ParseSourceFile spans, primitives, literals, " +
-                "unions, intersections, parentheses, readonly, nullable/optional types, and predicates; " +
+                "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
+                "tuple targets/references, and locally bound type parameters; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly.");
             return 0;
         }
@@ -121,6 +127,47 @@ internal static class Program
         new("parenthesized.double", "type T = ((string | number));"),
         new("predicate.type", "function f(x: any): x is string { return true; }", NodeSelector.FunctionReturn),
         new("predicate.asserts", "function f(x: any): asserts x is string { return; }", NodeSelector.FunctionReturn),
+        new("tuple.empty", "type T = [];"),
+        new("tuple.required1", "type T = [string];"),
+        new("tuple.required2", "type T = [string, number];"),
+        new("tuple.nested", "type T = [[string], number];"),
+        new("tuple.compositeElements", "type T = [string, number | undefined, \"a\" | \"b\"];"),
+        new("tuple.readonly", "type T = readonly [string, number];"),
+        new("tuple.readonlyEmpty", "type T = readonly [];"),
+        new("tuple.optional", "type T = [string?];"),
+        new("tuple.optionalMulti", "type T = [string, number?];"),
+        new("tuple.optionalBeforeRequired", "type T = [string?, number];"),
+        new("tuple.rest", "type T = [string, ...number[]];"),
+        new("tuple.restTail", "type T = [string, ...number[], boolean];"),
+        new("tuple.restCollapse", "type T = [string, ...number[], boolean?];"),
+        new("tuple.named", "type T = [name: string, age: number];"),
+        new("tuple.namedOptional", "type T = [name: string, age?: number];"),
+        new("tuple.namedRest", "type T = [name: string, ...rest: number[]];"),
+        new("tuple.nestedOptional", "type T = [[string, number?], boolean?];"),
+        new("typeparam.aliasReference", "type A<T> = T;", NodeSelector.Root, Bind: true),
+        new("typeparam.functionReturn", "function f<T>(x: T): T { return x; }", NodeSelector.FunctionReturn, Bind: true),
+        new("typeparam.functionParameter", "function f<T>(x: T): T { return x; }", NodeSelector.FunctionParameter, Bind: true),
+        new("typeparam.secondParameter", "function f<T, U>(x: U): T { return x as any; }", NodeSelector.FunctionParameter, Bind: true),
+        new("typeparam.outerReturn", "function f<T>(x: T) { function g<U>(y: U): T { return x; } }", NodeSelector.NestedFunctionReturn, Bind: true),
+        new("typeparam.tuple", "function f<T>(x: T): [T, number?] { return [x]; }", NodeSelector.FunctionReturn, Bind: true),
+        new("typeparam.optionalTuple", "function f<T>(x: T): [T?] { return [x]; }", NodeSelector.FunctionReturn, Bind: true),
+        new("typeparam.union", "function f<T>(x: T): T | string { return x; }", NodeSelector.FunctionReturn, Bind: true),
+        new("typeparam.interfaceProperty", "interface I<T> { x: T; }", NodeSelector.ContainerMemberType, Bind: true),
+        new("typeparam.classMethodReturn", "class C<T> { m(): T { return null as any; } }", NodeSelector.ContainerMemberType, Bind: true),
+        new("typeparam.variadicTuple", "function f<T>(x: T): [...T] { return [x]; }", NodeSelector.FunctionReturn, Bind: true),
+    ];
+
+    private static readonly (string Key, string Source, NodeSelector Selector)[] DeclaredTypeParameterFixtures =
+    [
+        ("typeparam.declared.alias", "type A<T> = T;", NodeSelector.Root),
+        ("typeparam.declared.function", "function f<T>(x: T): T { return x; }", NodeSelector.FunctionReturn),
+    ];
+
+    private static readonly (string Key, string Source)[] TupleCacheFixtures =
+    [
+        ("tuple.cache.shared", "type A = [string, number]; type B = [string, number];"),
+        ("tuple.cache.readonlyDistinct", "type A = [string]; type B = readonly [string];"),
+        ("tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"),
     ];
 
     private static List<string> BuildExpected()
@@ -137,7 +184,7 @@ internal static class Program
             lines.Add(key + "\t" + text);
         }
 
-        void EmitType(string prefix, CheckerType type)
+        void EmitType(string prefix, CheckerType type, Checker checker)
         {
             Emit(prefix + ".id", (uint)type.Id());
             Emit(prefix + ".flags", (uint)type.Flags());
@@ -165,12 +212,143 @@ internal static class Program
 
                     break;
                 }
+                case TypeKind.TypeParameter:
+                {
+                    TypeParameter typeParameter = type.AsTypeParameter();
+                    EmitSymbol(prefix + ".symbol", type.Symbol());
+                    Emit(prefix + ".constraintNull", typeParameter.Constraint is null);
+                    if (typeParameter.Constraint is not null)
+                    {
+                        Emit(prefix + ".constraint.id", (uint)typeParameter.Constraint.Id());
+                    }
+
+                    Emit(prefix + ".thisType", typeParameter.IsThisTypeData);
+                    break;
+                }
+                case TypeKind.TypeReference:
+                {
+                    TypeReference reference = type.AsTypeReference()!;
+                    EmitReference(prefix, reference);
+                    if (reference.TargetData is { KindValue: TypeKind.Tuple } tupleTarget)
+                    {
+                        EmitType(prefix + ".target", tupleTarget, checker);
+                    }
+
+                    break;
+                }
+                case TypeKind.Tuple:
+                {
+                    TupleType tuple = type.AsTupleType();
+                    EmitReference(prefix, tuple);
+                    EmitInterface(prefix, tuple, checker);
+                    EmitTuple(prefix, tuple);
+                    break;
+                }
+            }
+        }
+
+        void EmitSymbol(string prefix, Symbol? symbol)
+        {
+            Emit(prefix + ".null", symbol is null);
+            if (symbol is not null)
+            {
+                Emit(prefix + ".name", symbol.Name());
+                Emit(prefix + ".flags", (uint)symbol.Flags());
+                Emit(prefix + ".checkFlags", (uint)symbol.CheckFlags());
+            }
+        }
+
+        void EmitReference(string prefix, TypeReference reference)
+        {
+            CheckerType? target = reference.TargetData;
+            Emit(prefix + ".target.null", target is null);
+            if (target is not null)
+            {
+                Emit(prefix + ".target.id", (uint)target.Id());
+                Emit(prefix + ".target.flags", (uint)target.Flags());
+                Emit(prefix + ".target.objectFlags", (uint)target.ObjectFlags());
+                Emit(prefix + ".target.kind", (byte)target.Kind());
+            }
+
+            CheckerType[] arguments = reference.ResolvedTypeArguments ?? [];
+            Emit(prefix + ".typeArguments.length", arguments.Length);
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                Emit(prefix + $".typeArguments.{index}.id", (uint)arguments[index].Id());
+                Emit(prefix + $".typeArguments.{index}.flags", (uint)arguments[index].Flags());
+            }
+        }
+
+        void EmitInterface(string prefix, InterfaceType interfaceType, Checker checker)
+        {
+            CheckerType[] allParameters = interfaceType.AllTypeParameters ?? [];
+            Emit(prefix + ".interface.allTypeParameters.length", allParameters.Length);
+            for (int index = 0; index < allParameters.Length; index++)
+            {
+                Emit(prefix + $".interface.allTypeParameters.{index}.id", (uint)allParameters[index].Id());
+                Emit(prefix + $".interface.allTypeParameters.{index}.flags", (uint)allParameters[index].Flags());
+            }
+
+            CheckerType? thisType = interfaceType.ThisTypeData;
+            Emit(prefix + ".interface.thisType.null", thisType is null);
+            if (thisType is not null)
+            {
+                Emit(prefix + ".interface.thisType.id", (uint)thisType.Id());
+                Emit(prefix + ".interface.thisType.isThisType", thisType.AsTypeParameter().IsThisTypeData);
+                Emit(prefix + ".interface.thisType.constraintNull", thisType.AsTypeParameter().Constraint is null);
+                if (thisType.AsTypeParameter().Constraint is not null)
+                {
+                    Emit(prefix + ".interface.thisType.constraint.id", (uint)thisType.AsTypeParameter().Constraint!.Id());
+                }
+            }
+
+            CheckerType[] parameters = interfaceType.TypeParameters() ?? [];
+            Emit(prefix + ".interface.typeParameters.length", parameters.Length);
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                Emit(prefix + $".interface.typeParameters.{index}.id", (uint)parameters[index].Id());
+            }
+
+            Emit(prefix + ".interface.instantiations.length", interfaceType.Instantiations?.Count ?? 0);
+            Emit(prefix + ".interface.declaredMembersResolved", interfaceType.DeclaredMembersResolved);
+            SymbolTable? members = interfaceType.DeclaredMembers;
+            Emit(prefix + ".interface.members.length", members.Len());
+            for (int index = 0; index < members.Len(); index++)
+            {
+                string memberPrefix = prefix + $".interface.members.{index}";
+                Symbol? member = members.SymbolAt(index);
+                Emit(memberPrefix + ".key", members.KeyAt(index));
+                EmitSymbol(memberPrefix + ".symbol", member);
+                if (member is not null)
+                {
+                    CheckerType? resolvedType = checker.ValueSymbolLinks.Get(member).ResolvedType;
+                    Emit(memberPrefix + ".resolvedType.null", resolvedType is null);
+                    if (resolvedType is not null)
+                    {
+                        Emit(memberPrefix + ".resolvedType.id", (uint)resolvedType.Id());
+                    }
+                }
+            }
+        }
+
+        void EmitTuple(string prefix, TupleType tuple)
+        {
+            Emit(prefix + ".tuple.minLength", tuple.MinLength);
+            Emit(prefix + ".tuple.fixedLength", tuple.FixedLength());
+            Emit(prefix + ".tuple.combinedFlags", (uint)tuple.CombinedFlags);
+            Emit(prefix + ".tuple.readonly", tuple.IsReadonly());
+            TupleElementInfo[] infos = tuple.ElementInfos() ?? [];
+            Emit(prefix + ".tuple.elementInfo.length", infos.Length);
+            for (int index = 0; index < infos.Length; index++)
+            {
+                Emit(prefix + $".tuple.elementInfo.{index}.flags", (uint)infos[index].FlagsData);
+                Emit(prefix + $".tuple.elementInfo.{index}.labeled", infos[index].LabeledDeclarationData is not null);
             }
         }
 
         foreach (Fixture fixture in Fixtures())
         {
-            SourceFile file = ParseSource(fixture.Source);
+            SourceFile file = fixture.Bind ? ParseAndBindSource(fixture.Source) : ParseSource(fixture.Source);
             Node typeNode = SelectTypeNode(file, fixture.Selector);
             Emit(fixture.Key + ".parse.kind", (short)typeNode.Kind);
             Emit(fixture.Key + ".parse.pos", typeNode.Pos());
@@ -189,11 +367,66 @@ internal static class Program
 
                 CheckerType first = checker.GetTypeFromTypeNode(typeNode);
                 Emit(prefix + ".count", checker.TypeCount);
-                EmitType(prefix + ".type", first);
+                EmitType(prefix + ".type", first, checker);
 
                 CheckerType second = checker.GetTypeFromTypeNode(typeNode);
                 Emit(prefix + ".repeat.identity", ReferenceEquals(first, second));
                 Emit(prefix + ".repeat.count", checker.TypeCount);
+            }
+        }
+
+        foreach ((string key, string source, NodeSelector selector) in DeclaredTypeParameterFixtures)
+        {
+            SourceFile file = ParseAndBindSource(source);
+            Node typeNode = SelectTypeNode(file, selector);
+            Node declaration = FindFirstNode(file, Kind.TypeParameter);
+            Symbol symbol = NodeCasts.AsTypeParameterDeclaration(declaration).Symbol
+                ?? throw new InvalidOperationException("Bound type parameter declaration has no symbol.");
+            foreach (bool strictNullChecks in new[] { true, false })
+            {
+                string prefix = key + (strictNullChecks ? ".strict" : ".loose");
+                var checker = new Checker
+                {
+                    StrictNullChecks = strictNullChecks,
+                    ExactOptionalPropertyTypes = false,
+                };
+                checker.InitializePrimitiveTypes();
+                Emit(prefix + ".baseCount", checker.TypeCount);
+                CheckerType first = checker.GetDeclaredTypeOfTypeParameter(symbol);
+                Emit(prefix + ".count", checker.TypeCount);
+                EmitType(prefix + ".type", first, checker);
+                CheckerType second = checker.GetDeclaredTypeOfTypeParameter(symbol);
+                Emit(prefix + ".repeat.identity", ReferenceEquals(first, second));
+                Emit(prefix + ".repeat.count", checker.TypeCount);
+                CheckerType resolved = checker.GetTypeFromTypeNode(typeNode);
+                Emit(prefix + ".node.identity", ReferenceEquals(first, resolved));
+                Emit(prefix + ".node.count", checker.TypeCount);
+            }
+        }
+
+        foreach ((string key, string source) in TupleCacheFixtures)
+        {
+            foreach (bool strictNullChecks in new[] { true, false })
+            {
+                string prefix = key + (strictNullChecks ? ".strict" : ".loose");
+                SourceFile file = ParseSource(source);
+                Node firstNode = NodeCasts.AsTypeAliasDeclaration(file.Statements!.Nodes![0]).Type!;
+                Node secondNode = NodeCasts.AsTypeAliasDeclaration(file.Statements.Nodes[1]).Type!;
+                var checker = new Checker
+                {
+                    StrictNullChecks = strictNullChecks,
+                    ExactOptionalPropertyTypes = false,
+                };
+                checker.InitializePrimitiveTypes();
+                CheckerType first = checker.GetTypeFromTypeNode(firstNode);
+                int firstCount = (int)checker.TypeCount;
+                CheckerType second = checker.GetTypeFromTypeNode(secondNode);
+                Emit(prefix + ".firstCount", firstCount);
+                Emit(prefix + ".identity", ReferenceEquals(first, second));
+                Emit(prefix + ".targetIdentity",
+                    ReferenceEquals(first.AsTypeReference()!.TargetData, second.AsTypeReference()!.TargetData));
+                Emit(prefix + ".count", checker.TypeCount);
+                Emit(prefix + ".tupleCacheCount", checker.TupleTypeCount());
             }
         }
 
@@ -211,6 +444,31 @@ internal static class Program
         return InternalParser.ParseSourceFile(options, source, ScriptKind.TS);
     }
 
+    private static SourceFile ParseAndBindSource(string source)
+    {
+        SourceFile file = ParseSource(source);
+        Binder.BindSourceFile(file);
+        return file;
+    }
+
+    private static Node FindFirstNode(Node root, Kind kind)
+    {
+        Node? found = null;
+        bool Visit(Node current)
+        {
+            if (current.Kind == kind)
+            {
+                found = current;
+                return true;
+            }
+
+            return current.ForEachChild(Visit);
+        }
+
+        root.ForEachChild(Visit);
+        return found ?? throw new InvalidOperationException($"Parsed fixture has no node of kind '{kind}'.");
+    }
+
     private static Node SelectTypeNode(SourceFile file, NodeSelector selector)
     {
         Node statement = file.Statements?.Nodes?[0]
@@ -226,6 +484,21 @@ internal static class Program
                 ?? throw new InvalidOperationException("Tuple type has no first element."),
             NodeSelector.FunctionReturn => NodeCasts.AsFunctionDeclaration(statement).Type
                 ?? throw new InvalidOperationException("Function has no return type."),
+            NodeSelector.FunctionParameter => NodeAccessors.Type(
+                NodeAccessors.Parameters(statement)?.FirstOrDefault()
+                ?? throw new InvalidOperationException("Function has no parameter."))
+                ?? throw new InvalidOperationException("Function parameter has no type."),
+            NodeSelector.NestedFunctionReturn => NodeCasts.AsFunctionDeclaration(
+                NodeCasts.AsBlock(NodeAccessors.Body(statement)
+                    ?? throw new InvalidOperationException("Outer function has no body.")).Statements?.Nodes?[0]
+                    ?? throw new InvalidOperationException("Nested function fixture is empty.")).Type
+                ?? throw new InvalidOperationException("Nested function has no return type."),
+            NodeSelector.ContainerMemberType => NodeAccessors.Type(
+                (statement.Kind == Kind.InterfaceDeclaration
+                    ? NodeCasts.AsInterfaceDeclaration(statement).Members
+                    : NodeCasts.AsClassDeclaration(statement).Members)?.Nodes?[0]
+                ?? throw new InvalidOperationException("Container fixture has no first member."))
+                ?? throw new InvalidOperationException("Container member has no type."),
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
     }
@@ -236,7 +509,7 @@ internal static class Program
         [
             ("type T = Missing;", "TypeReference"),
             ("type T = string[];", "ArrayType"),
-            ("type T = [string];", "TupleType"),
+            ("type T = [...string[]];", "ArrayType"),
             ("type T = { x: string };", "TypeLiteral"),
             ("type T = `a${string}`;", "TemplateLiteralType"),
             ("type T = keyof string;", "KeyOfKeyword"),
@@ -262,6 +535,32 @@ internal static class Program
                 $"Expected explicit NotSupportedException containing '{expectedToken}' for: {source}");
         }
 
+        (string Source, NodeSelector Selector, string ExpectedToken)[] boundCases =
+        [
+            ("function f<T>(x: T): T<string> { return x; }", NodeSelector.FunctionReturn, "Generic TypeReference"),
+            ("function f(x: I): I { return x; } interface I {}", NodeSelector.FunctionReturn, "TypeReference"),
+            ("type T = [string];", NodeSelector.Root, "type-alias"),
+        ];
+        foreach ((string source, NodeSelector selector, string expectedToken) in boundCases)
+        {
+            SourceFile file = ParseAndBindSource(source);
+            Node typeNode = SelectTypeNode(file, selector);
+            var checker = new Checker { StrictNullChecks = true };
+            checker.InitializePrimitiveTypes();
+            try
+            {
+                _ = checker.GetTypeFromTypeNode(typeNode);
+            }
+            catch (NotSupportedException exception) when (
+                exception.Message.Contains(expectedToken, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            throw new InvalidDataException(
+                $"Expected explicit NotSupportedException containing '{expectedToken}' for bound: {source}");
+        }
+
         SourceFile declarationFile = ParseSource("type T = string | number;");
         Node declaration = declarationFile.Statements?.Nodes?[0]
             ?? throw new InvalidOperationException("Declaration fixture has no statement.");
@@ -275,7 +574,18 @@ internal static class Program
             throw new InvalidDataException("TryGetTypeFromTypeNode did not preserve the declaration type identity.");
         }
 
-        return cases.Length;
+        SourceFile tupleDeclarationFile = ParseSource("type T = [string, number];");
+        Node tupleDeclaration = tupleDeclarationFile.Statements?.Nodes?[0]
+            ?? throw new InvalidOperationException("Tuple declaration fixture has no statement.");
+        CheckerType tupleDirect = declarationChecker.GetTypeFromTypeNode(
+            NodeCasts.AsTypeAliasDeclaration(tupleDeclaration).Type!);
+        CheckerType? tupleAttached = declarationChecker.TryGetTypeFromTypeNode(tupleDeclaration);
+        if (!ReferenceEquals(tupleDirect, tupleAttached))
+        {
+            throw new InvalidDataException("TryGetTypeFromTypeNode did not preserve the tuple type identity.");
+        }
+
+        return cases.Length + boundCases.Length;
     }
 
     private static string ResolveUpstreamInternal(string[] args)
