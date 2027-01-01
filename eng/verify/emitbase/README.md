@@ -1,0 +1,44 @@
+<!--
+  Source: microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+  .reference/TypeScript/tsc/internal/compiler/{program.go,emitter.go}.
+  Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+  Apache-2.0 modifications: documents the Go Program.Emit byte-level verifier
+  for the guarded ESNext module and type-erasure emitter slice.
+-->
+
+# Emitbase verifier
+
+`EmitbaseVerifier` compiles the real `TypeScriptCS.Core` project and compares
+the guarded in-memory emitter against the real upstream Go
+`compiler.NewProgram(...).Emit(...)` output. The oracle uses virtual files,
+`NoLib`, `SkipModuleResolution`, and a memory `WriteFile` callback. It compares
+callback write order, `EmitResult.EmittedFiles` order, skip state, diagnostic
+codes, output paths, and exact UTF-8 bytes.
+
+The differential suite covers scripts and ESNext modules, verbatim preserved
+imports/re-exports, inline and declaration-only type imports/exports, synthetic
+empty exports, source-written empty imports/exports, `import.meta`, dynamic
+`import()`, import/export attributes, UTF-8 module specifiers, comments, CRLF
+and LF newlines, BOM, `OutDir`/`RootDir`, multiple files, `NoEmit`, `ForceEmit`,
+`NoEmitForJsFiles`, `.mts` to `.mjs`, forced module detection, isolated modules,
+and write-error diagnostic 5033.
+
+The checker boundary is verified explicitly. Without `verbatimModuleSyntax`,
+value-bearing imports, value re-exports, export assignments, export-equals, and
+value import-equals fail with `EmitUnsupportedException` because upstream
+ImportElision would require checker reference data. With
+`verbatimModuleSyntax`, those runtime module forms are preserved or elided by
+the real ESNext module transformer without checker decisions. Local checks also
+cover callback order, source identity, host storage, blocked outputs,
+cancellation, filtering, atomic preflight, and unsupported-feature messages.
+
+From the repository root:
+
+```powershell
+pwsh eng/verify/run.ps1 -Name emitbase `
+  -UpstreamRoot .reference/TypeScript/tsc/internal
+```
+
+The manifest uses `AssemblyName` `EmitbaseVerifier`, whose directory-specific
+identity matches the `InternalsVisibleTo` grant in the `Compiler/Emit` slice.

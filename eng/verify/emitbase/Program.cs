@@ -179,6 +179,43 @@ internal static class Program
             console.log(identity(label));
             """;
 
+        const string preservedModule = """
+            import defaultThing, { type Model, named as alias } from "./dep";
+            import * as ns from "./ns";
+            import "./side-effect";
+            export { defaultThing, alias, ns };
+            export { type Model, named as renamed } from "./dep";
+            export {} from "./empty";
+            export * from "./all";
+            export * as everything from "./all";
+            export default defaultThing as Model;
+            """;
+
+        const string typeOnlyModule = """
+            import type { Model } from "./model";
+            import { type Other } from "./other";
+            export type { Model } from "./model";
+            export { type Other } from "./other";
+            export type * from "./star";
+            export type * as Bundle from "./bundle";
+            export interface Shape { readonly label: string; }
+            """;
+
+        const string inlineTypesVerbatim = """
+            import { type Model } from "./model";
+            import d, { type Thing, value } from "./dep";
+            export { type Model } from "./model";
+            export { type Thing, value as renamed } from "./dep";
+            export default d(value);
+            """;
+
+        const string moduleComments = """
+            // module header
+            import { value } from "./dep"; // keep import
+            export { value as output }; /* keep export */
+            export {};
+            """;
+
         return
         [
             new EmitCase
@@ -332,6 +369,254 @@ internal static class Program
                 Files = [new OracleFile { Name = "/src/only.ts", Text = "const only: string = \"js\";\n" }],
                 EmitOnly = (byte)EmitOnly.OnlyJs,
             },
+            new EmitCase
+            {
+                Name = "esnext-preserved-imports-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = preservedModule }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-type-only-module-nonverbatim",
+                Files = [new OracleFile { Name = "/src/types-only.ts", Text = typeOnlyModule }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-type-export-with-runtime-values",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/values.ts",
+                        Text = """
+                            import type { Model } from "./model";
+                            export type { Model };
+                            export const value: Model | null = null;
+                            export class Box<T> {
+                              content: T;
+                              constructor(content: T) {
+                                this.content = content;
+                              }
+                            }
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-inline-types-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files = [new OracleFile { Name = "/src/inline.ts", Text = inlineTypesVerbatim }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-inline-types-nonverbatim",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/inline-erased.ts",
+                        Text = """
+                            import { type Model } from "./model";
+                            export { type Model } from "./model";
+                            export { type Local };
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-side-effect-star-reexports",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/reexports.ts",
+                        Text = """
+                            import "./side-effect";
+                            import type { Foo } from "./types";
+                            export type { Foo } from "./types";
+                            export * from "./all";
+                            export * as grouped from "./grouped";
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-export-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/empty-export.ts",
+                        Text = "export {};\nconst ordered: number = 1;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-export-nonverbatim",
+                Files = [new OracleFile { Name = "/src/empty-export-plain.ts", Text = "export {};\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-export-middle-nonverbatim",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/empty-export-order.ts",
+                        Text = "export {};\nconst ordered: number = 1;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-import-nonverbatim",
+                Files = [new OracleFile { Name = "/src/empty-import-plain.ts", Text = "import {} from \"./empty\";\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-reexport-nonverbatim",
+                Files = [new OracleFile { Name = "/src/empty-reexport-plain.ts", Text = "export {} from \"./empty\";\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-empty-export-comments-nonverbatim",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/empty-export-comments.ts",
+                        Text = "/* before empty */\nexport {}; // after empty\nconst ordered: number = 1;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-default-declarations",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/defaults.ts",
+                        Text = """
+                            export default class Box<T> {
+                              value: T;
+                              constructor(value: T) {
+                                this.value = value;
+                              }
+                            }
+                            export function make<T>(value: T): Box<T> {
+                              return new Box(value);
+                            }
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-import-meta-dynamic",
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/meta.ts",
+                        Text = """
+                            export const url: string = import.meta.url;
+                            export async function load(): Promise<string> {
+                              const module = await import("./dynamic");
+                              return module.default ?? url;
+                            }
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-import-equals-export-equals-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/equals.ts",
+                        Text = "import fs = require(\"fs\");\nexport import path = require(\"path\");\nexport = fs;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-isolated-script",
+                Options = new OracleOptions { VerbatimModuleSyntax = true, IsolatedModules = true },
+                Files = [new OracleFile { Name = "/src/isolated.ts", Text = "const isolated: number = 1;\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-utf8-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/unicode-module.ts",
+                        Text = "import { 值 } from \"./模块\";\nexport { 值 as café };\nexport {};\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-comments-crlf-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true, NewLine = (int)NewLineKind.CRLF },
+                Files = [new OracleFile { Name = "/src/module-comments.ts", Text = moduleComments }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-import-attributes-verbatim",
+                Options = new OracleOptions { VerbatimModuleSyntax = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/attributes.ts",
+                        Text = "import data from \"./data.json\" with { type: \"json\" };\nexport { data as default };\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-multifile-modules-outdir",
+                Options = new OracleOptions { VerbatimModuleSyntax = true, OutDir = "/out" },
+                Files =
+                [
+                    new OracleFile { Name = "/src/dep.ts", Text = "export const dependency: number = 7;\n" },
+                    new OracleFile
+                    {
+                        Name = "/src/main.ts",
+                        Text = "import { dependency } from \"./dep\";\nexport const result: number = dependency + 1;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "esnext-mts-forced-module",
+                Options = new OracleOptions { OutDir = "/out" },
+                Files = [new OracleFile { Name = "/src/native.mts", Text = "const native: number = 1;\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-force-module-detection",
+                Options = new OracleOptions { ModuleDetectionForce = true },
+                Files = [new OracleFile { Name = "/src/forced.ts", Text = "const forced: number = 1;\n" }],
+            },
+            new EmitCase
+            {
+                Name = "esnext-isolated-only-script",
+                Options = new OracleOptions { IsolatedModules = true },
+                Files = [new OracleFile { Name = "/src/isolated-only.ts", Text = "const isolatedOnly: number = 1;\n" }],
+            },
         ];
     }
 
@@ -370,13 +655,6 @@ internal static class Program
             (
                 new EmitCase
                 {
-                    Name = "unsupported-export-module",
-                    Files = [new OracleFile { Name = "/src/export.ts", Text = "export const value: number = 1;\n" }],
-                },
-                "Module source"),
-            (
-                new EmitCase
-                {
                     Name = "unsupported-import-module",
                     Files =
                     [
@@ -387,7 +665,112 @@ internal static class Program
                         },
                     ],
                 },
-                "Module source"),
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-default-import-nonverbatim",
+                    Files = [new OracleFile { Name = "/src/default-import.ts", Text = "import value from \"./other\";\n" }],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-namespace-import-nonverbatim",
+                    Files = [new OracleFile { Name = "/src/namespace-import.ts", Text = "import * as ns from \"./other\";\n" }],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-mixed-import-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/mixed-import.ts",
+                            Text = "import { type Foo, value } from \"./other\";\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-value-reexport-nonverbatim",
+                    Files = [new OracleFile { Name = "/src/reexport.ts", Text = "export { value } from \"./other\";\n" }],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-mixed-reexport-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/mixed-reexport.ts",
+                            Text = "export { type Foo, value } from \"./other\";\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-local-value-export-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/local-value-export.ts",
+                            Text = "const value: number = 1;\nexport { value };\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-export-default-expression-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/default-expression.ts",
+                            Text = "const value: number = 1;\nexport default value;\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-export-equals-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/export-equals.ts",
+                            Text = "const value: number = 1;\nexport = value;\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-import-equals-nonverbatim",
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/import-equals.ts",
+                            Text = "import fs = require(\"fs\");\n",
+                        },
+                    ],
+                },
+                "checker reference data"),
             (
                 new EmitCase
                 {
@@ -477,17 +860,9 @@ internal static class Program
                 new EmitCase
                 {
                     Name = "unsupported-module-extension",
-                    Files = [new OracleFile { Name = "/src/module.mts", Text = "const value: number = 1;\n" }],
+                    Files = [new OracleFile { Name = "/src/module.cts", Text = "const value: number = 1;\n" }],
                 },
-                ".ts extension"),
-            (
-                new EmitCase
-                {
-                    Name = "unsupported-force-module-detection",
-                    Files = [new OracleFile { Name = "/src/forced.ts", Text = "const value: number = 1;\n" }],
-                    UnsupportedOption = "forceModuleDetection",
-                },
-                "Forced module detection"),
+                ".ts and .mts"),
             (
                 new EmitCase
                 {
@@ -704,7 +1079,127 @@ internal static class Program
             }
         }
 
+        VerifyDifferentialInvariants(emitCase, local);
         return totalBytes;
+    }
+
+    private static void VerifyDifferentialInvariants(EmitCase emitCase, LocalOutcome local)
+    {
+        string FirstText() => Encoding.UTF8.GetString(local.Files[0].Bytes);
+
+        switch (emitCase.Name)
+        {
+            case "esnext-preserved-imports-verbatim":
+            {
+                string text = FirstText();
+                Require(text.Contains("import defaultThing, { named as alias } from \"./dep\";", StringComparison.Ordinal),
+                    "Verbatim mixed default/named import was not preserved.");
+                Require(text.Contains("import * as ns from \"./ns\";", StringComparison.Ordinal),
+                    "Verbatim namespace import was not preserved.");
+                Require(text.Contains("import \"./side-effect\";", StringComparison.Ordinal),
+                    "Verbatim side-effect import was not preserved.");
+                Require(text.Contains("export {} from \"./empty\";", StringComparison.Ordinal),
+                    "Verbatim empty re-export was not preserved.");
+                Require(text.Contains("export { defaultThing, alias, ns };", StringComparison.Ordinal),
+                    "Verbatim local named export was not preserved.");
+                Require(text.Contains("export * as everything from \"./all\";", StringComparison.Ordinal),
+                    "Verbatim namespace re-export was not preserved.");
+                break;
+            }
+            case "esnext-type-only-module-nonverbatim":
+            case "esnext-inline-types-nonverbatim":
+                Require(FirstText() == "export {};\n", $"{emitCase.Name} did not reduce to synthetic empty export.");
+                break;
+            case "esnext-type-export-with-runtime-values":
+            {
+                string text = FirstText();
+                Require(text.Contains("export const value = null;", StringComparison.Ordinal),
+                    "Runtime value export was not emitted.");
+                Require(text.Contains("export class Box {", StringComparison.Ordinal),
+                    "Runtime class export was not emitted.");
+                Require(!text.Contains("import type", StringComparison.Ordinal) &&
+                    !text.Contains("export type", StringComparison.Ordinal),
+                    "Type-only module syntax leaked into JavaScript.");
+                break;
+            }
+            case "esnext-inline-types-verbatim":
+            {
+                string text = FirstText();
+                Require(text.Contains("import {} from \"./model\";", StringComparison.Ordinal),
+                    "Verbatim inline type-only import did not become empty import.");
+                Require(text.Contains("import d, { value } from \"./dep\";", StringComparison.Ordinal),
+                    "Verbatim mixed import did not drop only its type specifier.");
+                Require(text.Contains("export {} from \"./model\";", StringComparison.Ordinal),
+                    "Verbatim inline type-only re-export did not become empty re-export.");
+                Require(text.Contains("export { value as renamed } from \"./dep\";", StringComparison.Ordinal),
+                    "Verbatim mixed re-export did not drop only its type specifier.");
+                Require(text.Contains("export default d(value);", StringComparison.Ordinal),
+                    "Verbatim default export expression was not preserved.");
+                break;
+            }
+            case "esnext-empty-export-verbatim":
+            {
+                string text = FirstText();
+                Require(text.StartsWith("export {};\nconst ordered = 1;\n", StringComparison.Ordinal),
+                    "Verbatim empty export was not preserved at its source position.");
+                Require(!text.Contains("\"use strict\";", StringComparison.Ordinal),
+                    "External module unexpectedly received a use-strict prologue.");
+                break;
+            }
+            case "esnext-empty-export-nonverbatim":
+            case "esnext-empty-import-nonverbatim":
+            case "esnext-empty-reexport-nonverbatim":
+                Require(FirstText() == "export {};\n",
+                    $"{emitCase.Name} did not emit the upstream synthetic empty export.");
+                break;
+            case "esnext-empty-export-middle-nonverbatim":
+                Require(FirstText() == "const ordered = 1;\nexport {};\n",
+                    "Empty export was not elided and restored at the end like upstream.");
+                break;
+            case "esnext-side-effect-star-reexports":
+            {
+                string text = FirstText();
+                Require(text.Contains("import \"./side-effect\";", StringComparison.Ordinal),
+                    "Side-effect import was not preserved.");
+                Require(text.Contains("export * from \"./all\";", StringComparison.Ordinal) &&
+                    text.Contains("export * as grouped from \"./grouped\";", StringComparison.Ordinal),
+                    "Star or namespace re-export was not preserved.");
+                break;
+            }
+            case "esnext-default-declarations":
+                Require(FirstText().Contains("export default class Box", StringComparison.Ordinal) &&
+                    FirstText().Contains("export function make", StringComparison.Ordinal),
+                    "Exported declarations were not preserved.");
+                break;
+            case "esnext-import-meta-dynamic":
+                Require(FirstText().Contains("import.meta.url", StringComparison.Ordinal) &&
+                    FirstText().Contains("import(\"./dynamic\")", StringComparison.Ordinal),
+                    "import.meta or dynamic import was not preserved.");
+                break;
+            case "esnext-import-equals-export-equals-verbatim":
+                Require(FirstText() == "export {};\n", "ESNext import=/export= were not elided into empty export.");
+                break;
+            case "esnext-mts-forced-module":
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/out/native.mjs",
+                    ".mts output path did not map to .mjs.");
+                Require(FirstText().Contains("export {};", StringComparison.Ordinal),
+                    ".mts forced module did not retain its module marker.");
+                break;
+            case "esnext-force-module-detection":
+                Require(FirstText().Contains("export {};", StringComparison.Ordinal) &&
+                    !FirstText().Contains("\"use strict\";", StringComparison.Ordinal),
+                    "Forced module detection did not emit an external module.");
+                break;
+            case "esnext-multifile-modules-outdir":
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/out/main.js" &&
+                    local.Files[1].Name == "/out/dep.js",
+                    "Multi-file module write order did not match reverse single-threaded emit.");
+                break;
+            case "esnext-isolated-script":
+                Require(FirstText().StartsWith("\"use strict\";\n", StringComparison.Ordinal),
+                    "Isolated global script did not receive a use-strict prologue.");
+                break;
+        }
     }
 
     private static string BuildByteMismatch(string caseName, LocalOutput localFile, byte[] oracleBytes)
@@ -843,6 +1338,21 @@ internal static class Program
             options.NoEmitHelpers = Tristate.TSTrue;
         }
 
+        if (source.VerbatimModuleSyntax)
+        {
+            options.VerbatimModuleSyntax = Tristate.TSTrue;
+        }
+
+        if (source.IsolatedModules)
+        {
+            options.IsolatedModules = Tristate.TSTrue;
+        }
+
+        if (source.ModuleDetectionForce)
+        {
+            options.ModuleDetection = ModuleDetectionKind.Force;
+        }
+
         switch (emitCase.UnsupportedOption)
         {
             case "sourceMap":
@@ -856,9 +1366,6 @@ internal static class Program
                 break;
             case "noEmitOnError":
                 options.NoEmitOnError = Tristate.TSTrue;
-                break;
-            case "forceModuleDetection":
-                options.ModuleDetection = ModuleDetectionKind.Force;
                 break;
             case "incremental":
                 options.Incremental = Tristate.TSTrue;
@@ -1231,6 +1738,9 @@ internal sealed class OracleOptions
     public bool NoEmitForJsFiles { get; set; }
     public bool EmitBom { get; set; }
     public bool NoEmitHelpers { get; set; }
+    public bool VerbatimModuleSyntax { get; set; }
+    public bool IsolatedModules { get; set; }
+    public bool ModuleDetectionForce { get; set; }
 }
 
 internal sealed class OracleFile

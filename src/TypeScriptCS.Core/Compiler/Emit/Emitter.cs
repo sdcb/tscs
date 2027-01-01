@@ -10,7 +10,9 @@ using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Printer.Writer;
 using TypeScriptCS.TsPath;
+using TypeScriptCS.Transformer.ModuleSyntax;
 using TypeScriptCS.Transformer.TypeScript;
+using TypeScriptCS.Transformer.Visitor;
 using AstTools = TypeScriptCS.Ast.Ast;
 using PrinterClass = TypeScriptCS.Printer.Emit.Printer;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
@@ -124,19 +126,39 @@ internal sealed class Emitter
     {
         // Upstream getScriptTransformers runs type erasure, runtime syntax,
         // downleveling, use-strict, module emit, and const-enum inlining. The
-        // guards below prove the intervening stages are identity transforms for
-        // this input before invoking the real TypeEraserTransformer.
-        SupportedSubset.ValidateSourceFile(sourceFile);
-        var typeEraser = new TypeEraserTransformer(_host.Options, emitContext);
-        sourceFile = typeEraser.TransformSourceFile(sourceFile);
-        SupportedSubset.ValidateTransformedSourceFile(sourceFile);
-
+        // guards prove runtime syntax, decorators, JSX, downleveling, and
+        // const-enum inlining are identity for this input. The remaining stages
+        // use the real type eraser and merged ESNext module syntax transformer
+        // in the same order as upstream.
+        CompilerOptions options = _host.Options;
+        SupportedSubset.ValidateSourceFile(sourceFile, options);
         ModuleKind format = _host.GetEmitModuleFormatOfFile(sourceFile);
+        SupportedSubset.ValidateModuleFormat(format, sourceFile);
+
+        var typeEraser = new TypeEraserTransformer(options, emitContext);
+        sourceFile = typeEraser.TransformSourceFile(sourceFile);
+
+        if (!options.VerbatimModuleSyntax.IsTrue())
+        {
+            sourceFile = new EmptyNamedModuleElisionTransformer(options, emitContext)
+                .TransformSourceFile(sourceFile);
+        }
+
         sourceFile = UseStrictTransformer.TransformSourceFile(
             sourceFile,
-            _host.Options,
+            options,
             format,
             emitContext);
+
+        var moduleOptions = new TransformOptions
+        {
+            Context = emitContext,
+            CompilerOptions = options,
+            GetEmitModuleFormatOfFile = _ => format,
+            CaseSensitivity = _host.CaseSensitivity,
+        };
+        sourceFile = new ESModuleTransformer(moduleOptions).TransformSourceFile(sourceFile);
+        SupportedSubset.ValidateTransformedSourceFile(sourceFile);
         return sourceFile;
     }
 
@@ -270,7 +292,10 @@ internal static class EmitterDriver
             if (emitter.Paths.JsFilePath.AsString().Length != 0 &&
                 (options.ForceEmit || !host.IsEmitBlocked(emitter.Paths.JsFilePath)))
             {
-                SupportedSubset.ValidateSourceFile(sourceFile);
+                SupportedSubset.ValidateSourceFile(sourceFile, host.Options);
+                SupportedSubset.ValidateModuleFormat(
+                    host.GetEmitModuleFormatOfFile(sourceFile),
+                    sourceFile);
             }
 
             emitters.Add(emitter);

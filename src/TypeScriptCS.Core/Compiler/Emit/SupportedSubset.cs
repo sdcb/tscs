@@ -1,8 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/compiler/emitter.go (getScriptTransformers and emit guards).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: defines the exact syntax and option boundary of the
-// type-erasure-plus-printer slice so later transformers fail explicitly.
+// Apache-2.0 modifications: defines the exact syntax, checker dependency, and
+// option boundary of the type-erasure-plus-ESNext-module emit slice so missing
+// transformers fail explicitly.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -37,20 +38,9 @@ internal static class SupportedSubset
                 "Only ESNext module emit is supported; CommonJS and other module transformers are not available.");
         }
 
-        if (options.GetEmitModuleDetectionKind() == ModuleDetectionKind.Force)
-        {
-            throw new EmitUnsupportedException(
-                "Forced module detection requires the module transformer and is not supported.");
-        }
-
         if (options.OutFile.Value.Length != 0)
         {
             throw new EmitUnsupportedException("OutFile bundle emit is not supported.");
-        }
-
-        if (options.GetIsolatedModules())
-        {
-            throw new EmitUnsupportedException("IsolatedModules and VerbatimModuleSyntax are not supported.");
         }
 
         if (options.ExperimentalDecorators.IsTrue() || options.EmitDecoratorMetadata.IsTrue())
@@ -93,9 +83,10 @@ internal static class SupportedSubset
     }
 
     /// <summary>Validates one source file against the exact syntax handled by this slice.</summary>
-    internal static void ValidateSourceFile(SourceFile sourceFile)
+    internal static void ValidateSourceFile(SourceFile sourceFile, CompilerOptions options)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
+        ArgumentNullException.ThrowIfNull(options);
 
         if (sourceFile.ScriptKind != ScriptKind.TS)
         {
@@ -103,26 +94,39 @@ internal static class SupportedSubset
                 $"Only ScriptKind.TS source files are supported; found {sourceFile.ScriptKind}.");
         }
 
-        if (!sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionTs))
+        if (!sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionTs) &&
+            !sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionMts))
         {
             throw new EmitUnsupportedException(
-                $"Only files with the .ts extension are supported; found '{sourceFile.FileName.AsString()}'.");
+                $"Only .ts and .mts source files are supported; found '{sourceFile.FileName.AsString()}'.");
         }
 
-        if (AstTools.IsExternalModule(sourceFile) || sourceFile.CommonJSModuleIndicator is not null)
+        if (sourceFile.CommonJSModuleIndicator is not null)
         {
             throw new EmitUnsupportedException(
-                $"Module source '{sourceFile.FileName.AsString()}' requires import elision or module emit, which are not implemented.");
+                $"CommonJS module source '{sourceFile.FileName.AsString()}' is not supported by the ESNext module slice.");
         }
 
-        ValidateSyntaxTree(sourceFile, "source");
+        ValidateUnsupportedSyntax(sourceFile, "source");
+        ValidateModuleDependencyBoundary(sourceFile, options);
+    }
+
+    /// <summary>Ensures the host selected an ES module output format rather than a missing module transformer.</summary>
+    internal static void ValidateModuleFormat(ModuleKind format, SourceFile sourceFile)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFile);
+        if ((int)format < (int)ModuleKind.ES2015)
+        {
+            throw new EmitUnsupportedException(
+                $"CommonJS, AMD, UMD, and System emit formats are not supported for '{sourceFile.FileName.AsString()}'.");
+        }
     }
 
     /// <summary>Validates transformed syntax so unhandled TypeScript forms cannot reach the printer.</summary>
     internal static void ValidateTransformedSourceFile(SourceFile sourceFile)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
-        ValidateSyntaxTree(sourceFile, "transformed source");
+        ValidateUnsupportedSyntax(sourceFile, "transformed source");
 
         Walk(sourceFile, node =>
         {
@@ -137,10 +141,69 @@ internal static class SupportedSubset
                 throw new EmitUnsupportedException(
                     $"TypeScript modifier remains after transformation on {node.KindString()} in '{sourceFile.FileName.AsString()}'.");
             }
+
+            switch (node)
+            {
+                case ImportEqualsDeclaration:
+                    throw new EmitUnsupportedException(
+                        $"import-equals syntax remains after ESNext module transformation in '{sourceFile.FileName.AsString()}'.");
+                case NamespaceExportDeclaration:
+                    throw new EmitUnsupportedException(
+                        $"namespace export declaration remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                case ExportAssignment exportAssignment when exportAssignment.IsExportEquals:
+                    throw new EmitUnsupportedException(
+                        $"export-equals syntax remains after ESNext module transformation in '{sourceFile.FileName.AsString()}'.");
+                case ImportDeclaration { ImportClause: ImportClause importClause }:
+                    if (NodeAccessors.IsTypeOnly(importClause))
+                    {
+                        throw new EmitUnsupportedException(
+                            $"Type-only import clause remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                    }
+
+                    if (importClause.NamedBindings is NamedImports { Elements.Nodes: { } importElements })
+                    {
+                        foreach (Node element in importElements)
+                        {
+                            if (element is ImportSpecifier { IsTypeOnly: true })
+                            {
+                                throw new EmitUnsupportedException(
+                                    $"Type-only import specifier remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                            }
+                        }
+                    }
+
+                    break;
+                case ImportSpecifier { IsTypeOnly: true }:
+                    throw new EmitUnsupportedException(
+                        $"Type-only import specifier remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                case ExportDeclaration exportDeclaration:
+                    if (exportDeclaration.IsTypeOnly)
+                    {
+                        throw new EmitUnsupportedException(
+                            $"Type-only export declaration remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                    }
+
+                    if (exportDeclaration.ExportClause is NamedExports { Elements.Nodes: { } exportElements })
+                    {
+                        foreach (Node element in exportElements)
+                        {
+                            if (element is ExportSpecifier { IsTypeOnly: true })
+                            {
+                                throw new EmitUnsupportedException(
+                                    $"Type-only export specifier remains after transformation in '{sourceFile.FileName.AsString()}'.");
+                            }
+                        }
+                    }
+
+                    break;
+                case ExportSpecifier { IsTypeOnly: true }:
+                    throw new EmitUnsupportedException(
+                        $"Type-only export specifier remains after transformation in '{sourceFile.FileName.AsString()}'.");
+            }
         });
     }
 
-    private static void ValidateSyntaxTree(SourceFile sourceFile, string context)
+    private static void ValidateUnsupportedSyntax(SourceFile sourceFile, string context)
     {
         Walk(sourceFile, node =>
         {
@@ -148,8 +211,7 @@ internal static class SupportedSubset
             {
                 Kind.EnumDeclaration or Kind.EnumMember => "enum runtime transform",
                 Kind.ModuleDeclaration => "namespace runtime transform",
-                Kind.ImportDeclaration or Kind.ImportEqualsDeclaration or Kind.ExportDeclaration or Kind.ExportAssignment
-                    => "import elision or module syntax transform",
+                Kind.NamespaceExportDeclaration => "namespace export declaration transform",
                 Kind.Decorator => "decorator transform",
                 Kind.JsxElement or Kind.JsxSelfClosingElement or Kind.JsxOpeningElement or Kind.JsxClosingElement or
                     Kind.JsxFragment or Kind.JsxAttributes or Kind.JsxAttribute or Kind.JsxExpression or Kind.JsxText or
@@ -163,10 +225,10 @@ internal static class SupportedSubset
                     $"{reason} is required by {node.KindString()} in {context} '{sourceFile.FileName.AsString()}'.");
             }
 
-            if (AstTools.HasSyntacticModifier(node, ModifierFlags.Export | ModifierFlags.Decorator))
+            if (AstTools.HasSyntacticModifier(node, ModifierFlags.Decorator))
             {
                 throw new EmitUnsupportedException(
-                    $"export or decorator syntax on {node.KindString()} requires an unimplemented transform in {context} '{sourceFile.FileName.AsString()}'.");
+                    $"decorator syntax on {node.KindString()} requires an unimplemented transform in {context} '{sourceFile.FileName.AsString()}'.");
             }
 
             if (node.Kind == Kind.Parameter &&
@@ -188,13 +250,133 @@ internal static class SupportedSubset
                 throw new EmitUnsupportedException(
                     $"using declarations require an unimplemented transform in {context} '{sourceFile.FileName.AsString()}'.");
             }
+        });
+    }
 
-            if (node.Kind == Kind.MetaProperty && AstTools.IsImportMeta(node))
+    private static void ValidateModuleDependencyBoundary(SourceFile sourceFile, CompilerOptions options)
+    {
+        if (options.VerbatimModuleSyntax.IsTrue())
+        {
+            // With verbatimModuleSyntax enabled, upstream skips ImportElision
+            // and const-enum inlining, so ESNext module syntax in this slice is
+            // independent of checker-resolved references.
+            return;
+        }
+
+        Walk(sourceFile, node =>
+        {
+            switch (node)
             {
-                throw new EmitUnsupportedException(
-                    $"import.meta requires module emit in {context} '{sourceFile.FileName.AsString()}'.");
+                case ImportDeclaration importDeclaration:
+                    ValidateNonVerbatimImportDeclaration(importDeclaration, sourceFile);
+                    break;
+                case ImportEqualsDeclaration importEquals:
+                    if (!importEquals.IsTypeOnly)
+                    {
+                        throw CheckerRequired(
+                            "a value import-equals declaration",
+                            "verbatimModuleSyntax",
+                            sourceFile);
+                    }
+
+                    break;
+                case ExportDeclaration exportDeclaration:
+                    ValidateNonVerbatimExportDeclaration(exportDeclaration, sourceFile);
+                    break;
+                case ExportAssignment:
+                    throw CheckerRequired(
+                        "an export assignment",
+                        "verbatimModuleSyntax",
+                        sourceFile);
             }
         });
+    }
+
+    private static void ValidateNonVerbatimImportDeclaration(
+        ImportDeclaration importDeclaration,
+        SourceFile sourceFile)
+    {
+        if (importDeclaration.ImportClause is not ImportClause importClause)
+        {
+            // Side-effect-only imports are preserved by upstream ImportElision.
+            return;
+        }
+
+        if (NodeAccessors.IsTypeOnly(importClause))
+        {
+            return;
+        }
+
+        if (importClause.Name is not null)
+        {
+            throw CheckerRequired("a default import binding", "verbatimModuleSyntax", sourceFile);
+        }
+
+        if (importClause.NamedBindings is not NamedImports namedImports)
+        {
+            throw CheckerRequired("a namespace import binding", "verbatimModuleSyntax", sourceFile);
+        }
+
+        Node[]? elements = namedImports.Elements?.Nodes;
+        if (elements is null || elements.Length == 0)
+        {
+            // Source-written import {} is removed by the checker-independent
+            // empty-named-module elision stage before module syntax emission.
+            return;
+        }
+
+        foreach (Node element in elements)
+        {
+            if (element is not ImportSpecifier { IsTypeOnly: true })
+            {
+                throw CheckerRequired("a value import specifier", "verbatimModuleSyntax", sourceFile);
+            }
+        }
+    }
+
+    private static void ValidateNonVerbatimExportDeclaration(
+        ExportDeclaration exportDeclaration,
+        SourceFile sourceFile)
+    {
+        if (exportDeclaration.IsTypeOnly || exportDeclaration.ExportClause is null)
+        {
+            return;
+        }
+
+        if (exportDeclaration.ExportClause is NamespaceExport)
+        {
+            return;
+        }
+
+        if (exportDeclaration.ExportClause is not NamedExports namedExports)
+        {
+            throw CheckerRequired("a value export clause", "verbatimModuleSyntax", sourceFile);
+        }
+
+        Node[]? elements = namedExports.Elements?.Nodes;
+        if (elements is null || elements.Length == 0)
+        {
+            // Source-written export {} is removed by the checker-independent
+            // empty-named-module elision stage before module syntax emission.
+            return;
+        }
+
+        foreach (Node element in elements)
+        {
+            if (element is not ExportSpecifier { IsTypeOnly: true })
+            {
+                throw CheckerRequired("a value export specifier", "verbatimModuleSyntax", sourceFile);
+            }
+        }
+    }
+
+    private static EmitUnsupportedException CheckerRequired(
+        string construct,
+        string option,
+        SourceFile sourceFile)
+    {
+        return new EmitUnsupportedException(
+            $"ImportElision for {construct} in '{sourceFile.FileName.AsString()}' requires checker reference data; enable {option} to preserve or omit it without checker resolution.");
     }
 
     private static void Walk(Node node, Action<Node> inspect)

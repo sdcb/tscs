@@ -24,16 +24,19 @@ import (
 )
 
 type oracleOptions struct {
-	Target           int32  `json:"target"`
-	Module           int32  `json:"module"`
-	NewLine          int32  `json:"newLine"`
-	RemoveComments   bool   `json:"removeComments"`
-	OutDir           string `json:"outDir"`
-	RootDir          string `json:"rootDir"`
-	NoEmit           bool   `json:"noEmit"`
-	NoEmitForJsFiles bool   `json:"noEmitForJsFiles"`
-	EmitBOM          bool   `json:"emitBom"`
-	NoEmitHelpers    bool   `json:"noEmitHelpers"`
+	Target               int32  `json:"target"`
+	Module               int32  `json:"module"`
+	NewLine              int32  `json:"newLine"`
+	RemoveComments       bool   `json:"removeComments"`
+	OutDir               string `json:"outDir"`
+	RootDir              string `json:"rootDir"`
+	NoEmit               bool   `json:"noEmit"`
+	NoEmitForJsFiles     bool   `json:"noEmitForJsFiles"`
+	EmitBOM              bool   `json:"emitBom"`
+	NoEmitHelpers        bool   `json:"noEmitHelpers"`
+	VerbatimModuleSyntax bool   `json:"verbatimModuleSyntax"`
+	IsolatedModules      bool   `json:"isolatedModules"`
+	ModuleDetectionForce bool   `json:"moduleDetectionForce"`
 }
 
 type oracleFile struct {
@@ -77,21 +80,26 @@ func run(req oracleRequest) (oracleResult, error) {
 	}
 
 	opts := &core.CompilerOptions{
-		NoLib:            core.TSTrue,
-		Target:           core.ScriptTarget(req.Options.Target),
-		Module:           core.ModuleKind(req.Options.Module),
-		NewLine:          core.NewLineKind(req.Options.NewLine),
-		RemoveComments:   tristate(req.Options.RemoveComments),
-		NoEmit:           tristate(req.Options.NoEmit),
-		NoEmitForJsFiles: tristate(req.Options.NoEmitForJsFiles),
-		EmitBOM:          tristate(req.Options.EmitBOM),
-		NoEmitHelpers:    tristate(req.Options.NoEmitHelpers),
+		NoLib:                core.TSTrue,
+		Target:               core.ScriptTarget(req.Options.Target),
+		Module:               core.ModuleKind(req.Options.Module),
+		NewLine:              core.NewLineKind(req.Options.NewLine),
+		RemoveComments:       tristate(req.Options.RemoveComments),
+		NoEmit:               tristate(req.Options.NoEmit),
+		NoEmitForJsFiles:     tristate(req.Options.NoEmitForJsFiles),
+		EmitBOM:              tristate(req.Options.EmitBOM),
+		NoEmitHelpers:        tristate(req.Options.NoEmitHelpers),
+		VerbatimModuleSyntax: tristate(req.Options.VerbatimModuleSyntax),
+		IsolatedModules:      tristate(req.Options.IsolatedModules),
 	}
 	if req.Options.OutDir != "" {
 		opts.OutDir = tspath.RootedDirectoryPathFromNormalized(req.Options.OutDir)
 	}
 	if req.Options.RootDir != "" {
 		opts.RootDir = tspath.RootedDirectoryPathFromNormalized(req.Options.RootDir)
+	}
+	if req.Options.ModuleDetectionForce {
+		opts.ModuleDetection = core.ModuleDetectionKindForce
 	}
 
 	files := make(map[string]string, len(req.Files))

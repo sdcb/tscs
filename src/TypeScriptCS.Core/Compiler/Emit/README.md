@@ -13,13 +13,15 @@ This directory ports the JavaScript emit driver from upstream
 `internal/compiler/emitter.go` and the emit-entry part of `program.go`. It is a
 deliberately narrow slice: it closes the path from parsed TypeScript source to
 JavaScript text in memory using the repository's real `Parser`,
-`TypeEraserTransformer`, `Printer`, `TextWriter`, and AST node factory.
+`TypeEraserTransformer`, merged ESNext `ESModuleTransformer`, `Printer`,
+`TextWriter`, and AST node factory.
 
-It is not a complete transpiler. The upstream transformer chain includes import
-elision, runtime syntax lowering, decorators, JSX, downleveling, module emit,
-const-enum inlining, and checker-backed resolution. Those stages are absent.
-`SupportedSubset` therefore rejects every input or option that would require
-them instead of printing TypeScript syntax as if it were JavaScript.
+It is not a complete transpiler. The upstream transformer chain includes
+checker-backed import elision, runtime syntax lowering, decorators, JSX,
+downleveling, non-ESNext module emit, const-enum inlining, and checker-backed
+resolution. Those stages are absent. `SupportedSubset` therefore rejects every
+input or option whose emitted bytes would depend on them instead of printing
+TypeScript syntax as if it were JavaScript.
 
 ## Execution order
 
@@ -37,9 +39,12 @@ them instead of printing TypeScript syntax as if it were JavaScript.
    reverse source order, while `CombineEmitResults` preserves source order in
    `EmitResult.EmittedFiles`.
 6. For each emitter, create one `EmitContext`, run the real
-   `TypeEraserTransformer`, verify that no TypeScript-only node or modifier
-   survived, apply the upstream `UseStrictTransformer` prologue rule in the
-   same context, and print with the real `Printer` into a `TextWriter`.
+   `TypeEraserTransformer`, apply the upstream `UseStrictTransformer` prologue
+   rule, and then run the merged `Transformer.ModuleSyntax.ESModuleTransformer`
+   in the same context. Calling the module stage directly preserves upstream
+   transformer order, where `UseStrict` precedes the module transformer. Verify
+   that no TypeScript-only node, modifier, or type-only import/export marker
+   survived, and print with the real `Printer` into a `TextWriter`.
 7. Append the upstream printer newline, optionally add the UTF-8 BOM, invoke
    the write callback or `EmitHost.WriteFile`, and record write failures as
    diagnostic 5033, matching `Could_not_write_file_0_Colon_1`.
@@ -47,15 +52,18 @@ them instead of printing TypeScript syntax as if it were JavaScript.
 `UseStrictTransformer` reproduces
 `internal/transformers/estransforms/usestrict.go` and `EnsureUseStrict` from
 `internal/printer/factory.go` because target `ESNext` skips the downlevel
-transformers but still runs the strict-prologue stage.
+transformers but still runs the strict-prologue stage. External ES modules do
+not receive a `"use strict"` prologue, matching upstream `UseStrict`.
 
 ## Supported boundary
 
-- Input is a non-declaration `.ts` file with `ScriptKind.TS`.
-- The file is a script, not an external or CommonJS module. Import, export,
-  `import.meta`, and module-detection forcing are rejected.
-- Effective target and module kind are `ESNext`. Downleveling and non-ESNext
-  module transforms are rejected.
+- Input is a non-declaration `.ts` or `.mts` file with `ScriptKind.TS`.
+- Both global scripts and real ESNext modules are supported. External modules,
+  `import.meta`, dynamic `import()`, forced module detection, and `.mts` module
+  output to `.mjs` are accepted when the emitted format is ES2015 or newer.
+- Effective target and module kind are `ESNext`, and the host-selected file
+  format must be ES2015 or newer. Downleveling and CommonJS-family module
+  transforms are rejected.
 - TypeScript syntax supported by the real type eraser is accepted: type
   declarations, annotations, generics, `as`/`satisfies`/non-null assertions,
   accessibility modifiers, overloads, `this` parameters, `implements`, ambient
@@ -64,9 +72,29 @@ transformers but still runs the strict-prologue stage.
 - Runtime JavaScript syntax at `ESNext` is preserved, including classes,
   async/await, optional chaining, nullish coalescing, template literals,
   destructuring, Unicode identifiers, and comments.
+- With `verbatimModuleSyntax`, upstream skips checker-backed import elision and
+  const-enum inlining. Runtime default, named, namespace, side-effect, and
+  re-export forms are preserved without checker results. Inline `type`
+  specifiers are erased by the real type eraser; `import {} from`,
+  `export {}`, and `export {} from` remain in source order. `import =` and
+  `export =` are elided by the ESNext module stage.
+- Without `verbatimModuleSyntax`, module syntax is accepted only where Go
+  ImportElision is provably checker-independent on this slice: side-effect
+  imports, fully type-only imports or import specifiers, fully type-only export
+  declarations or specifiers, `export *`, `export * as ns`, declarations with
+  `export`/`export default` modifiers, `import.meta`, and dynamic imports.
+  Type-only imports and exports which remove the last module indicator cause
+  the module stage to append the same synthetic `export {};` as upstream.
+  Source-written empty named imports/exports are removed by the checker-independent
+  `EmptyNamedModuleElisionTransformer`; empty export declarations are then
+  restored at the end with the same synthetic `export {};` when needed.
+- Checker-dependent value bindings are rejected unless `verbatimModuleSyntax`
+  is enabled: default/namespace/value named imports, value export specifiers,
+  `export default <expression>`, `export =`, and value `import =`.
 - Supported emit controls are `All`, `OnlyJs`, `TargetSourceFiles`,
   `ForceEmit`, `WriteFile`, `NoEmit`, `NoEmitForJsFiles`, `OutDir`, `RootDir`,
-  `RemoveComments`, `NewLine`, `EmitBOM`, and `NoEmitHelpers`.
+  `RemoveComments`, `NewLine`, `EmitBOM`, `NoEmitHelpers`, `VerbatimModuleSyntax`,
+  `IsolatedModules`, and forced module detection.
 - The in-memory host suppresses declaration files, external-library files,
   referenced-project files, and blocked output paths, and retains outputs in
   write order as well as by normalized path.
@@ -77,20 +105,22 @@ The following options or constructs throw `EmitUnsupportedException`:
 
 - enums and enum members, namespaces/modules, parameter properties, and
   auto-accessor fields;
-- decorators, JSX, `using` declarations, and `import.meta`;
-- import/export declarations and all module sources or forced module detection;
-- `ScriptKind.JS`, `JSX`, `TSX`, `JSON`, declaration files, `.mts`, and `.cts`;
-- targets other than `ESNext`, module kinds other than `ESNext`, `OutFile`,
-  isolated modules, verbatim module syntax, and import helpers;
+- decorators, JSX, `using` declarations, namespace export declarations, and
+  CommonJS module indicators;
+- checker-dependent import elision forms without `verbatimModuleSyntax`, as
+  listed above;
+- `ScriptKind.JS`, `JSX`, `TSX`, `JSON`, declaration files, and `.cts`;
+- targets other than `ESNext`, module kinds other than `ESNext`, non-ES module
+  file formats, `OutFile`, and import helpers;
 - declaration emit, declaration maps, source maps, inline source maps, and
   inline sources;
 - relative import extension rewriting, incremental builds, build mode, and
   `NoEmitOnError` diagnostics;
 - content-mapped files, and declaration-only or builder-signature emit modes.
 
-The missing upstream stages are import elision, runtime syntax lowering,
-legacy and standard decorator transforms, JSX transforms, all ES downlevel
-transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms, const-enum
-inlining, checker/emit-resolver integration, declaration transformers, source
-map generation, content mappers, project-reference redirection, build-info
-emit, tracing, and the parallel checker/emit scheduler.
+The missing upstream stages are checker-backed `ImportElision`, runtime syntax
+lowering, legacy and standard decorator transforms, JSX transforms, all ES
+downlevel transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms,
+const-enum inlining, checker/emit-resolver integration, declaration
+transformers, source-map generation, content mappers, project-reference
+redirection, build-info emit, tracing, and the parallel checker/emit scheduler.
