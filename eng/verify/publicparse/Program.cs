@@ -30,6 +30,10 @@ internal static class Program
     private const string TsUnicodeClassSource =
         "export class 模型 {\n    public readonly 名字: string = \"🦀\";\n" +
         "    greet(value: number): number {\n        return value + 1;\n    }\n}\n";
+    private const string TsDecoratedUnicodeSource =
+        "@sealed\nexport class 模型 {\n    @log(\"名字\")\n    value: number = 1;\n" +
+        "    method(@inject input: number): number {\n        return input + 1;\n    }\n}\n";
+    private const string DecoratorTrailingPropertySource = "class C { value @late = 1; }";
     private const string MissingSemicolonSource = "1 2";
     private const string UnterminatedStringSource = "const x = \"🦀";
     private const string UnicodeDiagnosticSource = "名字 2";
@@ -71,7 +75,7 @@ internal static class Program
             VerifyStableReadOnlyViews();
             VerifyExplicitFailures();
             Console.WriteLine(FormattableString.Invariant(
-                $"PASS public parsing API (6 Go baselines, {baselineNodes} nodes, 3 diagnostics, stable read-only views, explicit failures, AOT-safe)"));
+                $"PASS public parsing API (7 Go baselines, {baselineNodes} nodes, 5 diagnostics, stable read-only views, explicit failures, AOT-safe)"));
             return 0;
         }
         catch (Exception exception)
@@ -168,6 +172,12 @@ internal static class Program
             "/oracle/model.ts",
             ScriptKind.TS,
             ExpectedTsUnicodeClassTree());
+        nodeCount += VerifyBaseline(
+            "ts-decorated-unicode",
+            TsDecoratedUnicodeSource,
+            "/oracle/decorated.ts",
+            ScriptKind.TS,
+            ExpectedTsDecoratedUnicodeTree());
         return nodeCount;
     }
 
@@ -228,6 +238,30 @@ internal static class Program
             range: new TextRange(0, 6),
             message: "Unexpected keyword or identifier.",
             label: "unicode-diagnostic");
+
+        ParsedSourceFile decoratorDiagnostic = SourceParser.ParseSourceFile(
+            DecoratorTrailingPropertySource,
+            "/oracle/decorator-trailing.ts",
+            ScriptKind.TS);
+        _ = AssertTree(
+            decoratorDiagnostic.Root,
+            ExpectedDecoratorTrailingPropertyTree(),
+            "decorator-trailing-property");
+        Check(decoratorDiagnostic.Diagnostics.Count == 2, "decorator-trailing-property: expected 2 diagnostics");
+        ExpectDiagnostic(
+            decoratorDiagnostic.Diagnostics[0],
+            code: 1436,
+            category: Category.Error,
+            range: new TextRange(16, 17),
+            message: "Decorators must precede the name and all keywords of property declarations.",
+            label: "decorator-trailing-property/0");
+        ExpectDiagnostic(
+            decoratorDiagnostic.Diagnostics[1],
+            code: 1146,
+            category: Category.Error,
+            range: new TextRange(21, 21),
+            message: "Declaration expected.",
+            label: "decorator-trailing-property/1");
     }
 
     private static void ExpectSingleDiagnostic(
@@ -239,7 +273,17 @@ internal static class Program
         string label)
     {
         Check(diagnostics.Count == 1, $"{label}: expected 1 diagnostic, got {diagnostics.Count}");
-        ParseDiagnostic diagnostic = diagnostics[0];
+        ExpectDiagnostic(diagnostics[0], code, category, range, message, label);
+    }
+
+    private static void ExpectDiagnostic(
+        ParseDiagnostic diagnostic,
+        int code,
+        Category category,
+        TextRange range,
+        string message,
+        string label)
+    {
         Check(diagnostic.Code == code, $"{label}: diagnostic code was {diagnostic.Code}");
         Check(diagnostic.Category == category, $"{label}: diagnostic category was {diagnostic.Category}");
         Check(diagnostic.Range == range, $"{label}: diagnostic range was {diagnostic.Range.Pos}..{diagnostic.Range.End}");
@@ -285,13 +329,6 @@ internal static class Program
 
     private static void VerifyExplicitFailures()
     {
-        NotSupportedException unsupported = ExpectThrows<NotSupportedException>(
-            () => SourceParser.ParseSourceFile("@dec class C {}", "/oracle/decorator.ts", ScriptKind.TS),
-            "unmigrated decorator expression should fail explicitly");
-        Check(
-            unsupported.Message.Contains("Decorator expressions", StringComparison.Ordinal),
-            "explicit unsupported failure lost the production parser reason");
-
         InvalidOperationException unknownKind = ExpectThrows<InvalidOperationException>(
             () => SourceParser.ParseSourceFile(string.Empty, "/oracle/unknown.ts", ScriptKind.Unknown),
             "unknown script kind should be rejected");
@@ -575,6 +612,119 @@ internal static class Program
                                 N(Kind.PlusToken, 122, 124),
                                 N(Kind.NumericLiteral, 124, 126)))))),
             N(Kind.EndOfFile, 135, 136));
+    }
+
+    private static ExpectedNode ExpectedTsDecoratedUnicodeTree()
+    {
+        return N(
+            Kind.SourceFile,
+            0,
+            150,
+            N(
+                Kind.ClassDeclaration,
+                0,
+                149,
+                N(
+                    Kind.Decorator,
+                    0,
+                    7,
+                    N(Kind.Identifier, 1, 7, NodeFlags.DecoratorContext)),
+                N(Kind.ExportKeyword, 7, 14),
+                N(Kind.Identifier, 20, 27),
+                N(
+                    Kind.PropertyDeclaration,
+                    29,
+                    71,
+                    NodeFlags.AwaitContext,
+                    N(
+                        Kind.Decorator,
+                        29,
+                        48,
+                        NodeFlags.AwaitContext,
+                        N(
+                            Kind.CallExpression,
+                            35,
+                            48,
+                            NodeFlags.AwaitContext | NodeFlags.DecoratorContext,
+                            N(
+                                Kind.Identifier,
+                                35,
+                                38,
+                                NodeFlags.AwaitContext | NodeFlags.DecoratorContext),
+                            N(Kind.StringLiteral, 39, 47, NodeFlags.AwaitContext))),
+                    N(Kind.Identifier, 48, 58, NodeFlags.AwaitContext),
+                    N(Kind.NumberKeyword, 59, 66),
+                    N(Kind.NumericLiteral, 68, 70)),
+                N(
+                    Kind.MethodDeclaration,
+                    71,
+                    147,
+                    NodeFlags.AwaitContext,
+                    N(Kind.Identifier, 71, 82, NodeFlags.AwaitContext),
+                    N(
+                        Kind.Parameter,
+                        83,
+                        104,
+                        N(
+                            Kind.Decorator,
+                            83,
+                            90,
+                            NodeFlags.AwaitContext,
+                            N(
+                                Kind.Identifier,
+                                84,
+                                90,
+                                NodeFlags.AwaitContext | NodeFlags.DecoratorContext)),
+                        N(Kind.Identifier, 90, 96),
+                        N(Kind.NumberKeyword, 97, 104)),
+                    N(Kind.NumberKeyword, 106, 113),
+                    N(
+                        Kind.Block,
+                        113,
+                        147,
+                        N(
+                            Kind.ReturnStatement,
+                            115,
+                            141,
+                            N(
+                                Kind.BinaryExpression,
+                                130,
+                                140,
+                                N(Kind.Identifier, 130, 136),
+                                N(Kind.PlusToken, 136, 138),
+                                N(Kind.NumericLiteral, 138, 140)))))),
+            N(Kind.EndOfFile, 149, 150));
+    }
+
+    private static ExpectedNode ExpectedDecoratorTrailingPropertyTree()
+    {
+        return N(
+            Kind.SourceFile,
+            0,
+            28,
+            N(
+                Kind.ClassDeclaration,
+                0,
+                28,
+                N(Kind.Identifier, 5, 7),
+                N(
+                    Kind.PropertyDeclaration,
+                    9,
+                    15,
+                    NodeFlags.ThisNodeHasError,
+                    N(Kind.Identifier, 9, 15)),
+                N(
+                    Kind.PropertyDeclaration,
+                    15,
+                    26,
+                    N(
+                        Kind.Decorator,
+                        15,
+                        21,
+                        N(Kind.Identifier, 17, 21, NodeFlags.DecoratorContext)),
+                    N(Kind.Identifier, 21, 21, NodeFlags.ThisNodeHasError),
+                    N(Kind.NumericLiteral, 23, 25))),
+            N(Kind.EndOfFile, 28, 28));
     }
 
     private static ExpectedNode ExpectedMissingSemicolonTree()
