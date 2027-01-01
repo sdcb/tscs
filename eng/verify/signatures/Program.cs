@@ -29,7 +29,8 @@ internal static class Program
                 $"PASS checker signatures: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover flags, IDs, lazy extras, structured signatures, " +
                 "links, rest/optional helpers, type-argument arity, resolved parameter counts, " +
-                "minimum argument caching, tuple labels, matching arity, and composite signatures.");
+                "minimum argument caching, tuple labels, matching arity, composite signatures, " +
+                "cloning, instantiation caching, erasure, base signatures, and type-parameter mapping.");
             return 0;
         }
         catch (Exception exception) when (
@@ -609,6 +610,7 @@ internal static class Program
         Emit("helper.typeArity.zero.one", extraChecker.HasCorrectTypeArgumentArity(second, typeArguments1));
 
         lines.AddRange(BuildParameterHelperExpected());
+        lines.AddRange(SignatureInstantiationVerifier.BuildExpected());
         return lines;
     }
 

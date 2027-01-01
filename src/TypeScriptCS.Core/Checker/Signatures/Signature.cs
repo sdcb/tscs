@@ -67,7 +67,8 @@ internal partial class Signature
     /// <summary>Target signature for a cloned or instantiated signature.</summary>
     internal Signature? TargetData;
 
-    // TypeMapper is added by the mapper slice.
+    /// <summary>Instantiation mapper for this signature, when present.</summary>
+    internal TypeMapper? Mapper;
 
     /// <summary>Lazily allocated optional signature metadata.</summary>
     internal SignatureExtra? Extra;

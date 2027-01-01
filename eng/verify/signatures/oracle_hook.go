@@ -450,6 +450,7 @@ func RunTSCSSignatureOracle() []string {
 	emit("helper.typeArity.zero.one", extraChecker.hasCorrectTypeArgumentArity(second, typeArguments1))
 
 	tscsSigEmitParameterOracle(emit, factory, makeSymbol)
+	tscsSigEmitInstantiationOracle(emit, factory, makeSymbol)
 
 	return lines
 }
@@ -940,4 +941,729 @@ func tscsSigEmitParameterOracle(emit func(string, any), factory *ast.NodeFactory
 	emit("dotdot.jsxTrue", hasDotDotDotToken(jsxRest))
 	emit("dotdot.identifier", hasDotDotDotToken(plainIdentifier))
 	emit("dotdot.questionToken", hasDotDotDotToken(questionToken))
+}
+
+func tscsSigSameTypeSlice(left, right []*Type) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return (left == nil) == (right == nil)
+	}
+	return &left[0] == &right[0]
+}
+
+func tscsSigSameSymbolSlice(left, right []*ast.Symbol) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return (left == nil) == (right == nil)
+	}
+	return &left[0] == &right[0]
+}
+
+func tscsSigEmitInstantiationOracle(emit func(string, any), factory *ast.NodeFactory, makeSymbol func(string) *ast.Symbol) {
+	c := &Checker{}
+	c.initializeClosures()
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.stringType = c.newIntrinsicType(TypeFlagsString, "string")
+	c.numberType = c.newIntrinsicType(TypeFlagsNumber, "number")
+	c.unknownType = c.newIntrinsicType(TypeFlagsUnknown, "unknown")
+	anyType := c.anyType
+	stringType := c.stringType
+	numberType := c.numberType
+	unknownType := c.unknownType
+
+	makeInstSymbol := func(
+		name string,
+		flags ast.SymbolFlags,
+		checkFlags ast.CheckFlags,
+		declarations []*ast.Node,
+		valueDeclaration *ast.Node,
+		resolvedType *Type,
+	) *ast.Symbol {
+		symbol := makeSymbol(name)
+		symbol.SetFlags(flags)
+		symbol.SetCheckFlags(checkFlags)
+		symbol.SetDeclarations(declarations)
+		symbol.SetValueDeclaration(valueDeclaration)
+		if resolvedType != nil {
+			c.valueSymbolLinks.Get(symbol).resolvedType = resolvedType
+		}
+		return symbol
+	}
+
+	makeTypeParameter := func(
+		symbol *ast.Symbol,
+		constraint *Type,
+		target *Type,
+		mapper *TypeMapper,
+		isThis bool,
+	) *Type {
+		typeParam := c.newTypeParameter(symbol)
+		data := typeParam.AsTypeParameter()
+		data.constraint = constraint
+		data.target = target
+		data.mapper = mapper
+		data.isThisType = isThis
+		return typeParam
+	}
+
+	newSignature := func(
+		flags SignatureFlags,
+		declaration *ast.Node,
+		typeParameters []*Type,
+		thisParameter *ast.Symbol,
+		parameters []*ast.Symbol,
+		returnType *Type,
+		predicate *TypePredicate,
+		minArgumentCount int,
+	) *Signature {
+		return c.newSignature(flags, declaration, typeParameters, thisParameter, parameters, returnType, predicate, minArgumentCount)
+	}
+
+	symT := makeSymbol("T")
+	symU := makeSymbol("U")
+	symV := makeSymbol("V")
+	tType := makeTypeParameter(symT, nil, nil, nil, false)
+	uType := makeTypeParameter(symU, nil, nil, nil, false)
+
+	thisSymbol := makeInstSymbol("this", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	paramA := makeInstSymbol("a", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	paramB := makeInstSymbol("b", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, numberType)
+	paramC := makeInstSymbol("c", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	originalParameters := []*ast.Symbol{paramA, paramB, paramC}
+	originalTypeParameters := []*Type{tType}
+	mainDeclaration := factory.NewIdentifier("clone-main")
+	returnType := c.newIntrinsicType(TypeFlagsBoolean, "boolean")
+	originalPredicate := NewTypePredicate(TypePredicateKindIdentifier, "p", 0, returnType)
+	originalFlags := SignatureFlagsHasRestParameter |
+		SignatureFlagsHasLiteralTypes |
+		SignatureFlagsConstruct |
+		SignatureFlagsAbstract |
+		SignatureFlagsIsUntypedSignatureInJSFile |
+		SignatureFlagsIsSignatureCandidateForOverloadFailure |
+		SignatureFlagsIsInnerCallChain |
+		SignatureFlagsIsOuterCallChain |
+		SignatureFlagsIsNonInferrable |
+		SignatureFlags(uint32(1)<<31)
+	targetSignature := newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	simpleMapper := newSimpleTypeMapper(tType, stringType)
+	originalComposite := &CompositeSignature{isUnion: false, signatures: []*Signature{targetSignature}}
+	original := newSignature(
+		originalFlags,
+		mainDeclaration,
+		originalTypeParameters,
+		thisSymbol,
+		originalParameters,
+		returnType,
+		originalPredicate,
+		3,
+	)
+	original.resolvedMinArgumentCount = 2
+	original.target = targetSignature
+	original.mapper = simpleMapper
+	original.setComposite(c, originalComposite)
+	original.flags |= signatureFlagsNoTypePredicate
+	original.ensureExtra(c).isolatedSignatureType = returnType
+
+	cloneCountBefore := c.SignatureCount
+	cloned := c.cloneSignature(original)
+	emit("clone.newIdentity", cloned != original)
+	emit("clone.sigCountDelta", c.SignatureCount-cloneCountBefore)
+	emit("clone.rawFlags", uint32(cloned.flags))
+	emit("clone.flags", uint32(cloned.Flags()))
+	emit("clone.declarationSame", cloned.declaration == mainDeclaration)
+	emit("clone.typeParamsSameSlice", tscsSigSameTypeSlice(cloned.TypeParameters(), originalTypeParameters))
+	emit("clone.thisSame", cloned.ThisParameter() == thisSymbol)
+	emit("clone.paramsSameSlice", tscsSigSameSymbolSlice(cloned.parameters, originalParameters))
+	emit("clone.min", int(cloned.minArgumentCount))
+	emit("clone.resolvedMin", int(cloned.resolvedMinArgumentCount))
+	emit("clone.returnNil", cloned.resolvedReturnType == nil)
+	emit("clone.predicateNil", cloned.getResolvedTypePredicate(c) == nil)
+	emit("clone.targetSame", cloned.target == targetSignature)
+	emit("clone.mapperSame", cloned.mapper == simpleMapper)
+	emit("clone.compositeSame", cloned.getComposite() == originalComposite)
+	emit("clone.isolatedNil", cloned.getIsolatedSignatureType() == nil)
+
+	minimal := newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	minimalClone := c.cloneSignature(minimal)
+	emit("clone.minimalExtraNil", minimalClone.extra == nil)
+	emit("clone.minimalFlags", uint32(minimalClone.flags))
+	emit("clone.minimalParamsNil", minimalClone.parameters == nil)
+
+	unionMembers := []*Signature{targetSignature, minimal}
+	unionCountBefore := c.SignatureCount
+	unionSignature := c.createUnionSignature(original, unionMembers)
+	emit("union.sigCountDelta", c.SignatureCount-unionCountBefore)
+	emit("union.newIdentity", unionSignature != original)
+	emit("union.targetNil", unionSignature.target == nil)
+	emit("union.mapperNil", unionSignature.mapper == nil)
+	emit("union.compositeNotSame", unionSignature.getComposite() != originalComposite)
+	emit("union.isUnion", unionSignature.getComposite() != nil && unionSignature.getComposite().isUnion)
+	unionMemberCount := -1
+	if unionSignature.getComposite() != nil && unionSignature.getComposite().signatures != nil {
+		unionMemberCount = len(unionSignature.getComposite().signatures)
+	}
+	emit("union.memberCount", unionMemberCount)
+	emit("union.member0Same", unionSignature.getComposite() != nil && len(unionSignature.getComposite().signatures) > 0 && unionSignature.getComposite().signatures[0] == targetSignature)
+	emit("union.member1Same", unionSignature.getComposite() != nil && len(unionSignature.getComposite().signatures) > 1 && unionSignature.getComposite().signatures[1] == minimal)
+	emit("union.typeParamsSame", tscsSigSameTypeSlice(unionSignature.TypeParameters(), originalTypeParameters))
+	emit("union.paramsSame", tscsSigSameSymbolSlice(unionSignature.parameters, originalParameters))
+	emit("union.flags", uint32(unionSignature.flags))
+
+	typeParamPair := []*Type{tType, uType}
+	typeParamSignatureParams := []*ast.Symbol{makeInstSymbol("x", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)}
+	typeParamSignature := newSignature(
+		SignatureFlagsHasLiteralTypes|SignatureFlagsConstruct|SignatureFlagsIsInnerCallChain,
+		factory.NewIdentifier("tp-signature"),
+		typeParamPair,
+		nil,
+		typeParamSignatureParams,
+		nil,
+		nil,
+		1,
+	)
+	unchangedMapped := c.getTypeParametersForMapper(typeParamSignature)
+	emit("tpMapper.nullList", c.getTypeParametersForMapper(minimal) == nil)
+	emptyTypeParamSignature := newSignature(SignatureFlagsNone, nil, []*Type{}, nil, nil, nil, nil, 0)
+	emptyMapped := c.getTypeParametersForMapper(emptyTypeParamSignature)
+	emit("tpMapper.emptyNonNil", emptyMapped != nil && len(emptyMapped) == 0)
+	emit("tpMapper.unchangedSameSlice", tscsSigSameTypeSlice(unchangedMapped, typeParamPair))
+
+	tType.AsTypeParameter().mapper = newSimpleTypeMapper(tType, stringType)
+	changedMapped := c.getTypeParametersForMapper(typeParamSignature)
+	emit("tpMapper.changedNewSlice", !tscsSigSameTypeSlice(changedMapped, typeParamPair))
+	emit("tpMapper.changedFirst", len(changedMapped) > 0 && changedMapped[0] == stringType)
+	emit("tpMapper.changedSecondSame", len(changedMapped) > 1 && changedMapped[1] == uType)
+	tType.AsTypeParameter().mapper = nil
+
+	singleMapper := c.createSignatureTypeMapper(
+		newSignature(SignatureFlagsNone, nil, []*Type{tType}, nil, nil, nil, nil, 0),
+		[]*Type{stringType},
+	)
+	emit("sigMapper.singleKind", int(singleMapper.Kind()))
+	emit("sigMapper.singleFirst", singleMapper.Map(tType) == stringType)
+	emit("sigMapper.singleOther", singleMapper.Map(numberType) == numberType)
+
+	mapperArgs := []*Type{stringType, numberType}
+	arrayMapper := c.createSignatureTypeMapper(typeParamSignature, mapperArgs)
+	emit("sigMapper.arrayKind", int(arrayMapper.Kind()))
+	emit("sigMapper.arrayFirst", arrayMapper.Map(tType) == stringType)
+	emit("sigMapper.arraySecond", arrayMapper.Map(uType) == numberType)
+	emit("sigMapper.arrayOther", arrayMapper.Map(anyType) == anyType)
+	arrayMapperData := castTypeMapper[ArrayTypeMapper](arrayMapper, TypeMapperKindArray)
+	emit("sigMapper.arraySourcesSame", tscsSigSameTypeSlice(arrayMapperData.sources, typeParamPair))
+	emit("sigMapper.arrayTargetsSame", tscsSigSameTypeSlice(arrayMapperData.targets, mapperArgs))
+	emit("sigMapper.zeroKind", int(c.createSignatureTypeMapper(minimal, nil).Kind()))
+
+	vType := makeTypeParameter(symV, nil, nil, nil, false)
+	vType.AsTypeParameter().mapper = newSimpleTypeMapper(vType, numberType)
+	mappedTypeParamSignature := newSignature(SignatureFlagsNone, nil, []*Type{vType}, nil, nil, nil, nil, 0)
+	remappedMapper := c.createSignatureTypeMapper(mappedTypeParamSignature, []*Type{stringType})
+	emit("sigMapper.instantiatedSourceFirst", remappedMapper.Map(numberType) == stringType)
+	emit("sigMapper.instantiatedSourceOriginal", remappedMapper.Map(vType) == vType)
+
+	cacheArgsOne := []*Type{stringType, numberType}
+	cacheArgsOneCopy := []*Type{stringType, numberType}
+	cacheArgsTwo := []*Type{numberType, stringType}
+	cachedOne := c.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, cacheArgsOne)
+	emit("cache.firstNew", cachedOne != typeParamSignature)
+	emit("cache.count1", len(c.cachedSignatures))
+	emit("cache.firstTarget", cachedOne.target == typeParamSignature)
+	emit("cache.firstTypeParamsNil", cachedOne.TypeParameters() == nil)
+	emit("cache.firstMapT", cachedOne.mapper.Map(tType) == stringType)
+	emit("cache.firstMapU", cachedOne.mapper.Map(uType) == numberType)
+	emit("cache.firstMinReset", int(cachedOne.resolvedMinArgumentCount))
+	emit("cache.firstFlags", cachedOne.flags == (typeParamSignature.flags&SignatureFlagsPropagatingFlags))
+	keyedOne, keyedOnePresent := c.cachedSignatures[CachedSignatureKey{sig: typeParamSignature, key: getTypeListKey(cacheArgsOne)}]
+	emit("cache.firstKeyPresent", keyedOnePresent && keyedOne == cachedOne)
+	cachedOneAgain := c.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, cacheArgsOneCopy)
+	emit("cache.sameArgsHit", cachedOneAgain == cachedOne)
+	emit("cache.countAfterHit", len(c.cachedSignatures))
+	cachedTwo := c.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, cacheArgsTwo)
+	emit("cache.differentArgsNew", cachedTwo != cachedOne)
+	emit("cache.count2", len(c.cachedSignatures))
+	emit("cache.secondMapT", cachedTwo.mapper.Map(tType) == numberType)
+	emit("cache.secondMapU", cachedTwo.mapper.Map(uType) == stringType)
+	cachedNullArgs := c.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, nil)
+	emit("cache.nullArgsNew", cachedNullArgs != cachedOne)
+	emit("cache.count3", len(c.cachedSignatures))
+	cachedEmptyArgs := c.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, []*Type{})
+	emit("cache.emptyMatchesNullKey", cachedEmptyArgs == cachedNullArgs)
+	emit("cache.countAfterEmpty", len(c.cachedSignatures))
+
+	cachedPlainNull := c.getSignatureInstantiationWithoutFillingInTypeArguments(minimal, nil)
+	cachedPlainEmpty := c.getSignatureInstantiationWithoutFillingInTypeArguments(minimal, []*Type{})
+	emit("cache.plainNullEmptySame", cachedPlainNull == cachedPlainEmpty)
+	emit("cache.countAfterPlain", len(c.cachedSignatures))
+
+	otherChecker := &Checker{}
+	otherChecker.initializeClosures()
+	otherChecker.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	otherCached := otherChecker.getSignatureInstantiationWithoutFillingInTypeArguments(typeParamSignature, cacheArgsOne)
+	emit("cache.otherCheckerSeparate", otherCached != cachedOne)
+	emit("cache.otherCheckerCount", len(otherChecker.cachedSignatures))
+	emit("cache.mainCountAfterOther", len(c.cachedSignatures))
+
+	directInstantiation := c.createSignatureInstantiation(typeParamSignature, cacheArgsOne)
+	emit("cache.directNewIdentity", directInstantiation != cachedOne)
+	emit("cache.directNoCacheAdd", len(c.cachedSignatures))
+	emit("cache.directMapT", directInstantiation.mapper.Map(tType) == stringType)
+
+	erasedPlain := c.getErasedSignature(minimal)
+	emit("erased.plainSame", erasedPlain == minimal)
+	emit("erased.countAfterPlain", len(c.cachedSignatures))
+	erasedEmpty := c.getErasedSignature(emptyTypeParamSignature)
+	emit("erased.emptySame", erasedEmpty == emptyTypeParamSignature)
+	emit("erased.countAfterEmpty", len(c.cachedSignatures))
+	erased := c.getErasedSignature(typeParamSignature)
+	emit("erased.newSignature", erased != typeParamSignature)
+	emit("erased.count1", len(c.cachedSignatures))
+	emit("erased.typeParamsNil", erased.TypeParameters() == nil)
+	emit("erased.targetSame", erased.target == typeParamSignature)
+	emit("erased.mapperKind", int(erased.mapper.Kind()))
+	emit("erased.mapFirstAny", erased.mapper.Map(tType) == anyType)
+	emit("erased.mapSecondAny", erased.mapper.Map(uType) == anyType)
+	emit("erased.flags", erased.flags == (typeParamSignature.flags&SignatureFlagsPropagatingFlags))
+	erasedKeyed, erasedKeyPresent := c.cachedSignatures[CachedSignatureKey{sig: typeParamSignature, key: SignatureKeyErased}]
+	emit("erased.keyPresent", erasedKeyPresent && erasedKeyed == erased)
+	erasedAgain := c.getErasedSignature(typeParamSignature)
+	emit("erased.cacheHit", erasedAgain == erased)
+	emit("erased.countAfterHit", len(c.cachedSignatures))
+
+	basePlain := c.getBaseSignature(minimal)
+	emit("base.plainSame", basePlain == minimal)
+	emit("base.countAfterPlain", len(c.cachedSignatures))
+	baseUnconstrained := c.getBaseSignature(typeParamSignature)
+	emit("base.unconstrainedNew", baseUnconstrained != typeParamSignature)
+	emit("base.unconstrainedCount", len(c.cachedSignatures))
+	emit("base.unconstrainedTypeParamsNil", baseUnconstrained.TypeParameters() == nil)
+	emit("base.unconstrainedTarget", baseUnconstrained.target == typeParamSignature)
+	emit("base.unconstrainedKind", int(baseUnconstrained.mapper.Kind()))
+	emit("base.unconstrainedTUnknown", baseUnconstrained.mapper.Map(tType) == unknownType)
+	emit("base.unconstrainedUUnknown", baseUnconstrained.mapper.Map(uType) == unknownType)
+	baseKeyed, baseKeyPresent := c.cachedSignatures[CachedSignatureKey{sig: typeParamSignature, key: SignatureKeyBase}]
+	emit("base.unconstrainedKeyPresent", baseKeyPresent && baseKeyed == baseUnconstrained)
+	emit("base.unconstrainedHit", c.getBaseSignature(typeParamSignature) == baseUnconstrained)
+	emit("base.unconstrainedCountAfterHit", len(c.cachedSignatures))
+
+	constrainedT := makeTypeParameter(makeInstSymbol("CT", ast.SymbolFlagsNone, ast.CheckFlagsNone, nil, nil, nil), stringType, nil, nil, false)
+	constrainedU := makeTypeParameter(makeInstSymbol("CU", ast.SymbolFlagsNone, ast.CheckFlagsNone, nil, nil, nil), constrainedT, nil, nil, false)
+	constrainedSignature := newSignature(SignatureFlagsNone, nil, []*Type{constrainedT, constrainedU}, nil, nil, nil, nil, 0)
+	baseConstrained := c.getBaseSignature(constrainedSignature)
+	emit("base.constrainedCount", len(c.cachedSignatures))
+	emit("base.constrainedT", baseConstrained.mapper.Map(constrainedT) == stringType)
+	emit("base.constrainedU", baseConstrained.mapper.Map(constrainedU) == stringType)
+	emit("base.constrainedHit", c.getBaseSignature(constrainedSignature) == baseConstrained)
+
+	cyclicType := makeTypeParameter(makeInstSymbol("CY", ast.SymbolFlagsNone, ast.CheckFlagsNone, nil, nil, nil), nil, nil, nil, false)
+	cyclicType.AsTypeParameter().constraint = cyclicType
+	freeType := makeTypeParameter(makeInstSymbol("FREE", ast.SymbolFlagsNone, ast.CheckFlagsNone, nil, nil, nil), nil, nil, nil, false)
+	cyclicSignature := newSignature(SignatureFlagsNone, nil, []*Type{cyclicType, freeType}, nil, nil, nil, nil, 0)
+	baseCyclic := c.getBaseSignature(cyclicSignature)
+	emit("base.cyclicCount", len(c.cachedSignatures))
+	emit("base.cyclicSelfUnknown", baseCyclic.mapper.Map(cyclicType) == unknownType)
+	emit("base.cyclicFreeUnknown", baseCyclic.mapper.Map(freeType) == unknownType)
+
+	stringKeyword := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+	thisKeyword := factory.NewThisTypeNode()
+	arrayString := factory.NewArrayTypeNode(stringKeyword)
+	arrayThis := factory.NewArrayTypeNode(thisKeyword)
+	refEmpty := factory.NewTypeReferenceNode(factory.NewIdentifier("Box"), nil)
+	refString := factory.NewTypeReferenceNode(factory.NewIdentifier("Box"), factory.NewNodeList([]*ast.Node{stringKeyword}))
+	refThis := factory.NewTypeReferenceNode(factory.NewIdentifier("Box"), factory.NewNodeList([]*ast.Node{thisKeyword}))
+	literalTypeNode := factory.NewLiteralTypeNode(factory.NewStringLiteral("lit", 0))
+	emit("thisless.typeString", isThislessType(stringKeyword))
+	emit("thisless.typeArrayString", isThislessType(arrayString))
+	emit("thisless.typeArrayThis", isThislessType(arrayThis))
+	emit("thisless.typeRefEmpty", isThislessType(refEmpty))
+	emit("thisless.typeRefString", isThislessType(refString))
+	emit("thisless.typeRefThis", isThislessType(refThis))
+	emit("thisless.typeLiteral", isThislessType(literalTypeNode))
+
+	stringParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("p"), nil, stringKeyword, nil)
+	bareParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("bare"), nil, nil, nil)
+	initializedParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("init"), nil, nil, factory.NewNumericLiteral("0", 0))
+	thisParamNode := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("self"), nil, thisKeyword, nil)
+	emit("thisless.varTyped", isThislessVariableLikeDeclaration(stringParam))
+	emit("thisless.varBare", isThislessVariableLikeDeclaration(bareParam))
+	emit("thisless.varInitialized", isThislessVariableLikeDeclaration(initializedParam))
+	emit("thisless.varThisType", isThislessVariableLikeDeclaration(thisParamNode))
+
+	constraintString := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("T"), stringKeyword, nil, nil)
+	constraintThis := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("T"), thisKeyword, nil, nil)
+	stringMethod := factory.NewMethodDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("m"),
+		nil,
+		factory.NewNodeList([]*ast.Node{constraintString}),
+		factory.NewNodeList([]*ast.Node{stringParam}),
+		stringKeyword,
+		nil,
+		nil,
+	)
+	thisReturnMethod := factory.NewMethodDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("m"),
+		nil,
+		nil,
+		factory.NewNodeList([]*ast.Node{stringParam}),
+		thisKeyword,
+		nil,
+		nil,
+	)
+	thisParamMethod := factory.NewMethodDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("m"),
+		nil,
+		nil,
+		factory.NewNodeList([]*ast.Node{thisParamNode}),
+		stringKeyword,
+		nil,
+		nil,
+	)
+	thisConstraintMethod := factory.NewMethodDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("m"),
+		nil,
+		factory.NewNodeList([]*ast.Node{constraintThis}),
+		factory.NewNodeList([]*ast.Node{stringParam}),
+		stringKeyword,
+		nil,
+		nil,
+	)
+	emit("thisless.functionTrue", isThislessFunctionLikeDeclaration(stringMethod))
+	emit("thisless.functionReturnThis", isThislessFunctionLikeDeclaration(thisReturnMethod))
+	emit("thisless.functionParamThis", isThislessFunctionLikeDeclaration(thisParamMethod))
+	emit("thisless.functionConstraintThis", isThislessFunctionLikeDeclaration(thisConstraintMethod))
+
+	symbolThislessParam := makeInstSymbol("thislessParam", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, []*ast.Node{stringParam}, nil, nil)
+	symbolThisParam := makeInstSymbol("thisParam", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, []*ast.Node{thisParamNode}, nil, nil)
+	symbolStringMethod := makeInstSymbol("stringMethod", ast.SymbolFlagsMethod, ast.CheckFlagsNone, []*ast.Node{stringMethod}, nil, nil)
+	symbolMultiDecl := makeInstSymbol("multi", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, []*ast.Node{stringParam, bareParam}, nil, nil)
+	emit("thisless.symbolParamTrue", isThisless(symbolThislessParam))
+	emit("thisless.symbolParamFalse", isThisless(symbolThisParam))
+	emit("thisless.symbolMethodTrue", isThisless(symbolStringMethod))
+	emit("thisless.symbolMultiFalse", isThisless(symbolMultiDecl))
+
+	symbolChecker := &Checker{}
+	symbolChecker.initializeClosures()
+	thisTypeParameter := symbolChecker.newTypeParameter(makeSymbol("thisTP"))
+	thisTypeParameter.AsTypeParameter().isThisType = true
+	thisOnlyMapper := newSimpleTypeMapper(thisTypeParameter, stringType)
+	emit("thisOnly.maps", thisOnlyMapper.MapsThisOnly())
+	emit("instSymbol.nullSymbol", symbolChecker.instantiateSymbol(nil, thisOnlyMapper) == nil)
+	plainLinkSymbol := makeSymbol("plain")
+	plainLinkSymbol.SetFlags(ast.SymbolFlagsFunctionScopedVariable)
+	emit("instSymbol.nullMapper", symbolChecker.instantiateSymbol(plainLinkSymbol, nil) == plainLinkSymbol)
+
+	thislessSymbol := makeInstSymbol("thisless", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, []*ast.Node{stringParam}, stringParam, nil)
+	emit("instSymbol.thislessFastPath", symbolChecker.instantiateSymbol(thislessSymbol, thisOnlyMapper) == thislessSymbol)
+	emit("instSymbol.thislessCount", symbolChecker.SymbolCount)
+	thisSymbolDecl := makeInstSymbol("usesThis", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, []*ast.Node{thisParamNode}, thisParamNode, nil)
+	thisInstantiated := symbolChecker.instantiateSymbol(thisSymbolDecl, thisOnlyMapper)
+	emit("instSymbol.thisNew", thisInstantiated != thisSymbolDecl)
+	emit("instSymbol.thisCount", symbolChecker.SymbolCount)
+	emit("instSymbol.thisCheckFlags", uint32(thisInstantiated.CheckFlags()))
+	var thisTransient uint32
+	if thisInstantiated != thisSymbolDecl {
+		thisTransient = uint32(thisInstantiated.Flags() & ast.SymbolFlagsTransient)
+	}
+	emit("instSymbol.thisFlags", thisTransient)
+	thisInstantiatedLinks := symbolChecker.valueSymbolLinks.Get(thisInstantiated)
+	emit("instSymbol.thisTarget", thisInstantiatedLinks.target == thisSymbolDecl)
+	emit("instSymbol.thisMapper", thisInstantiatedLinks.mapper == thisOnlyMapper)
+	emit("instSymbol.thisName", thisInstantiated.Name())
+
+	constantSymbol := makeInstSymbol("constant", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, numberType)
+	emit("instSymbol.constantFastPath", symbolChecker.instantiateSymbol(constantSymbol, thisOnlyMapper) == constantSymbol)
+	variableSymbol := makeInstSymbol("variable", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	variableInstantiated := symbolChecker.instantiateSymbol(variableSymbol, thisOnlyMapper)
+	emit("instSymbol.variableNew", variableInstantiated != variableSymbol)
+	emit("instSymbol.variableCount", symbolChecker.SymbolCount)
+
+	setterSymbol := makeInstSymbol("setter", ast.SymbolFlagsProperty|ast.SymbolFlagsSetAccessor, ast.CheckFlagsNone, nil, nil, numberType)
+	setterNoWrite := symbolChecker.instantiateSymbol(setterSymbol, thisOnlyMapper)
+	emit("instSymbol.setterNoWriteNew", setterNoWrite != setterSymbol)
+	symbolChecker.valueSymbolLinks.Get(setterSymbol).setWriteType(symbolChecker, numberType)
+	emit("instSymbol.setterConstantWriteFastPath", symbolChecker.instantiateSymbol(setterSymbol, thisOnlyMapper) == setterSymbol)
+	symbolChecker.valueSymbolLinks.Get(setterSymbol).setWriteType(symbolChecker, tType)
+	setterVariableWrite := symbolChecker.instantiateSymbol(setterSymbol, thisOnlyMapper)
+	emit("instSymbol.setterVariableWriteNew", setterVariableWrite != setterSymbol)
+
+	preserveSymbol := makeInstSymbol(
+		"preserved",
+		ast.SymbolFlagsFunctionScopedVariable|ast.SymbolFlagsOptional,
+		ast.CheckFlagsReadonly|
+			ast.CheckFlagsLate|
+			ast.CheckFlagsOptionalParameter|
+			ast.CheckFlagsRestParameter|
+			ast.CheckFlagsSyntheticProperty|
+			ast.CheckFlagsMapped,
+		nil,
+		nil,
+		tType,
+	)
+	symbolChecker.valueSymbolLinks.Get(preserveSymbol).setNameType(symbolChecker, stringType)
+	preserved := symbolChecker.instantiateSymbol(preserveSymbol, thisOnlyMapper)
+	emit("instSymbol.preserveCheckFlags", uint32(preserved.CheckFlags()))
+	emit("instSymbol.preserveFlags", uint32(preserved.Flags()))
+	emit("instSymbol.preserveNameType", symbolChecker.valueSymbolLinks.Get(preserved).getNameType() == stringType)
+	preserveSymbol.SetName("preservedRenamed")
+	emit("instSymbol.sharedName", preserved.Name())
+	emit("instSymbol.sharedDeclarations", preserved.Declarations() == nil && preserveSymbol.Declarations() == nil || len(preserved.Declarations()) == len(preserveSymbol.Declarations()))
+
+	chainOriginal := makeInstSymbol("chain", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	mapperOne := newSimpleTypeMapper(tType, uType)
+	chainFirst := symbolChecker.instantiateSymbol(chainOriginal, mapperOne)
+	mapperTwo := newSimpleTypeMapper(uType, stringType)
+	chainSecond := symbolChecker.instantiateSymbol(chainFirst, mapperTwo)
+	chainSecondLinks := symbolChecker.valueSymbolLinks.Get(chainSecond)
+	emit("instSymbol.chainNew", chainSecond != chainFirst)
+	emit("instSymbol.chainTargetOriginal", chainSecondLinks.target == chainOriginal)
+	emit("instSymbol.chainCompositeKind", int(chainSecondLinks.mapper.Kind()))
+	emit("instSymbol.chainMapOriginal", chainSecondLinks.mapper.Map(tType) == stringType)
+	emit("instSymbol.chainMapIntermediate", chainSecondLinks.mapper.Map(uType) == stringType)
+
+	sharedSource := makeInstSymbol(
+		"shared",
+		ast.SymbolFlagsFunctionScopedVariable|ast.SymbolFlagsOptional,
+		ast.CheckFlagsNone,
+		[]*ast.Node{stringParam},
+		stringParam,
+		nil,
+	)
+	wrapChecker := &Checker{SymbolCount: ^uint32(0)}
+	wrapped := wrapChecker.newSharedDataSymbol(sharedSource)
+	emit("sharedSymbol.counterWrap", wrapChecker.SymbolCount)
+	emit("sharedSymbol.flags", uint32(wrapped.Flags()))
+	emit("sharedSymbol.name", wrapped.Name())
+	sharedSource.SetName("sharedRenamed")
+	emit("sharedSymbol.sharedMutation", wrapped.Name())
+
+	fixedConst1 := makeInstSymbol("c1", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, numberType)
+	fixedConst2 := makeInstSymbol("c2", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, stringType)
+	fixedVar := makeInstSymbol("v", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	unchangedSymbols := []*ast.Symbol{fixedConst1, fixedConst2}
+	mixedSymbols := []*ast.Symbol{fixedConst1, fixedVar, fixedConst2}
+	emptySymbols := []*ast.Symbol{}
+	listChecker := &Checker{}
+	listChecker.initializeClosures()
+	emit("instSymbols.nil", listChecker.instantiateSymbols(nil, mapperOne) == nil)
+	emptyInstantiated := listChecker.instantiateSymbols(emptySymbols, mapperOne)
+	emit("instSymbols.emptySame", tscsSigSameSymbolSlice(emptyInstantiated, emptySymbols))
+	symbolListBefore := listChecker.SymbolCount
+	unchangedInstantiated := listChecker.instantiateSymbols(unchangedSymbols, mapperOne)
+	emit("instSymbols.unchangedSameSlice", tscsSigSameSymbolSlice(unchangedInstantiated, unchangedSymbols))
+	emit("instSymbols.unchangedNoAlloc", listChecker.SymbolCount-symbolListBefore)
+	mixedInstantiated := listChecker.instantiateSymbols(mixedSymbols, mapperOne)
+	emit("instSymbols.mixedNewSlice", !tscsSigSameSymbolSlice(mixedInstantiated, mixedSymbols))
+	emit("instSymbols.mixedFirstSame", mixedInstantiated[0] == fixedConst1)
+	emit("instSymbols.mixedSecondTarget", listChecker.valueSymbolLinks.Get(mixedInstantiated[1]).target == fixedVar)
+	emit("instSymbols.mixedThirdSame", mixedInstantiated[2] == fixedConst2)
+	emit("instSymbols.mixedAlloc", listChecker.SymbolCount-symbolListBefore)
+
+	instChecker := &Checker{}
+	instChecker.initializeClosures()
+	instChecker.anyType = anyType
+	instChecker.unknownType = unknownType
+	instThis := makeInstSymbol("instThis", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	instA := makeInstSymbol(
+		"instA",
+		ast.SymbolFlagsFunctionScopedVariable|ast.SymbolFlagsOptional,
+		ast.CheckFlagsReadonly|ast.CheckFlagsOptionalParameter|ast.CheckFlagsRestParameter,
+		nil,
+		nil,
+		tType,
+	)
+	instB := makeInstSymbol("instB", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, numberType)
+	instC := makeInstSymbol("instC", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	instOriginalParams := []*ast.Symbol{instA, instB, instC}
+	nonGeneric := instChecker.newSignature(
+		originalFlags,
+		factory.NewIdentifier("non-generic"),
+		nil,
+		instThis,
+		instOriginalParams,
+		returnType,
+		originalPredicate,
+		2,
+	)
+	nonGeneric.setComposite(instChecker, originalComposite)
+	nonGeneric.flags |= signatureFlagsNoTypePredicate
+	instSigBefore := instChecker.SignatureCount
+	instSymBefore := instChecker.SymbolCount
+	instNonGeneric := instChecker.instantiateSignature(nonGeneric, thisOnlyMapper)
+	emit("instantiate.sigCountDelta", instChecker.SignatureCount-instSigBefore)
+	emit("instantiate.symCountDelta", instChecker.SymbolCount-instSymBefore)
+	emit("instantiate.flagsMasked", instNonGeneric.flags == (originalFlags&SignatureFlagsPropagatingFlags))
+	emit("instantiate.noPredicateStripped", instNonGeneric.flags&signatureFlagsNoTypePredicate == 0)
+	emit("instantiate.targetOriginal", instNonGeneric.target == nonGeneric)
+	emit("instantiate.mapperSame", instNonGeneric.mapper == thisOnlyMapper)
+	emit("instantiate.typeParamsNil", instNonGeneric.TypeParameters() == nil)
+	emit("instantiate.declarationSame", instNonGeneric.declaration == nonGeneric.declaration)
+	emit("instantiate.minCopied", int(instNonGeneric.minArgumentCount))
+	emit("instantiate.resolvedMinReset", int(instNonGeneric.resolvedMinArgumentCount))
+	emit("instantiate.returnNil", instNonGeneric.resolvedReturnType == nil)
+	emit("instantiate.predicateNil", instNonGeneric.getResolvedTypePredicate(instChecker) == nil)
+	emit("instantiate.compositeNil", instNonGeneric.getComposite() == nil)
+	emit("instantiate.paramsNewSlice", !tscsSigSameSymbolSlice(instNonGeneric.parameters, instOriginalParams))
+	emit("instantiate.thisInstantiated", instNonGeneric.ThisParameter() != instThis)
+	emit("instantiate.thisTarget", instChecker.valueSymbolLinks.Get(instNonGeneric.ThisParameter()).target == instThis)
+	emit("instantiate.param0Instantiated", instNonGeneric.parameters[0] != instA)
+	emit("instantiate.param0Target", instChecker.valueSymbolLinks.Get(instNonGeneric.parameters[0]).target == instA)
+	emit("instantiate.param0CheckFlags", uint32(instNonGeneric.parameters[0].CheckFlags()))
+	emit("instantiate.param0SymbolFlags", uint32(instNonGeneric.parameters[0].Flags()))
+	emit("instantiate.param1Same", instNonGeneric.parameters[1] == instB)
+	emit("instantiate.param2Instantiated", instNonGeneric.parameters[2] != instC)
+	emit("instantiate.param0Map", instChecker.valueSymbolLinks.Get(instNonGeneric.parameters[0]).mapper.Map(tType) == stringType)
+
+	nullMapSigBefore := instChecker.SignatureCount
+	nullMapSymBefore := instChecker.SymbolCount
+	nullMapped := instChecker.instantiateSignature(nonGeneric, nil)
+	emit("instantiate.nullMapSigDelta", instChecker.SignatureCount-nullMapSigBefore)
+	emit("instantiate.nullMapSymDelta", instChecker.SymbolCount-nullMapSymBefore)
+	emit("instantiate.nullMapMapperNil", nullMapped.mapper == nil)
+	emit("instantiate.nullMapParamsSame", tscsSigSameSymbolSlice(nullMapped.parameters, instOriginalParams))
+	emit("instantiate.nullMapThisSame", nullMapped.ThisParameter() == instThis)
+
+	genericParams := []*Type{tType, uType}
+	genThis := makeInstSymbol("genThis", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	genA := makeInstSymbol("genA", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, tType)
+	genB := makeInstSymbol("genB", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, uType)
+	genC := makeInstSymbol("genC", ast.SymbolFlagsFunctionScopedVariable, ast.CheckFlagsNone, nil, nil, numberType)
+	genOriginalParams := []*ast.Symbol{genA, genB, genC}
+	genericSignature := instChecker.newSignature(
+		SignatureFlagsHasLiteralTypes|SignatureFlagsConstruct|SignatureFlagsIsInnerCallChain,
+		factory.NewIdentifier("generic"),
+		genericParams,
+		genThis,
+		genOriginalParams,
+		returnType,
+		originalPredicate,
+		2,
+	)
+	genericSignature.setComposite(instChecker, originalComposite)
+	pairMapper := newTypeMapper([]*Type{tType, uType}, []*Type{stringType, numberType})
+	genSigBefore := instChecker.SignatureCount
+	genSymBefore := instChecker.SymbolCount
+	instantiatedGeneric := instChecker.instantiateSignatureEx(genericSignature, pairMapper, false)
+	emit("instantiate.genericSigDelta", instChecker.SignatureCount-genSigBefore)
+	emit("instantiate.genericSymDelta", instChecker.SymbolCount-genSymBefore)
+	freshParams := instantiatedGeneric.TypeParameters()
+	freshLen := -1
+	if freshParams != nil {
+		freshLen = len(freshParams)
+	}
+	emit("instantiate.genericFreshLen", freshLen)
+	emit("instantiate.genericFirstFresh", len(freshParams) > 0 && freshParams[0] != tType)
+	emit("instantiate.genericFirstTarget", len(freshParams) > 0 && freshParams[0].Target() == tType)
+	emit("instantiate.genericFirstSymbolSame", len(freshParams) > 0 && freshParams[0].Symbol() == symT)
+	emit("instantiate.genericSecondFresh", len(freshParams) > 1 && freshParams[1] != uType)
+	emit("instantiate.genericSecondTarget", len(freshParams) > 1 && freshParams[1].Target() == uType)
+	emit("instantiate.genericSecondSymbolSame", len(freshParams) > 1 && freshParams[1].Symbol() == symU)
+	emit("instantiate.genericFreshMapper", len(freshParams) > 0 && freshParams[0].AsTypeParameter().mapper == instantiatedGeneric.mapper)
+	emit("instantiate.genericFreshSecondMapper", len(freshParams) > 1 && freshParams[1].AsTypeParameter().mapper == instantiatedGeneric.mapper)
+	emit("instantiate.genericMapperComposite", int(instantiatedGeneric.mapper.Kind()))
+	emit("instantiate.genericMapOriginal", len(freshParams) > 0 && instantiatedGeneric.mapper.Map(tType) == freshParams[0])
+	emit("instantiate.genericMapSecond", len(freshParams) > 1 && instantiatedGeneric.mapper.Map(uType) == freshParams[1])
+	emit("instantiate.genericMapPrimitive", instantiatedGeneric.mapper.Map(stringType) == stringType)
+	emit("instantiate.originalTUnmapped", tType.AsTypeParameter().mapper == nil)
+	emit("instantiate.originalUUnmapped", uType.AsTypeParameter().mapper == nil)
+	emit("instantiate.genericParamsNew", !tscsSigSameSymbolSlice(instantiatedGeneric.parameters, genOriginalParams))
+	emit("instantiate.genericParamAMapped", len(freshParams) > 0 && instChecker.valueSymbolLinks.Get(instantiatedGeneric.parameters[0]).mapper.Map(tType) == freshParams[0])
+	emit("instantiate.genericParamBMapped", len(freshParams) > 1 && instChecker.valueSymbolLinks.Get(instantiatedGeneric.parameters[1]).mapper.Map(uType) == freshParams[1])
+	emit("instantiate.genericParamCSame", instantiatedGeneric.parameters[2] == genC)
+	emit("instantiate.genericThisNew", instantiatedGeneric.ThisParameter() != genThis)
+	emit("instantiate.genericFlags", instChecker.SignatureCount > 0 && instantiatedGeneric.flags == ((SignatureFlagsHasLiteralTypes|SignatureFlagsConstruct|SignatureFlagsIsInnerCallChain)&SignatureFlagsPropagatingFlags))
+	emit("instantiate.genericTarget", instantiatedGeneric.target == genericSignature)
+	emit("instantiate.genericReturnNil", instantiatedGeneric.resolvedReturnType == nil)
+	emit("instantiate.genericPredicateNil", instantiatedGeneric.getResolvedTypePredicate(instChecker) == nil)
+	emit("instantiate.genericCompositeNil", instantiatedGeneric.getComposite() == nil)
+
+	eraseSigBefore := instChecker.SignatureCount
+	eraseSymBefore := instChecker.SymbolCount
+	erasedGeneric := instChecker.instantiateSignatureEx(genericSignature, pairMapper, true)
+	emit("instantiate.eraseSigDelta", instChecker.SignatureCount-eraseSigBefore)
+	emit("instantiate.eraseSymDelta", instChecker.SymbolCount-eraseSymBefore)
+	emit("instantiate.eraseTypeParamsNil", erasedGeneric.TypeParameters() == nil)
+	emit("instantiate.eraseMapperSame", erasedGeneric.mapper == pairMapper)
+	emit("instantiate.eraseMapT", instChecker.valueSymbolLinks.Get(erasedGeneric.parameters[0]).mapper.Map(tType) == stringType)
+	emit("instantiate.eraseMapU", instChecker.valueSymbolLinks.Get(erasedGeneric.parameters[1]).mapper.Map(uType) == numberType)
+	emit("instantiate.eraseParamCSame", erasedGeneric.parameters[2] == genC)
+
+	normalInstantiated := instChecker.instantiateSignature(genericSignature, pairMapper)
+	emit("instantiate.normalRetainsTypeParams", len(normalInstantiated.TypeParameters()) == 2)
+	emit("instantiate.normalMapperComposite", int(normalInstantiated.mapper.Kind()))
+
+	signatureList := []*Signature{nonGeneric, genericSignature}
+	emptySignatureList := []*Signature{}
+	listSigBefore := instChecker.SignatureCount
+	emit("instSignatures.nil", instChecker.instantiateSignatures(nil, thisOnlyMapper) == nil)
+	emptySignatures := instChecker.instantiateSignatures(emptySignatureList, thisOnlyMapper)
+	emit("instSignatures.emptySame", tscsSigSameSignatureSlice(emptySignatures, emptySignatureList))
+	instantiatedList := instChecker.instantiateSignatures(signatureList, thisOnlyMapper)
+	emit("instSignatures.newSlice", !tscsSigSameSignatureSlice(instantiatedList, signatureList))
+	emit("instSignatures.firstTarget", instantiatedList[0].target == nonGeneric)
+	emit("instSignatures.secondTarget", instantiatedList[1].target == genericSignature)
+	emit("instSignatures.secondFreshParams", len(instantiatedList[1].TypeParameters()) == 2)
+	emit("instSignatures.signatureDelta", instChecker.SignatureCount-listSigBefore)
+
+	counterChecker := &Checker{}
+	emit("counter.symbolInitial", counterChecker.SymbolCount)
+	createdSymbol := counterChecker.newSymbol(ast.SymbolFlagsFunctionScopedVariable, "created")
+	emit("counter.afterNewSymbol", counterChecker.SymbolCount)
+	emit("counter.newSymbolTransient", createdSymbol.Flags()&ast.SymbolFlagsTransient != 0)
+	sharedCreated := counterChecker.newSharedDataSymbol(createdSymbol)
+	emit("counter.afterSharedData", counterChecker.SymbolCount)
+	emit("counter.sharedNameBefore", sharedCreated.Name())
+	createdSymbol.SetName("createdRenamed")
+	emit("counter.sharedNameMutated", sharedCreated.Name())
+	explicitSymbol := counterChecker.newSymbolEx(ast.SymbolFlagsProperty, "explicit", ast.CheckFlagsReadonly)
+	emit("counter.afterNewSymbolEx", counterChecker.SymbolCount)
+	emit("counter.explicitCheckFlags", uint32(explicitSymbol.CheckFlags()))
+	emit("counter.explicitFlags", uint32(explicitSymbol.Flags()))
+	emit("counter.signatureInitial", counterChecker.SignatureCount)
+	counterSignatureOne := counterChecker.newSignature(
+		SignatureFlagsNone,
+		factory.NewIdentifier("counter-one"),
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		0,
+	)
+	emit("counter.afterSignatureOne", counterChecker.SignatureCount)
+	emit("counter.signatureOneIdMatches", uint32(counterSignatureOne.Id()) == counterChecker.SignatureCount)
+	counterSignatureTwo := counterChecker.newSignature(
+		SignatureFlagsConstruct,
+		factory.NewIdentifier("counter-two"),
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		0,
+	)
+	emit("counter.afterSignatureTwo", counterChecker.SignatureCount)
+	emit("counter.signatureTwoIdMatches", uint32(counterSignatureTwo.Id()) == counterChecker.SignatureCount)
+	emit("counter.signatureIdsDistinct", counterSignatureOne.Id() != counterSignatureTwo.Id())
+}
+
+func tscsSigSameSignatureSlice(left, right []*Signature) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return (left == nil) == (right == nil)
+	}
+	return &left[0] == &right[0]
 }
