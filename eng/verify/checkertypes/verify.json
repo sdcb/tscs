@@ -1,0 +1,19 @@
+{
+  "assemblyName": "CheckerTypesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "checker/types.go",
+    "checker/checker.go",
+    "checker/relater.go",
+    "checker/jsx.go",
+    "checker/mapper.go",
+    "checker/utilities.go",
+    "checker/nodebuilderimpl.go",
+    "checker/symbolaccessibility.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}

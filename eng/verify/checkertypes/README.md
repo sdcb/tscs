@@ -14,6 +14,12 @@ This verifier exercises the checker type contract against the real
   type-parameter, and conditional storage contracts.
 - Literal value formatting for strings, numbers, booleans, bigint, enum nils,
   escapes, Unicode, and panic behavior.
+- Strict and loose primitive singleton initialization, widening copies,
+  boolean fresh/regular links, and token-for-token upstream allocation order.
+- String, finite-number, negative-zero, NaN, canonical bigint, enum string,
+  enum number, and enum NaN interning caches, including matching-plain lookups.
+- Fresh/regular literal conversion, literal and unit guards, comparison base
+  types, and self-contained literal/unique-symbol widening.
 - Value/type symbol links, lazy extra allocation, node links, nil aliases,
   `TypePredicate`, `IndexInfo`, and nil-versus-empty slice behavior.
 
@@ -50,3 +56,9 @@ extension points on the partial classes:
   property materialization) that depends on the mapper slice.
 - `Ast.EntityName`-backed JSX factory fields on `SourceFileLinks` and the
   evaluator-backed `EnumMemberLinks` model.
+- Union mapping branches in regular/fresh/widening/base-type helpers await the
+  union and mapper slices. Enum-like base resolution awaits declared enum symbol
+  links, and boolean-union cache registration awaits the union intern table.
+- Composite primitive built-ins such as `stringOrNumberType`,
+  `templateConstraintType`, anonymous objects, and signatures remain owned by
+  their corresponding checker slices.

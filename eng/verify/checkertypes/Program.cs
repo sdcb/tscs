@@ -28,7 +28,7 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
-                "constructors, guards, value formatting, links, and nil-versus-empty semantics.");
+                "primitive singletons, literal interning, fresh/regular, widening, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -420,6 +420,273 @@ internal static class Program
         var membersAndExports = new MembersAndExportsLinks();
         Emit("membersAndExports.slot0Nil", membersAndExports.Values[0] is null);
         Emit("membersAndExports.slot1Nil", membersAndExports.Values[1] is null);
+
+        void EmitPrimitiveInitialization(string prefix, bool strictNullChecks, bool exactOptionalPropertyTypes)
+        {
+            var primitiveChecker = new Checker
+            {
+                StrictNullChecks = strictNullChecks,
+                ExactOptionalPropertyTypes = exactOptionalPropertyTypes,
+            };
+            primitiveChecker.InitializePrimitiveTypes();
+            Type any = primitiveChecker.AnyType!;
+            Type auto = primitiveChecker.AutoType!;
+            Type wildcard = primitiveChecker.WildcardType!;
+            Type blocked = primitiveChecker.BlockedStringType!;
+            Type error = primitiveChecker.ErrorType!;
+            Type unresolved = primitiveChecker.UnresolvedType!;
+            Type nonInferrableAny = primitiveChecker.NonInferrableAnyType!;
+            Type intrinsicMarker = primitiveChecker.IntrinsicMarkerType!;
+            Type unknown = primitiveChecker.UnknownType!;
+            Type undefined = primitiveChecker.UndefinedType!;
+            Type undefinedWidening = primitiveChecker.UndefinedWideningType!;
+            Type missing = primitiveChecker.MissingType!;
+            Type optional = primitiveChecker.OptionalType!;
+            Type undefinedOrMissing = primitiveChecker.UndefinedOrMissingType!;
+            Type nullType = primitiveChecker.NullType!;
+            Type nullWidening = primitiveChecker.NullWideningType!;
+            Type stringType = primitiveChecker.StringType!;
+            Type numberType = primitiveChecker.NumberType!;
+            Type bigIntType = primitiveChecker.BigIntType!;
+            Type regularFalse = primitiveChecker.RegularFalseType!;
+            Type falseType = primitiveChecker.FalseType!;
+            Type regularTrue = primitiveChecker.RegularTrueType!;
+            Type trueType = primitiveChecker.TrueType!;
+            Type booleanType = primitiveChecker.BooleanType!;
+            Type esSymbol = primitiveChecker.ESSymbolType!;
+            Type voidType = primitiveChecker.VoidType!;
+            Type neverType = primitiveChecker.NeverType!;
+            Type silentNever = primitiveChecker.SilentNeverType!;
+            Type implicitNever = primitiveChecker.ImplicitNeverType!;
+            Type unreachableNever = primitiveChecker.UnreachableNeverType!;
+            Type nonPrimitive = primitiveChecker.NonPrimitiveType!;
+            Type uniqueLiteral = primitiveChecker.UniqueLiteralType!;
+            Type emptyString = primitiveChecker.EmptyStringType!;
+            Type zero = primitiveChecker.ZeroType!;
+            Type zeroBigInt = primitiveChecker.ZeroBigIntType!;
+
+            Emit(prefix + "count", primitiveChecker.TypeCount);
+            Emit(prefix + "any.id", (uint)any.Id());
+            Emit(prefix + "any.name", any.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "any.flags", (uint)any.Flags());
+            Emit(prefix + "auto.objectFlags", (uint)auto.ObjectFlags());
+            Emit(prefix + "wildcardDistinct", !ReferenceEquals(wildcard, any));
+            Emit(prefix + "blockedDistinct", !ReferenceEquals(blocked, any));
+            Emit(prefix + "error.name", error.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "unresolved.name", unresolved.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "nonInferrableAny.objectFlags", (uint)nonInferrableAny.ObjectFlags());
+            Emit(prefix + "intrinsicMarker.name", intrinsicMarker.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "unknown.name", unknown.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "undefined.name", undefined.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "undefinedWidening.same", ReferenceEquals(undefinedWidening, undefined));
+            Emit(prefix + "undefinedWidening.objectFlags", (uint)undefinedWidening.ObjectFlags());
+            Emit(prefix + "missingDistinct", !ReferenceEquals(missing, undefined));
+            Emit(prefix + "optionalDistinct", !ReferenceEquals(optional, undefined) && !ReferenceEquals(optional, missing));
+            Emit(prefix + "undefinedOrMissing.isMissing", ReferenceEquals(undefinedOrMissing, missing));
+            Emit(prefix + "undefinedOrMissing.isUndefined", ReferenceEquals(undefinedOrMissing, undefined));
+            Emit(prefix + "null.name", nullType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "nullWidening.same", ReferenceEquals(nullWidening, nullType));
+            Emit(prefix + "nullWidening.objectFlags", (uint)nullWidening.ObjectFlags());
+            Emit(prefix + "string.name", stringType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "number.name", numberType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "bigint.name", bigIntType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "regularFalse.regularSelf", ReferenceEquals(regularFalse.AsLiteralType().RegularType(), regularFalse));
+            Emit(prefix + "regularFalse.freshIdentity", ReferenceEquals(regularFalse.AsLiteralType().FreshType(), falseType));
+            Emit(prefix + "false.regularIdentity", ReferenceEquals(falseType.AsLiteralType().RegularType(), regularFalse));
+            Emit(prefix + "false.freshSelf", ReferenceEquals(falseType.AsLiteralType().FreshType(), falseType));
+            Emit(prefix + "regularTrue.regularSelf", ReferenceEquals(regularTrue.AsLiteralType().RegularType(), regularTrue));
+            Emit(prefix + "regularTrue.freshIdentity", ReferenceEquals(regularTrue.AsLiteralType().FreshType(), trueType));
+            Emit(prefix + "true.regularIdentity", ReferenceEquals(trueType.AsLiteralType().RegularType(), regularTrue));
+            Emit(prefix + "true.freshSelf", ReferenceEquals(trueType.AsLiteralType().FreshType(), trueType));
+            Emit(prefix + "boolean.flags", (uint)booleanType.Flags());
+            Emit(prefix + "boolean.objectFlags", (uint)booleanType.ObjectFlags());
+            Type[] booleanTypes = booleanType.Types()!;
+            Emit(prefix + "boolean.typeCount", booleanTypes.Length);
+            Emit(prefix + "boolean.firstFalse", ReferenceEquals(booleanTypes[0], regularFalse));
+            Emit(prefix + "boolean.secondTrue", ReferenceEquals(booleanTypes[1], regularTrue));
+            Emit(prefix + "esSymbol.name", esSymbol.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "void.name", voidType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "never.name", neverType.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "silentNever.objectFlags", (uint)silentNever.ObjectFlags());
+            Emit(prefix + "neverVariantsDistinct",
+                !ReferenceEquals(neverType, silentNever) &&
+                !ReferenceEquals(neverType, implicitNever) &&
+                !ReferenceEquals(neverType, unreachableNever) &&
+                !ReferenceEquals(silentNever, implicitNever) &&
+                !ReferenceEquals(implicitNever, unreachableNever));
+            Emit(prefix + "nonPrimitive.name", nonPrimitive.AsIntrinsicType().IntrinsicName());
+            Emit(prefix + "nonPrimitive.flags", (uint)nonPrimitive.Flags());
+            Emit(prefix + "uniqueLiteral.flags", (uint)uniqueLiteral.Flags());
+            Emit(prefix + "uniqueLiteral.distinct", !ReferenceEquals(uniqueLiteral, neverType));
+            Emit(prefix + "emptyString.identity", ReferenceEquals(emptyString, primitiveChecker.StringLiteralTypes![""]));
+            Emit(prefix + "emptyString.value", emptyString.AsLiteralType().Value() is "");
+            Emit(prefix + "zero.identity", ReferenceEquals(zero, primitiveChecker.NumberLiteralTypes![new Number(0)]));
+            Emit(prefix + "zeroBigInt.identity", ReferenceEquals(zeroBigInt, primitiveChecker.BigIntLiteralTypes![default]));
+            Emit(prefix + "stringCacheSize", primitiveChecker.StringLiteralTypes!.Count);
+            Emit(prefix + "numberCacheSize", primitiveChecker.NumberLiteralTypes!.Count);
+            Emit(prefix + "bigintCacheSize", primitiveChecker.BigIntLiteralTypes!.Count);
+        }
+
+        EmitPrimitiveInitialization("primitive.strict.", true, true);
+        EmitPrimitiveInitialization("primitive.loose.", false, false);
+
+        var literals = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        literals.InitializePrimitiveTypes();
+
+        Type s1 = literals.GetStringLiteralType("a\"b");
+        Type s2 = literals.GetStringLiteralType("a\"b");
+        Type s3 = literals.GetStringLiteralType("ab");
+        Emit("intern.string.identity", ReferenceEquals(s1, s2));
+        Emit("intern.string.distinct", !ReferenceEquals(s1, s3));
+        Emit("intern.string.cacheSize", literals.StringLiteralTypes!.Count);
+        Emit("intern.string.flags", (uint)s1.Flags());
+        Emit("intern.string.value", Checker.GetStringLiteralValue(s1));
+        Emit("intern.string.regularSelf", ReferenceEquals(s1.AsLiteralType().RegularType(), s1));
+        Emit("intern.string.freshNil", s1.AsLiteralType().FreshType() is null);
+
+        Symbol literalSymbol = Symbol.NewSymbol();
+        s1.SymbolValue = literalSymbol;
+        Type freshString = literals.GetFreshTypeOfLiteralType(s1);
+        Type freshStringAgain = literals.GetFreshTypeOfLiteralType(s1);
+        Emit("fresh.string.identity", ReferenceEquals(freshString, freshStringAgain));
+        Emit("fresh.string.distinctFromRegular", !ReferenceEquals(freshString, s1));
+        Emit("fresh.string.symbolIdentity", ReferenceEquals(freshString.Symbol(), literalSymbol));
+        Emit("fresh.string.flags", (uint)freshString.Flags());
+        Emit("fresh.string.regularIdentity", ReferenceEquals(freshString.AsLiteralType().RegularType(), s1));
+        Emit("fresh.string.freshSelf", ReferenceEquals(freshString.AsLiteralType().FreshType(), freshString));
+        Emit("fresh.string.regularFreshBacklink", ReferenceEquals(s1.AsLiteralType().FreshType(), freshString));
+        Emit("fresh.string.onFreshIdentity", ReferenceEquals(literals.GetFreshTypeOfLiteralType(freshString), freshString));
+        Emit("fresh.string.nonFreshableIdentity", ReferenceEquals(literals.GetFreshTypeOfLiteralType(literals.AnyType!), literals.AnyType));
+        Emit("fresh.string.guardRegular", Checker.IsFreshLiteralType(s1));
+        Emit("fresh.string.guardFresh", Checker.IsFreshLiteralType(freshString));
+        Emit("fresh.string.guardPrimitive", Checker.IsFreshLiteralType(literals.StringType!));
+        Emit("regular.string.identity", ReferenceEquals(literals.GetRegularTypeOfLiteralType(freshString), s1));
+        Emit("regular.string.regularIdentity", ReferenceEquals(literals.GetRegularTypeOfLiteralType(s1), s1));
+        Emit("regular.string.nonFreshableIdentity", ReferenceEquals(literals.GetRegularTypeOfLiteralType(literals.AnyType!), literals.AnyType));
+        Emit("widen.string.fresh", ReferenceEquals(literals.GetWidenedLiteralType(freshString), literals.StringType));
+        Emit("widen.string.regular", ReferenceEquals(literals.GetWidenedLiteralType(s1), s1));
+        Emit("widen.string.primitive", ReferenceEquals(literals.GetWidenedLiteralType(literals.AnyType!), literals.AnyType));
+
+        Type zeroAgain = literals.GetNumberLiteralType(new Number(0));
+        double negativeZeroBits = BitConverter.Int64BitsToDouble(unchecked((long)0x8000000000000000UL));
+        Type negativeZero = literals.GetNumberLiteralType(new Number(negativeZeroBits));
+        Type one = literals.GetNumberLiteralType(new Number(1.5));
+        Type oneAgain = literals.GetNumberLiteralType(new Number(1.5));
+        Emit("intern.number.zeroIdentity", ReferenceEquals(zeroAgain, literals.ZeroType));
+        Emit("intern.number.negativeZeroIdentity", ReferenceEquals(negativeZero, literals.ZeroType));
+        Emit("intern.number.identity", ReferenceEquals(one, oneAgain));
+        Emit("intern.number.distinct", !ReferenceEquals(one, literals.ZeroType));
+        Emit("intern.number.cacheSize", literals.NumberLiteralTypes!.Count);
+        Emit("intern.number.flags", (uint)one.Flags());
+        Emit("intern.number.value", Checker.GetNumberLiteralValue(one).Equals(new Number(1.5)));
+        Type nan1 = literals.GetNumberLiteralType(Number.NaN());
+        Type nan2 = literals.GetNumberLiteralType(Number.NaN());
+        Emit("intern.nan.identity", ReferenceEquals(nan1, nan2));
+        Emit("intern.nan.distinct", !ReferenceEquals(nan1, literals.ZeroType));
+        Emit("intern.nan.cacheSizeUnchanged", literals.NumberLiteralTypes!.Count);
+        Emit("intern.nan.isNaN", Checker.GetNumberLiteralValue(nan1).IsNaN());
+        Emit("intern.nan.regularSelf", ReferenceEquals(nan1.AsLiteralType().RegularType(), nan1));
+        Type freshOne = literals.GetFreshTypeOfLiteralType(one);
+        Emit("widen.number.fresh", ReferenceEquals(literals.GetWidenedLiteralType(freshOne), literals.NumberType));
+        Type freshNan = literals.GetFreshTypeOfLiteralType(nan1);
+        Emit("widen.nan.fresh", ReferenceEquals(literals.GetWidenedLiteralType(freshNan), literals.NumberType));
+
+        var canonicalBigInt = new PseudoBigInt(true, "16");
+        Type parsedBigInt = literals.ParseBigIntLiteralType("-0x10");
+        Type directBigInt = literals.GetBigIntLiteralType(canonicalBigInt);
+        Emit("intern.bigint.parseIdentity", ReferenceEquals(parsedBigInt, directBigInt));
+        Emit("intern.bigint.zeroIdentity", ReferenceEquals(literals.GetBigIntLiteralType(default), literals.ZeroBigIntType));
+        Emit("intern.bigint.cacheSize", literals.BigIntLiteralTypes!.Count);
+        Emit("intern.bigint.value", Checker.GetBigIntLiteralValue(parsedBigInt).Equals(canonicalBigInt));
+        Type freshBigInt = literals.GetFreshTypeOfLiteralType(parsedBigInt);
+        Emit("widen.bigint.fresh", ReferenceEquals(literals.GetWidenedLiteralType(freshBigInt), literals.BigIntType));
+
+        Type plainE = literals.GetStringLiteralType("E");
+        Type plainFive = literals.GetNumberLiteralType(new Number(5));
+        Symbol enumSymbol1 = Symbol.NewSymbol();
+        Symbol enumSymbol2 = Symbol.NewSymbol();
+        Symbol memberSymbol1 = Symbol.NewSymbol();
+        Symbol memberSymbol2 = Symbol.NewSymbol();
+        Type enumString1 = literals.GetEnumLiteralType("E", enumSymbol1, memberSymbol1);
+        Type enumString2 = literals.GetEnumLiteralType("E", enumSymbol1, memberSymbol2);
+        Type enumStringOther = literals.GetEnumLiteralType("E", enumSymbol2, memberSymbol2);
+        Emit("intern.enumString.identity", ReferenceEquals(enumString1, enumString2));
+        Emit("intern.enumString.otherEnumDistinct", !ReferenceEquals(enumString1, enumStringOther));
+        Emit("intern.enumString.flags", (uint)enumString1.Flags());
+        Emit("intern.enumString.firstSymbol", ReferenceEquals(enumString1.Symbol(), memberSymbol1));
+        Emit("intern.enumString.cachedFirstSymbol", ReferenceEquals(enumString2.Symbol(), memberSymbol1));
+        Emit("intern.enumString.matchingPlain", ReferenceEquals(literals.GetMatchingNonEnumLiteral(enumString1), plainE));
+        Type missingEnumString = literals.GetEnumLiteralType("missing", enumSymbol1, memberSymbol1);
+        Emit("intern.enumString.missingPlainNil", literals.GetMatchingNonEnumLiteral(missingEnumString) is null);
+        Type enumNumber1 = literals.GetEnumLiteralType(new Number(5), enumSymbol1, memberSymbol1);
+        Type enumNumber2 = literals.GetEnumLiteralType(new Number(5), enumSymbol1, memberSymbol2);
+        Emit("intern.enumNumber.identity", ReferenceEquals(enumNumber1, enumNumber2));
+        Emit("intern.enumNumber.flags", (uint)enumNumber1.Flags());
+        Emit("intern.enumNumber.matchingPlain", ReferenceEquals(literals.GetMatchingNonEnumLiteral(enumNumber1), plainFive));
+        Type enumNan1 = literals.GetEnumLiteralType(Number.NaN(), enumSymbol1, memberSymbol1);
+        Type enumNan2 = literals.GetEnumLiteralType(Number.NaN(), enumSymbol1, memberSymbol2);
+        Type enumNanOther = literals.GetEnumLiteralType(Number.NaN(), enumSymbol2, memberSymbol2);
+        Emit("intern.enumNaN.identity", ReferenceEquals(enumNan1, enumNan2));
+        Emit("intern.enumNaN.otherEnumDistinct", !ReferenceEquals(enumNan1, enumNanOther));
+        Emit("intern.enumNaN.matchingPlainNil", literals.GetMatchingNonEnumLiteral(enumNan1) is null);
+        Emit("intern.enumNaN.naNCacheSize", literals.EnumNaNLiteralTypes!.Count);
+        Emit("intern.enum.normalCacheSize", literals.EnumLiteralTypes!.Count);
+        Emit("intern.enum.invalidPanic", DidPanic(() => _ = literals.GetEnumLiteralType(true, enumSymbol1, memberSymbol1)));
+        Emit("intern.enum.noSymbolMatchingNil", literals.GetMatchingNonEnumLiteral(s1) is null);
+        Emit("value.stringInvalidPanic", DidPanic(() => _ = Checker.GetStringLiteralValue(one)));
+        Emit("value.numberInvalidPanic", DidPanic(() => _ = Checker.GetNumberLiteralValue(s1)));
+        Emit("value.bigintInvalidPanic", DidPanic(() => _ = Checker.GetBigIntLiteralValue(s1)));
+        Emit("value.booleanInvalidPanic", DidPanic(() => _ = Checker.GetBooleanLiteralValue(s1)));
+
+        Type unitUnion = literals.NewUnionType(ObjectFlags.None, [s1, one]);
+        Type primitiveUnion = literals.NewUnionType(ObjectFlags.None, [literals.StringType!, one]);
+        Type enumUnion = literals.NewUnionType(ObjectFlags.None, [literals.StringType!]);
+        enumUnion.FlagsValue |= TypeFlags.EnumLiteral;
+        Emit("literalType.boolean", Checker.IsLiteralType(literals.BooleanType!));
+        Emit("literalType.stringLiteral", Checker.IsLiteralType(s1));
+        Emit("literalType.primitive", Checker.IsLiteralType(literals.StringType!));
+        Emit("literalType.unitUnion", Checker.IsLiteralType(unitUnion));
+        Emit("literalType.primitiveUnion", Checker.IsLiteralType(primitiveUnion));
+        Emit("literalType.enumFlaggedUnion", Checker.IsLiteralType(enumUnion));
+        Emit("unit.stringLiteral", Checker.IsUnitType(s1));
+        Emit("unit.stringPrimitive", Checker.IsUnitType(literals.StringType!));
+        Emit("neither.literal", Checker.IsNeitherUnitTypeNorNever(s1));
+        Emit("neither.never", Checker.IsNeitherUnitTypeNorNever(literals.NeverType!));
+        Emit("neither.primitive", Checker.IsNeitherUnitTypeNorNever(literals.StringType!));
+        Type unitIntersection = literals.NewIntersectionType(ObjectFlags.None, [literals.StringType!, s1]);
+        Emit("extract.intersectionUnit", ReferenceEquals(literals.ExtractUnitType(unitIntersection), s1));
+        Type primitiveIntersection = literals.NewIntersectionType(ObjectFlags.None, [literals.StringType!, literals.NumberType!]);
+        Emit("extract.primitiveIntersectionSelf", ReferenceEquals(literals.ExtractUnitType(primitiveIntersection), primitiveIntersection));
+
+        Type templateType = literals.NewIntrinsicType(TypeFlags.TemplateLiteral, "template");
+        Type stringMappingType = literals.NewIntrinsicType(TypeFlags.StringMapping, "mapping");
+        Type enumType = literals.NewIntrinsicType(TypeFlags.Enum | TypeFlags.NumberLiteral, "enum");
+        Type enumNumberLiteralLike = literals.NewIntrinsicType(TypeFlags.EnumLiteral | TypeFlags.NumberLiteral, "enumLiteral");
+        Emit("base.string", ReferenceEquals(literals.GetBaseTypeOfLiteralType(s1), literals.StringType));
+        Emit("base.number", ReferenceEquals(literals.GetBaseTypeOfLiteralType(one), literals.NumberType));
+        Emit("base.bigint", ReferenceEquals(literals.GetBaseTypeOfLiteralType(parsedBigInt), literals.BigIntType));
+        Emit("base.boolean", ReferenceEquals(literals.GetBaseTypeOfLiteralType(literals.FalseType!), literals.BooleanType));
+        Emit("base.template", ReferenceEquals(literals.GetBaseTypeOfLiteralType(templateType), literals.StringType));
+        Emit("base.stringMapping", ReferenceEquals(literals.GetBaseTypeOfLiteralType(stringMappingType), literals.StringType));
+        Emit("base.unchanged", ReferenceEquals(literals.GetBaseTypeOfLiteralType(literals.AnyType!), literals.AnyType));
+        Emit("compare.string", ReferenceEquals(literals.GetBaseTypeOfLiteralTypeForComparison(s1), literals.StringType));
+        Emit("compare.enumNumber", ReferenceEquals(literals.GetBaseTypeOfLiteralTypeForComparison(enumType), literals.NumberType));
+        Emit("compare.enumNumberLiteral", ReferenceEquals(literals.GetBaseTypeOfLiteralTypeForComparison(enumNumberLiteralLike), literals.NumberType));
+        Emit("compare.bigint", ReferenceEquals(literals.GetBaseTypeOfLiteralTypeForComparison(parsedBigInt), literals.BigIntType));
+        Emit("compare.boolean", ReferenceEquals(literals.GetBaseTypeOfLiteralTypeForComparison(literals.FalseType!), literals.BooleanType));
+
+        Type uniqueSymbol = literals.NewUniqueESSymbolType(Symbol.NewSymbol(), "unique");
+        Type wideUnique = literals.GetWidenedUniqueESSymbolType(uniqueSymbol);
+        Emit("widen.uniqueSymbol", ReferenceEquals(wideUnique, literals.ESSymbolType));
+        Emit("widen.uniqueSymbol.nonUniqueUnchanged", ReferenceEquals(literals.GetWidenedUniqueESSymbolType(s1), s1));
+        Type freshBooleanFalse = literals.GetFreshTypeOfLiteralType(literals.RegularFalseType!);
+        Type freshBooleanTrue = literals.GetFreshTypeOfLiteralType(literals.RegularTrueType!);
+        Emit("widen.boolean.false", ReferenceEquals(literals.GetWidenedLiteralType(freshBooleanFalse), literals.BooleanType));
+        Emit("widen.boolean.true", ReferenceEquals(literals.GetWidenedLiteralType(freshBooleanTrue), literals.BooleanType));
+        Emit("widen.boolean.regularFalseUnchanged", ReferenceEquals(literals.GetWidenedLiteralType(literals.RegularFalseType!), literals.RegularFalseType));
+        Emit("widen.boolean.regularTrueUnchanged", ReferenceEquals(literals.GetWidenedLiteralType(literals.RegularTrueType!), literals.RegularTrueType));
+        Emit("regular.boolean.false", ReferenceEquals(literals.GetRegularTypeOfLiteralType(literals.FalseType!), literals.RegularFalseType));
+        Emit("regular.boolean.true", ReferenceEquals(literals.GetRegularTypeOfLiteralType(literals.TrueType!), literals.RegularTrueType));
 
         return lines;
     }
