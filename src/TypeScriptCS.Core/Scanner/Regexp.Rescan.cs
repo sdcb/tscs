@@ -1,5 +1,5 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7), .reference/TypeScript/tsc/internal/scanner/scanner.go.
-// Apache-2.0 modifications: translated the non-validating ReScanSlashToken lexical path, unterminated-literal recovery, and UTF-8 byte positions to C#.
+// Apache-2.0 modifications: translated ReScanSlashToken lexical scanning, flag validation, parser invocation, unterminated-literal recovery, and UTF-8 byte positions to C#.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -11,7 +11,7 @@ namespace TypeScriptCS.Scanner;
 public partial class Scanner
 {
     /// <summary>Rescans a slash or slash-equals token as a regular-expression literal using the upstream lexical rules.</summary>
-    /// <param name="reportErrors">Whether to run full flag and pattern validation. Validation is not yet ported; passing true for a slash token throws <see cref="NotSupportedException"/> before changing scanner state.</param>
+    /// <param name="reportErrors">Whether to validate regular-expression flags and patterns using the upstream parser.</param>
     public Kind ReScanSlashToken(bool reportErrors = false)
     {
         if (_state.Token != Kind.SlashToken && _state.Token != Kind.SlashEqualsToken)
@@ -19,15 +19,10 @@ public partial class Scanner
             return _state.Token;
         }
 
-        if (reportErrors)
-        {
-            throw new NotSupportedException(
-                "ReScanSlashToken validation mode (reportErrors: true) requires the unported ECMAScript regular-expression parser.");
-        }
-
         int startOfRegExpBody = _state.TokenStart + 1;
         int p = startOfRegExpBody;
         bool inEscape = false;
+        bool namedCaptureGroups = false;
         bool inCharacterClass = false;
 
         while (true)
@@ -66,9 +61,14 @@ public partial class Scanner
             {
                 inCharacterClass = false;
             }
+            else if (!inCharacterClass && ch == '(' &&
+                     p + 1 < _end && _utf8Text[p + 1] == '?' &&
+                     p + 2 < _end && _utf8Text[p + 2] == '<' &&
+                     (p + 3 >= _end || (_utf8Text[p + 3] != '=' && _utf8Text[p + 3] != '!')))
+            {
+                namedCaptureGroups = true;
+            }
 
-            // The upstream first pass also detects named capture groups here for reportErrors=true validation.
-            // That state is unused by the supported reportErrors=false lexical path.
             p++;
         }
 
@@ -149,8 +149,9 @@ public partial class Scanner
         }
         else
         {
-            // Consume the closing slash, then consume all identifier-part runes as flags without validating them.
+            // Consume the closing slash, then consume identifier-part runes as flags.
             p++;
+            RegularExpressionFlags regExpFlags = RegularExpressionFlags.None;
             while (p < _end)
             {
                 (int ch, int size) = ScannerUTF8.DecodeRune(_utf8Text.AsSpan(p));
@@ -159,10 +160,54 @@ public partial class Scanner
                     break;
                 }
 
+                if (reportErrors)
+                {
+                    if (!Regexp.TryGetRegularExpressionFlag(ch, out RegularExpressionFlags flag))
+                    {
+                        ErrorAt(DiagnosticMessages.UnknownRegularExpressionFlag, p, size);
+                    }
+                    else if ((regExpFlags & flag) != 0)
+                    {
+                        ErrorAt(DiagnosticMessages.DuplicateRegularExpressionFlag, p, size);
+                    }
+                    else if (((regExpFlags | flag) & RegularExpressionFlags.AnyUnicodeMode) == RegularExpressionFlags.AnyUnicodeMode)
+                    {
+                        ErrorAt(DiagnosticMessages.TheUnicodeUFlagAndTheUnicodeSetsVFlagCannotBeSetSimultaneously, p, size);
+                    }
+                    else
+                    {
+                        regExpFlags |= flag;
+                        CheckRegularExpressionFlagAvailability(flag, p, size);
+                    }
+                }
+
                 p += size;
             }
 
-            _state.Pos = p;
+            if (reportErrors)
+            {
+                _state.Pos = startOfRegExpBody;
+                int saveEnd = _end;
+                int saveTokenPos = _state.TokenStart;
+                TokenFlagSet saveTokenFlags = _state.TokenFlags;
+                _end = endOfRegExpBody;
+                var parser = new RegExpParser(
+                    this,
+                    endOfRegExpBody,
+                    anyUnicodeMode: (regExpFlags & RegularExpressionFlags.AnyUnicodeMode) != 0,
+                    unicodeSetsMode: (regExpFlags & RegularExpressionFlags.UnicodeSets) != 0,
+                    annexB: true,
+                    namedCaptureGroups: namedCaptureGroups);
+                parser.Run();
+                _end = saveEnd;
+                _state.Pos = p;
+                _state.TokenStart = saveTokenPos;
+                _state.TokenFlags = saveTokenFlags;
+            }
+            else
+            {
+                _state.Pos = p;
+            }
         }
 
         _state.Pos = p;

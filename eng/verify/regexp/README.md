@@ -1,4 +1,4 @@
-# Regular-expression Unicode, flag, and lexical rescan verification
+# Regular-expression Unicode, flag, and parser verification
 
 Apache-2.0 modifications. Ported from microsoft/TypeScript v7.1.2
 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`),
@@ -9,20 +9,27 @@ Apache-2.0 modifications. Ported from microsoft/TypeScript v7.1.2
 This `net11.0` verifier references the real `TypeScriptCS.Core` project. It
 checks the C# inventory, query semantics, enum widths and bit values, flag
 maps, script-target availability, shared `ScriptValues` object identity, and
-the production `Scanner.ReScanSlashToken(false)` lexical path.
+both lexical-only and validating production `Scanner.ReScanSlashToken` paths.
 
 It then builds a temporary Go module under the ignored `.scratch/` directory.
-The module contains the exact upstream Unicode declarations, regular-expression
-flag declarations, `compareDecimalStrings`, and `ReScanSlashToken` method
-extracted from Go, along with the upstream Kind, TokenFlags, string utility,
-collections, ScriptTarget, and diagnostic-code definitions they require. The Go
-oracle compares all property names and aliases, its pointer-identity result, all
-flag mappings, a 256-by-103 availability matrix hash, 961 decimal string pairs
-including non-ASCII UTF-8 ordering, and 45 slash-rescan cases. The rescan cases
-cover slash-equals tokens, escapes, character classes, Unicode Sets nesting,
-unterminated recovery, trailing whitespace trimming, flag termination, leading
-trivia, UTF-8 byte offsets, and non-slash tokens. The temporary module is removed
-after each run.
+The extracted-table oracle compares all property names and aliases, its
+pointer-identity result, all flag mappings, a 256-by-103 availability matrix
+hash, and 961 decimal string pairs including non-ASCII UTF-8 ordering.
+
+A second temporary Go module uses the upstream module path prefix with a local
+`replace` and imports the real upstream `internal/scanner`, `internal/core`, and
+`internal/diagnostics` packages. It runs the actual upstream `NewScanner`,
+`Scan`, and `ReScanSlashToken(reportErrors)` calls on 197 source samples and
+compares both the initial scan state and final rescan state: Kind, TokenFlags,
+UTF-8 TokenStart/TokenEnd, base64 TokenValue, and every diagnostic code,
+range, and formatted argument. The corpus covers lexical recovery, flag
+duplicates/conflicts/target gates, quantifiers, named groups and backreferences,
+spelling suggestions, escapes, character-class ranges, Unicode property
+expressions, Unicode Sets operations and string disjunctions, non-BMP and
+surrogate handling, Unicode flag/group identifiers, state restoration around
+validation, and the upstream `scanner_test.go` U+FFFD character-class range
+regression embedded in full `export const` source. Temporary modules are
+removed after each run.
 
 Build and run from the repository root:
 
@@ -35,9 +42,7 @@ dotnet eng/verify/regexp/bin/Debug/net11.0/TypeScriptCS.RegExp.Verify.dll `
   --upstream .reference/TypeScript/tsc/internal/scanner
 ```
 
-`ReScanSlashToken` supports the upstream `reportErrors=false` lexical path. The
-`reportErrors=true` path explicitly throws `NotSupportedException` before
-changing scanner state because the stateful `regExpParser`, full flag
-validation, and pattern diagnostics are not ported in this slice. Calling
-`ReScanSlashToken` on a non-slash token still returns that token unchanged,
-matching upstream control flow.
+`ReScanSlashToken` supports both the upstream `reportErrors=false` lexical path
+and the full `reportErrors=true` flag/pattern validation path, including
+scanner state save/restore around `RegExpParser.Run`. Calling it on a non-slash
+token returns that token unchanged, matching upstream control flow.

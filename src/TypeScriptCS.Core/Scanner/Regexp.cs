@@ -46,7 +46,7 @@ internal enum RegularExpressionFlags : int
 }
 
 /// <summary>Provides Scanner-independent regular-expression flag tables and validation helpers from the upstream scanner package.</summary>
-internal static class Regexp
+internal static partial class Regexp
 {
     /// <summary>Maps the rune code of each regular-expression flag character to its flag bit.</summary>
     internal static readonly FrozenDictionary<int, RegularExpressionFlags> CharCodeToRegExpFlag =

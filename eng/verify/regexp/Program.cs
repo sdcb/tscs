@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
 
 namespace TypeScriptCS.Scanner.Verify;
 
@@ -61,6 +62,158 @@ internal static class Program
         new("leading three-byte line separator", "\u2028/abc/g", Kind.SlashToken, TokenFlags.PrecedingLineBreak, 3),
         new("non-slash identifier token", "identifier", Kind.Identifier, TokenFlags.None, 0),
         new("non-slash plus token", "+", Kind.PlusToken, TokenFlags.None, 0),
+        new("validated simple flags", "/a/gim", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("validated duplicate flag", "/a/gg", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("validated unicode flag conflict", "/a/uv", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("validated unknown flag", "/a/z", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("validated mixed flag diagnostics", "/a/uvggz", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("validated has-indices before ES2022", "/a/d", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2021),
+        new("validated has-indices at ES2022", "/a/d", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2022),
+        new("validated dot-all before ES2018", "/a/s", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2017),
+        new("validated unicode sets before ES2024", "/a/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2022),
+        new("validated unicode sets at ES2024", "/a/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2024),
+        new("quantifier without preceding term", "/+/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("double quantifier", "/a**/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("quantifier numbers out of order", "/a{2,1}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("quantifier missing both digits", "/a{,}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("quantifier comma not closing", "/a{,x}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("empty braces in Annex B", "/a{}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("empty braces in unicode mode", "/a{}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing quantifier closing brace", "/a{2/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid lazy quantifier", "/a{1,2}?/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("double lazy quantifier", "/a{1,2}??/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B quantifiable lookahead", "/a(?=b)*/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode non-quantifiable lookahead", "/a(?=b)*/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("duplicate named group in same alternative", "/(?<name>a)(?<name>b)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("duplicate named group through nested group", "/(?:(?<a>x))(?<a>z)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("mutually exclusive duplicate named groups", "/(?<a>x)|(?<a>y)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("mutually exclusive named groups on ES2022", "/(?<a>x)|(?<a>y)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2022),
+        new("mutually exclusive named groups on ES2025", "/(?<a>x)|(?<a>y)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2025),
+        new("named groups on ES2017", "/(?<a>x)|(?<a>y)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2017),
+        new("invalid named group name", "/(?<1a>x)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing named backreference group", @"/\k<name>/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid named backreference", @"/(?<name>a)\k<name>/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("named backreference spelling suggestion", @"/(?<name>a)\k<nme>/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B bare named backreference", @"/\k/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode bare named backreference", @"/\k/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("bare named backreference with named capture present", @"/(?<a>x)\k/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid non-capturing group", "/(?:abc)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid positive lookahead", "/(?=abc)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid negative lookahead", "/(?!abc)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid positive lookbehind", "/(?<=abc)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid negative lookbehind", "/(?<!abc)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid pattern modifier on ES2025", "/(?i:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2025),
+        new("pattern modifier before ES2025", "/(?i:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true, ScriptTarget: ScriptTarget.ES2024),
+        new("valid add and remove modifiers", "/(?i-m:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("minus without modifiers", "/(?-:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("disallowed modifier toggle", "/(?g:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("duplicate pattern modifier", "/(?ii:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unknown pattern modifier", "/(?x:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing modifier colon", "/(?i)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unmatched closing group", "/)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B closing bracket", "/]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode closing bracket", "/]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B closing brace", "/}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode closing brace", "/}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing group closing paren", "/(a/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid empty capture", "/()/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unmatched close after term", "/a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid control escape", @"/\cA/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B control escape without letter", @"/\c1/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode control escape without letter", @"/\c1/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B control escape in class", @"/[\c1]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode control escape in class", @"/[\c1]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B identity escape", @"/\a/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode invalid identity escape", @"/\a/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode extended escape", @"/\u{41}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode fixed escape", @"/\u0041/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid hex escape", @"/\x41/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("incomplete hex escape", @"/\x4/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped dash range member", @"/[a\-z]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped closing bracket in class", @"/[a\]]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Annex B character class range bound", @"/[\d-a]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode character class range bound", @"/[\d-a]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("range out of order", "/[z-a]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid class range", "/[a-z]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("trailing dash in class", "/[a-]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("leading dash in class", "/[-a]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("backspace escape in class", @"/[\b]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode invalid class escape", @"/[\B]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid Unicode property", @"/\p{L}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid complemented Unicode property", @"/\P{L}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Unicode property without unicode flag", @"/\p{L}/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("empty Unicode property", @"/\p{}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unknown Unicode property spelling", @"/\p{Alphabtic}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid key value Unicode property", @"/\p{gc=Lu}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid long Unicode property", @"/\p{General_Category=L}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid canonical Unicode property value", @"/\p{gc=Lowercase_Letter}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("Unicode property value spelling", @"/\p{gc=lowercase_letter}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing Unicode property value", @"/\p{gc=}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing Unicode property name", @"/\p{=Lu}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid Script Unicode property", @"/\p{Script=Latn}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid Script_Extensions alias", @"/\p{scx=Latn}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("property of strings in unicode sets mode", @"/\p{Basic_Emoji}/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("property of strings in unicode mode", @"/\p{Basic_Emoji}/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("complemented property of strings", @"/\P{Basic_Emoji}/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("q escape outside class in unicode mode", @"/\q/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("q escape outside class in Annex B", @"/\q/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("q escape outside class in unicode sets mode", @"/\q/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid property in class", @"/[\p{L}]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid complemented property in class", @"/[^\p{L}]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("property spelling inside class", @"/[\p{Alphabtic}]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("range bounded at start by property", @"/[\p{L}-a]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("range bounded at end by property", @"/[a-\p{L}]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("reserved double punctuator in class", "/[a!!b]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid class intersection", "/[a&&b]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid class subtraction", "/[a--b]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("mixed class set operators", "/[a&&b--c]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid nested intersection", "/[[a]&&[b]]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid nested union", "/[[a][b]]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("incomplete nested class set", "/[[]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("negated class with property of strings", @"/[^\p{Basic_Emoji}]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("class with property of strings", @"/[\p{Basic_Emoji}]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid class string disjunction", @"/[\q{a|bc}]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unterminated class string disjunction", @"/[\q{a|bc]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("q in class without braces", @"/[\qa]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing operand after intersection", "/[a&&]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing leading operand", "/[&&a]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("missing operand after subtraction", "/[a--]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("single ampersand in class", "/[a&b]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid range in class set", "/[a-b]/v", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("numeric backreference without groups", @"/\1/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("valid numeric backreference", @"/(a)\1/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("numeric backreference out of range", @"/(a)\2/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("numeric backreference overflow", @"/\999999999999999999999999999999/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("noncapturing group does not count", @"/(?:a)\1/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("named group counts for numeric backreference", @"/(?<a>x)\1/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP regex body in non-unicode mode", "/\U0001F980/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP regex body in unicode mode", "/\U0001F980/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP character class in non-unicode mode", "/[\U0001F980]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP character class in unicode mode", "/[\U0001F980]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP character class range in non-unicode mode", "/[\U0001F980-\U0001F981]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("non-BMP character class range in unicode mode", "/[\U0001F980-\U0001F981]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("BMP character class in non-unicode mode", "/[\u03C0]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("replacement character regex", "/\uFFFD/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("replacement character range in non-unicode mode", "/[\uFFF9-\uFFFD]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("replacement character range in unicode mode", "/[\uFFF9-\uFFFD]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped surrogate range in non-unicode mode", @"/[\uD800-\uDFFF]/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped surrogate range in unicode mode", @"/[\uD800-\uDFFF]/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped surrogate pair in unicode mode", @"/\uD83D\uDE00/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped lone high surrogate in unicode mode", @"/\uD83D/u", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode flag rune diagnostic width", "/a/\u03C0", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("zero width non-joiner flag diagnostic", "/a/\u200C", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("replacement character stops forced flag scan", "/a/\uFFFDx", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode modifier diagnostic width", "/(?\u03C0:a)/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("unicode named group and reference", "/(?<\u03C0>a)\\k<\u03C0>/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("escaped named group and reference", @"/(?<\u0061>a)\k<a>/", Kind.SlashToken, TokenFlags.None, 0, ReportErrors: true),
+        new("forced validation restores preceding newline flag", "\n/a(/g", Kind.SlashToken, TokenFlags.PrecedingLineBreak, 1, ReportErrors: true),
+        new("forced unicode validation restores preceding newline flag", "\n/\\p{}/u", Kind.SlashToken, TokenFlags.PrecedingLineBreak, 1, ReportErrors: true),
+        new("forced validation after block comment offset", "/*prefix*/ /[\\p{Alphabtic}]/u", Kind.SlashToken, TokenFlags.None, 11, ReportErrors: true),
+        new("upstream replacement range literal", "export const r = /[\\uFFF9-\uFFFD]/;", Kind.SlashToken, TokenFlags.None, 17, ReportErrors: true, ScanToSlash: true),
+        new("upstream replacement range literal with unicode flag", "export const r = /[\\uFFF9-\uFFFD]/u;", Kind.SlashToken, TokenFlags.None, 17, ReportErrors: true, ScanToSlash: true),
+        new("upstream escaped replacement range", "export const r = /[\\uFFF9-\\uFFFD]/;", Kind.SlashToken, TokenFlags.None, 17, ReportErrors: true, ScanToSlash: true),
+        new("upstream lone replacement literal", "export const r = /\uFFFD/;", Kind.SlashToken, TokenFlags.None, 17, ReportErrors: true, ScanToSlash: true),
+        new("upstream replacement range start", "export const r = /[\uFFFD-\\uFFFF]/;", Kind.SlashToken, TokenFlags.None, 17, ReportErrors: true, ScanToSlash: true),
     ];
 
     private static readonly string[] DecimalSamples =
@@ -103,18 +256,12 @@ internal static class Program
         string Text,
         Kind ExpectedInitialToken,
         TokenFlags ExpectedInitialFlags,
-        int ExpectedInitialTokenStart);
+        int ExpectedInitialTokenStart,
+        bool ReportErrors = false,
+        ScriptTarget ScriptTarget = ScriptTarget.Latest,
+        bool ScanToSlash = false);
 
-    private sealed record RescanInitialState(
-        Kind Token,
-        TokenFlags Flags,
-        int TokenStart,
-        int Pos,
-        string TokenValue);
-
-    private sealed record ScannerError(int Code, int Start, int Length);
-
-    private sealed record GoOracleRun(string Output, IReadOnlyList<RescanInitialState> RescanInitialStates);
+    private sealed record ScannerError(int Code, int Start, int Length, string[] Args);
 
     internal static async Task<int> Main(string[] args)
     {
@@ -122,9 +269,9 @@ internal static class Program
         {
             string upstreamDirectory = ResolveUpstreamDirectory(args);
             VerifyCSharpInventory();
-            VerifyForcedValidationUnsupported();
-            GoOracleRun oracle = await RunGoOracleAsync(upstreamDirectory);
-            VerifyGoOracle(oracle);
+            VerifyForcedValidationDirect();
+            string output = await RunGoOracleAsync(upstreamDirectory);
+            VerifyGoOracle(output);
             await Console.Out.WriteLineAsync(FormattableString.Invariant(
                 $"PASS {UnicodeProperties.NonBinaryUnicodeProperties.Count} aliases, {UnicodeProperties.BinaryUnicodeProperties.Count} binary properties, {UnicodeProperties.BinaryUnicodePropertiesOfStrings.Count} string properties, {UnicodeProperties.ScriptValues.Count} script values, {UnicodeProperties.GeneralCategoryValues.Count} general categories, {Regexp.CharCodeToRegExpFlag.Count} flag characters, {DecimalSamples.Length * DecimalSamples.Length} decimal pairs, {RescanSamples.Length} ReScanSlashToken lexical cases"));
             return 0;
@@ -288,54 +435,36 @@ internal static class Program
         CheckEqual(Regexp.CompareDecimalStrings("12", "12"), 0, "equal decimal strings");
     }
 
-    private static void VerifyForcedValidationUnsupported()
+    private static void VerifyForcedValidationDirect()
     {
         var scanner = new Scanner();
+        var errors = new List<ScannerError>();
+        scanner.SetOnError((message, start, length, args) =>
+            errors.Add(CreateScannerError(message, start, length, args)));
         scanner.SetText("/ok/g");
-        CheckEqual(scanner.Scan(), Kind.SlashToken, "default rescan initial token");
-        CheckEqual(scanner.ReScanSlashToken(), Kind.RegularExpressionLiteral, "default rescan result");
-        CheckEqual(scanner.TokenValue(), "/ok/g", "default rescan token value");
-        CheckEqual(scanner.TokenEnd(), 5, "default rescan end offset");
+        CheckEqual(scanner.Scan(), Kind.SlashToken, "validating rescan initial token");
+        CheckEqual(scanner.ReScanSlashToken(true), Kind.RegularExpressionLiteral, "validating rescan result");
+        CheckEqual(scanner.TokenValue(), "/ok/g", "validating rescan token value");
+        CheckEqual(scanner.TokenEnd(), 5, "validating rescan end offset");
+        CheckEqual(errors.Count, 0, "validating rescan valid pattern diagnostics");
 
-        scanner.SetText("name");
-        CheckEqual(scanner.Scan(), Kind.Identifier, "forced mode non-slash initial token");
-        CheckEqual(scanner.ReScanSlashToken(true), Kind.Identifier, "forced mode leaves non-slash token unchanged");
-
-        scanner.SetText("/a/g");
-        CheckEqual(scanner.Scan(), Kind.SlashToken, "forced mode slash initial token");
-        int originalEnd = scanner.TokenEnd();
-        int originalFlags = (int)scanner.TokenFlags();
-        string originalValue = scanner.TokenValue();
-        var rejected = false;
-        try
-        {
-            scanner.ReScanSlashToken(true);
-        }
-        catch (NotSupportedException exception) when (
-            exception.Message.Contains("reportErrors: true", StringComparison.Ordinal))
-        {
-            rejected = true;
-        }
-
-        Check(rejected, "forced pattern validation is explicitly rejected");
-        CheckEqual(scanner.Token(), Kind.SlashToken, "forced validation rejection preserves token");
-        CheckEqual(scanner.TokenEnd(), originalEnd, "forced validation rejection preserves end offset");
-        CheckEqual((int)scanner.TokenFlags(), originalFlags, "forced validation rejection preserves token flags");
-        CheckEqual(scanner.TokenValue(), originalValue, "forced validation rejection preserves token value");
+        scanner.SetScriptTarget(ScriptTarget.ES2021);
+        scanner.SetText("/a/d");
+        CheckEqual(scanner.Scan(), Kind.SlashToken, "target-gated flag initial token");
+        CheckEqual(scanner.ReScanSlashToken(true), Kind.RegularExpressionLiteral, "target-gated flag rescan result");
+        CheckEqual(errors.Count, 1, "target-gated flag diagnostic count");
+        CheckEqual(errors[0].Code, DiagnosticMessages.ThisRegularExpressionFlagIsOnlyAvailableWhenTargeting0OrLater.Code, "target-gated flag diagnostic code");
+        CheckEqual(errors[0].Start, 3, "target-gated flag diagnostic start");
+        CheckEqual(errors[0].Length, 1, "target-gated flag diagnostic length");
+        CheckEqual(errors[0].Args.Length, 1, "target-gated flag diagnostic argument count");
+        CheckEqual(errors[0].Args[0], "es2022", "target-gated flag diagnostic argument");
     }
 
     private static string BuildOracleSource(
         string unicodeSource,
         string regexpSource,
-        string optionsSource,
-        string scannerSource,
-        IReadOnlyList<RescanInitialState> rescanInitialStates)
+        string optionsSource)
     {
-        if (rescanInitialStates.Count != RescanSamples.Length)
-        {
-            throw new InvalidDataException("Rescan sample state count does not match the sample corpus.");
-        }
-
         int unicodeStart = unicodeSource.IndexOf("var nonBinaryUnicodeProperties =", StringComparison.Ordinal);
         if (unicodeStart < 0)
         {
@@ -360,111 +489,24 @@ internal static class Program
         string flagDeclarations = ExtractRange(
             regexpSource,
             "type regularExpressionFlags int32",
-            "type classSetExpressionType int");
+            "func (s *Scanner) checkRegularExpressionFlagAvailability");
         string compareDecimalStrings = ExtractFunction(regexpSource, "compareDecimalStrings");
-        string reScanSlashToken = ExtractMethod(scannerSource, "func (s *Scanner) ReScanSlashToken(");
 
         var builder = new StringBuilder();
         AppendGoLine(builder, "package main");
         AppendGoLine(builder);
         AppendGoLine(builder, "import (");
-        AppendGoLine(builder, "\t\"encoding/base64\"");
         AppendGoLine(builder, "\t\"fmt\"");
         AppendGoLine(builder, "\t\"sort\"");
         AppendGoLine(builder, "\t\"strings\"");
-        AppendGoLine(builder, "\t\"unicode/utf8\"");
         AppendGoLine(builder);
-        AppendGoLine(builder, "\t\"oracle/ast\"");
         AppendGoLine(builder, "\t\"oracle/collections\"");
         AppendGoLine(builder, "\t\"oracle/core\"");
-        AppendGoLine(builder, "\t\"oracle/diagnostics\"");
-        AppendGoLine(builder, "\t\"oracle/stringutil\"");
         AppendGoLine(builder, ")");
         AppendGoLine(builder);
         builder.Append(unicodeDeclarations).Append('\n');
         builder.Append(flagDeclarations).Append('\n');
         builder.Append(compareDecimalStrings).Append("\n\n");
-        builder.Append(reScanSlashToken).Append("\n\n");
-        builder.Append("""
-type scanError struct {
-    code   int
-    pos    int
-    length int
-}
-
-type Scanner struct {
-    text         string
-    end          int
-    pos          int
-    tokenStart   int
-    token        ast.Kind
-    tokenFlags   ast.TokenFlags
-    tokenValue   string
-    scriptTarget core.ScriptTarget
-    errors       []scanError
-}
-
-func (s *Scanner) languageVersion() core.ScriptTarget {
-    if s.scriptTarget == core.ScriptTargetNone {
-        return core.ScriptTargetLatest
-    }
-    return s.scriptTarget
-}
-
-func (s *Scanner) errorAt(diagnostic *diagnostics.Message, pos int, length int, args ...any) {
-    s.errors = append(s.errors, scanError{code: diagnostic.Code, pos: pos, length: length})
-}
-
-func isWordCharacter(ch rune) bool {
-    return stringutil.IsASCIILetter(ch) || stringutil.IsDigit(ch) || ch == '_'
-}
-
-func IsIdentifierPart(ch rune) bool {
-    return isWordCharacter(ch) || ch == '$' || ch >= utf8.RuneSelf && stringutil.IsUnicodeIdentifierPart(ch)
-}
-
-type regExpParser struct {
-    scanner            *Scanner
-    end                int
-    regExpFlags        regularExpressionFlags
-    anyUnicodeMode     bool
-    unicodeSetsMode    bool
-    annexB             bool
-    namedCaptureGroups bool
-    groupSpecifiers    map[string]bool
-}
-
-func (p *regExpParser) run() {
-    panic("reportErrors=true validation is outside the supported ReScanSlashToken oracle path")
-}
-
-type rescanSample struct {
-    name       string
-    text       string
-    token      ast.Kind
-    tokenFlags ast.TokenFlags
-    tokenStart int
-    pos        int
-    tokenValue string
-}
-
-""");
-        builder.Append("var rescanSamples = []rescanSample{\n");
-        for (var index = 0; index < RescanSamples.Length; index++)
-        {
-            RescanSample sample = RescanSamples[index];
-            RescanInitialState state = rescanInitialStates[index];
-            builder.Append("\t{name: ").Append(ToGoStringLiteral(sample.Name))
-                .Append(", text: ").Append(ToGoStringLiteral(sample.Text))
-                .Append(", token: ast.Kind(").Append(((int)state.Token).ToString(CultureInfo.InvariantCulture))
-                .Append("), tokenFlags: ast.TokenFlags(").Append(((int)state.Flags).ToString(CultureInfo.InvariantCulture))
-                .Append("), tokenStart: ").Append(state.TokenStart.ToString(CultureInfo.InvariantCulture))
-                .Append(", pos: ").Append(state.Pos.ToString(CultureInfo.InvariantCulture))
-                .Append(", tokenValue: ").Append(ToGoStringLiteral(state.TokenValue))
-                .Append("},\n");
-        }
-
-        builder.Append("}\n\n");
         builder.Append("var decimalSamples = []string{");
         foreach (string sample in DecimalSamples)
         {
@@ -564,144 +606,57 @@ func main() {
             decimalIndex++
         }
     }
-
-    fmt.Printf("RESCAN_COUNT\t%d\n", len(rescanSamples))
-    for index, sample := range rescanSamples {
-        s := &Scanner{
-            text:       sample.text,
-            end:        len(sample.text),
-            pos:        sample.pos,
-            tokenStart: sample.tokenStart,
-            token:      sample.token,
-            tokenFlags: sample.tokenFlags,
-            tokenValue: sample.tokenValue,
-        }
-        kind := s.ReScanSlashToken(false)
-        errParts := make([]string, 0, len(s.errors))
-        for _, scanErr := range s.errors {
-            errParts = append(errParts, fmt.Sprintf("%d:%d:%d", scanErr.code, scanErr.pos, scanErr.length))
-        }
-        errText := "-"
-        if len(errParts) > 0 {
-            errText = strings.Join(errParts, ",")
-        }
-        fmt.Printf("RESCAN\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n", index, int(kind), int(s.tokenFlags), s.pos, s.tokenStart, base64.StdEncoding.EncodeToString([]byte(s.tokenValue)), errText)
-    }
 }
 
 """);
         return builder.ToString();
     }
 
-    private static async Task<GoOracleRun> RunGoOracleAsync(string upstreamDirectory)
+    private static async Task<string> RunGoOracleAsync(string upstreamDirectory)
     {
         string unicodeSource = File.ReadAllText(Path.Combine(upstreamDirectory, "unicodeproperties.go"), Encoding.UTF8);
         string regexpSource = File.ReadAllText(Path.Combine(upstreamDirectory, "regexp.go"), Encoding.UTF8);
-        string scannerSource = File.ReadAllText(Path.Combine(upstreamDirectory, "scanner.go"), Encoding.UTF8);
         string internalDirectory = Directory.GetParent(upstreamDirectory)?.FullName
             ?? throw new InvalidDataException($"Cannot resolve the internal directory from {upstreamDirectory}.");
+        string upstreamRoot = Directory.GetParent(internalDirectory)?.FullName
+            ?? throw new InvalidDataException($"Cannot resolve the upstream root from {internalDirectory}.");
         string collectionsSource = File.ReadAllText(Path.Combine(internalDirectory, "collections", "set.go"), Encoding.UTF8);
         string optionsSource = File.ReadAllText(Path.Combine(internalDirectory, "core", "options_generated.go"), Encoding.UTF8);
-        string scriptTargetStringerSource = File.ReadAllText(
-            Path.Combine(internalDirectory, "core", "scripttarget_stringer_generated.go"),
-            Encoding.UTF8);
-        string astKindSource = File.ReadAllText(Path.Combine(internalDirectory, "ast", "kind_generated.go"), Encoding.UTF8);
-        string astTokenFlagsSource = File.ReadAllText(Path.Combine(internalDirectory, "ast", "tokenflags.go"), Encoding.UTF8);
-        string stringUtilSource = File.ReadAllText(Path.Combine(internalDirectory, "stringutil", "util.go"), Encoding.UTF8);
-        string identifierSource = File.ReadAllText(Path.Combine(internalDirectory, "stringutil", "identifier.go"), Encoding.UTF8);
-        string identifierPartsSource = File.ReadAllText(
-            Path.Combine(internalDirectory, "stringutil", "identifier_parts_generated.go"),
-            Encoding.UTF8);
-        string diagnosticsGeneratedSource = File.ReadAllText(
-            Path.Combine(internalDirectory, "diagnostics", "diagnostics_generated.go"),
-            Encoding.UTF8);
-        string diagnosticsSource = BuildDiagnosticsOracleSource(diagnosticsGeneratedSource);
+        string upstreamGoSum = File.ReadAllText(Path.Combine(upstreamRoot, "go.sum"), Encoding.UTF8);
 
-        var rescanInitialStates = new RescanInitialState[RescanSamples.Length];
-        for (var index = 0; index < RescanSamples.Length; index++)
-        {
-            (_, RescanInitialState state) = ScanRescanSample(RescanSamples[index], out List<ScannerError> initialErrors);
-            if (initialErrors.Count != 0)
-            {
-                throw new InvalidDataException($"Initial scan reported errors for sample '{RescanSamples[index].Name}'.");
-            }
-
-            rescanInitialStates[index] = state;
-        }
-
-        string oracleSource = BuildOracleSource(unicodeSource, regexpSource, optionsSource, scannerSource, rescanInitialStates);
+        string oracleSource = BuildOracleSource(unicodeSource, regexpSource, optionsSource);
+        string realRescanSource = BuildRealRescanOracleSource();
         string scriptTargetSource = "package core\n\n" + ExtractScriptTarget(optionsSource) + "\n";
         string temporaryDirectory = Path.Combine(
             Directory.GetCurrentDirectory(),
             ".scratch",
             "regexp-verify-" + Guid.NewGuid().ToString("N"));
+        string rescanDirectory = Path.Combine(temporaryDirectory, "realrescan");
+        string goCache = Path.Combine(temporaryDirectory, "gocache");
 
-        Directory.CreateDirectory(Path.Combine(temporaryDirectory, "ast"));
         Directory.CreateDirectory(Path.Combine(temporaryDirectory, "collections"));
         Directory.CreateDirectory(Path.Combine(temporaryDirectory, "core"));
-        Directory.CreateDirectory(Path.Combine(temporaryDirectory, "diagnostics"));
-        Directory.CreateDirectory(Path.Combine(temporaryDirectory, "stringutil"));
+        Directory.CreateDirectory(rescanDirectory);
         try
         {
             await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "go.mod"), "module oracle\n\ngo 1.27\n", Utf8NoBom);
             await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "main.go"), oracleSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "ast", "kind_generated.go"), astKindSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "ast", "tokenflags.go"), astTokenFlagsSource, Utf8NoBom);
             await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "collections", "set.go"), collectionsSource, Utf8NoBom);
             await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "core", "core.go"), scriptTargetSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "core", "scripttarget_stringer_generated.go"), scriptTargetStringerSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "diagnostics", "diagnostics.go"), diagnosticsSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "stringutil", "util.go"), stringUtilSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "stringutil", "identifier.go"), identifierSource, Utf8NoBom);
-            await File.WriteAllTextAsync(Path.Combine(temporaryDirectory, "stringutil", "identifier_parts_generated.go"), identifierPartsSource, Utf8NoBom);
 
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "go",
-                WorkingDirectory = temporaryDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            startInfo.ArgumentList.Add("run");
-            startInfo.ArgumentList.Add(".");
-            startInfo.Environment["CGO_ENABLED"] = "0";
-            startInfo.Environment["GO111MODULE"] = "on";
-            startInfo.Environment["GOCACHE"] = Path.Combine(temporaryDirectory, "gocache");
-            startInfo.Environment["GOPROXY"] = "off";
-            startInfo.Environment["GOWORK"] = "off";
-            string? configuredToolchain = Environment.GetEnvironmentVariable("GOTOOLCHAIN");
-            startInfo.Environment["GOTOOLCHAIN"] = string.IsNullOrWhiteSpace(configuredToolchain)
-                ? "go1.27.4"
-                : configuredToolchain;
+            string replacePath = upstreamRoot.Replace('\\', '/');
+            string rescanGoMod =
+                "module github.com/microsoft/TypeScript/tsc/oraclecheck\n\n" +
+                "go 1.27\n\n" +
+                "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n" +
+                $"replace github.com/microsoft/TypeScript/tsc => {replacePath}\n";
+            await File.WriteAllTextAsync(Path.Combine(rescanDirectory, "go.mod"), rescanGoMod, Utf8NoBom);
+            await File.WriteAllTextAsync(Path.Combine(rescanDirectory, "go.sum"), upstreamGoSum, Utf8NoBom);
+            await File.WriteAllTextAsync(Path.Combine(rescanDirectory, "main.go"), realRescanSource, Utf8NoBom);
 
-            using var process = new Process { StartInfo = startInfo };
-            if (!process.Start())
-            {
-                throw new InvalidOperationException("Failed to start the Go oracle process.");
-            }
-
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            try
-            {
-                await process.WaitForExitAsync(timeout.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                process.Kill(entireProcessTree: true);
-                throw new TimeoutException("The Go oracle did not finish within 60 seconds.");
-            }
-
-            string stdout = await stdoutTask;
-            string stderr = await stderrTask;
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"Go oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}");
-            }
-
-            return new GoOracleRun(stdout, rescanInitialStates);
+            string extractedOutput = await RunGoProgramAsync(temporaryDirectory, goCache);
+            string rescanOutput = await RunGoProgramAsync(rescanDirectory, goCache);
+            return extractedOutput + rescanOutput;
         }
         finally
         {
@@ -723,9 +678,184 @@ func main() {
         }
     }
 
-    private static void VerifyGoOracle(GoOracleRun oracle)
+    private static async Task<string> RunGoProgramAsync(string workingDirectory, string goCache)
     {
-        string output = oracle.Output;
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "go",
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("run");
+        startInfo.ArgumentList.Add("-mod=mod");
+        startInfo.ArgumentList.Add(".");
+        startInfo.Environment["CGO_ENABLED"] = "0";
+        startInfo.Environment["GO111MODULE"] = "on";
+        startInfo.Environment["GOCACHE"] = goCache;
+        startInfo.Environment["GOPROXY"] = "off";
+        startInfo.Environment["GOWORK"] = "off";
+        string? configuredToolchain = Environment.GetEnvironmentVariable("GOTOOLCHAIN");
+        startInfo.Environment["GOTOOLCHAIN"] = string.IsNullOrWhiteSpace(configuredToolchain)
+            ? "go1.27.4"
+            : configuredToolchain;
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start the Go oracle process.");
+        }
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("The Go oracle did not finish within 60 seconds.");
+        }
+
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Go oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}");
+        }
+
+        return stdout;
+    }
+
+    private static string BuildRealRescanOracleSource()
+    {
+        var builder = new StringBuilder();
+        builder.Append("""
+package main
+
+import (
+    "encoding/base64"
+    "fmt"
+    "strings"
+
+    "github.com/microsoft/TypeScript/tsc/internal/ast"
+    "github.com/microsoft/TypeScript/tsc/internal/core"
+    "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
+    "github.com/microsoft/TypeScript/tsc/internal/scanner"
+)
+
+type scanError struct {
+    code   int
+    pos    int
+    length int
+    args   []string
+}
+
+func newScanError(d *diagnostics.Message, start int, length int, args ...any) scanError {
+    encodedArgs := make([]string, 0, len(args))
+    for _, arg := range args {
+        encodedArgs = append(encodedArgs, base64.StdEncoding.EncodeToString([]byte(fmt.Sprint(arg))))
+    }
+    return scanError{code: int(d.Code()), pos: start, length: length, args: encodedArgs}
+}
+
+func formatErrors(errs []scanError) string {
+    if len(errs) == 0 {
+        return "-"
+    }
+    parts := make([]string, 0, len(errs))
+    for _, scanErr := range errs {
+        args := "-"
+        if len(scanErr.args) > 0 {
+            args = strings.Join(scanErr.args, "+")
+        }
+        parts = append(parts, fmt.Sprintf("%d:%d:%d:%s", scanErr.code, scanErr.pos, scanErr.length, args))
+    }
+    return strings.Join(parts, ",")
+}
+
+type rescanSample struct {
+    name         string
+    text         string
+    reportErrors bool
+    scriptTarget int
+    scanToSlash  bool
+}
+
+""");
+        builder.Append("var rescanSamples = []rescanSample{\n");
+        foreach (RescanSample sample in RescanSamples)
+        {
+            builder.Append("\t{name: ").Append(ToGoStringLiteral(sample.Name))
+                .Append(", text: ").Append(ToGoStringLiteral(sample.Text))
+                .Append(", reportErrors: ").Append(sample.ReportErrors ? "true" : "false")
+                .Append(", scriptTarget: ").Append(((int)sample.ScriptTarget).ToString(CultureInfo.InvariantCulture))
+                .Append(", scanToSlash: ").Append(sample.ScanToSlash ? "true" : "false")
+                .Append("},\n");
+        }
+
+        builder.Append("}\n\n");
+        builder.Append("""
+func main() {
+    fmt.Printf("RESCAN_COUNT\t%d\n", len(rescanSamples))
+    for index, sample := range rescanSamples {
+        s := scanner.NewScanner()
+        s.SetScriptTarget(core.ScriptTarget(sample.scriptTarget))
+
+        var initialErrors []scanError
+        s.SetOnError(func(d *diagnostics.Message, start int, length int, args ...any) {
+            initialErrors = append(initialErrors, newScanError(d, start, length, args...))
+        })
+        s.SetText(sample.text)
+        initialToken := s.Scan()
+        if sample.scanToSlash {
+            for initialToken != ast.KindSlashToken && initialToken != ast.KindSlashEqualsToken && initialToken != ast.KindEndOfFile {
+                initialToken = s.Scan()
+            }
+        }
+        initialFlags := s.TokenFlags()
+        initialStart := s.TokenStart()
+        initialEnd := s.TokenEnd()
+        initialValue := s.TokenValue()
+
+        var finalErrors []scanError
+        s.SetOnError(func(d *diagnostics.Message, start int, length int, args ...any) {
+            finalErrors = append(finalErrors, newScanError(d, start, length, args...))
+        })
+        finalToken := s.ReScanSlashToken(sample.reportErrors)
+        finalFlags := s.TokenFlags()
+        finalStart := s.TokenStart()
+        finalEnd := s.TokenEnd()
+        finalValue := s.TokenValue()
+
+        fmt.Printf(
+            "RESCAN\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
+            index,
+            int(initialToken),
+            int(initialFlags),
+            initialStart,
+            initialEnd,
+            base64.StdEncoding.EncodeToString([]byte(initialValue)),
+            formatErrors(initialErrors),
+            int(finalToken),
+            int(finalFlags),
+            finalStart,
+            finalEnd,
+            base64.StdEncoding.EncodeToString([]byte(finalValue)),
+            formatErrors(finalErrors),
+        )
+    }
+}
+
+""");
+        return builder.ToString();
+    }
+
+    private static void VerifyGoOracle(string output)
+    {
         var goNonBinary = new Dictionary<string, string>(StringComparer.Ordinal);
         var goBinary = new HashSet<string>(StringComparer.Ordinal);
         var goBinaryStrings = new HashSet<string>(StringComparer.Ordinal);
@@ -792,7 +922,7 @@ func main() {
                     break;
                 case "RESCAN_COUNT": rescanCount = ParseInt(parts[1], parts[0]); break;
                 case "RESCAN":
-                    if (parts.Length != 8)
+                    if (parts.Length != 14)
                     {
                         throw new InvalidDataException($"Malformed RESCAN oracle record: {line}");
                     }
@@ -881,58 +1011,66 @@ func main() {
             }
         }
 
-        VerifyRescanSamples(oracle.RescanInitialStates, goRescan);
+        VerifyRescanSamples(goRescan);
     }
 
-    private static (Scanner Scanner, RescanInitialState State) ScanRescanSample(
-        RescanSample sample,
-        out List<ScannerError> errors)
+    private static ScannerError CreateScannerError(
+        Message message,
+        int start,
+        int length,
+        object?[]? args)
     {
-        var scanner = new Scanner();
-        scanner.SetText(sample.Text);
-        var capturedErrors = new List<ScannerError>();
-        errors = capturedErrors;
-        scanner.SetOnError((message, start, length, _) =>
-            capturedErrors.Add(new ScannerError(message.Code, start, length)));
-
-        Kind initialToken = scanner.Scan();
-        CheckEqual(initialToken, sample.ExpectedInitialToken, $"initial token for '{sample.Name}'");
-        CheckEqual(scanner.TokenFlags(), sample.ExpectedInitialFlags, $"initial token flags for '{sample.Name}'");
-        CheckEqual(scanner.TokenStart(), sample.ExpectedInitialTokenStart, $"initial token start for '{sample.Name}'");
-
-        return (scanner, new RescanInitialState(
-            initialToken,
-            scanner.TokenFlags(),
-            scanner.TokenStart(),
-            scanner.TokenEnd(),
-            scanner.TokenValue()));
+        string[] formattedArgs = args is { Length: > 0 }
+            ? args.Select(GoValueFormatter.Format).ToArray()
+            : [];
+        return new ScannerError(message.Code, start, length, formattedArgs);
     }
 
-    private static void VerifyRescanSamples(
-        IReadOnlyList<RescanInitialState> oracleInitialStates,
-        Dictionary<int, string> goRescan)
+    private static void VerifyRescanSamples(Dictionary<int, string> goRescan)
     {
         for (var index = 0; index < RescanSamples.Length; index++)
         {
             RescanSample sample = RescanSamples[index];
-            (Scanner scanner, RescanInitialState state) = ScanRescanSample(sample, out List<ScannerError> errors);
-            if (errors.Count != 0)
+            var scanner = new Scanner();
+            scanner.SetScriptTarget(sample.ScriptTarget);
+            var errors = new List<ScannerError>();
+            scanner.SetOnError((message, start, length, args) =>
+                errors.Add(CreateScannerError(message, start, length, args)));
+            scanner.SetText(sample.Text);
+
+            Kind initialToken = scanner.Scan();
+            if (sample.ScanToSlash)
             {
-                throw new InvalidDataException($"Initial scan reported errors for sample '{sample.Name}'.");
+                while (initialToken != Kind.SlashToken &&
+                       initialToken != Kind.SlashEqualsToken &&
+                       initialToken != Kind.EndOfFile)
+                {
+                    initialToken = scanner.Scan();
+                }
             }
 
-            CheckEqual(state, oracleInitialStates[index], $"initial scanner state for '{sample.Name}'");
-            errors.Clear();
-
-            Kind rescannedToken = scanner.ReScanSlashToken(false);
-            CheckEqual(scanner.Token(), rescannedToken, $"returned token matches scanner token for '{sample.Name}'");
-            string payload = FormatRescanPayload(
-                rescannedToken,
+            CheckEqual(initialToken, sample.ExpectedInitialToken, $"initial token for '{sample.Name}'");
+            CheckEqual(scanner.TokenFlags(), sample.ExpectedInitialFlags, $"initial token flags for '{sample.Name}'");
+            CheckEqual(scanner.TokenStart(), sample.ExpectedInitialTokenStart, $"initial token start for '{sample.Name}'");
+            string initialPayload = FormatRescanState(
+                initialToken,
                 scanner.TokenFlags(),
-                scanner.TokenEnd(),
                 scanner.TokenStart(),
+                scanner.TokenEnd(),
                 scanner.TokenValue(),
                 errors);
+            errors.Clear();
+
+            Kind rescannedToken = scanner.ReScanSlashToken(sample.ReportErrors);
+            CheckEqual(scanner.Token(), rescannedToken, $"returned token matches scanner token for '{sample.Name}'");
+            string finalPayload = FormatRescanState(
+                rescannedToken,
+                scanner.TokenFlags(),
+                scanner.TokenStart(),
+                scanner.TokenEnd(),
+                scanner.TokenValue(),
+                errors);
+            string payload = initialPayload + "\t" + finalPayload;
 
             if (!goRescan.TryGetValue(index, out string? expectedPayload))
             {
@@ -947,72 +1085,42 @@ func main() {
         }
     }
 
-    private static string FormatRescanPayload(
+    private static string FormatRescanState(
         Kind kind,
         TokenFlags flags,
-        int pos,
         int tokenStart,
+        int tokenEnd,
         string tokenValue,
         List<ScannerError> errors)
     {
-        string errorText = errors.Count == 0
-            ? "-"
-            : string.Join(",", errors.Select(error =>
-                error.Code.ToString(CultureInfo.InvariantCulture) + ":" +
-                error.Start.ToString(CultureInfo.InvariantCulture) + ":" +
-                error.Length.ToString(CultureInfo.InvariantCulture)));
-
         return string.Join(
             "\t",
             ((int)kind).ToString(CultureInfo.InvariantCulture),
             ((int)flags).ToString(CultureInfo.InvariantCulture),
-            pos.ToString(CultureInfo.InvariantCulture),
             tokenStart.ToString(CultureInfo.InvariantCulture),
+            tokenEnd.ToString(CultureInfo.InvariantCulture),
             Convert.ToBase64String(Encoding.UTF8.GetBytes(tokenValue)),
-            errorText);
+            FormatRescanErrors(errors));
     }
 
-    private static string BuildDiagnosticsOracleSource(string source)
+    private static string FormatRescanErrors(List<ScannerError> errors)
     {
-        string[] messageNames =
-        [
-            "Unterminated_regular_expression_literal",
-            "Unknown_regular_expression_flag",
-            "Duplicate_regular_expression_flag",
-            "This_regular_expression_flag_is_only_available_when_targeting_0_or_later",
-            "The_Unicode_u_flag_and_the_Unicode_Sets_v_flag_cannot_be_set_simultaneously",
-        ];
-
-        var builder = new StringBuilder();
-        AppendGoLine(builder, "package diagnostics");
-        AppendGoLine(builder);
-        AppendGoLine(builder, "type Message struct {");
-        AppendGoLine(builder, "\tCode int");
-        AppendGoLine(builder, "}");
-        AppendGoLine(builder);
-        foreach (string messageName in messageNames)
+        if (errors.Count == 0)
         {
-            string marker = "var " + messageName + " = &Message{code: ";
-            int markerIndex = source.IndexOf(marker, StringComparison.Ordinal);
-            if (markerIndex < 0)
-            {
-                throw new InvalidDataException($"Upstream diagnostic message '{messageName}' was not found.");
-            }
-
-            int codeStart = markerIndex + marker.Length;
-            int codeEnd = source.IndexOf(',', codeStart);
-            if (codeEnd < 0)
-            {
-                throw new InvalidDataException($"Upstream diagnostic message '{messageName}' has no code terminator.");
-            }
-
-            int code = ParseInt(source[codeStart..codeEnd].Trim(), messageName);
-            AppendGoLine(
-                builder,
-                "var " + messageName + " = &Message{Code: " + code.ToString(CultureInfo.InvariantCulture) + "}");
+            return "-";
         }
 
-        return builder.ToString();
+        return string.Join(",", errors.Select(error =>
+        {
+            string args = error.Args.Length == 0
+                ? "-"
+                : string.Join("+", error.Args.Select(arg =>
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes(arg))));
+            return error.Code.ToString(CultureInfo.InvariantCulture) + ":" +
+                error.Start.ToString(CultureInfo.InvariantCulture) + ":" +
+                error.Length.ToString(CultureInfo.InvariantCulture) + ":" +
+                args;
+        }));
     }
 
     private static ulong ComputeAvailabilityHash()
@@ -1157,33 +1265,6 @@ func main() {
             }
 
             searchIndex = start + marker.Length;
-        }
-    }
-
-    private static string ExtractMethod(string source, string signaturePrefix)
-    {
-        int searchIndex = 0;
-        while (true)
-        {
-            int start = source.IndexOf(signaturePrefix, searchIndex, StringComparison.Ordinal);
-            if (start < 0)
-            {
-                throw new InvalidDataException($"Upstream method '{signaturePrefix}' was not found.");
-            }
-
-            if (start == 0 || source[start - 1] == '\n')
-            {
-                int openBrace = source.IndexOf('{', start + signaturePrefix.Length);
-                if (openBrace < 0)
-                {
-                    throw new InvalidDataException($"Upstream method '{signaturePrefix}' has no body.");
-                }
-
-                int end = FindClosingDelimiter(source, openBrace, '{', '}');
-                return source[start..(end + 1)];
-            }
-
-            searchIndex = start + signaturePrefix.Length;
         }
     }
 
