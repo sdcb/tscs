@@ -3,16 +3,20 @@
 This verifier compiles the real mainline `TypeScriptCS.Core` sources, including
 `Parser/Parser.Binary.cs`, without a substitute scanner, factory, or AST. It
 drives both the direct `ParseBinaryExpressionOrHigher(OperatorPrecedence)`
-entry, which uses the real `NodeParsing` identifier, literal, and keyword
-parsers, and the explicitly injected advanced operands, types, JavaScript
-syntax, and CommonJS hooks implemented with the real `Scanner` and
-`NodeFactory`.
+entry, whose default path no longer constructs a dependency set, and the
+explicitly injected advanced operands, types, JavaScript syntax, and CommonJS
+hooks implemented with the real `Scanner` and `NodeFactory`.
 
 Ordinary TypeScript binary expressions are compared using the direct entry
 without callbacks. Inputs that still require adjacent slices, including unary
 operators, parentheses, member or call expressions, updates, type assertions,
 and JavaScript-only checks, must fail explicitly rather than produce a partial
 result that appears successful.
+
+The adjacent `Parser.Primary.cs` slice defines
+`internal Node ParseUnaryExpressionOrHigher()`. Until that slice is present on
+the mainline, the direct binary entry uses the ordinary identifier, literal,
+and keyword operand bridge and rejects all other operand forms.
 
 The Go oracle directly imports the locked upstream parser at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It wraps each expression in a

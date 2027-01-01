@@ -1,6 +1,6 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, with explicit delegates for neighboring parser slices.
+// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, with direct mainline entry points and explicit callback overloads for unintegrated slices.
 
 using System.Diagnostics;
 using TypeScriptCS.Ast;
@@ -18,10 +18,6 @@ namespace TypeScriptCS.Parser;
 /// </summary>
 internal sealed class AssignmentExpressionParseDependencies
 {
-    private string? _arrowCacheSourceText;
-    private readonly Dictionary<(ScriptKind ScriptKind, LanguageVariant LanguageVariant, NodeFlags ContextFlags), HashSet<int>>
-        _notParenthesizedArrowPositions = [];
-
     /// <summary>
     /// Initializes the callback set used while parsing assignment and arrow expressions.
     /// </summary>
@@ -120,11 +116,19 @@ internal sealed class AssignmentExpressionParseDependencies
     /// <summary>Gets the post-finish JavaScript syntax check.</summary>
     internal Func<Parser, Node, Node> CheckJSSyntax { get; }
 
+}
+
+internal partial class Parser
+{
+    private string? _notParenthesizedArrowSourceText;
+    private readonly Dictionary<(ScriptKind ScriptKind, LanguageVariant LanguageVariant, NodeFlags ContextFlags), HashSet<int>>
+        _notParenthesizedArrowPositions = [];
+
     /// <summary>
     /// Returns whether the current source text already recorded a failed speculative arrow parse at a position.
     /// The cache resets whenever the parser source text instance changes, matching the per-parse cache lifetime upstream.
     /// </summary>
-    internal bool IsNotParenthesizedArrow(
+    private bool IsNotParenthesizedArrow(
         string sourceText,
         ScriptKind scriptKind,
         LanguageVariant languageVariant,
@@ -138,7 +142,7 @@ internal sealed class AssignmentExpressionParseDependencies
     /// <summary>
     /// Records a failed speculative parenthesized-arrow parse at a token position.
     /// </summary>
-    internal void MarkNotParenthesizedArrow(
+    private void MarkNotParenthesizedArrow(
         string sourceText,
         ScriptKind scriptKind,
         LanguageVariant languageVariant,
@@ -151,9 +155,9 @@ internal sealed class AssignmentExpressionParseDependencies
 
     private void SynchronizeArrowCache(string sourceText)
     {
-        if (!ReferenceEquals(_arrowCacheSourceText, sourceText))
+        if (!ReferenceEquals(_notParenthesizedArrowSourceText, sourceText))
         {
-            _arrowCacheSourceText = sourceText;
+            _notParenthesizedArrowSourceText = sourceText;
             _notParenthesizedArrowPositions.Clear();
         }
     }
@@ -172,16 +176,26 @@ internal sealed class AssignmentExpressionParseDependencies
 
         return positions;
     }
-}
 
-internal partial class Parser
-{
     /// <summary>
-    /// Parses a comma-separated expression with binary and assignment expressions at the top level.
+    /// Parses a comma-separated expression using the mainline parser slices directly.
+    /// </summary>
+    internal Node ParseExpression()
+    {
+        return ParseExpressionCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses a comma-separated expression with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseExpression(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseExpressionCore(dependencies);
+    }
+
+    private Node ParseExpressionCore(AssignmentExpressionParseDependencies? dependencies)
+    {
 
         // Expression[in]:
         //      AssignmentExpression[in]
@@ -191,7 +205,7 @@ internal partial class Parser
         NodeFlags saveContextFlags = ContextFlags;
         ContextFlags &= ~NodeFlags.DecoratorContext;
         int pos = NodePos();
-        Node expr = ParseAssignmentExpressionOrHigher(dependencies);
+        Node expr = ParseAssignmentExpressionOrHigherCore(dependencies);
         while (true)
         {
             Node? operatorToken = ParseOptionalToken(Kind.CommaToken);
@@ -200,11 +214,11 @@ internal partial class Parser
                 break;
             }
 
-            expr = dependencies.MakeBinaryExpression(
-                this,
+            expr = MakeAssignmentBinaryExpression(
+                dependencies,
                 expr,
                 operatorToken,
-                ParseAssignmentExpressionOrHigher(dependencies),
+                ParseAssignmentExpressionOrHigherCore(dependencies),
                 pos);
         }
 
@@ -213,31 +227,72 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses an expression while allowing the <c>in</c> operator.
+    /// Parses an expression while allowing the <c>in</c> operator using the mainline parser slices directly.
+    /// </summary>
+    internal Node ParseExpressionAllowIn()
+    {
+        return ParseExpressionAllowInCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses an expression while allowing <c>in</c> with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseExpressionAllowIn(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
-        return DoInContext(NodeFlags.DisallowInContext, false, p => p.ParseExpression(dependencies));
+        return ParseExpressionAllowInCore(dependencies);
+    }
+
+    private Node ParseExpressionAllowInCore(AssignmentExpressionParseDependencies? dependencies)
+    {
+        return DoInContext(NodeFlags.DisallowInContext, false, p => p.ParseExpressionCore(dependencies));
     }
 
     /// <summary>
-    /// Parses an assignment expression, allowing a return type in a nested arrow function.
+    /// Parses an assignment expression using the mainline parser slices directly.
+    /// </summary>
+    internal Node ParseAssignmentExpressionOrHigher()
+    {
+        return ParseAssignmentExpressionOrHigherCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses an assignment expression with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseAssignmentExpressionOrHigher(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
-        return ParseAssignmentExpressionOrHigherWorker(true, dependencies);
+        return ParseAssignmentExpressionOrHigherCore(dependencies);
+    }
+
+    private Node ParseAssignmentExpressionOrHigherCore(AssignmentExpressionParseDependencies? dependencies)
+    {
+        return ParseAssignmentExpressionOrHigherWorkerCore(true, dependencies);
     }
 
     /// <summary>
-    /// Parses assignment, conditional, yield, and arrow expressions, optionally admitting an arrow return type.
+    /// Parses assignment, conditional, yield, and arrow expressions directly, optionally admitting an arrow return type.
+    /// </summary>
+    internal Node ParseAssignmentExpressionOrHigherWorker(bool allowReturnTypeInArrowFunction)
+    {
+        return ParseAssignmentExpressionOrHigherWorkerCore(allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses assignment, conditional, yield, and arrow expressions with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseAssignmentExpressionOrHigherWorker(
         bool allowReturnTypeInArrowFunction,
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseAssignmentExpressionOrHigherWorkerCore(allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node ParseAssignmentExpressionOrHigherWorkerCore(
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
 
         // AssignmentExpression[in,yield]:
         //      1) ConditionalExpression[?in,?yield]
@@ -247,18 +302,18 @@ internal partial class Parser
         //      5) AsyncArrowFunctionExpression[in,yield,await]
         //      6) [+Yield] YieldExpression[?In]
 
-        if (IsYieldExpression(dependencies))
+        if (IsYieldExpressionCore(dependencies))
         {
-            return ParseYieldExpression(dependencies);
+            return ParseYieldExpressionCore(dependencies);
         }
 
-        Node? arrowExpression = TryParseParenthesizedArrowFunctionExpression(allowReturnTypeInArrowFunction, dependencies);
+        Node? arrowExpression = TryParseParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
         if (arrowExpression is not null)
         {
             return arrowExpression;
         }
 
-        arrowExpression = TryParseAsyncSimpleArrowFunctionExpression(allowReturnTypeInArrowFunction, dependencies);
+        arrowExpression = TryParseAsyncSimpleArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
         if (arrowExpression is not null)
         {
             return arrowExpression;
@@ -266,12 +321,12 @@ internal partial class Parser
 
         int pos = NodePos();
         JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
-        Node expr = dependencies.ParseBinaryExpressionOrHigher(this, OperatorPrecedence.Lowest);
+        Node expr = ParseAssignmentBinaryExpressionOrHigher(dependencies, OperatorPrecedence.Lowest);
 
         // A single unparenthesized parameter is handled after the binary operand parser returns its identifier.
         if (expr.Kind == Kind.Identifier && Token == Kind.EqualsGreaterThanToken)
         {
-            return ParseSimpleArrowFunctionExpression(
+            return ParseSimpleArrowFunctionExpressionCore(
                 pos,
                 expr,
                 allowReturnTypeInArrowFunction,
@@ -284,23 +339,36 @@ internal partial class Parser
         if (AstHelpers.IsLeftHandSideExpressionKind(expr.Kind)
             && AstHelpers.IsAssignmentOperator(ReScanGreaterThanToken()))
         {
-            return dependencies.MakeBinaryExpression(
-                this,
+            return MakeAssignmentBinaryExpression(
+                dependencies,
                 expr,
                 ParseTokenNode(),
-                ParseAssignmentExpressionOrHigherWorker(allowReturnTypeInArrowFunction, dependencies),
+                ParseAssignmentExpressionOrHigherWorkerCore(allowReturnTypeInArrowFunction, dependencies),
                 pos);
         }
 
-        return ParseConditionalExpressionRest(expr, pos, allowReturnTypeInArrowFunction, dependencies);
+        return ParseConditionalExpressionRestCore(expr, pos, allowReturnTypeInArrowFunction, dependencies);
     }
 
     /// <summary>
-    /// Determines whether the current token starts a yield expression.
+    /// Determines whether the current token starts a yield expression using the mainline parser slices directly.
+    /// </summary>
+    internal bool IsYieldExpression()
+    {
+        return IsYieldExpressionCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Determines whether the current token starts a yield expression with explicitly supplied neighboring parser operations.
     /// </summary>
     internal bool IsYieldExpression(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return IsYieldExpressionCore(dependencies);
+    }
+
+    private bool IsYieldExpressionCore(AssignmentExpressionParseDependencies? dependencies)
+    {
         if (Token == Kind.YieldKeyword)
         {
             if (InYieldContext())
@@ -309,26 +377,58 @@ internal partial class Parser
             }
 
             // Outside a yield context, recognize yield followed on the same line by an identifier or literal.
-            return LookAhead(dependencies.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine);
+            if (dependencies is not null)
+            {
+                return LookAhead(dependencies.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine);
+            }
+
+            return LookAhead(static p =>
+            {
+                if (p.NextTokenIsIdentifierOrKeywordOnSameLine())
+                {
+                    return true;
+                }
+
+                return (p.Token == Kind.NumericLiteral
+                        || p.Token == Kind.BigIntLiteral
+                        || p.Token == Kind.StringLiteral)
+                    && !p.HasPrecedingLineBreak();
+            });
         }
 
         return false;
     }
 
     /// <summary>
-    /// Parses a yield expression with an optional asterisk and operand.
+    /// Parses a yield expression directly with an optional asterisk and operand.
+    /// </summary>
+    internal Node ParseYieldExpression()
+    {
+        return ParseYieldExpressionCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses a yield expression with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseYieldExpression(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseYieldExpressionCore(dependencies);
+    }
+
+    private Node ParseYieldExpressionCore(AssignmentExpressionParseDependencies? dependencies)
+    {
         int pos = NodePos();
         NextToken();
         Node result;
-        if (!HasPrecedingLineBreak() && (Token == Kind.AsteriskToken || dependencies.IsStartOfExpression(this)))
+        bool startsExpression = dependencies is null
+            ? IsStartOfExpression()
+            : dependencies.IsStartOfExpression(this);
+        if (!HasPrecedingLineBreak() && (Token == Kind.AsteriskToken || startsExpression))
         {
             result = Factory.NewYieldExpression(
                 ParseOptionalToken(Kind.AsteriskToken),
-                ParseAssignmentExpressionOrHigher(dependencies));
+                ParseAssignmentExpressionOrHigherCore(dependencies));
         }
         else
         {
@@ -339,15 +439,29 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Determines whether the current token definitely starts, definitely does not start, or may start a parenthesized arrow function.
+    /// Determines directly whether the current token starts, does not start, or may start a parenthesized arrow function.
+    /// </summary>
+    internal Tristate IsParenthesizedArrowFunctionExpression()
+    {
+        return IsParenthesizedArrowFunctionExpressionCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Determines whether the current token starts, does not start, or may start a parenthesized arrow function
+    /// with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Tristate IsParenthesizedArrowFunctionExpression(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return IsParenthesizedArrowFunctionExpressionCore(dependencies);
+    }
+
+    private Tristate IsParenthesizedArrowFunctionExpressionCore(AssignmentExpressionParseDependencies? dependencies)
+    {
         if (Token == Kind.OpenParenToken || Token == Kind.LessThanToken || Token == Kind.AsyncKeyword)
         {
             ParserState state = Mark();
-            Tristate result = NextIsParenthesizedArrowFunctionExpression(dependencies);
+            Tristate result = NextIsParenthesizedArrowFunctionExpressionCore(dependencies);
             Rewind(state);
             return result;
         }
@@ -362,11 +476,24 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Performs the lookahead that classifies a candidate parenthesized arrow function.
+    /// Performs the direct lookahead that classifies a candidate parenthesized arrow function.
+    /// </summary>
+    internal Tristate NextIsParenthesizedArrowFunctionExpression()
+    {
+        return NextIsParenthesizedArrowFunctionExpressionCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Performs the lookahead that classifies a candidate parenthesized arrow function using explicitly supplied operations.
     /// </summary>
     internal Tristate NextIsParenthesizedArrowFunctionExpression(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return NextIsParenthesizedArrowFunctionExpressionCore(dependencies);
+    }
+
+    private Tristate NextIsParenthesizedArrowFunctionExpressionCore(AssignmentExpressionParseDependencies? dependencies)
+    {
         if (Token == Kind.AsyncKeyword)
         {
             NextToken();
@@ -412,7 +539,9 @@ internal partial class Parser
 
             if (AstHelpers.IsModifierKind(second)
                 && second != Kind.AsyncKeyword
-                && LookAhead(dependencies.NextTokenIsIdentifier))
+                && (dependencies is null
+                    ? LookAhead(static p => p.NextTokenIsIdentifier())
+                    : LookAhead(dependencies.NextTokenIsIdentifier)))
             {
                 if (NextToken() == Kind.AsKeyword)
                 {
@@ -492,14 +621,29 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Attempts to parse a parenthesized arrow function, rewinding when ambiguity is not resolved.
+    /// Attempts to parse a parenthesized arrow function directly, rewinding when ambiguity is not resolved.
+    /// </summary>
+    internal Node? TryParseParenthesizedArrowFunctionExpression(bool allowReturnTypeInArrowFunction)
+    {
+        return TryParseParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Attempts to parse a parenthesized arrow function with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node? TryParseParenthesizedArrowFunctionExpression(
         bool allowReturnTypeInArrowFunction,
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
-        Tristate tristate = IsParenthesizedArrowFunctionExpression(dependencies);
+        return TryParseParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node? TryParseParenthesizedArrowFunctionExpressionCore(
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
+        Tristate tristate = IsParenthesizedArrowFunctionExpressionCore(dependencies);
         if (tristate == Tristate.TSFalse)
         {
             return null;
@@ -507,11 +651,11 @@ internal partial class Parser
 
         if (tristate == Tristate.TSTrue)
         {
-            return ParseParenthesizedArrowFunctionExpression(true, true, dependencies);
+            return ParseParenthesizedArrowFunctionExpressionCore(true, true, dependencies);
         }
 
         ParserState state = Mark();
-        Node? result = ParsePossibleParenthesizedArrowFunctionExpression(allowReturnTypeInArrowFunction, dependencies);
+        Node? result = ParsePossibleParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
         if (result is null)
         {
             Rewind(state);
@@ -521,7 +665,17 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses a parenthesized arrow function signature and body after lookahead has rejected the definitely-not-an-arrow case.
+    /// Parses a parenthesized arrow function signature and body directly after lookahead rejected the definitely-not-an-arrow case.
+    /// </summary>
+    internal Node? ParseParenthesizedArrowFunctionExpression(
+        bool allowAmbiguity,
+        bool allowReturnTypeInArrowFunction)
+    {
+        return ParseParenthesizedArrowFunctionExpressionCore(allowAmbiguity, allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses a parenthesized arrow function signature and body with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node? ParseParenthesizedArrowFunctionExpression(
         bool allowAmbiguity,
@@ -529,14 +683,26 @@ internal partial class Parser
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseParenthesizedArrowFunctionExpressionCore(allowAmbiguity, allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node? ParseParenthesizedArrowFunctionExpressionCore(
+        bool allowAmbiguity,
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
         int pos = NodePos();
         JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
-        ModifierList? modifiers = dependencies.ParseModifiersForArrowFunction(this);
+        ModifierList? modifiers = dependencies is null
+            ? ParseModifiersForArrowFunction()
+            : dependencies.ParseModifiersForArrowFunction(this);
         bool isAsync = ModifierListHasAsync(modifiers);
         ParseFlags signatureFlags = isAsync ? ParseFlags.Await : ParseFlags.None;
 
         // Arrow functions are never generators.
-        NodeList? typeParameters = dependencies.ParseTypeParameters(this);
+        NodeList? typeParameters = dependencies is null
+            ? ParseTypeParametersDirect()
+            : dependencies.ParseTypeParameters(this);
         NodeList? parameters;
         if (!ParseExpected(Kind.OpenParenToken))
         {
@@ -545,13 +711,17 @@ internal partial class Parser
                 return null;
             }
 
-            parameters = dependencies.CreateMissingList(this);
+            parameters = dependencies is null
+                ? CreateMissingList()
+                : dependencies.CreateMissingList(this);
         }
         else
         {
             if (!allowAmbiguity)
             {
-                NodeList? maybeParameters = dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
+                NodeList? maybeParameters = dependencies is null
+                    ? ParseParametersWorkerDirect(signatureFlags, allowAmbiguity)
+                    : dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
                 if (maybeParameters is null)
                 {
                     return null;
@@ -561,7 +731,9 @@ internal partial class Parser
             }
             else
             {
-                parameters = dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
+                parameters = dependencies is null
+                    ? ParseParametersWorkerDirect(signatureFlags, allowAmbiguity)
+                    : dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
             }
 
             if (!ParseExpected(Kind.CloseParenToken) && !allowAmbiguity)
@@ -571,7 +743,9 @@ internal partial class Parser
         }
 
         bool hasReturnColon = Token == Kind.ColonToken;
-        Node? returnType = dependencies.ParseReturnType(this, Kind.ColonToken, false);
+        Node? returnType = dependencies is null
+            ? ParseReturnTypeDirect(Kind.ColonToken, false)
+            : dependencies.ParseReturnType(this, Kind.ColonToken, false);
         if (returnType is not null
             && !allowAmbiguity
             && TypeHasArrowFunctionBlockingParseError(returnType, dependencies))
@@ -599,7 +773,7 @@ internal partial class Parser
         Node body;
         if (lastToken == Kind.EqualsGreaterThanToken || lastToken == Kind.OpenBraceToken)
         {
-            body = ParseArrowFunctionExpressionBody(isAsync, allowReturnTypeInArrowFunction, dependencies);
+            body = ParseArrowFunctionExpressionBodyCore(isAsync, allowReturnTypeInArrowFunction, dependencies);
         }
         else
         {
@@ -625,8 +799,17 @@ internal partial class Parser
                 equalsGreaterThanToken,
                 body),
             pos);
-        dependencies.WithJSDoc(this, result, jsdoc);
-        dependencies.CheckJSSyntax(this, result);
+        if (dependencies is null)
+        {
+            _ = WithJSDoc(result, jsdoc);
+            _ = CheckAssignmentJSSyntax(result);
+        }
+        else
+        {
+            dependencies.WithJSDoc(this, result, jsdoc);
+            _ = dependencies.CheckJSSyntax(this, result);
+        }
+
         return result;
     }
 
@@ -635,7 +818,7 @@ internal partial class Parser
     /// </summary>
     private static bool TypeHasArrowFunctionBlockingParseError(
         Node? node,
-        AssignmentExpressionParseDependencies dependencies)
+        AssignmentExpressionParseDependencies? dependencies)
     {
         if (node is null)
         {
@@ -649,7 +832,10 @@ internal partial class Parser
             case Kind.FunctionType:
             case Kind.ConstructorType:
                 IFunctionOrConstructorTypeNodeBase functionType = (IFunctionOrConstructorTypeNodeBase)node;
-                return dependencies.IsMissingNodeList(functionType.Parameters)
+                bool missingParameters = dependencies is null
+                    ? IsMissingNodeList(functionType.Parameters)
+                    : dependencies.IsMissingNodeList(functionType.Parameters);
+                return missingParameters
                     || TypeHasArrowFunctionBlockingParseError(functionType.Type, dependencies);
             case Kind.ParenthesizedType:
                 return TypeHasArrowFunctionBlockingParseError(((ParenthesizedTypeNode)node).Type, dependencies);
@@ -659,7 +845,17 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses an arrow function body as either a block or an assignment expression.
+    /// Parses an arrow function body directly as either a block or an assignment expression.
+    /// </summary>
+    internal Node ParseArrowFunctionExpressionBody(
+        bool isAsync,
+        bool allowReturnTypeInArrowFunction)
+    {
+        return ParseArrowFunctionExpressionBodyCore(isAsync, allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses an arrow function body as either a block or an assignment expression using explicitly supplied operations.
     /// </summary>
     internal Node ParseArrowFunctionExpressionBody(
         bool isAsync,
@@ -667,82 +863,144 @@ internal partial class Parser
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseArrowFunctionExpressionBodyCore(isAsync, allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node ParseArrowFunctionExpressionBodyCore(
+        bool isAsync,
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
+        ParseFlags blockFlags = isAsync ? ParseFlags.Await : ParseFlags.None;
         if (Token == Kind.OpenBraceToken)
         {
-            return dependencies.ParseFunctionBlock(this, isAsync ? ParseFlags.Await : ParseFlags.None, null);
+            return dependencies is null
+                ? ParseFunctionBlockDirect(blockFlags, null)
+                : dependencies.ParseFunctionBlock(this, blockFlags, null);
         }
 
+        bool startsStatement = dependencies is null
+            ? IsStartOfStatement()
+            : dependencies.IsStartOfStatement(this);
         if (Token != Kind.SemicolonToken
             && Token != Kind.FunctionKeyword
             && Token != Kind.ClassKeyword
-            && dependencies.IsStartOfStatement(this)
-            && !IsStartOfExpressionStatement(dependencies))
+            && startsStatement
+            && !IsStartOfExpressionStatementCore(dependencies))
         {
-            return dependencies.ParseFunctionBlock(
-                this,
-                ParseFlags.IgnoreMissingOpenBrace | (isAsync ? ParseFlags.Await : ParseFlags.None),
-                null);
+            ParseFlags recoveryFlags = ParseFlags.IgnoreMissingOpenBrace | blockFlags;
+            return dependencies is null
+                ? ParseFunctionBlockDirect(recoveryFlags, null)
+                : dependencies.ParseFunctionBlock(this, recoveryFlags, null);
         }
 
         NodeFlags saveContextFlags = ContextFlags;
         SetContextFlags(NodeFlags.AwaitContext, isAsync);
         SetContextFlags(NodeFlags.YieldContext, false);
-        Node node = ParseAssignmentExpressionOrHigherWorker(allowReturnTypeInArrowFunction, dependencies);
+        Node node = ParseAssignmentExpressionOrHigherWorkerCore(allowReturnTypeInArrowFunction, dependencies);
         ContextFlags = saveContextFlags;
         return node;
     }
 
     /// <summary>
-    /// Determines whether the current token can start an expression statement.
+    /// Determines directly whether the current token can start an expression statement.
+    /// </summary>
+    internal bool IsStartOfExpressionStatement()
+    {
+        return IsStartOfExpressionStatementCore(dependencies: null);
+    }
+
+    /// <summary>
+    /// Determines whether the current token can start an expression statement using explicitly supplied operations.
     /// </summary>
     internal bool IsStartOfExpressionStatement(AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return IsStartOfExpressionStatementCore(dependencies);
+    }
+
+    private bool IsStartOfExpressionStatementCore(AssignmentExpressionParseDependencies? dependencies)
+    {
+        bool startsExpression = dependencies is null
+            ? IsStartOfExpression()
+            : dependencies.IsStartOfExpression(this);
         return Token != Kind.OpenBraceToken
             && Token != Kind.FunctionKeyword
             && Token != Kind.ClassKeyword
             && Token != Kind.AtToken
-            && dependencies.IsStartOfExpression(this);
+            && startsExpression;
     }
 
     /// <summary>
-    /// Speculatively parses a parenthesized arrow function and caches failed token positions.
+    /// Speculatively parses a parenthesized arrow function directly and caches failed token positions.
+    /// </summary>
+    internal Node? ParsePossibleParenthesizedArrowFunctionExpression(bool allowReturnTypeInArrowFunction)
+    {
+        return ParsePossibleParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Speculatively parses a parenthesized arrow function with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node? ParsePossibleParenthesizedArrowFunctionExpression(
         bool allowReturnTypeInArrowFunction,
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParsePossibleParenthesizedArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node? ParsePossibleParenthesizedArrowFunctionExpressionCore(
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
         int tokenPos = Scanner.TokenStart();
-        if (dependencies.IsNotParenthesizedArrow(SourceText, ScriptKind, LanguageVariant, ContextFlags, tokenPos))
+        if (IsNotParenthesizedArrow(SourceText, ScriptKind, LanguageVariant, ContextFlags, tokenPos))
         {
             return null;
         }
 
-        Node? result = ParseParenthesizedArrowFunctionExpression(false, allowReturnTypeInArrowFunction, dependencies);
+        Node? result = ParseParenthesizedArrowFunctionExpressionCore(false, allowReturnTypeInArrowFunction, dependencies);
         if (result is null)
         {
-            dependencies.MarkNotParenthesizedArrow(SourceText, ScriptKind, LanguageVariant, ContextFlags, tokenPos);
+            MarkNotParenthesizedArrow(SourceText, ScriptKind, LanguageVariant, ContextFlags, tokenPos);
         }
 
         return result;
     }
 
     /// <summary>
-    /// Attempts to parse an async arrow function with one unparenthesized binding identifier.
+    /// Attempts to parse directly an async arrow function with one unparenthesized binding identifier.
+    /// </summary>
+    internal Node? TryParseAsyncSimpleArrowFunctionExpression(bool allowReturnTypeInArrowFunction)
+    {
+        return TryParseAsyncSimpleArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies: null);
+    }
+
+    /// <summary>
+    /// Attempts to parse an async arrow function with explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node? TryParseAsyncSimpleArrowFunctionExpression(
         bool allowReturnTypeInArrowFunction,
         AssignmentExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return TryParseAsyncSimpleArrowFunctionExpressionCore(allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node? TryParseAsyncSimpleArrowFunctionExpressionCore(
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
         if (Token == Kind.AsyncKeyword && LookAhead(p => p.NextIsUnParenthesizedAsyncArrowFunction()))
         {
             int pos = NodePos();
             JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
-            ModifierList? asyncModifier = dependencies.ParseModifiersForArrowFunction(this);
-            Node expr = dependencies.ParseBinaryExpressionOrHigher(this, OperatorPrecedence.Lowest);
-            return ParseSimpleArrowFunctionExpression(
+            ModifierList? asyncModifier = dependencies is null
+                ? ParseModifiersForArrowFunction()
+                : dependencies.ParseModifiersForArrowFunction(this);
+            Node expr = ParseAssignmentBinaryExpressionOrHigher(dependencies, OperatorPrecedence.Lowest);
+            return ParseSimpleArrowFunctionExpressionCore(
                 pos,
                 expr,
                 allowReturnTypeInArrowFunction,
@@ -780,7 +1038,26 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses a simple arrow function whose parameter is already parsed as an identifier expression.
+    /// Parses directly a simple arrow function whose parameter is already parsed as an identifier expression.
+    /// </summary>
+    internal Node ParseSimpleArrowFunctionExpression(
+        int pos,
+        Node identifier,
+        bool allowReturnTypeInArrowFunction,
+        JSDocScannerInfo jsdoc,
+        ModifierList? asyncModifier)
+    {
+        return ParseSimpleArrowFunctionExpressionCore(
+            pos,
+            identifier,
+            allowReturnTypeInArrowFunction,
+            jsdoc,
+            asyncModifier,
+            dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses a simple arrow function using explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseSimpleArrowFunctionExpression(
         int pos,
@@ -792,6 +1069,24 @@ internal partial class Parser
     {
         ArgumentNullException.ThrowIfNull(identifier);
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseSimpleArrowFunctionExpressionCore(
+            pos,
+            identifier,
+            allowReturnTypeInArrowFunction,
+            jsdoc,
+            asyncModifier,
+            dependencies);
+    }
+
+    private Node ParseSimpleArrowFunctionExpressionCore(
+        int pos,
+        Node identifier,
+        bool allowReturnTypeInArrowFunction,
+        JSDocScannerInfo jsdoc,
+        ModifierList? asyncModifier,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(identifier);
         Debug.Assert(Token == Kind.EqualsGreaterThanToken, "ParseSimpleArrowFunctionExpression requires an arrow token.");
 
         Node parameter = FinishNode(
@@ -799,7 +1094,7 @@ internal partial class Parser
             identifier.Pos());
         NodeList parameters = NewNodeList(parameter.Loc, [parameter]);
         Node equalsGreaterThanToken = ParseExpectedToken(Kind.EqualsGreaterThanToken);
-        Node body = ParseArrowFunctionExpressionBody(
+        Node body = ParseArrowFunctionExpressionBodyCore(
             asyncModifier is not null,
             allowReturnTypeInArrowFunction,
             dependencies);
@@ -813,12 +1108,35 @@ internal partial class Parser
                 equalsGreaterThanToken,
                 body),
             pos);
-        dependencies.WithJSDoc(this, result, jsdoc);
+        if (dependencies is null)
+        {
+            _ = WithJSDoc(result, jsdoc);
+        }
+        else
+        {
+            dependencies.WithJSDoc(this, result, jsdoc);
+        }
+
         return result;
     }
 
     /// <summary>
-    /// Parses the question-mark, true branch, colon, and false branch following a conditional operand.
+    /// Parses directly the question-mark, true branch, colon, and false branch following a conditional operand.
+    /// </summary>
+    internal Node ParseConditionalExpressionRest(
+        Node leftOperand,
+        int pos,
+        bool allowReturnTypeInArrowFunction)
+    {
+        return ParseConditionalExpressionRestCore(
+            leftOperand,
+            pos,
+            allowReturnTypeInArrowFunction,
+            dependencies: null);
+    }
+
+    /// <summary>
+    /// Parses a conditional-expression tail using explicitly supplied neighboring parser operations.
     /// </summary>
     internal Node ParseConditionalExpressionRest(
         Node leftOperand,
@@ -828,6 +1146,16 @@ internal partial class Parser
     {
         ArgumentNullException.ThrowIfNull(leftOperand);
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseConditionalExpressionRestCore(leftOperand, pos, allowReturnTypeInArrowFunction, dependencies);
+    }
+
+    private Node ParseConditionalExpressionRestCore(
+        Node leftOperand,
+        int pos,
+        bool allowReturnTypeInArrowFunction,
+        AssignmentExpressionParseDependencies? dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(leftOperand);
         Node? questionToken = ParseOptionalToken(Kind.QuestionToken);
         if (questionToken is null)
         {
@@ -837,11 +1165,11 @@ internal partial class Parser
         // The true branch explicitly allows 'in'; the outer context is restored before the false branch.
         NodeFlags saveContextFlags = ContextFlags;
         SetContextFlags(NodeFlags.DisallowInContext, false);
-        Node trueExpression = ParseAssignmentExpressionOrHigherWorker(false, dependencies);
+        Node trueExpression = ParseAssignmentExpressionOrHigherWorkerCore(false, dependencies);
         ContextFlags = saveContextFlags;
         Node colonToken = ParseExpectedToken(Kind.ColonToken);
         Node falseExpression = IsAssignmentNodePresent(colonToken)
-            ? ParseAssignmentExpressionOrHigherWorker(allowReturnTypeInArrowFunction, dependencies)
+            ? ParseAssignmentExpressionOrHigherWorkerCore(allowReturnTypeInArrowFunction, dependencies)
             : CreateMissingIdentifier();
         return FinishNode(
             Factory.NewConditionalExpression(
@@ -851,6 +1179,89 @@ internal partial class Parser
                 colonToken,
                 falseExpression),
             pos);
+    }
+
+    private Node ParseAssignmentBinaryExpressionOrHigher(
+        AssignmentExpressionParseDependencies? dependencies,
+        OperatorPrecedence precedence)
+    {
+        return dependencies is null
+            ? ParseBinaryExpressionOrHigher(precedence)
+            : dependencies.ParseBinaryExpressionOrHigher(this, precedence);
+    }
+
+    private Node MakeAssignmentBinaryExpression(
+        AssignmentExpressionParseDependencies? dependencies,
+        Node left,
+        Node operatorToken,
+        Node right,
+        int pos)
+    {
+        return dependencies is null
+            ? MakeBinaryExpression(left, operatorToken, right, pos)
+            : dependencies.MakeBinaryExpression(this, left, operatorToken, right, pos);
+    }
+
+    /// <summary>
+    /// Preserves the optional type-parameter boundary until the adjacent type parser slice is integrated.
+    /// </summary>
+    private NodeList? ParseTypeParametersDirect()
+    {
+        if (Token != Kind.LessThanToken)
+        {
+            return null;
+        }
+
+        throw new NotSupportedException(
+            "ParseTypeParameters is owned by the adjacent type parser slice and is not yet integrated in the mainline.");
+    }
+
+    /// <summary>
+    /// Fails explicitly for direct parenthesized-arrow parsing until the adjacent parameter slice is integrated.
+    /// </summary>
+    private NodeList? ParseParametersWorkerDirect(ParseFlags flags, bool allowAmbiguity)
+    {
+        _ = flags;
+        _ = allowAmbiguity;
+        throw new NotSupportedException(
+            "ParseParametersWorker is owned by an adjacent parser slice and is not yet integrated in the mainline.");
+    }
+
+    /// <summary>
+    /// Preserves the optional return-type boundary until the adjacent type parser slice is integrated.
+    /// </summary>
+    private Node? ParseReturnTypeDirect(Kind returnToken, bool isType)
+    {
+        _ = isType;
+        if (Token == returnToken)
+        {
+            throw new NotSupportedException(
+                "ParseReturnType is owned by the adjacent type parser slice and is not yet integrated in the mainline.");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Fails explicitly for direct arrow block bodies until the adjacent statement slice is integrated.
+    /// </summary>
+    private Node ParseFunctionBlockDirect(ParseFlags flags, Message? diagnosticMessage)
+    {
+        _ = flags;
+        _ = diagnosticMessage;
+        throw new NotSupportedException(
+            "ParseFunctionBlock is owned by an adjacent statement parser slice and is not yet integrated in the mainline.");
+    }
+
+    private static Node CheckAssignmentJSSyntax(Node node)
+    {
+        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
+            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
+        {
+            return node;
+        }
+
+        throw new NotSupportedException("CheckJSSyntax is not integrated yet for JavaScript files.");
     }
 
     private static bool ModifierListHasAsync(ModifierList? modifiers)

@@ -25,7 +25,8 @@ internal static class Program
         string Source,
         ScriptKind ScriptKind = ScriptKind.TS,
         bool GeneratorWrapper = false,
-        bool YieldContext = false);
+        bool YieldContext = false,
+        bool DirectEntry = false);
 
     private sealed class OracleCaseRequest
     {
@@ -60,9 +61,13 @@ internal static class Program
             VerifyParenthesizedArrowClassification();
             VerifyAsyncArrowLookahead();
             VerifyArrowFailureCacheReset();
+            VerifyDirectEntries();
+            VerifyDirectVariableInitialization();
+
+            int directCaseCount = cases.Count(static item => item.DirectEntry);
 
             await Console.Out.WriteLineAsync(
-                $"PASS assignment parser: {cases.Count} Go-oracle AST comparisons, context/flag restoration, arrow disambiguation, async lookahead, and rewind/cache checks");
+                $"PASS assignment parser: {cases.Count} Go-oracle AST comparisons ({directCaseCount} direct-entry), direct variable initialization, context/flag restoration, arrow disambiguation, async lookahead, and rewind/cache checks");
             return 0;
         }
         catch (Exception exception)
@@ -76,39 +81,39 @@ internal static class Program
     {
         return
         [
-            new("assignment_basic", "a = b"),
-            new("assignment_right_associative", "a = b = c"),
-            new("assignment_chain_compound", "a = b += c -= d"),
-            new("assignment_logical_chain", "a ||= b ??= c"),
-            new("assignment_shift_rescan", "a >>= b"),
-            new("assignment_unsigned_shift_rescan", "a >>>= b"),
-            new("assignment_lhs_guard", "a + b = c"),
-            new("binary_comparison_conditional", "a < b ? c : d"),
-            new("binary_logical_conditional", "a = b >= c || d && e"),
-            new("conditional_basic", "a ? b : c"),
-            new("conditional_right_associative", "a ? b : c ? d : e"),
-            new("conditional_true_assignment", "a ? b = c : d"),
-            new("conditional_false_assignment", "a ? b : c = d"),
-            new("assignment_conditional_rhs", "a = b ? c : d"),
-            new("conditional_nested_true", "a ? b ? c : d : e"),
-            new("comma_basic", "a, b, c"),
-            new("comma_mixed", "a = b, c ? d : e, f = g"),
+            new("assignment_basic", "a = b", DirectEntry: true),
+            new("assignment_right_associative", "a = b = c", DirectEntry: true),
+            new("assignment_chain_compound", "a = b += c -= d", DirectEntry: true),
+            new("assignment_logical_chain", "a ||= b ??= c", DirectEntry: true),
+            new("assignment_shift_rescan", "a >>= b", DirectEntry: true),
+            new("assignment_unsigned_shift_rescan", "a >>>= b", DirectEntry: true),
+            new("assignment_lhs_guard", "a + b = c", DirectEntry: true),
+            new("binary_comparison_conditional", "a < b ? c : d", DirectEntry: true),
+            new("binary_logical_conditional", "a = b >= c || d && e", DirectEntry: true),
+            new("conditional_basic", "a ? b : c", DirectEntry: true),
+            new("conditional_right_associative", "a ? b : c ? d : e", DirectEntry: true),
+            new("conditional_true_assignment", "a ? b = c : d", DirectEntry: true),
+            new("conditional_false_assignment", "a ? b : c = d", DirectEntry: true),
+            new("assignment_conditional_rhs", "a = b ? c : d", DirectEntry: true),
+            new("conditional_nested_true", "a ? b ? c : d : e", DirectEntry: true),
+            new("comma_basic", "a, b, c", DirectEntry: true),
+            new("comma_mixed", "a = b, c ? d : e, f = g", DirectEntry: true),
             new("comma_parenthesized_right", "a, (b, c)"),
-            new("conditional_comma_outer", "a ? b : c, d ? e : f"),
-            new("utf8_comments_assignment", "/** 😀 */\nα = β = γ, δ ? ε : ζ"),
-            new("yield_same_line_outside_context", "yield a"),
-            new("yield_as_identifier_outside_context", "yield = a"),
-            new("yield_context_simple", "yield a", GeneratorWrapper: true, YieldContext: true),
-            new("yield_context_delegate", "yield* a", GeneratorWrapper: true, YieldContext: true),
-            new("yield_context_empty", "yield", GeneratorWrapper: true, YieldContext: true),
-            new("yield_context_line_break", "yield\n a", GeneratorWrapper: true, YieldContext: true),
-            new("arrow_simple", "x => x"),
-            new("arrow_assignment_body", "x => y = z"),
-            new("arrow_conditional_body", "x => y ? z : w"),
-            new("arrow_comma_outer", "x => y, z"),
-            new("arrow_nested_simple", "x => y => x"),
+            new("conditional_comma_outer", "a ? b : c, d ? e : f", DirectEntry: true),
+            new("utf8_comments_assignment", "/** 😀 */\nα = β = γ, δ ? ε : ζ", DirectEntry: true),
+            new("yield_same_line_outside_context", "yield a", DirectEntry: true),
+            new("yield_as_identifier_outside_context", "yield = a", DirectEntry: true),
+            new("yield_context_simple", "yield a", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
+            new("yield_context_delegate", "yield* a", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
+            new("yield_context_empty", "yield", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
+            new("yield_context_line_break", "yield\n a", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
+            new("arrow_simple", "x => x", DirectEntry: true),
+            new("arrow_assignment_body", "x => y = z", DirectEntry: true),
+            new("arrow_conditional_body", "x => y ? z : w", DirectEntry: true),
+            new("arrow_comma_outer", "x => y, z", DirectEntry: true),
+            new("arrow_nested_simple", "x => y => x", DirectEntry: true),
             new("arrow_nested_parenthesized", "x => () => x"),
-            new("arrow_async_simple", "async x => x"),
+            new("arrow_async_simple", "async x => x", DirectEntry: true),
             new("arrow_async_parenthesized", "async (x) => x"),
             new("arrow_async_parenthesized_comma", "async (x, y) => x"),
             new("arrow_parenthesized", "(x) => x"),
@@ -117,7 +122,7 @@ internal static class Program
             new("arrow_parenthesized_return_reference", "(x): T => x"),
             new("parenthesized_fallback", "(x)"),
             new("parenthesized_comma_fallback", "(x, y)"),
-            new("conditional_arrow_true", "a ? x => x : y"),
+            new("conditional_arrow_true", "a ? x => x : y", DirectEntry: true),
             new("conditional_parenthesized_arrow_true", "a ? (x) => x : y"),
             new("conditional_parenthesized_signature_like_true", "a ? (x) : y"),
             new("conditional_typed_arrow_true", "a ? (x): number => x : y"),
@@ -126,11 +131,11 @@ internal static class Program
             new("assignment_parenthesized_rhs", "x = (y)"),
             new("arrow_parenthesized_conditional_body", "x => (y ? z : w)"),
             new("arrow_parenthesized_comma_body", "x => (y, z)"),
-            new("arrow_utf8", "α => β ? γ : δ"),
-            new("arrow_jsdoc", "/** doc */ x => x"),
-            new("arrow_async_jsdoc_deprecated", "/** @deprecated */ async x => x"),
-            new("arrow_async_line_break_not_arrow", "async\nx"),
-            new("assignment_arrow_rhs_comma", "x = y => y, z"),
+            new("arrow_utf8", "α => β ? γ : δ", DirectEntry: true),
+            new("arrow_jsdoc", "/** doc */ x => x", DirectEntry: true),
+            new("arrow_async_jsdoc_deprecated", "/** @deprecated */ async x => x", DirectEntry: true),
+            new("arrow_async_line_break_not_arrow", "async\nx", DirectEntry: true),
+            new("assignment_arrow_rhs_comma", "x = y => y, z", DirectEntry: true),
         ];
     }
 
@@ -162,15 +167,35 @@ internal static class Program
             AssertTree(actual);
 
             JsonElement expectedExpression = result.GetProperty("expression");
-            string actualJson = JsonSerializer.Serialize(SnapshotNode(actual));
-            JsonNode? expectedNode = JsonNode.Parse(expectedExpression.GetRawText());
-            JsonNode? actualNode = JsonNode.Parse(actualJson);
-            Require(
-                JsonNode.DeepEquals(expectedNode, actualNode),
-                $"{testCase.Name} differs from Go oracle.{Environment.NewLine}"
-                + $"Go: {expectedNode?.ToJsonString()}{Environment.NewLine}"
-                + $"C#: {actualNode?.ToJsonString()}");
+            AssertMatchesOracle($"{testCase.Name} (injected)", actual, expectedExpression);
+
+            if (testCase.DirectEntry)
+            {
+                Parser directParser = new();
+                directParser.InitializeState(testCase.Source, testCase.ScriptKind);
+                if (testCase.YieldContext)
+                {
+                    directParser.ContextFlags |= NodeFlags.YieldContext;
+                }
+
+                directParser.NextToken();
+                Node direct = directParser.ParseExpression();
+                AssertTree(direct);
+                AssertMatchesOracle($"{testCase.Name} (direct)", direct, expectedExpression);
+            }
         }
+    }
+
+    private static void AssertMatchesOracle(string label, Node actual, JsonElement expectedExpression)
+    {
+        string actualJson = JsonSerializer.Serialize(SnapshotNode(actual));
+        JsonNode? expectedNode = JsonNode.Parse(expectedExpression.GetRawText());
+        JsonNode? actualNode = JsonNode.Parse(actualJson);
+        Require(
+            JsonNode.DeepEquals(expectedNode, actualNode),
+            $"{label} differs from Go oracle.{Environment.NewLine}"
+            + $"Go: {expectedNode?.ToJsonString()}{Environment.NewLine}"
+            + $"C#: {actualNode?.ToJsonString()}");
     }
 
     private static void VerifyContextFlags()
@@ -376,6 +401,162 @@ internal static class Program
         Node second = parser.ParseExpression(dependencies);
         Require(second.Kind == Kind.ArrowFunction, "Arrow cache must reset when source text changes.");
         AssertTree(second);
+    }
+
+    private static void VerifyDirectEntries()
+    {
+        Parser assignmentParser = NewParser("a = b ? c : d");
+        Node assignment = assignmentParser.ParseAssignmentExpressionOrHigher();
+        AssertTree(assignment);
+        BinaryExpression assignmentBinary = RequireBinary(assignment);
+        Require(RequireNode(assignmentBinary.OperatorToken).Kind == Kind.EqualsToken, "Direct assignment entry must parse '='.");
+        Require(RequireNode(assignmentBinary.Right).Kind == Kind.ConditionalExpression, "Direct assignment RHS must parse the conditional.");
+
+        Parser expressionParser = NewParser("a = b ? c : d");
+        Node expression = expressionParser.ParseExpression();
+        AssertTree(expression);
+        JsonNode? assignmentSnapshot = JsonNode.Parse(JsonSerializer.Serialize(SnapshotNode(assignment)));
+        JsonNode? expressionSnapshot = JsonNode.Parse(JsonSerializer.Serialize(SnapshotNode(expression)));
+        Require(JsonNode.DeepEquals(assignmentSnapshot, expressionSnapshot), "Direct assignment and expression entries must agree.");
+
+        Parser allowInParser = NewParser("a in b");
+        allowInParser.ContextFlags |= NodeFlags.DisallowInContext;
+        Node allowInExpression = allowInParser.ParseExpressionAllowIn();
+        AssertTree(allowInExpression);
+        BinaryExpression inBinary = RequireBinary(allowInExpression);
+        Require(RequireNode(inBinary.OperatorToken).Kind == Kind.InKeyword, "Direct ParseExpressionAllowIn must parse the 'in' operator.");
+        Require((allowInExpression.Flags & NodeFlags.DisallowInContext) == 0, "Allow-in operand must be parsed without DisallowInContext.");
+        Require((allowInParser.ContextFlags & NodeFlags.DisallowInContext) != 0, "Direct ParseExpressionAllowIn must restore the outer context.");
+
+        Parser disallowInParser = NewParser("a in b");
+        disallowInParser.ContextFlags |= NodeFlags.DisallowInContext;
+        Node disallowInExpression = disallowInParser.ParseExpression();
+        Require(disallowInExpression.Kind == Kind.Identifier, "Direct expression inside a for initializer must stop before 'in'.");
+        Require(disallowInParser.Token == Kind.InKeyword, "Stopped expression must leave the 'in' token unconsumed.");
+        Require((disallowInParser.ContextFlags & NodeFlags.DisallowInContext) != 0, "Direct expression must restore DisallowInContext.");
+
+        Parser decoratorParser = new();
+        decoratorParser.InitializeState("a = b", ScriptKind.TS);
+        NodeFlags decoratorFlags = NodeFlags.DecoratorContext | NodeFlags.AwaitContext;
+        decoratorParser.ContextFlags |= decoratorFlags;
+        decoratorParser.NextToken();
+        Node decoratedExpression = decoratorParser.ParseExpression();
+        AssertTree(decoratedExpression);
+        AssertAllNodesSatisfy(
+            decoratedExpression,
+            static node => (node.Flags & NodeFlags.DecoratorContext) == 0
+                && (node.Flags & NodeFlags.AwaitContext) != 0);
+        Require((decoratorParser.ContextFlags & decoratorFlags) == decoratorFlags, "Direct expression must restore decorator/await context.");
+
+        Parser conditionalContextParser = new();
+        conditionalContextParser.InitializeState("a ? b : c", ScriptKind.TS);
+        conditionalContextParser.ContextFlags |= NodeFlags.DisallowInContext;
+        conditionalContextParser.NextToken();
+        ConditionalExpression directConditional = RequireConditional(conditionalContextParser.ParseExpression());
+        AssertTree(directConditional);
+        Require((RequireNode(directConditional.Condition).Flags & NodeFlags.DisallowInContext) != 0, "Direct conditional condition flags.");
+        Require((RequireNode(directConditional.WhenTrue).Flags & NodeFlags.DisallowInContext) == 0, "Direct conditional true-branch flags.");
+        Require((RequireNode(directConditional.WhenFalse).Flags & NodeFlags.DisallowInContext) != 0, "Direct conditional false-branch flags.");
+        Require((conditionalContextParser.ContextFlags & NodeFlags.DisallowInContext) != 0, "Direct conditional must restore DisallowInContext.");
+
+        Parser asyncContextParser = new();
+        asyncContextParser.InitializeState("async x => x", ScriptKind.TS);
+        asyncContextParser.ContextFlags |= NodeFlags.YieldContext;
+        asyncContextParser.NextToken();
+        ArrowFunction directAsync = RequireArrow(asyncContextParser.ParseExpression());
+        AssertTree(directAsync);
+        Require((directAsync.Flags & NodeFlags.YieldContext) != 0 && (directAsync.Flags & NodeFlags.AwaitContext) == 0, "Direct async arrow root flags.");
+        Require((RequireNode(directAsync.Body).Flags & NodeFlags.AwaitContext) != 0, "Direct async arrow body flags.");
+        Require((asyncContextParser.ContextFlags & NodeFlags.YieldContext) != 0, "Direct async arrow must restore outer context.");
+    }
+
+    private static void VerifyDirectVariableInitialization()
+    {
+        Parser arithmeticParser = NewParser("const total = 1 + 2 * 3;");
+        Node arithmeticListNode = arithmeticParser.ParseVariableDeclarationList(false);
+        AssertTree(arithmeticListNode);
+        Require(arithmeticParser.Token == Kind.SemicolonToken, "Direct variable initializer must stop at the semicolon.");
+        Require(arithmeticParser.ContextFlags == NodeFlags.None, "Direct variable initializer must restore context flags.");
+        VariableDeclaration arithmeticDeclaration = RequireSingleVariableDeclaration(arithmeticListNode);
+        BinaryExpression sum = RequireBinary(RequireNode(arithmeticDeclaration.Initializer));
+        Require(RequireNode(sum.OperatorToken).Kind == Kind.PlusToken, "Direct initializer must parse '+'.");
+        BinaryExpression product = RequireBinary(RequireNode(sum.Right));
+        Require(RequireNode(product.OperatorToken).Kind == Kind.AsteriskToken, "Direct initializer must apply multiplicative precedence.");
+        Require(((NumericLiteral)RequireNode(sum.Left)).Text == "1", "Direct initializer left literal mismatch.");
+        Require(((NumericLiteral)RequireNode(product.Left)).Text == "2", "Direct initializer product left literal mismatch.");
+        Require(((NumericLiteral)RequireNode(product.Right)).Text == "3", "Direct initializer product right literal mismatch.");
+
+        Parser assignmentParser = NewParser("let assigned = a = b ? c : d;");
+        Node assignmentListNode = assignmentParser.ParseVariableDeclarationList(false);
+        AssertTree(assignmentListNode);
+        VariableDeclaration assignmentDeclaration = RequireSingleVariableDeclaration(assignmentListNode);
+        BinaryExpression assigned = RequireBinary(RequireNode(assignmentDeclaration.Initializer));
+        Require(RequireNode(assigned.OperatorToken).Kind == Kind.EqualsToken, "Direct initializer must parse assignment.");
+        Require(RequireNode(assigned.Right).Kind == Kind.ConditionalExpression, "Direct initializer assignment RHS must be conditional.");
+
+        Parser inParser = NewParser("const inside = a in b;");
+        Node inListNode = inParser.ParseVariableDeclarationList(false);
+        AssertTree(inListNode);
+        BinaryExpression inside = RequireBinary(RequireNode(RequireSingleVariableDeclaration(inListNode).Initializer));
+        Require(RequireNode(inside.OperatorToken).Kind == Kind.InKeyword, "Direct statement initializer must allow 'in'.");
+
+        Parser arrowParser = NewParser("const fn = x => x;");
+        Node arrowListNode = arrowParser.ParseVariableDeclarationList(false);
+        AssertTree(arrowListNode);
+        ArrowFunction directArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(arrowListNode).Initializer));
+        Require(RequireNodeList(directArrow.Parameters).Nodes?.Length == 1, "Direct initializer arrow must have one parameter.");
+        Require(RequireNode(directArrow.Body).Kind == Kind.Identifier, "Direct initializer arrow body must be an identifier.");
+
+        Parser asyncArrowParser = NewParser("const asyncFn = async x => x;");
+        Node asyncArrowListNode = asyncArrowParser.ParseVariableDeclarationList(false);
+        AssertTree(asyncArrowListNode);
+        ArrowFunction asyncArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(asyncArrowListNode).Initializer));
+        Require(asyncArrow.Modifiers?.Nodes?.Single().Kind == Kind.AsyncKeyword, "Direct async arrow must carry the async modifier.");
+        Require((RequireNode(asyncArrow.Body).Flags & NodeFlags.AwaitContext) != 0, "Direct async arrow body must carry AwaitContext.");
+
+        Parser jsdocArrowParser = NewParser("const documented = /** doc */ x => x;");
+        Node jsdocArrowListNode = jsdocArrowParser.ParseVariableDeclarationList(false);
+        AssertTree(jsdocArrowListNode);
+        Node documentedArrow = RequireNode(RequireSingleVariableDeclaration(jsdocArrowListNode).Initializer);
+        Require(documentedArrow.Kind == Kind.ArrowFunction, "Direct JSDoc arrow initializer must be an arrow function.");
+        Require((documentedArrow.Flags & NodeFlags.HasJSDoc) != 0, "Direct arrow must attach lazy JSDoc flags without a delegate.");
+
+        Parser multiParser = NewParser("let first = x => x, second = y ? z : w;");
+        Node multiListNode = multiParser.ParseVariableDeclarationList(false);
+        AssertTree(multiListNode);
+        Node[] multiDeclarations = RequireNodeList(((VariableDeclarationList)multiListNode).Declarations).Nodes!;
+        Require(multiDeclarations.Length == 2, "Direct variable list must keep an arrow body from consuming the declaration comma.");
+        Require(RequireNode(((VariableDeclaration)multiDeclarations[0]).Initializer).Kind == Kind.ArrowFunction, "First direct multi-declaration initializer.");
+        Require(RequireNode(((VariableDeclaration)multiDeclarations[1]).Initializer).Kind == Kind.ConditionalExpression, "Second direct multi-declaration initializer.");
+
+        Parser hookedParser = NewParser("const hooked = 1;");
+        bool hookInvoked = false;
+        hookedParser.ParseAssignmentExpressionOrHigherHook = () =>
+        {
+            hookInvoked = true;
+            return hookedParser.ParseLiteralExpression();
+        };
+        Node hookedListNode = hookedParser.ParseVariableDeclarationList(false);
+        AssertTree(hookedListNode);
+        Require(hookInvoked, "Explicit ParseAssignmentExpressionOrHigherHook must retain precedence over the direct default path.");
+        Require(RequireNode(RequireSingleVariableDeclaration(hookedListNode).Initializer).Kind == Kind.NumericLiteral, "Hook initializer result mismatch.");
+    }
+
+    private static Parser NewParser(string source)
+    {
+        Parser parser = new();
+        parser.InitializeState(source, ScriptKind.TS);
+        parser.NextToken();
+        return parser;
+    }
+
+    private static VariableDeclaration RequireSingleVariableDeclaration(Node node)
+    {
+        Require(node is VariableDeclarationList, $"Expected VariableDeclarationList, got {node.Kind}.");
+        Node[] declarations = RequireNodeList(((VariableDeclarationList)node).Declarations).Nodes!;
+        Require(declarations.Length == 1, $"Expected one variable declaration, got {declarations.Length}.");
+        Require(declarations[0] is VariableDeclaration, $"Expected VariableDeclaration, got {declarations[0].Kind}.");
+        return (VariableDeclaration)declarations[0];
     }
 
     private static (Parser Parser, Node Expression) ParseExpressionForTest(
@@ -931,6 +1112,12 @@ internal static class Program
     {
         Require(node is ConditionalExpression, $"Expected ConditionalExpression, got {node.Kind}.");
         return (ConditionalExpression)node;
+    }
+
+    private static BinaryExpression RequireBinary(Node node)
+    {
+        Require(node is BinaryExpression, $"Expected BinaryExpression, got {node.Kind}.");
+        return (BinaryExpression)node;
     }
 
     private static ArrowFunction RequireArrow(Node node)

@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated binary-expression parsing to a C# parser partial with explicit callbacks for adjacent parser slices.
+// Apache-2.0 modifications: translated binary-expression parsing to a C# parser partial with a direct mainline entry point and explicit callback overloads for adjacent slices.
 
 using System.Diagnostics;
 using TypeScriptCS.Ast;
@@ -52,19 +52,12 @@ internal sealed class BinaryExpressionParseDependencies
 
 internal partial class Parser
 {
-    private static readonly BinaryExpressionParseDependencies DirectBinaryExpressionDependencies = new(
-        ParseOrdinaryBinaryOperand,
-        ThrowParseTypeNotIntegrated,
-        CheckOrdinaryBinaryJSSyntax,
-        CheckOrdinaryBinaryCommonJSModuleIndicator);
-
     /// <summary>
-    /// Parses a binary expression using the real node parsers available in the mainline for
-    /// ordinary identifiers, literals, and keyword-expression operands.
+    /// Parses a binary expression directly using the real neighboring parser operations available in the mainline.
     /// </summary>
     internal Node ParseBinaryExpressionOrHigher(OperatorPrecedence precedence)
     {
-        return ParseBinaryExpressionOrHigher(precedence, DirectBinaryExpressionDependencies);
+        return ParseBinaryExpressionOrHigherCore(precedence, dependencies: null);
     }
 
     /// <summary>
@@ -76,9 +69,21 @@ internal partial class Parser
         BinaryExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseBinaryExpressionOrHigherCore(precedence, dependencies);
+    }
+
+    private Node ParseBinaryExpressionOrHigherCore(
+        OperatorPrecedence precedence,
+        BinaryExpressionParseDependencies? dependencies)
+    {
         int pos = NodePos();
-        Node leftOperand = dependencies.ParseUnaryExpressionOrHigher(this);
-        return ParseBinaryExpressionRest(precedence, leftOperand, pos, dependencies);
+        // Parser.Primary.cs exposes internal Node ParseUnaryExpressionOrHigher(). Until that adjacent
+        // slice lands on the mainline, direct parsing keeps the ordinary operand subset and rejects
+        // unary, parenthesized, member, call, and update forms explicitly instead of duplicating them.
+        Node leftOperand = dependencies is null
+            ? ParseOrdinaryBinaryOperand(this)
+            : dependencies.ParseUnaryExpressionOrHigher(this);
+        return ParseBinaryExpressionRestCore(precedence, leftOperand, pos, dependencies);
     }
 
     /// <summary>
@@ -90,7 +95,7 @@ internal partial class Parser
         Node leftOperand,
         int pos)
     {
-        return ParseBinaryExpressionRest(precedence, leftOperand, pos, DirectBinaryExpressionDependencies);
+        return ParseBinaryExpressionRestCore(precedence, leftOperand, pos, dependencies: null);
     }
 
     /// <summary>
@@ -104,6 +109,15 @@ internal partial class Parser
         BinaryExpressionParseDependencies dependencies)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        return ParseBinaryExpressionRestCore(precedence, leftOperand, pos, dependencies);
+    }
+
+    private Node ParseBinaryExpressionRestCore(
+        OperatorPrecedence precedence,
+        Node leftOperand,
+        int pos,
+        BinaryExpressionParseDependencies? dependencies)
+    {
         Node lastOperand = leftOperand;
         while (true)
         {
@@ -185,17 +199,17 @@ internal partial class Parser
 
                 if (@operator == Kind.SatisfiesKeyword)
                 {
-                    leftOperand = MakeSatisfiesExpression(
-                        leftOperand,
-                        dependencies.ParseType(this),
-                        dependencies.CheckJSSyntax);
+                    Node assertedType = ParseBinaryTypeCore(dependencies);
+                    leftOperand = dependencies is null
+                        ? MakeSatisfiesExpression(leftOperand, assertedType)
+                        : MakeSatisfiesExpression(leftOperand, assertedType, dependencies.CheckJSSyntax);
                 }
                 else
                 {
-                    leftOperand = MakeAsExpression(
-                        leftOperand,
-                        dependencies.ParseType(this),
-                        dependencies.CheckJSSyntax);
+                    Node assertedType = ParseBinaryTypeCore(dependencies);
+                    leftOperand = dependencies is null
+                        ? MakeAsExpression(leftOperand, assertedType)
+                        : MakeAsExpression(leftOperand, assertedType, dependencies.CheckJSSyntax);
                 }
 
                 Kind nextOperator = ReScanGreaterThanToken();
@@ -212,12 +226,16 @@ internal partial class Parser
             }
             else
             {
-                leftOperand = MakeBinaryExpression(
-                    leftOperand,
-                    ParseTokenNode(),
-                    ParseBinaryExpressionOrHigher(newPrecedence, dependencies),
-                    pos,
-                    dependencies.CheckCommonJSModuleIndicator);
+                Node operatorToken = ParseTokenNode();
+                Node rightOperand = ParseBinaryExpressionOrHigherCore(newPrecedence, dependencies);
+                leftOperand = dependencies is null
+                    ? MakeBinaryExpression(leftOperand, operatorToken, rightOperand, pos)
+                    : MakeBinaryExpression(
+                        leftOperand,
+                        operatorToken,
+                        rightOperand,
+                        pos,
+                        dependencies.CheckCommonJSModuleIndicator);
                 lastOperand = leftOperand;
             }
         }
@@ -230,10 +248,8 @@ internal partial class Parser
     /// </summary>
     internal Node MakeSatisfiesExpression(Node expression, Node typeNode)
     {
-        return MakeSatisfiesExpression(
-            expression,
-            typeNode,
-            DirectBinaryExpressionDependencies.CheckJSSyntax);
+        Node result = FinishNode(Factory.NewSatisfiesExpression(expression, typeNode), expression.Pos());
+        return CheckOrdinaryBinaryJSSyntax(this, result);
     }
 
     /// <summary>
@@ -254,7 +270,8 @@ internal partial class Parser
     /// </summary>
     internal Node MakeAsExpression(Node left, Node right)
     {
-        return MakeAsExpression(left, right, DirectBinaryExpressionDependencies.CheckJSSyntax);
+        Node result = FinishNode(Factory.NewAsExpression(left, right), left.Pos());
+        return CheckOrdinaryBinaryJSSyntax(this, result);
     }
 
     /// <summary>
@@ -279,12 +296,15 @@ internal partial class Parser
         Node right,
         int pos)
     {
-        return MakeBinaryExpression(
-            left,
-            operatorToken,
-            right,
-            pos,
-            DirectBinaryExpressionDependencies.CheckCommonJSModuleIndicator);
+        Node result = FinishNode(
+            Factory.NewBinaryExpression(
+                null,
+                left,
+                null,
+                operatorToken,
+                right),
+            pos);
+        return CheckOrdinaryBinaryCommonJSModuleIndicator(this, result);
     }
 
     /// <summary>
@@ -392,6 +412,13 @@ internal partial class Parser
     {
         throw new NotSupportedException(
             $"ParseType is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
+    }
+
+    private Node ParseBinaryTypeCore(BinaryExpressionParseDependencies? dependencies)
+    {
+        return dependencies is null
+            ? ThrowParseTypeNotIntegrated(this)
+            : dependencies.ParseType(this);
     }
 
     private static Node CheckOrdinaryBinaryJSSyntax(Parser parser, Node node)

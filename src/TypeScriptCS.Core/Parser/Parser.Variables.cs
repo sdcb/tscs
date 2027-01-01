@@ -213,9 +213,12 @@ internal partial class Parser
     {
         if (ParseOptional(Kind.EqualsToken))
         {
-            Func<Node?> parseAssignmentExpression = ParseAssignmentExpressionOrHigherHook
-                ?? throw new NotSupportedException("ParseAssignmentExpressionOrHigher is not integrated yet.");
-            return parseAssignmentExpression();
+            if (ParseAssignmentExpressionOrHigherHook is { } parseAssignmentExpression)
+            {
+                return parseAssignmentExpression();
+            }
+
+            return ParseAssignmentExpressionOrHigher();
         }
 
         return null;
