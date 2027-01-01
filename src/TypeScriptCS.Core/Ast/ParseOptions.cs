@@ -1,8 +1,23 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7), tsc/internal/ast/parseoptions.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated the self-contained external module indicator options to C#.
+// Apache-2.0 modifications: translated SourceFileParseOptions and ExternalModuleIndicatorOptions to C#.
+
+using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Ast;
+
+/// <summary>Stores the path and module-detection options used to parse a source file.</summary>
+internal struct SourceFileParseOptions
+{
+    /// <summary>Gets or sets the rooted source file path.</summary>
+    internal RootedFilePath FileName { get; set; }
+
+    /// <summary>Gets or sets the canonical path key for the source file.</summary>
+    internal PathKey PathKey { get; set; }
+
+    /// <summary>Gets or sets options controlling external module detection.</summary>
+    internal ExternalModuleIndicatorOptions ExternalModuleIndicatorOptions { get; set; }
+}
 
 /// <summary>Controls how a parsed source file is identified as an external module.</summary>
 internal struct ExternalModuleIndicatorOptions
@@ -15,6 +30,5 @@ internal struct ExternalModuleIndicatorOptions
 }
 
 // The remaining parseoptions.go declarations and functions depend on
-// tspath.RootedFilePath, tspath.PathKey, core.CompilerOptions, SourceFileMetaData,
-// GetImpliedNodeFormatForEmitWorker, and SourceFile. They are intentionally omitted
-// until those real dependencies exist in TypeScriptCS.Core.
+// GetImpliedNodeFormatForEmitWorker and the SourceFile tree helpers. They are
+// intentionally omitted until those real dependencies exist in TypeScriptCS.Core.
