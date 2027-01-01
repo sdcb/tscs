@@ -817,17 +817,25 @@ internal sealed partial class Printer
     {
         int start = 0;
         int end = value.Length;
-        while (start < end && StringUtilities.IsWhiteSpaceLike(value[start]))
+        while (start < end && IsGoSpace(value[start]))
         {
             start++;
         }
 
-        while (end > start && StringUtilities.IsWhiteSpaceLike(value[end - 1]))
+        while (end > start && IsGoSpace(value[end - 1]))
         {
             end--;
         }
 
         return value[start..end];
+    }
+
+    private static bool IsGoSpace(int ch)
+    {
+        return ch is '\t' or '\n' or '\v' or '\f' or '\r' or ' ' or
+            0x0085 or 0x00A0 or 0x1680 or
+            >= 0x2000 and <= 0x200A or
+            0x2028 or 0x2029 or 0x202F or 0x205F or 0x3000;
     }
 
     private static int ComputeLineOfPosition(ECMALineStarts lineMap, int pos)

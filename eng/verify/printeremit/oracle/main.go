@@ -27,6 +27,17 @@ func parseInt(value string) int {
 	return parsed
 }
 
+func decodeHex(value string) string {
+	if value == "-" {
+		return ""
+	}
+	decoded, err := hex.DecodeString(value)
+	if err != nil {
+		panic(err)
+	}
+	return string(decoded)
+}
+
 func parseSource(text string, scriptKind int) *ast.SourceFile {
 	return parseSourceNamed(text, scriptKind, "/main.ts")
 }
@@ -193,6 +204,13 @@ func main() {
 			case "surrogate":
 				node := findFirst(sourceFile.AsNode(), ast.KindStringLiteral)
 				emitContext.AddSyntheticLeadingComment(node, ast.KindMultiLineCommentTrivia, string([]byte{0xED, 0xA0, 0x80}), false)
+			case "partial":
+				node := findFirst(sourceFile.AsNode(), ast.KindIdentifier)
+				emitContext = upprinter.NewEmitContext()
+				partial := emitContext.Factory.NewPartiallyEmittedExpression(node)
+				printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
+				fmt.Fprintln(out, hex.EncodeToString([]byte(printer.Emit(partial, sourceFile))))
+				continue
 			default:
 				panic("unknown context operation: " + fields[1])
 			}
@@ -247,6 +265,63 @@ func main() {
 			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
 			emitted := printer.Emit(nodes[ordinal].AsNode(), sourceFile)
 			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
+		case "noasi":
+			emitContext := upprinter.NewEmitContext()
+			operand := emitContext.Factory.NewIdentifier("x")
+			emitContext.SetSyntheticLeadingComments(operand, []upprinter.SynthesizedComment{
+				{
+					Kind:               ast.Kind(parseInt(fields[1])),
+					Text:               decodeHex(fields[4]),
+					HasLeadingNewLine:  fields[2] == "1",
+					HasTrailingNewLine: fields[3] == "1",
+				},
+			})
+			var statement *ast.Node
+			if fields[5] == "throw" {
+				statement = emitContext.Factory.NewThrowStatement(operand)
+			} else {
+				statement = emitContext.Factory.NewReturnStatement(operand)
+			}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(printer.Emit(statement, nil))))
+		case "commentrange":
+			sourceBytes, err := hex.DecodeString(fields[2])
+			if err != nil {
+				panic(err)
+			}
+			sourceFile := parseSource(string(sourceBytes), int(core.ScriptKindTS))
+			original := findFirst(sourceFile.AsNode(), ast.KindIdentifier)
+			emitContext := upprinter.NewEmitContext()
+			cloned := original.Clone(emitContext.Factory)
+			cloned.Loc = core.NewTextRange(-1, -1)
+			if fields[1] == "map" {
+				emitContext.SetCommentRange(cloned, original.Loc)
+			}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(printer.Emit(cloned, sourceFile))))
+		case "triple":
+			text := decodeHex(fields[1])
+			comment := ast.CommentRange{
+				Kind:      ast.Kind(parseInt(fields[2])),
+				TextRange: core.NewTextRange(0, len(text)),
+			}
+			if upprinter.IsRecognizedTripleSlashComment(text, comment) {
+				fmt.Fprintln(out, "1")
+			} else {
+				fmt.Fprintln(out, "0")
+			}
+		case "noasichain":
+			sourceFile := parseSource(decodeHex(fields[1]), int(core.ScriptKindTS))
+			emitContext := upprinter.NewEmitContext()
+			node := findFirst(sourceFile.AsNode(), ast.KindIdentifier)
+			emitContext.SetSyntheticLeadingComments(node, []upprinter.SynthesizedComment{
+				{Kind: ast.KindSingleLineCommentTrivia, Text: " c"},
+			})
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(printer.Emit(sourceFile.AsNode(), sourceFile))))
 		default:
 			panic("unknown oracle command: " + fields[0])
 		}

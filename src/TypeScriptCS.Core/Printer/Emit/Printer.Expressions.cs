@@ -664,14 +664,141 @@ internal sealed partial class Printer
     {
         if (!_commentsDisabled)
         {
-            if (node.Kind != Kind.PartiallyEmittedExpression && HasSyntheticLeadingCommentIntroducingNewLine(node))
+            if (node.Kind != Kind.PartiallyEmittedExpression &&
+                HasSyntheticLeadingCommentIntroducingNewLine(node))
             {
                 return _emitContext.Factory.NewParenthesizedExpression(node);
             }
 
-            if (node.Kind == Kind.PartiallyEmittedExpression && WillEmitLeadingNewLine(node))
+            switch (node.Kind)
             {
-                return _emitContext.Factory.NewParenthesizedExpression(node);
+                case Kind.PartiallyEmittedExpression:
+                {
+                    PartiallyEmittedExpression partial = (PartiallyEmittedExpression)node;
+                    if (WillEmitLeadingNewLine(node))
+                    {
+                        Node? parseNode = _emitContext.ParseNode(node);
+                        if (parseNode is not null && parseNode.Kind == Kind.ParenthesizedExpression)
+                        {
+                            Node parens = _emitContext.Factory.NewParenthesizedExpression(partial.Expression);
+                            _emitContext.SetOriginal(parens, node);
+                            parens.Loc = parseNode.Loc;
+                            return parens;
+                        }
+
+                        return _emitContext.Factory.NewParenthesizedExpression(node);
+                    }
+
+                    return _emitContext.Factory.UpdatePartiallyEmittedExpression(
+                        partial,
+                        ParenthesizeExpressionForNoAsi(partial.Expression!));
+                }
+
+                case Kind.PropertyAccessExpression:
+                {
+                    PropertyAccessExpression expression = (PropertyAccessExpression)node;
+                    return _emitContext.Factory.UpdatePropertyAccessExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.QuestionDotToken,
+                        expression.Name,
+                        expression.Flags);
+                }
+
+                case Kind.ElementAccessExpression:
+                {
+                    ElementAccessExpression expression = (ElementAccessExpression)node;
+                    return _emitContext.Factory.UpdateElementAccessExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.QuestionDotToken,
+                        expression.ArgumentExpression,
+                        expression.Flags);
+                }
+
+                case Kind.CallExpression:
+                {
+                    CallExpression expression = (CallExpression)node;
+                    return _emitContext.Factory.UpdateCallExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.QuestionDotToken,
+                        expression.TypeArguments,
+                        expression.Arguments,
+                        expression.Flags);
+                }
+
+                case Kind.TaggedTemplateExpression:
+                {
+                    TaggedTemplateExpression expression = (TaggedTemplateExpression)node;
+                    return _emitContext.Factory.UpdateTaggedTemplateExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Tag!),
+                        expression.QuestionDotToken,
+                        expression.TypeArguments,
+                        expression.Template,
+                        expression.Flags);
+                }
+
+                case Kind.PostfixUnaryExpression:
+                {
+                    PostfixUnaryExpression expression = (PostfixUnaryExpression)node;
+                    return _emitContext.Factory.UpdatePostfixUnaryExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Operand!),
+                        expression.Operator);
+                }
+
+                case Kind.BinaryExpression:
+                {
+                    BinaryExpression expression = (BinaryExpression)node;
+                    return _emitContext.Factory.UpdateBinaryExpression(
+                        expression,
+                        expression.Modifiers,
+                        ParenthesizeExpressionForNoAsi(expression.Left!),
+                        expression.Type,
+                        expression.OperatorToken,
+                        expression.Right);
+                }
+
+                case Kind.ConditionalExpression:
+                {
+                    ConditionalExpression expression = (ConditionalExpression)node;
+                    return _emitContext.Factory.UpdateConditionalExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Condition!),
+                        expression.QuestionToken,
+                        expression.WhenTrue,
+                        expression.ColonToken,
+                        expression.WhenFalse);
+                }
+
+                case Kind.AsExpression:
+                {
+                    AsExpression expression = (AsExpression)node;
+                    return _emitContext.Factory.UpdateAsExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.Type);
+                }
+
+                case Kind.SatisfiesExpression:
+                {
+                    SatisfiesExpression expression = (SatisfiesExpression)node;
+                    return _emitContext.Factory.UpdateSatisfiesExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.Type);
+                }
+
+                case Kind.NonNullExpression:
+                {
+                    NonNullExpression expression = (NonNullExpression)node;
+                    return _emitContext.Factory.UpdateNonNullExpression(
+                        expression,
+                        ParenthesizeExpressionForNoAsi(expression.Expression!),
+                        expression.Flags);
+                }
             }
         }
 

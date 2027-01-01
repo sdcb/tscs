@@ -38,7 +38,7 @@ internal static class Program
                 try
                 {
                     string actual = EmitWithTypeScriptCS(emitCase);
-                    expectedHex.Add(WireHex(actual));
+                    expectedHex.Add(OutputHex(actual));
                 }
                 catch (Exception exception)
                 {
@@ -77,11 +77,12 @@ internal static class Program
                 ("startnewline", "var x = [a, b];"),
                 ("noindent", "var x = a\n    + b;\n"),
                 ("surrogate", "var x = \"é\";"),
+                ("partial", "return /* before */ value /* after */;"),
             ];
             List<string> expectedContextHex = new(contextScenarios.Length);
             foreach ((string operation, string source) in contextScenarios)
             {
-                expectedContextHex.Add(WireHex(EmitContextWithTypeScriptCS(operation, source)));
+                expectedContextHex.Add(OutputHex(EmitContextWithTypeScriptCS(operation, source)));
                 commands.Add($"context {operation} {WireHex(source)}");
             }
 
@@ -120,8 +121,121 @@ internal static class Program
             List<string> expectedDirectHex = new(directScenarios.Length);
             foreach ((Kind kind, int ordinal, string source) in directScenarios)
             {
-                expectedDirectHex.Add(WireHex(EmitDirectNodeWithTypeScriptCS(kind, ordinal, source)));
+                expectedDirectHex.Add(OutputHex(EmitDirectNodeWithTypeScriptCS(kind, ordinal, source)));
                 commands.Add($"direct {(int)kind} {ordinal.ToString(CultureInfo.InvariantCulture)} {WireHex(source)}");
+            }
+
+            List<(Kind Kind, bool Leading, bool Trailing, string Text, string Keyword)> noAsiScenarios =
+            [
+                (Kind.MultiLineCommentTrivia, false, false, " comment ", "return"),
+                (Kind.MultiLineCommentTrivia, true, false, " comment ", "return"),
+                (Kind.MultiLineCommentTrivia, false, true, " comment ", "return"),
+                (Kind.SingleLineCommentTrivia, false, false, " comment", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\nsecond ", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\rsecond ", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\r\nsecond ", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\u2028second ", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\u2029second ", "return"),
+                (Kind.MultiLineCommentTrivia, false, false, " comment ", "throw"),
+                (Kind.MultiLineCommentTrivia, true, false, " comment ", "throw"),
+                (Kind.MultiLineCommentTrivia, false, true, " comment ", "throw"),
+                (Kind.SingleLineCommentTrivia, false, false, " comment", "throw"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\nsecond ", "throw"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\rsecond ", "throw"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\r\nsecond ", "throw"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\u2028second ", "throw"),
+                (Kind.MultiLineCommentTrivia, false, false, " first\u2029second ", "throw"),
+            ];
+            List<string> expectedNoAsiHex = new(noAsiScenarios.Count);
+            foreach ((Kind kind, bool leading, bool trailing, string text, string keyword) in noAsiScenarios)
+            {
+                expectedNoAsiHex.Add(OutputHex(EmitNoAsiWithTypeScriptCS(kind, leading, trailing, text, keyword)));
+                commands.Add(
+                    $"noasi {(int)kind} {BoolBit(leading)} {BoolBit(trailing)} {WireHex(text)} {keyword}");
+            }
+
+            const string commentRangeSource = "/* café 😀 */\n\nvar /* é */ value /* 尾 */ = 1;";
+            string expectedMappedRange = OutputHex(EmitMappedCommentNodeWithTypeScriptCS(commentRangeSource, mapRange: true));
+            string expectedUnmappedRange = OutputHex(EmitMappedCommentNodeWithTypeScriptCS(commentRangeSource, mapRange: false));
+            commands.Add($"commentrange map {WireHex(commentRangeSource)}");
+            commands.Add($"commentrange noinvent {WireHex(commentRangeSource)}");
+
+            (string Text, Kind Kind, bool Expected)[] tripleSlashCases =
+            [
+                ("", Kind.MultiLineCommentTrivia, false),
+                ("", Kind.SingleLineCommentTrivia, false),
+                ("/a", Kind.SingleLineCommentTrivia, false),
+                ("//", Kind.SingleLineCommentTrivia, false),
+                ("//a", Kind.SingleLineCommentTrivia, false),
+                ("///", Kind.SingleLineCommentTrivia, false),
+                ("///a", Kind.SingleLineCommentTrivia, false),
+                ("///<reference path=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("///<reference types=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("///<reference lib=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("///<reference no-default-lib=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("///<amd-dependency path=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("///<amd-module />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference path=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference types=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference lib=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference no-default-lib=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-dependency path=\"foo\" />", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-module />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference path=\"foo\"/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference types=\"foo\"/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference lib=\"foo\"/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference no-default-lib=\"foo\"/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-dependency path=\"foo\"/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-module/>", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference path='foo' />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference types='foo' />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference lib='foo' />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference no-default-lib='foo' />", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-dependency path='foo' />", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference path=\"foo\" />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference types=\"foo\" />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference lib=\"foo\" />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <reference no-default-lib=\"foo\" />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-dependency path=\"foo\" />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <amd-module />  ", Kind.SingleLineCommentTrivia, true),
+                ("/// <foo />", Kind.SingleLineCommentTrivia, false),
+                ("/// <reference />", Kind.SingleLineCommentTrivia, false),
+                ("/// <amd-dependency />", Kind.SingleLineCommentTrivia, false),
+            ];
+            List<string> expectedTriple = new(tripleSlashCases.Length);
+            foreach ((string text, Kind kind, bool expected) in tripleSlashCases)
+            {
+                CommentRange range = new(kind, 0, EncodeJSStringBytes(text).Length, false);
+                bool actual = EmitUtilities.IsRecognizedTripleSlashComment(text, range);
+                if (actual != expected)
+                {
+                    throw new InvalidOperationException($"Local triple-slash expectation mismatch for {text}.");
+                }
+
+                expectedTriple.Add(expected ? "1" : "0");
+                commands.Add($"triple {WireHex(text)} {(int)kind}");
+            }
+
+            string[] noAsiChainSources =
+            [
+                "return x.y;",
+                "return x[y];",
+                "return x();",
+                "return x`t`;",
+                "return x++;",
+                "return x + y;",
+                "return x ? y : z;",
+                "return x as T;",
+                "return x satisfies T;",
+                "return x!;",
+                "throw x.y;",
+                "throw x();",
+            ];
+            List<string> expectedNoAsiChain = new(noAsiChainSources.Length);
+            foreach (string source in noAsiChainSources)
+            {
+                expectedNoAsiChain.Add(OutputHex(EmitNoAsiChainWithTypeScriptCS(source)));
+                commands.Add("noasichain " + WireHex(source));
             }
 
             const string reuseFirst = "/*!\n * header\n */\n\nvar a = 1; // tail\n";
@@ -143,7 +257,8 @@ internal static class Program
 
             string[] oracleHex = RunOracle(repositoryRoot, temporaryDirectory, commands);
             int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length +
-                                   directScenarios.Length + 1 + uniqueNames.Length;
+                                   directScenarios.Length + noAsiScenarios.Count + 2 + tripleSlashCases.Length +
+                                   noAsiChainSources.Length + 1 + uniqueNames.Length;
             if (oracleHex.Length != totalComparisons)
             {
                 throw new InvalidOperationException(
@@ -213,7 +328,61 @@ internal static class Program
                 }
             }
 
-            int reuseIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length + directScenarios.Length;
+            int auxiliaryIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length + directScenarios.Length;
+            for (int index = 0; index < expectedNoAsiHex.Count; index++)
+            {
+                string actual = oracleHex[auxiliaryIndex + index].Trim().ToLowerInvariant();
+                if (!string.Equals(expectedNoAsiHex[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Synthetic leading-comment NoASI mismatch at scenario {index + 1}:\n" +
+                        $"  C# bytes: {expectedNoAsiHex[index]}\n" +
+                        $"  Go bytes: {actual}\n" +
+                        $"  C# text:  {EscapeForDisplay(EmitNoAsiWithTypeScriptCS(noAsiScenarios[index].Kind, noAsiScenarios[index].Leading, noAsiScenarios[index].Trailing, noAsiScenarios[index].Text, noAsiScenarios[index].Keyword))}\n" +
+                        $"  Go text:  {EscapeForDisplay(DecodeOracleHex(actual))}");
+                }
+            }
+
+            int commentRangeIndex = auxiliaryIndex + expectedNoAsiHex.Count;
+            string actualMappedRange = oracleHex[commentRangeIndex].Trim().ToLowerInvariant();
+            string actualUnmappedRange = oracleHex[commentRangeIndex + 1].Trim().ToLowerInvariant();
+            if (!string.Equals(expectedMappedRange, actualMappedRange, StringComparison.Ordinal) ||
+                !string.Equals(expectedUnmappedRange, actualUnmappedRange, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "Mapped comment-range mismatch:\n" +
+                    $"  map C#/Go:       {expectedMappedRange} / {actualMappedRange}\n" +
+                    $"  noinvent C#/Go:  {expectedUnmappedRange} / {actualUnmappedRange}");
+            }
+
+            int tripleIndex = commentRangeIndex + 2;
+            for (int index = 0; index < expectedTriple.Count; index++)
+            {
+                string actual = oracleHex[tripleIndex + index].Trim();
+                if (!string.Equals(expectedTriple[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Triple-slash recognition mismatch for {EscapeForDisplay(tripleSlashCases[index].Text)}: " +
+                        $"C#={expectedTriple[index]}, Go={actual}");
+                }
+            }
+
+            int reuseIndex = tripleIndex + expectedTriple.Count;
+            for (int index = 0; index < expectedNoAsiChain.Count; index++)
+            {
+                string actual = oracleHex[reuseIndex + index].Trim().ToLowerInvariant();
+                if (!string.Equals(expectedNoAsiChain[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Synthetic-comment NoASI chain mismatch at {noAsiChainSources[index]}:\n" +
+                        $"  C# bytes: {expectedNoAsiChain[index]}\n" +
+                        $"  Go bytes: {actual}\n" +
+                        $"  C# text:  {EscapeForDisplay(EmitNoAsiChainWithTypeScriptCS(noAsiChainSources[index]))}\n" +
+                        $"  Go text:  {EscapeForDisplay(DecodeOracleHex(actual))}");
+                }
+            }
+
+            reuseIndex += expectedNoAsiChain.Count;
             string actualReuse = oracleHex[reuseIndex].Trim().ToLowerInvariant();
             if (!string.Equals(expectedReuse, actualReuse, StringComparison.Ordinal))
             {
@@ -236,7 +405,11 @@ internal static class Program
                 $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes) and " +
                 $"{handlerSources.Length} PrintHandlers lifecycle differentials and " +
                 $"{contextScenarios.Length + uniqueNames.Length} EmitContext differentials, " +
-                $"{directScenarios.Length} direct-node differentials, and 1 printer-reuse differential.");
+                $"{directScenarios.Length} direct-node differentials, " +
+                $"{noAsiScenarios.Count} synthetic-comment differentials, " +
+                $"{noAsiChainSources.Length} synthetic-comment chain differentials, " +
+                $"{tripleSlashCases.Length} triple-slash differentials, 2 comment-range differentials, " +
+                $"and 1 printer-reuse differential.");
             return 0;
         }
         catch (Exception exception)
@@ -317,7 +490,7 @@ internal static class Program
             handlers,
             emitContext: null);
         string output = printer.Emit(sourceFile, sourceFile);
-        return (WireHex(output), string.Join(',', events));
+        return (OutputHex(output), string.Join(',', events));
     }
 
     private static string EmitContextWithTypeScriptCS(string operation, string source)
@@ -367,6 +540,17 @@ internal static class Program
                     new string('\uD800', 1),
                     false);
                 break;
+            case "partial":
+            {
+                Node inner = FindFirstNode(sourceFile, Kind.Identifier);
+                EmitContext partialContext = new();
+                Node partial = partialContext.Factory.NewPartiallyEmittedExpression(inner);
+                Printer partialPrinter = new(
+                    new PrinterOptions { NewLine = NewLineKind.LF, RemoveComments = true },
+                    new PrintHandlers(),
+                    partialContext);
+                return partialPrinter.Emit(partial, sourceFile);
+            }
             default:
                 throw new InvalidOperationException("Unknown EmitContext operation: " + operation);
         }
@@ -399,6 +583,62 @@ internal static class Program
         return printer.Emit(nodes[ordinal], sourceFile);
     }
 
+    private static string EmitNoAsiWithTypeScriptCS(
+        Kind kind,
+        bool hasLeadingNewLine,
+        bool hasTrailingNewLine,
+        string text,
+        string keyword)
+    {
+        EmitContext emitContext = new();
+        Node operand = emitContext.Factory.NewIdentifier("x");
+        emitContext.SetSyntheticLeadingComments(
+            operand,
+            [new SynthesizedComment(kind, new TextRange(-1, -1), hasLeadingNewLine, hasTrailingNewLine, text)]);
+        Node statement = keyword == "throw"
+            ? emitContext.Factory.NewThrowStatement(operand)
+            : emitContext.Factory.NewReturnStatement(operand);
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext);
+        return printer.Emit(statement, sourceFile: null);
+    }
+
+    private static string EmitNoAsiChainWithTypeScriptCS(string source)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TS);
+        EmitContext emitContext = new();
+        Node node = FindFirstNode(sourceFile, Kind.Identifier);
+        emitContext.SetSyntheticLeadingComments(
+            node,
+            [new SynthesizedComment(Kind.SingleLineCommentTrivia, new TextRange(-1, -1), false, false, " c")]);
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext);
+        return printer.Emit(sourceFile, sourceFile);
+    }
+
+    private static string EmitMappedCommentNodeWithTypeScriptCS(string source, bool mapRange)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TS);
+        Node original = FindFirstNode(sourceFile, Kind.Identifier);
+        EmitContext emitContext = new();
+        Node cloned = original.Clone(emitContext.Factory)!;
+        cloned.Loc = new TextRange(-1, -1);
+        if (mapRange)
+        {
+            emitContext.SetCommentRange(cloned, original.Loc);
+        }
+
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext);
+        return printer.Emit(cloned, sourceFile);
+    }
+
     private static (string FirstHex, string SecondHex) EmitReusedPrinterWithTypeScriptCS(
         string firstSource,
         string secondSource)
@@ -411,7 +651,7 @@ internal static class Program
             emitContext: null);
         string first = printer.Emit(firstFile, firstFile);
         string second = printer.EmitSourceFile(secondFile);
-        return (WireHex(first), WireHex(second));
+        return (OutputHex(first), OutputHex(second));
     }
 
     private static Node FindFirstNode(Node root, Kind kind)
@@ -591,6 +831,26 @@ internal static class Program
         cases.Add(new EmitCase(declarationFile, RemoveComments: true, FileName: "/main.d.ts"));
         cases.Add(new EmitCase(declarationFile, RemoveComments: false, NewLine: NewLineKind.CRLF, FileName: "/main.d.ts"));
         cases.Add(new EmitCase(declarationFile, RemoveComments: false, OmitTrailingSemicolon: true, FileName: "/main.d.ts"));
+
+        const string referenceVariants =
+            "/// <reference path=\"a.d.ts\" />\n" +
+            "/// <reference types=\"node\" resolution-mode=\"require\" />\n" +
+            "/// <reference lib=\"dom\" preserve=\"true\" />\n" +
+            "/// <amd-module name=\"m\" />\n" +
+            "/// <foo />\n" +
+            "/*! license */\n" +
+            "/** doc */\n" +
+            "export declare const value: number;\n";
+        cases.Add(new EmitCase(referenceVariants, RemoveComments: false, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(referenceVariants, RemoveComments: true, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(referenceVariants, RemoveComments: false, OnlyPrintJSDocStyle: true, FileName: "/main.d.ts"));
+
+        const string commentOnlyDeclaration =
+            "/// <reference path=\"a.d.ts\" />\n" +
+            "/*! pinned */\n" +
+            "// normal\n";
+        cases.Add(new EmitCase(commentOnlyDeclaration, RemoveComments: false, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(commentOnlyDeclaration, RemoveComments: true, FileName: "/main.d.ts"));
     }
 
     private static void AddEmittedCases(List<EmitCase> cases, string source)
@@ -622,6 +882,61 @@ internal static class Program
             "function f() { // start\n return 1; // ret\n} // after\n",
             "#!/usr/bin/env node\n// after shebang\nvar x = 1;\n",
             "/* first line\n\n   third line */\n\n/* detached two */\n\nvar value = 1; /*! keep */\n",
+            "/*! Copyright (c) Example. All rights reserved. */\n\nvar x = 1;\n",
+            "/* Copyright (c) Example.\n * Licensed under Apache-2.0.\n */\n\nvar x = 1;\n",
+            "// Copyright (c) Example.\n// All rights reserved.\n\nvar x = 1;\n",
+            "// Copyright one\n\n// Not detached\nvar x = 1;\n",
+            "/* first */\n/* second */\n\nvar x = 1;\n",
+            "/* first */\n\n/* second */\n\nvar x = 1;\n",
+            "/*! pinned */\nvar x = 1;\n",
+            "\"use strict\";\n\n/*! after prologue */\n\nvar x = 1;\n",
+            "/*! top */\n\n/*! second */\n\nvar x = 1;\n",
+            "/* leading */\n\nvar x = 1;\n/* footer */\n",
+            "var x = 1;\n\n// final detached?\n",
+            "#!/usr/bin/env node\r\n// after\r\nvar x = 1;\r\n",
+            "#!/usr/bin/env node\n\n/*! license */\n\nvar x = 1;\n",
+            "#! /usr/bin/env -S node --enable-source-maps\nvar x = 1;\n",
+            "#!only",
+            "/**\n * Adds values.\n * @param a first\n * @returns sum\n */\nexport function add(a: number, b: number): number { return a + b; }\n",
+            "// normal\n/* block */\n/** doc */\n/*! pinned */\nvar x = 1;\n",
+            "/**/ var a = 1;\n/***/ var b = 2;\n/*! */ var c = 3;\n/* ! */ var d = 4;\n/*** doc */ var e = 5;\n",
+            "class C {\n  /** field doc */\n  field = 1;\n  /** method doc\n   * @param x value\n   */\n  method(x: number) { return x; }\n}\n",
+            "function f(\n  /** parameter */ a: string,\n  // normal param\n  b: number\n): void {}\n",
+            "/**\n * first\n *\n *   indented\n */\nvar x = 1; // trailing normal\n",
+            "/**\n * \u200Bkept\u200B\n */\nvar x = 1;\n",
+            "/*\tfirst\n\u00A0\u00A0* second\n    * third */\nvar x = 1;\n",
+            "function f() {\n    // before first\n\n    var x = 1;\n\n    // before second\n    var y = 2; // after second\n\n    // before close\n}\n",
+            "var x = {\n    // before a\n    a: 1, // after a\n\n    /* before b */ b: 2 /* after b */\n};\n",
+            "var a = [\n    /* one */ 1, // one tail\n\n    // two lead\n    2,\n];\n",
+            "foo(\n    // arg lead\n    a, /* arg a */\n\n    b // arg b\n);\n",
+            "if (a) {\n    // then\n} else {\n    // else\n}\n",
+            "try {\n    // try\n} catch (e) {\n    // catch\n} finally {\n    // finally\n}\n",
+            "class C {\n    // member lead\n    x = 1; // member trail\n\n    /* detached? */\n\n    m() {} // m trail\n}\n",
+            "const x = a + // op trail\n    b; // end\n",
+            "function f() {\n    return (/* before x */ x /* after x */);\n}\n",
+            "const t = `a${/* before */ b /* after */}c`;\n",
+            "var x = 1; /* trailing block */\n/* leading next */ var y = 2;\n",
+            "/* lead */ export /* mid */ default /* mid2 */ function /* mid3 */ f(/* p */ a: number /* pt */): /* rt */ number { /* body */ return a; /* ret */ }\n",
+            "enum E { /* a */ A = /* val */ 1, // b\n B /* b */ = 2 }\n",
+            "interface I {\n  /* prop */ x: /* type */ string; // end prop\n  /** method */ m(/* p */ a: number): void;\n}\n",
+            "import /* clause */ { /* a */ x as /* alias */ y } /* from */ from /* spec */ \"mod\";\n",
+            "type T = /* a */ A | /* b */ B & /* c */ C; // end\n",
+            "namespace N {\n  // before\n  export const x = 1;\n  // after\n}\n// file end\n",
+            "var x = /a\\/\\/b/; // not comment in regex\nconst y = \"// not comment\"; /* trailing */\n",
+            "/* first line\r\n second line\r\n third line */\r\n\r\nvar x = 1;\r\n",
+            "/* first\u2028second\u2029third */\nvar x = 1;\n",
+            "// one\r// two\rvar x = 1;\r",
+            "var x = 1; // tail without newline",
+            "/* unclosed comment",
+            "var a = 1;\n\n\nvar b = 2;\n\nvar c = 3;\n",
+            "var o = {\n  a: 1,\n\n\n  b: 2,\n  c: 3\n};\n",
+            "var a = [\n  1,\n\n  2,\n\n\n  3\n];\n",
+            "foo(\n  1,\n\n  2,\n  3\n);\n",
+            "var x =\n    a\n    +\n    b\n    ?\n    c\n    :\n    d;\n",
+            "var x = obj\n    .a\n\n    .b[0];\n",
+            "if (a)\n\n    b();\nelse\n\n    c();\n",
+            "function f() {\n\n    var x = 1;\n\n\n    return x;\n\n}\n",
+            "export interface I {\n\n    /** doc */\n    a: string;\n\n\n    b: number;\n\n}\n",
         ];
 
         foreach (string source in sources)
@@ -932,9 +1247,12 @@ internal static class Program
 
     private static string WireHex(string value)
     {
-        return value.Length == 0
-            ? "-"
-            : Convert.ToHexString(EncodeJSStringBytes(value)).ToLowerInvariant();
+        return value.Length == 0 ? "-" : OutputHex(value);
+    }
+
+    private static string OutputHex(string value)
+    {
+        return Convert.ToHexString(EncodeJSStringBytes(value)).ToLowerInvariant();
     }
 
     private static byte[] EncodeJSStringBytes(string value)

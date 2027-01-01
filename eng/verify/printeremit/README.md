@@ -19,6 +19,14 @@ source-newline preservation, trailing-semicolon deferral, and ASCII escaping
 options are included. Direct node printing through `Printer.Emit` is verified in
 addition to whole-file printing.
 
+Comment coverage includes copyright and pinned headers, detached comment
+blocks, leading/trailing comments around tokens and list elements, shebangs,
+declaration-file triple-slash directives, JSDoc-style filtering, Unicode and
+WTF-8 comment ranges, blank-line preservation, and synthesized leading-comment
+No-ASI chains. Transform-side comment behavior is checked by mapping a
+synthesized cloned node to its original `CommentRange`; an unmapped synthesized
+node is also checked to ensure no source comments or positions are invented.
+
 This is direct syntax printing. The printer preserves TypeScript syntax from
 the supplied AST; it does not perform type erasure, downlevel transforms, or
 other emit-stage lowering.
