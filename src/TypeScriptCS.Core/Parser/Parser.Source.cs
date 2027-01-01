@@ -3,7 +3,8 @@
 // and ast/parseoptions.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated source-file parse entry points, completion, comment pragmas,
-// external-module metadata, and explicit dependency contracts to C# for TypeScriptCS.
+// external-module metadata, await-reparse diagnostic retention, and explicit dependency contracts
+// to C# for TypeScriptCS.
 
 using System.Text;
 using TypeScriptCS.Ast;
@@ -381,6 +382,8 @@ internal partial class Parser
                 }
             }
 
+            // Keep diagnostics from the reparse.
+            state.ParseDiagnosticsLength = _parseDiagnostics.Count;
             Rewind(state);
         }
 
@@ -465,12 +468,38 @@ internal partial class Parser
 
     private void AppendDiagnosticsForRange(Diagnostic[] diagnostics, int start, int? end)
     {
-        foreach (Diagnostic diagnostic in diagnostics)
+        int diagnosticStart = -1;
+        for (int i = 0; i < diagnostics.Length; i++)
         {
-            if (diagnostic.Pos() >= start && (end is null || diagnostic.Pos() < end.Value))
+            if (diagnostics[i].Pos() >= start)
             {
-                _parseDiagnostics.Add(diagnostic);
+                diagnosticStart = i;
+                break;
             }
+        }
+
+        if (diagnosticStart < 0)
+        {
+            return;
+        }
+
+        int diagnosticEnd = -1;
+        if (end is not null)
+        {
+            for (int i = diagnosticStart; i < diagnostics.Length; i++)
+            {
+                if (diagnostics[i].Pos() >= end.Value)
+                {
+                    diagnosticEnd = i - diagnosticStart;
+                    break;
+                }
+            }
+        }
+
+        int count = diagnosticEnd >= 0 ? diagnosticEnd : diagnostics.Length - diagnosticStart;
+        for (int i = 0; i < count; i++)
+        {
+            _parseDiagnostics.Add(diagnostics[diagnosticStart + i]);
         }
     }
 

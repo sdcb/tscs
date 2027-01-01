@@ -1,8 +1,8 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/parser/parser.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated parser diagnostic entry points and routed them through
-// the mainline diagnostic recorder using UTF-8 byte ranges and upstream deduplication semantics.
+// Apache-2.0 modifications: translated parser diagnostic entry points, routed them through the
+// mainline recorder, and exposed read-only storage views for rollback verification.
 
 using System.Runtime.CompilerServices;
 using TypeScriptCS.Ast;
@@ -52,4 +52,19 @@ internal partial class Parser
     /// Gets the parser diagnostics recorded so far in source order.
     /// </summary>
     internal IReadOnlyList<Diagnostic> ParseDiagnostics => _parseDiagnostics;
+
+    /// <summary>
+    /// Gets the JavaScript syntax diagnostics recorded so far.
+    /// </summary>
+    internal IReadOnlyList<Diagnostic> JSDiagnostics => _jsDiagnostics;
+
+    /// <summary>
+    /// Gets the number of recorded JSDoc attachment entries.
+    /// </summary>
+    internal int JSDocInfoCount => _jsdocInfos.Count;
+
+    /// <summary>
+    /// Gets the number of recorded reparsed clone nodes.
+    /// </summary>
+    internal int ReparsedCloneCount => _reparsedClones.Count;
 }

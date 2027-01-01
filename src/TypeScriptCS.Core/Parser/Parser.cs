@@ -1,8 +1,8 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/parser/parser.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: moved parser diagnostic entry points to Parser.Diagnostics and
-// connected them to the mainline diagnostic recorder for TypeScriptCS.
+// Apache-2.0 modifications: moved parser diagnostic entry points to Parser.Diagnostics,
+// connected them to the mainline diagnostic recorder, and restored parser storage lengths on rewind.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -71,6 +71,10 @@ internal partial class Parser
         {
             ScannerState = Scanner.Mark(),
             ContextFlags = ContextFlags,
+            ParseDiagnosticsLength = _parseDiagnostics.Count,
+            JSDiagnosticsLength = _jsDiagnostics.Count,
+            JSDocInfosLength = _jsdocInfos.Count,
+            ReparsedClonesLength = _reparsedClones.Count,
             StatementHasAwaitIdentifier = StatementHasAwaitIdentifier,
             HasParseError = HasParseError,
             CommonJSModuleIndicator = CommonJSModuleIndicator,
@@ -86,6 +90,18 @@ internal partial class Parser
         Scanner.Rewind(state.ScannerState);
         Token = Scanner.Token();
         ContextFlags = state.ContextFlags;
+        _parseDiagnostics.RemoveRange(
+            state.ParseDiagnosticsLength,
+            _parseDiagnostics.Count - state.ParseDiagnosticsLength);
+        _jsDiagnostics.RemoveRange(
+            state.JSDiagnosticsLength,
+            _jsDiagnostics.Count - state.JSDiagnosticsLength);
+        _jsdocInfos.RemoveRange(
+            state.JSDocInfosLength,
+            _jsdocInfos.Count - state.JSDocInfosLength);
+        _reparsedClones.RemoveRange(
+            state.ReparsedClonesLength,
+            _reparsedClones.Count - state.ReparsedClonesLength);
         StatementHasAwaitIdentifier = state.StatementHasAwaitIdentifier;
         HasParseError = state.HasParseError;
         CommonJSModuleIndicator = state.CommonJSModuleIndicator;

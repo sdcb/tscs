@@ -23,6 +23,7 @@ type oracleInput struct {
 type oracleCase struct {
 	Name   string `json:"name"`
 	Source string `json:"source"`
+	Force  bool   `json:"force"`
 }
 
 type oracleDiagnostic struct {
@@ -75,18 +76,73 @@ type recoveryProbe struct {
 	Diagnostics                 []oracleDiagnostic `json:"diagnostics"`
 }
 
+type parserStateLengths struct {
+	ParseDiagnostics int `json:"parseDiagnostics"`
+	JSDiagnostics    int `json:"jsDiagnostics"`
+	JSDocInfos       int `json:"jsdocInfos"`
+	ReparsedClones   int `json:"reparsedClones"`
+}
+
+type markRewindProbe struct {
+	StateLengths                  parserStateLengths `json:"stateLengths"`
+	InsideFirst                   *oracleDiagnostic  `json:"insideFirst"`
+	InsideAfterFirst              int                `json:"insideAfterFirst"`
+	InsideSecond                  *oracleDiagnostic  `json:"insideSecond"`
+	InsideAfterSecond             int                `json:"insideAfterSecond"`
+	InsideHasParseError           bool               `json:"insideHasParseError"`
+	InsideTokenStart              int                `json:"insideTokenStart"`
+	InsideTokenEnd                int                `json:"insideTokenEnd"`
+	AfterRewindDiagnosticCount    int                `json:"afterRewindDiagnosticCount"`
+	AfterRewindHasParseError      bool               `json:"afterRewindHasParseError"`
+	AfterRewindTokenStart         int                `json:"afterRewindTokenStart"`
+	AfterRewindTokenEnd           int                `json:"afterRewindTokenEnd"`
+	AfterRewindDiagnostics        []oracleDiagnostic `json:"afterRewindDiagnostics"`
+	PostRewindCreated             bool               `json:"postRewindCreated"`
+	PostRewindDiagnosticCount     int                `json:"postRewindDiagnosticCount"`
+	LookAheadResult               bool               `json:"lookAheadResult"`
+	LookAheadInsideCount          int                `json:"lookAheadInsideCount"`
+	LookAheadInsideHasParseError  bool               `json:"lookAheadInsideHasParseError"`
+	LookAheadAfterDiagnosticCount int                `json:"lookAheadAfterDiagnosticCount"`
+	LookAheadAfterHasParseError   bool               `json:"lookAheadAfterHasParseError"`
+	LookAheadAfterTokenStart      int                `json:"lookAheadAfterTokenStart"`
+	LookAheadAfterTokenEnd        int                `json:"lookAheadAfterTokenEnd"`
+	LookAheadAfterContextFlags    int64              `json:"lookAheadAfterContextFlags"`
+	LookAheadAfterDiagnostics     []oracleDiagnostic `json:"lookAheadAfterDiagnostics"`
+	PostLookAheadCreated          bool               `json:"postLookAheadCreated"`
+	PostLookAheadDiagnosticCount  int                `json:"postLookAheadDiagnosticCount"`
+	FinalDiagnostics              []oracleDiagnostic `json:"finalDiagnostics"`
+	FinalJSDiagnosticsCount       int                `json:"finalJSDiagnosticsCount"`
+	FinalJSDocInfoCount           int                `json:"finalJSDocInfoCount"`
+	FinalReparsedCloneCount       int                `json:"finalReparsedCloneCount"`
+}
+
+type jsRollbackProbe struct {
+	ParameterIsJavaScript      bool               `json:"parameterIsJavaScript"`
+	LookAheadResult            bool               `json:"lookAheadResult"`
+	InsideCount                int                `json:"insideCount"`
+	InsideDiagnostics          []oracleDiagnostic `json:"insideDiagnostics"`
+	InsideParseDiagnosticCount int                `json:"insideParseDiagnosticCount"`
+	AfterRollbackCount         int                `json:"afterRollbackCount"`
+	KeptCount                  int                `json:"keptCount"`
+	KeptDiagnostics            []oracleDiagnostic `json:"keptDiagnostics"`
+	ParseDiagnosticCount       int                `json:"parseDiagnosticCount"`
+}
+
 type sourceCaseResult struct {
-	Name                string             `json:"name"`
-	Diagnostics         []oracleDiagnostic `json:"diagnostics"`
-	StatementCount      int                `json:"statementCount"`
-	ErrorStatementCount int                `json:"errorStatementCount"`
-	ErrorNodeCount      int                `json:"errorNodeCount"`
+	Name                 string             `json:"name"`
+	Diagnostics          []oracleDiagnostic `json:"diagnostics"`
+	StatementCount       int                `json:"statementCount"`
+	ErrorStatementCount  int                `json:"errorStatementCount"`
+	ErrorNodeCount       int                `json:"errorNodeCount"`
+	AwaitExpressionCount int                `json:"awaitExpressionCount"`
 }
 
 type oracleResponse struct {
 	Dedup       dedupProbe         `json:"dedup"`
 	EntryPoints entryPointsProbe   `json:"entryPoints"`
 	Recovery    recoveryProbe      `json:"recovery"`
+	MarkRewind  markRewindProbe    `json:"markRewind"`
+	JSRollback  jsRollbackProbe    `json:"jsRollback"`
 	Cases       []sourceCaseResult `json:"cases"`
 }
 
@@ -110,6 +166,8 @@ func TestTSCSParseDiagnosticsOracle(t *testing.T) {
 		Dedup:       observeDedupProbe(),
 		EntryPoints: observeEntryPointsProbe(),
 		Recovery:    observeRecoveryProbe(),
+		MarkRewind:  observeMarkRewindProbe(),
+		JSRollback:  observeJSRollbackProbe(),
 		Cases:       make([]sourceCaseResult, 0, len(input.Cases)),
 	}
 	for _, testCase := range input.Cases {
@@ -200,17 +258,138 @@ func observeRecoveryProbe() recoveryProbe {
 	}
 }
 
+func observeMarkRewindProbe() markRewindProbe {
+	p := newParser()
+	p.initializeState(ast.SourceFileParseOptions{}, "a b c", core.ScriptKindTS)
+	p.nextToken()
+	_ = p.parseErrorAtCurrentToken(diagnostics.Identifier_expected)
+	_ = p.parseTokenNode()
+
+	state := p.mark()
+	lengths := parserStateLengths{
+		ParseDiagnostics: state.diagnosticsLen,
+		JSDiagnostics:    state.jsDiagnosticsLen,
+		JSDocInfos:       state.jsdocInfosLen,
+		ReparsedClones:   state.reparsedClonesLen,
+	}
+
+	insideFirst := p.parseErrorAtCurrentToken(diagnostics.Expression_expected)
+	insideAfterFirst := len(p.diagnostics)
+	p.nextToken()
+	insideSecond := p.parseErrorAtCurrentToken(diagnostics.Declaration_expected)
+	insideAfterSecond := len(p.diagnostics)
+	insideHasParseError := p.hasParseError
+	insideTokenStart := p.scanner.TokenStart()
+	insideTokenEnd := p.scanner.TokenEnd()
+
+	p.rewind(state)
+	afterRewindCount := len(p.diagnostics)
+	afterRewindHasParseError := p.hasParseError
+	afterRewindStart := p.scanner.TokenStart()
+	afterRewindEnd := p.scanner.TokenEnd()
+	afterRewindDiagnostics := snapshotDiagnostics(p.diagnostics)
+
+	postRewind := p.parseErrorAtRange(core.NewTextRange(2, 3), diagnostics.Statement_expected)
+	postRewindCount := len(p.diagnostics)
+	_ = p.parseTokenNode()
+
+	lookAheadInsideCount := 0
+	lookAheadInsideHasParseError := false
+	lookAheadResult := p.lookAhead(func(q *Parser) bool {
+		_ = q.parseErrorAtRange(core.NewTextRange(4, 5), diagnostics.Identifier_expected)
+		lookAheadInsideCount = len(q.diagnostics)
+		lookAheadInsideHasParseError = q.hasParseError
+		q.nextToken()
+		q.contextFlags |= ast.NodeFlagsAwaitContext
+		return true
+	})
+	lookAheadAfterCount := len(p.diagnostics)
+	lookAheadAfterHasParseError := p.hasParseError
+	lookAheadAfterStart := p.scanner.TokenStart()
+	lookAheadAfterEnd := p.scanner.TokenEnd()
+	lookAheadAfterContextFlags := int64(p.contextFlags)
+	lookAheadAfterDiagnostics := snapshotDiagnostics(p.diagnostics)
+
+	postLookAhead := p.parseErrorAtRange(core.NewTextRange(4, 5), diagnostics.Expression_expected)
+	return markRewindProbe{
+		StateLengths:                  lengths,
+		InsideFirst:                   snapshotDiagnosticPointer(insideFirst),
+		InsideAfterFirst:              insideAfterFirst,
+		InsideSecond:                  snapshotDiagnosticPointer(insideSecond),
+		InsideAfterSecond:             insideAfterSecond,
+		InsideHasParseError:           insideHasParseError,
+		InsideTokenStart:              insideTokenStart,
+		InsideTokenEnd:                insideTokenEnd,
+		AfterRewindDiagnosticCount:    afterRewindCount,
+		AfterRewindHasParseError:      afterRewindHasParseError,
+		AfterRewindTokenStart:         afterRewindStart,
+		AfterRewindTokenEnd:           afterRewindEnd,
+		AfterRewindDiagnostics:        afterRewindDiagnostics,
+		PostRewindCreated:             postRewind != nil,
+		PostRewindDiagnosticCount:     postRewindCount,
+		LookAheadResult:               lookAheadResult,
+		LookAheadInsideCount:          lookAheadInsideCount,
+		LookAheadInsideHasParseError:  lookAheadInsideHasParseError,
+		LookAheadAfterDiagnosticCount: lookAheadAfterCount,
+		LookAheadAfterHasParseError:   lookAheadAfterHasParseError,
+		LookAheadAfterTokenStart:      lookAheadAfterStart,
+		LookAheadAfterTokenEnd:        lookAheadAfterEnd,
+		LookAheadAfterContextFlags:    lookAheadAfterContextFlags,
+		LookAheadAfterDiagnostics:     lookAheadAfterDiagnostics,
+		PostLookAheadCreated:          postLookAhead != nil,
+		PostLookAheadDiagnosticCount:  len(p.diagnostics),
+		FinalDiagnostics:              snapshotDiagnostics(p.diagnostics),
+		FinalJSDiagnosticsCount:       len(p.jsDiagnostics),
+		FinalJSDocInfoCount:           len(p.jsdocInfos),
+		FinalReparsedCloneCount:       len(p.reparsedClones),
+	}
+}
+
+func observeJSRollbackProbe() jsRollbackProbe {
+	p := newParser()
+	p.initializeState(ast.SourceFileParseOptions{}, "x?: T", core.ScriptKindJS)
+	p.nextToken()
+	parameter := p.parseParameterEx(false, true)
+	insideCount := 0
+	insideParseDiagnosticCount := 0
+	insideDiagnostics := make([]oracleDiagnostic, 0)
+	lookAheadResult := p.lookAhead(func(q *Parser) bool {
+		q.checkJSSyntax(parameter)
+		insideCount = len(q.jsDiagnostics)
+		insideParseDiagnosticCount = len(q.diagnostics)
+		insideDiagnostics = snapshotDiagnostics(q.jsDiagnostics)
+		return true
+	})
+	afterRollbackCount := len(p.jsDiagnostics)
+	p.checkJSSyntax(parameter)
+	return jsRollbackProbe{
+		ParameterIsJavaScript:      parameter.Flags&ast.NodeFlagsJavaScriptFile != 0,
+		LookAheadResult:            lookAheadResult,
+		InsideCount:                insideCount,
+		InsideDiagnostics:          insideDiagnostics,
+		InsideParseDiagnosticCount: insideParseDiagnosticCount,
+		AfterRollbackCount:         afterRollbackCount,
+		KeptCount:                  len(p.jsDiagnostics),
+		KeptDiagnostics:            snapshotDiagnostics(p.jsDiagnostics),
+		ParseDiagnosticCount:       len(p.diagnostics),
+	}
+}
+
 func observeSourceCase(testCase oracleCase) sourceCaseResult {
 	fileName := tspath.RootedFilePathFromNormalized("/oracle/input.ts")
 	opts := ast.SourceFileParseOptions{
 		FileName: fileName,
 		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+		ExternalModuleIndicatorOptions: ast.ExternalModuleIndicatorOptions{
+			Force: testCase.Force,
+		},
 	}
 	sourceFile := ParseSourceFile(opts, testCase.Source, core.ScriptKindTS)
 	result := sourceCaseResult{
-		Name:           testCase.Name,
-		Diagnostics:    snapshotDiagnostics(sourceFile.Diagnostics()),
-		ErrorNodeCount: countErrorNodes(sourceFile.AsNode()),
+		Name:                 testCase.Name,
+		Diagnostics:          snapshotDiagnostics(sourceFile.Diagnostics()),
+		ErrorNodeCount:       countErrorNodes(sourceFile.AsNode()),
+		AwaitExpressionCount: countAwaitExpressionNodes(sourceFile.AsNode()),
 	}
 	if sourceFile.Statements != nil {
 		result.StatementCount = len(sourceFile.Statements.Nodes)
@@ -268,6 +447,21 @@ func countErrorNodes(node *ast.Node) int {
 	}
 	node.ForEachChild(func(child *ast.Node) bool {
 		count += countErrorNodes(child)
+		return false
+	})
+	return count
+}
+
+func countAwaitExpressionNodes(node *ast.Node) int {
+	if node == nil {
+		return 0
+	}
+	count := 0
+	if node.Kind == ast.KindAwaitExpression {
+		count++
+	}
+	node.ForEachChild(func(child *ast.Node) bool {
+		count += countAwaitExpressionNodes(child)
 		return false
 	})
 	return count

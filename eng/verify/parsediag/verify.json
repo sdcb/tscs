@@ -11,6 +11,7 @@
     "ast/nodeflags.go",
     "ast/parseoptions.go",
     "core/languagevariant.go",
+    "core/core.go",
     "core/scriptkind.go",
     "core/text.go",
     "parser/parser.go",
