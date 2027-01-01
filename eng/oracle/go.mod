@@ -10,4 +10,4 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 )
 
-replace github.com/microsoft/TypeScript/tsc => ../../../upstream/tsc
+replace github.com/microsoft/TypeScript/tsc => ../../.reference/TypeScript/tsc

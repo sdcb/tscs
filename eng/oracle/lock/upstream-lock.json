@@ -10,10 +10,50 @@
     "defaultPath": ".reference/TypeScript/tsc",
     "treeAlgorithm": "sha256 over lexicographically sorted UTF-8 lines '<file-sha256>  <relative-posix-path>\\n'"
   },
+  "scope": {
+    "includeRootFiles": [
+      "CHANGES.md",
+      "LICENSE",
+      "go.mod",
+      "go.sum"
+    ],
+    "includeDirectories": [
+      "cmd",
+      "internal"
+    ],
+    "excludeDirectoryNames": [
+      ".cache",
+      ".git",
+      "artifacts",
+      "bin",
+      "dist",
+      "obj",
+      "testdata"
+    ],
+    "excludeFileNames": [
+      "tsc",
+      "tsc.exe"
+    ],
+    "excludeFileExtensions": [
+      ".a",
+      ".cov",
+      ".coverprofile",
+      ".dll",
+      ".dylib",
+      ".exe",
+      ".o",
+      ".out",
+      ".pdb",
+      ".pprof",
+      ".prof",
+      ".so",
+      ".test"
+    ]
+  },
   "tree": {
-    "fileCount": 5399,
-    "byteLength": 41360982,
-    "sha256": "52277c11458937f4be06580062c3a043da014eeda8abf515d27f6ddbaec25115"
+    "fileCount": 5389,
+    "byteLength": 41360126,
+    "sha256": "dce07528e730342fd6f5bd4b5dce1a8328ef136c3a7748588c20567fdb398c2b"
   },
   "criticalFiles": {
     "go.mod": "dbe48041b0f7168bec0fa5784e70b084b2489a1d9b609b5bb8dd5e55b30172c5",

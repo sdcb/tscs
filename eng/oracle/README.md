@@ -5,11 +5,17 @@ Its portable default root is repository-root-relative
 `.reference/TypeScript/tsc`, with the migrated internal source rooted at
 `.reference/TypeScript/tsc/internal`. The lock is `microsoft/TypeScript` tag
 `v7.1.2`, commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. The upstream tree
-is never modified. Every build first verifies all 5,399 upstream files against
-the full-tree SHA-256 recorded in `lock/upstream-lock.json`, plus the critical
-source hashes. The repository identity and Go directive agree with the root
-`upstream.lock.json`; that lock inventories `.reference/TypeScript/tsc/internal`,
-while this lock verifies the full `tsc` module tree.
+is never modified. The lock scopes verification to the Go build inputs rather
+than to whichever paths a local checkout happens to materialize: the four
+module-root files, `cmd/**`, and `internal/**`, excluding `testdata` directories
+and build directories or outputs. This selects exactly 5,389 files in both a
+sparse checkout and a complete `tsc` checkout, including its `testdata` tree.
+Every build verifies the selected file count, total byte length, scoped tree
+SHA-256, and critical source hashes recorded in `lock/upstream-lock.json`. The
+repository identity and Go directive agree with the root `upstream.lock.json`;
+that lock inventories `.reference/TypeScript/tsc/internal`, while this lock
+covers the module root, `cmd`, and `internal` build inputs without tests or
+build artifacts.
 
 The scanner and parser oracles compile directly against the locked upstream
 `.reference/TypeScript/tsc/internal/scanner` and
@@ -105,7 +111,12 @@ pwsh ./eng/oracle/scripts/run-cases.ps1 `
 explicit checkout path leaves the portable default and committed lock unchanged.
 `build-oracle.ps1` also accepts `-Go`. It creates only a staging
 `.scratch/oracle.mod` to redirect the nested module; the locked upstream
-directory remains read-only. On non-Windows hosts executable names omit `.exe`.
+directory remains read-only. The committed `go.mod` replacement also uses only
+the portable repository-root path `../../.reference/TypeScript/tsc`; before
+building the probes, `build-oracle.ps1` resolves the module and both oracle
+packages with `go list` through the staging modfile and rejects any result that
+does not match the explicit `-Upstream` directory. On non-Windows hosts
+executable names omit `.exe`.
 
 ## Differential run
 

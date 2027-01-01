@@ -44,6 +44,33 @@ $env:GOTOOLCHAIN = 'local'
 
 Push-Location $oracleRoot
 try {
+    $expectedModule = [System.IO.Path]::GetFullPath($upstreamPath).TrimEnd('\', '/')
+    $resolvedModuleOutput = & $goExe list -mod=readonly "-modfile=$modFilePath" -m -f '{{.Dir}}' github.com/microsoft/TypeScript/tsc
+    if ($LASTEXITCODE -ne 0 -or -not $resolvedModuleOutput) {
+        throw "Failed to resolve github.com/microsoft/TypeScript/tsc through $modFilePath"
+    }
+    $resolvedModule = [System.IO.Path]::GetFullPath(([string]($resolvedModuleOutput | Select-Object -First 1)).Trim()).TrimEnd('\', '/')
+    $pathComparison = if ($env:OS -eq 'Windows_NT') {
+        [System.StringComparison]::OrdinalIgnoreCase
+    } else {
+        [System.StringComparison]::Ordinal
+    }
+    if (-not $resolvedModule.Equals($expectedModule, $pathComparison)) {
+        throw "Go module resolved to '$resolvedModule', expected explicit upstream '$expectedModule'"
+    }
+    foreach ($package in @('internal/scanner', 'internal/parser')) {
+        $packageOutput = & $goExe list -mod=readonly "-modfile=$modFilePath" -f '{{.Dir}}' "github.com/microsoft/TypeScript/tsc/$package"
+        if ($LASTEXITCODE -ne 0 -or -not $packageOutput) {
+            throw "Failed to resolve $package through $modFilePath"
+        }
+        $resolvedPackage = [System.IO.Path]::GetFullPath(([string]($packageOutput | Select-Object -First 1)).Trim()).TrimEnd('\', '/')
+        $expectedPackage = [System.IO.Path]::GetFullPath((Join-Path $upstreamPath $package)).TrimEnd('\', '/')
+        if (-not $resolvedPackage.Equals($expectedPackage, $pathComparison)) {
+            throw "Go package $package resolved to '$resolvedPackage', expected '$expectedPackage'"
+        }
+    }
+    Write-Output "Verified Go module input: $resolvedModule"
+
     & $goExe build -mod=readonly "-modfile=$modFilePath" -trimpath -buildvcs=false -o $scannerPath ./cmd/scanner-oracle
     if ($LASTEXITCODE -ne 0) { throw "scanner-oracle build failed with exit code $LASTEXITCODE" }
     & $goExe build -mod=readonly "-modfile=$modFilePath" -trimpath -buildvcs=false -o $parserPath ./cmd/parser-oracle
