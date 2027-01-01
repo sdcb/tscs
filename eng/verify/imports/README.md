@@ -14,23 +14,25 @@ The fixture set covers side-effect, default, named, alias, trailing-comma,
 empty named, namespace, mixed default/named, mixed default/namespace, type-only
 declarations and specifiers, string export names, phase modifiers, escaped
 contextual keywords, JSDoc marker flags, UTF-8 identifiers and comments, ASI at
-EOF, modifier-bearing imports parsed through the shared modifier parser, and a
-plain JavaScript import. Export fixtures cover local, aliased, empty, trailing
-comma and re-export lists; keyword and string module export names; type-only
-declarations and specifiers; namespace re-exports; `export as namespace`;
-ambient modifiers; JSDoc; and a plain JavaScript named export.
+EOF, modifier-bearing imports parsed through the shared modifier parser,
+import-equals declarations with external module references and entity names,
+and expression module specifiers. Export fixtures cover local, aliased, empty,
+trailing comma and re-export lists; keyword and string module export names;
+type-only declarations and specifiers; namespace re-exports; `export as
+namespace`; ambient modifiers; JSDoc; `export default` expressions; and
+`export =` assignments.
 
-The production import slice calls the real mainline `ParseBracketedList` and
-`ParseSemicolon` implementations, and both slices parse modifiers through the
-real `ParseModifiersEx` path. List snapshots compare Go's nil versus non-nil
-node slice distinction for empty named lists, and type-only snapshots use the
-shared `NodeAccessors.IsTypeOnly` utility. Only the still unintegrated
-JavaScript syntax checker is injected for the valid plain JavaScript fixtures.
-Explicit tests confirm malformed list/semicolon paths stop at the shared
-diagnostics boundary and that import-equals, attributes, assertions, arbitrary
-module-specifier expressions, eager JSDoc, export assignments, JavaScript
-diagnostics, and export forms owned by other declaration slices fail with
-`NotSupportedException` when their required operation is absent.
+Both slices use the real mainline `ParseBracketedList`, `ParseSemicolon`,
+`ParseModifiersEx`, `ParseExpression`, `ParseEntityName`, `WithJSDoc`, and
+`CheckJSSyntax` implementations, with optional compatibility delegates only as
+entry-parser overrides. List snapshots compare Go's nil versus non-nil node
+slice distinction for empty named lists, and type-only snapshots use the shared
+`NodeAccessors.IsTypeOnly` utility. Plain and diagnostic-producing JavaScript
+fixtures run through the real `ParseSourceFile` entry and compare JavaScript
+diagnostic codes and UTF-8 ranges with Go. Explicit tests confirm malformed
+list/semicolon paths stop at the shared diagnostics boundary and that remaining
+out-of-slice forms such as import attributes/assertions, eager JSDoc, and
+export type aliases fail with `NotSupportedException`.
 
 From the repository root:
 

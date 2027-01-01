@@ -39,10 +39,17 @@ type snapshot struct {
 	Children      []*snapshot   `json:"children"`
 }
 
+type diagnosticSnapshot struct {
+	Code int `json:"code"`
+	Pos  int `json:"pos"`
+	End  int `json:"end"`
+}
+
 type response struct {
-	Statement       *snapshot `json:"statement"`
-	StatementCount  int       `json:"statementCount"`
-	DiagnosticCodes []int     `json:"diagnosticCodes"`
+	Statement       *snapshot            `json:"statement"`
+	StatementCount  int                  `json:"statementCount"`
+	DiagnosticCodes []int                `json:"diagnosticCodes"`
+	JSDiagnostics   []diagnosticSnapshot `json:"jsDiagnostics"`
 }
 
 func main() {
@@ -81,12 +88,28 @@ func run(item request) response {
 	result := response{
 		StatementCount:  len(source.Statements.Nodes),
 		DiagnosticCodes: make([]int, 0),
+		JSDiagnostics:   snapshotDiagnostics(source.JSDiagnostics()),
 	}
 	for _, diagnostic := range source.Diagnostics() {
 		result.DiagnosticCodes = append(result.DiagnosticCodes, int(diagnostic.Code()))
 	}
 	if len(source.Statements.Nodes) != 0 {
 		result.Statement = capture(source.Statements.Nodes[0])
+	}
+	return result
+}
+
+func snapshotDiagnostics(diagnostics []*ast.Diagnostic) []diagnosticSnapshot {
+	if diagnostics == nil {
+		return nil
+	}
+	result := make([]diagnosticSnapshot, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		result = append(result, diagnosticSnapshot{
+			Code: int(diagnostic.Code()),
+			Pos:  diagnostic.Pos(),
+			End:  diagnostic.End(),
+		})
 	}
 	return result
 }

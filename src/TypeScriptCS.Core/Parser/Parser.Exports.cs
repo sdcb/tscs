@@ -38,12 +38,33 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses an export assignment. Export assignments belong to a later expression-parser slice.
+    /// Parses an export-default or export-equals assignment after the export keyword has been consumed.
     /// </summary>
     internal Node ParseExportAssignment(int pos, JSDocScannerInfo jsdoc, ModifierList? modifiers)
     {
-        throw new NotSupportedException(
-            $"Export assignments are outside the Parser.Exports declaration slice (UTF-8 byte {pos}; current token: {Token}).");
+        NodeFlags saveContextFlags = ContextFlags;
+        bool saveHasAwaitIdentifier = StatementHasAwaitIdentifier;
+        SetContextFlags(NodeFlags.AwaitContext, true);
+        bool isExportEquals = false;
+        if (ParseOptional(Kind.EqualsToken))
+        {
+            isExportEquals = true;
+        }
+        else
+        {
+            ParseExpected(Kind.DefaultKeyword);
+        }
+
+        Node expression = ParseAssignmentExpressionOrHigher();
+        ParseSemicolon();
+        ContextFlags = saveContextFlags;
+        StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
+        Node result = FinishNode(
+            Factory.NewExportAssignment(modifiers, isExportEquals, typeNode: null, expression),
+            pos);
+        ApplyDeclarationJSDoc(result, jsdoc);
+        CheckDeclarationJSSyntax(result);
+        return result;
     }
 
     /// <summary>

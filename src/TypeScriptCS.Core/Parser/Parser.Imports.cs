@@ -13,7 +13,7 @@ namespace TypeScriptCS.Parser;
 internal partial class Parser
 {
     /// <summary>
-    /// Parses an arbitrary expression when a module specifier is not a string literal.
+    /// Optional entry-parser override for an arbitrary module-specifier expression.
     /// </summary>
     internal Func<Parser, Node>? ParseExpressionDelegate { get; set; }
 
@@ -23,7 +23,7 @@ internal partial class Parser
     internal Action<Parser, Node, JSDocScannerInfo>? WithJSDocDelegate { get; set; }
 
     /// <summary>
-    /// Applies JavaScript-specific syntax diagnostics to a finished node.
+    /// Optional override for JavaScript-specific syntax diagnostics; defaults to the shared checker.
     /// </summary>
     internal Func<Parser, Node, Node>? CheckJSSyntaxDelegate { get; set; }
 
@@ -140,14 +140,14 @@ internal partial class Parser
             && phaseModifier != Kind.DeferKeyword
             && phaseModifier != Kind.SourceKeyword)
         {
-            Node importEquals = ParseImportEqualsDeclaration(
+            Node importEquals = CheckDeclarationJSSyntax(ParseImportEqualsDeclaration(
                 pos,
                 jsdoc,
                 modifiers,
                 identifier,
-                phaseModifier == Kind.TypeKeyword);
+                phaseModifier == Kind.TypeKeyword));
             StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
-            return CheckDeclarationJSSyntax(importEquals);
+            return importEquals;
         }
 
         Node? importClause = TryParseImportClause(
@@ -169,7 +169,7 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses an import-equals declaration. This syntax belongs to a later parser slice.
+    /// Parses an import-equals declaration after the imported identifier has been consumed.
     /// </summary>
     internal Node ParseImportEqualsDeclaration(
         int pos,
@@ -178,8 +178,46 @@ internal partial class Parser
         Node identifier,
         bool isTypeOnly)
     {
-        throw new NotSupportedException(
-            $"Import-equals declarations are outside the Parser.Imports slice (UTF-8 byte {pos}; identifier kind {identifier.Kind}).");
+        ParseExpected(Kind.EqualsToken);
+        Node moduleReference = ParseModuleReference();
+        ParseSemicolon();
+        Node result = FinishNode(
+            Factory.NewImportEqualsDeclaration(modifiers, isTypeOnly, identifier, moduleReference),
+            pos);
+        ApplyDeclarationJSDoc(result, jsdoc);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses an external require call or an entity name as the module reference of an import-equals declaration.
+    /// </summary>
+    internal Node ParseModuleReference()
+    {
+        if (Token == Kind.RequireKeyword && LookAhead(p => p.NextTokenIsOpenParen()))
+        {
+            return ParseExternalModuleReference();
+        }
+
+        return ParseEntityName(
+            allowReservedWords: false,
+            allowPrivateName: false,
+            diagnosticMessage: null);
+    }
+
+    /// <summary>
+    /// Parses a require parenthesis expression used as an external module reference.
+    /// </summary>
+    internal Node ParseExternalModuleReference()
+    {
+        bool saveHasAwaitIdentifier = StatementHasAwaitIdentifier;
+        int pos = NodePos();
+        ParseExpected(Kind.RequireKeyword);
+        ParseExpected(Kind.OpenParenToken);
+        Node expression = ParseModuleSpecifier();
+        ParseExpected(Kind.CloseParenToken);
+        Node result = FinishNode(Factory.NewExternalModuleReference(expression), pos);
+        StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
+        return result;
     }
 
     private bool NextTokenIsFromKeywordOrEqualsToken()
@@ -231,13 +269,9 @@ internal partial class Parser
         }
 
         // Arbitrary expressions are parsed here for recovery, then rejected by the grammar checker.
-        if (ParseExpressionDelegate is null)
-        {
-            throw new NotSupportedException(
-                "A non-string module specifier requires ParseExpressionDelegate because ParseExpression belongs to the expression parser slice.");
-        }
-
-        return ParseExpressionDelegate(this);
+        return ParseExpressionDelegate is { } parseExpression
+            ? parseExpression(this)
+            : ParseExpression();
     }
 
     /// <summary>
@@ -504,49 +538,19 @@ internal partial class Parser
 
     private void ApplyDeclarationJSDoc(Node node, JSDocScannerInfo info)
     {
-        if ((info & JSDocScannerInfo.HasJSDoc) == 0)
-        {
-            return;
-        }
-
         if (WithJSDocDelegate is not null)
         {
             WithJSDocDelegate(this, node, info);
             return;
         }
 
-        if (!IsJavaScript())
-        {
-            node.Flags |= NodeFlags.HasJSDoc;
-            if ((info & JSDocScannerInfo.HasDeprecated) != 0)
-            {
-                node.Flags |= NodeFlags.PossiblyContainsDeprecatedTag;
-            }
-
-            if ((info & JSDocScannerInfo.HasSeeOrLink) == 0)
-            {
-                return;
-            }
-        }
-
-        throw new NotSupportedException(
-            "Eager JSDoc parsing requires WithJSDocDelegate because JSDoc attachment belongs to the JSDoc parser slice.");
+        _ = WithJSDoc(node, info);
     }
 
     private Node CheckDeclarationJSSyntax(Node node)
     {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        if (CheckJSSyntaxDelegate is null)
-        {
-            throw new NotSupportedException(
-                "JavaScript syntax diagnostics require CheckJSSyntaxDelegate because CheckJSSyntax belongs to the JavaScript parser slice.");
-        }
-
-        return CheckJSSyntaxDelegate(this, node);
+        return CheckJSSyntaxDelegate is { } checkJSSyntax
+            ? checkJSSyntax(this, node)
+            : CheckJSSyntax(node);
     }
 }

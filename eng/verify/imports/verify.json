@@ -1,4 +1,5 @@
 {
+  "assemblyName": "ImportsVerifier",
   "needsUpstream": true,
   "upstreamMode": "internal",
   "upstreamFiles": [
