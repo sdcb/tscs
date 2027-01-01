@@ -8,7 +8,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -22,10 +21,6 @@ internal static class Program
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false,
     };
-
-    private static readonly Regex DiagnosticExceptionPattern = new(
-        @"\(TS(-?\d+) at UTF-8 bytes (-?\d+)\.\.(-?\d+)\)",
-        RegexOptions.CultureInvariant);
 
     private sealed record TestCase(
         string Name,
@@ -138,6 +133,7 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        var failures = new List<string>();
         try
         {
             string internalDirectory = ResolveInternalDirectory(args);
@@ -161,47 +157,72 @@ internal static class Program
                 }
 
                 CSharpResult actual = RunCSharpCase(testCase);
-                List<OracleDiagnostic> expectedDiagnostics = oracle.Diagnostics.Count != 0
-                    ? oracle.Diagnostics
-                    : oracle.JsDiagnostics;
-                if (expectedDiagnostics.Count == 0)
+                if (actual.Error is not null)
                 {
-                    Require(
-                        actual.Status == "ok",
-                        $"{testCase.Name}: C# parse failed for a valid Go case: {actual.Status}: {actual.Message}");
-                    Require(oracle.State.ParentsValid, $"{testCase.Name}: Go parent validation failed.");
-                    RequireJsonEqual(oracle.Node, actual.Node, $"{testCase.Name} AST");
-                    RequireJsonEqual(oracle.State, actual.State, $"{testCase.Name} parser state");
-                    validCount++;
+                    failures.Add($"{testCase.Name}: C# parse failed: {actual.Error}");
+                    continue;
+                }
+
+                if (!oracle.State.ParentsValid)
+                {
+                    failures.Add($"{testCase.Name}: Go parent validation failed.");
+                }
+
+                Check(testCase.Name, "AST", () => RequireJsonEqual(oracle.Node, actual.Node, $"{testCase.Name} AST"));
+                Check(
+                    testCase.Name,
+                    "diagnostics",
+                    () => CompareDiagnostics(oracle.Diagnostics, actual.Diagnostics, testCase.Name));
+                Check(
+                    testCase.Name,
+                    "parser state",
+                    () => RequireJsonEqual(oracle.State, actual.State, $"{testCase.Name} parser state"));
+                if (oracle.JsDiagnostics.Count != 0)
+                {
+                    Check(
+                        testCase.Name,
+                        "JS diagnostics",
+                        () => VerifyJsDiagnostics(testCase, oracle.JsDiagnostics));
+                }
+                if (oracle.Diagnostics.Count != 0 || oracle.JsDiagnostics.Count != 0)
+                {
+                    diagnosticCount++;
                 }
                 else
                 {
-                    Require(
-                        actual.Status == "diagnostic",
-                        $"{testCase.Name}: expected diagnostic status, got {actual.Status}: {actual.Message}");
-                    OracleDiagnostic firstOracle = expectedDiagnostics[0];
-                    DiagnosticSnapshot firstActual = actual.Diagnostic!;
-                    Require(
-                        firstActual.Code == firstOracle.Code
-                            && firstActual.Pos == firstOracle.Pos
-                            && firstActual.End == firstOracle.End,
-                        $"{testCase.Name}: first diagnostic mismatch, "
-                        + $"Go=TS{firstOracle.Code}@{firstOracle.Pos}..{firstOracle.End}, "
-                        + $"C#=TS{firstActual.Code}@{firstActual.Pos}..{firstActual.End}.");
-                    diagnosticCount++;
+                    validCount++;
                 }
+            }
+
+            if (failures.Count != 0)
+            {
+                throw new InvalidDataException(
+                    $"{failures.Count} member verification mismatch(es):{Environment.NewLine}"
+                    + string.Join(Environment.NewLine, failures));
             }
 
             Console.WriteLine(
                 $"PASS Parser.Members real production path: {validCount} Go-oracle AST/state comparisons "
                 + $"(UTF-8 byte offsets, flags, parent identity, lists, templates, factory counters) and "
-                + $"{diagnosticCount} first-diagnostic comparisons.");
+                + $"{diagnosticCount} parse-diagnostic comparisons with recovered AST/state and ordered UTF-8 ranges.");
             return 0;
         }
         catch (Exception exception)
         {
             await Console.Error.WriteLineAsync(exception.Message);
             return 1;
+        }
+
+        void Check(string caseName, string label, Action check)
+        {
+            try
+            {
+                check();
+            }
+            catch (Exception exception)
+            {
+                failures.Add($"{caseName} [{label}]: {exception.Message}");
+            }
         }
     }
 
@@ -362,7 +383,6 @@ internal static class Program
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
             return new CSharpResult
             {
-                Status = "ok",
                 Node = SnapshotNode(node),
                 State = new StateSnapshot
                 {
@@ -381,31 +401,63 @@ internal static class Program
                     TreeCount = treeCount,
                     ParentsValid = true,
                 },
-            };
-        }
-        catch (NotSupportedException exception)
-        {
-            Match match = DiagnosticExceptionPattern.Match(exception.Message);
-            if (!match.Success)
-            {
-                return new CSharpResult { Status = "unsupported", Message = exception.ToString() };
-            }
-
-            return new CSharpResult
-            {
-                Status = "diagnostic",
-                Message = exception.Message,
-                Diagnostic = new DiagnosticSnapshot
-                {
-                    Code = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
-                    Pos = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
-                    End = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture),
-                },
+                Diagnostics = SnapshotDiagnostics(parser.ParseDiagnostics),
             };
         }
         catch (Exception exception)
         {
-            return new CSharpResult { Status = "exception", Message = exception.ToString() };
+            return new CSharpResult { Error = exception.ToString() };
+        }
+    }
+
+    private static void VerifyJsDiagnostics(TestCase testCase, List<OracleDiagnostic> expected)
+    {
+        // Observe the JavaScript diagnostic channel through the production source-file entry.
+        SourceFile sourceFile = Parser.ParseSourceFile(default, testCase.Source + ";", ScriptKind.JS);
+        CompareDiagnostics(expected, SnapshotDiagnostics(sourceFile.JSDiagnostics()), $"{testCase.Name} JS diagnostics");
+        CompareDiagnostics([], SnapshotDiagnostics(sourceFile.Diagnostics()), $"{testCase.Name} source parse diagnostics");
+    }
+
+    private static List<DiagnosticSnapshot> SnapshotDiagnostics(IEnumerable<Diagnostic>? diagnostics)
+    {
+        return diagnostics is null
+            ? []
+            : diagnostics
+                .Select(diagnostic => new DiagnosticSnapshot
+                {
+                    Code = diagnostic.Code(),
+                    Pos = diagnostic.Pos(),
+                    End = diagnostic.End(),
+                })
+                .ToList();
+    }
+
+    private static void CompareDiagnostics(
+        List<OracleDiagnostic> expected,
+        List<DiagnosticSnapshot> actual,
+        string caseName)
+    {
+        string expectedText = string.Join(
+            ", ",
+            expected.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+        string actualText = string.Join(
+            ", ",
+            actual.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+        Require(
+            expected.Count == actual.Count,
+            $"{caseName}: diagnostic count mismatch, Go=[{expectedText}], C#=[{actualText}].");
+        for (int index = 0; index < expected.Count; index++)
+        {
+            OracleDiagnostic oracle = expected[index];
+            DiagnosticSnapshot diagnostic = actual[index];
+            Require(
+                diagnostic.Code == oracle.Code
+                    && diagnostic.Pos == oracle.Pos
+                    && diagnostic.End == oracle.End,
+                $"{caseName}: diagnostic mismatch at index {index}, "
+                + $"Go=TS{oracle.Code}@{oracle.Pos}..{oracle.End}, "
+                + $"C#=TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}; "
+                + $"Go=[{expectedText}], C#=[{actualText}].");
         }
     }
 
@@ -675,11 +727,10 @@ internal static class Program
 
     private sealed class CSharpResult
     {
-        public string Status { get; set; } = "";
-        public string Message { get; set; } = "";
+        public string? Error { get; set; }
         public NodeSnapshot? Node { get; set; }
         public StateSnapshot? State { get; set; }
-        public DiagnosticSnapshot? Diagnostic { get; set; }
+        public List<DiagnosticSnapshot> Diagnostics { get; set; } = [];
     }
 
     private sealed class OracleDiagnostic
