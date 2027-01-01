@@ -102,6 +102,34 @@ internal static class Program
         "lib.es2020.intl.d.ts",
         "lib.esnext.modulesource.d.ts",
         "lib.esnext.decorators.d.ts",
+        "lib.es2018.asynciterable.d.ts",
+        "lib.esnext.disposable.d.ts",
+        "lib.es2015.symbol.wellknown.d.ts",
+        "lib.es2015.iterable.d.ts",
+        "lib.es2020.bigint.d.ts",
+        "lib.es5.d.ts",
+        "lib.dom.asynciterable.d.ts",
+        "lib.dom.iterable.d.ts",
+        "lib.es2015.d.ts",
+        "lib.es2016.full.d.ts",
+        "lib.es2017.d.ts",
+        "lib.es2018.d.ts",
+        "lib.es2018.full.d.ts",
+        "lib.es2019.full.d.ts",
+        "lib.es2020.d.ts",
+        "lib.es2021.d.ts",
+        "lib.es2022.d.ts",
+        "lib.es2022.full.d.ts",
+        "lib.es2023.full.d.ts",
+        "lib.es2024.d.ts",
+        "lib.es2024.full.d.ts",
+        "lib.es2025.d.ts",
+        "lib.es2025.full.d.ts",
+        "lib.es2026.d.ts",
+        "lib.es2026.full.d.ts",
+        "lib.esnext.d.ts",
+        "lib.webworker.asynciterable.d.ts",
+        "lib.webworker.importscripts.d.ts",
     ];
 
     private static readonly OracleFixture[] OracleFixtures =
@@ -311,13 +339,114 @@ internal static class Program
         Fixture("export-default-function-anonymous", "export default function () {}", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-default-interface", "export default interface I { x: number; }", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-default-abstract-class", "export default abstract class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
-    ];
-
-    private static readonly OracleFixture[] PendingOracleFixtures =
-    [
         Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js"),
         Fixture("jsdoc-see", "/** @see x */\n;", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("import-attributes", "import data from \"mod\" with { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("combined-ts-module-scenario", """
+            import defaultExport, { named as alias, type T } from "mod";
+            export interface Shape extends Base {
+                readonly kind: string;
+                area(scale?: number): number;
+            }
+            export type Pair<K, V> = [K, V] | null;
+            export enum Kind { A, B = 2 }
+            export namespace Geometry {
+                export class Point implements Shape {
+                    #x = 0;
+                    static count = 0;
+                    kind = "point";
+                    constructor(x: number = 1, y = 2) { super(); }
+                    get area(): number { return this.x * this.x; }
+                    move(dx: number) {
+                        if (dx > 0) { this.#x += dx; } else { this.#x -= dx; }
+                        try { throw new Error("x"); } catch (e) { log(e); } finally { helper(); }
+                        switch (dx) { case 0: break; default: ; }
+                        return this;
+                    }
+                    static { Geometry.Point.count++; }
+                }
+                export const origin: Pair<number, number> = [0, 0];
+                export function make<T>(value: T): T { return value; }
+            }
+            export default class DefaultShape extends Geometry.Point implements Shape {
+                kind = "default";
+                constructor() { super(); }
+                area(): number { return 1; }
+            }
+            """, CoreScriptKind.TS, "/oracle/combined.ts"),
+        Fixture("combined-expression-forms", """
+            const object = {
+                a: 1,
+                b: "two",
+                method(x) { return x + 1; },
+                get value() { return this.a; },
+                [key]: 3,
+                ...rest
+            };
+            const fn = function named(x) { return x; };
+            const asyncFn = async function (x) { return x; };
+            const C = class Named { m() {} };
+            const asyncArrow = async (x) => x;
+            const result = object.method(1) + fn(2) + asyncArrow(3);
+            """, CoreScriptKind.TS, "/oracle/expressions.ts"),
+        Fixture("combined-js-jsdoc-scenario", """
+            // @ts-check
+            /** @see legacy */
+            function legacy(value) {
+                /** docs */
+                const count = value;
+                if (count) {
+                    return count;
+                }
+                return 0;
+            }
+            /** @see legacy */
+            export default legacy;
+            """, CoreScriptKind.JS, "/oracle/jsdoc.js"),
+        Fixture("combined-ts-jsdoc-scenario", """
+            /** @see Base */
+            export interface Base {
+                /** {@linkcode value} */
+                value: number;
+            }
+            /** docs */
+            export class Impl implements Base {
+                /** @deprecated */
+                value = 1;
+                /** @see other */
+                run() {
+                    return this.value;
+                }
+            }
+            """, CoreScriptKind.TS, "/oracle/jsdoc.ts"),
+        Fixture("combined-diagnostics-recovery-class", """
+            class Broken {
+                first: number = ;
+                good = 1;
+                method() { return ; }
+                after = 3;
+            }
+            const tail = 4;
+            """, CoreScriptKind.TS, "/oracle/recovery-class.ts"),
+        Fixture("combined-diagnostics-recovery-modules", """
+            export enum Broken {
+                First = ,
+                Second = 2,
+            }
+            export namespace Recover {
+                export interface Shape { missing: ; present: number; }
+                export const value = Second;
+            }
+            export function tail() { return 1; }
+            """, CoreScriptKind.TS, "/oracle/recovery-modules.ts"),
+        Fixture("combined-diagnostics-recovery-statements", """
+            function recover() {
+                if () { return 1; }
+                let value: = 2;
+                try { throw ; } catch (e) { return e; } finally { }
+                return value;
+            }
+            const after = 1;
+            """, CoreScriptKind.TS, "/oracle/recovery-statements.ts"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -331,8 +460,7 @@ internal static class Program
             await RunOracleChecksAsync(checks, upstreamInternal, fixtures);
             await Console.Out.WriteLineAsync(
                 $"PASS {checks.Count} Parser.Source checks across {fixtures.Length} Go-oracle fixtures " +
-                $"(including {WholeUpstreamFiles.Length} locked upstream whole files; " +
-                $"{PendingOracleFixtures.Length} pending fixtures auto-compare on implementation)");
+                $"(including {WholeUpstreamFiles.Length} locked upstream whole files)");
             return 0;
         }
         catch (Exception exception)
@@ -356,7 +484,6 @@ internal static class Program
     private static OracleFixture[] BuildOracleFixtures(string upstreamInternal)
     {
         var fixtures = new List<OracleFixture>(OracleFixtures);
-        fixtures.AddRange(PendingOracleFixtures);
         string libsDirectory = Path.Combine(upstreamInternal, "bundled", "libs");
         foreach (string fileName in WholeUpstreamFiles)
         {
@@ -418,6 +545,8 @@ internal static class Program
         VerifyDeclarationsAndArrowBodies(checks);
         VerifyIntegratedStatements(checks);
         VerifyClassesModulesAndExports(checks);
+        VerifyCombinedScenarios(checks);
+        VerifyJSDocIntegration(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
@@ -1658,6 +1787,24 @@ internal static class Program
             () => Parser.ParseIsolatedEntityName("name"),
             "ParseIsolatedEntityName explicitly rejects unavailable entity-name slice");
 
+        var importAttributesFixture = Fixture(
+            "import-attributes",
+            "import data from \"mod\" with { type: \"json\" };",
+            CoreScriptKind.TS,
+            "/oracle/input.ts");
+        checks.Throws<NotSupportedException>(
+            () => ParseFixture(importAttributesFixture),
+            "import attributes remain explicitly unsupported in Parser.Imports.TryParseImportAttributes");
+
+        var importAssertionsFixture = Fixture(
+            "import-assertions",
+            "import data from \"mod\" assert { type: \"json\" };",
+            CoreScriptKind.TS,
+            "/oracle/input.ts");
+        checks.Throws<NotSupportedException>(
+            () => ParseFixture(importAssertionsFixture),
+            "import assertions remain explicitly unsupported in Parser.Imports.TryParseImportAttributes");
+
         SourceFile defaultJson = Parser.ParseSourceFile(
             CreateOptions(OracleFixtures[18]),
             OracleFixtures[18].Text,
@@ -1671,13 +1818,191 @@ internal static class Program
         checks.Contains(unknownKind.Message, "ScriptKind must be specified when parsing source file", "unknown kind message");
     }
 
+    private static void VerifyCombinedScenarios(Checks checks)
+    {
+        SourceFile moduleFile = ParseNamed("combined-ts-module-scenario");
+        checks.Equal(6, moduleFile.Statements!.Nodes!.Length, "combined module scenario statement count");
+        checks.Equal(Kind.ImportDeclaration, moduleFile.Statements.Nodes[0].Kind, "combined module import kind");
+        var shape = (InterfaceDeclaration)moduleFile.Statements.Nodes[1];
+        checks.Equal(2, shape.Members!.Nodes!.Length, "combined shape member count");
+        checks.Equal(Kind.MethodSignature, shape.Members.Nodes[1].Kind, "combined shape method signature kind");
+        var pairAlias = (TypeAliasDeclaration)moduleFile.Statements.Nodes[2];
+        checks.Equal(Kind.UnionType, pairAlias.Type!.Kind, "combined pair alias union kind");
+        var kindEnum = (EnumDeclaration)moduleFile.Statements.Nodes[3];
+        checks.Equal(2, kindEnum.Members!.Nodes!.Length, "combined enum member count");
+        var geometry = (ModuleDeclaration)moduleFile.Statements.Nodes[4];
+        checks.Equal(Kind.NamespaceKeyword, geometry.Keyword, "combined geometry namespace keyword");
+        var geometryBlock = (ModuleBlock)geometry.Body!;
+        checks.Equal(3, geometryBlock.Statements!.Nodes!.Length, "combined geometry statement count");
+        var point = (ClassDeclaration)geometryBlock.Statements.Nodes[0];
+        checks.Equal(7, point.Members!.Nodes!.Length, "combined point member count");
+        checks.Equal(Kind.PropertyDeclaration, point.Members.Nodes[0].Kind, "combined point private property kind");
+        checks.Equal(Kind.Constructor, point.Members.Nodes[3].Kind, "combined point constructor kind");
+        checks.Equal(Kind.GetAccessor, point.Members.Nodes[4].Kind, "combined point get accessor kind");
+        checks.Equal(Kind.MethodDeclaration, point.Members.Nodes[5].Kind, "combined point method kind");
+        checks.Equal(Kind.ClassStaticBlockDeclaration, point.Members.Nodes[6].Kind, "combined point static block kind");
+        var moveBody = (Block)((MethodDeclaration)point.Members.Nodes[5]).Body!;
+        checks.Equal(4, moveBody.Statements!.Nodes!.Length, "combined move statement count");
+        checks.Equal(Kind.IfStatement, moveBody.Statements.Nodes[0].Kind, "combined move if kind");
+        checks.Equal(Kind.TryStatement, moveBody.Statements.Nodes[1].Kind, "combined move try kind");
+        checks.Equal(Kind.SwitchStatement, moveBody.Statements.Nodes[2].Kind, "combined move switch kind");
+        checks.Equal(Kind.ReturnStatement, moveBody.Statements.Nodes[3].Kind, "combined move return kind");
+        var defaultShape = (ClassDeclaration)moduleFile.Statements.Nodes[5];
+        checks.Equal(2, defaultShape.Modifiers!.Nodes!.Length, "combined default class modifier count");
+        checks.Equal(Kind.DefaultKeyword, defaultShape.Modifiers.Nodes[1].Kind, "combined default class modifier kind");
+        checks.Equal(2, defaultShape.HeritageClauses!.Nodes!.Length, "combined default class heritage count");
+        checks.Equal(3, defaultShape.Members!.Nodes!.Length, "combined default class member count");
+        CheckTree(moduleFile, checks, "combined-ts-module-scenario");
+
+        SourceFile expressionFile = ParseNamed("combined-expression-forms");
+        checks.Equal(6, expressionFile.Statements!.Nodes!.Length, "combined expression statement count");
+        var objectStatement = (VariableStatement)expressionFile.Statements.Nodes[0];
+        var objectDeclaration = (VariableDeclaration)((VariableDeclarationList)objectStatement.DeclarationList!).Declarations!.Nodes![0];
+        var objectLiteral = (ObjectLiteralExpression)objectDeclaration.Initializer!;
+        checks.Equal(6, objectLiteral.Properties!.Nodes!.Length, "combined object literal property count");
+        checks.Equal(Kind.PropertyAssignment, objectLiteral.Properties.Nodes[0].Kind, "combined object first property kind");
+        checks.Equal(Kind.MethodDeclaration, objectLiteral.Properties.Nodes[2].Kind, "combined object method kind");
+        checks.Equal(Kind.GetAccessor, objectLiteral.Properties.Nodes[3].Kind, "combined object accessor kind");
+        checks.Equal(Kind.ComputedPropertyName, ((PropertyAssignment)objectLiteral.Properties.Nodes[4]).Name!.Kind, "combined object computed name kind");
+        checks.Equal(Kind.SpreadAssignment, objectLiteral.Properties.Nodes[5].Kind, "combined object spread kind");
+        var functionStatement = (VariableStatement)expressionFile.Statements.Nodes[1];
+        var functionDeclaration = (VariableDeclaration)((VariableDeclarationList)functionStatement.DeclarationList!).Declarations!.Nodes![0];
+        var functionExpression = (FunctionExpression)functionDeclaration.Initializer!;
+        checks.Equal(Kind.FunctionExpression, functionExpression.Kind, "combined function expression kind");
+        checks.Equal("named", ((Identifier)functionExpression.Name!).Text, "combined function expression name");
+        var asyncFunctionStatement = (VariableStatement)expressionFile.Statements.Nodes[2];
+        var asyncFunctionDeclaration = (VariableDeclaration)((VariableDeclarationList)asyncFunctionStatement.DeclarationList!).Declarations!.Nodes![0];
+        var asyncFunctionExpression = (FunctionExpression)asyncFunctionDeclaration.Initializer!;
+        checks.Equal(Kind.FunctionExpression, asyncFunctionExpression.Kind, "combined async function expression kind");
+        checks.Null(asyncFunctionExpression.Name, "combined async function expression anonymous name");
+        checks.Equal(Kind.AsyncKeyword, asyncFunctionExpression.Modifiers!.Nodes![0].Kind, "combined async function modifier kind");
+        var classStatement = (VariableStatement)expressionFile.Statements.Nodes[3];
+        var classDeclaration = (VariableDeclaration)((VariableDeclarationList)classStatement.DeclarationList!).Declarations!.Nodes![0];
+        var classExpression = (ClassExpression)classDeclaration.Initializer!;
+        checks.Equal(Kind.ClassExpression, classExpression.Kind, "combined class expression kind");
+        checks.Equal("Named", ((Identifier)classExpression.Name!).Text, "combined class expression name");
+        checks.Equal(1, classExpression.Members!.Nodes!.Length, "combined class expression member count");
+        var arrowStatement = (VariableStatement)expressionFile.Statements.Nodes[4];
+        var arrowDeclaration = (VariableDeclaration)((VariableDeclarationList)arrowStatement.DeclarationList!).Declarations!.Nodes![0];
+        var asyncArrow = (ArrowFunction)arrowDeclaration.Initializer!;
+        checks.Equal(Kind.ArrowFunction, asyncArrow.Kind, "combined async arrow kind");
+        checks.Equal(Kind.AsyncKeyword, asyncArrow.Modifiers!.Nodes![0].Kind, "combined async arrow modifier kind");
+        var resultStatement = (VariableStatement)expressionFile.Statements.Nodes[5];
+        var resultDeclaration = (VariableDeclaration)((VariableDeclarationList)resultStatement.DeclarationList!).Declarations!.Nodes![0];
+        checks.Equal(Kind.BinaryExpression, resultDeclaration.Initializer!.Kind, "combined result expression kind");
+        CheckTree(expressionFile, checks, "combined-expression-forms");
+
+        SourceFile jsJSDocFile = ParseNamed("combined-js-jsdoc-scenario");
+        checks.Equal(CoreScriptKind.JS, jsJSDocFile.ScriptKind, "combined JS JSDoc script kind");
+        checks.Equal(2, jsJSDocFile.Statements!.Nodes!.Length, "combined JS JSDoc statement count");
+        var legacy = (FunctionDeclaration)jsJSDocFile.Statements.Nodes[0];
+        checks.True((legacy.Flags & NodeFlags.HasJSDoc) != 0, "combined JS legacy JSDoc flag");
+        Node[]? legacyDocs = jsJSDocFile.ResolveJSDoc(legacy);
+        checks.True(legacyDocs is { Length: 1 }, "combined JS legacy JSDoc count");
+        checks.Equal(Kind.JSDocSeeTag, ((JSDoc)legacyDocs![0]).Tags!.Nodes![0].Kind, "combined JS legacy JSDoc see tag");
+        var legacyBody = (Block)legacy.Body!;
+        checks.Equal(3, legacyBody.Statements!.Nodes!.Length, "combined JS legacy body statement count");
+        var countStatement = (VariableStatement)legacyBody.Statements.Nodes[0];
+        checks.True((countStatement.Flags & NodeFlags.HasJSDoc) != 0, "combined JS count JSDoc flag");
+        checks.True(jsJSDocFile.CheckJsDirective is { Enabled: true }, "combined JS ts-check directive recorded");
+        var jsDefaultExport = (ExportAssignment)jsJSDocFile.Statements.Nodes[1];
+        checks.True(!jsDefaultExport.IsExportEquals, "combined JS default export flag");
+        checks.True((jsDefaultExport.Flags & NodeFlags.HasJSDoc) != 0, "combined JS default export JSDoc flag");
+        CheckTree(jsJSDocFile, checks, "combined-js-jsdoc-scenario");
+
+        SourceFile tsJSDocFile = ParseNamed("combined-ts-jsdoc-scenario");
+        checks.True(tsJSDocFile.HasLazyJSDoc(), "combined TS JSDoc lazy mode");
+        checks.Equal(2, tsJSDocFile.Statements!.Nodes!.Length, "combined TS JSDoc statement count");
+        var baseInterface = (InterfaceDeclaration)tsJSDocFile.Statements.Nodes[0];
+        Node[]? baseDocs = tsJSDocFile.ResolveJSDoc(baseInterface);
+        checks.True(baseDocs is { Length: 1 }, "combined TS interface JSDoc count");
+        checks.Equal(Kind.JSDocSeeTag, ((JSDoc)baseDocs![0]).Tags!.Nodes![0].Kind, "combined TS interface JSDoc see tag");
+        var baseProperty = (PropertySignatureDeclaration)baseInterface.Members!.Nodes![0];
+        checks.True((baseProperty.Flags & NodeFlags.HasJSDoc) != 0, "combined TS interface member JSDoc flag");
+        var implClass = (ClassDeclaration)tsJSDocFile.Statements.Nodes[1];
+        var implProperty = (PropertyDeclaration)implClass.Members!.Nodes![0];
+        checks.True(
+            (implProperty.Flags & (NodeFlags.HasJSDoc | NodeFlags.PossiblyContainsDeprecatedTag)) == (NodeFlags.HasJSDoc | NodeFlags.PossiblyContainsDeprecatedTag),
+            "combined TS deprecated property JSDoc flags");
+        var runMethod = (MethodDeclaration)implClass.Members.Nodes[1];
+        Node[]? runDocs = tsJSDocFile.ResolveJSDoc(runMethod);
+        checks.True(runDocs is { Length: 1 }, "combined TS method JSDoc count");
+        checks.Equal(Kind.JSDocSeeTag, ((JSDoc)runDocs![0]).Tags!.Nodes![0].Kind, "combined TS method JSDoc see tag");
+        CheckTree(tsJSDocFile, checks, "combined-ts-jsdoc-scenario");
+
+        SourceFile recoveryClass = ParseNamed("combined-diagnostics-recovery-class");
+        checks.Equal(2, recoveryClass.Statements!.Nodes!.Length, "recovery class top-level statement count");
+        var brokenClass = (ClassDeclaration)recoveryClass.Statements.Nodes[0];
+        checks.Equal(4, brokenClass.Members!.Nodes!.Length, "recovery class member count");
+        checks.Equal(Kind.VariableStatement, recoveryClass.Statements.Nodes[1].Kind, "recovery class tail statement kind");
+        CheckRecoveryDiagnostics(recoveryClass, checks, "combined-diagnostics-recovery-class");
+
+        SourceFile recoveryModules = ParseNamed("combined-diagnostics-recovery-modules");
+        checks.Equal(3, recoveryModules.Statements!.Nodes!.Length, "recovery modules top-level statement count");
+        var brokenEnum = (EnumDeclaration)recoveryModules.Statements.Nodes[0];
+        checks.Equal(2, brokenEnum.Members!.Nodes!.Length, "recovery enum member count");
+        var recoverNamespace = (ModuleDeclaration)recoveryModules.Statements.Nodes[1];
+        var recoverBlock = (ModuleBlock)recoverNamespace.Body!;
+        checks.Equal(2, recoverBlock.Statements!.Nodes!.Length, "recovery namespace statement count");
+        var recoverInterface = (InterfaceDeclaration)recoverBlock.Statements.Nodes[0];
+        checks.Equal(2, recoverInterface.Members!.Nodes!.Length, "recovery interface member count");
+        checks.Equal(Kind.FunctionDeclaration, recoveryModules.Statements.Nodes[2].Kind, "recovery modules tail function kind");
+        CheckRecoveryDiagnostics(recoveryModules, checks, "combined-diagnostics-recovery-modules");
+
+        SourceFile recoveryStatements = ParseNamed("combined-diagnostics-recovery-statements");
+        checks.Equal(2, recoveryStatements.Statements!.Nodes!.Length, "recovery statements top-level statement count");
+        var recoverFunction = (FunctionDeclaration)recoveryStatements.Statements.Nodes[0];
+        var recoverBody = (Block)recoverFunction.Body!;
+        checks.Equal(4, recoverBody.Statements!.Nodes!.Length, "recovery function body statement count");
+        checks.Equal(Kind.IfStatement, recoverBody.Statements.Nodes[0].Kind, "recovery function first statement kind");
+        checks.Equal(Kind.VariableStatement, recoverBody.Statements.Nodes[1].Kind, "recovery function second statement kind");
+        checks.Equal(Kind.TryStatement, recoverBody.Statements.Nodes[2].Kind, "recovery function third statement kind");
+        checks.Equal(Kind.ReturnStatement, recoverBody.Statements.Nodes[3].Kind, "recovery function fourth statement kind");
+        checks.Equal(Kind.VariableStatement, recoveryStatements.Statements.Nodes[1].Kind, "recovery statements tail kind");
+        CheckRecoveryDiagnostics(recoveryStatements, checks, "combined-diagnostics-recovery-statements");
+
+        static void CheckRecoveryDiagnostics(SourceFile file, Checks checks, string label)
+        {
+            Diagnostic[]? diagnostics = file.Diagnostics();
+            checks.True(diagnostics is { Length: > 0 }, label + " records recovery diagnostics");
+            foreach (Diagnostic diagnostic in diagnostics!)
+            {
+                checks.Same(file, diagnostic.File(), label + " recovery diagnostic attaches source file");
+            }
+
+            CheckTree(file, checks, label);
+        }
+    }
+
+    private static void VerifyJSDocIntegration(Checks checks)
+    {
+        SourceFile jsFile = ParseNamed("js-jsdoc");
+        Node jsStatement = jsFile.Statements!.Nodes![0];
+        checks.True((jsStatement.Flags & NodeFlags.HasJSDoc) != 0, "JavaScript eager JSDoc node flag");
+        checks.True(!jsFile.HasLazyJSDoc(), "JavaScript JSDoc is eager");
+        Node[]? jsDocs = jsFile.ResolveJSDoc(jsStatement);
+        checks.True(jsDocs is { Length: 1 }, "JavaScript eager JSDoc node count");
+        checks.Equal(Kind.JSDoc, jsDocs![0].Kind, "JavaScript eager JSDoc kind");
+        checks.Same(jsStatement, jsDocs[0].Parent, "JavaScript eager JSDoc parent");
+
+        SourceFile tsFile = ParseNamed("jsdoc-see");
+        Node tsStatement = tsFile.Statements!.Nodes![0];
+        checks.True((tsStatement.Flags & NodeFlags.HasJSDoc) != 0, "TypeScript see JSDoc node flag");
+        checks.True(tsFile.HasLazyJSDoc(), "TypeScript JSDoc is lazy");
+        Node[]? tsDocs = tsFile.ResolveJSDoc(tsStatement);
+        checks.True(tsDocs is { Length: 1 }, "TypeScript see JSDoc node count");
+        checks.Equal(Kind.JSDoc, tsDocs![0].Kind, "TypeScript see JSDoc kind");
+        var seeDoc = (JSDoc)tsDocs[0];
+        checks.True(seeDoc.Tags?.Nodes is { Length: 1 }, "TypeScript see JSDoc tag count");
+        checks.Equal(Kind.JSDocSeeTag, seeDoc.Tags!.Nodes![0].Kind, "TypeScript see JSDoc tag kind");
+        checks.Same(tsStatement, tsDocs[0].Parent, "TypeScript see JSDoc parent");
+    }
+
     private static async Task RunOracleChecksAsync(
         Checks checks,
         string upstreamInternal,
         IReadOnlyList<OracleFixture> fixtures)
     {
-        var pendingNames = PendingOracleFixtures.Select(static fixture => fixture.Name)
-            .ToHashSet(StringComparer.Ordinal);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         string[] expectedOutputs = await UpstreamOracle.RunAsync(
             fixtures,
@@ -1690,14 +2015,6 @@ internal static class Program
             try
             {
                 actualFile = ParseFixture(fixture);
-            }
-            catch (NotSupportedException) when (pendingNames.Contains(fixture.Name))
-            {
-                // The Go oracle still parsed this case. As soon as the corresponding
-                // production branch is implemented, this path automatically switches to
-                // the exact AST/diagnostic comparison below without any verifier edit.
-                checks.Count++;
-                continue;
             }
             catch (Exception exception) when (exception is not InvalidOperationException || !exception.Message.StartsWith("Go-oracle mismatch", StringComparison.Ordinal))
             {
