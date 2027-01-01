@@ -1,0 +1,23 @@
+# CheckAliasVerifier
+
+Apache-2.0 modifications: this standalone verifier exercises the
+`Checker/AliasResolution` slice against the pinned TypeScript v7.1.2 Go
+implementation. It writes one real multi-file fixture, loads it through
+`ProgramGraphLoader`, binds the loaded source files with the repository Binder,
+and resolves aliases through imported module nodes and real export symbol tables.
+
+The same fixture is compiled by the Go oracle with `compiler.NewProgram` and
+`checker.NewChecker` through a temporary overlay; the read-only upstream tree is
+never modified. Each probe compares immediate targets, resolved target symbols,
+declaration lists, parent links, flags, type-only markers, and exact UTF-8 node
+ranges. Extra C# assertions verify reference identity across named imports,
+default exports, local re-exports, chained re-exports, `export *`, type-only
+chains, missing targets, and cycles, along with alias-link cache identity.
+
+Run it from the repository root:
+
+```powershell
+pwsh eng/verify/run.ps1 -Name checkalias -Upstream .reference/TypeScript/tsc/internal
+```
+
+The verifier assembly is `CheckAliasVerifier`.

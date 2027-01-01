@@ -1,0 +1,23 @@
+{
+  "assemblyName": "CheckAliasVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/links.go",
+    "checker/types.go",
+    "compiler/fileloader.go",
+    "compiler/program.go",
+    "parser/parser.go",
+    "tsoptions/tsconfigparsing.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
