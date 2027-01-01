@@ -1,0 +1,5 @@
+.scratch/
+artifacts/
+bin/
+ModuleCorpusProbe/bin/
+ModuleCorpusProbe/obj/
