@@ -1220,96 +1220,7 @@ internal partial class Parser
     /// </summary>
     private Node CheckPrimarySliceJSSyntax(Node node)
     {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        switch (node.Kind)
-        {
-            case Kind.Parameter:
-                var parameter = (ParameterDeclaration)node;
-                if (parameter.QuestionToken is not null
-                    && (parameter.QuestionToken.Flags & NodeFlags.Reparsed) == 0
-                    && parameter.QuestionToken.Kind == Kind.QuestionToken)
-                {
-                    ReportPrimaryJSError(
-                        parameter.QuestionToken.Loc,
-                        DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
-                        "?");
-                }
-
-                if (parameter.Type is not null && (parameter.Type.Flags & NodeFlags.Reparsed) == 0)
-                {
-                    ReportPrimaryJSError(
-                        parameter.Type.Loc,
-                        DiagnosticMessages.TypeAnnotationsCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                if (parameter.Modifiers?.Nodes is { Length: > 0 })
-                {
-                    ReportPrimaryJSError(
-                        parameter.Modifiers.Loc,
-                        DiagnosticMessages.ParameterModifiersCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                break;
-            case Kind.ArrowFunction:
-                var arrow = (ArrowFunction)node;
-                if (arrow.Body is null)
-                {
-                    ReportPrimaryJSError(
-                        arrow.Loc,
-                        DiagnosticMessages.SignatureDeclarationsCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                if (arrow.Type is not null && (arrow.Type.Flags & NodeFlags.Reparsed) == 0)
-                {
-                    ReportPrimaryJSError(
-                        arrow.Type.Loc,
-                        DiagnosticMessages.TypeAnnotationsCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                if (HasNonReparsedNode(arrow.TypeParameters))
-                {
-                    ReportPrimaryJSError(
-                        arrow.TypeParameters!.Loc,
-                        DiagnosticMessages.TypeParameterDeclarationsCanOnlyBeUsedInTypeScriptFiles);
-                }
-
-                CheckPrimaryJSModifiers(arrow.Modifiers);
-                break;
-            case Kind.NonNullExpression:
-                ReportPrimaryJSError(
-                    node.Loc,
-                    DiagnosticMessages.NonNullAssertionsCanOnlyBeUsedInTypeScriptFiles);
-                break;
-            case Kind.AsExpression:
-                ReportPrimaryJSError(
-                    ((AsExpression)node).Type?.Loc ?? node.Loc,
-                    DiagnosticMessages.TypeAssertionExpressionsCanOnlyBeUsedInTypeScriptFiles);
-                break;
-            case Kind.SatisfiesExpression:
-                ReportPrimaryJSError(
-                    ((SatisfiesExpression)node).Type?.Loc ?? node.Loc,
-                    DiagnosticMessages.TypeSatisfactionExpressionsCanOnlyBeUsedInTypeScriptFiles);
-                break;
-            case Kind.CallExpression:
-                CheckPrimaryJSTypeArguments(((CallExpression)node).TypeArguments);
-                break;
-            case Kind.NewExpression:
-                CheckPrimaryJSTypeArguments(((NewExpression)node).TypeArguments);
-                break;
-            case Kind.ExpressionWithTypeArguments:
-                CheckPrimaryJSTypeArguments(((ExpressionWithTypeArguments)node).TypeArguments);
-                break;
-            case Kind.TaggedTemplateExpression:
-                CheckPrimaryJSTypeArguments(((TaggedTemplateExpression)node).TypeArguments);
-                break;
-        }
-
-        return node;
+        return CheckJSSyntax(node);
     }
 
     /// <summary>
@@ -1335,10 +1246,7 @@ internal partial class Parser
         Message message,
         params object?[] args)
     {
-        ParseErrorAtRange(
-            new TypeScriptCS.Core.TextRange(ScannerClass.SkipTrivia(SourceText, loc.Pos), loc.End),
-            message,
-            args);
+        JSErrorAtRange(loc, message, args);
     }
 
     /// <summary>
