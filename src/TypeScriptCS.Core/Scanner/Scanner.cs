@@ -526,6 +526,12 @@ public partial class Scanner
 
     internal bool ScanIdentifier(int prefixLength, IdentifierVariant variant)
     {
+        return ScanIdentifier(prefixLength, variant, out _);
+    }
+
+    private bool ScanIdentifier(int prefixLength, IdentifierVariant variant, out Kind tokenKind)
+    {
+        tokenKind = Kind.Unknown;
         int start = _state.Pos;
         _state.Pos += prefixLength;
         int identifierStart = _state.Pos;
@@ -539,6 +545,20 @@ public partial class Scanner
             ch = Char();
             if (ch < ScannerUTF8.RuneSelf && ch != '\\')
             {
+                if (prefixLength == 0 && variant == IdentifierVariant.Standard)
+                {
+                    if (TryMatchASCIIKeyword(start, _state.Pos, out Kind keywordKind, out string keywordText))
+                    {
+                        _state.TokenValue = keywordText;
+                        tokenKind = keywordKind;
+                        return true;
+                    }
+
+                    _state.TokenValue = TextSlice(start, _state.Pos);
+                    tokenKind = Kind.Identifier;
+                    return true;
+                }
+
                 _state.TokenValue = TextSlice(start, _state.Pos);
                 return true;
             }
@@ -582,6 +602,44 @@ public partial class Scanner
             }
         }
         return false;
+    }
+
+    /// <summary>Matches an ASCII identifier byte range against the keyword table without decoding or allocating.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryMatchASCIIKeyword(int start, int end, out Kind kind, out string text)
+    {
+        kind = Kind.Unknown;
+        text = string.Empty;
+        int length = end - start;
+        if (length < MinKeywordLength || length > MaxKeywordLength)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> bytes = _utf8Text.AsSpan(start, length);
+        if (bytes[0] < (byte)'a' || bytes[0] > (byte)'z')
+        {
+            return false;
+        }
+
+        KeywordEntry entry = KeywordTable[KeywordHash(bytes, KeywordHashMultiplier)];
+        string? candidate = entry.Text;
+        if (candidate is null || candidate.Length != length)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < length; index++)
+        {
+            if (bytes[index] != (byte)candidate[index])
+            {
+                return false;
+            }
+        }
+
+        kind = entry.Kind;
+        text = candidate;
+        return true;
     }
 
     internal string ScanIdentifierParts(IdentifierVariant variant)

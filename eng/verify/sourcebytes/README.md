@@ -15,6 +15,10 @@ helpers. It compares the real C# implementation with the pinned upstream Go modu
   multi-byte sequence;
 - scanner JSDoc flags and complete token streams, checking raw `TokenTextBytes`, decoded
   `TokenText`/`TokenValue`, UTF-8 byte offsets, and token flags;
+- ASCII keyword fast-path behavior, including exact keyword/non-keyword classification,
+  private identifiers such as `#class`, Unicode-escaped keywords, non-ASCII suffixes,
+  invalid UTF-8 suffixes, static keyword string reuse, and zero allocation for keyword-only
+  token scans;
 - shebang extraction and parser comment pragmas, including raw invalid bytes in comment
   ranges and pragma values;
 - current-thread allocation gates for `SkipTrivia`, JSDoc tag scanning, comment-range

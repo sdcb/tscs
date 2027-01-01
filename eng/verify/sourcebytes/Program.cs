@@ -39,6 +39,7 @@ internal static class Program
         {
             Options options = Options.Parse(args);
             VerifyViewLifetimeAndZeroAllocationPaths();
+            VerifyASCIIKeywordFastPath();
 
             List<VerifyCase> cases = BuildInvalidByteCases();
             int invalidCaseCount = cases.Count;
@@ -239,6 +240,13 @@ internal static class Program
             [.. Utf8NoBom.GetBytes("/** @deprecated @see "), 0x80, .. Utf8NoBom.GetBytes(" */\nconst x = 'y"), 0xE2, 0x82, .. Utf8NoBom.GetBytes("z';\n")],
             [.. Utf8NoBom.GetBytes("#!/usr/bin/env node"), 0xFF, .. Utf8NoBom.GetBytes("\r\n// c"), 0xC0, 0xAF, .. Utf8NoBom.GetBytes("\nlet "), 0xFF, .. Utf8NoBom.GetBytes(" = 1;\n")],
             [.. Utf8NoBom.GetBytes("/* @see "), 0xE2, 0x82, .. Utf8NoBom.GetBytes(" */\nconst caf"), 0xC3, 0xA9, .. Utf8NoBom.GetBytes(" = 0x1_f;\n")],
+            ScannerUTF8.Encode("const class function return if else do instanceof constructor abstract accessor override defer source require global assert asserts using await yield async"),
+            ScannerUTF8.Encode("as of from type get set readonly keyof infer unique unknown undefined satisfies never any boolean number string symbol object bigint void this super true false null new delete typeof import export default"),
+            ScannerUTF8.Encode("CONST Class _class class1 class$ $class constx constructorx"),
+            ScannerUTF8.Encode("#class #const #if #class1 #_class #$class"),
+            ScannerUTF8.Encode("cl\\u0061ss \\u0063onst cl\\u{61}ss \\u{63}onst class\\u0061 class\\u0020"),
+            ScannerUTF8.Encode("classé éclass 变量 const变量 const.class const\u00A0class"),
+            [.. Utf8NoBom.GetBytes("class"), 0xFF, .. Utf8NoBom.GetBytes(" const"), 0xC0, 0xAF, .. Utf8NoBom.GetBytes(" return"), 0xE2, 0x82],
         ];
         for (int i = 0; i < scanInputs.Length; i++)
         {
@@ -274,6 +282,60 @@ internal static class Program
         }
 
         return cases;
+    }
+
+    private static void VerifyASCIIKeywordFastPath()
+    {
+        var scanner = new Scanner();
+        scanner.SetTextBytes(ScannerUTF8.Encode("const const"));
+        Require(scanner.Scan() == Kind.ConstKeyword, "first ASCII keyword kind mismatch");
+        string firstConst = scanner.TokenValue();
+        Require(firstConst == "const", "first ASCII keyword value mismatch");
+        Require(scanner.Scan() == Kind.ConstKeyword, "second ASCII keyword kind mismatch");
+        string secondConst = scanner.TokenValue();
+        Require(secondConst == "const", "second ASCII keyword value mismatch");
+        Require(ReferenceEquals(firstConst, secondConst), "ASCII keyword token values must reuse the static keyword string");
+        Require(scanner.Scan() == Kind.EndOfFile, "ASCII keyword EOF mismatch");
+
+        scanner.SetTextBytes(ScannerUTF8.Encode("cl\\u0061ss"));
+        Require(scanner.Scan() == Kind.ClassKeyword, "escaped ASCII keyword kind mismatch");
+        Require(scanner.TokenValue() == "class" && scanner.HasUnicodeEscape(), "escaped ASCII keyword value/flag mismatch");
+        Require(scanner.TokenText() == "cl\\u0061ss", "escaped ASCII keyword source text mismatch");
+
+        scanner.SetTextBytes(ScannerUTF8.Encode("#class"));
+        Require(scanner.Scan() == Kind.PrivateIdentifier, "private keyword-like identifier kind mismatch");
+        Require(scanner.TokenValue() == "#class" && scanner.TokenText() == "#class", "private identifier value/text mismatch");
+        Require(scanner.TokenStart() == 0 && scanner.TokenEnd() == 6, "private identifier byte range mismatch");
+
+        byte[] keywordSource = ScannerUTF8.Encode(
+            "const class function return if else do instanceof constructor as of from type abstract "
+            + "accessor override defer source require global assert asserts using await yield async");
+        scanner.SetTextBytes(keywordSource);
+        int scannedTokens = 0;
+
+        void ScanKeywords()
+        {
+            scanner.ResetTokenState(0);
+            scannedTokens = 0;
+            while (scanner.Scan() != Kind.EndOfFile)
+            {
+                scannedTokens++;
+            }
+        }
+
+        for (int warmup = 0; warmup < 8; warmup++)
+        {
+            ScanKeywords();
+        }
+
+        long before = Allocated();
+        for (int iteration = 0; iteration < 16; iteration++)
+        {
+            ScanKeywords();
+        }
+        long allocated = Allocated() - before;
+        Require(scannedTokens == 26, $"keyword-only scan token count {scannedTokens} != 26");
+        Require(allocated == 0, $"keyword-only scanning allocated {allocated} bytes, expected 0");
     }
 
     private static void VerifyInvalidByteCases(List<VerifyCase> cases, List<OracleResponse> responses, int count)

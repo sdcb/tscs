@@ -627,9 +627,11 @@ public partial class Scanner
                         _state.Token = Kind.EndOfFile;
                         break;
                     }
-                    if (ScanIdentifier(0, IdentifierVariant.Standard))
+                    if (ScanIdentifier(0, IdentifierVariant.Standard, out Kind identifierKind))
                     {
-                        _state.Token = GetIdentifierToken(_state.TokenValue ?? string.Empty);
+                        _state.Token = identifierKind != Kind.Unknown
+                            ? identifierKind
+                            : GetIdentifierToken(_state.TokenValue ?? string.Empty);
                         break;
                     }
                     (ch, int charSize) = CharAndSize();
