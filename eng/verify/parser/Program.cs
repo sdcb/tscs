@@ -145,6 +145,21 @@ internal static class Program
         "async (alpha) => { alpha; };",
         "async alpha => { alpha; };",
         "async (alpha) => { await alpha; };",
+        "(function () {});",
+        "(function named(alpha) { alpha; });",
+        "(function named(alpha) { alpha; beta(); });",
+        "(function named(alpha = 1) { alpha; });",
+        "(function* gen(alpha: T): U { alpha; });",
+        "(function* gen() { yield alpha; });",
+        "(async function asyncFn(alpha) { alpha; });",
+        "(async function af() { await alpha; });",
+        "(function () {})();",
+        "(class C {});",
+        "(class {});",
+        "(class extends Base {});",
+        "(class C<T> extends Base implements I { field: T; method(x: T): T { return x; } });",
+        "(class C { static { alpha; } });",
+        "(class C { constructor(x: T) { this.x = x; } });",
         "+alpha;",
         "-alpha;",
         "~alpha;",
@@ -233,6 +248,18 @@ internal static class Program
         "[alpha, , ...beta];",
         "[alpha + beta, gamma()];",
         "[<T>alpha];",
+        "({});",
+        "({ alpha: 1, beta: gamma });",
+        "({ alpha, beta = gamma });",
+        "({ ...alpha, beta: gamma });",
+        "({ [alpha + beta]: gamma });",
+        "({ alpha: beta.gamma, delta: epsilon() });",
+        "({ alpha: { beta: gamma } });",
+        "({ [alpha]: beta, 'key': gamma, 1: delta });",
+        "({ method(alpha) { alpha; } });",
+        "({ get value() { alpha; } });",
+        "({ set value(next) { alpha = next; } });",
+        "({ get value() { return alpha; } });",
         "café + 名;",
         "<T>café;",
         "`é${café}`;",
@@ -254,6 +281,8 @@ internal static class Program
             VerifyParserCore();
             VerifyPrimaryExpressions();
             VerifyArrowBlockBodies();
+            VerifyObjectLiteralAccessorBodies();
+            await VerifyParserDiagnosticsAsync(internalDirectory);
             await VerifyUpstreamParserNodesAsync(internalDirectory);
             await VerifyUpstreamExpressionNodesAsync(internalDirectory);
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
@@ -288,7 +317,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons including arrow block bodies, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
+                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons including arrow and accessor block bodies, production diagnostic Go-oracle comparisons with recovery/order checks, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -550,17 +579,26 @@ internal static class Program
             "JSDoc scanner information");
         Require(parser.HasPrecedingLineBreak(), "JSDoc-prefixed line break");
 
-        bool threwExpectedDiagnostic = false;
-        try
-        {
-            parser.ParseExpected(Kind.OpenBraceToken);
-        }
-        catch (NotSupportedException exception)
-        {
-            threwExpectedDiagnostic = exception.Message.Contains("TS1005", StringComparison.Ordinal);
-        }
-
-        Require(threwExpectedDiagnostic, "parser errors must fail explicitly with diagnostic metadata");
+        Require(!parser.ParseExpected(Kind.OpenBraceToken), "missing expected token must report false");
+        Require(parser.ParseDiagnostics.Count == 1, "missing expected token must record one diagnostic");
+        Diagnostic missingBrace = parser.ParseDiagnostics[0];
+        Require(missingBrace.Code() == 1005, $"missing expected token code: {missingBrace.Code()}");
+        Require(
+            missingBrace.Pos() == 26 && missingBrace.End() == 31,
+            $"missing expected token UTF-8 range: [{missingBrace.Pos()},{missingBrace.End()})");
+        Require(
+            missingBrace.MessageArgs() is ["{"],
+            "missing expected token must retain its formatted '{' argument");
+        Require(parser.HasParseError, "missing expected token must mark the parse as erroneous");
+        Require(
+            parser.Token == Kind.Identifier
+                && parser.Scanner.TokenStart() == 26
+                && parser.Scanner.TokenValue() == "value",
+            "missing expected token must leave the current token for recovery");
+        Require(!parser.ParseExpected(Kind.OpenBraceToken), "repeated missing token must still report false");
+        Require(
+            parser.ParseDiagnostics.Count == 1 && ReferenceEquals(parser.ParseDiagnostics[0], missingBrace),
+            "duplicate diagnostics at the same start position must be suppressed in order");
 
         var identifierParser = new Parser();
         identifierParser.InitializeState("#priv missing", ScriptKind.TS);
@@ -634,7 +672,10 @@ internal static class Program
         var expected = new List<AstOracleNode>();
         using (JsonDocument document = JsonDocument.Parse(json))
         {
-            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            Require(
+                document.RootElement.GetProperty("diagnostics").GetArrayLength() == 0,
+                "Go leaf oracle unexpectedly reported parser diagnostics.");
+            foreach (JsonElement element in document.RootElement.GetProperty("nodes").EnumerateArray())
             {
                 int kind = element.GetProperty("kind").GetInt32();
                 if (!targetKinds.Contains(kind))
@@ -680,6 +721,7 @@ internal static class Program
         Require(
             actual.Count == expected.Count,
             $"Go oracle returned {expected.Count} parser leaf nodes, but C# produced {actual.Count}.");
+        Require(parser.ParseDiagnostics.Count == 0, "C# leaf parsing unexpectedly reported parser diagnostics.");
         for (int index = 0; index < expected.Count; index++)
         {
             AstOracleNode left = expected[index];
@@ -694,15 +736,25 @@ internal static class Program
     {
         string source = string.Join("\n", ExpressionOracleLines) + "\n";
         string json = await RunUpstreamParserOracleAsync(internalDirectory, source);
+        int[] wrapperKinds =
+        [
+            (short)Kind.SourceFile,
+            (short)Kind.ExpressionStatement,
+            (short)Kind.EndOfFile,
+        ];
+
         var expected = new List<AstOracleNode>();
         using (JsonDocument document = JsonDocument.Parse(json))
         {
-            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            Require(
+                document.RootElement.GetProperty("diagnostics").GetArrayLength() == 0,
+                "Go expression oracle unexpectedly reported parser diagnostics.");
+            foreach (JsonElement element in document.RootElement.GetProperty("nodes").EnumerateArray())
             {
                 int kind = element.GetProperty("kind").GetInt32();
                 int depth = element.GetProperty("depth").GetInt32();
-                if (depth == 0 && kind == (short)Kind.SourceFile
-                    || depth == 1 && kind is (short)Kind.ExpressionStatement or (short)Kind.EndOfFile)
+                if (kind == (short)Kind.SourceFile
+                    || (depth == 1 && wrapperKinds.Contains(kind)))
                 {
                     continue;
                 }
@@ -743,6 +795,7 @@ internal static class Program
         Require(
             actual.Count == expected.Count,
             $"Go expression oracle returned {expected.Count} AST nodes, but C# produced {actual.Count}.");
+        Require(parser.ParseDiagnostics.Count == 0, "C# expression parsing unexpectedly reported parser diagnostics.");
     }
 
     private static void AppendOracleNodes(Node node, List<AstOracleNode> nodes)
@@ -789,13 +842,18 @@ internal static class Program
             superPrimary.Kind == Kind.SuperKeyword && superPrimary.Loc == new TextRange(0, 5),
             "primary super keyword expression");
 
-        var invalidSuperParser = new Parser();
-        invalidSuperParser.InitializeState("super", ScriptKind.TS);
-        invalidSuperParser.NextToken();
-        RequireNotSupported(
-            () => { _ = invalidSuperParser.ParseUnaryExpressionOrHigher(); },
-            "TS1034",
-            "bare super through left-hand-side parsing");
+        var classExpressionParser = new Parser();
+        classExpressionParser.InitializeState("class C {}", ScriptKind.TS);
+        Require(classExpressionParser.NextToken() == Kind.ClassKeyword, "class expression primary token");
+        Node classExpression = classExpressionParser.ParsePrimaryExpression();
+        Require(
+            classExpression is ClassExpression
+            {
+                Name: Identifier { Text: "C" }
+            }
+                && classExpression.Loc == new TextRange(0, 10)
+                && classExpressionParser.Token == Kind.EndOfFile,
+            "class expression through primary integration");
 
         var awaitIdentifierParser = new Parser();
         awaitIdentifierParser.InitializeState("await", ScriptKind.TS);
@@ -957,72 +1015,64 @@ internal static class Program
             jsLeft is Identifier { Text: "a" } && jsCompareParser.Token == Kind.LessThanToken,
             "JavaScript member-rest parsing must not speculate on type arguments");
 
-        NotSupportedException exponentiation = RequireNotSupported(
-            () =>
-            {
-                var parser = new Parser();
-                parser.InitializeState("-a ** b", ScriptKind.TS);
-                parser.NextToken();
-                _ = parser.ParseUnaryExpressionOrHigher();
-            },
-            "TS17006",
-            "unary expression on exponentiation left") ;
+        var jsxParser = new Parser();
+        jsxParser.InitializeState("<div />", ScriptKind.TSX);
+        Require(jsxParser.NextToken() == Kind.LessThanToken, "JSX self-closing initial token");
+        Node jsxSelfClosing = jsxParser.ParseExpressionAllowInWithPrimaryDependencies();
         Require(
-            exponentiation.Message.Contains("UTF-8 bytes 0..2", StringComparison.Ordinal),
-            $"exponentiation diagnostic must trim trivia and use UTF-8 offsets: {exponentiation.Message}");
+            jsxSelfClosing is JsxSelfClosingElement
+            {
+                TagName: Identifier { Text: "div" },
+                TypeArguments: null
+            }
+                && jsxSelfClosing.Loc == new TextRange(0, 7)
+                && jsxParser.Token == Kind.EndOfFile,
+            "JSX self-closing element through primary integration");
 
-        NotSupportedException unicodeExponentiation = RequireNotSupported(
-            () =>
-            {
-                var parser = new Parser();
-                parser.InitializeState("/*é*/ -a ** b", ScriptKind.TS);
-                parser.NextToken();
-                _ = parser.ParseUnaryExpressionOrHigher();
-            },
-            "TS17006",
-            "unicode-trivia exponentiation diagnostic");
+        const string jsxElementSource = "<div>{alpha + beta}</div>";
+        var jsxElementParser = new Parser();
+        jsxElementParser.InitializeState(jsxElementSource, ScriptKind.TSX);
+        jsxElementParser.NextToken();
+        Node jsxElement = jsxElementParser.ParseExpressionAllowInWithPrimaryDependencies();
+        JsxExpression? jsxExpression = ((JsxElement)jsxElement).Children?.Nodes?
+            .OfType<JsxExpression>()
+            .FirstOrDefault();
         Require(
-            unicodeExponentiation.Message.Contains("UTF-8 bytes 7..9", StringComparison.Ordinal),
-            $"exponentiation diagnostic must include UTF-8 trivia width: {unicodeExponentiation.Message}");
+            jsxElement is JsxElement
+            {
+                OpeningElement: JsxOpeningElement,
+                ClosingElement: JsxClosingElement
+            }
+                && jsxExpression?.Expression is BinaryExpression
+                {
+                    OperatorToken.Kind: Kind.PlusToken
+                }
+                && jsxElementParser.Token == Kind.EndOfFile,
+            "JSX child expression through primary binary and assignment integration");
 
-        NotSupportedException unicodeNewChain = RequireNotSupported(
-            () =>
-            {
-                var parser = new Parser();
-                parser.InitializeState("new café?.bar", ScriptKind.TS);
-                parser.NextToken();
-                _ = parser.ParseUnaryExpressionOrHigher();
-            },
-            "TS1209",
-            "unicode new optional-chain diagnostic");
+        const string typedJsxSource = "<Component<T> prop={value} />";
+        var typedJsxParser = new Parser();
+        typedJsxParser.InitializeState(typedJsxSource, ScriptKind.TSX);
+        typedJsxParser.NextToken();
+        Node typedJsx = typedJsxParser.ParseExpressionAllowInWithPrimaryDependencies();
         Require(
-            unicodeNewChain.Message.Contains("'café()'", StringComparison.Ordinal),
-            $"new optional-chain diagnostic must slice UTF-8 source text: {unicodeNewChain.Message}");
+            typedJsx is JsxSelfClosingElement
+            {
+                TypeArguments.Nodes: [TypeReferenceNode { TypeName: Identifier { Text: "T" } }],
+                Attributes: JsxAttributes
+                {
+                    Properties.Nodes: [JsxAttribute { Initializer: JsxExpression { Expression: Identifier { Text: "value" } } }]
+                }
+            }
+                && typedJsxParser.Token == Kind.EndOfFile,
+            "TSX type arguments and attribute expression through primary integration");
 
         (ScriptKind Kind, string Source, string Expected, string Context)[] unsupportedCases =
         [
-            (ScriptKind.TS, "{}", "Object literal", "object literal"),
-            (ScriptKind.TS, "function f() {}", "Function expression", "function expression"),
-            (ScriptKind.TS, "class C {}", "Class expression", "class expression"),
             (ScriptKind.TS, "@dec x", "Decorated expression", "decorated expression"),
-            (ScriptKind.TS, "async function f() {}", "Async function expression", "async function expression"),
-            (ScriptKind.TSX, "<div />", "JSX", "JSX element"),
-            (ScriptKind.TSX, "<T>x", "JSX", "JSX from less-than unary"),
-            (ScriptKind.TS, "new Foo?.bar", "TS1209", "new optional-chain diagnostic"),
-            (ScriptKind.TS, "super<T>()", "TS2754", "super type arguments"),
-            (ScriptKind.TS, "import.sour\\u0063e", "TS1260", "escaped import phase meta-property"),
-            (ScriptKind.JS, "a!", "TS8013", "non-null assertion in JavaScript"),
             (ScriptKind.JS, "a + b", "CheckCommonJSModuleIndicator", "JavaScript binary expression without CommonJS integration"),
-            (ScriptKind.TS, "a?.#p", "TS18030", "optional chain with private identifier"),
-            (ScriptKind.TS, "a?.", "TS1003", "question-dot without continuation"),
-            (ScriptKind.TS, "a[]", "TS1011", "empty element access"),
-            (ScriptKind.TS, "alpha(,beta)", "TS1135", "omitted call argument"),
-            (ScriptKind.TS, "a.\nb c", "TS1003", "property name line-break ambiguity"),
-            (ScriptKind.TS, "(a", "TS1005", "missing closing parenthesis"),
-            (ScriptKind.TS, string.Empty, "TS1109", "missing primary expression"),
             (ScriptKind.TS, "<T>(alpha) => alpha", "Generic arrow function", "generic arrow type parameters"),
-            (ScriptKind.TS, "alpha = <T>beta", "TS1005", "type assertion in recursive assignment"),
-            (ScriptKind.TS, "(alpha) => <T>alpha", "TS1005", "type assertion in arrow body"),
+            (ScriptKind.TS, "({ alpha }) => alpha", "Destructuring arrow", "destructuring arrow parameter"),
         ];
         foreach ((ScriptKind kind, string source, string expected, string context) in unsupportedCases)
         {
@@ -1131,6 +1181,440 @@ internal static class Program
             "unparenthesized arrow block body AST");
     }
 
+    private static void VerifyObjectLiteralAccessorBodies()
+    {
+        const string getterSource = "({ get value() { alpha; } })";
+        var getterParser = new Parser();
+        getterParser.InitializeState(getterSource, ScriptKind.TS);
+        Require(getterParser.NextToken() == Kind.OpenParenToken, "object accessor getter opening token");
+        Node getterNode = getterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(getterParser.Token == Kind.EndOfFile, "object accessor getter consumes the complete input");
+        Require(getterParser.ParseDiagnostics.Count == 0, "object accessor getter must not report parser diagnostics");
+        Require(
+            getterNode is ParenthesizedExpression
+            {
+                Expression: ObjectLiteralExpression
+                {
+                    Properties.Nodes: [GetAccessorDeclaration accessor]
+                } objectLiteral
+            } parenthesized
+                && getterNode.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(getterSource))
+                && ReferenceEquals(objectLiteral.Parent, parenthesized)
+                && ReferenceEquals(accessor.Parent, objectLiteral)
+                && accessor.Name is Identifier { Text: "value" } accessorName
+                && ReferenceEquals(accessorName.Parent, accessor)
+                && accessor.Parameters?.Nodes is null or []
+                && accessor.Body is Block
+                {
+                    Statements.Nodes: [ExpressionStatement { Expression: Identifier { Text: "alpha" } identifier } statement]
+                } getterBlock
+                && ReferenceEquals(getterBlock.Parent, accessor)
+                && ReferenceEquals(statement.Parent, getterBlock)
+                && ReferenceEquals(identifier.Parent, statement),
+            "object-literal getter body AST, ranges, and parent identity");
+
+        const string setterSource = "({ set value(next) { alpha = next; } })";
+        var setterParser = new Parser();
+        setterParser.InitializeState(setterSource, ScriptKind.TS);
+        Require(setterParser.NextToken() == Kind.OpenParenToken, "object accessor setter opening token");
+        Node setterNode = setterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(setterParser.Token == Kind.EndOfFile, "object accessor setter consumes the complete input");
+        Require(setterParser.ParseDiagnostics.Count == 0, "object accessor setter must not report parser diagnostics");
+        Require(
+            setterNode is ParenthesizedExpression
+            {
+                Expression: ObjectLiteralExpression
+                {
+                    Properties.Nodes: [SetAccessorDeclaration setter]
+                } setterObject
+            } setterParenthesized
+                && setterNode.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(setterSource))
+                && ReferenceEquals(setterObject.Parent, setterParenthesized)
+                && ReferenceEquals(setter.Parent, setterObject)
+                && setter.Name is Identifier { Text: "value" } setterName
+                && ReferenceEquals(setterName.Parent, setter)
+                && setter.Parameters?.Nodes is [ParameterDeclaration
+                {
+                    Name: Identifier { Text: "next" } setterParameterName
+                } setterParameter]
+                && ReferenceEquals(setterParameter.Parent, setter)
+                && ReferenceEquals(setterParameterName.Parent, setterParameter)
+                && setter.Body is Block
+                {
+                    Statements.Nodes: [ExpressionStatement
+                    {
+                        Expression: BinaryExpression
+                        {
+                            Left: Identifier { Text: "alpha" } left,
+                            OperatorToken.Kind: Kind.EqualsToken,
+                            Right: Identifier { Text: "next" } right
+                        }
+                    } setterStatement]
+                } setterBlock
+                && ReferenceEquals(setterBlock.Parent, setter)
+                && ReferenceEquals(setterStatement.Parent, setterBlock)
+                && ReferenceEquals(left.Parent, setterStatement.Expression)
+                && ReferenceEquals(right.Parent, setterStatement.Expression),
+            "object-literal setter body AST, ranges, and parent identity");
+
+        const string returnGetterSource = "({ get value() { return alpha; } })";
+        var returnGetterParser = new Parser();
+        returnGetterParser.InitializeState(returnGetterSource, ScriptKind.TS);
+        Require(returnGetterParser.NextToken() == Kind.OpenParenToken, "returning accessor getter opening token");
+        Node returnGetterNode = returnGetterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(returnGetterParser.Token == Kind.EndOfFile, "returning accessor getter consumes the complete input");
+        Require(returnGetterParser.ParseDiagnostics.Count == 0, "returning accessor getter must not report parser diagnostics");
+        Require(
+            returnGetterNode is ParenthesizedExpression
+            {
+                Expression: ObjectLiteralExpression
+                {
+                    Properties.Nodes: [GetAccessorDeclaration
+                    {
+                        Body: Block
+                        {
+                            Statements.Nodes: [ReturnStatement { Expression: Identifier { Text: "alpha" } returned } returnStatement]
+                        } returnBlock
+                    } returnAccessor]
+                }
+            }
+                && returnGetterNode.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(returnGetterSource))
+                && ReferenceEquals(returnBlock.Parent, returnAccessor)
+                && ReferenceEquals(returnStatement.Parent, returnBlock)
+                && ReferenceEquals(returned.Parent, returnStatement),
+            "returning object-literal getter body AST and parent identity");
+    }
+
+    private static async Task VerifyParserDiagnosticsAsync(string internalDirectory)
+    {
+        var emptyParser = new Parser();
+        emptyParser.InitializeState(string.Empty, ScriptKind.TS);
+        Require(emptyParser.NextToken() == Kind.EndOfFile, "empty-source initial token");
+        Node emptyExpression = emptyParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(
+            emptyExpression is Identifier { Text: "" } && emptyExpression.Loc == new TextRange(0, 0),
+            "empty source must recover with a missing identifier at the UTF-8 origin");
+        Require(emptyParser.ParseDiagnostics.Count == 1, "empty source must record one diagnostic");
+        Diagnostic emptyDiagnostic = emptyParser.ParseDiagnostics[0];
+        Require(
+            emptyDiagnostic.Code() == 1109
+                && emptyDiagnostic.Pos() == 0
+                && emptyDiagnostic.End() == 0
+                && emptyDiagnostic.Category() == TypeScriptCS.Diagnostics.Category.Error
+                && emptyDiagnostic.MessageArgs() is null,
+            $"empty source diagnostic mismatch: TS{emptyDiagnostic.Code()} [{emptyDiagnostic.Pos()},{emptyDiagnostic.End()}) args={FormatDiagnosticArgs(emptyDiagnostic.MessageArgs())}");
+
+        ParserDiagnosticCase[] cases =
+        [
+            new("bare super", ScriptKind.TS, "super", CompareAst: true, ExpectEndOfFile: true),
+            new("unary exponentiation left", ScriptKind.TS, "-a ** b", CompareAst: true, ExpectEndOfFile: true),
+            new("unicode-trivia exponentiation left", ScriptKind.TS, "/*é*/ -a ** b", CompareAst: true, ExpectEndOfFile: true),
+            new("new optional chain", ScriptKind.TS, "new Foo?.bar", CompareAst: true, ExpectEndOfFile: true),
+            new(
+                "unicode new optional chain",
+                ScriptKind.TS,
+                "new café?.bar",
+                CompareAst: true,
+                ExpectEndOfFile: true,
+                ExpectedMessageFragment: "'café()'"),
+            new("super type arguments", ScriptKind.TS, "super<T>()", CompareAst: true, ExpectEndOfFile: true),
+            new("escaped import phase property", ScriptKind.TS, "import.sour\\u0063e", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript non-null assertion", ScriptKind.JS, "a!", CompareAst: true, ExpectEndOfFile: true),
+            new("optional chain with private identifier", ScriptKind.TS, "a?.#p", CompareAst: true, ExpectEndOfFile: true),
+            new("question-dot without continuation", ScriptKind.TS, "a?.", CompareAst: true, ExpectEndOfFile: true),
+            new("empty element access", ScriptKind.TS, "a[]", CompareAst: true, ExpectEndOfFile: true),
+            new("omitted call argument", ScriptKind.TS, "alpha(,beta)", CompareAst: true, ExpectEndOfFile: true),
+            new(
+                "property-access line-break ambiguity",
+                ScriptKind.TS,
+                "a.\nb c",
+                CompareAst: true,
+                ExpectEndOfFile: false,
+                RecoveryToken: Kind.Identifier,
+                RecoveryTokenStart: 3,
+                RecoveryLineBreak: true),
+            new("missing closing parenthesis", ScriptKind.TS, "(a", CompareAst: true, ExpectEndOfFile: true),
+            new("missing primary in parentheses", ScriptKind.TS, "()", CompareAst: true, ExpectEndOfFile: true),
+            new("recursive type assertion in assignment", ScriptKind.TS, "alpha = <T>beta", CompareAst: true, ExpectEndOfFile: true),
+            new("type assertion in arrow body", ScriptKind.TS, "(alpha) => <T>alpha", CompareAst: true, ExpectEndOfFile: true),
+            new("ordered new-chain and element diagnostics", ScriptKind.TS, "new Foo?.bar + a[]", CompareAst: true, ExpectEndOfFile: true),
+            new("ordered private-identifier diagnostics", ScriptKind.TS, "a?.#p.b?.#q", CompareAst: true, ExpectEndOfFile: true),
+        ];
+
+        string requestJson = JsonSerializer.Serialize(cases.Select(static item => new
+        {
+            source = item.Source,
+            scriptKind = item.Kind.ToString(),
+        }));
+        string json = await RunUpstreamParserOracleBatchAsync(internalDirectory, requestJson);
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement root = document.RootElement;
+        Require(
+            root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == cases.Length,
+            $"Go diagnostics oracle returned an unexpected batch shape for {cases.Length} cases.");
+
+        var failures = new List<string>();
+        for (int index = 0; index < cases.Length; index++)
+        {
+            ParserDiagnosticCase item = cases[index];
+            OracleResult oracle = ReadOracleResult(root[index]);
+            var parser = new Parser();
+            Node? node = null;
+            List<OracleDiagnostic> actualDiagnostics = [];
+            List<OracleDiagnostic> actualJSDiagnostics = [];
+            try
+            {
+                parser.InitializeState(item.Source, item.Kind);
+                parser.NextToken();
+                node = parser.ParseExpressionAllowInWithPrimaryDependencies();
+                actualDiagnostics = parser.ParseDiagnostics.Select(ToOracleDiagnostic).ToList();
+                actualJSDiagnostics = parser.JSDiagnostics.Select(ToOracleDiagnostic).ToList();
+                try
+                {
+                    List<OracleDiagnostic> expectedDiagnostics = item.ExpectEndOfFile
+                        ? oracle.Diagnostics
+                        : oracle.Diagnostics
+                            .Where(diagnostic => diagnostic.Pos <= oracle.FirstExpressionEnd)
+                            .ToList();
+                    AssertDiagnosticsEqual(item.Name, expectedDiagnostics, actualDiagnostics);
+                }
+                catch (InvalidDataException exception)
+                {
+                    failures.Add($"{exception.Message} Go js={FormatDiagnostics(oracle.JSDiagnostics)}.");
+                }
+
+                try
+                {
+                    AssertDiagnosticsEqual(item.Name + " JS", oracle.JSDiagnostics, actualJSDiagnostics);
+                }
+                catch (InvalidDataException exception)
+                {
+                    failures.Add(exception.Message);
+                }
+
+                if (item.ExpectedMessageFragment is string messageFragment
+                    && (parser.ParseDiagnostics.Count == 0
+                        || !parser.ParseDiagnostics[0].ToString().Contains(messageFragment, StringComparison.Ordinal)))
+                {
+                    failures.Add(
+                        $"{item.Name}: formatted diagnostic must contain '{messageFragment}', got '{parser.ParseDiagnostics.FirstOrDefault()}'.");
+                }
+            }
+            catch (Exception exception)
+            {
+                failures.Add($"{item.Name}: C# threw {exception.GetType().Name}: {exception.Message}");
+                continue;
+            }
+
+            if (item.CompareAst && node is not null)
+            {
+                var actualNodes = new List<AstOracleNode>();
+                AppendOracleNodes(node, actualNodes);
+                try
+                {
+                    AssertOracleNodesEqual($"{item.Name} recovery AST", oracle.FirstExpressionNodes, actualNodes);
+                }
+                catch (InvalidDataException exception)
+                {
+                    failures.Add(exception.Message);
+                }
+            }
+
+            try
+            {
+                if (item.ExpectEndOfFile)
+                {
+                    int byteLength = ScannerUTF8.Encode(item.Source).Length;
+                    Require(
+                        parser.Token == Kind.EndOfFile,
+                        $"{item.Name}: expected recovery token EndOfFile, got {parser.Token} at UTF-8 [{parser.Scanner.TokenStart()},{parser.Scanner.TokenEnd()}).");
+                    Require(
+                        parser.Scanner.TokenStart() == byteLength,
+                        $"{item.Name}: expected EOF at UTF-8 byte {byteLength}, got {parser.Scanner.TokenStart()}.");
+                }
+                else if (item.RecoveryToken is Kind recoveryToken)
+                {
+                    Require(
+                        parser.Token == recoveryToken,
+                        $"{item.Name}: expected recovery token {recoveryToken}, got {parser.Token} at UTF-8 [{parser.Scanner.TokenStart()},{parser.Scanner.TokenEnd()}).");
+                    if (item.RecoveryTokenStart is int recoveryTokenStart)
+                    {
+                        Require(
+                            parser.Scanner.TokenStart() == recoveryTokenStart,
+                            $"{item.Name}: expected recovery token at UTF-8 byte {recoveryTokenStart}, got {parser.Scanner.TokenStart()}.");
+                    }
+
+                    if (item.RecoveryLineBreak is bool recoveryLineBreak)
+                    {
+                        Require(
+                            parser.HasPrecedingLineBreak() == recoveryLineBreak,
+                            $"{item.Name}: expected recovery line-break flag {recoveryLineBreak}, got {parser.HasPrecedingLineBreak()}.");
+                    }
+                }
+            }
+            catch (InvalidDataException exception)
+            {
+                failures.Add(exception.Message);
+            }
+        }
+
+        if (failures.Count != 0)
+        {
+            throw new InvalidDataException(
+                "Parser diagnostic comparison failed:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+        }
+    }
+
+    private static void AssertDiagnosticsEqual(
+        string context,
+        IReadOnlyList<OracleDiagnostic> expected,
+        IReadOnlyList<OracleDiagnostic> actual)
+    {
+        Require(
+            expected.Count == actual.Count,
+            $"{context}: diagnostic count mismatch: Go={FormatDiagnostics(expected)}, C#={FormatDiagnostics(actual)}.");
+        for (int index = 0; index < expected.Count; index++)
+        {
+            OracleDiagnostic left = expected[index];
+            OracleDiagnostic right = actual[index];
+            bool argsEqual = left.Args is null
+                ? right.Args is null
+                : right.Args is not null && left.Args.SequenceEqual(right.Args, StringComparer.Ordinal);
+            Require(
+                left.Code == right.Code
+                    && left.Pos == right.Pos
+                    && left.End == right.End
+                    && left.Category == right.Category
+                    && argsEqual,
+                $"{context}: diagnostic {index} mismatch: Go={FormatDiagnostic(left)}, C#={FormatDiagnostic(right)}.");
+        }
+    }
+
+    private static void AssertOracleNodesEqual(
+        string context,
+        IReadOnlyList<AstOracleNode> expected,
+        IReadOnlyList<AstOracleNode> actual)
+    {
+        int comparableCount = Math.Min(expected.Count, actual.Count);
+        for (int index = 0; index < comparableCount; index++)
+        {
+            AstOracleNode left = expected[index];
+            AstOracleNode right = actual[index];
+            Require(
+                left == right,
+                $"{context}: AST node {index} differs from Go oracle: Go={left}, C#={right}.");
+        }
+
+        Require(
+            expected.Count == actual.Count,
+            $"{context}: Go emitted {expected.Count} AST nodes, C# emitted {actual.Count} nodes.");
+    }
+
+    private static OracleDiagnostic ToOracleDiagnostic(Diagnostic diagnostic)
+    {
+        return new OracleDiagnostic(
+            diagnostic.Code(),
+            diagnostic.Pos(),
+            diagnostic.End(),
+            (int)diagnostic.Category(),
+            diagnostic.MessageArgs());
+    }
+
+    private static OracleResult ReadOracleResult(JsonElement root)
+    {
+        var nodes = new List<AstOracleNode>();
+        var expressionNodes = new List<AstOracleNode>();
+        var firstExpressionNodes = new List<AstOracleNode>();
+        bool sawFirstExpression = false;
+        bool insideFirstExpression = false;
+        foreach (JsonElement element in root.GetProperty("nodes").EnumerateArray())
+        {
+            int kind = element.GetProperty("kind").GetInt32();
+            int depth = element.GetProperty("depth").GetInt32();
+            AstOracleNode node = ReadOracleNode(element);
+            nodes.Add(node);
+            if (depth == 1)
+            {
+                if (!sawFirstExpression && kind == (short)Kind.ExpressionStatement)
+                {
+                    sawFirstExpression = true;
+                    insideFirstExpression = true;
+                }
+                else
+                {
+                    insideFirstExpression = false;
+                }
+
+                continue;
+            }
+
+            if (depth == 0)
+            {
+                continue;
+            }
+
+            expressionNodes.Add(node);
+            if (insideFirstExpression)
+            {
+                firstExpressionNodes.Add(node);
+            }
+        }
+
+        var diagnostics = new List<OracleDiagnostic>();
+        foreach (JsonElement element in root.GetProperty("diagnostics").EnumerateArray())
+        {
+            string[]? args = null;
+            JsonElement argsElement = element.GetProperty("args");
+            if (argsElement.ValueKind == JsonValueKind.Array)
+            {
+                args = argsElement.EnumerateArray().Select(static value => value.GetString() ?? string.Empty).ToArray();
+            }
+
+            diagnostics.Add(new OracleDiagnostic(
+                element.GetProperty("code").GetInt32(),
+                element.GetProperty("pos").GetInt32(),
+                element.GetProperty("end").GetInt32(),
+                element.GetProperty("category").GetInt32(),
+                args));
+        }
+
+        var jsDiagnostics = new List<OracleDiagnostic>();
+        foreach (JsonElement element in root.GetProperty("jsDiagnostics").EnumerateArray())
+        {
+            string[]? args = null;
+            JsonElement argsElement = element.GetProperty("args");
+            if (argsElement.ValueKind == JsonValueKind.Array)
+            {
+                args = argsElement.EnumerateArray().Select(static value => value.GetString() ?? string.Empty).ToArray();
+            }
+
+            jsDiagnostics.Add(new OracleDiagnostic(
+                element.GetProperty("code").GetInt32(),
+                element.GetProperty("pos").GetInt32(),
+                element.GetProperty("end").GetInt32(),
+                element.GetProperty("category").GetInt32(),
+                args));
+        }
+
+        int firstExpressionEnd = firstExpressionNodes.Count == 0 ? 0 : firstExpressionNodes[0].End;
+        return new OracleResult(nodes, expressionNodes, firstExpressionNodes, firstExpressionEnd, diagnostics, jsDiagnostics);
+    }
+
+    private static string FormatDiagnostics(IReadOnlyList<OracleDiagnostic> diagnostics)
+    {
+        return "[" + string.Join(", ", diagnostics.Select(FormatDiagnostic)) + "]";
+    }
+
+    private static string FormatDiagnostic(OracleDiagnostic diagnostic)
+    {
+        return $"TS{diagnostic.Code}[{diagnostic.Pos},{diagnostic.End}) cat={diagnostic.Category} args={FormatDiagnosticArgs(diagnostic.Args)}";
+    }
+
+    private static string FormatDiagnosticArgs(IReadOnlyList<string>? args)
+    {
+        return args is null ? "null" : "[" + string.Join("|", args) + "]";
+    }
+
     private static AstOracleNode ToOracleNode(Node node)
     {
         int operatorKind = 0;
@@ -1226,6 +1710,19 @@ internal static class Program
 
     private static async Task<string> RunUpstreamParserOracleAsync(string internalDirectory, string source)
     {
+        return await RunUpstreamParserOracleCoreAsync(internalDirectory, source, batch: false);
+    }
+
+    private static async Task<string> RunUpstreamParserOracleBatchAsync(string internalDirectory, string requestJson)
+    {
+        return await RunUpstreamParserOracleCoreAsync(internalDirectory, requestJson, batch: true);
+    }
+
+    private static async Task<string> RunUpstreamParserOracleCoreAsync(
+        string internalDirectory,
+        string input,
+        bool batch)
+    {
         string tscRoot = Directory.GetParent(internalDirectory)?.FullName
             ?? throw new InvalidOperationException("Could not resolve the upstream tsc root.");
         string oracleMain = Path.Combine(
@@ -1279,6 +1776,10 @@ internal static class Program
             startInfo.ArgumentList.Add("run");
             startInfo.ArgumentList.Add("-mod=mod");
             startInfo.ArgumentList.Add(".");
+            if (batch)
+            {
+                startInfo.ArgumentList.Add("--batch");
+            }
             startInfo.Environment["CGO_ENABLED"] = "0";
             startInfo.Environment["GO111MODULE"] = "on";
             startInfo.Environment["GOPROXY"] = "off";
@@ -1294,7 +1795,7 @@ internal static class Program
 
             Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
             Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            await process.StandardInput.WriteAsync(source);
+            await process.StandardInput.WriteAsync(input);
             process.StandardInput.Close();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             try
@@ -2186,6 +2687,32 @@ internal static class Program
         int TokenFlags,
         int TemplateFlags,
         string Text);
+
+    private sealed record OracleDiagnostic(
+        int Code,
+        int Pos,
+        int End,
+        int Category,
+        string[]? Args);
+
+    private sealed record OracleResult(
+        List<AstOracleNode> Nodes,
+        List<AstOracleNode> ExpressionNodes,
+        List<AstOracleNode> FirstExpressionNodes,
+        int FirstExpressionEnd,
+        List<OracleDiagnostic> Diagnostics,
+        List<OracleDiagnostic> JSDiagnostics);
+
+    private sealed record ParserDiagnosticCase(
+        string Name,
+        ScriptKind Kind,
+        string Source,
+        bool CompareAst,
+        bool ExpectEndOfFile,
+        Kind? RecoveryToken = null,
+        int? RecoveryTokenStart = null,
+        bool? RecoveryLineBreak = null,
+        string? ExpectedMessageFragment = null);
 
     private sealed class TestNode : Node;
 }
