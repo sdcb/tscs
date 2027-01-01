@@ -23,6 +23,9 @@ internal sealed class IncrementalGraphHost
     /// <summary>Gets the filesystem used for package scope lookup and timestamp operations.</summary>
     internal required FS FileSystem { get; init; }
 
+    /// <summary>Gets the default-library directory used to resolve symbolic build-info file names.</summary>
+    internal RootedDirectoryPath DefaultLibraryPath { get; init; }
+
     /// <summary>Gets the optional typings location passed to the package resolver.</summary>
     internal RootedDirectoryPath TypingsLocation { get; init; }
 
@@ -85,7 +88,8 @@ internal static class GraphIncrementalProgram
         ProgramGraph program,
         IncrementalGraphProgram? oldProgram,
         IncrementalGraphHost host,
-        bool hashWithText = false)
+        bool hashWithText = false,
+        Snapshot? restoredSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(host);
@@ -106,7 +110,8 @@ internal static class GraphIncrementalProgram
         if (snapshot.CanUseIncrementalState())
         {
             ValidateGraphForIncrementalState(program);
-            var converter = new ToProgramSnapshot(program, oldProgram, snapshot, host);
+            Snapshot? oldSnapshot = restoredSnapshot ?? oldProgram?.Snapshot;
+            var converter = new ToProgramSnapshot(program, oldSnapshot, snapshot, host);
             converter.ReuseFromOldProgram();
             converter.ComputeProgramFileChanges();
             converter.HandleGlobalFileOrderChange();
@@ -118,6 +123,25 @@ internal static class GraphIncrementalProgram
         }
 
         return snapshot;
+    }
+
+    /// <summary>Creates a graph program reusing a snapshot restored from persisted build info.</summary>
+    internal static IncrementalGraphProgram NewProgramFromSnapshot(
+        ProgramGraph program,
+        Snapshot? restoredSnapshot,
+        IncrementalGraphHost host,
+        bool hashWithText = false)
+    {
+        ArgumentNullException.ThrowIfNull(program);
+        ArgumentNullException.ThrowIfNull(host);
+        return new IncrementalGraphProgram(
+            program,
+            ProgramToSnapshot(
+                program,
+                oldProgram: null,
+                host,
+                hashWithText,
+                restoredSnapshot));
     }
 
     /// <summary>Extracts the upstream incremental reference set for one linked graph node.</summary>
@@ -352,7 +376,7 @@ internal static class GraphIncrementalProgram
     private sealed class ToProgramSnapshot
     {
         private readonly ProgramGraph _program;
-        private readonly IncrementalGraphProgram? _oldProgram;
+        private readonly Snapshot? _oldSnapshot;
         private readonly Snapshot _snapshot;
         private readonly IncrementalGraphHost _host;
         private readonly CompilerOptions _options;
@@ -361,12 +385,12 @@ internal static class GraphIncrementalProgram
 
         internal ToProgramSnapshot(
             ProgramGraph program,
-            IncrementalGraphProgram? oldProgram,
+            Snapshot? oldSnapshot,
             Snapshot snapshot,
             IncrementalGraphHost host)
         {
             _program = program;
-            _oldProgram = oldProgram;
+            _oldSnapshot = oldSnapshot;
             _snapshot = snapshot;
             _host = host;
             _options = program.CommandLine.CompilerOptions();
@@ -381,9 +405,9 @@ internal static class GraphIncrementalProgram
 
         internal void ReuseFromOldProgram()
         {
-            if (_oldProgram is not null)
+            if (_oldSnapshot is not null)
             {
-                Snapshot oldSnapshot = _oldProgram.Snapshot;
+                Snapshot oldSnapshot = _oldSnapshot;
                 if (_snapshot.Options.Composite.IsTrue())
                 {
                     _snapshot.LatestChangedDtsFile = oldSnapshot.LatestChangedDtsFile;
@@ -429,7 +453,7 @@ internal static class GraphIncrementalProgram
 
         internal void ComputeProgramFileChanges()
         {
-            CompilerOptions? oldOptions = _oldProgram?.Snapshot.Options;
+            CompilerOptions? oldOptions = _oldSnapshot?.Options;
             bool canCopySemanticDiagnostics = oldOptions is not null &&
                 !IncrementalOptionEffects.AffectSemanticDiagnostics(oldOptions, _options);
             bool canCopyEmitSignatures = _snapshot.Options.Composite.IsTrue() &&
@@ -458,9 +482,9 @@ internal static class GraphIncrementalProgram
                     _snapshot.ReferencedMap.StoreReferences(node.PathKey, newReferences);
                 }
 
-                if (_oldProgram is not null)
+                if (_oldSnapshot is not null)
                 {
-                    Snapshot oldSnapshot = _oldProgram.Snapshot;
+                    Snapshot oldSnapshot = _oldSnapshot;
                     var (oldFileInfo, oldFileOk) = oldSnapshot.FileInfos.Load(node.PathKey);
                     if (oldFileOk)
                     {
@@ -539,8 +563,8 @@ internal static class GraphIncrementalProgram
 
         internal void HandleGlobalFileOrderChange()
         {
-            if (_oldProgram is null ||
-                !SnapshotTransitions.GlobalFileOrderChanged(_oldProgram.Snapshot, _snapshot))
+            if (_oldSnapshot is null ||
+                !SnapshotTransitions.GlobalFileOrderChanged(_oldSnapshot, _snapshot))
             {
                 return;
             }
@@ -555,13 +579,13 @@ internal static class GraphIncrementalProgram
 
         internal void HandleFileDelete()
         {
-            if (_oldProgram is null)
+            if (_oldSnapshot is null)
             {
                 return;
             }
 
             SnapshotTransitions.ForEachDeletedFile(
-                _oldProgram.Snapshot.FileInfos,
+                _oldSnapshot.FileInfos,
                 _snapshot.FileInfos,
                 (filePath, oldInfo) =>
                 {
@@ -576,13 +600,13 @@ internal static class GraphIncrementalProgram
 
         internal void HandleGlobalScopeChange()
         {
-            if (_oldProgram is null || _globalFileRemoved)
+            if (_oldSnapshot is null || _globalFileRemoved)
             {
                 return;
             }
 
             bool globalScopeLost = false;
-            _oldProgram.Snapshot.FileInfos.Range((filePath, oldInfo) =>
+            _oldSnapshot.FileInfos.Range((filePath, oldInfo) =>
             {
                 if (!oldInfo.AffectsGlobalScope)
                 {
@@ -606,18 +630,18 @@ internal static class GraphIncrementalProgram
 
         internal void HandlePendingEmit()
         {
-            if (_oldProgram is null || _globalFileRemoved)
+            if (_oldSnapshot is null || _globalFileRemoved)
             {
                 return;
             }
 
             FileEmitKind pendingEmitKind = IncrementalOptionEffects.AffectEmit(
-                _oldProgram.Snapshot.Options,
+                _oldSnapshot.Options,
                 _snapshot.Options)
                 ? FileEmitKinds.GetFileEmitKind(_snapshot.Options)
                 : FileEmitKinds.GetPendingEmitKindWithOptions(
                     _snapshot.Options,
-                    _oldProgram.Snapshot.Options);
+                    _oldSnapshot.Options);
             if (pendingEmitKind == FileEmitKind.None)
             {
                 return;
@@ -636,9 +660,9 @@ internal static class GraphIncrementalProgram
 
         internal void HandlePendingCheck()
         {
-            if (_oldProgram is not null &&
+            if (_oldSnapshot is not null &&
                 _snapshot.SemanticDiagnosticsPerFile.Size() != _program.Files.Length &&
-                _oldProgram.Snapshot.CheckPending != _snapshot.CheckPending)
+                _oldSnapshot.CheckPending != _snapshot.CheckPending)
             {
                 _snapshot.StoreBuildInfoEmitPending(true);
             }
@@ -680,7 +704,7 @@ internal static class GraphIncrementalProgram
 
             _snapshot.PackageJsons = SnapshotTransitions.NormalizePackageJsons(packageJsons.ToArray());
             _snapshot.MissingPackageJsons = SnapshotTransitions.NormalizePackageJsons(missingPackageJsons.ToArray());
-            if (_oldProgram is not null &&
+            if (_oldSnapshot is not null &&
                 (!SequenceEqualIncludingNil(_snapshot.PackageJsons, _snapshot.PackageJsonsFromOldState) ||
                  !SequenceEqualIncludingNil(_snapshot.MissingPackageJsons, _snapshot.MissingPackageJsonsFromOldState)))
             {

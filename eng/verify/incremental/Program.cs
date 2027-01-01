@@ -37,6 +37,10 @@ internal sealed record OracleRequest
     public Dictionary<string, bool>? Options { get; init; }
     public string[]? QueryPaths { get; init; }
     public string? Scenario { get; init; }
+    public string? ConfigFilePath { get; init; }
+    public string? OutDir { get; init; }
+    public string? RootDir { get; init; }
+    public string? TsBuildInfoFile { get; init; }
 }
 
 internal sealed record ScenarioOutput(string Cold, string WarmProgram, string WarmCollect);
@@ -135,6 +139,8 @@ internal static class Program
             VerifyOracleResponses(requests, responses);
             VerifyDirectModels();
             VerifyGraphIncrementalTransitions();
+            VerifyPersistedBuildInfoRoundTrip();
+            VerifyBuildInfoPersistenceEdges();
             VerifyExplicitGraphFailures();
             VerifySnapshotReconstruction();
             VerifySnapshotCaseInsensitiveIdentity();
@@ -650,6 +656,128 @@ internal static class Program
             false,
             null));
 
+        void AddBuildInfoName(
+            string label,
+            CompilerOptions options,
+            string configFilePath,
+            string outDir,
+            string rootDir,
+            string tsBuildInfoFile)
+        {
+            if (configFilePath.Length != 0)
+            {
+                options.ConfigFilePath = TsPathApi.RootedFilePathFromNormalized(configFilePath);
+            }
+
+            if (outDir.Length != 0)
+            {
+                options.OutDir = TsPathApi.RootedDirectoryPathFromNormalized(outDir);
+            }
+
+            if (rootDir.Length != 0)
+            {
+                options.RootDir = TsPathApi.RootedDirectoryPathFromNormalized(rootDir);
+            }
+
+            if (tsBuildInfoFile.Length != 0)
+            {
+                options.TsBuildInfoFile = TsPathApi.RootedFilePathFromNormalized(tsBuildInfoFile);
+            }
+
+            var requestOverrides = new Dictionary<string, bool>(StringComparer.Ordinal);
+            if (options.Incremental != Tristate.TSUnknown)
+            {
+                requestOverrides["incremental"] = options.Incremental.IsTrue();
+            }
+
+            if (options.Composite != Tristate.TSUnknown)
+            {
+                requestOverrides["composite"] = options.Composite.IsTrue();
+            }
+
+            if (options.Build != Tristate.TSUnknown)
+            {
+                requestOverrides["build"] = options.Build.IsTrue();
+            }
+
+            result.Add(new ExpectedOracleRequest(
+                new OracleRequest
+                {
+                    Id = "buildinfo-name-" + label,
+                    Kind = "buildInfoName",
+                    Options = requestOverrides,
+                    ConfigFilePath = configFilePath.Length == 0 ? null : configFilePath,
+                    OutDir = outDir.Length == 0 ? null : outDir,
+                    RootDir = rootDir.Length == 0 ? null : rootDir,
+                    TsBuildInfoFile = tsBuildInfoFile.Length == 0 ? null : tsBuildInfoFile,
+                },
+                BuildInfoPersistence.GetBuildInfoFileName(options, CaseSensitivity.CaseSensitive).AsString(),
+                default,
+                false,
+                null));
+        }
+
+        AddBuildInfoName(
+            "explicit",
+            new CompilerOptions
+            {
+                Incremental = Tristate.TSTrue,
+                TsBuildInfoFile = TsPathApi.RootedFilePathFromNormalized("/custom/state.tsbuildinfo"),
+            },
+            "/project/tsconfig.json",
+            string.Empty,
+            string.Empty,
+            "/custom/state.tsbuildinfo");
+        AddBuildInfoName(
+            "default",
+            new CompilerOptions { Incremental = Tristate.TSTrue },
+            "/project/tsconfig.json",
+            string.Empty,
+            string.Empty,
+            string.Empty);
+        AddBuildInfoName(
+            "outdir",
+            new CompilerOptions { Incremental = Tristate.TSTrue },
+            "/project/tsconfig.json",
+            "/out",
+            string.Empty,
+            string.Empty);
+        AddBuildInfoName(
+            "rootdir-outdir",
+            new CompilerOptions { Incremental = Tristate.TSTrue },
+            "/project/configs/tsconfig.json",
+            "/build",
+            "/project",
+            string.Empty);
+        AddBuildInfoName(
+            "config-outside-root-or-outside",
+            new CompilerOptions { Incremental = Tristate.TSTrue },
+            "/other/tsconfig.json",
+            "/build",
+            "/project",
+            string.Empty);
+        AddBuildInfoName(
+            "build-mode",
+            new CompilerOptions { Build = Tristate.TSTrue },
+            "/project/tsconfig.json",
+            string.Empty,
+            string.Empty,
+            string.Empty);
+        AddBuildInfoName(
+            "composite",
+            new CompilerOptions { Composite = Tristate.TSTrue },
+            "/project/tsconfig.json",
+            string.Empty,
+            string.Empty,
+            string.Empty);
+        AddBuildInfoName(
+            "disabled",
+            new CompilerOptions(),
+            "/project/tsconfig.json",
+            string.Empty,
+            string.Empty,
+            string.Empty);
+
         foreach (string scenarioName in new[]
         {
             "dependency-change",
@@ -660,6 +788,9 @@ internal static class Program
             "assume-direct",
             "package-json-change",
             "typescript-program-change",
+            "option-change",
+            "restart-unchanged",
+            "delete-add",
         })
         {
             ScenarioOutput scenarioOutput = RunCSharpScenario(scenarioName);
@@ -887,6 +1018,13 @@ internal static class Program
                 ScenarioOutput expectedScenario = JsonSerializer.Deserialize<ScenarioOutput>(
                     expected.ExpectedData.GetRawText(),
                     JsonOptions)!;
+                if (actual.Data.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+                {
+                    throw new InvalidDataException(
+                        "Go oracle returned no scenario data for " + expected.Request.Scenario +
+                        "; raw response output: " + actual.Output);
+                }
+
                 ScenarioOutput actualScenario = JsonSerializer.Deserialize<ScenarioOutput>(
                     actual.Data.GetRawText(),
                     JsonOptions)!;
@@ -918,7 +1056,10 @@ internal static class Program
                         expected.ExpectedData.GetRawText() + "\nGo: " + actual.Data.GetRawText());
                 }
             }
-            else if (!string.Equals(expected.ExpectedOutput, actual.Output, StringComparison.Ordinal))
+            else if (!string.Equals(
+                         expected.ExpectedOutput ?? string.Empty,
+                         actual.Output ?? string.Empty,
+                         StringComparison.Ordinal))
             {
                 throw new InvalidDataException(
                     "Go differential mismatch for " + expected.Request.Id + ":\nC#: " +
@@ -1134,12 +1275,15 @@ internal static class Program
     {
         Dictionary<string, string> files = CreateScenarioFiles(name);
         (MemoryFileSystem coldFs, ProgramGraph coldGraph) = BuildScenarioGraph(files);
-        var coldHost = new IncrementalGraphHost { FileSystem = coldFs };
-        IncrementalGraphProgram coldProgram = GraphIncrementalProgram.NewProgram(
-            coldGraph,
-            null,
-            coldHost);
-        string cold = SerializeScenarioBuildInfo(coldProgram);
+        IncrementalGraphHost coldHost = CreateIncrementalHost(coldFs);
+        IncrementalGraphProgram coldProgram = GraphIncrementalBuilder.BuildProgram(coldGraph, coldHost);
+        BuildInfoEmitResult? coldResult = GraphIncrementalBuilder.EmitBuildInfo(coldProgram, coldHost);
+        if (coldResult is null || coldResult.EmitSkipped || coldResult.Text is null)
+        {
+            throw new InvalidOperationException("Cold scenario did not write build info: " + name);
+        }
+
+        string cold = coldResult.Text;
 
         Dictionary<string, string> warmFiles = new(files, StringComparer.Ordinal);
         switch (name)
@@ -1164,27 +1308,41 @@ internal static class Program
             case "typescript-program-change":
                 warmFiles["/project/a.ts"] += "\n// dependency edit\n";
                 break;
+            case "option-change":
+                warmFiles["/project/tsconfig.json"] = warmFiles["/project/tsconfig.json"]
+                    .Replace("\"sourceMap\":false", "\"sourceMap\":true", StringComparison.Ordinal);
+                break;
+            case "restart-unchanged":
+                break;
+            case "delete-add":
+                warmFiles.Remove("/project/c.d.ts");
+                warmFiles["/project/d.d.ts"] =
+                    "import { B } from \"./b\";\nexport interface D extends B {}\n";
+                break;
             default:
                 throw new ArgumentException("Unknown scenario: " + name);
         }
 
+        warmFiles["/project/tsconfig.tsbuildinfo"] = cold;
         (MemoryFileSystem warmFs1, ProgramGraph warmGraph1) = BuildScenarioGraph(warmFiles);
-        IncrementalGraphProgram warmProgram = GraphIncrementalProgram.NewProgram(
-            warmGraph1,
-            coldProgram,
-            new IncrementalGraphHost { FileSystem = warmFs1 });
-        string warmProgramInfo = SerializeScenarioBuildInfo(warmProgram);
+        IncrementalGraphHost warmHost1 = CreateIncrementalHost(warmFs1);
+        IncrementalGraphProgram warmProgram = GraphIncrementalBuilder.BuildProgram(warmGraph1, warmHost1);
+        string warmProgramInfo = GraphIncrementalBuilder.EmitBuildInfo(warmProgram, warmHost1)?.Text ?? string.Empty;
 
         (MemoryFileSystem warmFs2, ProgramGraph warmGraph2) = BuildScenarioGraph(warmFiles);
-        IncrementalGraphProgram warmCollect = GraphIncrementalProgram.NewProgram(
-            warmGraph2,
-            coldProgram,
-            new IncrementalGraphHost { FileSystem = warmFs2 });
-        if (name != "typescript-program-change")
+        IncrementalGraphHost warmHost2 = CreateIncrementalHost(warmFs2);
+        IncrementalGraphProgram warmCollect = GraphIncrementalBuilder.BuildProgram(warmGraph2, warmHost2);
+        string warmCollectInfo;
+        if (name is not ("typescript-program-change" or "option-change" or "restart-unchanged"))
         {
-            AffectedFilesHandler.CollectAllAffectedFiles(warmGraph2, warmCollect.Snapshot);
+            GraphIncrementalBuilder.CollectAffectedFiles(warmCollect);
+            warmCollectInfo = GraphIncrementalBuilder.EmitBuildInfo(warmCollect, warmHost2)?.Text ?? string.Empty;
         }
-        string warmCollectInfo = SerializeScenarioBuildInfo(warmCollect);
+        else
+        {
+            warmCollectInfo = warmProgramInfo;
+        }
+
         return new ScenarioOutput(cold, warmProgramInfo, warmCollectInfo);
     }
 
@@ -1192,7 +1350,8 @@ internal static class Program
     {
         bool isolated = name == "isolated-change";
         bool assumeDirect = name == "assume-direct";
-        bool typescriptProgram = name == "typescript-program-change";
+        bool optionChange = name == "option-change";
+        bool typescriptProgram = name == "typescript-program-change" || optionChange;
         string tsconfig =
             "{\"compilerOptions\":{\"incremental\":true,\"noEmit\":true,\"target\":\"es2015\"," +
             "\"declaration\":true,\"declarationMap\":true";
@@ -1204,6 +1363,11 @@ internal static class Program
         if (assumeDirect)
         {
             tsconfig += ",\"assumeChangesOnlyAffectDirectDependencies\":true";
+        }
+
+        if (optionChange)
+        {
+            tsconfig += ",\"sourceMap\":false";
         }
 
         if (name == "package-json-change")
@@ -1259,14 +1423,27 @@ internal static class Program
         return (fileSystem, graph);
     }
 
-    private static string SerializeScenarioBuildInfo(IncrementalGraphProgram program) =>
-        Encoding.UTF8.GetString(BuildInfoJson.Marshal(GraphSnapshotToBuildInfo.SnapshotToBuildInfo(
-            program.Snapshot,
-            program.Graph,
-            TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.tsbuildinfo"))));
+    private static IncrementalGraphHost CreateIncrementalHost(MemoryFileSystem fileSystem) =>
+        new()
+        {
+            FileSystem = fileSystem,
+            DefaultLibraryPath = TsPathApi.RootedDirectoryPathFromNormalized("/lib"),
+        };
 
     private static void VerifyBuildInfoExceptSemanticCache(string expected, string actual, string scenario)
     {
+        if (expected.Length == 0 || actual.Length == 0)
+        {
+            if (string.Equals(expected, actual, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            throw new InvalidDataException(
+                "Go collected warm-state emission mismatch for " + scenario +
+                ": C# length=" + expected.Length + ", Go length=" + actual.Length);
+        }
+
         using JsonDocument expectedDocument = JsonDocument.Parse(expected);
         using JsonDocument actualDocument = JsonDocument.Parse(actual);
         JsonElement expectedRoot = expectedDocument.RootElement;
@@ -1517,6 +1694,146 @@ internal static class Program
                 new CompilerOptions { NoErrorTruncation = Tristate.TSFalse },
                 new CompilerOptions { NoErrorTruncation = Tristate.TSTrue }),
             "unrelated diagnostic formatting option does not invalidate emit");
+    }
+
+    private static void VerifyPersistedBuildInfoRoundTrip()
+    {
+        Dictionary<string, string> files = CreateScenarioFiles("dependency-change");
+        (MemoryFileSystem coldFs, ProgramGraph coldGraph) = BuildScenarioGraph(files);
+        IncrementalGraphHost coldHost = CreateIncrementalHost(coldFs);
+        IncrementalGraphProgram cold = GraphIncrementalBuilder.BuildProgram(coldGraph, coldHost);
+        BuildInfoEmitResult? emitted = GraphIncrementalBuilder.EmitBuildInfo(cold, coldHost);
+        if (emitted is null)
+        {
+            throw new InvalidOperationException("Cold graph builder did not emit build info.");
+        }
+
+        Check(!emitted.EmitSkipped &&
+              !string.IsNullOrEmpty(emitted.Text) &&
+              emitted.EmittedFiles.SequenceEqual([TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.tsbuildinfo")]),
+            "cold graph builder writes the resolved tsbuildinfo path");
+        Check(!cold.Snapshot.BuildInfoEmitPending, "successful build-info write clears the pending flag");
+        Check(coldFs.ReadFile(
+                TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.tsbuildinfo"),
+                out string storedText) &&
+              storedText == emitted.Text,
+            "emitted build-info text is persisted through the graph host filesystem");
+
+        Dictionary<string, string> restoredFiles = new(files, StringComparer.Ordinal)
+        {
+            ["/project/tsconfig.tsbuildinfo"] = storedText,
+        };
+        (MemoryFileSystem restoredFs, ProgramGraph restoredGraph) = BuildScenarioGraph(restoredFiles);
+        IncrementalGraphHost restoredHost = CreateIncrementalHost(restoredFs);
+        IncrementalRestoredProgram? restored = GraphIncrementalBuilder.ReadOldProgram(
+            restoredGraph.CommandLine,
+            restoredHost);
+        Check(restored is not null && restored.Snapshot.FileOrder.Length == restoredGraph.Files.Length,
+            "cold-start build-info read restores snapshot file order");
+        Snapshot restoredSnapshot = restored!.Snapshot;
+        ProgramGraphNode restoredA = restoredGraph.GetNode(
+            TsPathApi.RootedFilePathFromNormalized("/project/a.d.ts"))!;
+        ProgramGraphNode restoredB = restoredGraph.GetNode(
+            TsPathApi.RootedFilePathFromNormalized("/project/b.d.ts"))!;
+        ProgramGraphNode restoredC = restoredGraph.GetNode(
+            TsPathApi.RootedFilePathFromNormalized("/project/c.d.ts"))!;
+        Check(restoredSnapshot.ReferencedMap.GetReferences(restoredB.PathKey) is
+                { Ok: true, References: { } refsB } && refsB.Has(restoredA.PathKey) &&
+              restoredSnapshot.ReferencedMap.GetReferences(restoredC.PathKey) is
+                { Ok: true, References: { } refsC } && refsC.Has(restoredB.PathKey),
+            "restored build info preserves the forward dependency closure");
+        Check(restoredSnapshot.FileInfos.Load(restoredA.PathKey) is (var restoredInfoA, true) &&
+              restoredInfoA.Version == restoredInfoA.Signature &&
+              restoredSnapshot.HasErrors == Tristate.TSFalse &&
+              !restoredSnapshot.BuildInfoEmitPending,
+            "restored snapshot carries file identities, error flags, and cleared pending state");
+
+        IncrementalGraphProgram unchanged = GraphIncrementalBuilder.BuildProgram(restoredGraph, restoredHost);
+        Check(unchanged.Snapshot.ChangedFilesSet.Size() == 0,
+            "unchanged graph rebuild after cold-start restore has no changed files");
+        Check(GraphIncrementalBuilder.EmitBuildInfo(unchanged, restoredHost) is null,
+            "unchanged restored graph does not rewrite build info");
+
+        restoredFiles["/project/a.d.ts"] += "\n// restored dependency edit\n";
+        (MemoryFileSystem changedFs, ProgramGraph changedGraph) = BuildScenarioGraph(restoredFiles);
+        IncrementalGraphHost changedHost = CreateIncrementalHost(changedFs);
+        IncrementalGraphProgram changed = GraphIncrementalBuilder.BuildProgram(changedGraph, changedHost);
+        Check(changed.Snapshot.ChangedFilesSet.Size() == 1 &&
+              changed.Snapshot.ChangedFilesSet.Has(restoredA.PathKey),
+            "restored rebuild identifies the modified declaration file");
+        GraphIncrementalBuilder.CollectAffectedFiles(changed);
+        FileEmitKind fullKind = FileEmitKinds.GetFileEmitKind(changed.Snapshot.Options);
+        Check(changed.Snapshot.AffectedFilesPendingEmit.Load(restoredA.PathKey) is (var pendingA, true) &&
+              pendingA == fullKind &&
+              changed.Snapshot.AffectedFilesPendingEmit.Load(restoredB.PathKey) is (var pendingB, true) &&
+              pendingB == fullKind &&
+              changed.Snapshot.AffectedFilesPendingEmit.Load(restoredC.PathKey) is (var pendingC, true) &&
+              pendingC == fullKind,
+            "restored dependency closure invalidates direct and transitive dependents");
+
+        restoredFiles.Remove("/project/c.d.ts");
+        restoredFiles["/project/d.d.ts"] =
+            "import { B } from \"./b\";\nexport interface D extends B {}\n";
+        (MemoryFileSystem addDeleteFs, ProgramGraph addDeleteGraph) = BuildScenarioGraph(restoredFiles);
+        IncrementalGraphProgram addDelete = GraphIncrementalBuilder.BuildProgram(
+            addDeleteGraph,
+            CreateIncrementalHost(addDeleteFs));
+        ProgramGraphNode nodeD = addDeleteGraph.GetNode(
+            TsPathApi.RootedFilePathFromNormalized("/project/d.d.ts"))!;
+        Check(addDelete.Snapshot.ChangedFilesSet.Has(nodeD.PathKey) &&
+              !addDelete.Snapshot.FileInfos.Load(restoredC.PathKey).Ok &&
+              addDelete.Snapshot.FileInfos.Load(nodeD.PathKey).Ok,
+            "restored rebuild replaces deleted file state with newly added file state");
+        Check(addDelete.Snapshot.ReferencedMap.GetReferences(nodeD.PathKey) is
+                { Ok: true, References: { } refsD } && refsD.Has(restoredB.PathKey),
+            "newly added file receives references from its graph import edges");
+    }
+
+    private static void VerifyBuildInfoPersistenceEdges()
+    {
+        Dictionary<string, string> files = CreateScenarioFiles("restart-unchanged");
+        (MemoryFileSystem malformedFs, ProgramGraph malformedGraph) = BuildScenarioGraph(files);
+        RootedFilePath buildInfoPath =
+            TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.tsbuildinfo");
+        malformedFs.WriteFile(buildInfoPath, "{");
+        Check(new BuildInfoReader(malformedFs).ReadBuildInfo(malformedGraph.CommandLine) is null,
+            "malformed persisted build info is treated as an absent cache");
+
+        (MemoryFileSystem versionFs, ProgramGraph versionGraph) = BuildScenarioGraph(files);
+        versionFs.WriteFile(buildInfoPath, "{\"version\":\"0.0.0\",\"fileNames\":[\"./a.d.ts\"]}");
+        IncrementalRestoredProgram? wrongVersion = GraphIncrementalBuilder.ReadOldProgram(
+            versionGraph.CommandLine,
+            CreateIncrementalHost(versionFs));
+        Check(wrongVersion is null, "foreign build-info version is discarded before snapshot conversion");
+
+        (MemoryFileSystem mapperFs, ProgramGraph mapperGraph) = BuildScenarioGraph(files);
+        mapperFs.WriteFile(
+            buildInfoPath,
+            "{\"version\":\"7.1.2\",\"fileNames\":[\"./a.d.ts\"],\"contentMapperIdentities\":[\"vue@1.0.0\"]}");
+        IncrementalRestoredProgram? wrongMapper = GraphIncrementalBuilder.ReadOldProgram(
+            mapperGraph.CommandLine,
+            CreateIncrementalHost(mapperFs));
+        Check(wrongMapper is null, "changed content-mapper identity discards the persisted program");
+
+        (MemoryFileSystem writeFs, ProgramGraph writeGraph) = BuildScenarioGraph(files);
+        IncrementalGraphHost writeHost = CreateIncrementalHost(writeFs);
+        IncrementalGraphProgram writeProgram = GraphIncrementalBuilder.BuildProgram(writeGraph, writeHost);
+        var writeFailure = new IOException("disk full");
+        BuildInfoEmitResult? failed = GraphIncrementalBuilder.EmitBuildInfo(
+            writeProgram,
+            writeHost,
+            (_, _, _) => writeFailure);
+        Check(failed is { EmitSkipped: true, Error: not null, Diagnostics.Length: 1 } &&
+              failed.Error == writeFailure &&
+              failed.Diagnostics[0].Code() == 5033 &&
+              writeProgram.Snapshot.BuildInfoEmitPending &&
+              !writeFs.FileExists(buildInfoPath),
+            "build-info write failure reports diagnostic 5033 and keeps state pending");
+        BuildInfoEmitResult? retried = GraphIncrementalBuilder.EmitBuildInfo(writeProgram, writeHost);
+        Check(retried is { EmitSkipped: false, Text.Length: > 0 } &&
+              writeFs.FileExists(buildInfoPath) &&
+              !writeProgram.Snapshot.BuildInfoEmitPending,
+            "retried build-info write succeeds after a transient host failure");
     }
 
     private static void VerifyExplicitGraphFailures()

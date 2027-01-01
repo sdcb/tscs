@@ -53,6 +53,14 @@ graph foundation of that package.
   file IDs, reference-list deduplication, file info and emit-signature emission,
   compiler options, changed files, semantic and emit diagnostics, pending emit,
   latest declaration path, and package.json paths.
+- `incremental.go` and `program.go` build-info persistence:
+  `BuildInfoPersistence.GetBuildInfoFileName` matches upstream explicit,
+  config, `outDir`, and `rootDir` path selection; `BuildInfoReader` decodes
+  persisted JSON; `BuildInfoProgramReader.ReadBuildInfoProgram` validates
+  version/incremental/content-mapper identity and restores snapshot state;
+  `GraphIncrementalBuilder` connects cold-start restore, graph rebuild,
+  affected-file collection, and `EmitBuildInfo`. Emission clears the pending
+  flag only after a successful write and returns diagnostic 5033 on failure.
 - `tsoptions` build-info option subset: all 83 nonzero option fields that affect
   build info, visited in upstream field order; relative path conversion; and
   reconstruction of typed `CompilerOptions` from the ordered raw map, including
@@ -77,19 +85,25 @@ real read-only upstream package and compares:
 - default-library and case-sensitive/case-insensitive root and resolved-root
   identity resolution;
 - `FileEmitKind` combinations and `BuildInfo.IsEmitPending` cases;
-- upstream version text.
+- upstream version text;
+- eight `GetBuildInfoFileName` path-resolution cases against upstream
+  `outputpaths`;
 - six complete incremental graph scenarios compared against upstream
   `compiler.NewProgram` and `incremental.NewProgram`: dependency change, global
   scope change, module deletion, global-file deletion, isolated modules, and
-  direct-dependency-only mode; two further scenarios cover package.json-driven
-  implied format/package path state and a TypeScript program snapshot with
-  serialized pending-emit state.
+  direct-dependency-only mode. Every warm scenario restores its prior snapshot
+  from serialized build info; five further scenarios cover package.json-driven
+  implied format/package path state, a TypeScript program snapshot with
+  serialized pending-emit state, option changes after restore, unchanged restart
+  without rewriting, and deletion plus addition in one rebuild.
 
 Direct checks cover snapshot reconstruction, diagnostics and signature round
 trips, pending-emit mutation, reverse reference caching, global order changes,
 deleted-file traversal, package.json normalization, malformed JSON, graph
 reference extraction, global-scope classification, signature-provider caching,
-explicit unsupported-path failures, host timestamps, and option effect checks.
+explicit unsupported-path failures, host timestamps, option effect checks,
+build-info write/read round trips, corrupted/version/mapper cache discard,
+transient write failure retry, and restored dependency-closure invalidation.
 
 Run it through the repository verifier with the real main project:
 
@@ -103,9 +117,14 @@ This is not the full incremental compiler. The following upstream functions
 require interfaces or packages that are not yet present in this slice and are
 not replaced by test-only bridges:
 
-- `BuildInfoReader`, `buildInfoReader.ReadBuildInfo`, `ContentMapperIdentities`,
-  and `ReadBuildInfoProgram`, which need `CompilerHost`, `contentmapper.Project`,
-  and the full compiler `Program`;
+- content-mapper identity collection from `contentmapper.Project`; the graph
+  reader currently treats the current identity set as nil and discards persisted
+  programs carrying nonempty identities;
+- checker/global diagnostics in `ensureHasErrorsForState` and emit-blocked file
+  state; graph-stage error flags cover graph processing, config, syntactic parse
+  diagnostics, and cached per-file diagnostics only;
+- package.json state reconstruction for non-incremental `--build` mode, which
+  currently fails explicitly in `GraphIncrementalBuilder.EmitBuildInfo`;
 - merged-symbol dependency discovery for module augmentations and alias-resolved
   const enums, which require checker symbol services and currently fail
   explicitly when encountered;
@@ -118,5 +137,4 @@ not replaced by test-only bridges:
   and `getDiagnostics`); copying a diagnostic chain containing repopulation
   metadata fails explicitly;
 - JavaScript `checkJs` mode classification, JSON emit-path comparison, content
-  mappers, project references, `emitFilesHandler`, and build-info file
-  read/write orchestration.
+  mappers, project references, and `emitFilesHandler`.

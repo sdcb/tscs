@@ -17,6 +17,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
 	tsjson "github.com/microsoft/TypeScript/tsc/internal/json"
+	"github.com/microsoft/TypeScript/tsc/internal/outputpaths"
 	"github.com/microsoft/TypeScript/tsc/internal/tsoptions"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
@@ -33,6 +34,10 @@ type oracleRequest struct {
 	Options            map[string]bool `json:"options"`
 	QueryPaths         []string        `json:"queryPaths"`
 	Scenario           string          `json:"scenario"`
+	ConfigFilePath     string          `json:"configFilePath"`
+	OutDir             string          `json:"outDir"`
+	RootDir            string          `json:"rootDir"`
+	TsBuildInfoFile    string          `json:"tsBuildInfoFile"`
 }
 
 type scenarioOutput struct {
@@ -170,17 +175,49 @@ func run(request oracleRequest) oracleResponse {
 		response.Output = core.Version()
 	case "scenario":
 		response.Data = mustJSON(runScenario(request.Scenario))
+	case "buildInfoName":
+		options := &core.CompilerOptions{}
+		if value, ok := request.Options["incremental"]; ok {
+			options.Incremental = tristate(value)
+		}
+		if value, ok := request.Options["composite"]; ok {
+			options.Composite = tristate(value)
+		}
+		if value, ok := request.Options["build"]; ok {
+			options.Build = tristate(value)
+		}
+		if request.ConfigFilePath != "" {
+			options.ConfigFilePath = tspath.RootedFilePathFromNormalized(request.ConfigFilePath)
+		}
+		if request.OutDir != "" {
+			options.OutDir = tspath.RootedDirectoryPathFromNormalized(request.OutDir)
+		}
+		if request.RootDir != "" {
+			options.RootDir = tspath.RootedDirectoryPathFromNormalized(request.RootDir)
+		}
+		if request.TsBuildInfoFile != "" {
+			options.TsBuildInfoFile = tspath.RootedFilePathFromNormalized(request.TsBuildInfoFile)
+		}
+		response.Output = outputpaths.GetBuildInfoFileName(options, tspath.CaseSensitive).AsString()
 	default:
 		fatalf("unknown request kind %q", request.Kind)
 	}
 	return response
 }
 
+func tristate(value bool) core.Tristate {
+	if value {
+		return core.TSTrue
+	}
+	return core.TSFalse
+}
+
 func runScenario(name string) scenarioOutput {
 	isolated := name == "isolated-change"
 	assumeDirect := name == "assume-direct"
 	packageJson := name == "package-json-change"
-	typescriptProgram := name == "typescript-program-change"
+	optionChange := name == "option-change"
+	typescriptProgram := name == "typescript-program-change" || optionChange
 	tsconfig := `{"compilerOptions":{"incremental":true,"noEmit":true,"target":"es2015","declaration":true,"declarationMap":true`
 	if isolated {
 		tsconfig += `,"isolatedModules":true`
@@ -190,6 +227,9 @@ func runScenario(name string) scenarioOutput {
 	}
 	if packageJson {
 		tsconfig += `,"module":"node16","moduleResolution":"node16"`
+	}
+	if optionChange {
+		tsconfig += `,"sourceMap":false`
 	}
 	include := "*.d.ts"
 	if typescriptProgram {
@@ -214,12 +254,15 @@ func runScenario(name string) scenarioOutput {
 		files["/project/package.json"] = `{"type":"module"}`
 	}
 
-	cold, err := buildScenarioProgram(files, nil)
+	cold, err := buildScenarioProgram(files, nil, false)
 	must(err)
 	if diagnostics := scenarioDiagnostics(cold); len(diagnostics) != 0 {
 		fatalf("scenario %s diagnostics: %v", name, diagnostics)
 	}
 	coldText := emitScenarioBuildInfo(cold)
+	if coldText == "" {
+		fatalf("cold scenario %s did not emit build info", name)
+	}
 
 	warmFiles := maps.Clone(files)
 	switch name {
@@ -235,17 +278,29 @@ func runScenario(name string) scenarioOutput {
 		warmFiles["/project/package.json"] = `{"type":"commonjs"}`
 	case "typescript-program-change":
 		warmFiles["/project/a.ts"] += "\n// dependency edit\n"
+	case "option-change":
+		warmFiles["/project/tsconfig.json"] = strings.Replace(
+			warmFiles["/project/tsconfig.json"],
+			`"sourceMap":false`,
+			`"sourceMap":true`,
+			1,
+		)
+	case "restart-unchanged":
+	case "delete-add":
+		delete(warmFiles, "/project/c.d.ts")
+		warmFiles["/project/d.d.ts"] = "import { B } from \"./b\";\nexport interface D extends B {}\n"
 	default:
 		fatalf("unknown scenario %q", name)
 	}
+	warmFiles["/project/tsconfig.tsbuildinfo"] = coldText
 
-	warmProgram, err := buildScenarioProgram(warmFiles, cold)
+	warmProgram, err := buildScenarioProgram(warmFiles, nil, true)
 	must(err)
 	warmProgramText := emitScenarioBuildInfo(warmProgram)
 
 	warmCollectText := warmProgramText
-	if !typescriptProgram {
-		warmCollect, err := buildScenarioProgram(warmFiles, cold)
+	if !typescriptProgram && name != "restart-unchanged" {
+		warmCollect, err := buildScenarioProgram(warmFiles, nil, true)
 		must(err)
 		_ = warmCollect.GetSemanticDiagnostics(context.Background(), nil)
 		warmCollectText = emitScenarioBuildInfo(warmCollect)
@@ -277,7 +332,11 @@ func scenarioDiagnostics(program *incremental.Program) []string {
 	return result
 }
 
-func buildScenarioProgram(files map[string]string, old *incremental.Program) (*incremental.Program, error) {
+func buildScenarioProgram(
+	files map[string]string,
+	old *incremental.Program,
+	restore bool,
+) (*incremental.Program, error) {
 	fs := vfstest.FromMap(files, tspath.CaseSensitive)
 	config, diagnostics := tsoptions.GetParsedCommandLineOfConfigFile(
 		"/project/tsconfig.json",
@@ -296,6 +355,12 @@ func buildScenarioProgram(files map[string]string, old *incremental.Program) (*i
 		nil,
 		nil,
 	)
+	if restore {
+		old = incremental.ReadBuildInfoProgram(config, incremental.NewBuildInfoReader(host), host)
+		if old == nil {
+			return nil, fmt.Errorf("restored incremental program was not created")
+		}
+	}
 	program, err := compiler.NewProgram(context.Background(), compiler.ProgramOptions{
 		Config: config,
 		Host:   host,
@@ -318,9 +383,6 @@ func emitScenarioBuildInfo(program *incremental.Program) string {
 	})
 	if result != nil && len(result.Diagnostics) != 0 {
 		fatalf("incremental scenario emit diagnostics: %v", result.Diagnostics)
-	}
-	if resultText == "" {
-		fatalf("incremental scenario did not emit build info")
 	}
 	return resultText
 }
