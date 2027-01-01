@@ -1,0 +1,15 @@
+{
+  "assemblyName": "ObjectsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "core/scriptkind.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
