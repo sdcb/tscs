@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "microsoft/TypeScript",
+    "tag": "v7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+    "upstream": ".reference/TypeScript/tsc/internal",
+    "harness": "eng/oracle/parse-js"
+  },
+  "sampleCount": 776,
+  "totalBytes": 86806,
+  "canonicalManifestSha256": "9cda6b17fe7ccb5dfc5b860d1c668bb6714bfaca91cd9ac22ea09704a5964f26",
+  "categoryCounts": {
+    "api-decoder-jsx": 1,
+    "fourslash": 739,
+    "fuzz": 3,
+    "parser-commonjs": 20,
+    "parser-jsdoc": 3,
+    "parser-jsdoc-augments": 10
+  },
+  "scriptKindCounts": {
+    "cjs": 5,
+    "js": 751,
+    "jsx": 16,
+    "mjs": 4
+  }
+}
