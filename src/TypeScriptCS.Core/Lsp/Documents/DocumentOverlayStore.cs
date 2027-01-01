@@ -85,13 +85,13 @@ internal sealed class DocumentOverlayStore
         {
             var result = new FileChangeSummary();
             var newOverlays = new Dictionary<PathKey, Overlay>(_overlays);
-            var fileEventMap = new Dictionary<RootedFilePath, FileEvents>();
+            var fileEventMap = new Dictionary<DocumentUri, FileEvents>();
 
             if (changes is not null)
             {
                 foreach (FileChange change in changes)
                 {
-                    RootedFilePath uri = change.FileName;
+                    DocumentUri uri = change.URI;
                     if (fileEventMap.TryGetValue(uri, out FileEvents? existing) && existing.OpenChange is not null)
                     {
                         throw new InvalidOperationException("should see no changes after open");
@@ -108,7 +108,7 @@ internal sealed class DocumentOverlayStore
 
                     if (!result.IncludesWatchChangeOutsideNodeModules
                         && change.Kind.IsWatchKind()
-                        && !uri.AsString().Contains("/node_modules/", StringComparison.Ordinal))
+                        && !uri.Value.Contains("/node_modules/", StringComparison.Ordinal))
                     {
                         result.IncludesWatchChangeOutsideNodeModules = true;
                     }
@@ -181,9 +181,9 @@ internal sealed class DocumentOverlayStore
                 }
             }
 
-            foreach ((RootedFilePath uri, FileEvents events) in fileEventMap)
+            foreach ((DocumentUri uri, FileEvents events) in fileEventMap)
             {
-                PathKey path = _caseSensitivity.PathKey(uri.AsPath());
+                PathKey path = uri.PathKey(_caseSensitivity);
                 newOverlays.TryGetValue(path, out Overlay? o);
 
                 if (events.SaveObserved
@@ -216,11 +216,11 @@ internal sealed class DocumentOverlayStore
                     ScriptKind scriptKind = DocumentMetadata.LanguageKindToScriptKind(events.OpenChange.LanguageKind);
                     if (scriptKind == ScriptKind.Unknown)
                     {
-                        scriptKind = DocumentMetadata.GetScriptKindFromFileName(uri);
+                        scriptKind = DocumentMetadata.GetScriptKindFromFileName(uri.FileName());
                     }
 
                     newOverlays[path] = new Overlay(
-                        uri,
+                        uri.FileName(),
                         events.OpenChange.Content,
                         events.OpenChange.Version,
                         scriptKind);

@@ -29,7 +29,7 @@ internal sealed class ContentChangeInput
 internal sealed class FileChangeInput
 {
     public int Kind { get; set; }
-    public string FileName { get; set; } = string.Empty;
+    public string Uri { get; set; } = string.Empty;
     public int Version { get; set; }
     public string Content { get; set; } = string.Empty;
     public string LanguageKind { get; set; } = string.Empty;
@@ -55,6 +55,91 @@ internal sealed class ScenarioInput
 internal sealed class OracleRequest
 {
     public ScenarioInput[] Scenarios { get; set; } = [];
+    public UriCaseInput[] UriCases { get; set; } = [];
+    public SnapshotScenarioInput[] SnapshotScenarios { get; set; } = [];
+}
+
+internal sealed class UriCaseInput
+{
+    public string Name { get; set; } = string.Empty;
+    public string Operation { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public string CaseSensitivity { get; set; } = "insensitive";
+}
+
+internal sealed class UriCaseOutput
+{
+    public string Name { get; set; } = string.Empty;
+    public string Normalized { get; set; } = string.Empty;
+    public bool Error { get; set; }
+    public string Path { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string PathKey { get; set; } = string.Empty;
+    public string RoundTrip { get; set; } = string.Empty;
+    public string FileNameToUri { get; set; } = string.Empty;
+    public string PathToUri { get; set; } = string.Empty;
+    public string DynamicUri { get; set; } = string.Empty;
+    public bool DynamicOk { get; set; }
+}
+
+internal sealed class SnapshotBatchInput
+{
+    public FileChangeInput[]? Changes { get; set; }
+    public Dictionary<string, string>? DiskWrites { get; set; }
+    public string[] Inspect { get; set; } = [];
+}
+
+internal sealed class SnapshotScenarioInput
+{
+    public string Name { get; set; } = string.Empty;
+    public string PositionEncoding { get; set; } = "utf-16";
+    public string CaseSensitivity { get; set; } = "insensitive";
+    public Dictionary<string, string>? InitialDisk { get; set; }
+    public SnapshotBatchInput[] Batches { get; set; } = [];
+}
+
+internal sealed class SnapshotFileOutput
+{
+    public string Path { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public int Kind { get; set; }
+    public bool MatchesDiskText { get; set; }
+    public bool IsOverlay { get; set; }
+    public int Token { get; set; }
+    public int[] LineStarts { get; set; } = [];
+}
+
+internal sealed class SnapshotInspectOutput
+{
+    public string Path { get; set; } = string.Empty;
+    public bool Exists { get; set; }
+    public bool IsOpen { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public int Kind { get; set; }
+    public bool MatchesDiskText { get; set; }
+    public bool IsOverlay { get; set; }
+    public int Token { get; set; }
+    public int[] LineStarts { get; set; } = [];
+}
+
+internal sealed class SnapshotBatchOutput
+{
+    public bool Panicked { get; set; }
+    public SummaryOutput Summary { get; set; } = new();
+    public bool SnapshotChanged { get; set; }
+    public SnapshotFileOutput[] CacheFiles { get; set; } = [];
+    public SnapshotFileOutput[] Overlays { get; set; } = [];
+    public SnapshotInspectOutput[] Files { get; set; } = [];
+}
+
+internal sealed class SnapshotScenarioOutput
+{
+    public string Name { get; set; } = string.Empty;
+    public SnapshotBatchOutput[] Batches { get; set; } = [];
 }
 
 internal sealed class SummaryOutput
@@ -112,4 +197,6 @@ internal sealed class OracleEnvelope
 {
     public string GoVersion { get; set; } = string.Empty;
     public ScenarioOutput[] Results { get; set; } = [];
+    public UriCaseOutput[] UriResults { get; set; } = [];
+    public SnapshotScenarioOutput[] SnapshotResults { get; set; } = [];
 }

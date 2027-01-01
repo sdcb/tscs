@@ -94,6 +94,18 @@ internal sealed class Converters
         return new Converters(positionEncoding, getLineMap);
     }
 
+    /// <summary>Converts a rooted file name to its protocol document URI.</summary>
+    internal static DocumentUri FileNameToDocumentURI(RootedFilePath fileName)
+    {
+        return ProtocolUri.PathToDocumentURI(fileName.AsPath());
+    }
+
+    /// <summary>Converts a rooted path to its protocol document URI.</summary>
+    internal static DocumentUri PathToDocumentURI(RootedPath rootedPath)
+    {
+        return ProtocolUri.PathToDocumentURI(rootedPath);
+    }
+
     /// <summary>Converts a source range to an LSP range, mapping virtual text back to original text when needed.</summary>
     internal (Range Range, Fidelity Fidelity) ToLSPRange(Script script, TextRange textRange)
     {
@@ -152,6 +164,41 @@ internal sealed class Converters
     internal (Position Position, Fidelity Fidelity) ToLSPPositionForFeature(SourceFile script, TextPos position, Feature feature)
     {
         return ToLSPPositionForFeature(new SourceFileScript(script), position, feature);
+    }
+
+    /// <summary>Converts a source range and original file name to a protocol location.</summary>
+    internal (Location Location, Fidelity Fidelity) ToLSPLocation(Script script, TextRange range)
+    {
+        (Range lspRange, Fidelity fidelity) = ToLSPRange(script, range);
+        return (
+            new Location
+            {
+                Uri = FileNameToDocumentURI(script.OriginalFileName()),
+                Range = lspRange,
+            },
+            fidelity);
+    }
+
+    /// <summary>Converts a source range and original file name to a protocol location.</summary>
+    internal (Location Location, Fidelity Fidelity) ToLSPLocation(SourceFile script, TextRange range)
+    {
+        return ToLSPLocation(new SourceFileScript(script), range);
+    }
+
+    /// <summary>Converts a feature-filtered source range and original file name to a protocol location.</summary>
+    internal (Location Location, Fidelity Fidelity) ToLSPLocationForFeature(
+        Script script,
+        TextRange range,
+        Feature feature)
+    {
+        (Range lspRange, Fidelity fidelity) = ToLSPRangeForFeature(script, range, feature);
+        return (
+            new Location
+            {
+                Uri = FileNameToDocumentURI(script.OriginalFileName()),
+                Range = lspRange,
+            },
+            fidelity);
     }
 
     /// <summary>Converts an LSP range to feature-filtered UTF-8 spans in one script.</summary>

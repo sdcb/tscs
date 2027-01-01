@@ -6,17 +6,27 @@ TypeScript v7.1.2 at commit
 
 - `.reference/TypeScript/tsc/internal/project/overlayfs.go`
 - `.reference/TypeScript/tsc/internal/project/filechange.go`
+- `.reference/TypeScript/tsc/internal/project/snapshotfs.go`
+- `.reference/TypeScript/tsc/internal/project/snapshot.go`
 - `.reference/TypeScript/tsc/internal/lsp/lsproto/lsp_generated.go`
 - `.reference/TypeScript/tsc/internal/ls/lsconv/converters.go` for language-kind mapping
 - `.reference/TypeScript/tsc/internal/core/core.go` for extension fallback
 
 `DocumentOverlayStore` applies batched open, close, change, save, and watched-file
-events. Incremental changes use the protocol converters from `Lsp.Protocol`, so
-UTF-8 and UTF-16 ranges, CRLF line endings, and sequential edits in one change
-event all operate on the current document text. Versions are stored as signed
-32-bit values exactly as supplied. Content edits invalidate `MatchesDiskText`;
-save and watch events recompute it from the host file; closing removes the overlay.
+events keyed by protocol `DocumentUri`. Equivalent URI spellings share the same
+canonical path key. Incremental changes use the protocol converters from
+`Lsp.Protocol`, so UTF-8 and UTF-16 ranges, CRLF line endings, and sequential
+edits in one change event all operate on the current document text. Versions
+are stored as signed 32-bit values exactly as supplied. Content edits invalidate
+`MatchesDiskText`; save and watch events recompute it from the host file; closing
+removes the overlay.
 
-This slice is keyed by rooted file paths. LSP URI normalization, xxh3 parse-cache
-digests, virtual overlay directory enumeration, and project snapshots are outside
-this slice.
+`DocumentSnapshotBuilder` and `DocumentSnapshotStore` add copy-on-write host file
+caches, forced reloads, cache invalidation, dirty-file filtering, and upstream
+open/close-to-change conversion. Finalized snapshots are immutable and numbered
+monotonically, so older snapshots retain their versions, overlays, and file
+handle identities.
+
+xxh3 parse-cache digests, cached directory enumeration, node_modules realpath
+aliases, content-mapper watch filtering, project collections, and a protocol
+server are outside this slice.

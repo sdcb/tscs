@@ -162,6 +162,26 @@ internal readonly struct TextEdit : IEquatable<TextEdit>, IComparable<TextEdit>
     public static bool operator !=(TextEdit left, TextEdit right) => !left.Equals(right);
 }
 
+/// <summary>Describes a document location as a URI and a protocol range.</summary>
+internal readonly struct Location : IEquatable<Location>
+{
+    /// <summary>Gets or inits the target document URI.</summary>
+    internal DocumentUri Uri { get; init; }
+
+    /// <summary>Gets or inits the range within the target document.</summary>
+    internal Range Range { get; init; }
+
+    public bool Equals(Location other) => Uri.Equals(other.Uri) && Range.Equals(other.Range);
+
+    public override bool Equals(object? obj) => obj is Location other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Uri, Range);
+
+    public static bool operator ==(Location left, Location right) => left.Equals(right);
+
+    public static bool operator !=(Location left, Location right) => !left.Equals(right);
+}
+
 /// <summary>Provides the free comparison helpers from the upstream lsproto utility file.</summary>
 internal static class ProtocolUtil
 {

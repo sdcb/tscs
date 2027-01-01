@@ -5,6 +5,7 @@
 // set merging, and threshold checks using rooted file paths as document identity.
 
 using TypeScriptCS.Collections;
+using TypeScriptCS.Lsp.Protocol;
 using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Lsp.Documents;
@@ -37,8 +38,8 @@ internal sealed class FileChange
     /// <summary>Gets or inits the kind of change.</summary>
     internal FileChangeKind Kind { get; init; }
 
-    /// <summary>Gets or inits the rooted file name that identifies the document.</summary>
-    internal RootedFilePath FileName { get; init; }
+    /// <summary>Gets or inits the protocol URI that identifies the document.</summary>
+    internal DocumentUri URI { get; init; }
 
     /// <summary>Gets or inits the document version; only set for open and change events.</summary>
     internal int Version { get; init; }
@@ -59,25 +60,25 @@ internal sealed class FileChangeSummary
     private const int ExcessiveChangeThreshold = 1000;
 
     /// <summary>Gets or sets the single newly opened file, or the default path when none opened.</summary>
-    internal RootedFilePath Opened { get; set; }
+    internal DocumentUri Opened { get; set; }
 
     /// <summary>Gets or sets the file reopened while already open, or the default path when none reopened.</summary>
-    internal RootedFilePath Reopened { get; set; }
+    internal DocumentUri Reopened { get; set; }
 
     /// <summary>Gets or sets the files whose overlays were closed.</summary>
-    internal Set<RootedFilePath> Closed { get; init; } = new();
+    internal Set<DocumentUri> Closed { get; set; } = new();
 
     /// <summary>Gets or sets the files whose visible content changed.</summary>
-    internal Set<RootedFilePath> Changed { get; init; } = new();
+    internal Set<DocumentUri> Changed { get; set; } = new();
 
     /// <summary>Gets or sets the files created outside any overlay.</summary>
-    internal Set<RootedFilePath> Created { get; init; } = new();
+    internal Set<DocumentUri> Created { get; set; } = new();
 
     /// <summary>Gets or sets the files deleted outside any overlay.</summary>
-    internal Set<RootedFilePath> Deleted { get; init; } = new();
+    internal Set<DocumentUri> Deleted { get; set; } = new();
 
     /// <summary>Gets or sets the files with disk changes, including changes hidden by overlays.</summary>
-    internal Set<RootedFilePath> DiskChanged { get; init; } = new();
+    internal Set<DocumentUri> DiskChanged { get; set; } = new();
 
     /// <summary>Gets or sets whether a watched change occurred outside node_modules.</summary>
     internal bool IncludesWatchChangeOutsideNodeModules { get; set; }
@@ -92,11 +93,11 @@ internal sealed class FileChangeSummary
         {
             Opened = Opened,
             Reopened = Reopened,
-            Closed = Closed.Clone() ?? new Set<RootedFilePath>(),
-            Changed = Changed.Clone() ?? new Set<RootedFilePath>(),
-            Created = Created.Clone() ?? new Set<RootedFilePath>(),
-            Deleted = Deleted.Clone() ?? new Set<RootedFilePath>(),
-            DiskChanged = DiskChanged.Clone() ?? new Set<RootedFilePath>(),
+            Closed = Closed.Clone() ?? new Set<DocumentUri>(),
+            Changed = Changed.Clone() ?? new Set<DocumentUri>(),
+            Created = Created.Clone() ?? new Set<DocumentUri>(),
+            Deleted = Deleted.Clone() ?? new Set<DocumentUri>(),
+            DiskChanged = DiskChanged.Clone() ?? new Set<DocumentUri>(),
             IncludesWatchChangeOutsideNodeModules = IncludesWatchChangeOutsideNodeModules,
             InvalidateAll = InvalidateAll,
         };
@@ -150,17 +151,17 @@ internal sealed class FileChangeSummary
         }
     }
 
-    private static void UnionInto(Set<RootedFilePath> destination, Set<RootedFilePath> source)
+    private static void UnionInto(Set<DocumentUri> destination, Set<DocumentUri> source)
     {
-        HashSet<RootedFilePath>? keys = source.Keys();
+        HashSet<DocumentUri>? keys = source.Keys();
         if (keys is null)
         {
             return;
         }
 
-        foreach (RootedFilePath path in keys)
+        foreach (DocumentUri uri in keys)
         {
-            destination.Add(path);
+            destination.Add(uri);
         }
     }
 }

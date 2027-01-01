@@ -85,28 +85,46 @@ internal sealed class Overlay : FileHandle, Script
 /// <summary>Represents immutable host file content loaded without an editor overlay.</summary>
 internal sealed class CachedFile : FileHandle
 {
-    private readonly Lazy<LSPLineMapType> _lspLineMap;
+    private string _content;
+    private Lazy<LSPLineMapType> _lspLineMap;
 
-    private CachedFile(RootedFilePath fileName, string content)
+    internal CachedFile(RootedFilePath fileName, string content)
     {
         FileName = fileName;
-        Content = content;
+        _content = content;
         _lspLineMap = new Lazy<LSPLineMapType>(() => LSPLineMapType.ComputeLSPLineStarts(content));
     }
 
     public RootedFilePath FileName { get; }
 
-    public string Content { get; }
+    public string Content
+    {
+        get => _content;
+        internal set
+        {
+            _content = value;
+            _lspLineMap = new Lazy<LSPLineMapType>(() => LSPLineMapType.ComputeLSPLineStarts(value));
+        }
+    }
 
     public int Version => 0;
 
-    public bool MatchesDiskText => true;
+    public bool MatchesDiskText => !NeedsReload;
 
     public bool IsOverlay => false;
 
     public ScriptKind Kind => DocumentMetadata.GetScriptKindFromFileName(FileName);
 
     public LSPLineMapType LSPLineMap() => _lspLineMap.Value;
+
+    /// <summary>Gets or sets whether this cached content must be reloaded from the layer below.</summary>
+    internal bool NeedsReload { get; set; }
+
+    /// <summary>Returns a clean copy with a fresh lazy line map, matching upstream cachedFile.Clone.</summary>
+    internal CachedFile Clone()
+    {
+        return new CachedFile(FileName, _content);
+    }
 
     /// <summary>Creates a cached handle for a host file.</summary>
     internal static FileHandle NewCachedFileHandle(RootedFilePath fileName, string content)
