@@ -52,6 +52,21 @@ internal sealed class BinaryExpressionParseDependencies
 
 internal partial class Parser
 {
+    private static readonly BinaryExpressionParseDependencies DirectBinaryExpressionDependencies = new(
+        ParseOrdinaryBinaryOperand,
+        ThrowParseTypeNotIntegrated,
+        CheckOrdinaryBinaryJSSyntax,
+        CheckOrdinaryBinaryCommonJSModuleIndicator);
+
+    /// <summary>
+    /// Parses a binary expression using the real node parsers available in the mainline for
+    /// ordinary identifiers, literals, and keyword-expression operands.
+    /// </summary>
+    internal Node ParseBinaryExpressionOrHigher(OperatorPrecedence precedence)
+    {
+        return ParseBinaryExpressionOrHigher(precedence, DirectBinaryExpressionDependencies);
+    }
+
     /// <summary>
     /// Parses a unary expression followed by binary operators that bind before
     /// <paramref name="precedence"/>.
@@ -64,6 +79,18 @@ internal partial class Parser
         int pos = NodePos();
         Node leftOperand = dependencies.ParseUnaryExpressionOrHigher(this);
         return ParseBinaryExpressionRest(precedence, leftOperand, pos, dependencies);
+    }
+
+    /// <summary>
+    /// Consumes binary operators that bind before <paramref name="precedence"/> around an
+    /// already parsed ordinary left operand.
+    /// </summary>
+    internal Node ParseBinaryExpressionRest(
+        OperatorPrecedence precedence,
+        Node leftOperand,
+        int pos)
+    {
+        return ParseBinaryExpressionRest(precedence, leftOperand, pos, DirectBinaryExpressionDependencies);
     }
 
     /// <summary>
@@ -199,6 +226,17 @@ internal partial class Parser
     }
 
     /// <summary>
+    /// Creates and finishes a satisfies expression using the active JavaScript syntax path.
+    /// </summary>
+    internal Node MakeSatisfiesExpression(Node expression, Node typeNode)
+    {
+        return MakeSatisfiesExpression(
+            expression,
+            typeNode,
+            DirectBinaryExpressionDependencies.CheckJSSyntax);
+    }
+
+    /// <summary>
     /// Creates and finishes a satisfies expression, then runs the neighboring JavaScript syntax check.
     /// </summary>
     internal Node MakeSatisfiesExpression(
@@ -212,6 +250,14 @@ internal partial class Parser
     }
 
     /// <summary>
+    /// Creates and finishes an as expression using the active JavaScript syntax path.
+    /// </summary>
+    internal Node MakeAsExpression(Node left, Node right)
+    {
+        return MakeAsExpression(left, right, DirectBinaryExpressionDependencies.CheckJSSyntax);
+    }
+
+    /// <summary>
     /// Creates and finishes an as expression, then runs the neighboring JavaScript syntax check.
     /// </summary>
     internal Node MakeAsExpression(
@@ -222,6 +268,23 @@ internal partial class Parser
         ArgumentNullException.ThrowIfNull(checkJSSyntax);
         Node result = FinishNode(Factory.NewAsExpression(left, right), left.Pos());
         return checkJSSyntax(this, result);
+    }
+
+    /// <summary>
+    /// Creates and finishes a binary expression using the active CommonJS indicator path.
+    /// </summary>
+    internal Node MakeBinaryExpression(
+        Node left,
+        Node operatorToken,
+        Node right,
+        int pos)
+    {
+        return MakeBinaryExpression(
+            left,
+            operatorToken,
+            right,
+            pos,
+            DirectBinaryExpressionDependencies.CheckCommonJSModuleIndicator);
     }
 
     /// <summary>
@@ -269,5 +332,88 @@ internal partial class Parser
                 DiagnosticMessages.AnUnaryExpressionWithThe0OperatorIsNotAllowedInTheLeftHandSideOfAnExponentiationExpressionConsiderEnclosingTheExpressionInParentheses,
                 ScannerClass.TokenToString(unaryOperator));
         }
+    }
+
+    /// <summary>
+    /// Parses the operand forms already supplied by NodeParsing, while rejecting unary,
+    /// parenthesized, member, call, and update forms that belong to neighboring parser slices.
+    /// </summary>
+    private static Node ParseOrdinaryBinaryOperand(Parser parser)
+    {
+        Node operand;
+        switch (parser.Token)
+        {
+            case Kind.StringLiteral:
+            case Kind.NumericLiteral:
+            case Kind.BigIntLiteral:
+            case Kind.RegularExpressionLiteral:
+            case Kind.NoSubstitutionTemplateLiteral:
+                operand = parser.ParseLiteralExpression();
+                break;
+            case Kind.ThisKeyword:
+            case Kind.SuperKeyword:
+            case Kind.NullKeyword:
+            case Kind.TrueKeyword:
+            case Kind.FalseKeyword:
+                operand = parser.ParseKeywordExpression();
+                break;
+            default:
+                if (!parser.IsIdentifier())
+                {
+                    throw new NotSupportedException(
+                        $"ParseUnaryExpressionOrHigher is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
+                }
+
+                operand = parser.ParseIdentifier();
+                break;
+        }
+
+        switch (parser.Token)
+        {
+            case Kind.DotToken:
+            case Kind.QuestionDotToken:
+            case Kind.OpenBracketToken:
+            case Kind.OpenParenToken:
+            case Kind.PlusPlusToken:
+            case Kind.MinusMinusToken:
+            case Kind.ExclamationToken:
+            case Kind.NoSubstitutionTemplateLiteral:
+            case Kind.TemplateHead:
+            case Kind.TemplateMiddle:
+            case Kind.TemplateTail:
+                throw new NotSupportedException(
+                    $"ParseLeftHandSideExpressionOrHigher is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
+        }
+
+        return operand;
+    }
+
+    private static Node ThrowParseTypeNotIntegrated(Parser parser)
+    {
+        throw new NotSupportedException(
+            $"ParseType is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
+    }
+
+    private static Node CheckOrdinaryBinaryJSSyntax(Parser parser, Node node)
+    {
+        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
+            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
+        {
+            return node;
+        }
+
+        throw new NotSupportedException("CheckJSSyntax is not integrated yet for JavaScript files.");
+    }
+
+    private static Node CheckOrdinaryBinaryCommonJSModuleIndicator(Parser parser, Node node)
+    {
+        if (parser.CommonJSModuleIndicator is not null
+            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
+        {
+            return node;
+        }
+
+        throw new NotSupportedException(
+            "CheckCommonJSModuleIndicator is not integrated yet for JavaScript files.");
     }
 }

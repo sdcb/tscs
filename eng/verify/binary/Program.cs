@@ -40,11 +40,12 @@ internal static class Program
             VerifyOracleCases(cases, responses);
 
             VerifyStoppingAndContextRules();
+            VerifyDirectEntryIntegration();
             VerifyInvalidExponentiationDiagnostics();
             VerifyDependencyInjection();
 
             await Console.Out.WriteLineAsync(
-                $"PASS ReScanGreaterThanToken, {cases.Count} upstream differential binary-expression cases, context/ASI rules, invalid exponentiation diagnostics, and callback ordering");
+                $"PASS ReScanGreaterThanToken, {cases.Count} upstream differential binary-expression cases ({cases.Count(item => item.UseDirectEntry)} direct-entry), context/ASI rules, direct/dependency entry checks, invalid exponentiation diagnostics, and callback ordering");
             return 0;
         }
         catch (Exception exception)
@@ -144,19 +145,19 @@ internal static class Program
     {
         return
         [
-            new("precedence-add-mul", "a + b * c", WrapperKind.Variable, true),
+            new("precedence-add-mul", "a + b * c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("precedence-paren", "(a + b) * c", WrapperKind.Variable, true),
-            new("precedence-mul-add", "a * b + c", WrapperKind.Variable, true),
-            new("assoc-subtract", "a - b - c", WrapperKind.Variable, true),
-            new("assoc-exponent", "a ** b ** c", WrapperKind.Variable, true),
-            new("assoc-exponent-mixed", "a * b ** c ** d / e", WrapperKind.Variable, true),
-            new("precedence-chain", "a || b && c | d ^ e & f == g < h << i + j * k ** m", WrapperKind.Variable, true),
-            new("precedence-logical", "a && b || c && d", WrapperKind.Variable, true),
-            new("precedence-equality", "a == b === c != d !== e", WrapperKind.Variable, true),
-            new("precedence-relational", "a instanceof b in c", WrapperKind.Variable, true),
-            new("rescan-shift", "a >>> b >> c << d", WrapperKind.Variable, true),
-            new("rescan-greater-equals", "a >= b > c", WrapperKind.Variable, true),
-            new("rescan-mixed", "a >= b >> c >>> d", WrapperKind.Variable, true),
+            new("precedence-mul-add", "a * b + c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("assoc-subtract", "a - b - c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("assoc-exponent", "a ** b ** c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("assoc-exponent-mixed", "a * b ** c ** d / e", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("precedence-chain", "a || b && c | d ^ e & f == g < h << i + j * k ** m", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("precedence-logical", "a && b || c && d", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("precedence-equality", "a == b === c != d !== e", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("precedence-relational", "a instanceof b in c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("rescan-shift", "a >>> b >> c << d", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("rescan-greater-equals", "a >= b > c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("rescan-mixed", "a >= b >> c >>> d", WrapperKind.Variable, true, UseDirectEntry: true),
             new("unary-operands", "a + +b * -c", WrapperKind.Variable, true),
             new("unary-parenthesized", "( -a ) ** b", WrapperKind.Variable, true),
             new("exponent-unary-rhs", "a ** -b", WrapperKind.Variable, true),
@@ -176,13 +177,21 @@ internal static class Program
             new("satisfies-before-higher-op", "a + b satisfies T * c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskToken),
             new("satisfies-before-equal-exponent", "a ** b satisfies T ** c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskAsteriskToken),
             new("prefix-update-as-exponent", "++a as T ** b", WrapperKind.Variable, true),
-            new("literal-bigint", "a + 1_000n ** 2 ** 3", WrapperKind.Variable, true),
-            new("comment-ranges", "/* lead */ a + /* mid */ b * c", WrapperKind.Variable, true),
-            new("jsdoc-range", "/** doc */ a + b", WrapperKind.Variable, true),
-            new("utf8-offsets", "é + \"😀\" * 0x1_f", WrapperKind.Variable, true),
-            new("linebreak-binary", "a\n+ b", WrapperKind.Variable, true),
-            new("comment-linebreak-binary", "a /* newline\n*/ >= b", WrapperKind.Variable, true),
-            new("disallow-in-context", "a + b * c", WrapperKind.ForDisallowIn, true),
+            new("literal-bigint", "a + 1_000n ** 2 ** 3", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("comment-ranges", "/* lead */ a + /* mid */ b * c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("jsdoc-range", "/** doc */ a + b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("utf8-offsets", "é + \"😀\" * 0x1_f", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("linebreak-binary", "a\n+ b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("comment-linebreak-binary", "a /* newline\n*/ >= b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("disallow-in-context", "a + b * c", WrapperKind.ForDisallowIn, true, UseDirectEntry: true),
+            new("direct-numeric-literals", "1 + 2 * 3 ** 4", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-string-literals", "\"hello\" + \"😀\"", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-keyword-expressions", "true && false || null", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-this-instanceof", "this instanceof Object", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-contextual-identifiers", "async + await", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-template-literal", "`hello` + name", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-in-operator", "a in b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-mixed-literals", "a + \"x\" * 2n", WrapperKind.Variable, true, UseDirectEntry: true),
         ];
     }
 
@@ -326,7 +335,9 @@ internal static class Program
             };
 
             Parser parser = CreateParser(item.Source, item.ScriptKind, initialFlags);
-            Node actualNode = parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest, Dependencies);
+            Node actualNode = item.UseDirectEntry
+                ? parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest)
+                : parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest, Dependencies);
             Require(parser.Token == item.ExpectedNextToken,
                 $"Unexpected next token for {item.Id}: expected {item.ExpectedNextToken}, received {parser.Token}.");
 
@@ -511,6 +522,159 @@ internal static class Program
             visited++;
         });
         Require(visited == 4, $"Contextual binary expression produced {visited} nodes instead of 4.");
+    }
+
+    private static void VerifyDirectEntryIntegration()
+    {
+        Parser identifierParser = CreateParser("a + b * c");
+        Node identifierResult = identifierParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(identifierResult.Kind == Kind.BinaryExpression
+            && identifierResult.Pos() == 0
+            && identifierResult.End() == 9
+            && identifierParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not parse the ordinary identifier expression.");
+        Require(identifierParser.IdentifierCount == 3,
+            $"Direct binary entry did not use real identifier parsing; count={identifierParser.IdentifierCount}.");
+
+        Parser awaitParser = CreateParser("async + await");
+        _ = awaitParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(awaitParser.StatementHasAwaitIdentifier,
+            "Direct binary entry did not preserve NewIdentifier's await-identifier state.");
+
+        Parser restParser = CreateParser("a + b * c");
+        int restPos = restParser.NodePos();
+        Node left = restParser.ParseIdentifier();
+        Node restResult = restParser.ParseBinaryExpressionRest(
+            OperatorPrecedence.Lowest,
+            left,
+            restPos);
+        Require(restResult.Kind == Kind.BinaryExpression
+            && restResult.Pos() == 0
+            && restResult.End() == 9
+            && restParser.Token == Kind.EndOfFile,
+            "Direct ParseBinaryExpressionRest entry failed for an already parsed identifier.");
+
+        Parser makeParser = CreateParser("a + b");
+        Node makeLeft = makeParser.ParseIdentifier();
+        Node makeOperator = makeParser.ParseTokenNode();
+        Node makeRight = makeParser.ParseIdentifier();
+        Node made = makeParser.MakeBinaryExpression(makeLeft, makeOperator, makeRight, 0);
+        Require(made.Kind == Kind.BinaryExpression
+            && made.Pos() == 0
+            && made.End() == 5
+            && ReferenceEquals(makeLeft.Parent, made)
+            && ReferenceEquals(makeOperator.Parent, made)
+            && ReferenceEquals(makeRight.Parent, made),
+            "Direct MakeBinaryExpression entry did not finish and parent the binary node.");
+
+        Parser assertionParser = CreateParser("a T");
+        Node expression = assertionParser.ParseIdentifier();
+        Node typeNode = assertionParser.ParseIdentifier();
+        Node asExpression = assertionParser.MakeAsExpression(expression, typeNode);
+        Require(asExpression.Kind == Kind.AsExpression
+            && asExpression.Pos() == 0
+            && asExpression.End() == 3
+            && ReferenceEquals(expression.Parent, asExpression)
+            && ReferenceEquals(typeNode.Parent, asExpression),
+            "Direct MakeAsExpression entry did not finish and parent the assertion node.");
+
+        Parser satisfiesParser = CreateParser("a T");
+        Node satisfiesExpressionNode = satisfiesParser.ParseIdentifier();
+        Node satisfiesTypeNode = satisfiesParser.ParseIdentifier();
+        Node satisfies = satisfiesParser.MakeSatisfiesExpression(satisfiesExpressionNode, satisfiesTypeNode);
+        Require(satisfies.Kind == Kind.SatisfiesExpression
+            && satisfies.Pos() == 0
+            && satisfies.End() == 3
+            && ReferenceEquals(satisfiesExpressionNode.Parent, satisfies)
+            && ReferenceEquals(satisfiesTypeNode.Parent, satisfies),
+            "Direct MakeSatisfiesExpression entry did not finish and parent the assertion node.");
+
+        ExpectDirectEntryNotSupported("-a + b", "ParseUnaryExpressionOrHigher");
+        ExpectDirectEntryNotSupported("(a + b) * c", "ParseUnaryExpressionOrHigher");
+        ExpectDirectEntryNotSupported("a.b + c", "ParseLeftHandSideExpressionOrHigher");
+        ExpectDirectEntryNotSupported("a() + c", "ParseLeftHandSideExpressionOrHigher");
+        ExpectDirectEntryNotSupported("a++ ** b", "ParseLeftHandSideExpressionOrHigher");
+        ExpectDirectEntryNotSupported("a! + b", "ParseLeftHandSideExpressionOrHigher");
+        ExpectDirectEntryNotSupported("a as T", "ParseType");
+        ExpectDirectEntryNotSupported("a satisfies T", "ParseType");
+
+        Parser jsParser = CreateParser("a + b", "js");
+        bool javascriptRejected = false;
+        try
+        {
+            _ = jsParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        }
+        catch (NotSupportedException exception)
+        {
+            Require(exception.Message.Contains("CheckCommonJSModuleIndicator", StringComparison.Ordinal),
+                $"Unexpected JavaScript direct-entry failure: {exception.Message}");
+            javascriptRejected = true;
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidDataException($"Unexpected JavaScript direct-entry exception: {exception.Message}");
+        }
+
+        if (!javascriptRejected)
+        {
+            throw new InvalidDataException("JavaScript direct entry unexpectedly accepted an unguarded CommonJS path.");
+        }
+
+        Parser jsAssertionParser = CreateParser("a", "js");
+        Node jsExpression = jsAssertionParser.ParseIdentifier();
+        ExpectDirectNodeCheckNotSupported(jsAssertionParser, jsExpression, "CheckJSSyntax", checkAsExpression: true);
+
+        Parser jsJSDocParser = CreateParser("a", "js", NodeFlags.JSDoc);
+        Node jsJSDocExpression = jsJSDocParser.ParseIdentifier();
+        Node jsJSDocAssertion = jsJSDocParser.MakeAsExpression(jsJSDocExpression, jsJSDocExpression);
+        Require(jsJSDocAssertion.Kind == Kind.AsExpression,
+            "Direct JavaScript syntax path did not preserve the JSDoc/Reparsed early return.");
+
+        Parser jsKnownIndicatorParser = CreateParser("a + b", "js");
+        jsKnownIndicatorParser.CommonJSModuleIndicator = jsKnownIndicatorParser.Factory.NewIdentifier("exports");
+        Node jsKnownIndicatorResult = jsKnownIndicatorParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(jsKnownIndicatorResult.Kind == Kind.BinaryExpression
+            && jsKnownIndicatorParser.Token == Kind.EndOfFile,
+            "Direct JavaScript path did not preserve the existing CommonJS indicator early return.");
+    }
+
+    private static void ExpectDirectEntryNotSupported(string source, string expectedMessage)
+    {
+        Parser parser = CreateParser(source);
+        try
+        {
+            _ = parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        }
+        catch (NotSupportedException exception)
+        {
+            Require(exception.Message.Contains(expectedMessage, StringComparison.Ordinal),
+                $"Expected direct entry failure containing '{expectedMessage}' for '{source}', received: {exception.Message}");
+            return;
+        }
+
+        throw new InvalidDataException($"Direct entry did not reject unsupported input '{source}'.");
+    }
+
+    private static void ExpectDirectNodeCheckNotSupported(
+        Parser parser,
+        Node node,
+        string expectedMessage,
+        bool checkAsExpression)
+    {
+        try
+        {
+            _ = checkAsExpression
+                ? parser.MakeAsExpression(node, node)
+                : parser.MakeSatisfiesExpression(node, node);
+        }
+        catch (NotSupportedException exception)
+        {
+            Require(exception.Message.Contains(expectedMessage, StringComparison.Ordinal),
+                $"Expected callback failure containing '{expectedMessage}', received: {exception.Message}");
+            return;
+        }
+
+        throw new InvalidDataException("A direct JavaScript syntax check unexpectedly succeeded.");
     }
 
     private static void VerifyPrecedenceBoundary(
@@ -918,7 +1082,8 @@ internal static class Program
         WrapperKind Wrapper,
         bool RequireNoDiagnostics,
         string ScriptKind = "ts",
-        Kind ExpectedNextToken = Kind.EndOfFile);
+        Kind ExpectedNextToken = Kind.EndOfFile,
+        bool UseDirectEntry = false);
 
     private sealed class OracleRequest
     {
