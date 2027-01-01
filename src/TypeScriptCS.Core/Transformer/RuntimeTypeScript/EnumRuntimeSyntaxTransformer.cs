@@ -1,0 +1,805 @@
+// Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+// .reference/TypeScript/tsc/internal/transformers/tstransforms/runtimesyntax.go,
+// .reference/TypeScript/tsc/internal/transformers/tstransforms/utilities.go,
+// and .reference/TypeScript/tsc/internal/printer/{factory,namegenerator}.go.
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: translates the enum and const-enum runtime-syntax
+// path to C# using the shared Transformer, NodeFactory, NodeVisitor, and EmitContext.
+
+using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
+using TypeScriptCS.Printer.Emit;
+using TypeScriptCS.Transformer.Visitor;
+using AstTools = TypeScriptCS.Ast.Ast;
+using TransformerBase = TypeScriptCS.Transformer.Visitor.Transformer;
+
+namespace TypeScriptCS.Transformer.RuntimeTypeScript;
+
+/// <summary>
+/// Translates non-const enums and preserved const enums into immediately invoked
+/// function expressions, following the upstream runtime-syntax transformer.
+/// </summary>
+/// <remarks>
+/// This is the enum/const-enum slice of <c>RuntimeSyntaxTransformer</c>. Enum
+/// member constant values and export-container lookups are checker dependencies
+/// supplied through <see cref="IRuntimeSyntaxResolver"/>; this class does not
+/// evaluate constants or guess incremental values. Namespace/module lowering,
+/// parameter properties, class/constructor rewrites, import/export lowering, and
+/// the other runtime-syntax paths are intentionally not part of this slice and
+/// are rejected where they would affect enum semantics.
+/// </remarks>
+internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
+{
+    private readonly CompilerOptions _compilerOptions;
+    private readonly IRuntimeSyntaxResolver? _resolver;
+    private readonly Dictionary<Node, bool> _generatedIdentifiers = new(ReferenceEqualityComparer.Instance);
+    private Node? _parentNode;
+    private Node? _currentNode;
+    private Node? _currentSourceFile;
+    private Node? _currentScope;
+    private Dictionary<string, Node>? _currentScopeFirstDeclarationsOfName;
+    private Node? _currentEnum;
+    private Node? _currentNamespace;
+
+    /// <summary>
+    /// Initializes the enum runtime-syntax transformer with compiler options, an
+    /// optional checker resolver, and an optional shared emit context.
+    /// </summary>
+    internal EnumRuntimeSyntaxTransformer(
+        CompilerOptions compilerOptions,
+        IRuntimeSyntaxResolver? resolver = null,
+        EmitContext? emitContext = null)
+    {
+        ArgumentNullException.ThrowIfNull(compilerOptions);
+        _compilerOptions = compilerOptions;
+        _resolver = resolver;
+        NewTransformer(Visit, emitContext);
+    }
+
+    private EmitContext Context => EmitContext!;
+
+    private NodeFactory Nodes => Factory!;
+
+    private NodeVisitor Children => Visitor!;
+
+    /// <summary>
+    /// Pushes a child node onto the ancestor stack and returns the grandparent
+    /// node to restore later.
+    /// </summary>
+    private Node? PushNode(Node node)
+    {
+        Node? grandparentNode = _parentNode;
+        _parentNode = _currentNode;
+        _currentNode = node;
+        return grandparentNode;
+    }
+
+    /// <summary>Pops the current child and restores the recorded grandparent.</summary>
+    private void PopNode(Node? grandparentNode)
+    {
+        _currentNode = _parentNode;
+        _parentNode = grandparentNode;
+    }
+
+    /// <summary>Enters a lexical scope used for first-declaration tracking.</summary>
+    private (Node? SavedScope, Dictionary<string, Node>? SavedDeclarations) PushScope(Node node)
+    {
+        Node? savedCurrentScope = _currentScope;
+        Dictionary<string, Node>? savedDeclarations = _currentScopeFirstDeclarationsOfName;
+        switch (node.Kind)
+        {
+            case Kind.SourceFile:
+                _currentScope = node;
+                _currentSourceFile = node;
+                _currentScopeFirstDeclarationsOfName = null;
+                break;
+            case Kind.CaseBlock:
+            case Kind.ModuleBlock:
+            case Kind.Block:
+                _currentScope = node;
+                _currentScopeFirstDeclarationsOfName = null;
+                break;
+            case Kind.FunctionDeclaration:
+            case Kind.ClassDeclaration:
+            case Kind.VariableStatement:
+                RecordDeclarationInScope(node);
+                break;
+        }
+
+        return (savedCurrentScope, savedDeclarations);
+    }
+
+    /// <summary>Exits a lexical scope and restores its first-declaration map.</summary>
+    private void PopScope(Node? savedCurrentScope, Dictionary<string, Node>? savedDeclarations)
+    {
+        if (!ReferenceEquals(_currentScope, savedCurrentScope))
+        {
+            _currentScopeFirstDeclarationsOfName = savedDeclarations;
+        }
+
+        _currentScope = savedCurrentScope;
+    }
+
+    /// <summary>Visits one node of the source tree.</summary>
+    private Node? Visit(Node? input)
+    {
+        if (input is null)
+        {
+            return null;
+        }
+
+        Node node = input;
+        Node? grandparentNode = PushNode(node);
+        (Node? savedScope, Dictionary<string, Node>? savedDeclarations) = PushScope(node);
+        try
+        {
+            switch (node.Kind)
+            {
+                case Kind.EnumDeclaration:
+                    return VisitEnumDeclaration((EnumDeclaration)node);
+                case Kind.ModuleDeclaration:
+                {
+                    Node? savedNamespace = _currentNamespace;
+                    _currentNamespace = node;
+                    try
+                    {
+                        return Children.VisitEachChild(node);
+                    }
+                    finally
+                    {
+                        _currentNamespace = savedNamespace;
+                    }
+                }
+                case Kind.Identifier:
+                    return VisitIdentifier((Identifier)node);
+                case Kind.ShorthandPropertyAssignment:
+                    return VisitShorthandPropertyAssignment((ShorthandPropertyAssignment)node);
+                default:
+                    return Children.VisitEachChild(node);
+            }
+        }
+        finally
+        {
+            PopScope(savedScope, savedDeclarations);
+            PopNode(grandparentNode);
+        }
+    }
+
+    /// <summary>Records the first declaration of an identifier in the current scope.</summary>
+    private void RecordDeclarationInScope(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.VariableStatement:
+                if (((VariableStatement)node).DeclarationList is { } declarationList)
+                {
+                    RecordDeclarationInScope(declarationList);
+                }
+
+                return;
+            case Kind.VariableDeclarationList:
+            {
+                Node[]? declarations = ((VariableDeclarationList)node).Declarations?.Nodes;
+                if (declarations is not null)
+                {
+                    foreach (Node declaration in declarations)
+                    {
+                        RecordDeclarationInScope(declaration);
+                    }
+                }
+
+                return;
+            }
+            case Kind.ArrayBindingPattern:
+            case Kind.ObjectBindingPattern:
+            {
+                Node[]? elements = ((BindingPattern)node).Elements?.Nodes;
+                if (elements is not null)
+                {
+                    foreach (Node element in elements)
+                    {
+                        RecordDeclarationInScope(element);
+                    }
+                }
+
+                return;
+            }
+        }
+
+        Node? name = NodeAccessors.Name(node);
+        if (name is not null)
+        {
+            if (AstTools.IsIdentifier(name))
+            {
+                _currentScopeFirstDeclarationsOfName ??= new Dictionary<string, Node>(StringComparer.Ordinal);
+                string text = NodeAccessors.Text(name);
+                if (!_currentScopeFirstDeclarationsOfName.ContainsKey(text))
+                {
+                    _currentScopeFirstDeclarationsOfName[text] = node;
+                }
+            }
+            else if (AstTools.IsBindingPattern(name))
+            {
+                RecordDeclarationInScope(name);
+            }
+        }
+    }
+
+    /// <summary>Determines whether this is the first emitted declaration of its name in scope.</summary>
+    private bool IsFirstDeclarationInScope(Node node)
+    {
+        Node? name = NodeAccessors.Name(node);
+        if (name is not null && AstTools.IsIdentifier(name) && _currentScopeFirstDeclarationsOfName is not null)
+        {
+            string text = NodeAccessors.Text(name);
+            if (_currentScopeFirstDeclarationsOfName.TryGetValue(text, out Node? firstDeclaration))
+            {
+                return ReferenceEquals(firstDeclaration, node);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Determines whether a node is exported from the current namespace.</summary>
+    private bool IsExportOfNamespace(Node node)
+    {
+        return _currentNamespace is not null &&
+            (_currentScope is null || _currentScope.Kind != Kind.Block) &&
+            (node.ModifierFlags() & ModifierFlags.Export) != 0;
+    }
+
+    /// <summary>Gets an expression representing an enum member's property name.</summary>
+    private Node? GetExpressionForPropertyName(EnumMember member)
+    {
+        Node name = member.Name!;
+        switch (name.Kind)
+        {
+            case Kind.PrivateIdentifier:
+                return Nodes.NewIdentifier(string.Empty);
+            case Kind.ComputedPropertyName:
+                // Enums do not support computed properties, so use the
+                // expression part of the name as-is.
+                return Children.VisitNode(((ComputedPropertyName)name).Expression);
+            case Kind.Identifier:
+                return Nodes.NewStringLiteral(NodeAccessors.Text(name), TokenFlags.None);
+            case Kind.StringLiteral:
+                return Nodes.NewStringLiteral(NodeAccessors.Text(name), TokenFlags.None);
+            case Kind.NumericLiteral:
+                return Nodes.NewNumericLiteral(NodeAccessors.Text(name), TokenFlags.None);
+            default:
+                return name;
+        }
+    }
+
+    /// <summary>Gets an expression such as E["A"] referencing an enum member.</summary>
+    private Node GetEnumQualifiedElement(EnumDeclaration enumDeclaration, EnumMember member)
+    {
+        Node property = GetNamespaceQualifiedElement(
+            GetNamespaceContainerName(enumDeclaration),
+            GetExpressionForPropertyName(member)!);
+        Context.AddEmitFlags(
+            property,
+            EmitFlags.NoComments | EmitFlags.NoNestedComments | EmitFlags.NoSourceMap | EmitFlags.NoNestedSourceMaps);
+        return property;
+    }
+
+    /// <summary>
+    /// Gets the identifier referring to an enum from inside its declaration.
+    /// Upstream's name generator resolves enum-node generated names to the enum's
+    /// own name; this C# slice materializes that resolved identifier directly.
+    /// </summary>
+    private Identifier GetNamespaceContainerName(Node node)
+    {
+        if (node.Kind == Kind.EnumDeclaration && ((EnumDeclaration)node).Name is Identifier name)
+        {
+            return NewGeneratedIdentifierForName(name.Text);
+        }
+
+        throw new NotSupportedException(
+            "Generated namespace/module container names require the full runtime-syntax namespace transform.");
+    }
+
+    /// <summary>Gets a qualified property access such as ns.name.</summary>
+    private Node GetNamespaceQualifiedProperty(Identifier ns, Identifier name, bool allowSourceMaps)
+    {
+        return GetNamespaceMemberName(ns, name, allowComments: true, allowSourceMaps);
+    }
+
+    /// <summary>Gets an indexed access such as ns[name].</summary>
+    private Node GetNamespaceQualifiedElement(Identifier ns, Node expression)
+    {
+        Node qualifiedName = Nodes.NewElementAccessExpression(ns, null, expression, NodeFlags.None);
+        Context.AssignCommentAndSourceMapRanges(qualifiedName, expression);
+        return qualifiedName;
+    }
+
+    /// <summary>Gets an expression referring to a declaration, qualified for namespace exports.</summary>
+    private Node GetExportQualifiedReferenceToDeclaration(Node node)
+    {
+        if (IsExportOfNamespace(node))
+        {
+            return GetExternalModuleOrNamespaceExportName(
+                GetNamespaceContainerName(_currentNamespace!),
+                node,
+                allowComments: false,
+                allowSourceMaps: true);
+        }
+
+        return GetDeclarationNameEx(node, allowComments: false, allowSourceMaps: true);
+    }
+
+    /// <summary>Adds a leading variable declaration for a declaration when required.</summary>
+    private bool AddVarForDeclaration(List<Node> statements, Node node)
+    {
+        RecordDeclarationInScope(node);
+        if (!IsFirstDeclarationInScope(node))
+        {
+            return false;
+        }
+
+        // var name;
+        Node name = GetLocalNameEx(node, allowSourceMaps: true);
+        Node varDecl = Nodes.NewVariableDeclaration(name, null, null, null);
+        NodeFlags varFlags = ReferenceEquals(_currentScope, _currentSourceFile) ? NodeFlags.None : NodeFlags.Let;
+        Node varDecls = Nodes.NewVariableDeclarationList(Nodes.NewNodeList([varDecl]), varFlags);
+
+        // Replicate modifierVisitor: strip decorators, TypeScript modifiers,
+        // and export when inside a namespace.
+        ModifierFlags modifierMask = ~(ModifierFlags.TypeScriptModifier | ModifierFlags.Decorator);
+        if (_currentNamespace is not null)
+        {
+            modifierMask &= ~ModifierFlags.Export;
+        }
+
+        ModifierList? modifiers = ModifierVisitor.ExtractModifiers(
+            Context,
+            NodeAccessors.Modifiers(node),
+            modifierMask);
+        Node varStatement = Nodes.NewVariableStatement(modifiers, varDecls);
+
+        Context.SetOriginal(varDecl, node);
+        Context.SetOriginal(varStatement, node);
+
+        // Match the source-map and comment placement of the upstream emitter.
+        if (AstTools.IsEnumDeclaration(node))
+        {
+            Context.SetSourceMapRange(varDecls, node.Loc);
+        }
+        else
+        {
+            Context.SetSourceMapRange(varStatement, node.Loc);
+        }
+
+        Context.SetCommentRange(varStatement, node.Loc);
+        Context.AddEmitFlags(varStatement, EmitFlags.NoTrailingComments);
+        statements.Add(varStatement);
+        return true;
+    }
+
+    /// <summary>Visits and transforms one enum declaration.</summary>
+    private Node VisitEnumDeclaration(EnumDeclaration node)
+    {
+        if (_currentNamespace is not null)
+        {
+            throw new NotSupportedException(
+                "Enum declarations inside namespace/module bodies require the namespace runtime-syntax path, " +
+                "which is not implemented in this slice.");
+        }
+
+        if (!ShouldEmitEnumDeclaration(node))
+        {
+            return Context.NewNotEmittedStatement(node);
+        }
+
+        var statements = new List<Node>();
+
+        // If needed, emit var name; before the enum closure.
+        bool varAdded = AddVarForDeclaration(statements, node);
+
+        // A leading variable suppresses leading comments on the enum body,
+        // except for top-level System-module output.
+        EmitFlags emitFlags = EmitFlags.None;
+        if (varAdded &&
+            (_compilerOptions.GetEmitModuleKind() != ModuleKind.System ||
+             !ReferenceEquals(_currentScope, _currentSourceFile)))
+        {
+            emitFlags |= EmitFlags.NoLeadingComments;
+        }
+
+        // x || (x = {})
+        Node enumArg = NewLogicalOrExpression(
+            GetExportQualifiedReferenceToDeclaration(node),
+            NewAssignmentExpression(
+                GetExportQualifiedReferenceToDeclaration(node),
+                Nodes.NewObjectLiteralExpression(Nodes.NewNodeList([]), false)));
+
+        if (IsExportOfNamespace(node))
+        {
+            // x = (exports.x || (exports.x = {})).
+            Node localName = GetLocalNameEx(node, allowSourceMaps: true);
+            enumArg = NewAssignmentExpression(localName, enumArg);
+        }
+
+        // (function (name) { ... })(name || (name = {}))
+        Identifier enumParamName = NewGeneratedNameForNode(node);
+        Context.SetSourceMapRange(enumParamName, ((Identifier)node.Name!).Loc);
+
+        Node enumParam = Nodes.NewParameterDeclaration(null, null, enumParamName, null, null, null);
+        Node enumBody = TransformEnumBody(node);
+        Node enumFunc = Nodes.NewFunctionExpression(
+            null,
+            null,
+            null,
+            null,
+            Nodes.NewNodeList([enumParam]),
+            null,
+            null,
+            enumBody);
+        Node enumCall = Nodes.NewCallExpression(
+            Nodes.NewParenthesizedExpression(enumFunc),
+            null,
+            null,
+            Nodes.NewNodeList([enumArg]),
+            NodeFlags.None);
+        Node enumStatement = Nodes.NewExpressionStatement(enumCall);
+        Context.SetOriginal(enumStatement, node);
+        Context.AssignCommentAndSourceMapRanges(enumStatement, node);
+        Context.AddEmitFlags(enumStatement, emitFlags);
+
+        statements.Add(enumStatement);
+        return Nodes.NewSyntaxList(statements.ToArray());
+    }
+
+    /// <summary>Transforms the body of an enum declaration.</summary>
+    private Block TransformEnumBody(EnumDeclaration node)
+    {
+        Node? savedCurrentEnum = _currentEnum;
+        _currentEnum = node;
+        try
+        {
+            // Visit the children first so enum-member references are rewritten.
+            var visited = (EnumDeclaration)Children.VisitEachChild(node)!;
+
+            var statements = new List<Node>();
+            Node[] members = visited.Members?.Nodes ?? [];
+            for (int index = 0; index < members.Length; index++)
+            {
+                TransformEnumMember(statements, visited, index);
+            }
+
+            NodeList statementList = Nodes.NewNodeList(statements.ToArray());
+            statementList.Loc = visited.Members!.Loc;
+            return (Block)Nodes.NewBlock(statementList, true);
+        }
+        finally
+        {
+            _currentEnum = savedCurrentEnum;
+        }
+    }
+
+    /// <summary>Transforms one visited enum member into an expression statement.</summary>
+    private void TransformEnumMember(List<Node> statements, EnumDeclaration enumDeclaration, int index)
+    {
+        Node memberNode = enumDeclaration.Members!.Nodes![index];
+        var member = (EnumMember)memberNode;
+
+        Node? savedParent = _parentNode;
+        _parentNode = _currentNode;
+        _currentNode = memberNode;
+        try
+        {
+            // E[E["A"] = x] = "A";
+            Node? expression = member.Initializer;
+            bool useExplicitReverseMapping = false;
+
+            Node? parseNode = Context.ParseNode(memberNode);
+            if (_resolver is null)
+            {
+                throw new InvalidOperationException(
+                    "Enum transformation requires a checker-backed IRuntimeSyntaxResolver for enum member values.");
+            }
+
+            if (parseNode is null)
+            {
+                throw new InvalidOperationException("Enum member has no parsed original node for checker lookup.");
+            }
+
+            RuntimeEnumMemberValue result = _resolver.GetEnumMemberValue(parseNode);
+            switch (result.Value)
+            {
+                case JsNum.Number number:
+                    expression = ConstantExpression(number) ?? expression;
+                    useExplicitReverseMapping = true;
+                    break;
+                case string text:
+                    expression = ConstantExpression(text) ?? expression;
+                    break;
+                default:
+                    if (expression is null)
+                    {
+                        expression = NewVoidZeroExpression();
+                    }
+
+                    useExplicitReverseMapping = !result.IsSyntacticallyString;
+                    break;
+            }
+
+            // Define the enum member property.
+            Node valueExpression = NewAssignmentExpression(
+                GetEnumQualifiedElement(enumDeclaration, member),
+                expression!);
+
+            if (useExplicitReverseMapping)
+            {
+                // E[E["A"] = 0] = "A";
+                valueExpression = NewAssignmentExpression(
+                    Nodes.NewElementAccessExpression(
+                        GetNamespaceContainerName(enumDeclaration),
+                        null,
+                        valueExpression,
+                        NodeFlags.None),
+                    GetExpressionForPropertyName(member)!);
+            }
+
+            Node memberStatement = Nodes.NewExpressionStatement(valueExpression);
+            Context.AssignCommentAndSourceMapRanges(valueExpression, member);
+            Context.AssignCommentAndSourceMapRanges(memberStatement, member);
+            statements.Add(memberStatement);
+        }
+        finally
+        {
+            _currentNode = _parentNode;
+            _parentNode = savedParent;
+        }
+    }
+
+    /// <summary>Determines whether the enum declaration itself must be emitted.</summary>
+    private bool ShouldEmitEnumDeclaration(EnumDeclaration node)
+    {
+        return !AstTools.IsEnumConst(node) || _compilerOptions.ShouldPreserveConstEnums();
+    }
+
+    /// <summary>Visits an identifier and rewrites enum/member references when required.</summary>
+    private Node VisitIdentifier(Identifier node)
+    {
+        if (_parentNode is not null && TransformerUtilities.IsIdentifierReference(node, _parentNode))
+        {
+            return VisitExpressionIdentifier(node);
+        }
+
+        return node;
+    }
+
+    /// <summary>Rewrites references to an enclosing enum or namespace export.</summary>
+    private Node VisitExpressionIdentifier(Identifier node)
+    {
+        if ((_currentEnum is not null || _currentNamespace is not null) &&
+            !_generatedIdentifiers.ContainsKey(node) &&
+            (Context.EmitFlags(node) & EmitFlags.LocalName) == 0)
+        {
+            Node location = Context.MostOriginal(node)!;
+            Node? container = _resolver?.GetReferencedExportContainer(location, prefixLocals: false);
+            if (container is not null &&
+                (AstTools.IsEnumDeclaration(container) || AstTools.IsModuleDeclaration(container)))
+            {
+                Identifier containerName = GetNamespaceContainerName(container);
+                Node memberName = node.Clone(Nodes)!;
+                Context.SetEmitFlags(memberName, EmitFlags.NoComments | EmitFlags.NoSourceMap);
+
+                Node expression = GetNamespaceMemberName(
+                    containerName,
+                    (Identifier)memberName,
+                    allowComments: true,
+                    allowSourceMaps: true);
+                Context.AssignCommentAndSourceMapRanges(expression, node);
+                return expression;
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>Visits a shorthand property assignment inside an enum expression.</summary>
+    private Node VisitShorthandPropertyAssignment(ShorthandPropertyAssignment node)
+    {
+        Node name = NodeAccessors.Name(node)!;
+        Node exportedOrImportedName = VisitExpressionIdentifier((Identifier)name);
+        if (!ReferenceEquals(exportedOrImportedName, name))
+        {
+            Node expression = exportedOrImportedName;
+            if (node.ObjectAssignmentInitializer is not null)
+            {
+                Node equalsToken = node.EqualsToken ?? Nodes.NewToken(Kind.EqualsToken);
+                expression = Nodes.NewBinaryExpression(
+                    null,
+                    expression,
+                    null,
+                    equalsToken,
+                    Children.VisitNode(node.ObjectAssignmentInitializer));
+            }
+
+            Node updated = Nodes.NewPropertyAssignment(null, node.Name, null, null, expression);
+            updated.Loc = node.Loc;
+            Context.SetOriginal(updated, node);
+            Context.AssignCommentAndSourceMapRanges(updated, node);
+            return updated;
+        }
+
+        return Nodes.UpdateShorthandPropertyAssignment(
+            node,
+            null,
+            exportedOrImportedName,
+            null,
+            null,
+            node.EqualsToken,
+            Children.VisitNode(node.ObjectAssignmentInitializer));
+    }
+
+    /// <summary>Creates a constant expression matching the upstream helper.</summary>
+    private Node? ConstantExpression(object? value)
+    {
+        switch (value)
+        {
+            case string text:
+                return Nodes.NewStringLiteral(text, TokenFlags.None);
+            case JsNum.Number number:
+            {
+                if (number.IsInf())
+                {
+                    if (number.Value > 0)
+                    {
+                        return Nodes.NewIdentifier("Infinity");
+                    }
+
+                    return Nodes.NewPrefixUnaryExpression(Kind.MinusToken, Nodes.NewIdentifier("Infinity"));
+                }
+
+                if (number.IsNaN())
+                {
+                    return Nodes.NewIdentifier("NaN");
+                }
+
+                if (number.Value < 0)
+                {
+                    return Nodes.NewPrefixUnaryExpression(
+                        Kind.MinusToken,
+                        ConstantExpression(new JsNum.Number(-number.Value)));
+                }
+
+                return Nodes.NewNumericLiteral(number.ToString(), TokenFlags.None);
+            }
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Creates an upstream NewLogicalORExpression.</summary>
+    private Node NewLogicalOrExpression(Node left, Node right)
+    {
+        return Nodes.NewBinaryExpression(null, left, null, Nodes.NewToken(Kind.BarBarToken), right);
+    }
+
+    /// <summary>Creates an upstream NewAssignmentExpression.</summary>
+    private Node NewAssignmentExpression(Node left, Node right)
+    {
+        return Nodes.NewBinaryExpression(null, left, null, Nodes.NewToken(Kind.EqualsToken), right);
+    }
+
+    /// <summary>Creates an upstream NewVoidZeroExpression.</summary>
+    private Node NewVoidZeroExpression()
+    {
+        return Nodes.NewVoidExpression(Nodes.NewNumericLiteral("0", TokenFlags.None));
+    }
+
+    /// <summary>
+    /// Materializes the resolved name of a generated node identifier. For enums,
+    /// upstream's name generator returns the enum declaration name.
+    /// </summary>
+    private Identifier NewGeneratedNameForNode(Node node)
+    {
+        if (node.Kind == Kind.EnumDeclaration && ((EnumDeclaration)node).Name is Identifier name)
+        {
+            return NewGeneratedIdentifierForName(name.Text);
+        }
+
+        throw new NotSupportedException("Generated names are implemented only for enum declaration nodes in this slice.");
+    }
+
+    /// <summary>Tracks a synthesized identifier used as a generated name.</summary>
+    private Identifier NewGeneratedIdentifierForName(string text)
+    {
+        var identifier = (Identifier)Nodes.NewIdentifier(text);
+        _generatedIdentifiers[identifier] = true;
+        return identifier;
+    }
+
+    /// <summary>Gets a local name for a declaration.</summary>
+    private Node GetLocalNameEx(Node declaration, bool allowSourceMaps)
+    {
+        return GetName(declaration, EmitFlags.LocalName, allowComments: false, allowSourceMaps);
+    }
+
+    /// <summary>Gets an export name for a declaration.</summary>
+    private Node GetExportNameEx(Node declaration, bool allowComments, bool allowSourceMaps)
+    {
+        return GetName(declaration, EmitFlags.ExportName, allowComments, allowSourceMaps);
+    }
+
+    /// <summary>Gets the declaration name used during emit.</summary>
+    private Node GetDeclarationNameEx(Node declaration, bool allowComments, bool allowSourceMaps)
+    {
+        return GetName(declaration, EmitFlags.None, allowComments, allowSourceMaps);
+    }
+
+    /// <summary>Implements the upstream factory name-cloning rules used by enums.</summary>
+    private Node GetName(
+        Node declaration,
+        EmitFlags emitFlags,
+        bool allowComments,
+        bool allowSourceMaps)
+    {
+        Node? nodeName = AstTools.GetNameOfDeclaration(declaration);
+        if (nodeName is not null)
+        {
+            Node name = nodeName.Clone(Nodes)!;
+            if (!allowComments)
+            {
+                emitFlags |= EmitFlags.NoComments;
+            }
+
+            if (!allowSourceMaps)
+            {
+                emitFlags |= EmitFlags.NoSourceMap;
+            }
+
+            Context.AddEmitFlags(name, emitFlags);
+            return name;
+        }
+
+        return NewGeneratedNameForNode(declaration);
+    }
+
+    /// <summary>Gets a namespace/export-qualified member name.</summary>
+    private Node GetNamespaceMemberName(
+        Identifier ns,
+        Identifier name,
+        bool allowComments,
+        bool allowSourceMaps)
+    {
+        if (!_generatedIdentifiers.ContainsKey(name))
+        {
+            name = (Identifier)name.Clone(Nodes)!;
+        }
+
+        Node qualifiedName = Nodes.NewPropertyAccessExpression(ns, null, name, NodeFlags.None);
+        Context.AssignCommentAndSourceMapRanges(qualifiedName, name);
+        if (!allowComments)
+        {
+            Context.AddEmitFlags(qualifiedName, EmitFlags.NoComments);
+        }
+
+        if (!allowSourceMaps)
+        {
+            Context.AddEmitFlags(qualifiedName, EmitFlags.NoSourceMap);
+        }
+
+        return qualifiedName;
+    }
+
+    /// <summary>Gets an export name suitable for external modules or namespaces.</summary>
+    private Node GetExternalModuleOrNamespaceExportName(
+        Identifier? ns,
+        Node declaration,
+        bool allowComments,
+        bool allowSourceMaps)
+    {
+        if (ns is not null && AstTools.HasSyntacticModifier(declaration, ModifierFlags.Export))
+        {
+            Node declarationName = GetDeclarationNameEx(declaration, allowComments, allowSourceMaps);
+            return GetNamespaceMemberName(ns, (Identifier)declarationName, allowComments, allowSourceMaps);
+        }
+
+        return GetExportNameEx(declaration, allowComments, allowSourceMaps);
+    }
+}

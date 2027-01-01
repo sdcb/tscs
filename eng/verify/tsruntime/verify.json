@@ -1,0 +1,24 @@
+{
+  "assemblyName": "TypeScriptRuntimeVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/emitresolver.go",
+    "evaluator/evaluator.go",
+    "parser/parser.go",
+    "printer/printer.go",
+    "printer/emitcontext.go",
+    "transformers/transformer.go",
+    "transformers/modifiervisitor.go",
+    "transformers/tstransforms/typeeraser.go",
+    "transformers/tstransforms/runtimesyntax.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
