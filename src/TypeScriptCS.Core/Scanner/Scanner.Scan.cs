@@ -293,7 +293,7 @@ public partial class Scanner
                         if (isJSDoc)
                         {
                             _state.TokenFlags |= TokenFlagSet.PrecedingJSDocComment;
-                            ScanJSDocCommentForTags(TextSlice(_state.TokenStart, _state.Pos));
+                            ScanJSDocCommentForTags(SourceBytes().Slice(_state.TokenStart, _state.Pos - _state.TokenStart));
                         }
                         ProcessCommentDirective(lastLineStart, _state.Pos, true);
                         if (!commentClosed)

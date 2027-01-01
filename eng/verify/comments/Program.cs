@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Scanner;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
 
@@ -103,6 +104,11 @@ internal static class Program
             cases.Add(new TestCase(label, text, pos, trailing, limit));
         }
 
+        void AddBytes(string label, byte[] bytes, int pos, bool trailing, int limit = 0)
+        {
+            cases.Add(new TestCase(label, string.Empty, pos, trailing, limit, Convert.ToBase64String(bytes)));
+        }
+
         Add("int-min leading", "//a", int.MinValue, trailing: false);
         Add("int-max trailing", "//a", int.MaxValue, trailing: true);
         Add("past-eof leading", string.Empty, 1, trailing: false);
@@ -195,6 +201,26 @@ internal static class Program
         Add("early-stop leading two", "//a\n//b\n/*c*/", 0, trailing: false, limit: 2);
         Add("early-stop trailing one", " //a\r\n//b", 1, trailing: true, limit: 1);
         Add("early-stop adjacent block", "/*a*///b/*c*/", 0, trailing: false, limit: 2);
+
+        byte[][] byteCorpus =
+        [
+            new byte[] { (byte)' ', 0xFF, (byte)'/', (byte)'/', (byte)'a', 0xFF, (byte)'\n', (byte)'/', (byte)'*', 0x80, (byte)'*', (byte)'/' },
+            new byte[] { (byte)'#', (byte)'!', (byte)'n', (byte)'o', (byte)'d', (byte)'e', 0xFF, (byte)'\r', (byte)'\n', (byte)'/', (byte)'/', (byte)'x' },
+            new byte[] { 0xE2, 0x82, (byte)'/', (byte)'/', (byte)'a' },
+            new byte[] { 0xF0, 0x9F, 0x98, 0x80, (byte)'/', (byte)'/', (byte)'x' },
+            new byte[] { (byte)'/', (byte)'/', (byte)'a', (byte)'\r', (byte)'\n', 0xC0, 0xAF, (byte)'/', (byte)'*', (byte)'b', (byte)'*', (byte)'/' },
+        ];
+        for (int byteCaseIndex = 0; byteCaseIndex < byteCorpus.Length; byteCaseIndex++)
+        {
+            byte[] bytes = byteCorpus[byteCaseIndex];
+            for (int pos = -1; pos <= bytes.Length + 1; pos++)
+            {
+                AddBytes($"byte-corpus[{byteCaseIndex}] pos={pos}", bytes, pos, trailing: false);
+                AddBytes($"byte-corpus[{byteCaseIndex}] pos={pos}", bytes, pos, trailing: true);
+            }
+        }
+
+        AddBytes("raw-byte early-stop adjacent", byteCorpus[0], 2, trailing: false, limit: 1);
         return cases;
     }
 
@@ -244,6 +270,17 @@ internal static class Program
             ScannerClass.GetTrailingCommentRanges(factory, "//a\u2028//b", 0),
             new CommentRange(Kind.SingleLineCommentTrivia, 0, 3, true),
             new CommentRange(Kind.SingleLineCommentTrivia, 6, 9, false));
+
+        byte[] invalidComment = [(byte)'/', (byte)'/', (byte)'a', 0xFF, (byte)'\n'];
+        SourceTextBytes invalidView = SourceTextBytes.CopyFrom(invalidComment);
+        CheckRanges(
+            "known raw invalid bytes keep trailing comment offsets",
+            ScannerClass.GetLeadingCommentRanges(factory, invalidView, 0),
+            new CommentRange(Kind.SingleLineCommentTrivia, 0, 4, true));
+        CheckRanges(
+            "known raw invalid bytes in trailing mode",
+            ScannerClass.GetTrailingCommentRanges(factory, invalidView, 0),
+            new CommentRange(Kind.SingleLineCommentTrivia, 0, 4, true));
     }
 
     private static void CheckRanges(string label, IEnumerable<CommentRange> actual, params CommentRange[] expected)
@@ -311,6 +348,7 @@ internal static class Program
             package main
 
             import (
+                "encoding/base64"
                 "encoding/json"
                 "fmt"
                 "iter"
@@ -324,10 +362,11 @@ internal static class Program
             )
 
             type testCase struct {
-                Text     string `json:"text"`
-                Pos      int    `json:"pos"`
-                Trailing bool   `json:"trailing"`
-                Limit    int    `json:"limit"`
+                Text        string `json:"text"`
+                Pos         int    `json:"pos"`
+                Trailing    bool   `json:"trailing"`
+                Limit       int    `json:"limit"`
+                BytesBase64 string `json:"bytesBase64"`
             }
 
             type rangeResult struct {
@@ -347,11 +386,20 @@ internal static class Program
                 factory := &ast.NodeFactory{}
                 results := make([][]rangeResult, len(cases))
                 for index, tc := range cases {
+                    text := tc.Text
+                    if tc.BytesBase64 != "" {
+                        rawBytes, err := base64.StdEncoding.DecodeString(tc.BytesBase64)
+                        if err != nil {
+                            fmt.Fprintf(os.Stderr, "decode case %d bytes: %v\n", index, err)
+                            os.Exit(2)
+                        }
+                        text = string(rawBytes)
+                    }
                     var sequence iter.Seq[ast.CommentRange]
                     if tc.Trailing {
-                        sequence = GetTrailingCommentRanges(factory, tc.Text, tc.Pos)
+                        sequence = GetTrailingCommentRanges(factory, text, tc.Pos)
                     } else {
-                        sequence = GetLeadingCommentRanges(factory, tc.Text, tc.Pos)
+                        sequence = GetLeadingCommentRanges(factory, text, tc.Pos)
                     }
 
                     row := make([]rangeResult, 0)
@@ -640,9 +688,20 @@ internal static class Program
         for (int caseIndex = 0; caseIndex < cases.Count; caseIndex++)
         {
             TestCase testCase = cases[caseIndex];
-            IEnumerable<CommentRange> sequence = testCase.Trailing
-                ? ScannerClass.GetTrailingCommentRanges(factory, testCase.Text, testCase.Pos)
-                : ScannerClass.GetLeadingCommentRanges(factory, testCase.Text, testCase.Pos);
+            IEnumerable<CommentRange> sequence;
+            if (testCase.BytesBase64 is not null)
+            {
+                SourceTextBytes bytes = SourceTextBytes.CopyFrom(Convert.FromBase64String(testCase.BytesBase64));
+                sequence = testCase.Trailing
+                    ? ScannerClass.GetTrailingCommentRanges(factory, bytes, testCase.Pos)
+                    : ScannerClass.GetLeadingCommentRanges(factory, bytes, testCase.Pos);
+            }
+            else
+            {
+                sequence = testCase.Trailing
+                    ? ScannerClass.GetTrailingCommentRanges(factory, testCase.Text, testCase.Pos)
+                    : ScannerClass.GetLeadingCommentRanges(factory, testCase.Text, testCase.Pos);
+            }
 
             var actual = new List<OracleRange>();
             foreach (CommentRange range in sequence)
@@ -663,6 +722,7 @@ internal static class Program
             {
                 throw new InvalidDataException(
                     $"Mismatch for case {caseIndex} ({testCase.Label}, text={JsonSerializer.Serialize(testCase.Text)}, " +
+                    $"bytesBase64={testCase.BytesBase64 ?? "<none>"}, " +
                     $"pos={testCase.Pos}, trailing={testCase.Trailing}, limit={testCase.Limit}): " +
                     $"Go {FormatRanges(expectedRow)}; C# {FormatRanges(actual)}.");
             }
@@ -684,7 +744,8 @@ internal static class Program
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("pos")] int Pos,
         [property: JsonPropertyName("trailing")] bool Trailing,
-        [property: JsonPropertyName("limit")] int Limit);
+        [property: JsonPropertyName("limit")] int Limit,
+        [property: JsonPropertyName("bytesBase64")] string? BytesBase64 = null);
 
     private sealed record OracleRange(
         [property: JsonPropertyName("kind")] short Kind,

@@ -136,6 +136,18 @@ public partial class Scanner
         return _text;
     }
 
+    /// <summary>
+    /// Returns an immutable view of the scanner's current raw UTF-8 source bytes.
+    /// </summary>
+    /// <remarks>
+    /// The returned view keeps the immutable backing buffer alive even if the scanner
+    /// later replaces or resets its source. The scanner never mutates a published buffer.
+    /// </remarks>
+    internal SourceTextBytes SourceBytes()
+    {
+        return SourceTextBytes.Wrap(_utf8Text).Slice(0, _end);
+    }
+
     /// <summary>Returns the kind of the current token.</summary>
     public Kind Token()
     {
@@ -286,19 +298,29 @@ public partial class Scanner
     // Scans a JSDoc comment for @deprecated, @see, and @link tags, setting the appropriate token flags.
     internal void ScanJSDocCommentForTags(string commentText)
     {
+        ScanJSDocCommentForTags(SourceTextBytes.FromString(commentText));
+    }
+
+    // Scans raw UTF-8 comment bytes without decoding or allocating suffix substrings.
+    internal void ScanJSDocCommentForTags(SourceTextBytes commentText)
+    {
         while (true)
         {
-            int index = commentText.IndexOf('@', StringComparison.Ordinal);
+            int index = commentText.IndexOf((byte)'@');
             if (index < 0)
             {
                 return;
             }
-            commentText = commentText[(index + 1)..];
-            if ((_state.TokenFlags & TokenFlagSet.PrecedingJSDocWithDeprecated) == 0 && HasJSDocTag(commentText, "deprecated"))
+            commentText = commentText.Slice(index + 1);
+            if ((_state.TokenFlags & TokenFlagSet.PrecedingJSDocWithDeprecated) == 0 && HasJSDocTag(commentText, "deprecated"u8))
             {
                 _state.TokenFlags |= TokenFlagSet.PrecedingJSDocWithDeprecated;
             }
-            if ((_state.TokenFlags & TokenFlagSet.PrecedingJSDocWithSeeOrLink) == 0 && HasJSDocTag(commentText, "see", "link", "linkcode", "linkplain"))
+            if ((_state.TokenFlags & TokenFlagSet.PrecedingJSDocWithSeeOrLink) == 0 &&
+                (HasJSDocTag(commentText, "see"u8) ||
+                 HasJSDocTag(commentText, "link"u8) ||
+                 HasJSDocTag(commentText, "linkcode"u8) ||
+                 HasJSDocTag(commentText, "linkplain"u8)))
             {
                 _state.TokenFlags |= TokenFlagSet.PrecedingJSDocWithSeeOrLink;
             }
@@ -310,25 +332,18 @@ public partial class Scanner
         }
     }
 
-    private static bool HasJSDocTag(string text, params string[] tags)
+    private static bool HasJSDocTag(SourceTextBytes text, ReadOnlySpan<byte> tag)
     {
-        foreach (string tag in tags)
+        if (!text.AsSpan().StartsWith(tag))
         {
-            if (!text.StartsWith(tag, StringComparison.Ordinal))
-            {
-                continue;
-            }
-            if (text.Length == tag.Length)
-            {
-                return true;
-            }
-            char ch = text[tag.Length];
-            if (ch is ' ' or '\t' or '\n' or '\r' or '}' or '*')
-            {
-                return true;
-            }
+            return false;
         }
-        return false;
+        if (text.Length == tag.Length)
+        {
+            return true;
+        }
+        byte ch = text[tag.Length];
+        return ch is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or (byte)'}' or (byte)'*';
     }
 
     /// <summary>Sets the source text and resets token state while preserving scanner configuration.</summary>
@@ -901,8 +916,13 @@ public partial class Scanner
     /// <summary>Returns whether text at a UTF-8 byte position can begin trivia.</summary>
     internal static bool CouldStartTrivia(string text, int pos)
     {
-        byte[] bytes = ScannerUTF8.Encode(text);
-        byte ch = bytes[pos];
+        return CouldStartTrivia(SourceTextBytes.FromString(text), pos);
+    }
+
+    /// <summary>Returns whether a UTF-8 byte view can begin trivia at the supplied position.</summary>
+    internal static bool CouldStartTrivia(SourceTextBytes text, int pos)
+    {
+        byte ch = text[pos];
         return ch is (byte)'\r' or (byte)'\n' or (byte)'\t' or (byte)'\v' or (byte)'\f' or (byte)' ' or
             (byte)'/' or (byte)'<' or (byte)'|' or (byte)'=' or (byte)'>'
             ? true
@@ -914,6 +934,16 @@ public partial class Scanner
     /// <summary>Skips whitespace and trivia starting at a UTF-8 byte position.</summary>
     public static int SkipTrivia(string text, int pos)
     {
+        if (pos < 0)
+        {
+            return pos;
+        }
+        return SkipTriviaEx(SourceTextBytes.FromString(text), pos, null);
+    }
+
+    /// <summary>Skips whitespace and trivia in an immutable UTF-8 byte view.</summary>
+    internal static int SkipTrivia(SourceTextBytes text, int pos)
+    {
         return SkipTriviaEx(text, pos, null);
     }
 
@@ -924,13 +954,19 @@ public partial class Scanner
         {
             return pos;
         }
-        options ??= new SkipTriviaOptions();
-        byte[] bytes = ScannerUTF8.Encode(text);
-        return SkipTriviaEx(bytes, pos, options);
+        return SkipTriviaEx(SourceTextBytes.FromString(text), pos, options);
     }
 
-    private static int SkipTriviaEx(byte[] text, int pos, SkipTriviaOptions options)
+    /// <summary>Skips whitespace and trivia in an immutable UTF-8 byte view with explicit stopping options.</summary>
+    internal static int SkipTriviaEx(SourceTextBytes text, int pos, SkipTriviaOptions? options)
     {
+        if (pos < 0)
+        {
+            return pos;
+        }
+        bool stopAfterLineBreak = options?.StopAfterLineBreak ?? false;
+        bool stopAtComments = options?.StopAtComments ?? false;
+        bool inJSDoc = options?.InJSDoc ?? false;
         int textLen = text.Length;
         bool canConsumeStar = false;
         while (true)
@@ -950,11 +986,11 @@ public partial class Scanner
                     goto case '\n';
                 case '\n':
                     pos++;
-                    if (options.StopAfterLineBreak)
+                    if (stopAfterLineBreak)
                     {
                         return pos;
                     }
-                    canConsumeStar = options.InJSDoc;
+                    canConsumeStar = inJSDoc;
                     continue;
                 case '\t':
                 case '\v':
@@ -963,7 +999,7 @@ public partial class Scanner
                     pos++;
                     continue;
                 case '/':
-                    if (options.StopAtComments)
+                    if (stopAtComments)
                     {
                         return pos;
                     }
@@ -1043,10 +1079,15 @@ public partial class Scanner
     /// <summary>Returns whether a merge conflict marker starts at a UTF-8 byte position.</summary>
     internal static bool IsConflictMarkerTrivia(string text, int pos)
     {
-        return IsConflictMarkerTrivia(ScannerUTF8.Encode(text), pos);
+        return IsConflictMarkerTrivia(SourceTextBytes.FromString(text), pos);
     }
 
     private static bool IsConflictMarkerTrivia(byte[] text, int pos)
+    {
+        return IsConflictMarkerTrivia(SourceTextBytes.Wrap(text), pos);
+    }
+
+    private static bool IsConflictMarkerTrivia(SourceTextBytes text, int pos)
     {
         if (pos < 0)
         {
@@ -1084,10 +1125,15 @@ public partial class Scanner
     /// <summary>Scans one conflict marker and returns the next UTF-8 byte position.</summary>
     internal static int ScanConflictMarkerTrivia(string text, int pos, ErrorCallback? reportError = null)
     {
-        return ScanConflictMarkerTrivia(ScannerUTF8.Encode(text), pos, reportError);
+        return ScanConflictMarkerTrivia(SourceTextBytes.FromString(text), pos, reportError);
     }
 
     private static int ScanConflictMarkerTrivia(byte[] text, int pos, ErrorCallback? reportError)
+    {
+        return ScanConflictMarkerTrivia(SourceTextBytes.Wrap(text), pos, reportError);
+    }
+
+    private static int ScanConflictMarkerTrivia(SourceTextBytes text, int pos, ErrorCallback? reportError)
     {
         if (reportError is not null)
         {
@@ -1126,10 +1172,10 @@ public partial class Scanner
     /// <summary>Returns whether text begins with a shebang at byte position zero.</summary>
     internal static bool IsShebangTrivia(string text, int pos)
     {
-        return IsShebangTrivia(ScannerUTF8.Encode(text), pos);
+        return IsShebangTrivia(SourceTextBytes.FromString(text), pos);
     }
 
-    private static bool IsShebangTrivia(byte[] text, int pos)
+    internal static bool IsShebangTrivia(SourceTextBytes text, int pos)
     {
         if (text.Length < 2)
         {
@@ -1145,10 +1191,10 @@ public partial class Scanner
     /// <summary>Returns the UTF-8 byte position immediately after a shebang.</summary>
     internal static int ScanShebangTrivia(string text, int pos)
     {
-        return ScanShebangTrivia(ScannerUTF8.Encode(text), pos);
+        return ScanShebangTrivia(SourceTextBytes.FromString(text), pos);
     }
 
-    private static int ScanShebangTrivia(byte[] text, int pos)
+    internal static int ScanShebangTrivia(SourceTextBytes text, int pos)
     {
         pos += 2;
         while (pos < text.Length)
@@ -1166,12 +1212,16 @@ public partial class Scanner
     /// <summary>Returns the shebang including the opening #!, or an empty string.</summary>
     public static string GetShebang(string text)
     {
+        return GetShebang(SourceTextBytes.FromString(text));
+    }
+
+    internal static string GetShebang(SourceTextBytes text)
+    {
         if (!IsShebangTrivia(text, 0))
         {
             return string.Empty;
         }
-        byte[] bytes = ScannerUTF8.Encode(text);
-        int end = ScanShebangTrivia(bytes, 0);
-        return ScannerUTF8.Decode(bytes.AsSpan(0, end));
+        int end = ScanShebangTrivia(text, 0);
+        return ScannerUTF8.Decode(text.AsSpan(0, end));
     }
 }

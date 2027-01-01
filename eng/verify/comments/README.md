@@ -11,7 +11,8 @@ of `GetLeadingCommentRanges`, `GetTrailingCommentRanges`, `iterateCommentRanges`
 shebang helpers, then compares every returned kind, UTF-8 byte offset, newline flag, and
 early-termination prefix. The corpus covers bounds, shebangs, CR/LF/CRLF, Unicode line
 separators, non-ASCII whitespace, astral and unpaired-surrogate input, unterminated
-comments, adjacent comments, and deterministic mixed-token samples.
+comments, adjacent comments, deterministic mixed-token samples, and raw invalid UTF-8
+byte views transported to the Go oracle with Base64.
 
 Build and run from the repository root:
 
@@ -46,13 +47,31 @@ internal static IEnumerable<CommentRange> IterateCommentRanges(
     string text,
     int pos,
     bool trailing)
+
+internal static IEnumerable<CommentRange> GetLeadingCommentRanges(
+    NodeFactory factory,
+    SourceTextBytes text,
+    int pos)
+
+internal static IEnumerable<CommentRange> GetTrailingCommentRanges(
+    NodeFactory factory,
+    SourceTextBytes text,
+    int pos)
+
+internal static IEnumerable<CommentRange> IterateCommentRanges(
+    NodeFactory factory,
+    SourceTextBytes text,
+    int pos,
+    bool trailing)
 ```
 
 These are static members of the existing partial `TypeScriptCS.Scanner.Scanner` class,
 so `foreach (CommentRange commentRange in ScannerClass.GetTrailingCommentRanges(f, text, pos))`
 and the matching leading call are the direct C# forms of the Go calls in
-`GetJSDocCommentRanges`. Here `pos` is an inclusive UTF-8 byte offset, matching
-`node.Pos()` in Go and the `Pos` field of the real `Core.TextRange`.
+`GetJSDocCommentRanges`. The immutable `SourceTextBytes` overloads scan an existing raw
+UTF-8 view without encoding or copying it; the string overloads remain compatible and
+encode once lazily on enumeration. Here `pos` is an inclusive UTF-8 byte offset,
+matching `node.Pos()` in Go and the `Pos` field of the real `Core.TextRange`.
 
 ## Exact Go correspondence
 
@@ -66,7 +85,8 @@ and the matching leading call are the direct C# forms of the Go calls in
 | `stringutil.IsLineBreak` and `stringutil.IsWhiteSpaceLike` | `TypeScriptCS.StringUtil.StringUtil.IsLineBreak` and `IsWhiteSpaceLike` | Reused from the real string utility source. |
 | `ast.NodeFactory.NewCommentRange(...)` | `new CommentRange(kind, pos, end, hasTrailingNewLine)` | Uses the constructor on the real `Ast.CommentRange`; this slice does not redeclare the factory member. |
 
-Source text is encoded once with the real `ScannerUTF8.Encode`, rune sizes and invalid-byte
+String inputs are encoded once with the real `ScannerUTF8.Encode`; `SourceTextBytes`
+inputs retain their exact bytes and are never re-encoded. Rune sizes and invalid-byte
 behavior come from `ScannerUTF8.DecodeRune`, and multi-line closing delimiters are found
-on the encoded byte span. Returned positions therefore remain UTF-8 byte offsets even
-when the C# input contains multibyte characters or unpaired UTF-16 surrogates.
+on the byte span. Returned positions therefore remain raw UTF-8 byte offsets even for
+invalid byte sequences, multibyte characters, or unpaired UTF-16 surrogates.

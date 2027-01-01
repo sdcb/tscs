@@ -10,6 +10,7 @@ using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Scanner;
 using TypeScriptCS.TsPath;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
@@ -250,7 +251,7 @@ internal partial class Parser
     {
         IReadOnlyList<CommentDirective> directives = Scanner.CommentDirectives();
         result.CommentDirectives = directives.Count == 0 ? null : directives.ToArray();
-        result.Pragmas = GetCommentPragmas(Factory, SourceText);
+        result.Pragmas = GetCommentPragmas(Factory, Scanner.SourceBytes());
         ProcessPragmasIntoFields(result);
         result.SetDiagnostics(AttachFileToDiagnostics(_parseDiagnostics, result));
         result.SetJSDocDiagnostics(AttachFileToDiagnostics(_jsdocDiagnostics, result));
@@ -1017,13 +1018,14 @@ internal partial class Parser
             AstHelpers.IsStringLiteral(literalType.Literal);
     }
 
-    private static Pragma[]? GetCommentPragmas(NodeFactory factory, string sourceText)
+    internal static Pragma[]? GetCommentPragmas(NodeFactory factory, SourceTextBytes sourceText)
     {
-        byte[] sourceBytes = ScannerUTF8.Encode(sourceText);
         List<Pragma>? pragmas = null;
         foreach (CommentRange commentRange in ScannerClass.GetLeadingCommentRanges(factory, sourceText, 0))
         {
-            byte[] comment = sourceBytes[commentRange.Pos..commentRange.End];
+            ReadOnlySpan<byte> comment = sourceText.AsSpan(
+                commentRange.Pos,
+                commentRange.End - commentRange.Pos);
             foreach (Pragma pragma in ExtractPragmas(commentRange, comment))
             {
                 pragmas ??= [];
@@ -1034,7 +1036,7 @@ internal partial class Parser
         return pragmas?.ToArray();
     }
 
-    private static List<Pragma> ExtractPragmas(CommentRange commentRange, byte[] text)
+    private static List<Pragma> ExtractPragmas(CommentRange commentRange, ReadOnlySpan<byte> text)
     {
         if (commentRange.Kind == Kind.SingleLineCommentTrivia)
         {
@@ -1128,7 +1130,7 @@ internal partial class Parser
 
         if (commentRange.Kind == Kind.MultiLineCommentTrivia)
         {
-            byte[] pragmaText = TrimSuffix(text, "*/"u8);
+            ReadOnlySpan<byte> pragmaText = TrimSuffix(text, "*/"u8);
             int pos = 2;
             var pragmas = new List<Pragma>();
             while (true)
@@ -1160,7 +1162,7 @@ internal partial class Parser
                             ["factory"] = new PragmaArgument
                             {
                                 Name = "factory",
-                                Value = ScannerUTF8.Decode(pragmaText.AsSpan(start, argEnd - start)),
+                                Value = ScannerUTF8.Decode(pragmaText.Slice(start, argEnd - start)),
                                 TextRange = new TextRange(
                                     commentRange.Pos + start,
                                     commentRange.Pos + argEnd),
@@ -1316,12 +1318,12 @@ internal partial class Parser
         return result;
     }
 
-    private static bool Match(byte[] text, int pos, ReadOnlySpan<byte> value)
+    private static bool Match(ReadOnlySpan<byte> text, int pos, ReadOnlySpan<byte> value)
     {
-        return pos >= 0 && pos <= text.Length && text.AsSpan(pos).StartsWith(value);
+        return pos >= 0 && pos <= text.Length && text[pos..].StartsWith(value);
     }
 
-    private static int SkipBlanks(byte[] text, int pos)
+    private static int SkipBlanks(ReadOnlySpan<byte> text, int pos)
     {
         while (pos < text.Length && text[pos] is (byte)' ' or (byte)'\t')
         {
@@ -1331,7 +1333,7 @@ internal partial class Parser
         return pos;
     }
 
-    private static int SkipNonBlanks(byte[] text, int pos)
+    private static int SkipNonBlanks(ReadOnlySpan<byte> text, int pos)
     {
         while (pos < text.Length && text[pos] is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
         {
@@ -1341,22 +1343,22 @@ internal partial class Parser
         return pos;
     }
 
-    private static int SkipTo(byte[] text, int pos, byte value)
+    private static int SkipTo(ReadOnlySpan<byte> text, int pos, byte value)
     {
         if (pos >= text.Length)
         {
             return -1;
         }
 
-        int index = text.AsSpan(pos).IndexOf(value);
+        int index = text[pos..].IndexOf(value);
         return index < 0 ? -1 : pos + index;
     }
 
-    private static int LineEndPos(byte[] text, int pos)
+    private static int LineEndPos(ReadOnlySpan<byte> text, int pos)
     {
         while (pos < text.Length)
         {
-            (int ch, int size) = ScannerUTF8.DecodeRune(text.AsSpan(pos));
+            (int ch, int size) = ScannerUTF8.DecodeRune(text[pos..]);
             if (StringUtilities.IsLineBreak(ch) || size <= 0)
             {
                 return pos;
@@ -1368,7 +1370,7 @@ internal partial class Parser
         return text.Length;
     }
 
-    private static string ExtractName(byte[] text, int pos)
+    private static string ExtractName(ReadOnlySpan<byte> text, int pos)
     {
         int start = pos;
         while (pos < text.Length && IsAsciiNameByte(text[pos]))
@@ -1384,7 +1386,7 @@ internal partial class Parser
         return value is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z' or (byte)'-';
     }
 
-    private static string DecodeAsciiLower(byte[] text, int start, int end)
+    private static string DecodeAsciiLower(ReadOnlySpan<byte> text, int start, int end)
     {
         if (end == start)
         {
@@ -1402,7 +1404,7 @@ internal partial class Parser
     }
 
     private static bool ExtractQuotedString(
-        byte[] text,
+        ReadOnlySpan<byte> text,
         int pos,
         out string value,
         out int valueStart,
@@ -1438,13 +1440,13 @@ internal partial class Parser
 
         valueEnd = pos;
         closingQuotePos = pos;
-        value = ScannerUTF8.Decode(text.AsSpan(valueStart, valueEnd - valueStart));
+        value = ScannerUTF8.Decode(text.Slice(valueStart, valueEnd - valueStart));
         return true;
     }
 
-    private static byte[] TrimSuffix(byte[] text, ReadOnlySpan<byte> suffix)
+    private static ReadOnlySpan<byte> TrimSuffix(ReadOnlySpan<byte> text, ReadOnlySpan<byte> suffix)
     {
-        if (text.AsSpan().EndsWith(suffix))
+        if (text.EndsWith(suffix))
         {
             return text[..^suffix.Length];
         }

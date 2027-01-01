@@ -25,6 +25,18 @@ public partial class Scanner
     }
 
     /// <summary>
+    /// Returns a lazy sequence of leading comment ranges in an immutable UTF-8 byte view.
+    /// </summary>
+    /// <param name="factory">The node factory retained for parity with the upstream signature.</param>
+    /// <param name="text">The raw UTF-8 source bytes whose positions are scanned without copying.</param>
+    /// <param name="pos">The inclusive UTF-8 byte offset at which to begin scanning.</param>
+    /// <returns>A lazy sequence of comment ranges in source order.</returns>
+    internal static IEnumerable<CommentRange> GetLeadingCommentRanges(NodeFactory factory, SourceTextBytes text, int pos)
+    {
+        return IterateCommentRanges(factory, text, pos, trailing: false);
+    }
+
+    /// <summary>
     /// Returns a lazy sequence of trailing comment ranges before the next CR or LF line break at or after the supplied position.
     /// </summary>
     /// <param name="factory">The node factory retained for parity with the upstream signature.</param>
@@ -32,6 +44,18 @@ public partial class Scanner
     /// <param name="pos">The inclusive UTF-8 byte offset at which to begin scanning.</param>
     /// <returns>A lazy sequence of comment ranges in source order.</returns>
     internal static IEnumerable<CommentRange> GetTrailingCommentRanges(NodeFactory factory, string text, int pos)
+    {
+        return IterateCommentRanges(factory, text, pos, trailing: true);
+    }
+
+    /// <summary>
+    /// Returns a lazy sequence of trailing comment ranges in an immutable UTF-8 byte view.
+    /// </summary>
+    /// <param name="factory">The node factory retained for parity with the upstream signature.</param>
+    /// <param name="text">The raw UTF-8 source bytes whose positions are scanned without copying.</param>
+    /// <param name="pos">The inclusive UTF-8 byte offset at which to begin scanning.</param>
+    /// <returns>A lazy sequence of comment ranges in source order.</returns>
+    internal static IEnumerable<CommentRange> GetTrailingCommentRanges(NodeFactory factory, SourceTextBytes text, int pos)
     {
         return IterateCommentRanges(factory, text, pos, trailing: true);
     }
@@ -51,12 +75,37 @@ public partial class Scanner
         int pos,
         bool trailing)
     {
+        // Encoding remains lazy until the first enumeration, matching the previous
+        // iterator-body execution point.
+        foreach (CommentRange commentRange in IterateCommentRanges(
+                     factory,
+                     SourceTextBytes.FromString(text),
+                     pos,
+                     trailing))
+        {
+            yield return commentRange;
+        }
+    }
+
+    /// <summary>
+    /// Iterates over each comment range in an immutable UTF-8 byte view.
+    /// </summary>
+    /// <param name="factory">The node factory retained for parity with the upstream signature.</param>
+    /// <param name="text">The raw UTF-8 source bytes whose positions are scanned without copying.</param>
+    /// <param name="pos">The inclusive UTF-8 byte offset at which to begin scanning.</param>
+    /// <param name="trailing">Whether collection starts immediately and stops at the next CR or LF line break.</param>
+    /// <returns>A lazy sequence of comment ranges in source order.</returns>
+    internal static IEnumerable<CommentRange> IterateCommentRanges(
+        NodeFactory factory,
+        SourceTextBytes text,
+        int pos,
+        bool trailing)
+    {
         // CommentRange is a value type whose existing constructor matches the upstream
         // NodeFactory.NewCommentRange method, so this file does not redeclare that member.
         _ = factory;
 
-        byte[] textBytes = ScannerUTF8.Encode(text);
-        int length = textBytes.Length;
+        int length = text.Length;
         int pendingPos = 0;
         int pendingEnd = 0;
         Kind pendingKind = default;
@@ -74,11 +123,11 @@ public partial class Scanner
 
         while (pos >= 0 && pos < length)
         {
-            (int ch, int size) = ScannerUTF8.DecodeRune(textBytes.AsSpan(pos));
+            (int ch, int size) = ScannerUTF8.DecodeRune(text.AsSpan(pos));
             switch (ch)
             {
                 case '\r':
-                    if (pos + 1 < length && textBytes[pos + 1] == (byte)'\n')
+                    if (pos + 1 < length && text[pos + 1] == (byte)'\n')
                     {
                         pos++;
                     }
@@ -107,7 +156,7 @@ public partial class Scanner
                     byte nextChar = 0;
                     if (pos + 1 < length)
                     {
-                        nextChar = textBytes[pos + 1];
+                        nextChar = text[pos + 1];
                     }
                     bool hasTrailingNewLine = false;
                     if (nextChar == (byte)'/' || nextChar == (byte)'*')
@@ -128,7 +177,7 @@ public partial class Scanner
                         {
                             while (pos < length)
                             {
-                                (int c, int s) = ScannerUTF8.DecodeRune(textBytes.AsSpan(pos));
+                                (int c, int s) = ScannerUTF8.DecodeRune(text.AsSpan(pos));
                                 if (StringUtilities.IsLineBreak(c))
                                 {
                                     hasTrailingNewLine = true;
@@ -139,7 +188,7 @@ public partial class Scanner
                         }
                         else
                         {
-                            int i = textBytes.AsSpan(pos).IndexOf("*/"u8);
+                            int i = text.AsSpan(pos).IndexOf("*/"u8);
                             if (i >= 0)
                             {
                                 pos += i + 2;
