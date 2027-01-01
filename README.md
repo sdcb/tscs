@@ -12,11 +12,11 @@ other C# TypeScript implementations are not used as reference material.
 ## Status: M0 preview
 
 This repository is at **M0, a preview migration foundation**. It contains a
-working lexical scanner, a public read-only syntax-tree facade, CLI previews for
-tokens and syntax trees, embedded TypeScript library declarations, and partial
-internal compiler slices. Whole-file parsing now covers broad TypeScript,
-JavaScript, JSX/TSX, and JSON syntax, while the internal compiler pipeline
-remains incomplete.
+working lexical scanner, public read-only syntax-tree and project source-loading
+facades, CLI previews for tokens, syntax trees, and project file lists, embedded
+TypeScript library declarations, and partial internal compiler slices.
+Whole-file parsing now covers broad TypeScript, JavaScript, JSX/TSX, and JSON
+syntax, while the internal compiler pipeline remains incomplete.
 
 The documented preview surfaces are:
 
@@ -24,15 +24,22 @@ The documented preview surfaces are:
   lexical scanning of JavaScript/TypeScript text with half-open UTF-8 byte offsets.
 - `TypeScriptCS.Public.Parsing.SourceParser` in `Sdcb.TypeScriptCS.Core` for
   read-only syntax trees and parser diagnostics through the migrated production parser.
-- `tscs --help`, `tscs --version`, `tscs --scan <file>`, and
-  `tscs --parse <file>` in the `Sdcb.TypeScriptCS.Cli` .NET tool package.
+- `TypeScriptCS.Public.Projects.ProjectFileLister` in `Sdcb.TypeScriptCS.Core`
+  for source-loading project file lists and diagnostics through the production
+  `ProgramGraph` and host OS file system.
+- `tscs --help`, `tscs --version`, `tscs --scan <file>`, `tscs --parse <file>`,
+  and `tscs --listFilesOnly -p <config-file>` in the `Sdcb.TypeScriptCS.Cli`
+  .NET tool package.
 
 `--scan` performs lexical tokenization only. `--parse` produces a syntax tree and
-parse diagnostics only. Neither command performs binding, type checking,
-semantic diagnostics, emit, project loading, or watch mode. This preview does
-not implement an end-to-end TypeScript compiler, makes no claim of complete
-syntax or semantic compatibility, and does not claim that its NuGet packages have
-been published to a public feed.
+parse diagnostics only. `--listFilesOnly -p <config-file>` loads one project
+configuration through the real source-loading program graph and reports its
+default or explicit libraries, dependencies, roots, and graph-stage diagnostics.
+None of these commands performs binding, type checking, semantic diagnostics,
+emit, or watch mode. Project references and `libReplacement` remain unsupported
+and fail explicitly. This preview does not implement an end-to-end TypeScript
+compiler, makes no claim of complete syntax or semantic compatibility, and does
+not claim that its NuGet packages have been published to a public feed.
 
 ## Requirements
 
@@ -57,10 +64,16 @@ Supported invocations:
 | `tscs --version` | Prints `Version <version>` and exits with code 0. |
 | `tscs --scan <file>` | Scans exactly one file and writes token NDJSON to standard output. |
 | `tscs --parse <file>` | Parses exactly one file and writes syntax-tree and diagnostic NDJSON to standard output. |
+| `tscs --listFilesOnly -p <config-file>` | Loads one project through `ProgramGraph` and writes diagnostics followed by one file path per line. |
 
 `--help` and `--version` must be the only argument. `--scan` and `--parse` each
-expect exactly one input path. Compilation invocations and any unsupported
-option fail closed with exit code 2.
+expect exactly one input path. `--listFilesOnly` accepts the canonical
+`--listFilesOnly -p <config-file>` form and the equivalent reversed order
+`-p <config-file> --listFilesOnly`; the project argument may be a config file or
+a directory containing `tsconfig.json`. Extra compiler options, `--project=...`,
+and other invocation forms are not accepted. Malformed or unsupported
+invocations fail closed with exit code 2; graph-stage features outside the
+source-loading slice fail explicitly with exit code 5.
 
 ### `--scan <file>`: lexical tokens
 
@@ -171,20 +184,107 @@ output, and exits with code 4. A zero exit code means only that the parser
 preview completed without a `Category.Error` diagnostic; it does not imply that
 the source type-checks, compiles, or is covered by the checker.
 
+### `--listFilesOnly -p <config-file>`: source-loading file list
+
+`--listFilesOnly -p <config-file>` resolves the project argument relative to the
+current directory (or uses the directory's `tsconfig.json`) and calls the public
+`ProjectFileLister`, which loads the configuration and sources through the real
+`ProgramGraphLoader`. It reads local files with the host OS VFS, serves bundled
+default libraries from embedded resources, and preserves the Go compiler's
+processed-file order:
+
+1. bundled `lib*.d.ts` files in default-library priority order;
+2. source dependencies before the files that import or reference them;
+3. configured root files after their dependencies, retaining tsconfig order
+   where no dependency edge reorders them.
+
+For example, create `.scratch/listfiles-project/tsconfig.json` with this content,
+then add the two TypeScript files under the ignored `.scratch` directory:
+
+```json
+{
+  "compilerOptions": { "target": "es2022", "module": "nodenext" },
+  "files": ["main.ts"]
+}
+```
+
+```ts
+// .scratch/listfiles-project/dep.ts
+export const value = 1;
+```
+
+```ts
+// .scratch/listfiles-project/main.ts
+import { value } from "./dep.js";
+export const result = value;
+```
+
+Then run:
+
+```powershell
+dotnet src/TypeScriptCS.Cli/bin/Release/net11.0/tscs.dll --listFilesOnly -p .scratch/listfiles-project/tsconfig.json
+```
+
+Standard output uses plain LF-terminated text compatible with the Go CLI when
+output is redirected. It contains no color escapes. Default libraries appear
+first as `bundled:///` paths and local source files use normalized absolute paths
+with forward slashes, one per line. A representative excerpt is:
+
+```text
+bundled:///libs/lib.es5.d.ts
+...
+bundled:///libs/lib.es2022.full.d.ts
+<normalized-repository-root>/.scratch/listfiles-project/dep.ts
+<normalized-repository-root>/.scratch/listfiles-project/main.ts
+```
+
+Configuration, source syntax, and source-loading diagnostics are sorted and
+deduplicated with the upstream diagnostic comparator, then written to standard
+output before the file list. File diagnostics use
+`relative/path.ts(line,column): error TS1234: message`, with one-based lines and
+UTF-16 columns; global diagnostics omit the location. Diagnostic message chains
+are flattened with two-space indentation. For example, an invalid `target` emits
+`error TS6046:` followed by the loaded files and exits with code 1. A project
+config with malformed JSON or syntax errors still reports its graph files and
+exits with code 1. A missing project path reports TS5058, a directory without
+`tsconfig.json` reports TS5081, and neither prints a file list.
+
+This command is a source-loading preview rather than compilation:
+
+- It does not bind symbols, run the type checker or semantic diagnostics, emit
+  JavaScript or declarations, run watch mode, or implement `--build`.
+- It does not implement the full Go CLI option surface: `--listFiles`,
+  `--explainFiles`, arbitrary compiler flags, implicit tsconfig discovery, and
+  options such as `--watch` are outside this invocation and fail closed.
+- Project-reference configurations and `libReplacement` are not implemented by
+  `ProgramGraph`. They write an explanation to standard error, write no partial
+  file list to standard output, and exit with code 5, as do other explicit
+  `NotSupportedException` graph-stage failures.
+- Diagnostics produced only by the upstream Go `Program.verifyCompilerOptions`
+  stage are not implemented. For example, TS7 removed-option diagnostics such as
+  `target: ES5` (TS5108), option-combination checks, and emit overwrite-path
+  checks are not yet reported by this source-loading preview. Configuration
+  parsing, syntax, resolver, include/file-loading, and graph diagnostics that
+  are present in `ProgramGraph` are reported.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Help, version, or `--scan` completed; or `--parse` completed without a `Category.Error` diagnostic. |
-| `1` | Input/output error, invalid UTF-8 for `--parse`, or an internal parse failure. |
-| `2` | Malformed or unsupported invocation, unsupported `--parse` extension, or an unsupported compilation command. |
+| `0` | Help, version, or `--scan` completed; `--parse` completed without a `Category.Error` diagnostic; or `--listFilesOnly` loaded the project without diagnostics. |
+| `1` | Input/output error, invalid UTF-8 for `--parse`, an internal parse failure, a missing project configuration, or `--listFilesOnly` completed with diagnostics. |
+| `2` | Malformed or unsupported invocation, unsupported `--parse` extension, an unsupported compilation command, or an unreadable existing project configuration for `--listFilesOnly`. |
 | `3` | `--parse` completed with one or more parser diagnostics in category `Error`; the syntax tree and diagnostics were written to standard output. |
 | `4` | `--parse` reached an unported parser slice and reported `NotSupportedException`; no syntax tree was written. |
+| `5` | `--listFilesOnly` encountered a graph-stage feature or failure outside the supported source-loading slice; the reason was written to standard error and no file list was written. |
 
 `--parse` accepts one file with fixed parser settings and emits NDJSON on
 standard output. It does not expose compiler options, `tsconfig` discovery, type
 checking, emit, or watch mode. Its syntax-tree diagnostics describe parser
-results rather than semantic or type errors.
+results rather than semantic or type errors. `--listFilesOnly` loads project
+sources but stops before binding, checking, emit, and watch/build orchestration;
+its file list is evidence of source loading, not a successfully compiled
+program.
 
 ## Core `SourceScanner` example
 
@@ -322,18 +422,20 @@ pipeline is complete or that the internal APIs are stable.
 | Binder | Container flags, scopes and symbol tables, declarations, aliases and symbol publication, flow graphs, branch/loop/return/throw/`try`/`catch`/`finally`/`switch`/fallthrough control flow, optional-chain/logical/IIFE flow, class members and static blocks, object-literal functions and arrows, type-node binding, modules/namespaces, and destructuring assignment flow. | JavaScript/CommonJS, deferred expando and this-property assignment binding, some unsupported node dispatch, JSX attributes, and JSDoc type-alias deferral remain unported. See `src/TypeScriptCS.Core/Binder/README.md`. |
 | Checker | Checker flag inventories, type/signature IDs and contracts, link stores and caches, type allocation, and primitive, literal, structured, and union type construction. | No complete semantic checker, assignability/relation engine, control-flow analysis, checker diagnostics, or emitter exists end to end. |
 | Printer writer | Standalone text writers with indentation and byte/column tracking, emit text channels, trailing-semicolon deferral, pooled single-line writers, and JS/JSX string escaping. | Writer and escaping utilities only; AST-dependent change tracking and `getLiteralText`, full printing, declaration emit, and JavaScript emit are not ported. |
+| Project source loading | `ProjectLoader`, `ProgramGraphLoader`, default and explicit bundled libraries, triple-slash and module/type references, resolver integration, dependency postorder, package deduplication, cycle analysis, and the public `ProjectFileLister` facade. | Source loading and graph diagnostics only. Project references and `libReplacement` fail explicitly; `Program.verifyCompilerOptions` and checker/emit stages are not included. See `src/TypeScriptCS.Core/Compiler/Graph/README.md` and `src/TypeScriptCS.Core/Public/Projects/README.md`. |
 | Supporting services | Generated diagnostic messages and formatting, script/module/compiler options, command-line and `tsconfig` parsing, project file discovery and include-reason diagnostics, paths and VFS/OS VFS, `package.json`/semver, package-entry/`node_modules`/`exports`/`imports` resolution helpers, JS numeric behavior, string/identifier utilities, collections, link stores, source and span maps, and embedded standard library declarations. | Many services are partial or internal and are not yet wired into an end-to-end build pipeline. See `src/TypeScriptCS.Core/Bundled/README.md` for bundled declarations and resource validation. |
 
 Focused verification programs live under `eng/verify/`. They compile production
 slices and compare them with committed snapshots or temporary offline Go oracles.
 The [verification guide](eng/verify/README.md), [public parse verifier](eng/verify/publicparse/README.md),
-and [parse CLI verifier](eng/verify/parsecli/README.md) document the runner,
+the [parse CLI verifier](eng/verify/parsecli/README.md), and the
+[file-list verifier](eng/verify/listfiles/README.md) document the runner,
 per-verifier requirements, and public-surface checks. With the read-only upstream
 checkout placed at `.reference/TypeScript`, the public preview checks can be run
 from the repository root:
 
 ```powershell
-pwsh eng/verify/run.ps1 -Name publicscan,publicparse,scancli,parsecli -UpstreamRoot .reference/TypeScript
+pwsh eng/verify/run.ps1 -Name publicscan,publicparse,scancli,parsecli,listfiles -UpstreamRoot .reference/TypeScript
 ```
 
 ## Reproducible parser corpus baseline
@@ -400,8 +502,8 @@ pwsh ./eng/oracle/lib-corpus/run-lib-corpus.ps1 `
 ## Current limitations
 
 - No end-to-end TypeScript compilation: the CLI rejects compilation invocations,
-  and project loading, binding-to-checker integration, type checking, emit, and
-  watch mode are not available. Some parser branches still throw
+  and binding-to-checker integration, type checking, emit, watch mode, and build
+  orchestration are not available. Some parser branches still throw
   `NotSupportedException` and make `--parse` exit with code 4.
 - `SourceScanner` and `--scan` are lexical-only surfaces. `SourceParser` and
   `--parse` produce syntax trees and parser diagnostics only; they do not bind,
@@ -411,6 +513,13 @@ pwsh ./eng/oracle/lib-corpus/run-lib-corpus.ps1 `
   JSX or script kind from its extension. `--parse` accepts one strictly UTF-8 file
   with extension-selected `ScriptKind` and fixed parser settings; it exposes no
   compiler options or `tsconfig` configuration.
+- `--listFilesOnly -p <config-file>` performs real tsconfig parsing and
+  source-loading graph construction, including default/explicit libraries and
+  dependency ordering, but it does not type-check or emit. Project references,
+  `libReplacement`, project-option diagnostics outside `ProgramGraph`, and the
+  rest of the Go CLI option surface are not available; unsupported graph-stage
+  features fail explicitly with code 5. Output is always the plain non-colored
+  diagnostic format, not the Go CLI's interactive colored format.
 - Parser, binder, and checker slices remain incomplete, and the corpus baseline
   covers only syntax-tree comparison for its fixed inputs. It does not exercise
   semantic diagnostics or the checker.
@@ -428,9 +537,10 @@ dotnet pack src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj -c Release -o artifacts
 The package IDs are:
 
 - `Sdcb.TypeScriptCS.Core`: `net11.0` library containing the public scanning and
-  parsing facades and the internal compiler slices.
+  parsing and project source-loading facades and the internal compiler slices.
 - `Sdcb.TypeScriptCS.Cli`: framework-dependent .NET tool package that provides
-  the `tscs` command with lexical `--scan` and syntax-tree `--parse` previews.
+  the `tscs` command with lexical `--scan`, syntax-tree `--parse`, and
+  source-loading `--listFilesOnly -p <config-file>` previews.
 
 Both packages target `net11.0`, include symbol packages (`.snupkg`), and pack the
 repository icon, README, `LICENSE`, `NOTICE.txt`, and `THIRD_PARTY_NOTICES.md`.
@@ -444,6 +554,7 @@ dotnet tool install --tool-path .scratch/tools --source artifacts/packages --pre
 ./.scratch/tools/tscs.exe --version
 ./.scratch/tools/tscs.exe --scan .scratch/example.ts
 ./.scratch/tools/tscs.exe --parse .scratch/example.ts
+./.scratch/tools/tscs.exe --listFilesOnly -p .scratch/listfiles-project/tsconfig.json
 ```
 
 On Linux or macOS, use `./.scratch/tools/tscs` without the `.exe` suffix. For a
@@ -466,6 +577,7 @@ identifier:
 dotnet publish src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj -c Release -r win-x64 -p:PublishAot=true --self-contained true -o .scratch/tscs-aot -m:1 -nr:false
 ./.scratch/tscs-aot/tscs.exe --scan .scratch/example.ts
 ./.scratch/tscs-aot/tscs.exe --parse .scratch/example.ts
+./.scratch/tscs-aot/tscs.exe --listFilesOnly -p .scratch/listfiles-project/tsconfig.json
 ```
 
 Replace `win-x64` and `tscs.exe` with the target RID and executable name for the
@@ -474,9 +586,10 @@ linker.
 
 ## Layout
 
-- `src/TypeScriptCS.Core/`: compiler core assembly, `Public/Scanning/` and
-  `Public/Parsing/` facades, and internal ported slices. Independent slice notes
-  live in `Binder/README.md` and `Bundled/README.md`.
+- `src/TypeScriptCS.Core/`: compiler core assembly, `Public/Scanning/`,
+  `Public/Parsing/`, and `Public/Projects/` facades, and internal ported slices.
+  Independent slice notes live in `Binder/README.md`, `Bundled/README.md`,
+  `Compiler/Graph/README.md`, and `Public/Projects/README.md`.
 - `src/TypeScriptCS.Cli/`: `tscs` entry point and .NET tool package.
 - `generators/`: source and manifest generators used by Core.
 - `eng/verify/`: focused differential and contract verification programs.
