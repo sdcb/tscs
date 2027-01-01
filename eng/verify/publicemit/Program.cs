@@ -1,0 +1,738 @@
+// Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+// .reference/TypeScript/tsc/internal/compiler/program.go (Program.Emit).
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: independent verifier for the public SourceEmitter
+// facade, including real Go Program.Emit success and parse-error boundaries.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Public.Emit;
+
+namespace PublicEmitVerifier;
+
+internal static class Program
+{
+    private const string RequiredGoVersion = "go1.27.4";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+    };
+
+    private static int Main(string[] args)
+    {
+        try
+        {
+            string repositoryRoot = FindRepositoryRoot();
+            string? requestedUpstream = ParseUpstreamArgument(args);
+            string internalRoot = ResolveUpstreamDirectory(repositoryRoot, requestedUpstream);
+            string temporaryDirectory = PrepareOracleModule(repositoryRoot, internalRoot);
+
+            IReadOnlyList<SuccessCase> successCases = BuildSuccessCases();
+            IReadOnlyList<ParseErrorCase> errorCases = BuildParseErrorCases();
+            var localSuccesses = new List<LocalOutcome>(successCases.Count);
+            var localErrors = new List<LocalOutcome>(errorCases.Count);
+            var requests = new List<OracleRequest>(successCases.Count + errorCases.Count + 1);
+
+            foreach (SuccessCase successCase in successCases)
+            {
+                localSuccesses.Add(RunPublic(successCase.Text, successCase.FileName, successCase.Options));
+                requests.Add(ToOracleRequest(successCase, noEmitOnError: false));
+            }
+
+            foreach (ParseErrorCase errorCase in errorCases)
+            {
+                localErrors.Add(RunPublic(errorCase.Text, errorCase.FileName, default));
+                requests.Add(ToOracleRequest(errorCase, noEmitOnError: true));
+            }
+
+            // Upstream Program.Emit normally emits despite parse errors. The public
+            // facade deliberately takes the NoEmitOnError boundary, so verify both.
+            requests.Add(ToOracleRequest(errorCases[0], noEmitOnError: false));
+
+            IReadOnlyList<OracleResult> oracleResults = RunOracle(temporaryDirectory, requests);
+            int totalBytes = 0;
+            for (int index = 0; index < successCases.Count; index++)
+            {
+                totalBytes += CompareSuccess(successCases[index], localSuccesses[index], oracleResults[index]);
+            }
+
+            int diagnosticCount = 0;
+            int errorResultStart = successCases.Count;
+            for (int index = 0; index < errorCases.Count; index++)
+            {
+                diagnosticCount += CompareParseError(
+                    errorCases[index],
+                    localErrors[index],
+                    oracleResults[errorResultStart + index]);
+            }
+
+            OracleResult defaultParseErrorEmit = oracleResults[^1];
+            Require(!defaultParseErrorEmit.Skipped,
+                "Go Program.Emit with default options unexpectedly skipped a parse-error file.");
+            Require(defaultParseErrorEmit.Files.Count == 1,
+                "Go Program.Emit with default options unexpectedly wrote no parse-error output.");
+
+            int unsupportedChecks = RunUnsupportedChecks();
+            int contractChecks = RunArgumentContractChecks(repositoryRoot);
+
+            Console.WriteLine(
+                $"PASS {successCases.Count} real Go Program.Emit UTF-8 byte differentials ({totalBytes} bytes), " +
+                $"{errorCases.Count} NoEmitOnError parse-error boundaries ({diagnosticCount} UTF-8 diagnostics), " +
+                $"{unsupportedChecks} explicit unsupported-path checks, and {contractChecks} API contract checks.");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+    }
+
+    private static IReadOnlyList<SuccessCase> BuildSuccessCases()
+    {
+        const string erasedTypesAndUnicode = """
+            type Maybe<T> = T | null;
+            interface User {
+              readonly id: number;
+              name?: string;
+            }
+            function greet(user: User, suffix: string = "!"): string {
+              return `Hello ${user.name ?? "guest"}${suffix}`;
+            }
+            const 答案: number = (42 as number) satisfies number;
+            console.log(greet({ id: 1, name: "你好🌍" }), 答案);
+            """;
+
+        const string modernRuntime = """
+            interface Boxed<T> { value: T; }
+            async function load<T extends Boxed<number>>(input: T, scale: number = 2): Promise<number> {
+              const { value }: Boxed<number> = input;
+              const items = [value, value * scale] as const;
+              return await Promise.resolve(items?.[1] ?? 0);
+            }
+            console.log(load({ value: 3 }));
+            """;
+
+        const string comments = """
+            /* remove me */
+            interface Hidden {
+              // Member comment is erased with the interface.
+              value: number;
+            }
+            // Keep code, remove this comment.
+            const 文本: string = "你好🌍"; // trailing comment
+            console.log(文本);
+            """;
+
+        const string prologue = """
+            "use client";
+            const value: number = 1;
+            console.log(value);
+            """;
+
+        return
+        [
+            new SuccessCase("erased-types-unicode", "/src/erased.ts", erasedTypesAndUnicode, default),
+            new SuccessCase("modern-esnext-runtime", "/src/modern.ts", modernRuntime, default),
+            new SuccessCase(
+                "comments-crlf-remove-bom",
+                "/src/comments.ts",
+                comments,
+                new SourceEmitOptions(NewLineKind.CRLF, removeComments: true, emitBOM: true)),
+            new SuccessCase(
+                "prologue-bom-lf",
+                "/src/prologue.ts",
+                prologue,
+                new SourceEmitOptions(NewLineKind.LF, emitBOM: true)),
+            new SuccessCase(
+                "semantic-error-not-checked",
+                "/src/no-typecheck.ts",
+                "const answer: string = 42;\nconsole.log(answer);\n",
+                default),
+            new SuccessCase(
+                "type-only-source",
+                "/src/types.ts",
+                "type Only = { value: string };\ninterface Shape { value: string }\n",
+                default),
+            new SuccessCase("empty-source", "/src/empty.ts", string.Empty, default),
+        ];
+    }
+
+    private static IReadOnlyList<ParseErrorCase> BuildParseErrorCases()
+    {
+        return
+        [
+            new ParseErrorCase(
+                "parse-error-utf8-offset",
+                "/src/parse-utf8.ts",
+                "const 名称: string = \"值\";\nconst broken: number = ;\nconsole.log(broken);\n",
+                ExpectedCode: 1109,
+                ExpectedRange: (53, 54)),
+            new ParseErrorCase(
+                "unterminated-string-to-eof",
+                "/src/unterminated.ts",
+                "const 前缀 = \"你好\";\nconst broken = \"unterminated 文本;\n",
+                ExpectedCode: 1002,
+                ExpectedRange: (61, 61)),
+        ];
+    }
+
+    private static LocalOutcome RunPublic(string text, string fileName, SourceEmitOptions options)
+    {
+        SourceEmitResult result = SourceEmitter.EmitSourceFile(text, fileName, options);
+        return new LocalOutcome(result.Succeeded, result.JavaScript, result.Diagnostics);
+    }
+
+    private static OracleRequest ToOracleRequest(SuccessCase successCase, bool noEmitOnError)
+    {
+        return new OracleRequest
+        {
+            FileName = successCase.FileName,
+            Text = successCase.Text,
+            NewLine = (int)successCase.Options.NewLine,
+            RemoveComments = successCase.Options.RemoveComments,
+            EmitBOM = successCase.Options.EmitBOM,
+            NoEmitOnError = noEmitOnError,
+        };
+    }
+
+    private static OracleRequest ToOracleRequest(ParseErrorCase errorCase, bool noEmitOnError)
+    {
+        return new OracleRequest
+        {
+            FileName = errorCase.FileName,
+            Text = errorCase.Text,
+            NoEmitOnError = noEmitOnError,
+        };
+    }
+
+    private static int CompareSuccess(
+        SuccessCase successCase,
+        LocalOutcome local,
+        OracleResult oracle)
+    {
+        Require(local.Succeeded, $"Success case {successCase.Name} reported failure.");
+        string javaScript = local.JavaScript
+            ?? throw new InvalidOperationException($"Success case {successCase.Name} returned null JavaScript.");
+        Require(local.Diagnostics.Count == 0, $"Success case {successCase.Name} returned diagnostics.");
+        Require(!oracle.Skipped, $"Go unexpectedly skipped success case {successCase.Name}.");
+        Require(oracle.Diagnostics.Count == 0,
+            $"Go unexpectedly reported diagnostics for success case {successCase.Name}.");
+        Require(oracle.Files.Count == 1,
+            $"Go emitted {oracle.Files.Count} files for success case {successCase.Name}.");
+        Require(oracle.EmittedFiles.Count == 1 && oracle.EmittedFiles[0] == oracle.Files[0].Name,
+            $"Go emitted-file metadata mismatch for success case {successCase.Name}.");
+
+        byte[] localBytes = Encoding.UTF8.GetBytes(javaScript);
+        byte[] oracleBytes = Convert.FromHexString(oracle.Files[0].TextHex);
+        if (!localBytes.AsSpan().SequenceEqual(oracleBytes))
+        {
+            throw new InvalidOperationException(BuildByteMismatch(successCase.Name, localBytes, oracleBytes));
+        }
+
+        return oracleBytes.Length;
+    }
+
+    private static int CompareParseError(
+        ParseErrorCase errorCase,
+        LocalOutcome local,
+        OracleResult oracle)
+    {
+        Require(!local.Succeeded, $"Parse-error case {errorCase.Name} unexpectedly succeeded.");
+        Require(local.JavaScript is null, $"Parse-error case {errorCase.Name} returned JavaScript output.");
+        Require(local.Diagnostics.Count > 0, $"Parse-error case {errorCase.Name} returned no diagnostics.");
+        Require(oracle.Skipped, $"Go NoEmitOnError did not skip parse-error case {errorCase.Name}.");
+        Require(oracle.Files.Count == 0 && oracle.EmittedFiles.Count == 0,
+            $"Go NoEmitOnError emitted output for parse-error case {errorCase.Name}.");
+        Require(local.Diagnostics.Count == oracle.Diagnostics.Count,
+            $"Diagnostic count mismatch for {errorCase.Name}: local={local.Diagnostics.Count}, go={oracle.Diagnostics.Count}.");
+
+        int utf8Length = Encoding.UTF8.GetByteCount(errorCase.Text);
+        for (int index = 0; index < local.Diagnostics.Count; index++)
+        {
+            SourceEmitDiagnostic localDiagnostic = local.Diagnostics[index];
+            OracleDiagnostic oracleDiagnostic = oracle.Diagnostics[index];
+            Require(localDiagnostic.Code == oracleDiagnostic.Code,
+                $"Diagnostic code mismatch for {errorCase.Name} at index {index}.");
+            Require((int)localDiagnostic.Category == oracleDiagnostic.Category,
+                $"Diagnostic category mismatch for {errorCase.Name} at index {index}.");
+            Require(localDiagnostic.Range.Pos == oracleDiagnostic.Pos &&
+                localDiagnostic.Range.End == oracleDiagnostic.End,
+                $"UTF-8 diagnostic range mismatch for {errorCase.Name} at index {index}: " +
+                $"local=[{localDiagnostic.Range.Pos},{localDiagnostic.Range.End}), " +
+                $"go=[{oracleDiagnostic.Pos},{oracleDiagnostic.End}).");
+            Require(localDiagnostic.Range.Pos >= 0 &&
+                localDiagnostic.Range.Pos <= localDiagnostic.Range.End &&
+                localDiagnostic.Range.End <= utf8Length,
+                $"Diagnostic range is not a valid half-open UTF-8 span for {errorCase.Name} at index {index}.");
+            Require(string.Equals(localDiagnostic.Message, oracleDiagnostic.Message, StringComparison.Ordinal),
+                $"Diagnostic message mismatch for {errorCase.Name} at index {index}.");
+            Require(localDiagnostic.Category == Category.Error,
+                $"Parse diagnostic for {errorCase.Name} was not an error.");
+            if (index == 0)
+            {
+                Require(localDiagnostic.Code == errorCase.ExpectedCode,
+                    $"Unexpected first parse diagnostic code for {errorCase.Name}: {localDiagnostic.Code}.");
+                Require(localDiagnostic.Range.Pos == errorCase.ExpectedRange.Pos &&
+                    localDiagnostic.Range.End == errorCase.ExpectedRange.End,
+                    $"First parse diagnostic for {errorCase.Name} missed the expected UTF-8 byte range " +
+                    $"[{errorCase.ExpectedRange.Pos},{errorCase.ExpectedRange.End}).");
+            }
+        }
+
+        return local.Diagnostics.Count;
+    }
+
+    private static string BuildByteMismatch(string caseName, byte[] localBytes, byte[] oracleBytes)
+    {
+        int common = Math.Min(localBytes.Length, oracleBytes.Length);
+        int offset = 0;
+        while (offset < common && localBytes[offset] == oracleBytes[offset])
+        {
+            offset++;
+        }
+
+        static string Escape(string text)
+        {
+            return text.Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("\r", "\\r", StringComparison.Ordinal)
+                .Replace("\n", "\\n", StringComparison.Ordinal)
+                .Replace("\t", "\\t", StringComparison.Ordinal);
+        }
+
+        return
+            $"UTF-8 byte mismatch for {caseName} at byte {offset} " +
+            $"(local length {localBytes.Length}, go length {oracleBytes.Length}).\n" +
+            $"local: {Escape(Encoding.UTF8.GetString(localBytes))}\n" +
+            $"go:    {Escape(Encoding.UTF8.GetString(oracleBytes))}";
+    }
+
+    private static int RunUnsupportedChecks()
+    {
+        List<(string Name, string FileName, string Text, string ExpectedMessage)> cases =
+        [
+            (
+                "enum",
+                "/src/enum.ts",
+                "enum Color { Red, Blue }\nconst color: Color = Color.Red;\n",
+                "enum runtime transform"),
+            (
+                "namespace",
+                "/src/namespace.ts",
+                "namespace Runtime { export const value: number = 1; }\n",
+                "namespace runtime transform"),
+            (
+                "parameter-property",
+                "/src/parameter.ts",
+                "class C { constructor(public value: number) {} }\n",
+                "Parameter properties"),
+            (
+                "decorator",
+                "/src/decorator.ts",
+                "@sealed\nclass C {}\n",
+                "decorator"),
+            (
+                "export-module",
+                "/src/export.ts",
+                "export const value: number = 1;\n",
+                "Module source"),
+            (
+                "import-module",
+                "/src/import.ts",
+                "import { value } from \"./other\";\nconst result: number = value;\n",
+                "Module source"),
+            (
+                "using",
+                "/src/using.ts",
+                "using resource: Disposable = make();\n",
+                "using declarations"),
+            (
+                "auto-accessor",
+                "/src/accessor.ts",
+                "class C { accessor value: number = 1; }\n",
+                "Auto-accessor"),
+            (
+                "import-meta",
+                "/src/meta.ts",
+                "const meta = import.meta;\n",
+                "Module source"),
+            (
+                "declaration-file",
+                "/src/ambient.d.ts",
+                "declare const value: number;\n",
+                "non-declaration .ts"),
+            (
+                "tsx-extension",
+                "/src/view.tsx",
+                "const view = <div />;\n",
+                "non-declaration .ts"),
+            (
+                "mts-extension",
+                "/src/module.mts",
+                "const value: number = 1;\n",
+                "non-declaration .ts"),
+            (
+                "javascript-extension",
+                "/src/plain.js",
+                "const value = 1;\n",
+                "non-declaration .ts"),
+        ];
+
+        foreach ((string name, string fileName, string text, string expectedMessage) in cases)
+        {
+            NotSupportedException exception = ExpectException<NotSupportedException>(
+                () => _ = SourceEmitter.EmitSourceFile(text, fileName),
+                $"unsupported-{name}");
+            Require(exception.Message.Contains(expectedMessage, StringComparison.OrdinalIgnoreCase),
+                $"Unsupported case {name} did not mention '{expectedMessage}': {exception.Message}");
+        }
+
+        return cases.Count;
+    }
+
+    private static int RunArgumentContractChecks(string repositoryRoot)
+    {
+        int checks = 0;
+
+        ExpectException<ArgumentNullException>(
+            () => _ = SourceEmitter.EmitSourceFile(null!, "/src/main.ts"),
+            "null-source");
+        checks++;
+
+        ExpectException<ArgumentNullException>(
+            () => _ = SourceEmitter.EmitSourceFile("const value = 1;", null!),
+            "null-file-name");
+        checks++;
+
+        ExpectException<InvalidOperationException>(
+            () => _ = SourceEmitter.EmitSourceFile("const value = 1;", "src/main.ts"),
+            "non-rooted-path");
+        checks++;
+
+        ExpectException<ArgumentOutOfRangeException>(
+            () => _ = SourceEmitter.EmitSourceFile(
+                "const value = 1;",
+                "/src/options.ts",
+                new SourceEmitOptions((NewLineKind)123)),
+            "invalid-newline");
+        checks++;
+
+        string noWriteRoot = Path.Combine(
+            repositoryRoot,
+            ".scratch",
+            "verify",
+            "publicemit-nowrite-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        string sourcePath = Path.Combine(noWriteRoot, "main.ts");
+        string normalizedSourcePath = sourcePath.Replace('\\', '/');
+        string outputPath = Path.ChangeExtension(sourcePath, ".js");
+        Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
+            "No-write verification directory unexpectedly existed before emit.");
+
+        SourceEmitResult success = SourceEmitter.EmitSourceFile(
+            "const 值: number = 1;\nconsole.log(值);\n",
+            normalizedSourcePath);
+        Require(success.Succeeded && success.JavaScript is not null && success.Diagnostics.Count == 0,
+            "No-write success case did not return complete in-memory output.");
+        Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
+            "SourceEmitter wrote to disk on a successful emit.");
+        checks++;
+
+        SourceEmitResult failure = SourceEmitter.EmitSourceFile(
+            "const 值: number = ;\n",
+            normalizedSourcePath);
+        Require(!failure.Succeeded && failure.JavaScript is null && failure.Diagnostics.Count > 0,
+            "No-write parse-error case did not fail without output.");
+        Require(failure.Diagnostics is ICollection<SourceEmitDiagnostic> { IsReadOnly: true },
+            "Parse diagnostic snapshot is not exposed as read-only.");
+        Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
+            "SourceEmitter wrote to disk on a failed emit.");
+        checks++;
+
+        ExpectException<NotSupportedException>(
+            () => _ = SourceEmitter.EmitSourceFile(
+                "enum Blocked { A }\n",
+                normalizedSourcePath),
+            "no-write-unsupported");
+        Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
+            "SourceEmitter wrote to disk before rejecting unsupported syntax.");
+        checks++;
+
+        SourceEmitResult defaultOptions = SourceEmitter.EmitSourceFile(
+            "const value: number = 1;\n",
+            "/src/default-options.ts");
+        SourceEmitResult explicitLf = SourceEmitter.EmitSourceFile(
+            "const value: number = 1;\n",
+            "/src/default-options.ts",
+            new SourceEmitOptions(NewLineKind.LF));
+        Require(defaultOptions.Succeeded && explicitLf.Succeeded &&
+            string.Equals(defaultOptions.JavaScript, explicitLf.JavaScript, StringComparison.Ordinal),
+            "Default emit options must match explicit LF output.");
+        Require(defaultOptions.JavaScript is not null &&
+            defaultOptions.JavaScript.Contains('\n', StringComparison.Ordinal) &&
+            !defaultOptions.JavaScript.Contains('\r', StringComparison.Ordinal),
+            "Default emit options must use LF line endings.");
+        checks++;
+
+        return checks;
+    }
+
+    private static TException ExpectException<TException>(Action action, string label)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException exception)
+        {
+            return exception;
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidOperationException(
+                $"Check {label} threw {exception.GetType().Name} instead of {typeof(TException).Name}: {exception.Message}");
+        }
+
+        throw new InvalidOperationException(
+            $"Check {label} did not throw {typeof(TException).Name}.");
+    }
+
+    private static string? ParseUpstreamArgument(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return null;
+        }
+
+        if (args.Length == 2 && args[0] == "--upstream")
+        {
+            return args[1];
+        }
+
+        throw new ArgumentException("Usage: PublicEmitVerifier [--upstream <tsc-root-or-internal>]");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        string[] starts = [Directory.GetCurrentDirectory(), AppContext.BaseDirectory];
+        foreach (string start in starts)
+        {
+            for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+            {
+                if (File.Exists(Path.Combine(directory.FullName, "TypeScriptCS.slnx")) &&
+                    Directory.Exists(Path.Combine(directory.FullName, "eng", "verify", "publicemit")))
+                {
+                    return directory.FullName;
+                }
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the TypeScriptCS repository root.");
+    }
+
+    private static string ResolveUpstreamDirectory(string repositoryRoot, string? requestedUpstream)
+    {
+        string[] candidates = requestedUpstream is null
+            ? [Path.Combine(repositoryRoot, ".reference", "TypeScript", "tsc", "internal")]
+            : [requestedUpstream];
+        foreach (string candidate in candidates)
+        {
+            foreach (string internalDirectory in CandidateInternalDirectories(candidate))
+            {
+                if (HasRequiredUpstreamFiles(internalDirectory))
+                {
+                    return Path.GetFullPath(internalDirectory);
+                }
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the read-only upstream tsc/internal directory.");
+    }
+
+    private static IEnumerable<string> CandidateInternalDirectories(string candidate)
+    {
+        string fullPath = Path.GetFullPath(candidate);
+        yield return fullPath;
+        yield return Path.Combine(fullPath, "internal");
+        yield return Path.Combine(fullPath, "tsc", "internal");
+    }
+
+    private static bool HasRequiredUpstreamFiles(string internalDirectory)
+    {
+        string tscRoot = Path.GetFullPath(Path.Combine(internalDirectory, ".."));
+        return File.Exists(Path.Combine(tscRoot, "go.mod")) &&
+            File.Exists(Path.Combine(tscRoot, "go.sum")) &&
+            File.Exists(Path.Combine(internalDirectory, "compiler", "program.go")) &&
+            File.Exists(Path.Combine(internalDirectory, "compiler", "emitter.go")) &&
+            File.Exists(Path.Combine(internalDirectory, "tsoptions", "parsedcommandline.go"));
+    }
+
+    private static string PrepareOracleModule(string repositoryRoot, string internalRoot)
+    {
+        string temporaryDirectory = Path.Combine(
+            repositoryRoot,
+            ".scratch",
+            "verify",
+            "publicemit-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(temporaryDirectory);
+
+        string tscRoot = Path.GetFullPath(Path.Combine(internalRoot, ".."));
+        string normalizedRoot = tscRoot.Replace('\\', '/');
+        string goMod =
+            "module github.com/microsoft/TypeScript/tsc/publicemitoracle\n\n" +
+            "go 1.27\n\n" +
+            "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n" +
+            "replace github.com/microsoft/TypeScript/tsc => " + JsonSerializer.Serialize(normalizedRoot) + "\n";
+        File.WriteAllText(Path.Combine(temporaryDirectory, "go.mod"), goMod, new UTF8Encoding(false));
+        File.Copy(Path.Combine(tscRoot, "go.sum"), Path.Combine(temporaryDirectory, "go.sum"));
+        File.Copy(
+            Path.Combine(AppContext.BaseDirectory, "oracle", "main.go"),
+            Path.Combine(temporaryDirectory, "main.go"));
+        return temporaryDirectory;
+    }
+
+    private static IReadOnlyList<OracleResult> RunOracle(string temporaryDirectory, IReadOnlyList<OracleRequest> requests)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "go",
+            WorkingDirectory = temporaryDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("run");
+        startInfo.ArgumentList.Add("-mod=mod");
+        startInfo.ArgumentList.Add(".");
+        startInfo.Environment["GOTOOLCHAIN"] = RequiredGoVersion;
+        startInfo.Environment["GOWORK"] = "off";
+        startInfo.Environment["GOPROXY"] = "off";
+
+        using Process process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Could not start the Go oracle process.");
+        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
+        Task<string> standardError = process.StandardError.ReadToEndAsync();
+        foreach (OracleRequest request in requests)
+        {
+            process.StandardInput.WriteLine(JsonSerializer.Serialize(request, JsonOptions));
+        }
+
+        process.StandardInput.Close();
+        process.WaitForExit();
+        string output = standardOutput.GetAwaiter().GetResult();
+        string error = standardError.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+        {
+            string detail = error.Trim();
+            if (detail.Length > 2000)
+            {
+                detail = detail[..2000];
+            }
+
+            throw new InvalidOperationException($"Go oracle exited with code {process.ExitCode}: {detail}");
+        }
+
+        var results = new List<OracleResult>(requests.Count);
+        using var reader = new StringReader(output);
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            OracleResult result = JsonSerializer.Deserialize<OracleResult>(line, JsonOptions)
+                ?? throw new InvalidOperationException("Go oracle returned an empty result line.");
+            results.Add(result);
+        }
+
+        if (results.Count != requests.Count)
+        {
+            throw new InvalidOperationException(
+                $"Go oracle returned {results.Count} results for {requests.Count} requests.");
+        }
+
+        return results;
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+}
+
+internal sealed record SuccessCase(string Name, string FileName, string Text, SourceEmitOptions Options);
+
+internal sealed record ParseErrorCase(
+    string Name,
+    string FileName,
+    string Text,
+    int ExpectedCode,
+    (int Pos, int End) ExpectedRange);
+
+internal sealed record LocalOutcome(
+    bool Succeeded,
+    string? JavaScript,
+    IReadOnlyList<SourceEmitDiagnostic> Diagnostics);
+
+internal sealed class OracleRequest
+{
+    public string FileName { get; set; } = string.Empty;
+
+    public string Text { get; set; } = string.Empty;
+
+    public int NewLine { get; set; }
+
+    public bool RemoveComments { get; set; }
+
+    [JsonPropertyName("emitBOM")]
+    public bool EmitBOM { get; set; }
+
+    public bool NoEmitOnError { get; set; }
+}
+
+internal sealed class OracleDiagnostic
+{
+    public int Code { get; set; }
+
+    public int Category { get; set; }
+
+    public int Pos { get; set; }
+
+    public int End { get; set; }
+
+    public string Message { get; set; } = string.Empty;
+}
+
+internal sealed class OracleOutput
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string TextHex { get; set; } = string.Empty;
+}
+
+internal sealed class OracleResult
+{
+    public bool Skipped { get; set; }
+
+    public List<OracleDiagnostic> Diagnostics { get; set; } = [];
+
+    public List<OracleOutput> Files { get; set; } = [];
+
+    public List<string> EmittedFiles { get; set; } = [];
+}
