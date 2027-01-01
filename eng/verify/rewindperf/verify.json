@@ -1,0 +1,16 @@
+{
+  "assemblyName": "RewindPerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "scanner/scanner.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/rewind_oracle_test.go"
+  ],
+  "supportsAot": false
+}

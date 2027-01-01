@@ -1,0 +1,24 @@
+<!-- Apache-2.0 modifications: verifier project wired to the real Core project with a build-scoped friend assembly. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>RewindPerfVerifier</AssemblyName>
+    <RootNamespace>RewindPerfVerifier</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="StateVerifier.cs" />
+    <Compile Include="GoOracle.cs" />
+    <Compile Include="CorpusBenchmark.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/RewindPerfVerifierFriend.targets</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

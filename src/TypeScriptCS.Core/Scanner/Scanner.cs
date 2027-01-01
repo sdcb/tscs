@@ -1,8 +1,10 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/scanner/scanner.go.
-// Apache-2.0 modifications for TypeScriptCS.
+// Apache-2.0 modifications for TypeScriptCS, including optimized JIT code generation
+// for Rewind state restoration.
 
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -215,6 +217,9 @@ public partial class Scanner
     }
 
     /// <summary>Restores a state previously returned by Mark.</summary>
+    // Optimized JIT code expands the whole-struct copy into two reference assignments
+    // and scalar/vector moves; the Tier0 path otherwise calls the bulk write-barrier helper.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Rewind(ScannerState state)
     {
         _state = state;
