@@ -367,7 +367,7 @@ internal static partial class OptionMetadata
                     ShowInSimplifiedHelpView = true,
                     Category = DiagnosticMessages.Modules,
                     Description = DiagnosticMessages.SpecifyWhatModuleCodeIsGenerated,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
                 new CommandLineOption
                 {
@@ -402,7 +402,7 @@ internal static partial class OptionMetadata
                     ShowInSimplifiedHelpView = true,
                     Category = DiagnosticMessages.LanguageAndEnvironment,
                     Description = DiagnosticMessages.SpecifyWhatJSXCodeIsGenerated,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
                 new CommandLineOption
                 {
@@ -1043,7 +1043,7 @@ internal static partial class OptionMetadata
                     Kind = CommandLineOptionKind.Boolean,
                     Category = DiagnosticMessages.TypeChecking,
                     Description = DiagnosticMessages.DisableErrorReportingForUnusedLabels,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
                 new CommandLineOption
                 {
@@ -1051,7 +1051,7 @@ internal static partial class OptionMetadata
                     Kind = CommandLineOptionKind.Boolean,
                     Category = DiagnosticMessages.TypeChecking,
                     Description = DiagnosticMessages.DisableErrorReportingForUnreachableCode,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
                 new CommandLineOption
                 {
@@ -1097,7 +1097,7 @@ internal static partial class OptionMetadata
                 {
                     Name = "ignoreDeprecations",
                     Kind = CommandLineOptionKind.String,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
         };
 
@@ -1136,7 +1136,7 @@ internal static partial class OptionMetadata
                 {
                     Name = "lib",
                     Kind = CommandLineOptionKind.Enum,
-                    DefaultValueDescription = new OptionEnumValue("core.Tristate", "TSUnknown", 0L, 8),
+                    DefaultValueDescription = Tristate.TSUnknown,
                 },
             ["rootDirs"] =
                 new CommandLineOption

@@ -5,6 +5,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.TsOptions;
@@ -32,21 +33,29 @@ internal static class Program
                 "TypeScriptCS.Core",
                 "TsOptions",
                 "OptionDeclarations.g.cs");
+            var generatedCompilerOptionsPath = Path.Combine(repo, "src", "TypeScriptCS.Core", "CompilerOptions.cs");
 
             Assert(File.Exists(upstreamDiagnosticsPath), $"Missing upstream diagnostics source: {upstreamDiagnosticsPath}");
             Assert(File.Exists(upstreamDeclarationsPath), $"Missing upstream declarations source: {upstreamDeclarationsPath}");
             Assert(File.Exists(generatedDeclarationsPath), $"Missing generated options source: {generatedDeclarationsPath}");
+            Assert(File.Exists(generatedCompilerOptionsPath), $"Missing generated CompilerOptions source: {generatedCompilerOptionsPath}");
             Assert(
                 !File.Exists(Path.Combine(repo, "src", "TypeScriptCS.Core", "TsOptions", "OptionDiagnosticMessages.g.cs")),
                 "Duplicate OptionDiagnosticMessages table must not exist.");
             Assert(
                 !File.Exists(Path.Combine(repo, "src", "TypeScriptCS.Core", "TsOptions", "OptionDiagnosticMessage.cs")),
                 "Staging OptionDiagnosticMessage type must not exist.");
+            Assert(
+                !File.Exists(Path.Combine(repo, "src", "TypeScriptCS.Core", "TsOptions", "OptionEnumValue.cs")),
+                "Temporary OptionEnumValue descriptor must not exist once Tristate is available.");
 
             var generatedSource = File.ReadAllText(generatedDeclarationsPath, Encoding.UTF8);
             Assert(
                 !generatedSource.Contains("OptionDiagnosticMessages", StringComparison.Ordinal),
                 "Generated declarations must not reference OptionDiagnosticMessages.");
+            Assert(
+                !generatedSource.Contains("OptionEnumValue", StringComparison.Ordinal),
+                "Generated option metadata must reuse real Core enum values.");
 
             VerifyDiagnosticSourceMapping(
                 File.ReadAllText(upstreamDeclarationsPath, Encoding.UTF8),
@@ -57,10 +66,11 @@ internal static class Program
             VerifyDiagnostics(options, upstreamDiagnostics);
             VerifyCoreEnums(options);
             VerifyMetadata(options);
+            VerifyCompilerOptions(generatedCompilerOptionsPath);
 
             Console.WriteLine(
                 "PASS options: 163 instances, 287 diagnostic references / 156 unique real Message objects, "
-                + "6 reused Core enums, 6 pending Tristate descriptors.");
+                + "7 reused Core enums, CompilerOptions 117 fields and effective algorithms.");
             return 0;
         }
         catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException or InvalidOperationException)
@@ -288,17 +298,14 @@ internal static class Program
             && targetDefault == ScriptTarget.LatestStandard,
             "Target default must be the real ScriptTarget enum.");
 
-        var pending = options
+        var tristateDefaults = options
             .Select(option => option.DefaultValueDescription)
-            .OfType<OptionEnumValue>()
+            .OfType<Tristate>()
             .ToArray();
-        Check("pending Tristate descriptor count", 6, pending.Length);
-        foreach (var value in pending)
+        Check("Tristate default count", 6, tristateDefaults.Length);
+        foreach (var value in tristateDefaults)
         {
-            Check("pending enum type", "core.Tristate", value.TypeName);
-            Check("pending enum member", "TSUnknown", value.MemberName);
-            Check("pending enum numeric", 0L, value.NumericValue);
-            Check("pending enum width", 8, value.BitWidth);
+            Check("Tristate default value", Tristate.TSUnknown, value);
         }
 
         VerifyEnumMap(
@@ -436,6 +443,302 @@ internal static class Program
         Assert(OptionMetadata.LibMap.GetOrZero("es6") is string, "LibMap values remain strings.");
         Assert(FindOption("lib").Elements() is { Kind: CommandLineOptionKind.Enum }, "Lib element metadata.");
         Assert(FindOption("target").EnumMap() is not null, "Target enum metadata.");
+    }
+
+    private static void VerifyCompilerOptions(string sourcePath)
+    {
+        var source = File.ReadAllText(sourcePath, Encoding.UTF8);
+        Check(
+            "CompilerOptions Tristate defaults",
+            97,
+            Regex.Matches(source, @"^\s*internal Tristate \w+ \{ get; set; \} = Tristate\.TSUnknown;$", RegexOptions.Multiline).Count);
+        Check(
+            "CompilerOptions enum defaults",
+            6,
+            Regex.Matches(
+                source,
+                @"^\s*internal (?:ScriptTarget|JsxEmit|ModuleKind|ModuleResolutionKind|ModuleDetectionKind|NewLineKind) \w+ \{ get; set; \} = \w+\.\w+;$",
+                RegexOptions.Multiline).Count);
+        Check(
+            "CompilerOptions null defaults",
+            8,
+            Regex.Matches(source, @"= null;$", RegexOptions.Multiline).Count);
+        Check(
+            "CompilerOptions string defaults",
+            6,
+            Regex.Matches(source, @"= string\.Empty;$", RegexOptions.Multiline).Count);
+        Assert(!source.Contains("tspath", StringComparison.OrdinalIgnoreCase), "Generated CompilerOptions must not depend on pending path types.");
+
+        var defaults = new CompilerOptions();
+        Check("default AllowJs", Tristate.TSUnknown, defaults.AllowJs);
+        Check("default IgnoreDeprecations", string.Empty, defaults.IgnoreDeprecations);
+        Check("default Lib", null, defaults.Lib);
+        Check("default Target", ScriptTarget.None, defaults.Target);
+        Check("default Jsx", JsxEmit.None, defaults.Jsx);
+        Check("default Module", ModuleKind.None, defaults.Module);
+        Check("default ModuleResolution", ModuleResolutionKind.Unknown, defaults.ModuleResolution);
+        Check("default ModuleDetection", ModuleDetectionKind.None, defaults.ModuleDetection);
+        Check("default NewLine", NewLineKind.None, defaults.NewLine);
+        Check("default MaxNodeModuleJsDepth", null, defaults.MaxNodeModuleJsDepth);
+        Check("default Plugins", null, defaults.Plugins);
+        Check("default Paths", null, defaults.Paths);
+        Check("default Checkers", null, defaults.Checkers);
+
+        var paths = new OrderedMap<string, string[]?>();
+        paths.Set("@/*", ["src/*"]);
+        var populated = new CompilerOptions
+        {
+            Plugins = [new PluginImport { Name = "plugin" }],
+            Paths = paths,
+            MaxNodeModuleJsDepth = 2,
+            Checkers = 4,
+            Types = ["*"],
+        };
+        Check("plugin import name", "plugin", populated.Plugins[0].Name);
+        Check("default plugin import name", string.Empty, default(PluginImport).Name);
+        var (pathValue, pathFound) = populated.Paths.Get("@/*");
+        Check("paths entry found", true, pathFound);
+        Check("paths entry value", "src/*", pathValue![0]);
+        Check("MaxNodeModuleJsDepth", 2, populated.MaxNodeModuleJsDepth);
+        Check("Checkers", 4, populated.Checkers);
+
+        Check("default effective target", ScriptTarget.ES2026, defaults.GetEmitScriptTarget());
+        Check("default effective module", ModuleKind.ES2022, defaults.GetEmitModuleKind());
+        Check("default effective resolution", ModuleResolutionKind.Bundler, defaults.GetModuleResolutionKind());
+        Check("default effective detection", ModuleDetectionKind.Auto, defaults.GetEmitModuleDetectionKind());
+        Check("default package exports", true, defaults.GetResolvePackageJsonExports());
+        Check("default package imports", true, defaults.GetResolvePackageJsonImports());
+        Check("default importing ts extensions", false, defaults.GetAllowImportingTsExtensions());
+        Check("default resolve JSON module", true, defaults.GetResolveJsonModule());
+        Check("default preserve const enums", false, defaults.ShouldPreserveConstEnums());
+        Check("default allow JS", false, defaults.GetAllowJS());
+        Check("default JSX transform", false, defaults.GetJSXTransformEnabled());
+        Check("default strict unknown", true, defaults.GetStrictOptionValue(Tristate.TSUnknown));
+        Check("default strict explicit false", false, defaults.GetStrictOptionValue(Tristate.TSFalse));
+        Check("default strict explicit true", true, defaults.GetStrictOptionValue(Tristate.TSTrue));
+        Check("default wildcard types", false, defaults.UsesWildcardTypes());
+        Check("default isolated modules", false, defaults.GetIsolatedModules());
+        Check("default incremental", false, defaults.IsIncremental());
+        Check("default standard class fields", true, defaults.GetEmitStandardClassFields());
+        Check("default use define class fields", true, defaults.GetUseDefineForClassFields());
+        Check("default emit declarations", false, defaults.GetEmitDeclarations());
+        Check("default declaration maps", false, defaults.GetAreDeclarationMapsEnabled());
+        Check("default JSON module emit", true, defaults.HasJsonModuleEmitEnabled());
+        Check("wildcard types populated", true, populated.UsesWildcardTypes());
+
+        Check(
+            "non-strict unknown option",
+            false,
+            NewOptions(options => options.Strict = Tristate.TSFalse).GetStrictOptionValue(Tristate.TSUnknown));
+        Check(
+            "explicit module overrides target",
+            ModuleKind.CommonJS,
+            NewOptions(options =>
+            {
+                options.Target = ScriptTarget.ESNext;
+                options.Module = ModuleKind.CommonJS;
+            }).GetEmitModuleKind());
+
+        var moduleByTarget = new (ScriptTarget Target, ModuleKind Expected)[]
+        {
+            (ScriptTarget.None, ModuleKind.ES2022),
+            (ScriptTarget.ES5, ModuleKind.CommonJS),
+            (ScriptTarget.ES2015, ModuleKind.ES2015),
+            (ScriptTarget.ES2016, ModuleKind.ES2015),
+            (ScriptTarget.ES2019, ModuleKind.ES2015),
+            (ScriptTarget.ES2020, ModuleKind.ES2020),
+            (ScriptTarget.ES2021, ModuleKind.ES2020),
+            (ScriptTarget.ES2022, ModuleKind.ES2022),
+            (ScriptTarget.ES2026, ModuleKind.ES2022),
+            (ScriptTarget.ESNext, ModuleKind.ESNext),
+            (ScriptTarget.JSON, ModuleKind.ES2022),
+        };
+        foreach (var (target, expected) in moduleByTarget)
+        {
+            Check($"effective module for target {target}", expected, NewOptions(options => options.Target = target).GetEmitModuleKind());
+        }
+
+        var resolutionByModule = new (ModuleKind Module, ModuleResolutionKind Expected)[]
+        {
+            (ModuleKind.CommonJS, ModuleResolutionKind.Bundler),
+            (ModuleKind.ES2022, ModuleResolutionKind.Bundler),
+            (ModuleKind.Node16, ModuleResolutionKind.Node16),
+            (ModuleKind.Node18, ModuleResolutionKind.Node16),
+            (ModuleKind.Node20, ModuleResolutionKind.Node16),
+            (ModuleKind.NodeNext, ModuleResolutionKind.NodeNext),
+            (ModuleKind.Preserve, ModuleResolutionKind.Bundler),
+        };
+        foreach (var (module, expected) in resolutionByModule)
+        {
+            Check(
+                $"effective resolution for module {module}",
+                expected,
+                NewOptions(options => options.Module = module).GetModuleResolutionKind());
+        }
+
+        Check(
+            "explicit resolution retained",
+            ModuleResolutionKind.NodeNext,
+            NewOptions(options => options.ModuleResolution = ModuleResolutionKind.NodeNext).GetModuleResolutionKind());
+        Check(
+            "legacy resolution remapped",
+            ModuleResolutionKind.NodeNext,
+            NewOptions(options =>
+            {
+                options.Module = ModuleKind.NodeNext;
+                options.ModuleResolution = ModuleResolutionKind.Node10;
+            }).GetModuleResolutionKind());
+        Check(
+            "classic resolution remapped",
+            ModuleResolutionKind.Bundler,
+            NewOptions(options =>
+            {
+                options.Module = ModuleKind.CommonJS;
+                options.ModuleResolution = ModuleResolutionKind.Classic;
+            }).GetModuleResolutionKind());
+
+        foreach (var module in new[] { ModuleKind.Node16, ModuleKind.Node18, ModuleKind.Node20, ModuleKind.NodeNext })
+        {
+            Check(
+                $"forced detection for {module}",
+                ModuleDetectionKind.Force,
+                NewOptions(options => options.Module = module).GetEmitModuleDetectionKind());
+        }
+
+        Check(
+            "automatic detection for ES modules",
+            ModuleDetectionKind.Auto,
+            NewOptions(options => options.Module = ModuleKind.ES2022).GetEmitModuleDetectionKind());
+        Check(
+            "explicit legacy detection",
+            ModuleDetectionKind.Legacy,
+            NewOptions(options =>
+            {
+                options.Module = ModuleKind.NodeNext;
+                options.ModuleDetection = ModuleDetectionKind.Legacy;
+            }).GetEmitModuleDetectionKind());
+
+        Check("disabled package exports", false, NewOptions(options => options.ResolvePackageJsonExports = Tristate.TSFalse).GetResolvePackageJsonExports());
+        Check("disabled package imports", false, NewOptions(options => options.ResolvePackageJsonImports = Tristate.TSFalse).GetResolvePackageJsonImports());
+        Check("allowed importing ts extensions", true, NewOptions(options => options.AllowImportingTsExtensions = Tristate.TSTrue).GetAllowImportingTsExtensions());
+        Check("rewritten import extensions", true, NewOptions(options => options.RewriteRelativeImportExtensions = Tristate.TSTrue).GetAllowImportingTsExtensions());
+        Check("explicit true JSON module", true, NewOptions(options =>
+        {
+            options.Module = ModuleKind.System;
+            options.ResolveJsonModule = Tristate.TSTrue;
+        }).GetResolveJsonModule());
+        Check("explicit false JSON module", false, NewOptions(options =>
+        {
+            options.Module = ModuleKind.NodeNext;
+            options.ResolveJsonModule = Tristate.TSFalse;
+        }).GetResolveJsonModule());
+        Check("Node20 implicit JSON module", true, NewOptions(options => options.Module = ModuleKind.Node20).GetResolveJsonModule());
+        Check("NodeNext implicit JSON module", true, NewOptions(options => options.Module = ModuleKind.NodeNext).GetResolveJsonModule());
+        Check("Node16 implicit JSON module", false, NewOptions(options => options.Module = ModuleKind.Node16).GetResolveJsonModule());
+        Check("Node16 bundler JSON module", true, NewOptions(options =>
+        {
+            options.Module = ModuleKind.Node16;
+            options.ModuleResolution = ModuleResolutionKind.Bundler;
+        }).GetResolveJsonModule());
+
+        Check("allow JS true", true, NewOptions(options => options.AllowJs = Tristate.TSTrue).GetAllowJS());
+        Check("allow JS false", false, NewOptions(options => options.AllowJs = Tristate.TSFalse).GetAllowJS());
+        Check("allow JS from checkJs", true, NewOptions(options => options.CheckJs = Tristate.TSTrue).GetAllowJS());
+        Check("preserve via isolated", true, NewOptions(options => options.IsolatedModules = Tristate.TSTrue).ShouldPreserveConstEnums());
+        Check("preserve via verbatim isolated", true, NewOptions(options => options.VerbatimModuleSyntax = Tristate.TSTrue).GetIsolatedModules());
+        Check("preserve const enums explicit", true, NewOptions(options => options.PreserveConstEnums = Tristate.TSTrue).ShouldPreserveConstEnums());
+        Check("incremental direct", true, NewOptions(options => options.Incremental = Tristate.TSTrue).IsIncremental());
+        Check("incremental composite", true, NewOptions(options => options.Composite = Tristate.TSTrue).IsIncremental());
+
+        var jsxModes = new (JsxEmit Mode, bool Expected)[]
+        {
+            (JsxEmit.None, false),
+            (JsxEmit.Preserve, false),
+            (JsxEmit.React, true),
+            (JsxEmit.ReactNative, false),
+            (JsxEmit.ReactJSX, true),
+            (JsxEmit.ReactJSXDev, true),
+        };
+        foreach (var (mode, expected) in jsxModes)
+        {
+            Check($"JSX transform for {mode}", expected, NewOptions(options => options.Jsx = mode).GetJSXTransformEnabled());
+        }
+
+        var es5 = NewOptions(options => options.Target = ScriptTarget.ES5);
+        Check("ES5 class field default", false, es5.GetUseDefineForClassFields());
+        Check("ES5 class field emission", false, es5.GetEmitStandardClassFields());
+        var es5Define = NewOptions(options =>
+        {
+            options.Target = ScriptTarget.ES5;
+            options.UseDefineForClassFields = Tristate.TSTrue;
+        });
+        Check("ES5 explicit define class fields", true, es5Define.GetUseDefineForClassFields());
+        Check("ES5 standard class fields disabled", false, es5Define.GetEmitStandardClassFields());
+        var disableDefine = NewOptions(options => options.UseDefineForClassFields = Tristate.TSFalse);
+        Check("explicitly disabled define class fields", false, disableDefine.GetUseDefineForClassFields());
+        Check("explicitly disabled standard class fields", false, disableDefine.GetEmitStandardClassFields());
+
+        Check("declaration emit", true, NewOptions(options => options.Declaration = Tristate.TSTrue).GetEmitDeclarations());
+        Check("composite declaration emit", true, NewOptions(options => options.Composite = Tristate.TSTrue).GetEmitDeclarations());
+        Check("declaration maps enabled", true, NewOptions(options =>
+        {
+            options.Declaration = Tristate.TSTrue;
+            options.DeclarationMap = Tristate.TSTrue;
+        }).GetAreDeclarationMapsEnabled());
+        Check("declaration map without declarations", false, NewOptions(options => options.DeclarationMap = Tristate.TSTrue).GetAreDeclarationMapsEnabled());
+
+        var jsonEmitByModule = new (ModuleKind Module, bool Expected)[]
+        {
+            (ModuleKind.System, false),
+            (ModuleKind.UMD, false),
+            (ModuleKind.CommonJS, true),
+            (ModuleKind.NodeNext, true),
+        };
+        foreach (var (module, expected) in jsonEmitByModule)
+        {
+            Check($"JSON emit for {module}", expected, NewOptions(options => options.Module = module).HasJsonModuleEmitEnabled());
+        }
+
+        Check("CRLF kind", NewLineKind.CRLF, CompilerOptions.GetNewLineKind("\r\n"));
+        Check("LF kind", NewLineKind.LF, CompilerOptions.GetNewLineKind("\n"));
+        Check("unknown newline kind", NewLineKind.None, CompilerOptions.GetNewLineKind("\r"));
+        Check("CRLF character", "\r\n", NewLineKind.CRLF.GetNewLineCharacter());
+        Check("LF character", "\n", NewLineKind.LF.GetNewLineCharacter());
+        Check("default newline character", "\n", NewLineKind.None.GetNewLineCharacter());
+
+        foreach (var module in new[] { ModuleKind.ES2015, ModuleKind.ES2020, ModuleKind.ES2022, ModuleKind.ESNext })
+        {
+            Assert(module.IsNonNodeESM(), $"{module} must be non-Node ESM.");
+        }
+
+        foreach (var module in new[] { ModuleKind.None, ModuleKind.CommonJS, ModuleKind.AMD, ModuleKind.System, ModuleKind.UMD, ModuleKind.Node16, ModuleKind.Node18, ModuleKind.Node20, ModuleKind.NodeNext, ModuleKind.Preserve })
+        {
+            Assert(!module.IsNonNodeESM(), $"{module} must not be non-Node ESM.");
+        }
+
+        foreach (var module in new[] { ModuleKind.Node18, ModuleKind.Node20, ModuleKind.NodeNext, ModuleKind.Preserve, ModuleKind.ESNext })
+        {
+            Assert(module.SupportsImportAttributes(), $"{module} must support import attributes.");
+        }
+
+        Assert(!ModuleKind.Node16.SupportsImportAttributes(), "Node16 must not support import attributes.");
+        Assert(!ModuleKind.ES2022.SupportsImportAttributes(), "ES2022 must not support import attributes.");
+        Assert(ModuleKind.ESNext.SupportsDeferredImports(), "ESNext supports deferred imports.");
+        Assert(ModuleKind.Preserve.SupportsDeferredImports(), "Preserve supports deferred imports.");
+        Assert(!ModuleKind.NodeNext.SupportsDeferredImports(), "NodeNext does not support deferred imports.");
+        foreach (var module in new[] { ModuleKind.ESNext, ModuleKind.NodeNext, ModuleKind.Preserve })
+        {
+            Assert(module.SupportsSourcePhaseImports(), $"{module} must support source-phase imports.");
+        }
+
+        Assert(!ModuleKind.Node20.SupportsSourcePhaseImports(), "Node20 must not support source-phase imports.");
+    }
+
+    private static CompilerOptions NewOptions(Action<CompilerOptions>? configure = null)
+    {
+        var options = new CompilerOptions();
+        configure?.Invoke(options);
+        return options;
     }
 
     private static CommandLineOption FindOption(string name) =>

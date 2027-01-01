@@ -18,11 +18,13 @@ dotnet build generators/Options/OptionsGenerator.csproj -c Release -m:1 -nr:fals
 dotnet run --project generators/Options/OptionsGenerator.csproj -c Release --no-build -- `
   --upstream .reference/TypeScript/tsc/internal `
   --diagnostics src/TypeScriptCS.Core/Diagnostics/DiagnosticMessages.Generated.cs `
-  --output src/TypeScriptCS.Core/TsOptions
+  --output src/TypeScriptCS.Core/TsOptions `
+  --compiler-options src/TypeScriptCS.Core/CompilerOptions.cs
 dotnet run --project generators/Options/OptionsGenerator.csproj -c Release --no-build -- `
   --upstream .reference/TypeScript/tsc/internal `
   --diagnostics src/TypeScriptCS.Core/Diagnostics/DiagnosticMessages.Generated.cs `
-  --output src/TypeScriptCS.Core/TsOptions --check
+  --output src/TypeScriptCS.Core/TsOptions `
+  --compiler-options src/TypeScriptCS.Core/CompilerOptions.cs --check
 ```
 
 `--check` regenerates in memory and exits nonzero when any output is missing or
@@ -65,21 +67,27 @@ silently dropping data.
   identity as well as code, category, key, and text.
 - `OptionEnumMaps.g.cs` contains ordered enum maps, `Libs`, `LibFilesSet`, the
   deprecated-key map, and `TargetToLibMap`. `ScriptTarget`, `ModuleKind`,
-  `ModuleResolutionKind`, `ModuleDetectionKind`, `JsxEmit`, and `NewLineKind`
-  values reference the real enums in `TypeScriptCS.Core`. Only values of pending
-  Core enum types use the width-preserving `OptionEnumValue` descriptor.
+  `ModuleResolutionKind`, `ModuleDetectionKind`, `JsxEmit`, `NewLineKind`, and
+  `Tristate` values reference the real enums in `TypeScriptCS.Core`.
+- `CompilerOptions.cs` contains the 117 path-independent fields of the upstream
+  `CompilerOptions` struct in declaration order, including `PluginImport` and the
+  mainline `OrderedMap<string, string[]?>`-backed `Paths` field. The 16 `tspath`
+  fields are validated and intentionally deferred until those path types land.
 
 ## Current slice boundary
 
-Mainline Core currently provides the six reused option enums above but not yet
-`Tristate`; the six `core.TSUnknown` defaults therefore use `OptionEnumValue` as a
-generic symbolic descriptor until that type lands. No duplicate Core enum or
-diagnostic message types are generated in `TsOptions`.
+All Core enum types referenced by option metadata, including `Tristate`, are now
+reused directly. No duplicate Core enum, diagnostic message, or symbolic enum
+descriptor types are generated in `TsOptions`. Path-independent effective option
+algorithms live in `CompilerOptions.Effective.cs`.
 
 Deferred until their independently owned inputs exist:
 
-- `src/TypeScriptCS.Core/CompilerOptions.cs` (`Tristate`, path
-  wrappers, ordered paths map, and plugin import type)
+- the 16 path-dependent `CompilerOptions` fields, `Clone`, `Equals`, and
+  path-dependent effective option methods (`GetEffectiveTypeRoots`,
+  `AllowImportingTsExtensionsFrom`, `GetEffectiveRootDirs`, `GetPathsBasePath`)
+- `getDefaultCompilerOptions` (`jsconfig.json` defaults need rooted path basename)
+- `TypeAcquisition` and `BuildOptions`
 - `PathValueAsString` and `PathValuesAsStrings` (`tspath` wrapper types)
 - `GetDefaultLibFileName` (consumes `CompilerOptions.GetEmitScriptTarget()`)
 - `CommandLineOptionNameMap.GetSpellingSuggestion` (Core spelling-suggestion

@@ -38,8 +38,8 @@ internal sealed class CommandLineOption
 
     /// <summary>
     /// Holds bool, string, option-local Int64 (matching Go int on the amd64 port target),
-    /// <see cref="Message"/>, mainline Core enum values, or <see cref="OptionEnumValue"/> for
-    /// pending Core enum types, matching the upstream any-typed value categories.
+    /// <see cref="Message"/>, or mainline Core enum values, matching the upstream any-typed
+    /// value categories.
     /// </summary>
     internal object? DefaultValueDescription { get; set; }
 

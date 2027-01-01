@@ -14,11 +14,14 @@ It verifies:
 - those objects are the canonical instances from `DiagnosticMessages.AllMessages`
   and their code, category, key, and text match the pinned upstream Go source;
 - the duplicate `OptionDiagnosticMessages` table and staging message type are gone;
-- all six available Core enums are reused directly with matching ordered keys and
-  numeric values, while only the six pending `Tristate` defaults use the generic
-  `OptionEnumValue` descriptor;
+- all seven referenced Core enums, including `Tristate`, are reused directly with
+  matching ordered keys, numeric values, and `TSUnknown` option defaults;
 - declaration counts, order, shared object identity, name maps, library lookup,
-  and `TargetToLibMap` behavior remain intact.
+  and `TargetToLibMap` behavior remain intact;
+- the generated `CompilerOptions` slice contains all 117 path-independent fields
+  with upstream defaults, and effective target/module/resolution/detection,
+  strictness, declarations, JSON, JSX, class-field, newline, and module-kind
+  algorithms match the upstream Go branch behavior.
 
 From the repository root:
 

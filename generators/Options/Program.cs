@@ -70,6 +70,7 @@ internal static class Program
                 referencedDiagnosticSymbols);
             var availableDiagnosticMembers = DiagnosticCatalogReader.ReadMemberNames(diagnosticsMessagesSource);
             var coreEnums = UpstreamCoreEnumReader.Read(coreOptionsSource, tristateSource);
+            var compilerOptionsFields = CompilerOptionsSchemaReader.Read(coreOptionsSource);
             foreach (var symbol in coreSymbols)
             {
                 if (!coreEnums.ContainsKey(symbol))
@@ -80,19 +81,26 @@ internal static class Program
 
             var emitter = new CSharpEmitter(declarations, diagnosticSymbols, availableDiagnosticMembers, coreEnums);
             var generated = emitter.EmitAll().ToDictionary(
-                static pair => pair.Key,
-                static pair => pair.Value.Replace("\r\n", "\n", StringComparison.Ordinal),
+                pair => Path.Combine(options.OutputDirectory, pair.Key),
+                static pair => NormalizeNewLines(pair.Value),
                 StringComparer.Ordinal);
+            generated.Add(
+                options.CompilerOptionsPath,
+                NormalizeNewLines(CompilerOptionsEmitter.Emit(compilerOptionsFields)));
 
             if (options.CheckOnly)
             {
-                return CheckGeneratedFiles(options.OutputDirectory, generated);
+                return CheckGeneratedFiles(generated);
             }
 
-            Directory.CreateDirectory(options.OutputDirectory);
-            foreach (var (fileName, content) in generated)
+            foreach (var (outputPath, content) in generated)
             {
-                var outputPath = Path.Combine(options.OutputDirectory, fileName);
+                var directory = Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
                 File.WriteAllText(outputPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                 Console.WriteLine($"Generated {outputPath}");
             }
@@ -106,14 +114,11 @@ internal static class Program
         }
     }
 
-    private static int CheckGeneratedFiles(
-        string outputDirectory,
-        IReadOnlyDictionary<string, string> generated)
+    private static int CheckGeneratedFiles(IReadOnlyDictionary<string, string> generated)
     {
         var stale = false;
-        foreach (var (fileName, expected) in generated)
+        foreach (var (outputPath, expected) in generated)
         {
-            var outputPath = Path.Combine(outputDirectory, fileName);
             if (!File.Exists(outputPath))
             {
                 Console.Error.WriteLine($"Missing generated file: {outputPath}");
@@ -136,12 +141,16 @@ internal static class Program
 
         return stale ? 1 : 0;
     }
+
+    private static string NormalizeNewLines(string value) =>
+        value.Replace("\r\n", "\n", StringComparison.Ordinal);
 }
 
 internal sealed record GeneratorArguments(
     string UpstreamInternalRoot,
     string DiagnosticsMessagesPath,
     string OutputDirectory,
+    string CompilerOptionsPath,
     bool CheckOnly)
 {
     internal static GeneratorArguments Parse(string[] args)
@@ -149,6 +158,7 @@ internal sealed record GeneratorArguments(
         string? upstream = null;
         string? diagnostics = null;
         string? output = null;
+        string? compilerOptions = null;
         var check = false;
 
         for (var index = 0; index < args.Length; index++)
@@ -163,6 +173,9 @@ internal sealed record GeneratorArguments(
                     break;
                 case "--output":
                     output = RequireValue(args, ref index, "--output");
+                    break;
+                case "--compiler-options":
+                    compilerOptions = RequireValue(args, ref index, "--compiler-options");
                     break;
                 case "--check":
                     check = true;
@@ -184,10 +197,15 @@ internal sealed record GeneratorArguments(
         }
 
         output ??= Path.Combine(Environment.CurrentDirectory, "src", "TypeScriptCS.Core", "TsOptions");
+        var fullOutput = Path.GetFullPath(output);
+        compilerOptions ??= Path.Combine(
+            Path.GetDirectoryName(fullOutput) ?? Environment.CurrentDirectory,
+            "CompilerOptions.cs");
         return new GeneratorArguments(
             Path.GetFullPath(upstream),
             Path.GetFullPath(diagnostics),
-            Path.GetFullPath(output),
+            fullOutput,
+            Path.GetFullPath(compilerOptions),
             check);
     }
 
@@ -297,10 +315,6 @@ internal sealed class CSharpEmitter
         "NewLineKind",
         "ScriptTarget",
         "JsxEmit",
-    };
-
-    private static readonly HashSet<string> UnavailableCoreEnumTypes = new(StringComparer.Ordinal)
-    {
         "Tristate",
     };
 
@@ -695,13 +709,12 @@ internal sealed class CSharpEmitter
 
         if (MainlineCoreEnumTypes.Contains(value.TypeName))
         {
-            if (!value.MemberName.StartsWith(value.TypeName, StringComparison.Ordinal))
-            {
-                throw new InvalidDataException(
-                    $"Core enum value '{symbol}' does not use the expected '{value.TypeName}' prefix.");
-            }
-
-            var enumMember = value.MemberName[value.TypeName.Length..];
+            var enumMember = value.TypeName == "Tristate"
+                ? value.MemberName
+                : value.MemberName.StartsWith(value.TypeName, StringComparison.Ordinal)
+                    ? value.MemberName[value.TypeName.Length..]
+                    : throw new InvalidDataException(
+                        $"Core enum value '{symbol}' does not use the expected '{value.TypeName}' prefix.");
             if (enumMember.Length == 0)
             {
                 throw new InvalidDataException($"Core enum value '{symbol}' has no member name.");
@@ -710,13 +723,8 @@ internal sealed class CSharpEmitter
             return $"{value.TypeName}.{enumMember}";
         }
 
-        if (UnavailableCoreEnumTypes.Contains(value.TypeName))
-        {
-            return $"new OptionEnumValue(\"core.{value.TypeName}\", \"{value.MemberName}\", {value.NumericValue}L, {value.BitWidth})";
-        }
-
         throw new InvalidDataException(
-            $"Core enum type '{value.TypeName}' is neither reused from mainline Core nor explicitly pending.");
+            $"Core enum type '{value.TypeName}' is not available for reuse from mainline Core.");
     }
 
     private string EmitElementOptions(GoExpr expression)
@@ -868,7 +876,7 @@ internal sealed class CSharpEmitter
         builder.AppendLine();
     }
 
-    private static string CreateHeader(params string[] sources)
+    internal static string CreateHeader(params string[] sources)
     {
         var builder = new StringBuilder();
         builder.AppendLine("// <auto-generated />");
