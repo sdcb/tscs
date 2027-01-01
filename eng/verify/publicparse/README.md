@@ -6,11 +6,11 @@ Source basis: microsoft/TypeScript v7.1.2, commit `715a8bf8d11b6ffac48be74167ea8
 
 The verifier checks:
 
-- Full ordered trees for empty TypeScript, exported Unicode TypeScript with declarations and nested expressions, Unicode TSX/JSX, a Unicode JSON object, and a JavaScript variable statement.
+- Full ordered trees for empty TypeScript, exported Unicode TypeScript with declarations and nested expressions, a Unicode class declaration with modifiers, a field, and a method, Unicode TSX/JSX, a Unicode JSON object, and a JavaScript variable statement.
 - Every visited node's `Kind`, half-open UTF-8 byte `Range`, `NodeFlags`, child count, and ordered child identity against the Go baselines.
 - Parse diagnostic code, category, UTF-8 byte range, and formatted message for missing semicolons, an unterminated string after a four-byte emoji, and a Unicode identifier recovery diagnostic.
 - Stable lazy child and diagnostic collections: repeated accesses reuse the same collection and child views, the backing arrays are not exposed, collection mutation is rejected, and failed mutation does not alter the result.
-- Explicit failure propagation: inputs reaching an unmigrated parser branch surface the production `NotSupportedException`; `ScriptKind.Unknown` and non-rooted file names surface the production `InvalidOperationException`; null text and file names are rejected with `ArgumentNullException`.
+- Explicit failure propagation: a decorator expression reaching its unmigrated parser branch surfaces the production `NotSupportedException`; `ScriptKind.Unknown` and non-rooted file names surface the production `InvalidOperationException`; null text and file names are rejected with `ArgumentNullException`.
 - AOT compatibility through ordinary generics and collection types, with no reflection or dynamic code.
 
 Run directly from the repository root:

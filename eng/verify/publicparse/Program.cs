@@ -27,6 +27,9 @@ internal static class Program
     private const string JsonObjectSource =
         "{\"name\":\"名字\",\"values\":[1,true,null]}\n";
     private const string JsVariableSource = "var answer = 42;";
+    private const string TsUnicodeClassSource =
+        "export class 模型 {\n    public readonly 名字: string = \"🦀\";\n" +
+        "    greet(value: number): number {\n        return value + 1;\n    }\n}\n";
     private const string MissingSemicolonSource = "1 2";
     private const string UnterminatedStringSource = "const x = \"🦀";
     private const string UnicodeDiagnosticSource = "名字 2";
@@ -68,7 +71,7 @@ internal static class Program
             VerifyStableReadOnlyViews();
             VerifyExplicitFailures();
             Console.WriteLine(FormattableString.Invariant(
-                $"PASS public parsing API (5 Go baselines, {baselineNodes} nodes, 3 diagnostics, stable read-only views, explicit failures, AOT-safe)"));
+                $"PASS public parsing API (6 Go baselines, {baselineNodes} nodes, 3 diagnostics, stable read-only views, explicit failures, AOT-safe)"));
             return 0;
         }
         catch (Exception exception)
@@ -159,6 +162,12 @@ internal static class Program
             "/oracle/variable.js",
             ScriptKind.JS,
             ExpectedJsVariableTree());
+        nodeCount += VerifyBaseline(
+            "ts-unicode-class",
+            TsUnicodeClassSource,
+            "/oracle/model.ts",
+            ScriptKind.TS,
+            ExpectedTsUnicodeClassTree());
         return nodeCount;
     }
 
@@ -277,10 +286,10 @@ internal static class Program
     private static void VerifyExplicitFailures()
     {
         NotSupportedException unsupported = ExpectThrows<NotSupportedException>(
-            () => SourceParser.ParseSourceFile("class C {}", "/oracle/class.ts", ScriptKind.TS),
-            "unmigrated class declaration should fail explicitly");
+            () => SourceParser.ParseSourceFile("@dec class C {}", "/oracle/decorator.ts", ScriptKind.TS),
+            "unmigrated decorator expression should fail explicitly");
         Check(
-            unsupported.Message.Contains("not integrated", StringComparison.Ordinal),
+            unsupported.Message.Contains("Decorator expressions", StringComparison.Ordinal),
             "explicit unsupported failure lost the production parser reason");
 
         InvalidOperationException unknownKind = ExpectThrows<InvalidOperationException>(
@@ -513,6 +522,59 @@ internal static class Program
                         N(Kind.Identifier, 3, 10, JavaScriptFlags),
                         N(Kind.NumericLiteral, 12, 15, JavaScriptFlags)))),
             N(Kind.EndOfFile, 16, 16, JavaScriptFlags));
+    }
+
+    private static ExpectedNode ExpectedTsUnicodeClassTree()
+    {
+        return N(
+            Kind.SourceFile,
+            0,
+            136,
+            N(
+                Kind.ClassDeclaration,
+                0,
+                135,
+                N(Kind.ExportKeyword, 0, 6),
+                N(Kind.Identifier, 12, 19),
+                N(
+                    Kind.PropertyDeclaration,
+                    21,
+                    66,
+                    NodeFlags.AwaitContext,
+                    N(Kind.PublicKeyword, 21, 32, NodeFlags.AwaitContext),
+                    N(Kind.ReadonlyKeyword, 32, 41, NodeFlags.AwaitContext),
+                    N(Kind.Identifier, 41, 48, NodeFlags.AwaitContext),
+                    N(Kind.StringKeyword, 49, 56),
+                    N(Kind.StringLiteral, 58, 65)),
+                N(
+                    Kind.MethodDeclaration,
+                    66,
+                    133,
+                    NodeFlags.AwaitContext,
+                    N(Kind.Identifier, 66, 76, NodeFlags.AwaitContext),
+                    N(
+                        Kind.Parameter,
+                        77,
+                        90,
+                        N(Kind.Identifier, 77, 82),
+                        N(Kind.NumberKeyword, 83, 90)),
+                    N(Kind.NumberKeyword, 92, 99),
+                    N(
+                        Kind.Block,
+                        99,
+                        133,
+                        N(
+                            Kind.ReturnStatement,
+                            101,
+                            127,
+                            N(
+                                Kind.BinaryExpression,
+                                116,
+                                126,
+                                N(Kind.Identifier, 116, 122),
+                                N(Kind.PlusToken, 122, 124),
+                                N(Kind.NumericLiteral, 124, 126)))))),
+            N(Kind.EndOfFile, 135, 136));
     }
 
     private static ExpectedNode ExpectedMissingSemicolonTree()
