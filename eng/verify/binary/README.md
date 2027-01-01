@@ -10,11 +10,12 @@ production paths, and the explicitly injected operands, types, JavaScript
 syntax, and CommonJS hooks implemented with the real `Scanner` and
 `NodeFactory`.
 
-Direct-entry coverage includes ordinary and literal operands, unary and update
-expressions, exponentiation, member access, non-null assertions, parenthesized
-expressions, calls, `as`, `satisfies`, and type assertions. The verifier retains
-explicit injected differential coverage for callback ordering, JavaScript-only
-checks, and neighboring-slice contract verification.
+All 64 upstream AST and diagnostic cases run through the direct entry, covering
+ordinary and literal operands, unary and update expressions, exponentiation,
+member access, non-null assertions, parenthesized expressions, calls, `as`,
+`satisfies`, and type assertions. Explicit dependency injection remains tested
+separately for callback ordering, JavaScript-only boundaries, and contract
+validation.
 
 The direct entry calls the real `internal Node ParseUnaryExpressionOrHigher()`
 and `internal Node ParseType()` signatures from the mainline Primary and Types
