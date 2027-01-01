@@ -534,6 +534,56 @@ internal sealed partial class Binder
         return new TextRange(scanner.TokenStart(), scanner.TokenEnd());
     }
 
+    private static Node? FindOriginatingJSDocSatisfiesTag(SourceFile sourceFile, Node node)
+    {
+        var targetType = NodeCasts.AsSatisfiesExpression(node).Type!;
+        if ((targetType.Flags & NodeFlags.Reparsed) == 0)
+        {
+            return null;
+        }
+
+        for (var current = node.Parent; current is not null; current = current.Parent)
+        {
+            if ((current.Flags & NodeFlags.HasJSDoc) == 0)
+            {
+                continue;
+            }
+
+            Node? firstSatisfiesTag = null;
+            var jsDocs = sourceFile.ResolveJSDoc(current);
+            if (jsDocs is not null)
+            {
+                foreach (var jsDoc in jsDocs)
+                {
+                    if (jsDoc is not JSDoc annotation || annotation.Tags?.Nodes is not { } tags)
+                    {
+                        continue;
+                    }
+
+                    foreach (var tag in tags)
+                    {
+                        if (tag is null || !AstTools.IsJSDocSatisfiesTag(tag))
+                        {
+                            continue;
+                        }
+
+                        firstSatisfiesTag ??= tag;
+                        if (((JSDocSatisfiesTag)tag).TypeExpression is { } typeExpr &&
+                            NodeAccessors.Type(typeExpr) is { } type &&
+                            type.Loc.Equals(targetType.Loc))
+                        {
+                            return tag;
+                        }
+                    }
+                }
+            }
+
+            return firstSatisfiesTag;
+        }
+
+        return null;
+    }
+
     internal static TextRange GetErrorRangeForNode(SourceFile sourceFile, Node node)
     {
         Node? errorNode = node;
@@ -600,14 +650,15 @@ internal sealed partial class Binder
                 return GetRangeOfTokenAtPosition(sourceFile, ScannerClass.SkipTrivia(sourceFile.Text, node.Pos()));
 
             case Kind.SatisfiesExpression:
-                var satisfies = NodeCasts.AsSatisfiesExpression(node);
-                // JSDoc-originating satisfies tags use a separate eager-JSDoc lookup upstream.
-                // The ordinary expression path is exact; reparsed JSDoc tags remain a Core gap.
-                if (satisfies.Type is not null && (satisfies.Type.Flags & NodeFlags.Reparsed) != 0)
+                if (FindOriginatingJSDocSatisfiesTag(sourceFile, node) is { } jsDocSatisfiesTag)
                 {
-                    break;
+                    var tagPos = ScannerClass.SkipTrivia(
+                        sourceFile.Text,
+                        ((JSDocSatisfiesTag)jsDocSatisfiesTag).TagName!.Pos());
+                    return GetRangeOfTokenAtPosition(sourceFile, tagPos);
                 }
 
+                var satisfies = NodeCasts.AsSatisfiesExpression(node);
                 return GetRangeOfTokenAtPosition(
                     sourceFile,
                     ScannerClass.SkipTrivia(sourceFile.Text, satisfies.Expression!.End()));

@@ -1145,6 +1145,44 @@ internal static partial class Program
                 "arguments=" + FormatValue(Binder.IsEvalOrArgumentsIdentifier(_factory.NewIdentifier("arguments"))),
                 "other=" + FormatValue(Binder.IsEvalOrArgumentsIdentifier(_factory.NewIdentifier("other"))),
                 "string=" + FormatValue(Binder.IsEvalOrArgumentsIdentifier(_factory.NewStringLiteral("eval", TokenFlags.None))));
+
+            const string jsDocRangeText = "   @satisfies value satisfies T";
+            var jsDocRangeFile = _factory
+                .NewSourceFile(default, jsDocRangeText, null, _factory.NewToken(Kind.EndOfFile))
+                .AsSourceFile();
+            var tagName = _factory.NewIdentifier("satisfies");
+            tagName.Loc = new TextRange(4, 13);
+            var targetType = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            targetType.Flags |= NodeFlags.Reparsed;
+            targetType.Loc = new TextRange(30, 31);
+            var tagType = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            tagType.Loc = new TextRange(30, 31);
+            var jsDocType = _factory.NewJSDocTypeExpression(tagType);
+            var satisfiesTag = _factory.NewJSDocSatisfiesTag(tagName, jsDocType, null);
+            var jsDoc = _factory.NewJSDoc(null, _factory.NewNodeList([satisfiesTag]));
+            var holder = _factory.NewVariableStatement(null, null);
+            holder.Flags |= NodeFlags.HasJSDoc;
+            var rangeExpression = _factory.NewIdentifier("value");
+            var rangeSatisfies = _factory.NewSatisfiesExpression(rangeExpression, targetType);
+            rangeExpression.Parent = rangeSatisfies;
+            targetType.Parent = rangeSatisfies;
+            rangeSatisfies.Parent = holder;
+            jsDocRangeFile.SetJSDocCache(new Dictionary<Node, Node[]?> { [holder] = [jsDoc] });
+            var jsDocRange = Binder.GetErrorRangeForNode(jsDocRangeFile, rangeSatisfies);
+
+            var plainType = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            var plainExpression = _factory.NewIdentifier("value");
+            var plainSatisfies = _factory.NewSatisfiesExpression(plainExpression, plainType);
+            plainExpression.Loc = new TextRange(20, 25);
+            plainExpression.Parent = plainSatisfies;
+            plainType.Parent = plainSatisfies;
+            var plainRange = Binder.GetErrorRangeForNode(jsDocRangeFile, plainSatisfies);
+            Line(
+                "jsdoc-satisfies-range",
+                "pos=" + jsDocRange.Pos,
+                "end=" + jsDocRange.End,
+                "plainPos=" + plainRange.Pos,
+                "plainEnd=" + plainRange.End);
         }
 
         private static string BinderHex(string text)

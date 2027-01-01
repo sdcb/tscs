@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/scanner"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
@@ -937,6 +938,49 @@ func writeAdditionalHelpers(w io.Writer, f *ast.NodeFactory, t oracleTrees) {
 		isEvalOrArgumentsIdentifier(f.NewIdentifier("arguments")),
 		isEvalOrArgumentsIdentifier(f.NewIdentifier("other")),
 		isEvalOrArgumentsIdentifier(f.NewStringLiteral("eval", 0)),
+	)
+
+	const jsDocRangeText = "   @satisfies value satisfies T"
+	jsDocRangeFile := f.NewSourceFile(
+		ast.SourceFileParseOptions{},
+		jsDocRangeText,
+		nil,
+		f.NewToken(ast.KindEndOfFile),
+	).AsSourceFile()
+	tagName := f.NewIdentifier("satisfies")
+	tagName.Loc = core.NewTextRange(4, 13)
+	targetType := f.NewKeywordTypeNode(ast.KindAnyKeyword)
+	targetType.Flags |= ast.NodeFlagsReparsed
+	targetType.Loc = core.NewTextRange(30, 31)
+	tagType := f.NewKeywordTypeNode(ast.KindAnyKeyword)
+	tagType.Loc = core.NewTextRange(30, 31)
+	jsDocType := f.NewJSDocTypeExpression(tagType)
+	satisfiesTag := f.NewJSDocSatisfiesTag(tagName, jsDocType, nil)
+	jsDoc := f.NewJSDoc(nil, f.NewNodeList([]*ast.Node{satisfiesTag}))
+	holder := f.NewVariableStatement(nil, nil)
+	holder.Flags |= ast.NodeFlagsHasJSDoc
+	rangeExpression := f.NewIdentifier("value")
+	rangeSatisfies := f.NewSatisfiesExpression(rangeExpression, targetType)
+	rangeExpression.Parent = rangeSatisfies
+	targetType.Parent = rangeSatisfies
+	rangeSatisfies.Parent = holder
+	jsDocRangeFile.SetJSDocCache(map[*ast.Node][]*ast.Node{holder: {jsDoc}})
+	jsDocRange := scanner.GetErrorRangeForNode(jsDocRangeFile, rangeSatisfies)
+
+	plainType := f.NewKeywordTypeNode(ast.KindAnyKeyword)
+	plainExpression := f.NewIdentifier("value")
+	plainSatisfies := f.NewSatisfiesExpression(plainExpression, plainType)
+	plainExpression.Loc = core.NewTextRange(20, 25)
+	plainExpression.Parent = plainSatisfies
+	plainType.Parent = plainSatisfies
+	plainRange := scanner.GetErrorRangeForNode(jsDocRangeFile, plainSatisfies)
+	fmt.Fprintf(
+		w,
+		"jsdoc-satisfies-range\tpos=%d\tend=%d\tplainPos=%d\tplainEnd=%d\n",
+		jsDocRange.Pos(),
+		jsDocRange.End(),
+		plainRange.Pos(),
+		plainRange.End(),
 	)
 }
 

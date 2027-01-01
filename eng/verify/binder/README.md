@@ -91,6 +91,10 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   initializers, constructor `this` property declarations, and CommonJS module/exports
   locals. The Go oracle parses the real JS source with `ScriptKindJS` and compares all
   declaration slots, symbol tables, assignment flags, diagnostics, and flow graphs.
+- JSDoc diagnostic-range comparison for a reparsed `SatisfiesExpression`: the binder
+  resolves the originating eager `@satisfies` JSDoc tag and reports the tag-name token
+  range, while an ordinary non-JSDoc satisfies expression keeps the post-expression token
+  range. Both ranges compare directly with `scanner.GetErrorRangeForNode` in Go.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses
