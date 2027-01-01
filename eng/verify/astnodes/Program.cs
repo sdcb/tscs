@@ -517,6 +517,7 @@ internal static class Program
 
         VerifyUpdateAndCloneRuntime(factory);
         VerifyVisitorRuntime(factory);
+        VerifySourceFileVisitorRuntime(factory);
     }
 
     private static void VerifyUpdateAndCloneRuntime(NodeFactory factory)
@@ -801,6 +802,104 @@ internal static class Program
         Check(ReferenceEquals(noVisit.VisitEachChild(access), access), "nil Visit bypasses hooks and traversal");
         var (_, sliceChanged) = identity.VisitSlice(null);
         Check(!sliceChanged, "nil VisitSlice returns unchanged");
+    }
+
+    private static void VerifySourceFileVisitorRuntime(NodeFactory factory)
+    {
+        var statementA = factory.NewExpressionStatement(factory.NewIdentifier("a"));
+        var statementB = factory.NewExpressionStatement(factory.NewIdentifier("b"));
+        var statements = factory.NewNodeList(new Node[] { statementA });
+        var endOfFile = factory.NewToken(Kind.EndOfFile);
+        var source = Require<SourceFile>(factory.NewSourceFile(default, "a", statements, endOfFile));
+        source.Loc = new TypeScriptCS.Core.TextRange(0, 1);
+        source.Flags = NodeFlags.JavaScriptFile;
+        source.ScriptKind = TypeScriptCS.Core.ScriptKind.TS;
+        source.IsDeclarationFile = true;
+        var imports = new Node[] { factory.NewStringLiteral("import", TokenFlags.None) };
+        source.Imports = imports;
+
+        var identity = new NodeVisitor(node => node, factory);
+        int nodesBefore = factory.NodeCount();
+        Check(ReferenceEquals(identity.VisitEachChild(source), source), "SourceFile identity VisitEachChild");
+        Check(ReferenceEquals(new NodeVisitor(node => node, factory).VisitEachChild(source), source), "NodeVisitor dispatch to SourceFile");
+        Check(factory.NodeCount() == nodesBefore, "SourceFile identity visit count");
+
+        var replacer = new NodeVisitor(node => ReferenceEquals(node, statementA) ? statementB : node, factory);
+        var updated = Require<SourceFile>(replacer.VisitEachChild(source));
+        Check(!ReferenceEquals(updated, source), "SourceFile visitor allocates on change");
+        Check(updated.Statements?.Nodes is { Length: 1 } updatedStatements
+            && ReferenceEquals(updatedStatements[0], statementB), "SourceFile visitor replaces statement");
+        Check(ReferenceEquals(updated.EndOfFileToken, endOfFile), "SourceFile visitor preserves EOF identity");
+        Check(updated.Text == source.Text && ReferenceEquals(updated.Imports, imports), "SourceFile visitor copies metadata");
+        Check(updated.ScriptKind == source.ScriptKind && updated.IsDeclarationFile, "SourceFile visitor copies parser metadata");
+        Check(updated.Flags == source.Flags && updated.Loc == source.Loc, "SourceFile visitor copies flags and loc");
+        Check(ReferenceEquals(statements.Nodes?[0], statementA), "SourceFile visitor leaves source list unchanged");
+
+        int topLevelHits = 0;
+        var replacementStatements = factory.NewNodeList(new Node[] { statementA, statementB });
+        var topLevelVisitor = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks
+            {
+                VisitTopLevelStatements = (nodes, _) =>
+                {
+                    topLevelHits++;
+                    return replacementStatements;
+                },
+            });
+        var topLevelUpdated = Require<SourceFile>(topLevelVisitor.VisitEachChild(source));
+        Check(topLevelHits == 1 && ReferenceEquals(topLevelUpdated.Statements, replacementStatements), "SourceFile top-level statement hook");
+
+        var replacementEof = factory.NewToken(Kind.EndOfFile);
+        int tokenHits = 0;
+        var tokenVisitor = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks
+            {
+                VisitToken = (node, _) =>
+                {
+                    tokenHits++;
+                    return replacementEof;
+                },
+            });
+        var tokenUpdated = Require<SourceFile>(tokenVisitor.VisitEachChild(source));
+        Check(tokenHits == 1 && ReferenceEquals(tokenUpdated.EndOfFileToken, replacementEof), "SourceFile token hook");
+        Check(ReferenceEquals(tokenUpdated.Statements, statements), "SourceFile token-only update keeps statements");
+
+        var dropStatements = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks { VisitTopLevelStatements = (_, _) => null });
+        ExpectInvalidOperation(
+            () => dropStatements.VisitEachChild(source),
+            "Visitor returned nil for a required child",
+            "SourceFile required statements");
+        var dropEof = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks { VisitToken = (_, _) => null });
+        ExpectInvalidOperation(
+            () => dropEof.VisitEachChild(source),
+            "Visitor returned nil for a required child",
+            "SourceFile required EOF");
+
+        var visitedNodes = new List<Node>();
+        var visitSourceVisitor = new NodeVisitor(
+            node =>
+            {
+                visitedNodes.Add(node!);
+                return node;
+            },
+            factory);
+        Check(ReferenceEquals(visitSourceVisitor.VisitSourceFile(source), source), "VisitSourceFile extension identity");
+        Check(visitedNodes.Count == 1 && ReferenceEquals(visitedNodes[0], source), "VisitSourceFile callback");
+
+        var cloned = Require<SourceFile>(((Node)source).Clone(factory));
+        Check(!ReferenceEquals(cloned, source) && ReferenceEquals(cloned.Statements, statements), "SourceFile Clone through Node interface");
+        Check(ReferenceEquals(cloned.EndOfFileToken, endOfFile) && ReferenceEquals(cloned.Imports, imports), "SourceFile Clone shares children and metadata");
+        Check(cloned.Text == source.Text && cloned.Flags == source.Flags && cloned.Loc == source.Loc, "SourceFile Clone copies core fields");
     }
 
     private static bool IsExpectedToken(Kind kind, Node token) => kind switch

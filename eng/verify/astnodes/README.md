@@ -16,6 +16,9 @@ worktree together with `Program.cs`. It reads the upstream Go
 - all 167 `VisitEachChild` overrides and visitor dispatch order, including
   `NodeVisitor` lifting/flattening, list loc preservation, required-child
   failures, hook overrides, `IsNameFirst` branches, and unchanged identity;
+- the hand-written `SourceFile.VisitEachChild`/`VisitSourceFile` integration,
+  its top-level statement and EOF hooks, required-child failures, metadata
+  copying, and `SourceFile.Clone` dispatch through the `Node` interface;
 - runtime behavior for all 167 token kinds, TokenFlags masks, hook timing,
   `NewNode`/`textCount` counts, multi-kind validation, list/array traversal,
   early stop, and JSDoc name-first/type-first ordering.
