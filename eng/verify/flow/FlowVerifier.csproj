@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>FlowVerifier</AssemblyName>
+    <RootNamespace>FlowVerifier</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Flow.cs" Link="Ast/Flow.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/FlowFlags.cs" Link="Ast/FlowFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ModifierFlags.cs" Link="Ast/ModifierFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Node.cs" Link="Ast/Node.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
+  </ItemGroup>
+</Project>
