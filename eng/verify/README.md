@@ -40,7 +40,7 @@ available for local diagnosis.
 | `options` | upstream internal | yes |
 | `osvfs` | none | yes |
 | `parser` | upstream internal, Go | yes |
-| `paths` | upstream tsc root, Go | yes |
+| `paths` | upstream tsc root, Go | no |
 | `positionmap` | upstream internal, Go | yes |
 | `precedence` | upstream AST, Go | yes |
 | `regexp` | upstream scanner, Go | yes |
@@ -176,8 +176,8 @@ pwsh eng/verify/run.ps1 -Name flow,jsnum,stringutil -Aot
 ```
 
 The current framework-only group is `astdiagnostics`, `binary`, `comments`,
-`core`, `jsnum`, `rescan`, and `variables`; the other 25 registered programs are
-marked AOT-capable. `jsnum` currently
+`core`, `jsnum`, `paths`, `rescan`, and `variables`; the other 24 registered
+programs are marked AOT-capable. `jsnum` currently
 differs by one ULP in a native JsNum exponentiation check, so its AOT phase is
 reported as skipped while its framework verification still runs. Inferred future
 projects default to `auto`, and are attempted under `-Aot` unless a manifest

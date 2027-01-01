@@ -193,7 +193,7 @@ $projectProfiles = @{
         UpstreamFiles = @('../go.mod')
         UpstreamDirectories = @('tspath', 'stringutil')
         NeedsGo = $true
-        SupportsAot = $true
+        SupportsAot = $false
     }
     positionmap = @{
         NeedsUpstream = $true
