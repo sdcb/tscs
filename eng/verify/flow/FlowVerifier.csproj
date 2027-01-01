@@ -11,13 +11,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Flow.cs" Link="Ast/Flow.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/FlowFlags.cs" Link="Ast/FlowFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ModifierFlags.cs" Link="Ast/ModifierFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Node.cs" Link="Ast/Node.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>

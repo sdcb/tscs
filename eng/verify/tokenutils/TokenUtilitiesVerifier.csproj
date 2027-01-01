@@ -8,12 +8,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>TokenUtilitiesVerifier</AssemblyName>
     <RootNamespace>TokenUtilitiesVerifier</RootNamespace>
-    <CoreRoot>../../../src/TypeScriptCS.Core</CoreRoot>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="$(CoreRoot)/**/*.cs"
-             Exclude="$(CoreRoot)/Bundled/**;$(CoreRoot)/bin/**;$(CoreRoot)/obj/**"
-             Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>

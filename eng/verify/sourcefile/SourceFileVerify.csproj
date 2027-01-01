@@ -6,25 +6,11 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>SourceFileVerify</AssemblyName>
+    <RootNamespace>SourceFileVerify</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/*.cs" Link="Ast/%(Filename)%(Extension)" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Generated/*.cs" Link="Ast/Generated/%(Filename)%(Extension)" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Collections/ordered_map.cs" Link="Collections/ordered_map.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/CompilerOptions.cs" Link="Core/CompilerOptions.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/TsOptions/CompilerOptions.Effective.cs" Link="Core/CompilerOptions.Effective.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Core/ECMALineStarts.cs" Link="Core/ECMALineStarts.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Core/Tristate.cs" Link="Core/Tristate.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ScriptKind.cs" Link="Core/ScriptKind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/LanguageVariant.cs" Link="Core/LanguageVariant.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ModuleKind.cs" Link="Core/ModuleKind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ModuleDetectionKind.cs" Link="Core/ModuleDetectionKind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ModuleResolutionKind.cs" Link="Core/ModuleResolutionKind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/JsxEmit.cs" Link="Core/JsxEmit.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/NewLineKind.cs" Link="Core/NewLineKind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ScriptTarget.cs" Link="Core/ScriptTarget.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/*.cs" Link="TsPath/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>

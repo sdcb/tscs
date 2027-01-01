@@ -9,7 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/**/*.cs"
-             Exclude="../../../src/TypeScriptCS.Core/bin/**;../../../src/TypeScriptCS.Core/obj/**" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -10,14 +10,11 @@
     <RootNamespace>TypeScriptCS.Comments.Verify</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <CoreRoot>../../../src/TypeScriptCS.Core</CoreRoot>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="$(CoreRoot)/**/*.cs"
-             Exclude="$(CoreRoot)/Bundled/**;$(CoreRoot)/bin/**;$(CoreRoot)/obj/**"
-             Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="Program.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 
 </Project>

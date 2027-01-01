@@ -3,9 +3,9 @@
 Apache-2.0 modifications. Ported from microsoft/TypeScript v7.1.2
 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7), tsc/internal/ast/ast.go and parseoptions.go.
 
-This standalone verifier links the migrated Ast/SourceFile*.cs, ParseOptions.cs,
-PositionMap.cs, the existing generated AST nodes, and their real Core and TsPath
-dependencies. It verifies parse-option defaults, NewSourceFile field assignment
+This standalone verifier references the real TypeScriptCS.Core project and uses
+an exact InternalsVisibleTo assembly grant from SourceFile.AssemblyInfo.cs. It
+verifies parse-option defaults, NewSourceFile field assignment
 and hook order, external-module format detection, casts, ForEachChild order and
 short-circuiting, UpdateSourceFile and Clone identity and hook order, lazy
 position and line maps, BindOnce, SourceFileDataKey caching, UTF-8 token cache
