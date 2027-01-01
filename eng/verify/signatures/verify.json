@@ -1,0 +1,17 @@
+{
+  "assemblyName": "SignaturesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "checker/types.go",
+    "checker/checker.go",
+    "checker/relater.go",
+    "checker/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
