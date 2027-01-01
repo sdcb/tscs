@@ -646,11 +646,21 @@ internal sealed partial class Binder
                 break;
 
             case Kind.TryStatement:
+                BindTryStatement(node);
+                break;
+
             case Kind.SwitchStatement:
+                BindSwitchStatement(node);
+                break;
+
             case Kind.CaseBlock:
+                BindCaseBlock(node);
+                break;
+
             case Kind.CaseClause:
             case Kind.DefaultClause:
-                throw new NotSupportedException($"Flow binding for {node.Kind} is not yet ported.");
+                BindCaseOrDefaultClause(node);
+                break;
 
             default:
                 BindEachChild(node);
