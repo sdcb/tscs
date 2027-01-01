@@ -23,8 +23,11 @@ recorded as an explicit failure classification and the batch continues.
   report writer, and aggregate summary writer.
 - `run-parse-corpus.ps1`: lock-checked builder and runner following the
   existing `eng/oracle/corpus` workflow and `dotnet -m:1 -nr:false` settings.
-- `locked-roots.json`: labels and repository-relative paths for the locked
-  `vue` and `hono` corpus roots.
+- `locked-corpus/vue.sha256` and `locked-corpus/hono.sha256`: portable,
+  sorted `<sha256>  <relative-posix-path>` manifests for the fixed 125-file
+  Vue and 157-file Hono source corpora.
+- `verify-locked-corpus.ps1`: standalone manifest validator that checks the
+  exact source file set and every SHA256 digest without copying corpus files.
 - `BASELINE.md`: reproducible baseline results and the current real gap.
 
 All source and documentation comments are in English. Modified files carry an
@@ -32,17 +35,41 @@ Apache-2.0 modifications notice.
 
 ## Corpus selection
 
-With no `-File`, `-Root`, `-VueRoot`, or `-HonoRoot` argument, the wrapper uses
-the locked `vue` and `hono` roots from `locked-roots.json` and passes their
-labels to the coordinator. The paths are resolved relative to the repository
-root, so no machine-specific path is embedded in the repository.
+No corpus files or machine-specific directory paths are stored in the
+repository. Corpus roots are supplied at runtime through explicit arguments or
+environment variables:
 
-`-File` selects single-file mode when no root argument is supplied: the locked
-roots are not walked, the extension filter is not applied, and each explicit
-file is sent to the probes as given. Passing `-Root`, `-VueRoot`, or `-HonoRoot`
-replaces the default locked-root selection; `-File` may be combined with those
-explicit roots. `-VueRoot` and `-HonoRoot` keep the labels `vue` and `hono` in
-reports.
+- `-VueRoot <path>` selects the `vue` root and `-HonoRoot <path>` selects the
+  `hono` root. Both labels are preserved in reports.
+- With no `-File`, `-Root`, `-VueRoot`, or `-HonoRoot`, the wrapper requires
+  both `TSCS_PARSE_CORPUS_VUE_ROOT` and `TSCS_PARSE_CORPUS_HONO_ROOT` and uses
+  those paths for the two locked roots.
+- `-Root <path>` selects arbitrary additional roots without applying either
+  locked manifest; it can be repeated.
+- `-File <path>` selects single-file mode when no root argument is supplied:
+  locked roots are not walked, environment variables are not required, the
+  extension filter is not applied, and the exact file is sent to both probes.
+
+The fixed manifests under `locked-corpus/` contain only relative POSIX paths
+and lowercase SHA256 hashes. They lock the 125 Vue and 157 Hono TypeScript
+source files selected by the `ts,tsx,mts,cts` extension set while skipping
+`node_modules` and `.git`. Generated JavaScript, source maps, JSON, Markdown,
+and dependency directories in the host tree are outside the manifest.
+
+`verify-locked-corpus.ps1` validates a manifest independently of the parser
+harness. For each selected root it enumerates the same source extensions while
+skipping `node_modules` and `.git`, detects missing, extra, or SHA256-mismatched
+files, and checks the fixed file count plus the fixed canonical `treeSha256`
+over sorted manifest lines. It resolves roots from `-VueRoot` / `-HonoRoot`
+first and otherwise from `TSCS_PARSE_CORPUS_VUE_ROOT` /
+`TSCS_PARSE_CORPUS_HONO_ROOT`. Use `-Corpus all`, `-Corpus vue`, or
+`-Corpus hono` to select manifests.
+
+When `-VueRoot`, `-HonoRoot`, or the two environment variables select roots,
+`run-parse-corpus.ps1` runs this manifest check before building or parsing.
+`-SkipManifestCheck` bypasses that check for exploratory runs against a local
+working copy of a corpus. Generic `-Root` and single-file `-File` inputs are
+never manifest-checked.
 
 While walking a root, the default extension set is `ts,tsx,mts,cts` and can be
 changed with `-Extensions`. `node_modules` and `.git` are always skipped, and
@@ -54,22 +81,31 @@ is dispatched and recorded.
 ## Build and run
 
 The default upstream resolution uses the sibling `../upstream/tsc` when it
-exists and otherwise falls back to `.reference/TypeScript/tsc`. Portability
-examples below pass the reference checkout explicitly:
+exists and otherwise falls back to `.reference/TypeScript/tsc`. The
+wrapper accepts either the `tsc` checkout root or its `internal` directory.
+Portability examples below pass the reference internal path explicitly.
+
+Configure corpus locations in the environment and validate both fixed
+manifests independently:
 
 ```powershell
-pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
-  -Upstream .reference/TypeScript/tsc
-```
+$env:TSCS_PARSE_CORPUS_VUE_ROOT = '<vue-root>'
+$env:TSCS_PARSE_CORPUS_HONO_ROOT = '<hono-root>'
 
-Build and run only the Go real-parser baseline:
+pwsh ./eng/oracle/parse-corpus/verify-locked-corpus.ps1 -Corpus all
 
-```powershell
 pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
-  -Upstream .reference/TypeScript/tsc `
+  -Upstream .reference/TypeScript/tsc/internal `
   -GoOnly `
   -Report .scratch/parse-corpus/go.jsonl `
   -JsonSummary .scratch/parse-corpus/go-summary.json
+```
+
+Validate one manifest directly with explicit paths:
+
+```powershell
+pwsh ./eng/oracle/parse-corpus/verify-locked-corpus.ps1 `
+  -Corpus vue -VueRoot <vue-root>
 ```
 
 Run one file through both real parsers and retain full per-file probe
@@ -77,18 +113,20 @@ responses:
 
 ```powershell
 pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
-  -Upstream .reference/TypeScript/tsc `
+  -Upstream .reference/TypeScript/tsc/internal `
   -File <source-file> `
   -Report .scratch/parse-corpus/file.jsonl `
   -JsonSummary .scratch/parse-corpus/file-summary.json `
   -DumpDir .scratch/parse-corpus/dump
 ```
 
-Run the default locked Vue and Hono roots in comparison mode:
+Run the locked Vue and Hono roots in comparison mode using the environment
+variables configured above, or pass `-VueRoot <vue-root> -HonoRoot <hono-root>`
+instead:
 
 ```powershell
 pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
-  -Upstream .reference/TypeScript/tsc `
+  -Upstream .reference/TypeScript/tsc/internal `
   -Report .scratch/parse-corpus/compare.jsonl `
   -JsonSummary .scratch/parse-corpus/compare-summary.json `
   -ProgressEvery 200
@@ -171,14 +209,19 @@ Broken-down output controls:
   the first difference, and `-1` retains all.
 - `-ProgressEvery N`: stderr progress interval; `0` disables progress.
 - `-TimeoutSeconds N`: timeout for one complete probe response per file.
+- `-SkipManifestCheck`: skip SHA256 manifest validation for explicit or
+  environment-selected `vue`/`hono` roots during exploratory runs.
 - `-ShowPasses`: print one line per successful file.
 - `-SkipBuild`: reuse executables already built under `bin/` and
   `ParseCorpusProbe/bin/Release/net11.0/`.
 
-Exit codes are `0` when every file passes (or every file succeeds in Go-only
-mode), `1` when there is any mismatch or probe failure, and `2` for invalid
-configuration, build failure, initial probe startup failure, or report I/O
-failure.
+`verify-locked-corpus.ps1` exits `0` when all requested manifests match, `1`
+when files are missing, extra, or hash-mismatched, and `2` for configuration or
+I/O errors. The coordinator exits `0` when every file passes (or every file
+succeeds in Go-only mode), `1` when there is any mismatch or probe failure, and
+`2` for invalid configuration, initial probe startup failure, or report I/O
+failure. The wrapper propagates the coordinator exit code and terminates with
+an error when configuration, manifest validation, or compilation fails.
 
 ## Limits
 

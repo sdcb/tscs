@@ -5,7 +5,7 @@ param(
     [string[]]$Root = @(),
     [string]$VueRoot = '',
     [string]$HonoRoot = '',
-    [string]$LockedRootsFile = '',
+    [switch]$SkipManifestCheck,
     [switch]$GoOnly,
     [string]$Upstream = '',
     [string]$Go = '',
@@ -43,6 +43,67 @@ function Expand-PathArguments {
     return $result.ToArray()
 }
 
+$expandedFiles = @(Expand-PathArguments -Values $File)
+$expandedRoots = @(Expand-PathArguments -Values $Root)
+$hasExplicitRoots = $expandedRoots.Count -gt 0 -or -not [string]::IsNullOrWhiteSpace($VueRoot) -or -not [string]::IsNullOrWhiteSpace($HonoRoot)
+$rootArguments = [System.Collections.Generic.List[string]]::new()
+$manifestRoots = [System.Collections.Generic.List[object]]::new()
+
+if (-not ($expandedFiles.Count -gt 0 -and -not $hasExplicitRoots)) {
+    if (-not $hasExplicitRoots) {
+        $vueEnvironmentRoot = [System.Environment]::GetEnvironmentVariable('TSCS_PARSE_CORPUS_VUE_ROOT')
+        $honoEnvironmentRoot = [System.Environment]::GetEnvironmentVariable('TSCS_PARSE_CORPUS_HONO_ROOT')
+        $missingVariables = [System.Collections.Generic.List[string]]::new()
+        if ([string]::IsNullOrWhiteSpace($vueEnvironmentRoot)) { [void]$missingVariables.Add('TSCS_PARSE_CORPUS_VUE_ROOT') }
+        if ([string]::IsNullOrWhiteSpace($honoEnvironmentRoot)) { [void]$missingVariables.Add('TSCS_PARSE_CORPUS_HONO_ROOT') }
+        if ($missingVariables.Count -gt 0) {
+            throw "No locked corpus roots configured. Pass -VueRoot and -HonoRoot, set $($missingVariables -join ' and '), or pass -Root/-File."
+        }
+        $vuePath = Resolve-UserPath $vueEnvironmentRoot
+        $honoPath = Resolve-UserPath $honoEnvironmentRoot
+        [void]$rootArguments.Add("vue=$vuePath")
+        [void]$rootArguments.Add("hono=$honoPath")
+        [void]$manifestRoots.Add([pscustomobject]@{ Label = 'vue'; Path = $vuePath })
+        [void]$manifestRoots.Add([pscustomobject]@{ Label = 'hono'; Path = $honoPath })
+    }
+    else {
+        if (-not [string]::IsNullOrWhiteSpace($VueRoot)) {
+            $vuePath = Resolve-UserPath $VueRoot
+            [void]$rootArguments.Add("vue=$vuePath")
+            [void]$manifestRoots.Add([pscustomobject]@{ Label = 'vue'; Path = $vuePath })
+        }
+        if (-not [string]::IsNullOrWhiteSpace($HonoRoot)) {
+            $honoPath = Resolve-UserPath $HonoRoot
+            [void]$rootArguments.Add("hono=$honoPath")
+            [void]$manifestRoots.Add([pscustomobject]@{ Label = 'hono'; Path = $honoPath })
+        }
+        foreach ($rootPath in $expandedRoots) {
+            [void]$rootArguments.Add((Resolve-UserPath $rootPath))
+        }
+    }
+}
+
+if ($expandedFiles.Count -eq 0 -and $rootArguments.Count -eq 0) {
+    throw 'At least one -File, -Root, -VueRoot, or -HonoRoot input is required.'
+}
+
+if ($manifestRoots.Count -gt 0 -and -not $SkipManifestCheck) {
+    $verifier = Join-Path $parseCorpusRoot 'verify-locked-corpus.ps1'
+    foreach ($entry in $manifestRoots) {
+        $entryLabel = [string]$entry.Label
+        $entryPath = [string]$entry.Path
+        if ($entryLabel -eq 'vue') {
+            & $verifier -Corpus 'vue' -Quiet -VueRoot $entryPath
+        }
+        else {
+            & $verifier -Corpus 'hono' -Quiet -HonoRoot $entryPath
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Locked corpus SHA256 manifest validation failed for '$entryLabel'. Run verify-locked-corpus.ps1 for details."
+        }
+    }
+}
+
 $binRoot = Join-Path $parseCorpusRoot 'bin'
 $scratchRoot = Join-Path $parseCorpusRoot '.scratch'
 $exeSuffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
@@ -62,7 +123,14 @@ if (-not $SkipBuild) {
             $Upstream = Get-DefaultUpstream
         }
     }
-    $upstreamPath = Resolve-UserPath $Upstream
+    $resolvedUpstream = Resolve-UserPath $Upstream
+    $upstreamLeaf = [System.IO.Path]::GetFileName($resolvedUpstream.TrimEnd('\', '/'))
+    if ($upstreamLeaf -ieq 'internal' -and (Test-Path -LiteralPath (Join-Path $resolvedUpstream 'parser/parser.go') -PathType Leaf)) {
+        $upstreamPath = [System.IO.Path]::GetFullPath((Join-Path $resolvedUpstream '..'))
+    }
+    else {
+        $upstreamPath = $resolvedUpstream
+    }
     & (Join-Path $oracleRoot 'scripts/verify-upstream.ps1') -Upstream $upstreamPath -Quiet
 
     $goInfo = Get-Go127 -Explicit $Go
@@ -130,42 +198,6 @@ if (-not $SkipBuild) {
 
 if (-not (Test-Path -LiteralPath $goProbe -PathType Leaf)) { throw "Go parser probe not found: $goProbe" }
 if (-not (Test-Path -LiteralPath $coordinator -PathType Leaf)) { throw "Parser coordinator not found: $coordinator" }
-
-$expandedFiles = @(Expand-PathArguments -Values $File)
-$expandedRoots = @(Expand-PathArguments -Values $Root)
-$hasExplicitRoots = $expandedRoots.Count -gt 0 -or -not [string]::IsNullOrWhiteSpace($VueRoot) -or -not [string]::IsNullOrWhiteSpace($HonoRoot)
-$rootArguments = [System.Collections.Generic.List[string]]::new()
-
-if (-not ($expandedFiles.Count -gt 0 -and -not $hasExplicitRoots)) {
-    if (-not $hasExplicitRoots) {
-        $lockPath = if ($LockedRootsFile) { Resolve-UserPath $LockedRootsFile } else { Join-Path $parseCorpusRoot 'locked-roots.json' }
-        $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
-        if ($lock.schemaVersion -ne 1 -or $null -eq $lock.roots) {
-            throw "Unsupported locked roots manifest: $lockPath"
-        }
-        foreach ($entry in $lock.roots) {
-            $label = [string]$entry.label
-            if ($label -notmatch '^[A-Za-z0-9_.-]+$') { throw "Invalid locked root label '$label'" }
-            $lockedPath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot ([string]$entry.path)))
-            [void]$rootArguments.Add("$label=$lockedPath")
-        }
-    }
-    else {
-        if (-not [string]::IsNullOrWhiteSpace($VueRoot)) {
-            [void]$rootArguments.Add('vue=' + (Resolve-UserPath $VueRoot))
-        }
-        if (-not [string]::IsNullOrWhiteSpace($HonoRoot)) {
-            [void]$rootArguments.Add('hono=' + (Resolve-UserPath $HonoRoot))
-        }
-        foreach ($rootPath in $expandedRoots) {
-            [void]$rootArguments.Add((Resolve-UserPath $rootPath))
-        }
-    }
-}
-
-if ($expandedFiles.Count -eq 0 -and $rootArguments.Count -eq 0) {
-    throw 'At least one -File or -Root input is required.'
-}
 
 $runArguments = [System.Collections.Generic.List[string]]::new()
 [void]$runArguments.Add('--go-probe')

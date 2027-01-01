@@ -1,76 +1,113 @@
 # Parser corpus baseline
 
-Observed on 2027-01-02 against the locked Go TypeScript v7.1.2 checkout at
-commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7` and the current mainline C#
-`Parser.ParseSourceFile` entry.
+Measured on 2027-01-02 against:
+
+- Go upstream: microsoft/TypeScript v7.1.2 commit
+  `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`.
+- C# baseline commit: `ba56d88b0369eeffead5c469533d2dbc73bf4158`
+  (`Merge branch 'main' into port/parsecompare`). Changes confined to
+  `eng/oracle/parse-corpus/` after this commit do not alter the C# parser.
+- Locked corpus manifests: `vue` with 125 source files and canonical
+  `treeSha256=ac5197f7ec0860ef4fd810a1106aea12c2acc1f6d6915a7e6c0bd8eb0977431e`;
+  `hono` with 157 source files and canonical
+  `treeSha256=377720eb9180b29f062f0c828c5ab118bce4bbb32bace3005b0a2b7c6b8dfc3c`.
 
 ## Reproduce
 
-The locked Vue and Hono roots are selected by default from
-`locked-roots.json`. The following commands write ignored artifacts under the
-harness `.scratch/reports/` directory:
+Set the two corpus roots in the environment so no machine-specific path is
+stored in the repository:
 
 ```powershell
+$env:TSCS_PARSE_CORPUS_VUE_ROOT = '<vue-root>'
+$env:TSCS_PARSE_CORPUS_HONO_ROOT = '<hono-root>'
+
+pwsh ./eng/oracle/parse-corpus/verify-locked-corpus.ps1 -Corpus all
+
 pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
   -SkipBuild -GoOnly `
-  -Report eng/oracle/parse-corpus/.scratch/reports/go-vue-hono.jsonl `
-  -JsonSummary eng/oracle/parse-corpus/.scratch/reports/go-vue-hono-summary.json
+  -Upstream .reference/TypeScript/tsc/internal `
+  -Report eng/oracle/parse-corpus/.scratch/reports/go-282.jsonl `
+  -JsonSummary eng/oracle/parse-corpus/.scratch/reports/go-282-summary.json
 
 pwsh ./eng/oracle/parse-corpus/run-parse-corpus.ps1 `
   -SkipBuild `
-  -Report eng/oracle/parse-corpus/.scratch/reports/compare-vue-hono.jsonl `
-  -JsonSummary eng/oracle/parse-corpus/.scratch/reports/compare-vue-hono-summary.json `
-  -MaxFailures 3 -MaxFieldDiffs 10 -ProgressEvery 200
+  -Upstream .reference/TypeScript/tsc/internal `
+  -Report eng/oracle/parse-corpus/.scratch/reports/compare-282.jsonl `
+  -JsonSummary eng/oracle/parse-corpus/.scratch/reports/compare-282-summary.json `
+  -MaxFailures 3 -MaxFieldDiffs 10 -ProgressEvery 50
 ```
 
-For a clean checkout, omit `-SkipBuild` and pass the upstream checkout with
-`-Upstream .reference/TypeScript/tsc`. The wrapper's default upstream resolves
-the sibling read-only checkout when `-Upstream` is omitted.
+For a clean checkout, omit `-SkipBuild`; the wrapper validates both manifests,
+builds the Go tools against the explicit upstream checkout, and builds the
+`ParseCorpusProbe` Release project against the real Core project.
 
 ## Real Go baseline
 
-The Go probe parsed every discovered TypeScript source file successfully:
+The Go probe parsed every manifest-locked source file successfully:
 
 | Root | Files | Go succeeded | Go failures | Nodes | Parse diagnostics |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `vue` | 493 | 493 | 0 | 681,365 | 0 |
-| `hono` | 427 | 427 | 0 | 502,983 | 0 |
-| Total | 920 | 920 | 0 | 1,184,348 | 0 |
+| `vue` | 125 | 125 | 0 | 138,726 | 0 |
+| `hono` | 157 | 157 | 0 | 116,608 | 0 |
+| Total | 282 | 282 | 0 | 255,334 | 0 |
 
-The ignored Go JSON Lines report contains one full-node-count record per file,
-and the aggregate summary records `mode=go`, `failed=0`, and the totals above.
+The ignored Go JSON Lines report contains one record per manifest file, and
+the aggregate summary records `mode=go`, `failed=0`, and the totals above.
 
-## Observed C# gap
+## Observed C# comparison
 
-The current mainline C# entry does not yet reach the list and statement parser
-slices by default. In the full comparison over the same 920 real files:
+The C# probe was built in Release with zero warnings and zero errors at C#
+commit `ba56d88b0369eeffead5c469533d2dbc73bf4158`.
 
-- `passed=0`, `mismatched=0`, `probeFailures=920`, `failed=920`;
-- every file is classified as `csharp_not_supported`;
-- the Go side succeeds for all 920 files and contributes all 1,184,348 nodes;
-- the structured C# error is `System.NotSupportedException` from
-  `SourceFileParserDependencies.Default` stating that source-element list
-  parsing is not integrated in `Parser.Source` and that
-  `SourceFileParserDependencies.ParseListIndex` must be supplied from the
-  list-parser slice.
+| Root | Files | Passed | Mismatched | Probe failures | C# succeeded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `vue` | 125 | 5 | 0 | 120 | 5 |
+| `hono` | 157 | 18 | 0 | 139 | 18 |
+| Total | 282 | 23 | 0 | 259 | 23 |
 
-The same entry also explicitly reports `csharp_not_supported` for non-empty JSON
-because the JSON expression parser slice is not integrated yet. A synthetic
-empty JSON input reaches both parsers, matches with `KindSourceFile` plus
-`KindEndOfFile`, and exercises the successful comparison path.
+Every parsed file matched Go for script kind, complete node preorder
+structure, every node kind/pos/end/flags field, and every diagnostic list.
+The remaining 259 files all fail before returning a C# tree with class
+`csharp_not_supported`. The explicit mainline gaps are:
 
-Coordinator isolation was also exercised with an ignored scratch probe: a
-crashed C# probe produced `csharp_crash`, a hung C# probe produced
-`csharp_timeout`, the coordinator restarted the probe after each failure, and a
-following valid file in the same batch passed. A separate scratch mismatch
-produced explicit `ast_kind`, `ast_range`, and `diagnostic_count` differences.
-The scratch probe is not part of the repository.
+| Unsupported mainline surface | Files |
+| --- | ---: |
+| `ParseStatement` branch for `TypeKeyword` | 94 |
+| `ParseFunctionBlock` | 42 |
+| `ParseStatement` branch for `FunctionKeyword` | 37 |
+| `ParseStatement` branch for `InterfaceKeyword` | 35 |
+| `ParseStatement` branch for `EnumKeyword` | 12 |
+| Object literal parsing | 10 |
+| `ParseStatement` branch for `ClassKeyword` | 9 |
+| `ParseStatement` branch for `ModuleKeyword` | 8 |
+| Destructuring parameters in `Parser.Types` | 6 |
+| Eager JSDoc parsing | 2 |
+| `ParseBlock` | 2 |
+| Export assignments in `Parser.Exports` | 1 |
+| `ParseStatement` branch for `NamespaceKeyword` | 1 |
+| Total | 259 |
+
+No automatic filtering is applied: all 282 files are dispatched and recorded,
+including the 259 explicit failures. The ignored comparison report contains
+one structured record per file with its failure class and C# error message.
+
+## Manifest and isolation validation
+
+The standalone manifest validator reports `LOCKED_CORPUS_OK` for both roots
+with the exact 125/157 counts and canonical tree digests above. It validates
+every listed SHA256 digest and rejects missing, extra, or changed source files
+before a normal run reaches either parser.
+
+The coordinator isolation behavior remains covered by the ignored scratch
+probe checks: crashes produce `csharp_crash`, hangs produce `csharp_timeout`,
+the affected probe restarts, later files in the batch still run, and injected
+tree/diagnostic changes produce explicit `ast_kind`, `ast_range`, and
+`diagnostic_count` mismatch classes.
 
 ## Next integration step
 
-Wire the real mainline list, statement, and expression slices into
-`SourceFileParserDependencies`, then attach the mainline parse diagnostics to
-`SourceFile`. After that change, rerun the comparison command above: files that
-reach both parsers will automatically be compared node by node and diagnostic
-by diagnostic, and any remaining mismatch will be reported with its exact
-preorder path instead of `csharp_not_supported`.
+Implement the missing mainline surfaces in descending corpus impact, beginning
+with `ParseStatement` branches, `ParseFunctionBlock`, and object literals. After
+each slice, rerun the comparison command above; every newly parsed file will
+immediately enter the strict full-node and diagnostic comparison, and the
+remaining `csharp_not_supported` count should fall below 259.
