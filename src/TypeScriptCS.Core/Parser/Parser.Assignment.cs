@@ -867,7 +867,7 @@ internal partial class Parser
         if (Token == Kind.OpenBraceToken)
         {
             return dependencies is null
-                ? ParseFunctionBlockDirect(blockFlags, null)
+                ? ParseFunctionBlock(blockFlags, null)
                 : dependencies.ParseFunctionBlock(this, blockFlags, null);
         }
 
@@ -882,7 +882,7 @@ internal partial class Parser
         {
             ParseFlags recoveryFlags = ParseFlags.IgnoreMissingOpenBrace | blockFlags;
             return dependencies is null
-                ? ParseFunctionBlockDirect(recoveryFlags, null)
+                ? ParseFunctionBlock(recoveryFlags, null)
                 : dependencies.ParseFunctionBlock(this, recoveryFlags, null);
         }
 
@@ -1192,17 +1192,6 @@ internal partial class Parser
         return dependencies is null
             ? MakeBinaryExpression(left, operatorToken, right, pos)
             : dependencies.MakeBinaryExpression(this, left, operatorToken, right, pos);
-    }
-
-    /// <summary>
-    /// Fails explicitly for direct arrow block bodies until the adjacent statement slice is integrated.
-    /// </summary>
-    private Node ParseFunctionBlockDirect(ParseFlags flags, Message? diagnosticMessage)
-    {
-        _ = flags;
-        _ = diagnosticMessage;
-        throw new NotSupportedException(
-            "ParseFunctionBlock is owned by an adjacent statement parser slice and is not yet integrated in the mainline.");
     }
 
     private static Node CheckAssignmentJSSyntax(Node node)

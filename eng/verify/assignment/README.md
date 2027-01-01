@@ -10,15 +10,15 @@ The C# slice in `Parser/Parser.Assignment.cs` ports these upstream functions fro
 - Parenthesized and async arrow-function lookahead, speculative parsing, parameter/body orchestration, simple arrow parsing, and `parseArrowFunctionExpressionBody`.
 - `isParenthesizedArrowFunctionExpression`, `nextIsParenthesizedArrowFunctionExpression`, `typeHasArrowFunctionBlockingParseError`, and the related expression-statement helper.
 
-The verifier compares 61 expression cases node by node with the Go oracle. Fifty-six cases run through the parameterless production entry with no injected callbacks, including 50 cases that also retain injected-overload coverage; six typed-parameter or TSX-generic arrow cases are direct-only. Five injected-only cases retain differential coverage where the current Primary slice still rejects inner expression continuations or `<` comparisons. Each snapshot includes numeric kind, UTF-8 byte `Pos`/`End`, `Flags`, token flags, text, operator/child relationships, list ranges, modifier flags, and node identity/parent checks. Cases cover:
+The verifier compares 66 expression cases node by node with the Go oracle. All 66 run through the parameterless production entry with no injected callbacks; 55 also retain injected-overload coverage, while 11 typed-parameter, TSX-generic, or block-bodied arrow cases are direct-only because the simplified injected adapter intentionally omits that grammar. Each snapshot includes numeric kind, UTF-8 byte `Pos`/`End`, `Flags`, token flags, text, operator/child relationships, list ranges, modifier flags, and node identity/parent checks. Cases cover:
 
 - Right-associative assignment, compound and logical assignments, greater-than token rescans, and the left-hand-side assignment guard.
 - Conditional-expression precedence, nested conditionals, conditional branches containing assignments, and context-flag transitions for `DisallowInContext`.
 - Left-associative comma expressions, mixed assignment/conditional/comma precedence, parenthesized groups, and multi-byte UTF-8 offsets.
 - Yield expressions in and out of yield context, line-terminator termination, and `yield*`.
-- Simple, nested, async, parenthesized, JSDoc-flagged, and UTF-8 arrow functions; typed, optional, rest, generic, generic-constrained, return-type, and TSX arrow forms; parenthesized-expression fallback after speculative arrow parsing.
+- Simple, nested, async, parenthesized, JSDoc-flagged, and UTF-8 arrow functions; typed, optional, rest, generic, generic-constrained, return-type, and TSX arrow forms; empty and statement-containing block bodies; parenthesized-expression fallback after speculative arrow parsing.
 - Decorator/await context restoration, arrow disambiguation, async-arrow lookahead, and reset of the failed-speculation cache when source text changes.
-- Dependency-free variable declaration initializers (`const`, `let`, compound initializers, assignment and arrow initializers, JSDoc arrows, multiple declarations, and explicit hook precedence).
+- Dependency-free variable declaration initializers (`const`, `let`, compound initializers, assignment, expression-bodied and block-bodied arrow initializers, JSDoc arrows, multiple declarations, and explicit hook precedence).
 
 ## Neighboring slice wiring
 
@@ -58,7 +58,7 @@ new AssignmentExpressionParseDependencies(
 );
 ```
 
-The direct binary entry calls `ParseUnaryExpressionOrHigher()` from `Parser.Primary.cs` and `ParseType()` from `Parser.Types.cs`; the direct arrow path calls the real type-parameter, parameter-list, and return-type parsers. JSX disambiguation uses the real `LanguageVariant.JSX` lookahead and TSX generic-arrow cases. `ParseFunctionBlock` remains an explicit boundary by ownership: the function-block slice is scheduled separately and is not duplicated here. JavaScript syntax checks likewise remain explicit until that neighboring slice is integrated.
+The direct binary entry calls `ParseUnaryExpressionOrHigher()` from `Parser.Primary.cs` and `ParseType()` from `Parser.Types.cs`; the direct arrow path calls the real type-parameter, parameter-list, return-type, and `ParseFunctionBlock(ParseFlags, Message?)` parsers. JSX disambiguation uses the real `LanguageVariant.JSX` lookahead and TSX generic-arrow cases. Block bodies are compared through the Go oracle with empty and empty-statement blocks so the direct path exercises production block parsing without depending on statement-dispatch branches owned by other slices. JavaScript syntax checks remain explicit until that neighboring slice is integrated.
 
 ## Verification
 
@@ -72,4 +72,4 @@ dotnet eng/verify/assignment/bin/Release/net11.0/AssignmentVerifier.dll --upstre
 
 The verifier creates a uniquely named temporary Go module that uses a `replace` directive pointing at the read-only upstream `tsc` module, runs Go 1.27.4 with `GOPROXY=off`, `GOSUMDB=off`, and `GOWORK=off`, and removes the temporary module afterward. Set `TSCS_GO1274` to override the Go 1.27.4 executable.
 
-The injected verifier adapter intentionally implements only the operand, binary-operator, simple-parameter, and simple-type subsets exercised by the injected cases. Unsupported paths throw `NotSupportedException` when reached. Arrow block bodies, JavaScript syntax diagnostics, and Primary limitations around inner parenthesized continuations remain integration responsibilities of their owning slices.
+The injected verifier adapter intentionally implements only the operand, binary-operator, simple-parameter, and simple-type subsets exercised by the injected cases. Unsupported paths throw `NotSupportedException` when reached. Remaining Entry statement dispatch and JavaScript syntax diagnostics belong to their separately owned slices.

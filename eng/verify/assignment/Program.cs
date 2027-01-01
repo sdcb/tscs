@@ -104,7 +104,7 @@ internal static class Program
             new("assignment_shift_rescan", "a >>= b", DirectEntry: true),
             new("assignment_unsigned_shift_rescan", "a >>>= b", DirectEntry: true),
             new("assignment_lhs_guard", "a + b = c", DirectEntry: true),
-            new("binary_comparison_conditional", "a < b ? c : d"),
+            new("binary_comparison_conditional", "a < b ? c : d", DirectEntry: true),
             new("binary_logical_conditional", "a = b >= c || d && e", DirectEntry: true),
             new("conditional_basic", "a ? b : c", DirectEntry: true),
             new("conditional_right_associative", "a ? b : c ? d : e", DirectEntry: true),
@@ -114,7 +114,7 @@ internal static class Program
             new("conditional_nested_true", "a ? b ? c : d : e", DirectEntry: true),
             new("comma_basic", "a, b, c", DirectEntry: true),
             new("comma_mixed", "a = b, c ? d : e, f = g", DirectEntry: true),
-            new("comma_parenthesized_right", "a, (b, c)"),
+            new("comma_parenthesized_right", "a, (b, c)", DirectEntry: true),
             new("conditional_comma_outer", "a ? b : c, d ? e : f", DirectEntry: true),
             new("utf8_comments_assignment", "/** 😀 */\nα = β = γ, δ ? ε : ζ", DirectEntry: true),
             new("yield_same_line_outside_context", "yield a", DirectEntry: true),
@@ -124,6 +124,11 @@ internal static class Program
             new("yield_context_empty", "yield", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
             new("yield_context_line_break", "yield\n a", GeneratorWrapper: true, YieldContext: true, DirectEntry: true),
             new("arrow_simple", "x => x", DirectEntry: true),
+            new("arrow_block_empty", "x => { }", DirectEntry: true, InjectedEntry: false),
+            new("arrow_block_empty_statement", "x => { ; }", DirectEntry: true, InjectedEntry: false),
+            new("arrow_async_block_empty", "async x => { }", DirectEntry: true, InjectedEntry: false),
+            new("arrow_parenthesized_typed_block_empty", "(x: number): number => { }", DirectEntry: true, InjectedEntry: false),
+            new("arrow_tsx_generic_block_empty", "<T,>(x: T) => { }", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
             new("arrow_assignment_body", "x => y = z", DirectEntry: true),
             new("arrow_conditional_body", "x => y ? z : w", DirectEntry: true),
             new("arrow_comma_outer", "x => y, z", DirectEntry: true),
@@ -143,7 +148,7 @@ internal static class Program
             new("arrow_tsx_generic_extends", "<T extends unknown>(x: T) => x", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
             new("arrow_tsx_optional_param", "<T,>(x?: T) => x", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
             new("parenthesized_fallback", "(x)", DirectEntry: true),
-            new("parenthesized_comma_fallback", "(x, y)"),
+            new("parenthesized_comma_fallback", "(x, y)", DirectEntry: true),
             new("conditional_arrow_true", "a ? x => x : y", DirectEntry: true),
             new("conditional_parenthesized_arrow_true", "a ? (x) => x : y", DirectEntry: true),
             new("conditional_parenthesized_signature_like_true", "a ? (x) : y", DirectEntry: true),
@@ -151,8 +156,8 @@ internal static class Program
             new("arrow_parenthesized_comma_outer", "(x) => x, y", DirectEntry: true),
             new("assignment_parenthesized_arrow_rhs", "x = (y) => y", DirectEntry: true),
             new("assignment_parenthesized_rhs", "x = (y)", DirectEntry: true),
-            new("arrow_parenthesized_conditional_body", "x => (y ? z : w)"),
-            new("arrow_parenthesized_comma_body", "x => (y, z)"),
+            new("arrow_parenthesized_conditional_body", "x => (y ? z : w)", DirectEntry: true),
+            new("arrow_parenthesized_comma_body", "x => (y, z)", DirectEntry: true),
             new("arrow_utf8", "α => β ? γ : δ", DirectEntry: true),
             new("arrow_jsdoc", "/** doc */ x => x", DirectEntry: true),
             new("arrow_async_jsdoc_deprecated", "/** @deprecated */ async x => x", DirectEntry: true),
@@ -539,6 +544,15 @@ internal static class Program
         ArrowFunction directArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(arrowListNode).Initializer));
         Require(RequireNodeList(directArrow.Parameters).Nodes?.Length == 1, "Direct initializer arrow must have one parameter.");
         Require(RequireNode(directArrow.Body).Kind == Kind.Identifier, "Direct initializer arrow body must be an identifier.");
+
+        Parser blockArrowParser = NewParser("const blockFn = x => { ; };");
+        Node blockArrowListNode = blockArrowParser.ParseVariableDeclarationList(false);
+        AssertTree(blockArrowListNode);
+        ArrowFunction blockArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(blockArrowListNode).Initializer));
+        Block blockBody = (Block)RequireNode(blockArrow.Body);
+        NodeList blockStatements = RequireNodeList(blockBody.Statements);
+        Require(blockStatements.Nodes?.Length == 1, "Direct block arrow body must contain one statement.");
+        Require(blockStatements.Nodes![0].Kind == Kind.EmptyStatement, "Direct block arrow body must preserve its statement.");
 
         Parser typedArrowParser = NewParser("const typed = (x: number, y?: T): U => x;");
         Node typedArrowListNode = typedArrowParser.ParseVariableDeclarationList(false);
@@ -1003,6 +1017,10 @@ internal static class Program
             case YieldExpression yieldExpression:
                 result["asteriskToken"] = SnapshotNullableNode(yieldExpression.AsteriskToken);
                 result["expression"] = SnapshotNullableNode(yieldExpression.Expression);
+                break;
+            case Block block:
+                result["statements"] = block.Statements is null ? null : SnapshotNodeList(block.Statements);
+                result["multiLine"] = block.MultiLine;
                 break;
             case ArrowFunction arrowFunction:
                 AddModifiersSnapshot(result, arrowFunction.Modifiers);

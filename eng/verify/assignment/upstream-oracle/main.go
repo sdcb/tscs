@@ -136,6 +136,10 @@ func snapshotNode(node *ast.Node, baseOffset int) any {
 		yieldExpression := node.AsYieldExpression()
 		result["asteriskToken"] = snapshotNode(yieldExpression.AsteriskToken, baseOffset)
 		result["expression"] = snapshotNode(yieldExpression.Expression, baseOffset)
+	case ast.KindBlock:
+		block := node.AsBlock()
+		result["statements"] = snapshotNodeList(block.Statements, baseOffset)
+		result["multiLine"] = block.MultiLine
 	case ast.KindArrowFunction:
 		arrow := node.AsArrowFunction()
 		addFunctionLikeSnapshot(result, node, baseOffset)
