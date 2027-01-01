@@ -1,0 +1,480 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Upstream files: internal/checker/checker.go (getTypeFromTypeNode,
+// getTypeFromTypeNodeWorker, literal/union/intersection/operator-node helpers,
+// optionality/nullability helpers, and getConditionalFlowTypeOfType).
+// Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: ports the supported AST type-node slice to C#;
+// preserves cache placement, allocation order, literal freshness side effects,
+// reference identity, nullable unions, and conditional-flow constraints for
+// supported types. Expression checking, TypeReference, symbol resolution, and
+// unsupported type-node families fail explicitly instead of fabricating types.
+
+using System;
+using System.Collections.Generic;
+using TypeScriptCS.Ast;
+using TypeScriptCS.JsNum;
+using AstApi = TypeScriptCS.Ast.Ast;
+
+namespace TypeScriptCS.Checker;
+
+internal partial class Checker
+{
+    private Dictionary<(TypeId BaseId, TypeId ConstraintId), Type>? _typeNodeSubstitutionTypes;
+
+    /// <summary>Resolves the type annotation attached to a declaration node when one is present.</summary>
+    internal Type? TryGetTypeFromTypeNode(Node node)
+    {
+        Node? typeNode = NodeAccessors.Type(node);
+        return typeNode is not null ? GetTypeFromTypeNode(typeNode) : null;
+    }
+
+    /// <summary>
+    /// Resolves a real parsed type node to its checker type for the supported
+    /// primitive, literal, union, intersection, parenthesized, operator,
+    /// optional, nullable, and predicate families.
+    /// </summary>
+    internal Type GetTypeFromTypeNode(Node node)
+    {
+        return GetConditionalFlowTypeOfType(GetTypeFromTypeNodeWorker(node), node);
+    }
+
+    private Type GetTypeFromTypeNodeWorker(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.AnyKeyword:
+            case Kind.JSDocAllType:
+                return RequireInitializedType(AnyType, nameof(AnyType));
+            case Kind.JSDocNonNullableType:
+                return GetTypeFromTypeNode(NodeCasts.AsJSDocNonNullableType(node).Type!);
+            case Kind.JSDocNullableType:
+            {
+                Type type = GetTypeFromTypeNode(NodeCasts.AsJSDocNullableType(node).Type!);
+                return StrictNullChecks ? GetNullableType(type, TypeFlags.Null) : type;
+            }
+            case Kind.JSDocOptionalType:
+                return AddOptionality(GetTypeFromTypeNode(NodeCasts.AsJSDocOptionalType(node).Type!));
+            case Kind.UnknownKeyword:
+                return RequireInitializedType(UnknownType, nameof(UnknownType));
+            case Kind.StringKeyword:
+                return RequireInitializedType(StringType, nameof(StringType));
+            case Kind.NumberKeyword:
+                return RequireInitializedType(NumberType, nameof(NumberType));
+            case Kind.BigIntKeyword:
+                return RequireInitializedType(BigIntType, nameof(BigIntType));
+            case Kind.BooleanKeyword:
+                return RequireInitializedType(BooleanType, nameof(BooleanType));
+            case Kind.SymbolKeyword:
+                return RequireInitializedType(ESSymbolType, nameof(ESSymbolType));
+            case Kind.VoidKeyword:
+                return RequireInitializedType(VoidType, nameof(VoidType));
+            case Kind.UndefinedKeyword:
+                return RequireInitializedType(UndefinedType, nameof(UndefinedType));
+            case Kind.NullKeyword:
+                return RequireInitializedType(NullType, nameof(NullType));
+            case Kind.NeverKeyword:
+                return RequireInitializedType(NeverType, nameof(NeverType));
+            case Kind.ObjectKeyword:
+                return RequireInitializedType(NonPrimitiveType, nameof(NonPrimitiveType));
+            case Kind.IntrinsicKeyword:
+                return RequireInitializedType(IntrinsicMarkerType, nameof(IntrinsicMarkerType));
+            case Kind.TypePredicate:
+                return RequireInitializedType(
+                    NodeCasts.AsTypePredicateNode(node).AssertsModifier is not null ? VoidType : BooleanType,
+                    NodeCasts.AsTypePredicateNode(node).AssertsModifier is not null ? nameof(VoidType) : nameof(BooleanType));
+            case Kind.LiteralType:
+                return GetTypeFromLiteralTypeNode(node);
+            case Kind.OptionalType:
+                return GetTypeFromOptionalTypeNode(node);
+            case Kind.UnionType:
+                return GetTypeFromUnionTypeNode(node);
+            case Kind.IntersectionType:
+                return GetTypeFromIntersectionTypeNode(node);
+            case Kind.ParenthesizedType:
+                return GetTypeFromTypeNode(NodeCasts.AsParenthesizedTypeNode(node).Type!);
+            case Kind.TypeOperator:
+                return GetTypeFromTypeOperatorNode(node);
+            case Kind.TypeReference:
+            case Kind.ExpressionWithTypeArguments:
+                throw new NotSupportedException(
+                    "TypeReference resolution is outside the Checker/TypeNodes slice.");
+            default:
+                throw new NotSupportedException(
+                    $"Type node kind '{node.KindString()}' is not supported by the Checker/TypeNodes slice.");
+        }
+    }
+
+    private Type GetTypeFromLiteralTypeNode(Node node)
+    {
+        LiteralTypeNode literalTypeNode = NodeCasts.AsLiteralTypeNode(node);
+        Node literal = literalTypeNode.Literal
+            ?? throw new InvalidOperationException("LiteralTypeNode has no literal expression.");
+        if (literal.Kind == Kind.NullKeyword)
+        {
+            return RequireInitializedType(NullType, nameof(NullType));
+        }
+
+        TypeNodeLinks links = TypeNodeLinks.Get(node);
+        if (links.ResolvedType is null)
+        {
+            Type checkedExpression = CheckLiteralTypeExpression(literal);
+            links.ResolvedType = GetRegularTypeOfLiteralType(checkedExpression)
+                ?? throw new InvalidOperationException("Regular literal type resolution returned null.");
+        }
+
+        return links.ResolvedType;
+    }
+
+    private Type GetTypeFromOptionalTypeNode(Node node)
+    {
+        return AddOptionalityEx(GetTypeFromTypeNode(NodeCasts.AsOptionalTypeNode(node).Type!), true, true);
+    }
+
+    private Type GetTypeFromUnionTypeNode(Node node)
+    {
+        TypeNodeLinks links = TypeNodeLinks.Get(node);
+        if (links.ResolvedType is null)
+        {
+            // Alias creation is preserved for parser-only trees (no declaration
+            // symbol); a bound alias symbol requires the TypeReference slice.
+            TypeAlias? alias = GetAliasForTypeNode(node);
+            Type[]? types = MapTypeNodes(NodeCasts.AsUnionTypeNode(node).Types?.Nodes);
+            links.ResolvedType = GetUnionTypeEx(types, UnionReduction.Literal, alias, null);
+        }
+
+        return links.ResolvedType;
+    }
+
+    private Type GetTypeFromIntersectionTypeNode(Node node)
+    {
+        TypeNodeLinks links = TypeNodeLinks.Get(node);
+        if (links.ResolvedType is null)
+        {
+            TypeAlias? alias = GetAliasForTypeNode(node);
+            Type[]? types = MapTypeNodes(NodeCasts.AsIntersectionTypeNode(node).Types?.Nodes);
+            // The upstream string/number/bigint & {} exception and template
+            // pattern check require the empty TypeLiteral singleton and template
+            // slices. Both child node families fail explicitly above, so this
+            // branch cannot be reached for the supported constituent set.
+            links.ResolvedType = GetIntersectionTypeEx(types, IntersectionFlags.None, alias);
+        }
+
+        return links.ResolvedType;
+    }
+
+    private Type GetTypeFromTypeOperatorNode(Node node)
+    {
+        TypeNodeLinks links = TypeNodeLinks.Get(node);
+        if (links.ResolvedType is null)
+        {
+            TypeOperatorNode typeOperator = NodeCasts.AsTypeOperatorNode(node);
+            Node argumentType = typeOperator.Type
+                ?? throw new InvalidOperationException("TypeOperatorNode has no argument type.");
+            switch (typeOperator.Operator)
+            {
+                case Kind.ReadonlyKeyword:
+                    links.ResolvedType = GetTypeFromTypeNode(argumentType);
+                    break;
+                case Kind.KeyOfKeyword:
+                case Kind.UniqueKeyword:
+                default:
+                    throw new NotSupportedException(
+                        $"Type operator '{typeOperator.Operator}' is outside the Checker/TypeNodes slice.");
+            }
+        }
+
+        return links.ResolvedType;
+    }
+
+    private Type[]? MapTypeNodes(Node[]? nodes)
+    {
+        if (nodes is null)
+        {
+            return null;
+        }
+
+        var types = new Type[nodes.Length];
+        for (int index = 0; index < nodes.Length; index++)
+        {
+            types[index] = GetTypeFromTypeNode(nodes[index]);
+        }
+
+        return types;
+    }
+
+    /// <summary>
+    /// Reproduces the literal branches and freshness allocation side effects of
+    /// checkExpression for literal-type operands without introducing a general
+    /// expression checker. Other expression shapes fail explicitly.
+    /// </summary>
+    private Type CheckLiteralTypeExpression(Node expression)
+    {
+        switch (expression.Kind)
+        {
+            case Kind.StringLiteral:
+            case Kind.NoSubstitutionTemplateLiteral:
+                return GetFreshTypeOfLiteralType(
+                    GetStringLiteralType(NodeAccessors.Text(expression)));
+            case Kind.NumericLiteral:
+                return GetFreshTypeOfLiteralType(
+                    GetNumberLiteralType(Number.FromString(NodeAccessors.Text(expression))));
+            case Kind.BigIntLiteral:
+                return GetFreshTypeOfLiteralType(
+                    GetBigIntLiteralType(PseudoBigInt.NewPseudoBigInt(
+                        PseudoBigInt.ParsePseudoBigInt(NodeAccessors.Text(expression)),
+                        false)));
+            case Kind.TrueKeyword:
+                return RequireInitializedType(TrueType, nameof(TrueType));
+            case Kind.FalseKeyword:
+                return RequireInitializedType(FalseType, nameof(FalseType));
+            case Kind.NullKeyword:
+                return RequireInitializedType(NullWideningType, nameof(NullWideningType));
+            case Kind.PrefixUnaryExpression:
+                return CheckLiteralPrefixUnaryExpression(NodeCasts.AsPrefixUnaryExpression(expression));
+            default:
+                throw new NotSupportedException(
+                    $"Literal expression kind '{expression.KindString()}' is outside the Checker/TypeNodes slice.");
+        }
+    }
+
+    private Type CheckLiteralPrefixUnaryExpression(PrefixUnaryExpression expression)
+    {
+        Node operand = expression.Operand
+            ?? throw new InvalidOperationException("PrefixUnaryExpression has no operand.");
+
+        // Upstream evaluates the operand first, which allocates and caches the
+        // positive fresh literal before the signed literal is constructed.
+        Type operandType = CheckLiteralTypeExpression(operand);
+        if (ReferenceEquals(operandType, SilentNeverType))
+        {
+            return RequireInitializedType(SilentNeverType, nameof(SilentNeverType));
+        }
+
+        switch (operand.Kind)
+        {
+            case Kind.NumericLiteral:
+                switch (expression.Operator)
+                {
+                    case Kind.MinusToken:
+                        return GetFreshTypeOfLiteralType(GetNumberLiteralType(
+                            new Number(-Number.FromString(NodeAccessors.Text(operand)).Value)));
+                    case Kind.PlusToken:
+                        return GetFreshTypeOfLiteralType(GetNumberLiteralType(
+                            new Number(+Number.FromString(NodeAccessors.Text(operand)).Value)));
+                }
+
+                break;
+            case Kind.BigIntLiteral:
+                if (expression.Operator == Kind.MinusToken)
+                {
+                    return GetFreshTypeOfLiteralType(GetBigIntLiteralType(
+                        PseudoBigInt.NewPseudoBigInt(
+                            PseudoBigInt.ParsePseudoBigInt(NodeAccessors.Text(operand)),
+                            true)));
+                }
+
+                break;
+        }
+
+        throw new NotSupportedException(
+            $"Prefix unary operator '{expression.Operator}' on a literal type operand is outside the Checker/TypeNodes slice.");
+    }
+
+    /// <summary>Adds optionality using the non-property default from upstream.</summary>
+    private Type AddOptionality(Type type) => AddOptionalityEx(type, false, true);
+
+    /// <summary>Adds undefined when optional and strict null checking is enabled.</summary>
+    private Type AddOptionalityEx(Type type, bool isProperty, bool isOptional)
+    {
+        if (StrictNullChecks && isOptional)
+        {
+            return GetOptionalType(type, isProperty);
+        }
+
+        return type;
+    }
+
+    /// <summary>Returns the optional type, preserving an existing leading undefined slot.</summary>
+    private Type GetOptionalType(Type type, bool isProperty)
+    {
+        Type missingOrUndefined = RequireInitializedType(
+            isProperty ? UndefinedOrMissingType : UndefinedType,
+            isProperty ? nameof(UndefinedOrMissingType) : nameof(UndefinedType));
+        if (ReferenceEquals(type, missingOrUndefined) ||
+            ((type.Flags() & TypeFlags.Union) != 0 &&
+             ReferenceEquals(type.Types()![0], missingOrUndefined)))
+        {
+            return type;
+        }
+
+        return GetUnionType([type, missingOrUndefined]);
+    }
+
+    /// <summary>Adds undefined and/or null to a type when those flags are requested and missing.</summary>
+    internal Type GetNullableType(Type type, TypeFlags flags)
+    {
+        TypeFlags missing = (flags & ~type.Flags()) & (TypeFlags.Undefined | TypeFlags.Null);
+        if (missing == TypeFlags.None)
+        {
+            return type;
+        }
+
+        if (missing == TypeFlags.Undefined)
+        {
+            return GetUnionType([type, RequireInitializedType(UndefinedType, nameof(UndefinedType))]);
+        }
+
+        if (missing == TypeFlags.Null)
+        {
+            return GetUnionType([type, RequireInitializedType(NullType, nameof(NullType))]);
+        }
+
+        return GetUnionType([
+            type,
+            RequireInitializedType(UndefinedType, nameof(UndefinedType)),
+            RequireInitializedType(NullType, nameof(NullType)),
+        ]);
+    }
+
+    /// <summary>Returns the upstream type alias metadata for parser-only type aliases.</summary>
+    private TypeAlias? GetAliasForTypeNode(Node node)
+    {
+        Node? host = node.Parent;
+        while (host is not null &&
+               (host.Kind == Kind.ParenthesizedType ||
+                (host.Kind == Kind.TypeOperator &&
+                 NodeCasts.AsTypeOperatorNode(host).Operator == Kind.ReadonlyKeyword)))
+        {
+            host = host.Parent;
+        }
+
+        if (host?.Kind is Kind.TypeAliasDeclaration or Kind.JSTypeAliasDeclaration)
+        {
+            Symbol? symbol = NodeCasts.AsTypeAliasDeclaration(host).Symbol;
+            if (symbol is not null)
+            {
+                throw new NotSupportedException(
+                    "Bound type-alias symbols require the TypeReference and type-parameter slices.");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Applies the conditional-type flow constraints upstream adds to true branches.</summary>
+    private Type GetConditionalFlowTypeOfType(Type type, Node? node)
+    {
+        var constraints = new List<Type>();
+        bool covariant = true;
+        for (Node? current = node;
+             current is not null && !IsStatementNode(current) && current.Kind != Kind.JSDoc;
+             current = current.Parent)
+        {
+            Node? parent = current.Parent;
+            if (parent is not null && AstApi.IsParameterDeclaration(parent))
+            {
+                covariant = !covariant;
+            }
+
+            if ((covariant || (type.Flags() & TypeFlags.TypeVariable) != 0) &&
+                parent is not null &&
+                AstApi.IsConditionalTypeNode(parent) &&
+                ReferenceEquals(current, NodeCasts.AsConditionalTypeNode(parent).TrueType))
+            {
+                ConditionalTypeNode conditional = NodeCasts.AsConditionalTypeNode(parent);
+                Type? constraint = GetImpliedConstraint(
+                    type,
+                    conditional.CheckType!,
+                    conditional.ExtendsType!);
+                if (constraint is not null)
+                {
+                    constraints.Add(constraint);
+                }
+            }
+            else if ((type.Flags() & TypeFlags.TypeParameter) != 0 &&
+                     parent is not null &&
+                     AstApi.IsMappedTypeNode(parent) &&
+                     NodeCasts.AsMappedTypeNode(parent).NameType is null &&
+                     ReferenceEquals(current, NodeAccessors.Type(parent)))
+            {
+                throw new NotSupportedException(
+                    "Mapped-type conditional flow constraints require the mapped-type slice.");
+            }
+        }
+
+        if (constraints.Count != 0)
+        {
+            return GetSubstitutionType(type, GetIntersectionType(constraints.ToArray()));
+        }
+
+        return type;
+    }
+
+    private Type? GetImpliedConstraint(Type type, Node checkNode, Node extendsNode)
+    {
+        if (IsUnaryTupleTypeNode(checkNode) && IsUnaryTupleTypeNode(extendsNode))
+        {
+            return GetImpliedConstraint(
+                type,
+                NodeCasts.AsTupleTypeNode(checkNode).Elements!.Nodes![0],
+                NodeCasts.AsTupleTypeNode(extendsNode).Elements!.Nodes![0]);
+        }
+
+        Type checkType = GetTypeFromTypeNode(checkNode);
+        if (ReferenceEquals(GetActualTypeVariable(checkType), GetActualTypeVariable(type)))
+        {
+            return GetTypeFromTypeNode(extendsNode);
+        }
+
+        return null;
+    }
+
+    private static bool IsUnaryTupleTypeNode(Node node) =>
+        AstApi.IsTupleTypeNode(node) && NodeCasts.AsTupleTypeNode(node).Elements?.Nodes is [ _ ];
+
+    private Type GetSubstitutionType(Type baseType, Type constraint)
+    {
+        if ((constraint.Flags() & (TypeFlags.Any | TypeFlags.Unknown)) != 0 ||
+            ReferenceEquals(constraint, baseType) ||
+            (baseType.Flags() & TypeFlags.Any) != 0)
+        {
+            return baseType;
+        }
+
+        var key = (baseType.Id(), constraint.Id());
+        _typeNodeSubstitutionTypes ??= new Dictionary<(TypeId, TypeId), Type>();
+        if (!_typeNodeSubstitutionTypes.TryGetValue(key, out Type? cached))
+        {
+            cached = NewSubstitutionType(baseType, constraint);
+            _typeNodeSubstitutionTypes[key] = cached;
+        }
+
+        return cached;
+    }
+
+    private static bool IsStatementNode(Node node)
+    {
+        Kind kind = node.Kind;
+        return AstApi.IsStatementKindButNotDeclarationKind(kind) ||
+               AstApi.IsDeclarationStatementKind(kind) ||
+               IsBlockStatement(node);
+    }
+
+    private static bool IsBlockStatement(Node node)
+    {
+        if (node.Kind != Kind.Block)
+        {
+            return false;
+        }
+
+        if (node.Parent?.Kind is Kind.TryStatement or Kind.CatchClause)
+        {
+            return false;
+        }
+
+        return !IsFunctionBlock(node);
+    }
+
+    private static bool IsFunctionBlock(Node node) =>
+        node.Parent is not null && AstApi.IsFunctionLikeKind(node.Parent.Kind);
+}
