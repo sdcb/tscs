@@ -1,0 +1,22 @@
+{
+  "assemblyName": "FileIncludeVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "compiler/fileInclude.go",
+    "compiler/includeprocessor.go",
+    "compiler/fileloader.go",
+    "compiler/program.go",
+    "compiler/host.go",
+    "tsoptions/tsconfigparsing.go",
+    "vfs/vfstest/vfstest.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
