@@ -176,7 +176,7 @@ internal sealed partial class SourceFile : HasFileName, SourceFileLike
     }
 
     /// <summary>Clones this source file with the supplied factory.</summary>
-    public Node Clone(NodeFactoryCoercible f)
+    public override Node Clone(NodeFactoryCoercible f)
     {
         Node updated = f.AsNodeFactory().NewSourceFile(
             ParseOptions,

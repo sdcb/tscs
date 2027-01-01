@@ -10,6 +10,10 @@ namespace TypeScriptCS.Ast;
 
 internal partial class Token : Node
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewToken(Kind), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class Identifier : Node, IPrimaryExpressionBase, IFlowNodeBase
@@ -17,11 +21,21 @@ internal partial class Identifier : Node, IPrimaryExpressionBase, IFlowNodeBase
     public string Text { get; set; } = "";
 
     // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewIdentifier(Text), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PrivateIdentifier : Node, IPrimaryExpressionBase
 {
     public string Text { get; set; } = "";
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPrivateIdentifier(Text), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class QualifiedName : Node, IFlowNodeBase, ICompositeBase
@@ -45,6 +59,16 @@ internal partial class QualifiedName : Node, IFlowNodeBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateQualifiedName(this, NodeVisitor.RequiredChild(Left, v.VisitNodeWithHooks(Left)), NodeVisitor.RequiredChild(Right, v.VisitNodeWithHooks(Right)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewQualifiedName(Left, Right), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ComputedPropertyName : Node, ICompositeBase
@@ -60,6 +84,16 @@ internal partial class ComputedPropertyName : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateComputedPropertyName(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewComputedPropertyName(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -77,11 +111,26 @@ internal partial class Decorator : Node, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateDecorator(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewDecorator(Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class EmptyStatement : Node, IStatementBase
 {
     // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewEmptyStatement(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class IfStatement : Node, IStatementBase, ICompositeBase
@@ -110,6 +159,16 @@ internal partial class IfStatement : Node, IStatementBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateIfStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(ThenStatement, v.VisitEmbeddedStatementWithHooks(ThenStatement)), v.VisitEmbeddedStatementWithHooks(ElseStatement));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewIfStatement(Expression, ThenStatement, ElseStatement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class DoStatement : Node, IIterationStatementBase, ICompositeBase
@@ -133,6 +192,16 @@ internal partial class DoStatement : Node, IIterationStatementBase, ICompositeBa
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateDoStatement(this, NodeVisitor.RequiredChild(Statement, v.VisitIterationBodyWithHooks(Statement)), NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewDoStatement(Statement, Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class WhileStatement : Node, IIterationStatementBase, ICompositeBase
@@ -155,6 +224,16 @@ internal partial class WhileStatement : Node, IIterationStatementBase, IComposit
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateWhileStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Statement, v.VisitIterationBodyWithHooks(Statement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewWhileStatement(Expression, Statement), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -190,6 +269,16 @@ internal partial class ForStatement : Node, IIterationStatementBase, ILocalsCont
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateForStatement(this, v.VisitNodeWithHooks(Initializer), v.VisitNodeWithHooks(Condition), v.VisitNodeWithHooks(Incrementor), NodeVisitor.RequiredChild(Statement, v.VisitIterationBodyWithHooks(Statement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewForStatement(Initializer, Condition, Incrementor, Statement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ForInOrOfStatement : Node, IStatementBase, ILocalsContainerBase, ICompositeBase
@@ -224,6 +313,16 @@ internal partial class ForInOrOfStatement : Node, IStatementBase, ILocalsContain
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateForInOrOfStatement(this, v.VisitNodeWithHooks(AwaitModifier), NodeVisitor.RequiredChild(Initializer, v.VisitNodeWithHooks(Initializer)), NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Statement, v.VisitIterationBodyWithHooks(Statement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewForInOrOfStatement(Kind, AwaitModifier, Initializer, Expression, Statement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class BreakStatement : Node, IStatementBase
@@ -240,6 +339,16 @@ internal partial class BreakStatement : Node, IStatementBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateBreakStatement(this, v.VisitNodeWithHooks(Label));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBreakStatement(Label), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -258,6 +367,16 @@ internal partial class ContinueStatement : Node, IStatementBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateContinueStatement(this, v.VisitNodeWithHooks(Label));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewContinueStatement(Label), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
@@ -275,6 +394,16 @@ internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateReturnStatement(this, v.VisitNodeWithHooks(Expression));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewReturnStatement(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -299,6 +428,16 @@ internal partial class WithStatement : Node, IStatementBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateWithStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Statement, v.VisitEmbeddedStatementWithHooks(Statement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewWithStatement(Expression, Statement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SwitchStatement : Node, IStatementBase, ICompositeBase
@@ -321,6 +460,16 @@ internal partial class SwitchStatement : Node, IStatementBase, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSwitchStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(CaseBlock, v.VisitNodeWithHooks(CaseBlock)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSwitchStatement(Expression, CaseBlock), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -347,6 +496,16 @@ internal partial class CaseBlock : Node, ILocalsContainerBase, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateCaseBlock(this, NodeVisitor.RequiredChild(Clauses, v.VisitNodesWithHooks(Clauses)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewCaseBlock(Clauses), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -378,6 +537,16 @@ internal partial class CaseClause : Node, ICaseOrDefaultClauseBase, ICompositeBa
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateCaseClause(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Statements, v.VisitNodesWithHooks(Statements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewCaseClause(Expression, Statements), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, ICompositeBase
@@ -403,6 +572,16 @@ internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, IComposit
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateDefaultClause(this, NodeVisitor.RequiredChild(Statements, v.VisitNodesWithHooks(Statements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewDefaultClause(Statements), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
@@ -420,6 +599,16 @@ internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateThrowStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewThrowStatement(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -449,6 +638,16 @@ internal partial class TryStatement : Node, IStatementBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTryStatement(this, NodeVisitor.RequiredChild(TryBlock, v.VisitNodeWithHooks(TryBlock)), v.VisitNodeWithHooks(CatchClause), v.VisitNodeWithHooks(FinallyBlock));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTryStatement(TryBlock, CatchClause, FinallyBlock), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class CatchClause : Node, ILocalsContainerBase, ICompositeBase
@@ -473,11 +672,26 @@ internal partial class CatchClause : Node, ILocalsContainerBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateCatchClause(this, v.VisitNodeWithHooks(VariableDeclaration), NodeVisitor.RequiredChild(Block, v.VisitNodeWithHooks(Block)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewCatchClause(VariableDeclaration, Block), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class DebuggerStatement : Node, IStatementBase
 {
     // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewDebuggerStatement(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class LabeledStatement : Node, IStatementBase
@@ -500,6 +714,16 @@ internal partial class LabeledStatement : Node, IStatementBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateLabeledStatement(this, NodeVisitor.RequiredChild(Label, v.VisitNodeWithHooks(Label)), NodeVisitor.RequiredChild(Statement, v.VisitEmbeddedStatementWithHooks(Statement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewLabeledStatement(Label, Statement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ExpressionStatement : Node, IStatementBase
@@ -516,6 +740,16 @@ internal partial class ExpressionStatement : Node, IStatementBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExpressionStatement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExpressionStatement(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -543,6 +777,16 @@ internal partial class Block : Node, IStatementBase, ILocalsContainerBase, IComp
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateBlock(this, NodeVisitor.RequiredChild(Statements, v.VisitNodesWithHooks(Statements)), MultiLine);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBlock(Statements, MultiLine), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -573,6 +817,16 @@ internal partial class VariableStatement : Node, IStatementBase, IModifiersBase,
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateVariableStatement(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(DeclarationList, v.VisitNodeWithHooks(DeclarationList)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewVariableStatement(Modifiers, DeclarationList), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -607,6 +861,16 @@ internal partial class VariableDeclaration : Node, IDeclarationBase, IExportable
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateVariableDeclaration(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(ExclamationToken), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewVariableDeclaration(Name, ExclamationToken, Type, Initializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class VariableDeclarationList : Node, ICompositeBase
@@ -630,6 +894,16 @@ internal partial class VariableDeclarationList : Node, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateVariableDeclarationList(this, NodeVisitor.RequiredChild(Declarations, v.VisitNodesWithHooks(Declarations)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewVariableDeclarationList(Declarations, Flags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class BindingPattern : Node, ICompositeBase
@@ -652,6 +926,16 @@ internal partial class BindingPattern : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateBindingPattern(this, NodeVisitor.RequiredChild(Elements, v.VisitNodesWithHooks(Elements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBindingPattern(Kind, Elements), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -703,6 +987,16 @@ internal partial class ParameterDeclaration : Node, IDeclarationBase, IModifiers
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateParameterDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(DotDotDotToken), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(QuestionToken), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewParameterDeclaration(Modifiers, DotDotDotToken, Name, QuestionToken, Type, Initializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class BindingElement : Node, IDeclarationBase, IExportableBase, IFlowNodeBase, ICompositeBase
@@ -736,6 +1030,16 @@ internal partial class BindingElement : Node, IDeclarationBase, IExportableBase,
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateBindingElement(this, v.VisitNodeWithHooks(DotDotDotToken), v.VisitNodeWithHooks(PropertyName), v.VisitNodeWithHooks(Name), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBindingElement(DotDotDotToken, PropertyName, Name, Initializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class MissingDeclaration : Node, IStatementBase, IDeclarationBase, IModifiersBase
@@ -759,6 +1063,16 @@ internal partial class MissingDeclaration : Node, IStatementBase, IDeclarationBa
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateMissingDeclaration(this, v.VisitModifiersWithHooks(Modifiers));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewMissingDeclaration(Modifiers), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -835,6 +1149,16 @@ internal partial class FunctionDeclaration : Node, IStatementBase, IDeclarationB
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateFunctionDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(AsteriskToken), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), v.VisitFunctionBodyWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewFunctionDeclaration(Modifiers, AsteriskToken, Name, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ClassDeclaration : Node, IStatementBase, IDeclarationBase, IClassLikeBase
@@ -901,6 +1225,16 @@ internal partial class ClassDeclaration : Node, IStatementBase, IDeclarationBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateClassDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(TypeParameters), v.VisitNodesWithHooks(HeritageClauses), NodeVisitor.RequiredChild(Members, v.VisitNodesWithHooks(Members)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewClassDeclaration(Modifiers, Name, TypeParameters, HeritageClauses, Members), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -969,6 +1303,16 @@ internal partial class ClassExpression : Node, IPrimaryExpressionBase, IDeclarat
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateClassExpression(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(TypeParameters), v.VisitNodesWithHooks(HeritageClauses), NodeVisitor.RequiredChild(Members, v.VisitNodesWithHooks(Members)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewClassExpression(Modifiers, Name, TypeParameters, HeritageClauses, Members), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class HeritageClause : Node, ICompositeBase
@@ -992,6 +1336,16 @@ internal partial class HeritageClause : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateHeritageClause(this, Token, NodeVisitor.RequiredChild(Types, v.VisitNodesWithHooks(Types)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewHeritageClause(Token, Types), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1058,6 +1412,16 @@ internal partial class InterfaceDeclaration : Node, ITypeSyntaxBase, IStatementB
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateInterfaceDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodesWithHooks(TypeParameters), v.VisitNodesWithHooks(HeritageClauses), NodeVisitor.RequiredChild(Members, v.VisitNodesWithHooks(Members)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewInterfaceDeclaration(Modifiers, Name, TypeParameters, HeritageClauses, Members), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TypeAliasDeclaration : Node, ITypeSyntaxBase, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ILocalsContainerBase
@@ -1105,6 +1469,24 @@ internal partial class TypeAliasDeclaration : Node, ITypeSyntaxBase, IStatementB
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeAliasDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        switch (Kind)
+        {
+            case Kind.TypeAliasDeclaration:
+                return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeAliasDeclaration(Modifiers, Name, TypeParameters, Type), this, f.AsNodeFactory().Hooks);
+            case Kind.JSTypeAliasDeclaration:
+                return NodeFactory.CloneNode(f.AsNodeFactory().NewJSTypeAliasDeclaration(Modifiers, Name, TypeParameters, Type), this, f.AsNodeFactory().Hooks);
+            default:
+                throw new InvalidOperationException("unexpected kind in TypeAliasDeclaration.Clone: " + KindString());
+        }
+    }
 }
 
 internal partial class EnumMember : Node, IDeclarationBase, INamedMemberBase, ICompositeBase
@@ -1129,6 +1511,16 @@ internal partial class EnumMember : Node, IDeclarationBase, INamedMemberBase, IC
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateEnumMember(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewEnumMember(Name, Initializer), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1172,6 +1564,16 @@ internal partial class EnumDeclaration : Node, IStatementBase, IDeclarationBase,
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateEnumDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), NodeVisitor.RequiredChild(Members, v.VisitNodesWithHooks(Members)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewEnumDeclaration(Modifiers, Name, Members), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ModuleBlock : Node, IStatementBase, ICompositeBase
@@ -1197,16 +1599,36 @@ internal partial class ModuleBlock : Node, IStatementBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateModuleBlock(this, NodeVisitor.RequiredChild(Statements, v.VisitNodesWithHooks(Statements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewModuleBlock(Statements), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NotEmittedStatement : Node, IStatementBase
 {
     // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNotEmittedStatement(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NotEmittedTypeElement : Node, ITypeElementBase, IDeclarationBase
 {
     // Deferred fields requiring unported Go types: Symbol (*Symbol).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNotEmittedTypeElement(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ImportDeclaration : Node, IStatementBase, IModifiersBase, ICompositeBase, IDeclarationBase
@@ -1247,6 +1669,24 @@ internal partial class ImportDeclaration : Node, IStatementBase, IModifiersBase,
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(ImportClause), NodeVisitor.RequiredChild(ModuleSpecifier, v.VisitNodeWithHooks(ModuleSpecifier)), v.VisitNodeWithHooks(Attributes));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        switch (Kind)
+        {
+            case Kind.ImportDeclaration:
+                return NodeFactory.CloneNode(f.AsNodeFactory().NewImportDeclaration(Modifiers, ImportClause, ModuleSpecifier, Attributes), this, f.AsNodeFactory().Hooks);
+            case Kind.JSImportDeclaration:
+                return NodeFactory.CloneNode(f.AsNodeFactory().NewJSImportDeclaration(Modifiers, ImportClause, ModuleSpecifier, Attributes), this, f.AsNodeFactory().Hooks);
+            default:
+                throw new InvalidOperationException("unexpected kind in ImportDeclaration.Clone: " + KindString());
+        }
+    }
 }
 
 internal partial class ExternalModuleReference : Node
@@ -1261,6 +1701,16 @@ internal partial class ExternalModuleReference : Node
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExternalModuleReference(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExternalModuleReference(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1278,6 +1728,16 @@ internal partial class NamespaceImport : Node, IDeclarationBase, IExportableBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamespaceImport(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamespaceImport(Name), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1301,6 +1761,16 @@ internal partial class NamedImports : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamedImports(this, NodeVisitor.RequiredChild(Elements, v.VisitNodesWithHooks(Elements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamedImports(Elements), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1338,6 +1808,16 @@ internal partial class ExportAssignment : Node, IStatementBase, IDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExportAssignment(this, v.VisitModifiersWithHooks(Modifiers), IsExportEquals, v.VisitNodeWithHooks(Type), NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExportAssignment(Modifiers, IsExportEquals, Type, Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NamespaceExportDeclaration : Node, ITypeSyntaxBase, IStatementBase, IDeclarationBase, IModifiersBase
@@ -1367,6 +1847,16 @@ internal partial class NamespaceExportDeclaration : Node, ITypeSyntaxBase, IStat
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamespaceExportDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamespaceExportDeclaration(Modifiers, Name), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NamespaceExport : Node, IDeclarationBase
@@ -1383,6 +1873,16 @@ internal partial class NamespaceExport : Node, IDeclarationBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamespaceExport(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamespaceExport(Name), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1407,6 +1907,16 @@ internal partial class NamedExports : Node, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamedExports(this, NodeVisitor.RequiredChild(Elements, v.VisitNodesWithHooks(Elements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamedExports(Elements), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ExportSpecifier : Node, IDeclarationBase, IExportableBase, ICompositeBase
@@ -1430,6 +1940,16 @@ internal partial class ExportSpecifier : Node, IDeclarationBase, IExportableBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExportSpecifier(this, IsTypeOnly, v.VisitNodeWithHooks(PropertyName), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExportSpecifier(IsTypeOnly, PropertyName, Name), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1474,6 +1994,16 @@ internal partial class CallSignatureDeclaration : Node, ITypeElementBase, ITypeS
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateCallSignatureDeclaration(this, v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewCallSignatureDeclaration(TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ConstructSignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, IFunctionLikeBase
@@ -1516,6 +2046,16 @@ internal partial class ConstructSignatureDeclaration : Node, ITypeElementBase, I
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateConstructSignatureDeclaration(this, v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewConstructSignatureDeclaration(TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1582,6 +2122,16 @@ internal partial class ConstructorDeclaration : Node, IClassElementBase, IDeclar
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateConstructorDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), v.VisitFunctionBodyWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewConstructorDeclaration(Modifiers, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1655,6 +2205,16 @@ internal partial class GetAccessorDeclaration : Node, IAccessorDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateGetAccessorDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), v.VisitFunctionBodyWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewGetAccessorDeclaration(Modifiers, Name, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
@@ -1727,6 +2287,16 @@ internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSetAccessorDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), v.VisitFunctionBodyWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSetAccessorDeclaration(Modifiers, Name, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class IndexSignatureDeclaration : Node, ITypeElementBase, IClassElementBase, ITypeSyntaxBase, IDeclarationBase, IModifiersBase, IFunctionLikeBase
@@ -1770,6 +2340,16 @@ internal partial class IndexSignatureDeclaration : Node, ITypeElementBase, IClas
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateIndexSignatureDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewIndexSignatureDeclaration(Modifiers, Parameters, Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1835,6 +2415,16 @@ internal partial class MethodSignatureDeclaration : Node, ITypeElementBase, ITyp
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateMethodSignatureDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewMethodSignatureDeclaration(Modifiers, Name, PostfixToken, TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -1916,6 +2506,16 @@ internal partial class MethodDeclaration : Node, IClassElementBase, IObjectLiter
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateMethodDeclaration(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(AsteriskToken), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), v.VisitFunctionBodyWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewMethodDeclaration(Modifiers, AsteriskToken, Name, PostfixToken, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PropertySignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, INamedMemberBase
@@ -1959,6 +2559,16 @@ internal partial class PropertySignatureDeclaration : Node, ITypeElementBase, IT
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePropertySignatureDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPropertySignatureDeclaration(Modifiers, Name, PostfixToken, Type, Initializer), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2005,11 +2615,26 @@ internal partial class PropertyDeclaration : Node, IClassElementBase, IDeclarati
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePropertyDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPropertyDeclaration(Modifiers, Name, PostfixToken, Type, Initializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SemicolonClassElement : Node, IClassElementBase, IDeclarationBase
 {
     // Deferred fields requiring unported Go types: Symbol (*Symbol).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSemicolonClassElement(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ClassStaticBlockDeclaration : Node, IClassElementBase, IDeclarationBase, IModifiersBase, ILocalsContainerBase, ICompositeBase
@@ -2041,39 +2666,78 @@ internal partial class ClassStaticBlockDeclaration : Node, IClassElementBase, ID
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateClassStaticBlockDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Body, v.VisitNodeWithHooks(Body)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewClassStaticBlockDeclaration(Modifiers, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class OmittedExpression : Node, IExpressionBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewOmittedExpression(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class KeywordExpression : Node, IExpressionBase, IFlowNodeBase
 {
     // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewKeywordExpression(Kind), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class StringLiteral : Node, ILiteralExpressionBase
 {
     public string Text { get; set; } = "";
     public TokenFlags TokenFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewStringLiteral(Text, TokenFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NumericLiteral : Node, ILiteralExpressionBase
 {
     public string Text { get; set; } = "";
     public TokenFlags TokenFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNumericLiteral(Text, TokenFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class BigIntLiteral : Node, ILiteralExpressionBase
 {
     public string Text { get; set; } = "";
     public TokenFlags TokenFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBigIntLiteral(Text, TokenFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class RegularExpressionLiteral : Node, ILiteralExpressionBase
 {
     public string Text { get; set; } = "";
     public TokenFlags TokenFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewRegularExpressionLiteral(Text, TokenFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NoSubstitutionTemplateLiteral : Node, IExpressionBase, ITemplateLiteralLikeNodeBase, IDeclarationBase
@@ -2084,6 +2748,11 @@ internal partial class NoSubstitutionTemplateLiteral : Node, IExpressionBase, IT
     public TokenFlags TemplateFlags { get; set; }
 
     // Deferred fields requiring unported Go types: Symbol (*Symbol).
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNoSubstitutionTemplateLiteral(Text, TemplateFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class BinaryExpression : Node, IExpressionBase, IDeclarationBase, IModifiersBase, ICompositeBase
@@ -2129,6 +2798,16 @@ internal partial class BinaryExpression : Node, IExpressionBase, IDeclarationBas
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateBinaryExpression(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Left, v.VisitNodeWithHooks(Left)), v.VisitNodeWithHooks(Type), NodeVisitor.RequiredChild(OperatorToken, v.VisitNodeWithHooks(OperatorToken)), NodeVisitor.RequiredChild(Right, v.VisitNodeWithHooks(Right)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewBinaryExpression(Modifiers, Left, Type, OperatorToken, Right), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PrefixUnaryExpression : Node, IUpdateExpressionBase
@@ -2145,6 +2824,16 @@ internal partial class PrefixUnaryExpression : Node, IUpdateExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePrefixUnaryExpression(this, Operator, NodeVisitor.RequiredChild(Operand, v.VisitNodeWithHooks(Operand)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPrefixUnaryExpression(Operator, Operand), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PostfixUnaryExpression : Node, IUpdateExpressionBase
@@ -2160,6 +2849,16 @@ internal partial class PostfixUnaryExpression : Node, IUpdateExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePostfixUnaryExpression(this, NodeVisitor.RequiredChild(Operand, v.VisitNodeWithHooks(Operand)), Operator);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPostfixUnaryExpression(Operand, Operator), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2180,6 +2879,16 @@ internal partial class YieldExpression : Node, IExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateYieldExpression(this, v.VisitNodeWithHooks(AsteriskToken), v.VisitNodeWithHooks(Expression));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewYieldExpression(AsteriskToken, Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2251,6 +2960,16 @@ internal partial class ArrowFunction : Node, IExpressionBase, IDeclarationBase, 
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateArrowFunction(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), NodeVisitor.RequiredChild(EqualsGreaterThanToken, v.VisitNodeWithHooks(EqualsGreaterThanToken)), NodeVisitor.RequiredChild(Body, v.VisitFunctionBodyWithHooks(Body)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewArrowFunction(Modifiers, TypeParameters, Parameters, Type, FullSignature, EqualsGreaterThanToken, Body), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2327,6 +3046,16 @@ internal partial class FunctionExpression : Node, IPrimaryExpressionBase, IDecla
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateFunctionExpression(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodeWithHooks(AsteriskToken), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitParametersWithHooks(Parameters)), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(FullSignature), NodeVisitor.RequiredChild(Body, v.VisitFunctionBodyWithHooks(Body)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewFunctionExpression(Modifiers, AsteriskToken, Name, TypeParameters, Parameters, Type, FullSignature, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class AsExpression : Node, IExpressionBase
@@ -2347,6 +3076,16 @@ internal partial class AsExpression : Node, IExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateAsExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewAsExpression(Expression, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SatisfiesExpression : Node, IExpressionBase
@@ -2366,6 +3105,16 @@ internal partial class SatisfiesExpression : Node, IExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSatisfiesExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSatisfiesExpression(Expression, Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2403,6 +3152,16 @@ internal partial class ConditionalExpression : Node, IExpressionBase, IComposite
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateConditionalExpression(this, NodeVisitor.RequiredChild(Condition, v.VisitNodeWithHooks(Condition)), NodeVisitor.RequiredChild(QuestionToken, v.VisitNodeWithHooks(QuestionToken)), NodeVisitor.RequiredChild(WhenTrue, v.VisitNodeWithHooks(WhenTrue)), NodeVisitor.RequiredChild(ColonToken, v.VisitNodeWithHooks(ColonToken)), NodeVisitor.RequiredChild(WhenFalse, v.VisitNodeWithHooks(WhenFalse)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewConditionalExpression(Condition, QuestionToken, WhenTrue, ColonToken, WhenFalse), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
@@ -2431,6 +3190,16 @@ internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, I
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePropertyAccessExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), v.VisitNodeWithHooks(QuestionDotToken), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPropertyAccessExpression(Expression, QuestionDotToken, Name, Flags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
@@ -2458,6 +3227,16 @@ internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IF
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateElementAccessExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), v.VisitNodeWithHooks(QuestionDotToken), NodeVisitor.RequiredChild(ArgumentExpression, v.VisitNodeWithHooks(ArgumentExpression)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewElementAccessExpression(Expression, QuestionDotToken, ArgumentExpression, Flags), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2506,6 +3285,16 @@ internal partial class CallExpression : Node, ILeftHandSideExpressionBase, IDecl
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateCallExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), v.VisitNodeWithHooks(QuestionDotToken), v.VisitNodesWithHooks(TypeArguments), NodeVisitor.RequiredChild(Arguments, v.VisitNodesWithHooks(Arguments)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewCallExpression(Expression, QuestionDotToken, TypeArguments, Arguments, Flags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NewExpression : Node, IPrimaryExpressionBase, ICompositeBase
@@ -2546,6 +3335,16 @@ internal partial class NewExpression : Node, IPrimaryExpressionBase, ICompositeB
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNewExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), v.VisitNodesWithHooks(TypeArguments), v.VisitNodesWithHooks(Arguments));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNewExpression(Expression, TypeArguments, Arguments), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class MetaProperty : Node, IPrimaryExpressionBase, IFlowNodeBase, ICompositeBase
@@ -2565,6 +3364,16 @@ internal partial class MetaProperty : Node, IPrimaryExpressionBase, IFlowNodeBas
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateMetaProperty(this, KeywordToken, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewMetaProperty(KeywordToken, Name), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class NonNullExpression : Node, ILeftHandSideExpressionBase
@@ -2580,6 +3389,16 @@ internal partial class NonNullExpression : Node, ILeftHandSideExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNonNullExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNonNullExpression(Expression, Flags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SpreadElement : Node, IExpressionBase
@@ -2594,6 +3413,16 @@ internal partial class SpreadElement : Node, IExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSpreadElement(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSpreadElement(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2623,6 +3452,16 @@ internal partial class TemplateExpression : Node, IPrimaryExpressionBase, ICompo
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTemplateExpression(this, NodeVisitor.RequiredChild(Head, v.VisitNodeWithHooks(Head)), NodeVisitor.RequiredChild(TemplateSpans, v.VisitNodesWithHooks(TemplateSpans)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateExpression(Head, TemplateSpans), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateSpan : Node
@@ -2642,6 +3481,16 @@ internal partial class TemplateSpan : Node
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTemplateSpan(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(Literal, v.VisitNodeWithHooks(Literal)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateSpan(Expression, Literal), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2681,6 +3530,16 @@ internal partial class TaggedTemplateExpression : Node, IMemberExpressionBase, I
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTaggedTemplateExpression(this, NodeVisitor.RequiredChild(Tag, v.VisitNodeWithHooks(Tag)), v.VisitNodeWithHooks(QuestionDotToken), v.VisitNodesWithHooks(TypeArguments), NodeVisitor.RequiredChild(Template, v.VisitNodeWithHooks(Template)), Flags);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTaggedTemplateExpression(Tag, QuestionDotToken, TypeArguments, Template, Flags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ParenthesizedExpression : Node, IPrimaryExpressionBase
@@ -2695,6 +3554,16 @@ internal partial class ParenthesizedExpression : Node, IPrimaryExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateParenthesizedExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewParenthesizedExpression(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2719,6 +3588,16 @@ internal partial class ArrayLiteralExpression : Node, IPrimaryExpressionBase, IC
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateArrayLiteralExpression(this, NodeVisitor.RequiredChild(Elements, v.VisitNodesWithHooks(Elements)), MultiLine);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewArrayLiteralExpression(Elements, MultiLine), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2746,6 +3625,16 @@ internal partial class ObjectLiteralExpression : Node, IPrimaryExpressionBase, I
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateObjectLiteralExpression(this, NodeVisitor.RequiredChild(Properties, v.VisitNodesWithHooks(Properties)), MultiLine);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewObjectLiteralExpression(Properties, MultiLine), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SpreadAssignment : Node, IObjectLiteralElementBase, IDeclarationBase
@@ -2762,6 +3651,16 @@ internal partial class SpreadAssignment : Node, IObjectLiteralElementBase, IDecl
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSpreadAssignment(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSpreadAssignment(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2807,6 +3706,16 @@ internal partial class PropertyAssignment : Node, IObjectLiteralElementBase, IDe
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePropertyAssignment(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodeWithHooks(Type), NodeVisitor.RequiredChild(Initializer, v.VisitNodeWithHooks(Initializer)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPropertyAssignment(Modifiers, Name, PostfixToken, Type, Initializer), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2858,6 +3767,16 @@ internal partial class ShorthandPropertyAssignment : Node, IObjectLiteralElement
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateShorthandPropertyAssignment(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(PostfixToken), v.VisitNodeWithHooks(Type), v.VisitNodeWithHooks(EqualsToken), v.VisitNodeWithHooks(ObjectAssignmentInitializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewShorthandPropertyAssignment(Modifiers, Name, PostfixToken, Type, EqualsToken, ObjectAssignmentInitializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class DeleteExpression : Node, IUnaryExpressionBase
@@ -2872,6 +3791,16 @@ internal partial class DeleteExpression : Node, IUnaryExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateDeleteExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewDeleteExpression(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2888,6 +3817,16 @@ internal partial class TypeOfExpression : Node, IUnaryExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeOfExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeOfExpression(Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class VoidExpression : Node, IUnaryExpressionBase
@@ -2903,6 +3842,16 @@ internal partial class VoidExpression : Node, IUnaryExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateVoidExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewVoidExpression(Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class AwaitExpression : Node, IUnaryExpressionBase
@@ -2917,6 +3866,16 @@ internal partial class AwaitExpression : Node, IUnaryExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateAwaitExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewAwaitExpression(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -2938,10 +3897,24 @@ internal partial class TypeAssertion : Node, IUnaryExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeAssertion(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)), NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeAssertion(Type, Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class KeywordTypeNode : Node, ITypeNodeBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewKeywordTypeNode(Kind), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class UnionTypeNode : Node, IUnionOrIntersectionTypeNodeBase
@@ -2964,6 +3937,16 @@ internal partial class UnionTypeNode : Node, IUnionOrIntersectionTypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateUnionTypeNode(this, NodeVisitor.RequiredChild(Types, v.VisitNodesWithHooks(Types)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewUnionTypeNode(Types), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class IntersectionTypeNode : Node, IUnionOrIntersectionTypeNodeBase
@@ -2985,6 +3968,16 @@ internal partial class IntersectionTypeNode : Node, IUnionOrIntersectionTypeNode
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateIntersectionTypeNode(this, NodeVisitor.RequiredChild(Types, v.VisitNodesWithHooks(Types)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewIntersectionTypeNode(Types), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3019,6 +4012,16 @@ internal partial class ConditionalTypeNode : Node, ITypeNodeBase, ILocalsContain
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateConditionalTypeNode(this, NodeVisitor.RequiredChild(CheckType, v.VisitNodeWithHooks(CheckType)), NodeVisitor.RequiredChild(ExtendsType, v.VisitNodeWithHooks(ExtendsType)), NodeVisitor.RequiredChild(TrueType, v.VisitNodeWithHooks(TrueType)), NodeVisitor.RequiredChild(FalseType, v.VisitNodeWithHooks(FalseType)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewConditionalTypeNode(CheckType, ExtendsType, TrueType, FalseType), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TypeOperatorNode : Node, ITypeNodeBase
@@ -3035,6 +4038,16 @@ internal partial class TypeOperatorNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeOperatorNode(this, Operator, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeOperatorNode(Operator, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class InferTypeNode : Node, ITypeNodeBase
@@ -3050,6 +4063,16 @@ internal partial class InferTypeNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateInferTypeNode(this, NodeVisitor.RequiredChild(TypeParameter, v.VisitNodeWithHooks(TypeParameter)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewInferTypeNode(TypeParameter), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ArrayTypeNode : Node, ITypeNodeBase
@@ -3064,6 +4087,16 @@ internal partial class ArrayTypeNode : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateArrayTypeNode(this, NodeVisitor.RequiredChild(ElementType, v.VisitNodeWithHooks(ElementType)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewArrayTypeNode(ElementType), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3084,6 +4117,16 @@ internal partial class IndexedAccessTypeNode : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateIndexedAccessTypeNode(this, NodeVisitor.RequiredChild(ObjectType, v.VisitNodeWithHooks(ObjectType)), NodeVisitor.RequiredChild(IndexType, v.VisitNodeWithHooks(IndexType)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewIndexedAccessTypeNode(ObjectType, IndexType), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3111,6 +4154,16 @@ internal partial class TypeReferenceNode : Node, INodeWithTypeArgumentsBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeReferenceNode(this, NodeVisitor.RequiredChild(TypeName, v.VisitNodeWithHooks(TypeName)), v.VisitNodesWithHooks(TypeArguments));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeReferenceNode(TypeName, TypeArguments), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3140,6 +4193,16 @@ internal partial class ExpressionWithTypeArguments : Node, IMemberExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExpressionWithTypeArguments(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), v.VisitNodesWithHooks(TypeArguments));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExpressionWithTypeArguments(Expression, TypeArguments), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class LiteralTypeNode : Node, ITypeNodeBase
@@ -3155,10 +4218,24 @@ internal partial class LiteralTypeNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateLiteralTypeNode(this, NodeVisitor.RequiredChild(Literal, v.VisitNodeWithHooks(Literal)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewLiteralTypeNode(Literal), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ThisTypeNode : Node, ITypeNodeBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewThisTypeNode(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TypePredicateNode : Node, ITypeNodeBase
@@ -3184,6 +4261,16 @@ internal partial class TypePredicateNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypePredicateNode(this, v.VisitNodeWithHooks(AssertsModifier), NodeVisitor.RequiredChild(ParameterName, v.VisitNodeWithHooks(ParameterName)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypePredicateNode(AssertsModifier, ParameterName, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ImportAttribute : Node, ICompositeBase
@@ -3204,6 +4291,16 @@ internal partial class ImportAttribute : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportAttribute(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), NodeVisitor.RequiredChild(Value, v.VisitNodeWithHooks(Value)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportAttribute(Name, Value), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3229,6 +4326,16 @@ internal partial class ImportAttributes : Node, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportAttributes(this, Token, NodeVisitor.RequiredChild(Attributes, v.VisitNodesWithHooks(Attributes)), MultiLine);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportAttributes(Token, Attributes, MultiLine), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3256,6 +4363,16 @@ internal partial class TypeQueryNode : Node, INodeWithTypeArgumentsBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeQueryNode(this, NodeVisitor.RequiredChild(ExprName, v.VisitNodeWithHooks(ExprName)), v.VisitNodesWithHooks(TypeArguments));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeQueryNode(ExprName, TypeArguments), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3307,6 +4424,16 @@ internal partial class MappedTypeNode : Node, ITypeNodeBase, IDeclarationBase, I
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateMappedTypeNode(this, v.VisitNodeWithHooks(ReadonlyToken), NodeVisitor.RequiredChild(TypeParameter, v.VisitNodeWithHooks(TypeParameter)), v.VisitNodeWithHooks(NameType), v.VisitNodeWithHooks(QuestionToken), v.VisitNodeWithHooks(Type), v.VisitNodesWithHooks(Members));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewMappedTypeNode(ReadonlyToken, TypeParameter, NameType, QuestionToken, Type, Members), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TypeLiteralNode : Node, ITypeNodeBase, IDeclarationBase
@@ -3331,6 +4458,16 @@ internal partial class TypeLiteralNode : Node, ITypeNodeBase, IDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeLiteralNode(this, NodeVisitor.RequiredChild(Members, v.VisitNodesWithHooks(Members)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeLiteralNode(Members), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TupleTypeNode : Node, ITypeNodeBase
@@ -3352,6 +4489,16 @@ internal partial class TupleTypeNode : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTupleTypeNode(this, NodeVisitor.RequiredChild(Elements, v.VisitNodesWithHooks(Elements)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTupleTypeNode(Elements), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3385,6 +4532,16 @@ internal partial class NamedTupleMember : Node, ITypeNodeBase, IDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateNamedTupleMember(this, v.VisitNodeWithHooks(DotDotDotToken), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(QuestionToken), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewNamedTupleMember(DotDotDotToken, Name, QuestionToken, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class OptionalTypeNode : Node, ITypeNodeBase
@@ -3399,6 +4556,16 @@ internal partial class OptionalTypeNode : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateOptionalTypeNode(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewOptionalTypeNode(Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3415,6 +4582,16 @@ internal partial class RestTypeNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateRestTypeNode(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewRestTypeNode(Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ParenthesizedTypeNode : Node, ITypeNodeBase
@@ -3429,6 +4606,16 @@ internal partial class ParenthesizedTypeNode : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateParenthesizedTypeNode(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewParenthesizedTypeNode(Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3473,6 +4660,16 @@ internal partial class FunctionTypeNode : Node, IFunctionOrConstructorTypeNodeBa
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateFunctionTypeNode(this, v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewFunctionTypeNode(TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3529,6 +4726,16 @@ internal partial class ConstructorTypeNode : Node, IFunctionOrConstructorTypeNod
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateConstructorTypeNode(this, v.VisitModifiersWithHooks(Modifiers), v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewConstructorTypeNode(Modifiers, TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateHead : Node, ITemplateLiteralLikeNodeBase
@@ -3537,6 +4744,11 @@ internal partial class TemplateHead : Node, ITemplateLiteralLikeNodeBase
     public TokenFlags TokenFlags { get; set; }
     public string RawText { get; set; } = "";
     public TokenFlags TemplateFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateHead(Text, RawText, TemplateFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateMiddle : Node, ITemplateLiteralLikeNodeBase
@@ -3545,6 +4757,11 @@ internal partial class TemplateMiddle : Node, ITemplateLiteralLikeNodeBase
     public TokenFlags TokenFlags { get; set; }
     public string RawText { get; set; } = "";
     public TokenFlags TemplateFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateMiddle(Text, RawText, TemplateFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateTail : Node, ITemplateLiteralLikeNodeBase
@@ -3553,6 +4770,11 @@ internal partial class TemplateTail : Node, ITemplateLiteralLikeNodeBase
     public TokenFlags TokenFlags { get; set; }
     public string RawText { get; set; } = "";
     public TokenFlags TemplateFlags { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateTail(Text, RawText, TemplateFlags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateLiteralTypeNode : Node, ITypeNodeBase
@@ -3580,6 +4802,16 @@ internal partial class TemplateLiteralTypeNode : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTemplateLiteralTypeNode(this, NodeVisitor.RequiredChild(Head, v.VisitNodeWithHooks(Head)), NodeVisitor.RequiredChild(TemplateSpans, v.VisitNodesWithHooks(TemplateSpans)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateLiteralTypeNode(Head, TemplateSpans), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class TemplateLiteralTypeSpan : Node, ITypeNodeBase
@@ -3600,6 +4832,16 @@ internal partial class TemplateLiteralTypeSpan : Node, ITypeNodeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTemplateLiteralTypeSpan(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)), NodeVisitor.RequiredChild(Literal, v.VisitNodeWithHooks(Literal)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTemplateLiteralTypeSpan(Type, Literal), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SyntheticExpression : Node, IExpressionBase
@@ -3617,6 +4859,16 @@ internal partial class SyntheticExpression : Node, IExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSyntheticExpression(this, Type, IsSpread, v.VisitNodeWithHooks(TupleNameSource));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSyntheticExpression(Type, IsSpread, TupleNameSource), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class PartiallyEmittedExpression : Node, ILeftHandSideExpressionBase
@@ -3631,6 +4883,16 @@ internal partial class PartiallyEmittedExpression : Node, ILeftHandSideExpressio
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdatePartiallyEmittedExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewPartiallyEmittedExpression(Expression), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3665,6 +4927,16 @@ internal partial class JsxElement : Node, IPrimaryExpressionBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxElement(this, NodeVisitor.RequiredChild(OpeningElement, v.VisitNodeWithHooks(OpeningElement)), NodeVisitor.RequiredChild(Children, v.VisitNodesWithHooks(Children)), NodeVisitor.RequiredChild(ClosingElement, v.VisitNodeWithHooks(ClosingElement)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxElement(OpeningElement, Children, ClosingElement), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxAttributes : Node, IPrimaryExpressionBase, IDeclarationBase, ICompositeBase
@@ -3690,6 +4962,16 @@ internal partial class JsxAttributes : Node, IPrimaryExpressionBase, IDeclaratio
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxAttributes(this, NodeVisitor.RequiredChild(Properties, v.VisitNodesWithHooks(Properties)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxAttributes(Properties), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxNamespacedName : Node, IExpressionBase, ICompositeBase
@@ -3710,6 +4992,16 @@ internal partial class JsxNamespacedName : Node, IExpressionBase, ICompositeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxNamespacedName(this, NodeVisitor.RequiredChild(Namespace, v.VisitNodeWithHooks(Namespace)), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxNamespacedName(Namespace, Name), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3744,6 +5036,16 @@ internal partial class JsxOpeningElement : Node, IExpressionBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxOpeningElement(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(TypeArguments), NodeVisitor.RequiredChild(Attributes, v.VisitNodeWithHooks(Attributes)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxOpeningElement(TagName, TypeArguments, Attributes), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxSelfClosingElement : Node, IPrimaryExpressionBase, ICompositeBase
@@ -3776,6 +5078,16 @@ internal partial class JsxSelfClosingElement : Node, IPrimaryExpressionBase, ICo
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxSelfClosingElement(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(TypeArguments), NodeVisitor.RequiredChild(Attributes, v.VisitNodeWithHooks(Attributes)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxSelfClosingElement(TagName, TypeArguments, Attributes), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3810,14 +5122,32 @@ internal partial class JsxFragment : Node, IPrimaryExpressionBase, ICompositeBas
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxFragment(this, NodeVisitor.RequiredChild(OpeningFragment, v.VisitNodeWithHooks(OpeningFragment)), NodeVisitor.RequiredChild(Children, v.VisitNodesWithHooks(Children)), NodeVisitor.RequiredChild(ClosingFragment, v.VisitNodeWithHooks(ClosingFragment)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxFragment(OpeningFragment, Children, ClosingFragment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxOpeningFragment : Node, IExpressionBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxOpeningFragment(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxClosingFragment : Node, IExpressionBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxClosingFragment(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxAttribute : Node, IDeclarationBase, ICompositeBase
@@ -3841,6 +5171,16 @@ internal partial class JsxAttribute : Node, IDeclarationBase, ICompositeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxAttribute(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(Initializer));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxAttribute(Name, Initializer), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxSpreadAttribute : Node, IObjectLiteralElementBase, IDeclarationBase
@@ -3858,6 +5198,16 @@ internal partial class JsxSpreadAttribute : Node, IObjectLiteralElementBase, IDe
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxSpreadAttribute(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxSpreadAttribute(Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxClosingElement : Node
@@ -3872,6 +5222,16 @@ internal partial class JsxClosingElement : Node
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxClosingElement(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxClosingElement(TagName), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3893,6 +5253,16 @@ internal partial class JsxExpression : Node, IExpressionBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJsxExpression(this, v.VisitNodeWithHooks(DotDotDotToken), v.VisitNodeWithHooks(Expression));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxExpression(DotDotDotToken, Expression), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JsxText : Node, IExpressionBase, ILiteralLikeNodeBase
@@ -3900,6 +5270,11 @@ internal partial class JsxText : Node, IExpressionBase, ILiteralLikeNodeBase
     public string Text { get; set; } = "";
     public TokenFlags TokenFlags { get; set; }
     public bool ContainsOnlyTriviaWhiteSpaces { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJsxText(Text, ContainsOnlyTriviaWhiteSpaces), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SyntaxList : Node
@@ -3920,6 +5295,16 @@ internal partial class SyntaxList : Node
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSyntaxList(this, NodeVisitor.VisitRequiredNodeArray(Children, v));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSyntaxList(Children), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3955,6 +5340,16 @@ internal partial class JSDoc : Node
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDoc(this, NodeVisitor.RequiredChild(Comment, v.VisitNodesWithHooks(Comment)), v.VisitNodesWithHooks(Tags));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDoc(Comment, Tags), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocTypeExpression : Node, ITypeNodeBase
@@ -3969,6 +5364,16 @@ internal partial class JSDocTypeExpression : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocTypeExpression(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocTypeExpression(Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -3985,6 +5390,16 @@ internal partial class JSDocNonNullableType : Node, IJSDocTypeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocNonNullableType(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocNonNullableType(Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocNullableType : Node, IJSDocTypeBase
@@ -4000,10 +5415,24 @@ internal partial class JSDocNullableType : Node, IJSDocTypeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocNullableType(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocNullableType(Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocAllType : Node, IJSDocTypeBase
 {
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocAllType(), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocVariadicType : Node, IJSDocTypeBase
@@ -4019,6 +5448,16 @@ internal partial class JSDocVariadicType : Node, IJSDocTypeBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocVariadicType(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocVariadicType(Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocOptionalType : Node, IJSDocTypeBase
@@ -4033,6 +5472,16 @@ internal partial class JSDocOptionalType : Node, IJSDocTypeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocOptionalType(this, NodeVisitor.RequiredChild(Type, v.VisitNodeWithHooks(Type)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocOptionalType(Type), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4066,6 +5515,16 @@ internal partial class JSDocTypeTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocTypeTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(TypeExpression, v.VisitNodeWithHooks(TypeExpression)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocTypeTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocUnknownTag : Node, IJSDocTagBase
@@ -4092,6 +5551,16 @@ internal partial class JSDocUnknownTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocUnknownTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocUnknownTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4137,6 +5606,16 @@ internal partial class JSDocTemplateTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocTemplateTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(Constraint), NodeVisitor.RequiredChild(TypeParameters, v.VisitNodesWithHooks(TypeParameters)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocTemplateTag(TagName, Constraint, TypeParameters, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocReturnTag : Node, IJSDocTagBase
@@ -4169,6 +5648,16 @@ internal partial class JSDocReturnTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocReturnTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(TypeExpression), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocReturnTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocPublicTag : Node, IJSDocTagBase
@@ -4195,6 +5684,16 @@ internal partial class JSDocPublicTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocPublicTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocPublicTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4223,6 +5722,16 @@ internal partial class JSDocPrivateTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocPrivateTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocPrivateTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocProtectedTag : Node, IJSDocTagBase
@@ -4249,6 +5758,16 @@ internal partial class JSDocProtectedTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocProtectedTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocProtectedTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4277,6 +5796,16 @@ internal partial class JSDocReadonlyTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocReadonlyTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocReadonlyTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocOverrideTag : Node, IJSDocTagBase
@@ -4304,6 +5833,16 @@ internal partial class JSDocOverrideTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocOverrideTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocOverrideTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocDeprecatedTag : Node, IJSDocTagBase
@@ -4330,6 +5869,16 @@ internal partial class JSDocDeprecatedTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocDeprecatedTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocDeprecatedTag(TagName, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4363,6 +5912,16 @@ internal partial class JSDocSeeTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocSeeTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(NameExpression), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocSeeTag(TagName, NameExpression, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocImplementsTag : Node, IJSDocTagBase
@@ -4394,6 +5953,16 @@ internal partial class JSDocImplementsTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocImplementsTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(ClassName, v.VisitNodeWithHooks(ClassName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocImplementsTag(TagName, ClassName, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4427,6 +5996,16 @@ internal partial class JSDocAugmentsTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocAugmentsTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(ClassName, v.VisitNodeWithHooks(ClassName)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocAugmentsTag(TagName, ClassName, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocSatisfiesTag : Node, IJSDocTagBase
@@ -4458,6 +6037,16 @@ internal partial class JSDocSatisfiesTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocSatisfiesTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(TypeExpression, v.VisitNodeWithHooks(TypeExpression)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocSatisfiesTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4491,6 +6080,16 @@ internal partial class JSDocThrowsTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocThrowsTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(TypeExpression), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocThrowsTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocThisTag : Node, IJSDocTagBase
@@ -4522,6 +6121,16 @@ internal partial class JSDocThisTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocThisTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(TypeExpression, v.VisitNodeWithHooks(TypeExpression)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocThisTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4565,6 +6174,16 @@ internal partial class JSDocImportTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocImportTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(ImportClause), NodeVisitor.RequiredChild(ModuleSpecifier, v.VisitNodeWithHooks(ModuleSpecifier)), v.VisitNodeWithHooks(Attributes), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocImportTag(TagName, ImportClause, ModuleSpecifier, Attributes, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocCallbackTag : Node, IJSDocTagBase
@@ -4602,6 +6221,16 @@ internal partial class JSDocCallbackTag : Node, IJSDocTagBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocCallbackTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(TypeExpression, v.VisitNodeWithHooks(TypeExpression)), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocCallbackTag(TagName, TypeExpression, Name, Comment), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocOverloadTag : Node, IJSDocTagBase
@@ -4633,6 +6262,16 @@ internal partial class JSDocOverloadTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocOverloadTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), NodeVisitor.RequiredChild(TypeExpression, v.VisitNodeWithHooks(TypeExpression)), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocOverloadTag(TagName, TypeExpression, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4670,6 +6309,16 @@ internal partial class JSDocTypedefTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocTypedefTag(this, NodeVisitor.RequiredChild(TagName, v.VisitNodeWithHooks(TagName)), v.VisitNodeWithHooks(TypeExpression), v.VisitNodeWithHooks(Name), v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocTypedefTag(TagName, TypeExpression, Name, Comment), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4712,6 +6361,16 @@ internal partial class JSDocSignature : Node, IJSDocTypeBase, IDeclarationBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocSignature(this, v.VisitNodesWithHooks(TypeParameters), NodeVisitor.RequiredChild(Parameters, v.VisitNodesWithHooks(Parameters)), v.VisitNodeWithHooks(Type));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocSignature(TypeParameters, Parameters, Type), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocNameReference : Node, ITypeNodeBase
@@ -4726,6 +6385,16 @@ internal partial class JSDocNameReference : Node, ITypeNodeBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocNameReference(this, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocNameReference(Name), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4770,6 +6439,16 @@ internal partial class ModuleDeclaration : Node, IStatementBase, IDeclarationBas
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateModuleDeclaration(this, v.VisitModifiersWithHooks(Modifiers), Keyword, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(Attributes), v.VisitNodeWithHooks(Body));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewModuleDeclaration(Modifiers, Keyword, Name, Attributes, Body), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ImportEqualsDeclaration : Node, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ICompositeBase
@@ -4805,6 +6484,16 @@ internal partial class ImportEqualsDeclaration : Node, IStatementBase, IDeclarat
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportEqualsDeclaration(this, v.VisitModifiersWithHooks(Modifiers), IsTypeOnly, NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), NodeVisitor.RequiredChild(ModuleReference, v.VisitNodeWithHooks(ModuleReference)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportEqualsDeclaration(Modifiers, IsTypeOnly, Name, ModuleReference), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4847,6 +6536,16 @@ internal partial class ExportDeclaration : Node, IStatementBase, IDeclarationBas
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateExportDeclaration(this, v.VisitModifiersWithHooks(Modifiers), IsTypeOnly, v.VisitNodeWithHooks(ExportClause), v.VisitNodeWithHooks(ModuleSpecifier), v.VisitNodeWithHooks(Attributes));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewExportDeclaration(Modifiers, IsTypeOnly, ExportClause, ModuleSpecifier, Attributes), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ImportTypeNode : Node, INodeWithTypeArgumentsBase
@@ -4885,6 +6584,16 @@ internal partial class ImportTypeNode : Node, INodeWithTypeArgumentsBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportTypeNode(this, IsTypeOf, NodeVisitor.RequiredChild(Argument, v.VisitNodeWithHooks(Argument)), v.VisitNodeWithHooks(Attributes), v.VisitNodeWithHooks(Qualifier), v.VisitNodesWithHooks(TypeArguments));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportTypeNode(IsTypeOf, Argument, Attributes, Qualifier, TypeArguments), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class ImportClause : Node, IDeclarationBase, IExportableBase, ICompositeBase
@@ -4908,6 +6617,16 @@ internal partial class ImportClause : Node, IDeclarationBase, IExportableBase, I
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportClause(this, PhaseModifier, v.VisitNodeWithHooks(Name), v.VisitNodeWithHooks(NamedBindings));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportClause(PhaseModifier, Name, NamedBindings), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4933,11 +6652,26 @@ internal partial class ImportSpecifier : Node, IDeclarationBase, IExportableBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateImportSpecifier(this, IsTypeOnly, v.VisitNodeWithHooks(PropertyName), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewImportSpecifier(IsTypeOnly, PropertyName, Name), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocText : Node, IJSDocCommentBase
 {
     public string[]? Text { get; set; }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocText(Text), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocLink : Node, IJSDocCommentBase
@@ -4953,6 +6687,16 @@ internal partial class JSDocLink : Node, IJSDocCommentBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocLink(this, v.VisitNodeWithHooks(Name), Text);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocLink(Name, Text), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -4970,6 +6714,16 @@ internal partial class JSDocLinkPlain : Node, IJSDocCommentBase
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocLinkPlain(this, v.VisitNodeWithHooks(Name), Text);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocLinkPlain(Name, Text), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class JSDocLinkCode : Node, IJSDocCommentBase
@@ -4985,6 +6739,16 @@ internal partial class JSDocLinkCode : Node, IJSDocCommentBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocLinkCode(this, v.VisitNodeWithHooks(Name), Text);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocLinkCode(Name, Text), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -5030,6 +6794,16 @@ internal partial class TypeParameterDeclaration : Node, ITypeSyntaxBase, IDeclar
 
         return false;
     }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateTypeParameterDeclaration(this, v.VisitModifiersWithHooks(Modifiers), NodeVisitor.RequiredChild(Name, v.VisitNodeWithHooks(Name)), v.VisitNodeWithHooks(Constraint), v.VisitNodeWithHooks(Expression), v.VisitNodeWithHooks(DefaultType));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewTypeParameterDeclaration(Modifiers, Name, Constraint, Expression, DefaultType), this, f.AsNodeFactory().Hooks);
+    }
 }
 
 internal partial class SyntheticReferenceExpression : Node, IExpressionBase
@@ -5049,6 +6823,16 @@ internal partial class SyntheticReferenceExpression : Node, IExpressionBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateSyntheticReferenceExpression(this, NodeVisitor.RequiredChild(Expression, v.VisitNodeWithHooks(Expression)), NodeVisitor.RequiredChild(ThisArg, v.VisitNodeWithHooks(ThisArg)));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewSyntheticReferenceExpression(Expression, ThisArg), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -5073,6 +6857,16 @@ internal partial class JSDocTypeLiteral : Node, IJSDocTypeBase, IDeclarationBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        return v.Factory.UpdateJSDocTypeLiteral(this, NodeVisitor.VisitRequiredNodeArray(JSDocPropertyTags, v), IsArrayType);
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocTypeLiteral(JSDocPropertyTags, IsArrayType), this, f.AsNodeFactory().Hooks);
     }
 }
 
@@ -5126,5 +6920,36 @@ internal partial class JSDocParameterOrPropertyTag : Node, IJSDocTagBase
         }
 
         return false;
+    }
+
+    public override Node? VisitEachChild(NodeVisitor v)
+    {
+        var tagName = v.VisitNodeWithHooks(TagName);
+        Node? name;
+        Node? typeExpression;
+        if (IsNameFirst)
+        {
+            name = v.VisitNodeWithHooks(Name);
+            typeExpression = v.VisitNodeWithHooks(TypeExpression);
+        }
+        else
+        {
+            typeExpression = v.VisitNodeWithHooks(TypeExpression);
+            name = v.VisitNodeWithHooks(Name);
+        }
+
+        return v.Factory.UpdateJSDocParameterOrPropertyTag(
+            this,
+            NodeVisitor.RequiredChild(TagName, tagName),
+            NodeVisitor.RequiredChild(Name, name),
+            IsBracketed,
+            typeExpression,
+            IsNameFirst,
+            v.VisitNodesWithHooks(Comment));
+    }
+
+    public override Node? Clone(NodeFactoryCoercible f)
+    {
+        return NodeFactory.CloneNode(f.AsNodeFactory().NewJSDocParameterOrPropertyTag(Kind, TagName, Name, IsBracketed, TypeExpression, IsNameFirst, Comment), this, f.AsNodeFactory().Hooks);
     }
 }

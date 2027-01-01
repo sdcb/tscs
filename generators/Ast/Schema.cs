@@ -44,6 +44,7 @@ internal sealed class NodeDefinition
     public List<GuardDefinition> Guards { get; init; } = new();
     public List<ChildEdge> Children { get; init; } = new();
     public string? DelegatedChildren { get; init; }
+    public VisitEachChildDefinition? VisitEachChild { get; init; }
 }
 
 internal sealed class FieldDefinition
@@ -110,6 +111,15 @@ internal sealed class ChildEdge
 {
     public string Visitor { get; init; } = "";
     public string Expression { get; init; } = "";
+}
+
+internal sealed class VisitEachChildDefinition
+{
+    public string Kind { get; init; } = "";
+    public string? Updater { get; init; }
+    public List<string> Arguments { get; init; } = new();
+    public string? ArrayField { get; init; }
+    public string? Delegate { get; init; }
 }
 
 internal sealed class AliasDefinition

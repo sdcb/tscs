@@ -42,6 +42,13 @@ internal abstract partial class Node
 
     public virtual bool ForEachChild(Visitor visitor) => false;
 
+    // Generated concrete nodes override this virtual method. Kinds without a
+    // concrete generated implementation (such as synthetic flow data) return
+    // nil, matching the generated Go Clone dispatch default.
+    public virtual Node? Clone(NodeFactoryCoercible f) => null;
+
+    public virtual Node? VisitEachChild(NodeVisitor v) => this;
+
     // Mirrors Node.Contains in ast.go. An unparented non-SourceFile node is an
     // invariant violation in the upstream implementation and remains an error.
     public bool Contains(Node? descendant)
@@ -208,6 +215,30 @@ internal sealed partial class NodeFactory : NodeFactoryCoercible
         };
     }
 
+    public ModifierList NewModifierList(Node[]? nodes)
+    {
+        return new ModifierList
+        {
+            Loc = new TextRange(-1, -1),
+            Nodes = nodes,
+            ModifierFlags = Ast.ModifiersToFlags(nodes),
+        };
+    }
+
+    // Mirrors core.Same for Go slices: both empty slices match; otherwise the
+    // first element address must match, represented by shared array identity.
+    internal static bool SameSlice<T>(T[]? left, T[]? right)
+    {
+        var leftLength = left?.Length ?? 0;
+        var rightLength = right?.Length ?? 0;
+        if (leftLength != rightLength)
+        {
+            return false;
+        }
+
+        return leftLength == 0 || ReferenceEquals(left, right);
+    }
+
     internal Node NewNode(Kind kind, Node node)
     {
         _nodeCount++;
@@ -245,5 +276,361 @@ internal sealed partial class NodeFactory : NodeFactoryCoercible
         }
 
         return updated;
+    }
+}
+
+// Source: microsoft/TypeScript v7.1.2, internal/ast/visitor.go.
+// Apache-2.0 modifications: C# port of NodeVisitor hooks, list lifting, and hook dispatch.
+internal struct NodeVisitorHooks
+{
+    public Func<Node?, NodeVisitor, Node?>? VisitNode { get; set; }
+
+    public Func<Node?, NodeVisitor, Node?>? VisitToken { get; set; }
+
+    public Func<NodeList?, NodeVisitor, NodeList?>? VisitNodes { get; set; }
+
+    public Func<ModifierList?, NodeVisitor, ModifierList?>? VisitModifiers { get; set; }
+
+    public Func<Node?, NodeVisitor, Node?>? VisitEmbeddedStatement { get; set; }
+
+    public Func<Node?, NodeVisitor, Node?>? VisitIterationBody { get; set; }
+
+    public Func<NodeList?, NodeVisitor, NodeList?>? VisitParameters { get; set; }
+
+    public Func<Node?, NodeVisitor, Node?>? VisitFunctionBody { get; set; }
+
+    public Func<NodeList?, NodeVisitor, NodeList?>? VisitTopLevelStatements { get; set; }
+}
+
+internal sealed class NodeVisitor
+{
+    public NodeVisitor(
+        Func<Node?, Node?>? visit,
+        NodeFactory? factory = null,
+        NodeVisitorHooks hooks = default)
+    {
+        Visit = visit;
+        Factory = factory ?? new NodeFactory();
+        Hooks = hooks;
+    }
+
+    public Func<Node?, Node?>? Visit { get; set; }
+
+    public NodeFactory Factory { get; set; }
+
+    public NodeVisitorHooks Hooks { get; set; }
+
+    public Node? VisitNode(Node? node)
+    {
+        if (node is null || Visit is null)
+        {
+            return node;
+        }
+
+        var visited = Visit(node);
+        if (visited is SyntaxList syntaxList)
+        {
+            var nodes = syntaxList.Children;
+            if (nodes is not { Length: 1 })
+            {
+                throw new InvalidOperationException("Expected only a single node to be written to output");
+            }
+
+            visited = nodes[0];
+            if (visited is SyntaxList)
+            {
+                throw new InvalidOperationException("The result of visiting and lifting a Node may not be SyntaxList");
+            }
+        }
+
+        return visited;
+    }
+
+    public Node? VisitEmbeddedStatement(Node? node)
+    {
+        if (node is null || Visit is null)
+        {
+            return node;
+        }
+
+        var visited = Visit(node);
+        return visited is null ? null : LiftToBlock(visited);
+    }
+
+    public NodeList? VisitNodes(NodeList? nodes)
+    {
+        if (nodes is null || Visit is null)
+        {
+            return nodes;
+        }
+
+        var (result, changed) = VisitSlice(nodes.Nodes);
+        if (!changed)
+        {
+            return nodes;
+        }
+
+        var list = Factory.NewNodeList(result);
+        list.Loc = nodes.Loc;
+        return list;
+    }
+
+    public ModifierList? VisitModifiers(ModifierList? nodes)
+    {
+        if (nodes is null || Visit is null)
+        {
+            return nodes;
+        }
+
+        var (result, changed) = VisitSlice(nodes.Nodes);
+        if (!changed)
+        {
+            return nodes;
+        }
+
+        var list = Factory.NewModifierList(result);
+        list.Loc = nodes.Loc;
+        return list;
+    }
+
+    public (Node[]? Result, bool Changed) VisitSlice(Node[]? nodes)
+    {
+        if (nodes is null || Visit is null)
+        {
+            return (nodes, false);
+        }
+
+        for (int index = 0; index < nodes.Length; index++)
+        {
+            var node = nodes[index];
+            if (Visit is null)
+            {
+                break;
+            }
+
+            var visited = Visit(node);
+            if (visited is null || !ReferenceEquals(visited, node))
+            {
+                var updated = new List<Node>();
+                for (int prior = 0; prior < index; prior++)
+                {
+                    updated.Add(nodes[prior]);
+                }
+
+                while (true)
+                {
+                    if (visited is not null)
+                    {
+                        if (visited.Kind == Kind.SyntaxList)
+                        {
+                            var children = ((SyntaxList)visited).Children;
+                            if (children is not null)
+                            {
+                                updated.AddRange(children);
+                            }
+                        }
+                        else
+                        {
+                            updated.Add(visited);
+                        }
+                    }
+
+                    index++;
+                    if (index >= nodes.Length)
+                    {
+                        break;
+                    }
+
+                    if (Visit is not null)
+                    {
+                        node = nodes[index];
+                        visited = Visit(node);
+                    }
+                    else
+                    {
+                        for (int remaining = index; remaining < nodes.Length; remaining++)
+                        {
+                            updated.Add(nodes[remaining]);
+                        }
+
+                        break;
+                    }
+                }
+
+                return (updated.ToArray(), true);
+            }
+        }
+
+        return (nodes, false);
+    }
+
+    public Node? VisitEachChild(Node? node)
+    {
+        if (node is null || Visit is null)
+        {
+            return node;
+        }
+
+        return node.VisitEachChild(this);
+    }
+
+    internal static T? RequiredChild<T>(T? original, T? child)
+        where T : class
+    {
+        if (original is not null && child is null)
+        {
+            throw new InvalidOperationException("Visitor returned nil for a required child");
+        }
+
+        return child;
+    }
+
+    internal static Node[]? VisitRequiredNodeArray(Node[]? nodes, NodeVisitor visitor)
+    {
+        if (nodes is null)
+        {
+            return null;
+        }
+
+        Node[]? result = null;
+        for (int index = 0; index < nodes.Length; index++)
+        {
+            var original = nodes[index];
+            var mapped = RequiredChild(original, visitor.VisitNodeWithHooks(original));
+            if (!ReferenceEquals(mapped, original))
+            {
+                if (result is null)
+                {
+                    result = new Node[nodes.Length];
+                    Array.Copy(nodes, result, nodes.Length);
+                }
+
+                result[index] = mapped!;
+            }
+        }
+
+        return result ?? nodes;
+    }
+
+    internal Node? VisitNodeWithHooks(Node? node)
+    {
+        if (Hooks.VisitNode is not null)
+        {
+            return Hooks.VisitNode(node, this);
+        }
+
+        return VisitNode(node);
+    }
+
+    internal Node? VisitEmbeddedStatementWithHooks(Node? node)
+    {
+        if (Hooks.VisitEmbeddedStatement is not null)
+        {
+            return Hooks.VisitEmbeddedStatement(node, this);
+        }
+
+        if (Hooks.VisitNode is not null)
+        {
+            return LiftToBlock(Hooks.VisitNode(node, this));
+        }
+
+        return VisitEmbeddedStatement(node);
+    }
+
+    internal Node? VisitIterationBodyWithHooks(Node? node)
+    {
+        if (Hooks.VisitIterationBody is not null)
+        {
+            return Hooks.VisitIterationBody(node, this);
+        }
+
+        return VisitEmbeddedStatementWithHooks(node);
+    }
+
+    internal Node? VisitFunctionBodyWithHooks(Node? node)
+    {
+        if (Hooks.VisitFunctionBody is not null)
+        {
+            return Hooks.VisitFunctionBody(node, this);
+        }
+
+        return VisitNodeWithHooks(node);
+    }
+
+    internal Node? VisitTokenWithHooks(Node? node)
+    {
+        if (Hooks.VisitToken is not null)
+        {
+            return Hooks.VisitToken(node, this);
+        }
+
+        return VisitNode(node);
+    }
+
+    internal NodeList? VisitNodesWithHooks(NodeList? nodes)
+    {
+        if (Hooks.VisitNodes is not null)
+        {
+            return Hooks.VisitNodes(nodes, this);
+        }
+
+        return VisitNodes(nodes);
+    }
+
+    internal ModifierList? VisitModifiersWithHooks(ModifierList? nodes)
+    {
+        if (Hooks.VisitModifiers is not null)
+        {
+            return Hooks.VisitModifiers(nodes, this);
+        }
+
+        return VisitModifiers(nodes);
+    }
+
+    internal NodeList? VisitParametersWithHooks(NodeList? nodes)
+    {
+        if (Hooks.VisitParameters is not null)
+        {
+            return Hooks.VisitParameters(nodes, this);
+        }
+
+        return VisitNodesWithHooks(nodes);
+    }
+
+    internal NodeList? VisitTopLevelStatementsWithHooks(NodeList? nodes)
+    {
+        if (Hooks.VisitTopLevelStatements is not null)
+        {
+            return Hooks.VisitTopLevelStatements(nodes, this);
+        }
+
+        return VisitNodesWithHooks(nodes);
+    }
+
+    private Node? LiftToBlock(Node? node)
+    {
+        Node[]? nodes = null;
+        if (node is not null)
+        {
+            nodes = node.Kind == Kind.SyntaxList
+                ? ((SyntaxList)node).Children
+                : new[] { node };
+        }
+
+        if (nodes is { Length: 1 })
+        {
+            node = nodes[0];
+        }
+        else
+        {
+            node = Factory.NewBlock(Factory.NewNodeList(nodes), true);
+        }
+
+        if (node!.Kind == Kind.SyntaxList)
+        {
+            throw new InvalidOperationException("The result of visiting and lifting a Node may not be SyntaxList");
+        }
+
+        return node;
     }
 }

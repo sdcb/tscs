@@ -35,8 +35,10 @@ internal static class Program
             VerifyFactorySignatures(go, factory);
             VerifyFactoryBodies(go, factory);
             VerifyForEachChildOrder(go, types);
+            VerifyUpdateAndCloneSignatures(go, factory, types);
+            VerifyVisitEachChildMetadata(go, types);
             VerifyRuntimeBehavior();
-            Console.WriteLine("PASS 194 factories, 167 ForEachChild orders, Token dispatch, hooks, masks, and runtime traversal");
+            Console.WriteLine("PASS 194 factories, 167 updates, 192 clones, 167 ForEachChild/VisitEachChild orders, and runtime visitor/reuse semantics");
             return 0;
         }
         catch (Exception exception)
@@ -215,6 +217,194 @@ internal static class Program
         }
     }
 
+    private static void VerifyUpdateAndCloneSignatures(string go, string factory, string types)
+    {
+        var goUpdates = Regex.Matches(
+            go,
+            @"(?m)^func \(f \*NodeFactory\) (Update\w+)\(([^)]*)\) \*Node \{",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => ParseGoParameterNames(match.Groups[2].Value), StringComparer.Ordinal);
+        var csharpUpdates = Regex.Matches(
+            factory,
+            @"(?m)^    public Node (Update\w+)\(([^)]*)\)$",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => ParseCSharpParameterNames(match.Groups[2].Value), StringComparer.Ordinal);
+        if (goUpdates.Count != 167 || csharpUpdates.Count != 167)
+        {
+            throw new InvalidDataException($"Expected 167 updaters, Go={goUpdates.Count}, C#={csharpUpdates.Count}.");
+        }
+
+        foreach (var pair in goUpdates)
+        {
+            if (!csharpUpdates.TryGetValue(pair.Key, out var parameters))
+            {
+                throw new InvalidDataException($"Missing C# updater {pair.Key}.");
+            }
+
+            if (!pair.Value.SequenceEqual(parameters, StringComparer.Ordinal))
+            {
+                throw new InvalidDataException($"Updater parameter mismatch in {pair.Key}.");
+            }
+        }
+
+        var goUpdateBodies = Regex.Matches(
+            go,
+            @"(?m)^func \(f \*NodeFactory\) (Update\w+)\([^\n]*\) \*Node \{",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => ExtractBraceBlock(go, go.IndexOf('{', match.Index)), StringComparer.Ordinal);
+        var csharpUpdateBodies = Regex.Matches(
+            factory,
+            @"(?ms)^    public Node (Update\w+)\([^\n]*\)\n    \{\n(.*?)^    \}",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => match.Groups[2].Value, StringComparer.Ordinal);
+        foreach (var pair in goUpdateBodies)
+        {
+            string csharpBody = csharpUpdateBodies[pair.Key];
+            string goCondition = Regex.Match(pair.Value, @"if (.*?) \{", RegexOptions.Singleline | RegexOptions.CultureInvariant).Groups[1].Value;
+            string csharpCondition = Regex.Match(csharpBody, @"if \((.*?)\)\n", RegexOptions.Singleline | RegexOptions.CultureInvariant).Groups[1].Value;
+            var goFields = Regex.Matches(goCondition, @"node\.(\w+)", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => Pascal(match.Groups[1].Value))
+                .ToList();
+            var csharpFields = Regex.Matches(csharpCondition, @"node\.(\w+)", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => match.Groups[1].Value)
+                .ToList();
+            if (!goFields.SequenceEqual(csharpFields, StringComparer.Ordinal))
+            {
+                throw new InvalidDataException($"Updater condition order mismatch in {pair.Key}.");
+            }
+
+            var goCalls = Regex.Matches(pair.Value, @"f\.(New\w+)\(", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => match.Groups[1].Value)
+                .ToList();
+            var csharpCalls = Regex.Matches(csharpBody, @"\b(New\w+)\(", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => match.Groups[1].Value)
+                .ToList();
+            if (!goCalls.SequenceEqual(csharpCalls, StringComparer.Ordinal))
+            {
+                throw new InvalidDataException($"Updater constructor call mismatch in {pair.Key}.");
+            }
+        }
+
+        var goCloneNodes = Regex.Matches(
+            go,
+            @"(?m)^func \(node \*(\w+)\) Clone\(f NodeFactoryCoercible\) \*Node \{",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .Select(match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var csharpCloneNodes = Regex.Matches(
+            types,
+            @"(?ms)^internal partial class (\w+) : [^\n]+\n\{\n(.*?)^\}",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .Where(match => match.Groups[2].Value.Contains(
+                "public override Node? Clone(NodeFactoryCoercible f)",
+                StringComparison.Ordinal))
+            .Select(match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        if (goCloneNodes.Count != 192
+            || csharpCloneNodes.Count != 192
+            || !goCloneNodes.SetEquals(csharpCloneNodes))
+        {
+            throw new InvalidDataException("Clone method coverage does not match the 192 generated Go node types.");
+        }
+    }
+
+    private static void VerifyVisitEachChildMetadata(string go, string types)
+    {
+        var goMethods = Regex.Matches(
+            go,
+            @"(?m)^func \(node \*(\w+)\) VisitEachChild\(v \*NodeVisitor\) \*Node \{",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => ExtractBraceBlock(go, go.IndexOf('{', match.Index)), StringComparer.Ordinal);
+        var csharpClasses = Regex.Matches(
+            types,
+            @"(?ms)^internal partial class (\w+) : [^\n]+\n\{\n(.*?)^\}",
+            RegexOptions.CultureInvariant)
+            .Cast<Match>()
+            .ToDictionary(match => match.Groups[1].Value, match => match.Groups[2].Value, StringComparer.Ordinal);
+        if (goMethods.Count != 167)
+        {
+            throw new InvalidDataException($"Expected 167 Go VisitEachChild methods, found {goMethods.Count}.");
+        }
+
+        foreach (var pair in goMethods)
+        {
+            string csharpBody = csharpClasses[pair.Key];
+            int methodAt = csharpBody.IndexOf("public override Node? VisitEachChild(NodeVisitor v)", StringComparison.Ordinal);
+            if (methodAt < 0)
+            {
+                throw new InvalidDataException($"Missing C# VisitEachChild override on {pair.Key}.");
+            }
+
+            string csharpMethod = csharpBody[methodAt..];
+            if (pair.Key == "JSDocParameterOrPropertyTag")
+            {
+                if (!csharpMethod.Contains("if (IsNameFirst)", StringComparison.Ordinal)
+                    || !csharpMethod.Contains("UpdateJSDocParameterOrPropertyTag", StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException("JSDoc VisitEachChild dynamic traversal was not generated.");
+                }
+
+                continue;
+            }
+
+            if (pair.Key is "SyntaxList" or "JSDocTypeLiteral")
+            {
+                if (!csharpMethod.Contains("NodeVisitor.VisitRequiredNodeArray", StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException($"{pair.Key} VisitEachChild is missing required-node array mapping.");
+                }
+
+                continue;
+            }
+
+            var goVisitors = Regex.Matches(pair.Value, @"\bv\.(visit\w+)\(", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => match.Groups[1].Value)
+                .ToList();
+            var csharpVisitors = Regex.Matches(csharpMethod, @"\bv\.(Visit\w+WithHooks)\(", RegexOptions.CultureInvariant)
+                .Cast<Match>()
+                .Select(match => FromVisitMethod(match.Groups[1].Value))
+                .ToList();
+            if (!goVisitors.SequenceEqual(csharpVisitors, StringComparer.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"VisitEachChild visitor order mismatch in {pair.Key}: Go=[{string.Join(", ", goVisitors)}], C#=[{string.Join(", ", csharpVisitors)}].");
+            }
+
+            string goUpdater = Regex.Match(pair.Value, @"v\.Factory\.(Update\w+)\(", RegexOptions.CultureInvariant).Groups[1].Value;
+            string csharpUpdater = Regex.Match(csharpMethod, @"v\.Factory\.(Update\w+)\(", RegexOptions.CultureInvariant).Groups[1].Value;
+            if (goUpdater != csharpUpdater)
+            {
+                throw new InvalidDataException($"VisitEachChild updater mismatch in {pair.Key}.");
+            }
+        }
+    }
+
+    private static string FromVisitMethod(string name) => name switch
+    {
+        "VisitNodeWithHooks" => "visitNode",
+        "VisitEmbeddedStatementWithHooks" => "visitEmbeddedStatement",
+        "VisitIterationBodyWithHooks" => "visitIterationBody",
+        "VisitFunctionBodyWithHooks" => "visitFunctionBody",
+        "VisitTokenWithHooks" => "visitToken",
+        "VisitNodesWithHooks" => "visitNodes",
+        "VisitModifiersWithHooks" => "visitModifiers",
+        "VisitParametersWithHooks" => "visitParameters",
+        "VisitTopLevelStatementsWithHooks" => "visitTopLevelStatements",
+        _ => name,
+    };
+
     private static void VerifyRuntimeBehavior()
     {
         var factory = new NodeFactory();
@@ -324,6 +514,293 @@ internal static class Program
             factory.NewJSDocParameterOrPropertyTag(Kind.JSDocPropertyTag, identifier, nameNode, false, typeNode, false, commentList));
         visited = Visit(typeFirst);
         Check(ReferenceEquals(visited[1], typeNode) && ReferenceEquals(visited[2], nameNode), "JSDoc type-first order");
+
+        VerifyUpdateAndCloneRuntime(factory);
+        VerifyVisitorRuntime(factory);
+    }
+
+    private static void VerifyUpdateAndCloneRuntime(NodeFactory factory)
+    {
+        var left = factory.NewIdentifier("left");
+        var right = factory.NewIdentifier("right");
+        var access = Require<PropertyAccessExpression>(
+            factory.NewPropertyAccessExpression(left, null, left, NodeFlags.OptionalChain));
+        access.Loc = new TypeScriptCS.Core.TextRange(5, 9);
+        int nodesBefore = factory.NodeCount();
+        int textBefore = factory.TextCount();
+        Node unchanged = factory.UpdatePropertyAccessExpression(access, left, null, left, NodeFlags.OptionalChain);
+        Check(ReferenceEquals(unchanged, access), "update identity fast path");
+        Check(factory.NodeCount() == nodesBefore && factory.TextCount() == textBefore, "update fast path counts");
+
+        var events = new List<string>();
+        var hooked = new NodeFactory(new NodeFactoryHooks
+        {
+            OnCreate = node => events.Add($"create:{node.Kind}"),
+            OnUpdate = (updated, original) => events.Add($"update:{original.Kind}:{(uint)updated.Flags}:{updated.Loc.Pos}"),
+            OnClone = (updated, original) => events.Add($"clone:{original.Kind}:{(uint)updated.Flags}:{updated.Loc.Pos}"),
+        });
+        var oldExpression = Require<Identifier>(hooked.NewIdentifier("old"));
+        var newExpression = Require<Identifier>(hooked.NewIdentifier("new"));
+        var hookedAccess = Require<PropertyAccessExpression>(
+            hooked.NewPropertyAccessExpression(oldExpression, null, oldExpression, NodeFlags.OptionalChain));
+        hookedAccess.Loc = new TypeScriptCS.Core.TextRange(7, 12);
+        events.Clear();
+        nodesBefore = hooked.NodeCount();
+        textBefore = hooked.TextCount();
+        var updated = Require<PropertyAccessExpression>(
+            hooked.UpdatePropertyAccessExpression(hookedAccess, newExpression, null, newExpression, NodeFlags.OptionalChain));
+        Check(!ReferenceEquals(updated, hookedAccess), "update allocates changed node");
+        Check(ReferenceEquals(updated.Expression, newExpression) && ReferenceEquals(updated.Name, newExpression), "update replaces children");
+        Check(updated.Flags == NodeFlags.OptionalChain && updated.Loc == new TypeScriptCS.Core.TextRange(7, 12), "update copies flags and loc");
+        Check(events.SequenceEqual(new[] { "create:PropertyAccessExpression", "update:PropertyAccessExpression:32:7" }), "update hook order and copied state");
+        Check(hooked.NodeCount() == nodesBefore + 1 && hooked.TextCount() == textBefore, "update allocation counts");
+
+        var original = Require<Identifier>(hooked.NewIdentifier("original"));
+        original.Flags = NodeFlags.Let;
+        original.Loc = new TypeScriptCS.Core.TextRange(3, 8);
+        events.Clear();
+        nodesBefore = hooked.NodeCount();
+        textBefore = hooked.TextCount();
+        var clone = Require<Identifier>(original.Clone(hooked));
+        Check(!ReferenceEquals(clone, original) && clone.Text == "original", "clone creates equal identity field");
+        Check(clone.Flags == NodeFlags.Let && clone.Loc == new TypeScriptCS.Core.TextRange(3, 8), "clone copies flags and loc");
+        Check(events.SequenceEqual(new[] { "create:Identifier", "update:Identifier:1:3", "clone:Identifier:1:3" }), "clone hook order");
+        Check(hooked.NodeCount() == nodesBefore + 1 && hooked.TextCount() == textBefore + 1, "clone counts");
+
+        var plainToken = Require<Token>(hooked.NewToken(Kind.EqualsToken));
+        plainToken.Loc = new TypeScriptCS.Core.TextRange(11, 12);
+        events.Clear();
+        nodesBefore = hooked.NodeCount();
+        textBefore = hooked.TextCount();
+        var tokenClone = Require<Token>(plainToken.Clone(hooked));
+        Check(tokenClone.Kind == Kind.EqualsToken && tokenClone.Loc == new TypeScriptCS.Core.TextRange(11, 12), "token clone fields");
+        Check(events.SequenceEqual(new[] { "create:EqualsToken", "update:EqualsToken:0:11", "clone:EqualsToken:0:11" }), "token clone hook order");
+        Check(hooked.NodeCount() == nodesBefore + 1 && hooked.TextCount() == textBefore, "token clone counts");
+
+        var aliasName = factory.NewIdentifier("Alias");
+        var jsAlias = Require<TypeAliasDeclaration>(factory.NewJSTypeAliasDeclaration(null, aliasName, null, null));
+        var aliasSame = Require<TypeAliasDeclaration>(factory.UpdateTypeAliasDeclaration(jsAlias, null, aliasName, null, null));
+        Check(ReferenceEquals(aliasSame, jsAlias), "variant update identity");
+        var otherAliasName = factory.NewIdentifier("Other");
+        var aliasChanged = Require<TypeAliasDeclaration>(
+            factory.UpdateTypeAliasDeclaration(jsAlias, null, otherAliasName, null, null));
+        Check(aliasChanged.Kind == Kind.JSTypeAliasDeclaration && ReferenceEquals(aliasChanged.Name, otherAliasName), "variant update preserves kind");
+        var aliasClone = Require<TypeAliasDeclaration>(jsAlias.Clone(factory));
+        Check(aliasClone.Kind == Kind.JSTypeAliasDeclaration && ReferenceEquals(aliasClone.Name, aliasName), "variant clone preserves kind");
+
+        var arrowParameters = factory.NewNodeList([]);
+        var arrow = Require<ArrowFunction>(factory.NewArrowFunction(null, null, arrowParameters, null, null, null, left));
+        var arrowToken = arrow.EqualsGreaterThanToken;
+        nodesBefore = factory.NodeCount();
+        var arrowClone = Require<ArrowFunction>(arrow.Clone(factory));
+        Check(ReferenceEquals(arrowClone.EqualsGreaterThanToken, arrowToken), "arrow clone keeps token identity");
+        Check(factory.NodeCount() == nodesBefore + 1, "arrow clone does not recreate supplied token");
+
+        var sharedChildren = new Node[] { left, right };
+        var syntaxList = Require<SyntaxList>(factory.NewSyntaxList(sharedChildren));
+        syntaxList.Flags = NodeFlags.Let;
+        syntaxList.Loc = new TypeScriptCS.Core.TextRange(2, 6);
+        Check(ReferenceEquals(factory.UpdateSyntaxList(syntaxList, sharedChildren), syntaxList), "slice update same reference");
+        var equalContent = new Node[] { left, right };
+        var changedList = Require<SyntaxList>(factory.UpdateSyntaxList(syntaxList, equalContent));
+        Check(!ReferenceEquals(changedList, syntaxList) && ReferenceEquals(changedList.Children, equalContent), "slice update compares backing identity");
+        Check(changedList.Flags == NodeFlags.Let && changedList.Loc == new TypeScriptCS.Core.TextRange(2, 6), "slice update copies flags and loc");
+        var emptyList = Require<SyntaxList>(factory.NewSyntaxList(Array.Empty<Node>()));
+        Check(ReferenceEquals(factory.UpdateSyntaxList(emptyList, null), emptyList), "empty and nil slices compare equal");
+        var listClone = Require<SyntaxList>(syntaxList.Clone(factory));
+        Check(ReferenceEquals(listClone.Children, sharedChildren) && listClone.Flags == NodeFlags.Let, "slice clone shares array and copies flags");
+
+        var synthetic = Require<SyntheticExpression>(factory.NewSyntheticExpression("value", false, null));
+        Check(ReferenceEquals(factory.UpdateSyntheticExpression(synthetic, "value", false, null), synthetic), "interface value equality update");
+        Check(!ReferenceEquals(factory.UpdateSyntheticExpression(synthetic, "other", false, null), synthetic), "interface value inequality update");
+
+        var textA = new[] { "a" };
+        var textB = new[] { "a" };
+        var link = Require<JSDocLink>(factory.NewJSDocLink(null, textA));
+        Check(ReferenceEquals(factory.UpdateJSDocLink(link, null, textA), link), "string slice update identity");
+        Check(!ReferenceEquals(factory.UpdateJSDocLink(link, null, textB), link), "string slice update backing identity");
+
+        var exportToken = factory.NewToken(Kind.ExportKeyword);
+        var declareToken = factory.NewToken(Kind.DeclareKeyword);
+        var modifierNodes = new Node[] { exportToken, declareToken };
+        var modifierList = factory.NewModifierList(modifierNodes);
+        Check(ReferenceEquals(modifierList.Nodes, modifierNodes), "modifier list node identity");
+        Check(modifierList.ModifierFlags == (ModifierFlags.Export | ModifierFlags.Ambient), "modifier list flags");
+        modifierList.Loc = new TypeScriptCS.Core.TextRange(0, 4);
+        var modifierClone = modifierList.Clone(factory);
+        Check(ReferenceEquals(modifierClone.Nodes, modifierNodes) && modifierClone.ModifierFlags == modifierList.ModifierFlags && modifierClone.Loc == modifierList.Loc, "modifier list clone");
+    }
+
+    private static void VerifyVisitorRuntime(NodeFactory factory)
+    {
+        var a = factory.NewIdentifier("a");
+        var b = factory.NewIdentifier("b");
+        var access = Require<PropertyAccessExpression>(
+            factory.NewPropertyAccessExpression(a, null, a, NodeFlags.OptionalChain));
+        access.Loc = new TypeScriptCS.Core.TextRange(2, 9);
+        var identity = new NodeVisitor(node => node, factory);
+        Check(ReferenceEquals(identity.VisitEachChild(access), access), "identity VisitEachChild");
+        Check(ReferenceEquals(identity.VisitEachChild(a), a), "leaf VisitEachChild identity");
+
+        var replacer = new NodeVisitor(node => ReferenceEquals(node, a) ? b : node, factory);
+        var replaced = Require<PropertyAccessExpression>(replacer.VisitEachChild(access));
+        Check(!ReferenceEquals(replaced, access), "visitor allocates changed node");
+        Check(ReferenceEquals(replaced.Expression, b) && ReferenceEquals(replaced.Name, b), "visitor replaces required children");
+        Check(replaced.Flags == access.Flags && replaced.Loc == access.Loc, "visitor preserves flags and loc");
+
+        var dropper = new NodeVisitor(node => ReferenceEquals(node, a) ? null : node, factory);
+        ExpectInvalidOperation(
+            () => dropper.VisitEachChild(access),
+            "Visitor returned nil for a required child",
+            "required child nil");
+
+        var oneList = Require<SyntaxList>(factory.NewSyntaxList(new Node[] { a }));
+        Check(ReferenceEquals(identity.VisitNode(oneList), a), "VisitNode lifts single SyntaxList child");
+        var twoList = Require<SyntaxList>(factory.NewSyntaxList(new Node[] { a, b }));
+        ExpectInvalidOperation(
+            () => identity.VisitNode(twoList),
+            "Expected only a single node to be written to output",
+            "VisitNode rejects multi-child SyntaxList");
+
+        var embedded = new NodeVisitor(node => node is Identifier ? twoList : node, factory);
+        var liftedBlock = Require<Block>(embedded.VisitEmbeddedStatement(a));
+        Check(liftedBlock.MultiLine, "embedded SyntaxList lifts to multi-line Block");
+        Check(liftedBlock.Statements?.Nodes is { Length: 2 } liftedNodes
+            && ReferenceEquals(liftedNodes[0], a)
+            && ReferenceEquals(liftedNodes[1], b), "lifted block children");
+
+        var nodeList = factory.NewNodeList(new Node[] { a });
+        nodeList.Loc = new TypeScriptCS.Core.TextRange(4, 8);
+        Check(ReferenceEquals(identity.VisitNodes(nodeList), nodeList), "unchanged VisitNodes identity");
+        var remover = new NodeVisitor(node => ReferenceEquals(node, a) ? null : node, factory);
+        var removed = remover.VisitNodes(nodeList)
+            ?? throw new InvalidDataException("VisitNodes returned null.");
+        Check(!ReferenceEquals(removed, nodeList), "removed VisitNodes allocates");
+        Check(removed.Nodes is { Length: 0 } && removed.Loc == nodeList.Loc, "removed VisitNodes preserves loc");
+        var flattener = new NodeVisitor(node => ReferenceEquals(node, a) ? twoList : node, factory);
+        var flattened = flattener.VisitNodes(nodeList);
+        Check(flattened?.Nodes is { Length: 2 } flatNodes
+            && ReferenceEquals(flatNodes[0], a)
+            && ReferenceEquals(flatNodes[1], b), "VisitNodes flattens SyntaxList");
+
+        var exportToken = factory.NewToken(Kind.ExportKeyword);
+        var declareToken = factory.NewToken(Kind.DeclareKeyword);
+        var modifiers = factory.NewModifierList(new Node[] { exportToken, declareToken });
+        modifiers.Loc = new TypeScriptCS.Core.TextRange(1, 3);
+        Check(ReferenceEquals(identity.VisitModifiers(modifiers), modifiers), "unchanged VisitModifiers identity");
+        var modifierVisitor = new NodeVisitor(node => ReferenceEquals(node, exportToken) ? a : node, factory);
+        var updatedModifiers = modifierVisitor.VisitModifiers(modifiers)
+            ?? throw new InvalidDataException("VisitModifiers returned null.");
+        Check(!ReferenceEquals(updatedModifiers, modifiers), "changed VisitModifiers allocates");
+        Check(updatedModifiers.Nodes is { Length: 2 } modifierItems
+            && ReferenceEquals(modifierItems[0], a)
+            && ReferenceEquals(modifierItems[1], declareToken), "VisitModifiers children");
+        Check(updatedModifiers.ModifierFlags == ModifierFlags.Ambient && updatedModifiers.Loc == modifiers.Loc, "VisitModifiers flags and loc");
+
+        var children = new Node[] { a, b };
+        var syntaxList = Require<SyntaxList>(factory.NewSyntaxList(children));
+        Check(ReferenceEquals(identity.VisitEachChild(syntaxList), syntaxList), "SameMap unchanged identity");
+        var changedSyntax = Require<SyntaxList>(replacer.VisitEachChild(syntaxList));
+        Check(!ReferenceEquals(changedSyntax, syntaxList) && !ReferenceEquals(changedSyntax.Children, children), "SameMap allocates on change");
+        Check(changedSyntax.Children is { Length: 2 } changedChildren
+            && ReferenceEquals(changedChildren[0], b)
+            && ReferenceEquals(changedChildren[1], b), "SameMap mapped children");
+        Check(ReferenceEquals(children[0], a) && ReferenceEquals(children[1], b), "SameMap leaves source array unchanged");
+
+        var tagName = factory.NewIdentifier("tag");
+        var qualifiedName = Require<QualifiedName>(factory.NewQualifiedName(a, b));
+        var typeExpression = factory.NewKeywordTypeNode(Kind.StringKeyword);
+        var commentNode = factory.NewNumericLiteral("1", TokenFlags.None);
+        var commentList = factory.NewNodeList(new Node[] { commentNode });
+        var order = new List<Kind>();
+        var orderVisitor = new NodeVisitor(node => { order.Add(node!.Kind); return node; }, factory);
+        var nameFirst = Require<JSDocParameterOrPropertyTag>(
+            factory.NewJSDocParameterOrPropertyTag(Kind.JSDocParameterTag, tagName, qualifiedName, false, typeExpression, true, commentList));
+        orderVisitor.VisitEachChild(nameFirst);
+        Check(order.SequenceEqual(new[] { Kind.Identifier, Kind.QualifiedName, Kind.StringKeyword, Kind.NumericLiteral }), "VisitEachChild name-first order");
+        order.Clear();
+        var typeFirst = Require<JSDocParameterOrPropertyTag>(
+            factory.NewJSDocParameterOrPropertyTag(Kind.JSDocPropertyTag, tagName, qualifiedName, false, typeExpression, false, commentList));
+        orderVisitor.VisitEachChild(typeFirst);
+        Check(order.SequenceEqual(new[] { Kind.Identifier, Kind.StringKeyword, Kind.QualifiedName, Kind.NumericLiteral }), "VisitEachChild type-first order");
+
+        int nodeHookHits = 0;
+        var hookedVisitor = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks
+            {
+                VisitNode = (node, _) =>
+                {
+                    nodeHookHits++;
+                    return ReferenceEquals(node, a) ? b : node;
+                },
+            });
+        var hookResult = Require<PropertyAccessExpression>(hookedVisitor.VisitEachChild(access));
+        Check(nodeHookHits >= 2 && ReferenceEquals(hookResult.Expression, b) && ReferenceEquals(hookResult.Name, b), "VisitNode hook dispatch");
+
+        int embeddedHits = 0;
+        var ifStatement = Require<IfStatement>(factory.NewIfStatement(a, a, b));
+        var embeddedHookVisitor = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks
+            {
+                VisitEmbeddedStatement = (node, _) =>
+                {
+                    embeddedHits++;
+                    return node;
+                },
+            });
+        embeddedHookVisitor.VisitEachChild(ifStatement);
+        Check(embeddedHits == 2, "VisitEmbeddedStatement hook dispatch");
+
+        var parameter = Require<ParameterDeclaration>(factory.NewParameterDeclaration(null, null, a, null, null, null));
+        var parameters = factory.NewNodeList(new Node[] { parameter });
+        var block = Require<Block>(factory.NewBlock(factory.NewNodeList(Array.Empty<Node>()), true));
+        var function = Require<FunctionDeclaration>(
+            factory.NewFunctionDeclaration(null, null, a, null, parameters, null, null, block));
+        int parameterHits = 0;
+        int bodyHits = 0;
+        int modifierHookHits = 0;
+        int tokenHookHits = 0;
+        var functionHookVisitor = new NodeVisitor(
+            node => node,
+            factory,
+            new NodeVisitorHooks
+            {
+                VisitParameters = (nodes, _) =>
+                {
+                    parameterHits++;
+                    return nodes;
+                },
+                VisitFunctionBody = (node, _) =>
+                {
+                    bodyHits++;
+                    return node;
+                },
+                VisitModifiers = (nodes, _) =>
+                {
+                    modifierHookHits++;
+                    return nodes;
+                },
+                VisitToken = (node, _) =>
+                {
+                    tokenHookHits++;
+                    return node;
+                },
+            });
+        functionHookVisitor.VisitEachChild(function);
+        Check(parameterHits == 1 && bodyHits == 1, "parameter and function body hook dispatch");
+        modifierHookHits = 0;
+        functionHookVisitor.VisitModifiersWithHooks(modifiers);
+        functionHookVisitor.VisitTokenWithHooks(exportToken);
+        Check(modifierHookHits == 1 && tokenHookHits == 1, "modifier and token hook dispatch");
+
+        var noVisit = new NodeVisitor(null, factory, new NodeVisitorHooks { VisitNode = (node, _) => b });
+        Check(ReferenceEquals(noVisit.VisitEachChild(access), access), "nil Visit bypasses hooks and traversal");
+        var (_, sliceChanged) = identity.VisitSlice(null);
+        Check(!sliceChanged, "nil VisitSlice returns unchanged");
     }
 
     private static bool IsExpectedToken(Kind kind, Node token) => kind switch
@@ -366,6 +843,20 @@ internal static class Program
         }
 
         throw new InvalidDataException($"Expected ArgumentOutOfRangeException: {description}.");
+    }
+
+    private static void ExpectInvalidOperation(Action action, string expectedMessage, string description)
+    {
+        try
+        {
+            action();
+        }
+        catch (InvalidOperationException exception) when (exception.Message == expectedMessage)
+        {
+            return;
+        }
+
+        throw new InvalidDataException($"Expected InvalidOperationException: {description}.");
     }
 
     private static void Check(bool condition, string description)

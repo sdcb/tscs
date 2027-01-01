@@ -283,6 +283,7 @@ internal sealed class GoAstReader
                 Guards = guards,
                 Children = children,
                 DelegatedChildren = delegated,
+                VisitEachChild = ReadVisitEachChild(section, structure.Name),
             });
         }
 
@@ -760,6 +761,112 @@ internal sealed class GoAstReader
         return (children, null);
     }
 
+    private static VisitEachChildDefinition? ReadVisitEachChild(string section, string nodeName)
+    {
+        var pattern = $"^func \\(node \\*{Regex.Escape(nodeName)}\\) VisitEachChild\\(v \\*NodeVisitor\\) \\*Node \\{{";
+        var match = Regex.Match(section, pattern, RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var body = ExtractBraceBlock(section, match.Index + match.Length - 1);
+        var delegateMatch = Regex.Match(
+            body,
+            @"\b(visitEachChild_[A-Za-z0-9_]+)\(node,\s*v\)",
+            RegexOptions.CultureInvariant);
+        if (delegateMatch.Success)
+        {
+            return new VisitEachChildDefinition
+            {
+                Kind = "delegate",
+                Delegate = delegateMatch.Groups[1].Value,
+            };
+        }
+
+        var sameMap = Regex.Match(
+            body,
+            @"(\w+)\s*:=\s*core\.SameMap\(node\.(\w+),\s*func\(n \*Node\) \*Node \{\s*return requiredChild\(n,\s*v\.visitNode\(n\)\)\s*\}\)",
+            RegexOptions.CultureInvariant);
+        if (sameMap.Success)
+        {
+            var localName = sameMap.Groups[1].Value;
+            var arrayCall = Regex.Match(
+                body,
+                @"return v\.Factory\.(Update\w+)\(([^\n]*)\)",
+                RegexOptions.CultureInvariant);
+            if (!arrayCall.Success)
+            {
+                throw new GeneratorException($"Unrecognized array VisitEachChild call for {nodeName}.");
+            }
+
+            var arrayArguments = SplitArguments(arrayCall.Groups[2].Value);
+            if (arrayArguments.Count == 0 || arrayArguments[0] != "node")
+            {
+                throw new GeneratorException($"Array VisitEachChild on {nodeName} does not start with node.");
+            }
+
+            return new VisitEachChildDefinition
+            {
+                Kind = "array-map",
+                Updater = arrayCall.Groups[1].Value,
+                ArrayField = sameMap.Groups[2].Value,
+                Arguments = arrayArguments
+                    .Skip(1)
+                    .Select(argument => argument == localName ? "$mapped" : argument)
+                    .ToList(),
+            };
+        }
+
+        var call = Regex.Match(
+            body,
+            @"return v\.Factory\.(Update\w+)\(([^\n]*)\)",
+            RegexOptions.CultureInvariant);
+        if (!call.Success)
+        {
+            throw new GeneratorException($"Unrecognized VisitEachChild body for {nodeName}.");
+        }
+
+        var arguments = SplitArguments(call.Groups[2].Value);
+        if (arguments.Count == 0 || arguments[0] != "node")
+        {
+            throw new GeneratorException($"VisitEachChild on {nodeName} does not start with node.");
+        }
+
+        return new VisitEachChildDefinition
+        {
+            Kind = "updater",
+            Updater = call.Groups[1].Value,
+            Arguments = arguments.Skip(1).ToList(),
+        };
+    }
+
+    private static List<string> SplitArguments(string text)
+    {
+        var result = new List<string>();
+        var start = 0;
+        var depth = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            switch (text[index])
+            {
+                case '(':
+                    depth++;
+                    break;
+                case ')':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    result.Add(text[start..index].Trim());
+                    start = index + 1;
+                    break;
+            }
+        }
+
+        result.Add(text[start..].Trim());
+        return result;
+    }
+
     private static StructureDefinition RequireStructure(string text, string name, string source)
     {
         var all = ParseStructures(text, source);
@@ -1034,6 +1141,12 @@ internal sealed class GoAstReader
             if (node.Guards.Count == 0)
             {
                 throw new GeneratorException($"Node '{node.Name}' has no Is* guard metadata.");
+            }
+
+            if (node.Name != "SourceFile"
+                && (node.Children.Count > 0 || node.DelegatedChildren is not null) != (node.VisitEachChild is not null))
+            {
+                throw new GeneratorException($"Node '{node.Name}' ForEachChild/VisitEachChild metadata differs.");
             }
         }
     }

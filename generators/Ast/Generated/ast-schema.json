@@ -3469,7 +3469,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "Identifier",
@@ -3539,7 +3540,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "PrivateIdentifier",
@@ -3601,7 +3603,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "QualifiedName",
@@ -3712,7 +3715,17 @@
           "expression": "node.Right"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateQualifiedName",
+        "arguments": [
+          "requiredChild(node.Left, v.visitNode(node.Left))",
+          "requiredChild(node.Right, v.visitNode(node.Right))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ComputedPropertyName",
@@ -3789,7 +3802,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateComputedPropertyName",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "Decorator",
@@ -3866,7 +3888,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateDecorator",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "EmptyStatement",
@@ -3910,7 +3941,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "IfStatement",
@@ -4046,7 +4078,18 @@
           "expression": "node.ElseStatement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateIfStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.ThenStatement, v.visitEmbeddedStatement(node.ThenStatement))",
+          "v.visitEmbeddedStatement(node.ElseStatement)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "DoStatement",
@@ -4149,7 +4192,17 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateDoStatement",
+        "arguments": [
+          "requiredChild(node.Statement, v.visitIterationBody(node.Statement))",
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "WhileStatement",
@@ -4252,7 +4305,17 @@
           "expression": "node.Statement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateWhileStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Statement, v.visitIterationBody(node.Statement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ForStatement",
@@ -4422,7 +4485,19 @@
           "expression": "node.Statement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateForStatement",
+        "arguments": [
+          "v.visitNode(node.Initializer)",
+          "v.visitNode(node.Condition)",
+          "v.visitNode(node.Incrementor)",
+          "requiredChild(node.Statement, v.visitIterationBody(node.Statement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ForInOrOfStatement",
@@ -4610,7 +4685,19 @@
           "expression": "node.Statement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateForInOrOfStatement",
+        "arguments": [
+          "v.visitNode(node.AwaitModifier)",
+          "requiredChild(node.Initializer, v.visitNode(node.Initializer))",
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Statement, v.visitIterationBody(node.Statement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "BreakStatement",
@@ -4686,7 +4773,16 @@
           "expression": "node.Label"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateBreakStatement",
+        "arguments": [
+          "v.visitNode(node.Label)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ContinueStatement",
@@ -4762,7 +4858,16 @@
           "expression": "node.Label"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateContinueStatement",
+        "arguments": [
+          "v.visitNode(node.Label)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ReturnStatement",
@@ -4846,7 +4951,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateReturnStatement",
+        "arguments": [
+          "v.visitNode(node.Expression)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "WithStatement",
@@ -4956,7 +5070,17 @@
           "expression": "node.Statement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateWithStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Statement, v.visitEmbeddedStatement(node.Statement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SwitchStatement",
@@ -5066,7 +5190,17 @@
           "expression": "node.CaseBlock"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSwitchStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.CaseBlock, v.visitNode(node.CaseBlock))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "CaseBlock",
@@ -5158,7 +5292,16 @@
           "expression": "node.Clauses"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateCaseBlock",
+        "arguments": [
+          "requiredChild(node.Clauses, v.visitNodes(node.Clauses))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "CaseClause",
@@ -5262,7 +5405,17 @@
           "expression": "node.Statements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateCaseClause",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Statements, v.visitNodes(node.Statements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "DefaultClause",
@@ -5339,7 +5492,16 @@
           "expression": "node.Statements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateDefaultClause",
+        "arguments": [
+          "requiredChild(node.Statements, v.visitNodes(node.Statements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ThrowStatement",
@@ -5423,7 +5585,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateThrowStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TryStatement",
@@ -5559,7 +5730,18 @@
           "expression": "node.FinallyBlock"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTryStatement",
+        "arguments": [
+          "requiredChild(node.TryBlock, v.visitNode(node.TryBlock))",
+          "v.visitNode(node.CatchClause)",
+          "v.visitNode(node.FinallyBlock)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "CatchClause",
@@ -5677,7 +5859,17 @@
           "expression": "node.Block"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateCatchClause",
+        "arguments": [
+          "v.visitNode(node.VariableDeclaration)",
+          "requiredChild(node.Block, v.visitNode(node.Block))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "DebuggerStatement",
@@ -5721,7 +5913,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "LabeledStatement",
@@ -5823,7 +6016,17 @@
           "expression": "node.Statement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateLabeledStatement",
+        "arguments": [
+          "requiredChild(node.Label, v.visitNode(node.Label))",
+          "requiredChild(node.Statement, v.visitEmbeddedStatement(node.Statement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExpressionStatement",
@@ -5899,7 +6102,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExpressionStatement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "Block",
@@ -6020,7 +6232,17 @@
           "expression": "node.Statements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateBlock",
+        "arguments": [
+          "requiredChild(node.Statements, v.visitNodes(node.Statements))",
+          "node.MultiLine"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "VariableStatement",
@@ -6124,7 +6346,17 @@
           "expression": "node.DeclarationList"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateVariableStatement",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.DeclarationList, v.visitNode(node.DeclarationList))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "VariableDeclaration",
@@ -6295,7 +6527,19 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateVariableDeclaration",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.ExclamationToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "VariableDeclarationList",
@@ -6382,7 +6626,17 @@
           "expression": "node.Declarations"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateVariableDeclarationList",
+        "arguments": [
+          "requiredChild(node.Declarations, v.visitNodes(node.Declarations))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "BindingPattern",
@@ -6470,7 +6724,16 @@
           "expression": "node.Elements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateBindingPattern",
+        "arguments": [
+          "requiredChild(node.Elements, v.visitNodes(node.Elements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ParameterDeclaration",
@@ -6679,7 +6942,21 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateParameterDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.DotDotDotToken)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.QuestionToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "BindingElement",
@@ -6858,7 +7135,19 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateBindingElement",
+        "arguments": [
+          "v.visitNode(node.DotDotDotToken)",
+          "v.visitNode(node.PropertyName)",
+          "v.visitNode(node.name)",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "MissingDeclaration",
@@ -6935,7 +7224,16 @@
           "expression": "node.modifiers"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateMissingDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "FunctionDeclaration",
@@ -7205,7 +7503,23 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateFunctionDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.AsteriskToken)",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "v.visitFunctionBody(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ClassDeclaration",
@@ -7386,7 +7700,20 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateClassDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.TypeParameters)",
+          "v.visitNodes(node.HeritageClauses)",
+          "requiredChild(node.Members, v.visitNodes(node.Members))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ClassExpression",
@@ -7560,7 +7887,20 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateClassExpression",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.TypeParameters)",
+          "v.visitNodes(node.HeritageClauses)",
+          "requiredChild(node.Members, v.visitNodes(node.Members))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "HeritageClause",
@@ -7659,7 +7999,17 @@
           "expression": "node.Types"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateHeritageClause",
+        "arguments": [
+          "node.Token",
+          "requiredChild(node.Types, v.visitNodes(node.Types))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "InterfaceDeclaration",
@@ -7850,7 +8200,20 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateInterfaceDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNodes(node.TypeParameters)",
+          "v.visitNodes(node.HeritageClauses)",
+          "requiredChild(node.Members, v.visitNodes(node.Members))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeAliasDeclaration",
@@ -8084,7 +8447,19 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeAliasDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "EnumMember",
@@ -8203,7 +8578,17 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateEnumMember",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "EnumDeclaration",
@@ -8349,7 +8734,18 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateEnumDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "requiredChild(node.Members, v.visitNodes(node.Members))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ModuleBlock",
@@ -8433,7 +8829,16 @@
           "expression": "node.Statements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateModuleBlock",
+        "arguments": [
+          "requiredChild(node.Statements, v.visitNodes(node.Statements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NotEmittedStatement",
@@ -8477,7 +8882,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "NotEmittedTypeElement",
@@ -8523,7 +8929,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "ImportDeclaration",
@@ -8741,7 +9148,19 @@
           "expression": "node.Attributes"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.ImportClause)",
+          "requiredChild(node.ModuleSpecifier, v.visitNode(node.ModuleSpecifier))",
+          "v.visitNode(node.Attributes)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExternalModuleReference",
@@ -8810,7 +9229,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExternalModuleReference",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamespaceImport",
@@ -8895,7 +9323,16 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamespaceImport",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamedImports",
@@ -8972,7 +9409,16 @@
           "expression": "node.Elements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamedImports",
+        "arguments": [
+          "requiredChild(node.Elements, v.visitNodes(node.Elements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExportAssignment",
@@ -9132,7 +9578,19 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExportAssignment",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "node.IsExportEquals",
+          "v.visitNode(node.Type)",
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamespaceExportDeclaration",
@@ -9237,7 +9695,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamespaceExportDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamespaceExport",
@@ -9314,7 +9782,16 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamespaceExport",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamedExports",
@@ -9391,7 +9868,16 @@
           "expression": "node.Elements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamedExports",
+        "arguments": [
+          "requiredChild(node.Elements, v.visitNodes(node.Elements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExportSpecifier",
@@ -9532,7 +10018,18 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExportSpecifier",
+        "arguments": [
+          "node.IsTypeOnly",
+          "v.visitNode(node.PropertyName)",
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "CallSignatureDeclaration",
@@ -9663,7 +10160,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateCallSignatureDeclaration",
+        "arguments": [
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ConstructSignatureDeclaration",
@@ -9794,7 +10302,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateConstructSignatureDeclaration",
+        "arguments": [
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ConstructorDeclaration",
@@ -10012,7 +10531,21 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateConstructorDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "v.visitFunctionBody(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "GetAccessorDeclaration",
@@ -10243,7 +10776,22 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateGetAccessorDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "v.visitFunctionBody(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SetAccessorDeclaration",
@@ -10474,7 +11022,22 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSetAccessorDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "v.visitFunctionBody(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "IndexSignatureDeclaration",
@@ -10614,7 +11177,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateIndexSignatureDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "MethodSignatureDeclaration",
@@ -10803,7 +11377,21 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateMethodSignatureDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "MethodDeclaration",
@@ -11065,7 +11653,24 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateMethodDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.AsteriskToken)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "v.visitFunctionBody(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PropertySignatureDeclaration",
@@ -11228,7 +11833,20 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePropertySignatureDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PropertyDeclaration",
@@ -11398,7 +12016,20 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePropertyDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SemicolonClassElement",
@@ -11444,7 +12075,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "ClassStaticBlockDeclaration",
@@ -11579,7 +12211,17 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateClassStaticBlockDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.Body, v.visitNode(node.Body))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "OmittedExpression",
@@ -11615,7 +12257,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "KeywordExpression",
@@ -11675,7 +12318,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "StringLiteral",
@@ -11744,7 +12388,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "NumericLiteral",
@@ -11813,7 +12458,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "BigIntLiteral",
@@ -11882,7 +12528,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "RegularExpressionLiteral",
@@ -11951,7 +12598,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "NoSubstitutionTemplateLiteral",
@@ -12043,7 +12691,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "BinaryExpression",
@@ -12226,7 +12875,20 @@
           "expression": "node.Right"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateBinaryExpression",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.Left, v.visitNode(node.Left))",
+          "v.visitNode(node.Type)",
+          "requiredChild(node.OperatorToken, v.visitNode(node.OperatorToken))",
+          "requiredChild(node.Right, v.visitNode(node.Right))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PrefixUnaryExpression",
@@ -12317,7 +12979,17 @@
           "expression": "node.Operand"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePrefixUnaryExpression",
+        "arguments": [
+          "node.Operator",
+          "requiredChild(node.Operand, v.visitNode(node.Operand))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PostfixUnaryExpression",
@@ -12408,7 +13080,17 @@
           "expression": "node.Operand"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePostfixUnaryExpression",
+        "arguments": [
+          "requiredChild(node.Operand, v.visitNode(node.Operand))",
+          "node.Operator"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "YieldExpression",
@@ -12503,7 +13185,17 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateYieldExpression",
+        "arguments": [
+          "v.visitNode(node.AsteriskToken)",
+          "v.visitNode(node.Expression)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ArrowFunction",
@@ -12745,7 +13437,22 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateArrowFunction",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "requiredChild(node.EqualsGreaterThanToken, v.visitNode(node.EqualsGreaterThanToken))",
+          "requiredChild(node.Body, v.visitFunctionBody(node.Body))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "FunctionExpression",
@@ -13008,7 +13715,23 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateFunctionExpression",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNode(node.AsteriskToken)",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitParameters(node.Parameters))",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.FullSignature)",
+          "requiredChild(node.Body, v.visitFunctionBody(node.Body))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "AsExpression",
@@ -13103,7 +13826,17 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateAsExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SatisfiesExpression",
@@ -13198,7 +13931,17 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSatisfiesExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ConditionalExpression",
@@ -13379,7 +14122,20 @@
           "expression": "node.WhenFalse"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateConditionalExpression",
+        "arguments": [
+          "requiredChild(node.Condition, v.visitNode(node.Condition))",
+          "requiredChild(node.QuestionToken, v.visitNode(node.QuestionToken))",
+          "requiredChild(node.WhenTrue, v.visitNode(node.WhenTrue))",
+          "requiredChild(node.ColonToken, v.visitNode(node.ColonToken))",
+          "requiredChild(node.WhenFalse, v.visitNode(node.WhenFalse))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PropertyAccessExpression",
@@ -13526,7 +14282,19 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePropertyAccessExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "v.visitNode(node.QuestionDotToken)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ElementAccessExpression",
@@ -13673,7 +14441,19 @@
           "expression": "node.ArgumentExpression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateElementAccessExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "v.visitNode(node.QuestionDotToken)",
+          "requiredChild(node.ArgumentExpression, v.visitNode(node.ArgumentExpression))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "CallExpression",
@@ -13846,7 +14626,20 @@
           "expression": "node.Arguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateCallExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "v.visitNode(node.QuestionDotToken)",
+          "v.visitNodes(node.TypeArguments)",
+          "requiredChild(node.Arguments, v.visitNodes(node.Arguments))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NewExpression",
@@ -13975,7 +14768,18 @@
           "expression": "node.Arguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNewExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "v.visitNodes(node.TypeArguments)",
+          "v.visitNodes(node.Arguments)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "MetaProperty",
@@ -14082,7 +14886,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateMetaProperty",
+        "arguments": [
+          "node.KeywordToken",
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NonNullExpression",
@@ -14161,7 +14975,17 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNonNullExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SpreadElement",
@@ -14230,7 +15054,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSpreadElement",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TemplateExpression",
@@ -14333,7 +15166,17 @@
           "expression": "node.TemplateSpans"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTemplateExpression",
+        "arguments": [
+          "requiredChild(node.Head, v.visitNode(node.Head))",
+          "requiredChild(node.TemplateSpans, v.visitNodes(node.TemplateSpans))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TemplateSpan",
@@ -14428,7 +15271,17 @@
           "expression": "node.Literal"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTemplateSpan",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.Literal, v.visitNode(node.Literal))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TaggedTemplateExpression",
@@ -14593,7 +15446,20 @@
           "expression": "node.Template"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTaggedTemplateExpression",
+        "arguments": [
+          "requiredChild(node.Tag, v.visitNode(node.Tag))",
+          "v.visitNode(node.QuestionDotToken)",
+          "v.visitNodes(node.TypeArguments)",
+          "requiredChild(node.Template, v.visitNode(node.Template))",
+          "node.Flags"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ParenthesizedExpression",
@@ -14662,7 +15528,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateParenthesizedExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ArrayLiteralExpression",
@@ -14761,7 +15636,17 @@
           "expression": "node.Elements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateArrayLiteralExpression",
+        "arguments": [
+          "requiredChild(node.Elements, v.visitNodes(node.Elements))",
+          "node.MultiLine"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ObjectLiteralExpression",
@@ -14868,7 +15753,17 @@
           "expression": "node.Properties"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateObjectLiteralExpression",
+        "arguments": [
+          "requiredChild(node.Properties, v.visitNodes(node.Properties))",
+          "node.MultiLine"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SpreadAssignment",
@@ -14946,7 +15841,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSpreadAssignment",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PropertyAssignment",
@@ -15116,7 +16020,20 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePropertyAssignment",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNode(node.Type)",
+          "requiredChild(node.Initializer, v.visitNode(node.Initializer))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ShorthandPropertyAssignment",
@@ -15312,7 +16229,21 @@
           "expression": "node.ObjectAssignmentInitializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateShorthandPropertyAssignment",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.PostfixToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNode(node.EqualsToken)",
+          "v.visitNode(node.ObjectAssignmentInitializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "DeleteExpression",
@@ -15381,7 +16312,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateDeleteExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeOfExpression",
@@ -15450,7 +16390,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeOfExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "VoidExpression",
@@ -15519,7 +16468,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateVoidExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "AwaitExpression",
@@ -15588,7 +16546,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateAwaitExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeAssertion",
@@ -15683,7 +16650,17 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeAssertion",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))",
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "KeywordTypeNode",
@@ -15746,7 +16723,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "UnionTypeNode",
@@ -15807,7 +16785,16 @@
           "expression": "node.Types"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateUnionTypeNode",
+        "arguments": [
+          "requiredChild(node.Types, v.visitNodes(node.Types))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "IntersectionTypeNode",
@@ -15868,7 +16855,16 @@
           "expression": "node.Types"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateIntersectionTypeNode",
+        "arguments": [
+          "requiredChild(node.Types, v.visitNodes(node.Types))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ConditionalTypeNode",
@@ -16030,7 +17026,19 @@
           "expression": "node.FalseType"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateConditionalTypeNode",
+        "arguments": [
+          "requiredChild(node.CheckType, v.visitNode(node.CheckType))",
+          "requiredChild(node.ExtendsType, v.visitNode(node.ExtendsType))",
+          "requiredChild(node.TrueType, v.visitNode(node.TrueType))",
+          "requiredChild(node.FalseType, v.visitNode(node.FalseType))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeOperatorNode",
@@ -16121,7 +17129,17 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeOperatorNode",
+        "arguments": [
+          "node.Operator",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "InferTypeNode",
@@ -16190,7 +17208,16 @@
           "expression": "node.TypeParameter"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateInferTypeNode",
+        "arguments": [
+          "requiredChild(node.TypeParameter, v.visitNode(node.TypeParameter))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ArrayTypeNode",
@@ -16259,7 +17286,16 @@
           "expression": "node.ElementType"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateArrayTypeNode",
+        "arguments": [
+          "requiredChild(node.ElementType, v.visitNode(node.ElementType))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "IndexedAccessTypeNode",
@@ -16354,7 +17390,17 @@
           "expression": "node.IndexType"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateIndexedAccessTypeNode",
+        "arguments": [
+          "requiredChild(node.ObjectType, v.visitNode(node.ObjectType))",
+          "requiredChild(node.IndexType, v.visitNode(node.IndexType))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeReferenceNode",
@@ -16442,7 +17488,17 @@
           "expression": "node.TypeArguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeReferenceNode",
+        "arguments": [
+          "requiredChild(node.TypeName, v.visitNode(node.TypeName))",
+          "v.visitNodes(node.TypeArguments)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExpressionWithTypeArguments",
@@ -16545,7 +17601,17 @@
           "expression": "node.TypeArguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExpressionWithTypeArguments",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "v.visitNodes(node.TypeArguments)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "LiteralTypeNode",
@@ -16614,7 +17680,16 @@
           "expression": "node.Literal"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateLiteralTypeNode",
+        "arguments": [
+          "requiredChild(node.Literal, v.visitNode(node.Literal))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ThisTypeNode",
@@ -16650,7 +17725,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "TypePredicateNode",
@@ -16771,7 +17847,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypePredicateNode",
+        "arguments": [
+          "v.visitNode(node.AssertsModifier)",
+          "requiredChild(node.ParameterName, v.visitNode(node.ParameterName))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportAttribute",
@@ -16874,7 +17961,17 @@
           "expression": "node.Value"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportAttribute",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "requiredChild(node.Value, v.visitNode(node.Value))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportAttributes",
@@ -16995,7 +18092,18 @@
           "expression": "node.Attributes"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportAttributes",
+        "arguments": [
+          "node.Token",
+          "requiredChild(node.Attributes, v.visitNodes(node.Attributes))",
+          "node.MultiLine"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeQueryNode",
@@ -17083,7 +18191,17 @@
           "expression": "node.TypeArguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeQueryNode",
+        "arguments": [
+          "requiredChild(node.ExprName, v.visitNode(node.ExprName))",
+          "v.visitNodes(node.TypeArguments)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "MappedTypeNode",
@@ -17305,7 +18423,21 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateMappedTypeNode",
+        "arguments": [
+          "v.visitNode(node.ReadonlyToken)",
+          "requiredChild(node.TypeParameter, v.visitNode(node.TypeParameter))",
+          "v.visitNode(node.NameType)",
+          "v.visitNode(node.QuestionToken)",
+          "v.visitNode(node.Type)",
+          "v.visitNodes(node.Members)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeLiteralNode",
@@ -17382,7 +18514,16 @@
           "expression": "node.Members"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeLiteralNode",
+        "arguments": [
+          "requiredChild(node.Members, v.visitNodes(node.Members))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TupleTypeNode",
@@ -17451,7 +18592,16 @@
           "expression": "node.Elements"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTupleTypeNode",
+        "arguments": [
+          "requiredChild(node.Elements, v.visitNodes(node.Elements))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "NamedTupleMember",
@@ -17606,7 +18756,19 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateNamedTupleMember",
+        "arguments": [
+          "v.visitNode(node.DotDotDotToken)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.QuestionToken)",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "OptionalTypeNode",
@@ -17675,7 +18837,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateOptionalTypeNode",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "RestTypeNode",
@@ -17744,7 +18915,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateRestTypeNode",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ParenthesizedTypeNode",
@@ -17813,7 +18993,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateParenthesizedTypeNode",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "FunctionTypeNode",
@@ -17947,7 +19136,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateFunctionTypeNode",
+        "arguments": [
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ConstructorTypeNode",
@@ -18093,7 +19293,19 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateConstructorTypeNode",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TemplateHead",
@@ -18185,7 +19397,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "TemplateMiddle",
@@ -18277,7 +19490,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "TemplateTail",
@@ -18369,7 +19583,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "TemplateLiteralTypeNode",
@@ -18464,7 +19679,17 @@
           "expression": "node.TemplateSpans"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTemplateLiteralTypeNode",
+        "arguments": [
+          "requiredChild(node.Head, v.visitNode(node.Head))",
+          "requiredChild(node.TemplateSpans, v.visitNodes(node.TemplateSpans))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TemplateLiteralTypeSpan",
@@ -18559,7 +19784,17 @@
           "expression": "node.Literal"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTemplateLiteralTypeSpan",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))",
+          "requiredChild(node.Literal, v.visitNode(node.Literal))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SyntheticExpression",
@@ -18672,7 +19907,18 @@
           "expression": "node.TupleNameSource"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSyntheticExpression",
+        "arguments": [
+          "node.Type",
+          "node.IsSpread",
+          "v.visitNode(node.TupleNameSource)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "PartiallyEmittedExpression",
@@ -18741,7 +19987,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdatePartiallyEmittedExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxElement",
@@ -18870,7 +20125,18 @@
           "expression": "node.ClosingElement"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxElement",
+        "arguments": [
+          "requiredChild(node.OpeningElement, v.visitNode(node.OpeningElement))",
+          "requiredChild(node.Children, v.visitNodes(node.Children))",
+          "requiredChild(node.ClosingElement, v.visitNode(node.ClosingElement))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxAttributes",
@@ -18955,7 +20221,16 @@
           "expression": "node.Properties"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxAttributes",
+        "arguments": [
+          "requiredChild(node.Properties, v.visitNodes(node.Properties))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxNamespacedName",
@@ -19058,7 +20333,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxNamespacedName",
+        "arguments": [
+          "requiredChild(node.Namespace, v.visitNode(node.Namespace))",
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxOpeningElement",
@@ -19187,7 +20472,18 @@
           "expression": "node.Attributes"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxOpeningElement",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.TypeArguments)",
+          "requiredChild(node.Attributes, v.visitNode(node.Attributes))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxSelfClosingElement",
@@ -19316,7 +20612,18 @@
           "expression": "node.Attributes"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxSelfClosingElement",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.TypeArguments)",
+          "requiredChild(node.Attributes, v.visitNode(node.Attributes))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxFragment",
@@ -19445,7 +20752,18 @@
           "expression": "node.ClosingFragment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxFragment",
+        "arguments": [
+          "requiredChild(node.OpeningFragment, v.visitNode(node.OpeningFragment))",
+          "requiredChild(node.Children, v.visitNodes(node.Children))",
+          "requiredChild(node.ClosingFragment, v.visitNode(node.ClosingFragment))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxOpeningFragment",
@@ -19481,7 +20799,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "JsxClosingFragment",
@@ -19517,7 +20836,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "JsxAttribute",
@@ -19628,7 +20948,17 @@
           "expression": "node.Initializer"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxAttribute",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.Initializer)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxSpreadAttribute",
@@ -19706,7 +21036,16 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxSpreadAttribute",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxClosingElement",
@@ -19775,7 +21114,16 @@
           "expression": "node.TagName"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxClosingElement",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxExpression",
@@ -19870,7 +21218,17 @@
           "expression": "node.Expression"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJsxExpression",
+        "arguments": [
+          "v.visitNode(node.DotDotDotToken)",
+          "v.visitNode(node.Expression)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JsxText",
@@ -19955,7 +21313,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "SyntaxList",
@@ -20024,7 +21383,16 @@
           "expression": "node.Children"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "array-map",
+        "updater": "UpdateSyntaxList",
+        "arguments": [
+          "$mapped"
+        ],
+        "arrayField": "Children",
+        "delegate": null
+      }
     },
     {
       "name": "JSDoc",
@@ -20119,7 +21487,17 @@
           "expression": "node.Tags"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDoc",
+        "arguments": [
+          "requiredChild(node.Comment, v.visitNodes(node.Comment))",
+          "v.visitNodes(node.Tags)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocTypeExpression",
@@ -20188,7 +21566,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocTypeExpression",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocNonNullableType",
@@ -20257,7 +21644,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocNonNullableType",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocNullableType",
@@ -20326,7 +21722,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocNullableType",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocAllType",
@@ -20362,7 +21767,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "JSDocVariadicType",
@@ -20431,7 +21837,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocVariadicType",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocOptionalType",
@@ -20500,7 +21915,16 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocOptionalType",
+        "arguments": [
+          "requiredChild(node.Type, v.visitNode(node.Type))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocTypeTag",
@@ -20607,7 +22031,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocTypeTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.TypeExpression, v.visitNode(node.TypeExpression))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocUnknownTag",
@@ -20687,7 +22122,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocUnknownTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocTemplateTag",
@@ -20820,7 +22265,19 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocTemplateTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.Constraint)",
+          "requiredChild(node.TypeParameters, v.visitNodes(node.TypeParameters))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocReturnTag",
@@ -20927,7 +22384,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocReturnTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.TypeExpression)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocPublicTag",
@@ -21007,7 +22475,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocPublicTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocPrivateTag",
@@ -21087,7 +22565,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocPrivateTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocProtectedTag",
@@ -21167,7 +22655,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocProtectedTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocReadonlyTag",
@@ -21247,7 +22745,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocReadonlyTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocOverrideTag",
@@ -21327,7 +22835,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocOverrideTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocDeprecatedTag",
@@ -21407,7 +22925,17 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocDeprecatedTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocSeeTag",
@@ -21514,7 +23042,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocSeeTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.NameExpression)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocImplementsTag",
@@ -21621,7 +23160,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocImplementsTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.ClassName, v.visitNode(node.ClassName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocAugmentsTag",
@@ -21728,7 +23278,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocAugmentsTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.ClassName, v.visitNode(node.ClassName))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocSatisfiesTag",
@@ -21835,7 +23396,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocSatisfiesTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.TypeExpression, v.visitNode(node.TypeExpression))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocThrowsTag",
@@ -21942,7 +23514,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocThrowsTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.TypeExpression)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocThisTag",
@@ -22049,7 +23632,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocThisTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.TypeExpression, v.visitNode(node.TypeExpression))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocImportTag",
@@ -22208,7 +23802,20 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocImportTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.ImportClause)",
+          "requiredChild(node.ModuleSpecifier, v.visitNode(node.ModuleSpecifier))",
+          "v.visitNode(node.Attributes)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocCallbackTag",
@@ -22341,7 +23948,19 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocCallbackTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.TypeExpression, v.visitNode(node.TypeExpression))",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocOverloadTag",
@@ -22448,7 +24067,18 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocOverloadTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "requiredChild(node.TypeExpression, v.visitNode(node.TypeExpression))",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocTypedefTag",
@@ -22581,7 +24211,19 @@
           "expression": "node.Comment"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocTypedefTag",
+        "arguments": [
+          "requiredChild(node.TagName, v.visitNode(node.TagName))",
+          "v.visitNode(node.TypeExpression)",
+          "v.visitNode(node.name)",
+          "v.visitNodes(node.Comment)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocSignature",
@@ -22710,7 +24352,18 @@
           "expression": "node.Type"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocSignature",
+        "arguments": [
+          "v.visitNodes(node.TypeParameters)",
+          "requiredChild(node.Parameters, v.visitNodes(node.Parameters))",
+          "v.visitNode(node.Type)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocNameReference",
@@ -22779,7 +24432,16 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocNameReference",
+        "arguments": [
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SourceFile",
@@ -23639,7 +25301,8 @@
           "expression": "node.EndOfFileToken"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "ModuleDeclaration",
@@ -23856,7 +25519,20 @@
           "expression": "node.Body"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateModuleDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "node.Keyword",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.Attributes)",
+          "v.visitNode(node.Body)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportEqualsDeclaration",
@@ -24024,7 +25700,19 @@
           "expression": "node.ModuleReference"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportEqualsDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "node.IsTypeOnly",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "requiredChild(node.ModuleReference, v.visitNode(node.ModuleReference))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ExportDeclaration",
@@ -24210,7 +25898,20 @@
           "expression": "node.Attributes"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateExportDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "node.IsTypeOnly",
+          "v.visitNode(node.ExportClause)",
+          "v.visitNode(node.ModuleSpecifier)",
+          "v.visitNode(node.Attributes)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportTypeNode",
@@ -24372,7 +26073,20 @@
           "expression": "node.TypeArguments"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportTypeNode",
+        "arguments": [
+          "node.IsTypeOf",
+          "requiredChild(node.Argument, v.visitNode(node.Argument))",
+          "v.visitNode(node.Attributes)",
+          "v.visitNode(node.Qualifier)",
+          "v.visitNodes(node.TypeArguments)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportClause",
@@ -24513,7 +26227,18 @@
           "expression": "node.NamedBindings"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportClause",
+        "arguments": [
+          "node.PhaseModifier",
+          "v.visitNode(node.name)",
+          "v.visitNode(node.NamedBindings)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "ImportSpecifier",
@@ -24654,7 +26379,18 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateImportSpecifier",
+        "arguments": [
+          "node.IsTypeOnly",
+          "v.visitNode(node.PropertyName)",
+          "requiredChild(node.name, v.visitNode(node.name))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocText",
@@ -24708,7 +26444,8 @@
         }
       ],
       "children": [],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": null
     },
     {
       "name": "JSDocLink",
@@ -24792,7 +26529,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocLink",
+        "arguments": [
+          "v.visitNode(node.name)",
+          "node.text"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocLinkPlain",
@@ -24876,7 +26623,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocLinkPlain",
+        "arguments": [
+          "v.visitNode(node.name)",
+          "node.text"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocLinkCode",
@@ -24960,7 +26717,17 @@
           "expression": "node.name"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateJSDocLinkCode",
+        "arguments": [
+          "v.visitNode(node.name)",
+          "node.text"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "TypeParameterDeclaration",
@@ -25136,7 +26903,20 @@
           "expression": "node.DefaultType"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateTypeParameterDeclaration",
+        "arguments": [
+          "v.visitModifiers(node.modifiers)",
+          "requiredChild(node.name, v.visitNode(node.name))",
+          "v.visitNode(node.Constraint)",
+          "v.visitNode(node.Expression)",
+          "v.visitNode(node.DefaultType)"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "SyntheticReferenceExpression",
@@ -25231,7 +27011,17 @@
           "expression": "node.ThisArg"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "updater",
+        "updater": "UpdateSyntheticReferenceExpression",
+        "arguments": [
+          "requiredChild(node.Expression, v.visitNode(node.Expression))",
+          "requiredChild(node.ThisArg, v.visitNode(node.ThisArg))"
+        ],
+        "arrayField": null,
+        "delegate": null
+      }
     },
     {
       "name": "JSDocTypeLiteral",
@@ -25330,7 +27120,17 @@
           "expression": "node.JSDocPropertyTags"
         }
       ],
-      "delegatedChildren": null
+      "delegatedChildren": null,
+      "visitEachChild": {
+        "kind": "array-map",
+        "updater": "UpdateJSDocTypeLiteral",
+        "arguments": [
+          "$mapped",
+          "node.IsArrayType"
+        ],
+        "arrayField": "JSDocPropertyTags",
+        "delegate": null
+      }
     },
     {
       "name": "JSDocParameterOrPropertyTag",
@@ -25501,7 +27301,14 @@
         }
       ],
       "children": [],
-      "delegatedChildren": "forEachChild_JSDocParameterOrPropertyTag"
+      "delegatedChildren": "forEachChild_JSDocParameterOrPropertyTag",
+      "visitEachChild": {
+        "kind": "delegate",
+        "updater": null,
+        "arguments": [],
+        "arrayField": null,
+        "delegate": "visitEachChild_JSDocParameterOrPropertyTag"
+      }
     }
   ]
 }

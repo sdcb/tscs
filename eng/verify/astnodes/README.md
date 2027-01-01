@@ -10,6 +10,12 @@ worktree together with `Program.cs`. It reads the upstream Go
   creation, and post-`NewNode` flag mutations;
 - all 167 `ForEachChild` field visitation orders against the generated C#
   overrides, including the dynamic `JSDocParameterOrPropertyTag` branches;
+- all 167 `Update*` signatures and 192 `Clone` overrides, including update
+  identity fast paths, `core.Same` slice identity/empty-slice behavior, hook
+  order, flags/loc propagation, variant kinds, and clone allocation counts;
+- all 167 `VisitEachChild` overrides and visitor dispatch order, including
+  `NodeVisitor` lifting/flattening, list loc preservation, required-child
+  failures, hook overrides, `IsNameFirst` branches, and unchanged identity;
 - runtime behavior for all 167 token kinds, TokenFlags masks, hook timing,
   `NewNode`/`textCount` counts, multi-kind validation, list/array traversal,
   early stop, and JSDoc name-first/type-first ordering.

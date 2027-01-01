@@ -95,6 +95,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.QualifiedName, data);
     }
 
+    public Node UpdateQualifiedName(QualifiedName node, Node? left, Node? right)
+    {
+        if (!ReferenceEquals(left, node.Left) || !ReferenceEquals(right, node.Right))
+        {
+            return UpdateNode(NewQualifiedName(left, right), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewComputedPropertyName(Node? expression)
     {
         var data = new ComputedPropertyName();
@@ -103,12 +113,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ComputedPropertyName, data);
     }
 
+    public Node UpdateComputedPropertyName(ComputedPropertyName node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewComputedPropertyName(expression), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewDecorator(Node? expression)
     {
         var data = new Decorator();
         data.Expression = expression;
 
         return NewNode(Kind.Decorator, data);
+    }
+
+    public Node UpdateDecorator(Decorator node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewDecorator(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewEmptyStatement()
@@ -127,6 +157,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.IfStatement, data);
     }
 
+    public Node UpdateIfStatement(IfStatement node, Node? expression, Node? thenStatement, Node? elseStatement)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(thenStatement, node.ThenStatement) || !ReferenceEquals(elseStatement, node.ElseStatement))
+        {
+            return UpdateNode(NewIfStatement(expression, thenStatement, elseStatement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewDoStatement(Node? statement, Node? expression)
     {
         var data = new DoStatement();
@@ -134,6 +174,16 @@ internal sealed partial class NodeFactory
         data.Expression = expression;
 
         return NewNode(Kind.DoStatement, data);
+    }
+
+    public Node UpdateDoStatement(DoStatement node, Node? statement, Node? expression)
+    {
+        if (!ReferenceEquals(statement, node.Statement) || !ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewDoStatement(statement, expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewWhileStatement(Node? expression, Node? statement)
@@ -145,6 +195,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.WhileStatement, data);
     }
 
+    public Node UpdateWhileStatement(WhileStatement node, Node? expression, Node? statement)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(statement, node.Statement))
+        {
+            return UpdateNode(NewWhileStatement(expression, statement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewForStatement(Node? initializer, Node? condition, Node? incrementor, Node? statement)
     {
         var data = new ForStatement();
@@ -154,6 +214,16 @@ internal sealed partial class NodeFactory
         data.Statement = statement;
 
         return NewNode(Kind.ForStatement, data);
+    }
+
+    public Node UpdateForStatement(ForStatement node, Node? initializer, Node? condition, Node? incrementor, Node? statement)
+    {
+        if (!ReferenceEquals(initializer, node.Initializer) || !ReferenceEquals(condition, node.Condition) || !ReferenceEquals(incrementor, node.Incrementor) || !ReferenceEquals(statement, node.Statement))
+        {
+            return UpdateNode(NewForStatement(initializer, condition, incrementor, statement), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewForInOrOfStatement(Kind kind, Node? awaitModifier, Node? initializer, Node? expression, Node? statement)
@@ -172,12 +242,32 @@ internal sealed partial class NodeFactory
         return NewNode(kind, data);
     }
 
+    public Node UpdateForInOrOfStatement(ForInOrOfStatement node, Node? awaitModifier, Node? initializer, Node? expression, Node? statement)
+    {
+        if (!ReferenceEquals(awaitModifier, node.AwaitModifier) || !ReferenceEquals(initializer, node.Initializer) || !ReferenceEquals(expression, node.Expression) || !ReferenceEquals(statement, node.Statement))
+        {
+            return UpdateNode(NewForInOrOfStatement(node.Kind, awaitModifier, initializer, expression, statement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewBreakStatement(Node? label)
     {
         var data = new BreakStatement();
         data.Label = label;
 
         return NewNode(Kind.BreakStatement, data);
+    }
+
+    public Node UpdateBreakStatement(BreakStatement node, Node? label)
+    {
+        if (!ReferenceEquals(label, node.Label))
+        {
+            return UpdateNode(NewBreakStatement(label), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewContinueStatement(Node? label)
@@ -188,12 +278,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ContinueStatement, data);
     }
 
+    public Node UpdateContinueStatement(ContinueStatement node, Node? label)
+    {
+        if (!ReferenceEquals(label, node.Label))
+        {
+            return UpdateNode(NewContinueStatement(label), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewReturnStatement(Node? expression)
     {
         var data = new ReturnStatement();
         data.Expression = expression;
 
         return NewNode(Kind.ReturnStatement, data);
+    }
+
+    public Node UpdateReturnStatement(ReturnStatement node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewReturnStatement(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewWithStatement(Node? expression, Node? statement)
@@ -205,6 +315,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.WithStatement, data);
     }
 
+    public Node UpdateWithStatement(WithStatement node, Node? expression, Node? statement)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(statement, node.Statement))
+        {
+            return UpdateNode(NewWithStatement(expression, statement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSwitchStatement(Node? expression, Node? caseBlock)
     {
         var data = new SwitchStatement();
@@ -214,12 +334,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.SwitchStatement, data);
     }
 
+    public Node UpdateSwitchStatement(SwitchStatement node, Node? expression, Node? caseBlock)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(caseBlock, node.CaseBlock))
+        {
+            return UpdateNode(NewSwitchStatement(expression, caseBlock), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewCaseBlock(NodeList? clauses)
     {
         var data = new CaseBlock();
         data.Clauses = clauses;
 
         return NewNode(Kind.CaseBlock, data);
+    }
+
+    public Node UpdateCaseBlock(CaseBlock node, NodeList? clauses)
+    {
+        if (!ReferenceEquals(clauses, node.Clauses))
+        {
+            return UpdateNode(NewCaseBlock(clauses), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewCaseClause(Node? expression, NodeList? statements)
@@ -231,6 +371,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.CaseClause, data);
     }
 
+    public Node UpdateCaseClause(CaseClause node, Node? expression, NodeList? statements)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(statements, node.Statements))
+        {
+            return UpdateNode(NewCaseClause(expression, statements), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewDefaultClause(NodeList? statements)
     {
         var data = new DefaultClause();
@@ -239,12 +389,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.DefaultClause, data);
     }
 
+    public Node UpdateDefaultClause(DefaultClause node, NodeList? statements)
+    {
+        if (!ReferenceEquals(statements, node.Statements))
+        {
+            return UpdateNode(NewDefaultClause(statements), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewThrowStatement(Node? expression)
     {
         var data = new ThrowStatement();
         data.Expression = expression;
 
         return NewNode(Kind.ThrowStatement, data);
+    }
+
+    public Node UpdateThrowStatement(ThrowStatement node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewThrowStatement(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTryStatement(Node? tryBlock, Node? catchClause, Node? finallyBlock)
@@ -257,6 +427,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TryStatement, data);
     }
 
+    public Node UpdateTryStatement(TryStatement node, Node? tryBlock, Node? catchClause, Node? finallyBlock)
+    {
+        if (!ReferenceEquals(tryBlock, node.TryBlock) || !ReferenceEquals(catchClause, node.CatchClause) || !ReferenceEquals(finallyBlock, node.FinallyBlock))
+        {
+            return UpdateNode(NewTryStatement(tryBlock, catchClause, finallyBlock), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewCatchClause(Node? variableDeclaration, Node? block)
     {
         var data = new CatchClause();
@@ -264,6 +444,16 @@ internal sealed partial class NodeFactory
         data.Block = block;
 
         return NewNode(Kind.CatchClause, data);
+    }
+
+    public Node UpdateCatchClause(CatchClause node, Node? variableDeclaration, Node? block)
+    {
+        if (!ReferenceEquals(variableDeclaration, node.VariableDeclaration) || !ReferenceEquals(block, node.Block))
+        {
+            return UpdateNode(NewCatchClause(variableDeclaration, block), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewDebuggerStatement()
@@ -281,12 +471,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.LabeledStatement, data);
     }
 
+    public Node UpdateLabeledStatement(LabeledStatement node, Node? label, Node? statement)
+    {
+        if (!ReferenceEquals(label, node.Label) || !ReferenceEquals(statement, node.Statement))
+        {
+            return UpdateNode(NewLabeledStatement(label, statement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewExpressionStatement(Node? expression)
     {
         var data = new ExpressionStatement();
         data.Expression = expression;
 
         return NewNode(Kind.ExpressionStatement, data);
+    }
+
+    public Node UpdateExpressionStatement(ExpressionStatement node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewExpressionStatement(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewBlock(NodeList? statements, bool multiLine)
@@ -298,6 +508,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.Block, data);
     }
 
+    public Node UpdateBlock(Block node, NodeList? statements, bool multiLine)
+    {
+        if (!ReferenceEquals(statements, node.Statements) || multiLine != node.MultiLine)
+        {
+            return UpdateNode(NewBlock(statements, multiLine), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewVariableStatement(ModifierList? modifiers, Node? declarationList)
     {
         var data = new VariableStatement();
@@ -305,6 +525,16 @@ internal sealed partial class NodeFactory
         data.DeclarationList = declarationList;
 
         return NewNode(Kind.VariableStatement, data);
+    }
+
+    public Node UpdateVariableStatement(VariableStatement node, ModifierList? modifiers, Node? declarationList)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(declarationList, node.DeclarationList))
+        {
+            return UpdateNode(NewVariableStatement(modifiers, declarationList), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewVariableDeclaration(Node? name, Node? exclamationToken, Node? typeNode, Node? initializer)
@@ -318,6 +548,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.VariableDeclaration, data);
     }
 
+    public Node UpdateVariableDeclaration(VariableDeclaration node, Node? name, Node? exclamationToken, Node? typeNode, Node? initializer)
+    {
+        if (!ReferenceEquals(name, node.Name) || !ReferenceEquals(exclamationToken, node.ExclamationToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewVariableDeclaration(name, exclamationToken, typeNode, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewVariableDeclarationList(NodeList? declarations, NodeFlags flags)
     {
         var data = new VariableDeclarationList();
@@ -326,6 +566,16 @@ internal sealed partial class NodeFactory
         var node = NewNode(Kind.VariableDeclarationList, data);
         node.Flags = flags;
         return node;
+    }
+
+    public Node UpdateVariableDeclarationList(VariableDeclarationList node, NodeList? declarations, NodeFlags flags)
+    {
+        if (!ReferenceEquals(declarations, node.Declarations) || flags != node.Flags)
+        {
+            return UpdateNode(NewVariableDeclarationList(declarations, flags), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewBindingPattern(Kind kind, NodeList? elements)
@@ -341,6 +591,16 @@ internal sealed partial class NodeFactory
         return NewNode(kind, data);
     }
 
+    public Node UpdateBindingPattern(BindingPattern node, NodeList? elements)
+    {
+        if (!ReferenceEquals(elements, node.Elements))
+        {
+            return UpdateNode(NewBindingPattern(node.Kind, elements), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewParameterDeclaration(ModifierList? modifiers, Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode, Node? initializer)
     {
         var data = new ParameterDeclaration();
@@ -354,6 +614,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.Parameter, data);
     }
 
+    public Node UpdateParameterDeclaration(ParameterDeclaration node, ModifierList? modifiers, Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode, Node? initializer)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(dotDotDotToken, node.DotDotDotToken) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(questionToken, node.QuestionToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewParameterDeclaration(modifiers, dotDotDotToken, name, questionToken, typeNode, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewBindingElement(Node? dotDotDotToken, Node? propertyName, Node? name, Node? initializer)
     {
         var data = new BindingElement();
@@ -365,12 +635,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.BindingElement, data);
     }
 
+    public Node UpdateBindingElement(BindingElement node, Node? dotDotDotToken, Node? propertyName, Node? name, Node? initializer)
+    {
+        if (!ReferenceEquals(dotDotDotToken, node.DotDotDotToken) || !ReferenceEquals(propertyName, node.PropertyName) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewBindingElement(dotDotDotToken, propertyName, name, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewMissingDeclaration(ModifierList? modifiers)
     {
         var data = new MissingDeclaration();
         data.Modifiers = modifiers;
 
         return NewNode(Kind.MissingDeclaration, data);
+    }
+
+    public Node UpdateMissingDeclaration(MissingDeclaration node, ModifierList? modifiers)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers))
+        {
+            return UpdateNode(NewMissingDeclaration(modifiers), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewFunctionDeclaration(ModifierList? modifiers, Node? asteriskToken, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
@@ -388,6 +678,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.FunctionDeclaration, data);
     }
 
+    public Node UpdateFunctionDeclaration(FunctionDeclaration node, ModifierList? modifiers, Node? asteriskToken, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(asteriskToken, node.AsteriskToken) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewFunctionDeclaration(modifiers, asteriskToken, name, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewClassDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
     {
         var data = new ClassDeclaration();
@@ -398,6 +698,16 @@ internal sealed partial class NodeFactory
         data.Members = members;
 
         return NewNode(Kind.ClassDeclaration, data);
+    }
+
+    public Node UpdateClassDeclaration(ClassDeclaration node, ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(heritageClauses, node.HeritageClauses) || !ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewClassDeclaration(modifiers, name, typeParameters, heritageClauses, members), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewClassExpression(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
@@ -412,6 +722,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ClassExpression, data);
     }
 
+    public Node UpdateClassExpression(ClassExpression node, ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(heritageClauses, node.HeritageClauses) || !ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewClassExpression(modifiers, name, typeParameters, heritageClauses, members), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewHeritageClause(Kind token, NodeList? types)
     {
         var data = new HeritageClause();
@@ -419,6 +739,16 @@ internal sealed partial class NodeFactory
         data.Types = types;
 
         return NewNode(Kind.HeritageClause, data);
+    }
+
+    public Node UpdateHeritageClause(HeritageClause node, Kind token, NodeList? types)
+    {
+        if (token != node.Token || !ReferenceEquals(types, node.Types))
+        {
+            return UpdateNode(NewHeritageClause(token, types), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewInterfaceDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
@@ -431,6 +761,16 @@ internal sealed partial class NodeFactory
         data.Members = members;
 
         return NewNode(Kind.InterfaceDeclaration, data);
+    }
+
+    public Node UpdateInterfaceDeclaration(InterfaceDeclaration node, ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(heritageClauses, node.HeritageClauses) || !ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewInterfaceDeclaration(modifiers, name, typeParameters, heritageClauses, members), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTypeAliasDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, Node? typeNode)
@@ -455,6 +795,24 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSTypeAliasDeclaration, data);
     }
 
+    public Node UpdateTypeAliasDeclaration(TypeAliasDeclaration node, ModifierList? modifiers, Node? name, NodeList? typeParameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            switch (node.Kind)
+            {
+                case Kind.TypeAliasDeclaration:
+                    return UpdateNode(NewTypeAliasDeclaration(modifiers, name, typeParameters, typeNode), node, Hooks);
+                case Kind.JSTypeAliasDeclaration:
+                    return UpdateNode(NewJSTypeAliasDeclaration(modifiers, name, typeParameters, typeNode), node, Hooks);
+                default:
+                    throw new InvalidOperationException("unexpected kind in UpdateTypeAliasDeclaration: " + node.KindString());
+            }
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewEnumMember(Node? name, Node? initializer)
     {
         var data = new EnumMember();
@@ -462,6 +820,16 @@ internal sealed partial class NodeFactory
         data.Initializer = initializer;
 
         return NewNode(Kind.EnumMember, data);
+    }
+
+    public Node UpdateEnumMember(EnumMember node, Node? name, Node? initializer)
+    {
+        if (!ReferenceEquals(name, node.Name) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewEnumMember(name, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewEnumDeclaration(ModifierList? modifiers, Node? name, NodeList? members)
@@ -474,12 +842,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.EnumDeclaration, data);
     }
 
+    public Node UpdateEnumDeclaration(EnumDeclaration node, ModifierList? modifiers, Node? name, NodeList? members)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewEnumDeclaration(modifiers, name, members), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewModuleBlock(NodeList? statements)
     {
         var data = new ModuleBlock();
         data.Statements = statements;
 
         return NewNode(Kind.ModuleBlock, data);
+    }
+
+    public Node UpdateModuleBlock(ModuleBlock node, NodeList? statements)
+    {
+        if (!ReferenceEquals(statements, node.Statements))
+        {
+            return UpdateNode(NewModuleBlock(statements), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewNotEmittedStatement()
@@ -516,12 +904,40 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSImportDeclaration, data);
     }
 
+    public Node UpdateImportDeclaration(ImportDeclaration node, ModifierList? modifiers, Node? importClause, Node? moduleSpecifier, Node? attributes)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(importClause, node.ImportClause) || !ReferenceEquals(moduleSpecifier, node.ModuleSpecifier) || !ReferenceEquals(attributes, node.Attributes))
+        {
+            switch (node.Kind)
+            {
+                case Kind.ImportDeclaration:
+                    return UpdateNode(NewImportDeclaration(modifiers, importClause, moduleSpecifier, attributes), node, Hooks);
+                case Kind.JSImportDeclaration:
+                    return UpdateNode(NewJSImportDeclaration(modifiers, importClause, moduleSpecifier, attributes), node, Hooks);
+                default:
+                    throw new InvalidOperationException("unexpected kind in UpdateImportDeclaration: " + node.KindString());
+            }
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewExternalModuleReference(Node? expression)
     {
         var data = new ExternalModuleReference();
         data.Expression = expression;
 
         return NewNode(Kind.ExternalModuleReference, data);
+    }
+
+    public Node UpdateExternalModuleReference(ExternalModuleReference node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewExternalModuleReference(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewNamespaceImport(Node? name)
@@ -532,12 +948,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.NamespaceImport, data);
     }
 
+    public Node UpdateNamespaceImport(NamespaceImport node, Node? name)
+    {
+        if (!ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewNamespaceImport(name), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewNamedImports(NodeList? elements)
     {
         var data = new NamedImports();
         data.Elements = elements;
 
         return NewNode(Kind.NamedImports, data);
+    }
+
+    public Node UpdateNamedImports(NamedImports node, NodeList? elements)
+    {
+        if (!ReferenceEquals(elements, node.Elements))
+        {
+            return UpdateNode(NewNamedImports(elements), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewExportAssignment(ModifierList? modifiers, bool isExportEquals, Node? typeNode, Node? expression)
@@ -551,6 +987,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ExportAssignment, data);
     }
 
+    public Node UpdateExportAssignment(ExportAssignment node, ModifierList? modifiers, bool isExportEquals, Node? typeNode, Node? expression)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || isExportEquals != node.IsExportEquals || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewExportAssignment(modifiers, isExportEquals, typeNode, expression), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewNamespaceExportDeclaration(ModifierList? modifiers, Node? name)
     {
         var data = new NamespaceExportDeclaration();
@@ -558,6 +1004,16 @@ internal sealed partial class NodeFactory
         data.Name = name;
 
         return NewNode(Kind.NamespaceExportDeclaration, data);
+    }
+
+    public Node UpdateNamespaceExportDeclaration(NamespaceExportDeclaration node, ModifierList? modifiers, Node? name)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewNamespaceExportDeclaration(modifiers, name), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewNamespaceExport(Node? name)
@@ -568,12 +1024,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.NamespaceExport, data);
     }
 
+    public Node UpdateNamespaceExport(NamespaceExport node, Node? name)
+    {
+        if (!ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewNamespaceExport(name), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewNamedExports(NodeList? elements)
     {
         var data = new NamedExports();
         data.Elements = elements;
 
         return NewNode(Kind.NamedExports, data);
+    }
+
+    public Node UpdateNamedExports(NamedExports node, NodeList? elements)
+    {
+        if (!ReferenceEquals(elements, node.Elements))
+        {
+            return UpdateNode(NewNamedExports(elements), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewExportSpecifier(bool isTypeOnly, Node? propertyName, Node? name)
@@ -586,6 +1062,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ExportSpecifier, data);
     }
 
+    public Node UpdateExportSpecifier(ExportSpecifier node, bool isTypeOnly, Node? propertyName, Node? name)
+    {
+        if (isTypeOnly != node.IsTypeOnly || !ReferenceEquals(propertyName, node.PropertyName) || !ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewExportSpecifier(isTypeOnly, propertyName, name), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewCallSignatureDeclaration(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
     {
         var data = new CallSignatureDeclaration();
@@ -596,6 +1082,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.CallSignature, data);
     }
 
+    public Node UpdateCallSignatureDeclaration(CallSignatureDeclaration node, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewCallSignatureDeclaration(typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewConstructSignatureDeclaration(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
     {
         var data = new ConstructSignatureDeclaration();
@@ -604,6 +1100,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.ConstructSignature, data);
+    }
+
+    public Node UpdateConstructSignatureDeclaration(ConstructSignatureDeclaration node, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewConstructSignatureDeclaration(typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewConstructorDeclaration(ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
@@ -617,6 +1123,16 @@ internal sealed partial class NodeFactory
         data.Body = body;
 
         return NewNode(Kind.Constructor, data);
+    }
+
+    public Node UpdateConstructorDeclaration(ConstructorDeclaration node, ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewConstructorDeclaration(modifiers, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewGetAccessorDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
@@ -633,6 +1149,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.GetAccessor, data);
     }
 
+    public Node UpdateGetAccessorDeclaration(GetAccessorDeclaration node, ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewGetAccessorDeclaration(modifiers, name, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSetAccessorDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
     {
         var data = new SetAccessorDeclaration();
@@ -647,6 +1173,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.SetAccessor, data);
     }
 
+    public Node UpdateSetAccessorDeclaration(SetAccessorDeclaration node, ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewSetAccessorDeclaration(modifiers, name, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewIndexSignatureDeclaration(ModifierList? modifiers, NodeList? parameters, Node? typeNode)
     {
         var data = new IndexSignatureDeclaration();
@@ -655,6 +1191,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.IndexSignature, data);
+    }
+
+    public Node UpdateIndexSignatureDeclaration(IndexSignatureDeclaration node, ModifierList? modifiers, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewIndexSignatureDeclaration(modifiers, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewMethodSignatureDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
@@ -668,6 +1214,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.MethodSignature, data);
+    }
+
+    public Node UpdateMethodSignatureDeclaration(MethodSignatureDeclaration node, ModifierList? modifiers, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewMethodSignatureDeclaration(modifiers, name, postfixToken, typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewMethodDeclaration(ModifierList? modifiers, Node? asteriskToken, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
@@ -686,6 +1242,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.MethodDeclaration, data);
     }
 
+    public Node UpdateMethodDeclaration(MethodDeclaration node, ModifierList? modifiers, Node? asteriskToken, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(asteriskToken, node.AsteriskToken) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewMethodDeclaration(modifiers, asteriskToken, name, postfixToken, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewPropertySignatureDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
     {
         var data = new PropertySignatureDeclaration();
@@ -698,6 +1264,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.PropertySignature, data);
     }
 
+    public Node UpdatePropertySignatureDeclaration(PropertySignatureDeclaration node, ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewPropertySignatureDeclaration(modifiers, name, postfixToken, typeNode, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewPropertyDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
     {
         var data = new PropertyDeclaration();
@@ -708,6 +1284,16 @@ internal sealed partial class NodeFactory
         data.Initializer = initializer;
 
         return NewNode(Kind.PropertyDeclaration, data);
+    }
+
+    public Node UpdatePropertyDeclaration(PropertyDeclaration node, ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewPropertyDeclaration(modifiers, name, postfixToken, typeNode, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewSemicolonClassElement()
@@ -723,6 +1309,16 @@ internal sealed partial class NodeFactory
         data.Body = body;
 
         return NewNode(Kind.ClassStaticBlockDeclaration, data);
+    }
+
+    public Node UpdateClassStaticBlockDeclaration(ClassStaticBlockDeclaration node, ModifierList? modifiers, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewClassStaticBlockDeclaration(modifiers, body), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewOmittedExpression()
@@ -809,6 +1405,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.BinaryExpression, data);
     }
 
+    public Node UpdateBinaryExpression(BinaryExpression node, ModifierList? modifiers, Node? left, Node? typeNode, Node? operatorToken, Node? right)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(left, node.Left) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(operatorToken, node.OperatorToken) || !ReferenceEquals(right, node.Right))
+        {
+            return UpdateNode(NewBinaryExpression(modifiers, left, typeNode, operatorToken, right), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewPrefixUnaryExpression(Kind @operator, Node? operand)
     {
         var data = new PrefixUnaryExpression();
@@ -816,6 +1422,16 @@ internal sealed partial class NodeFactory
         data.Operand = operand;
 
         return NewNode(Kind.PrefixUnaryExpression, data);
+    }
+
+    public Node UpdatePrefixUnaryExpression(PrefixUnaryExpression node, Kind @operator, Node? operand)
+    {
+        if (@operator != node.Operator || !ReferenceEquals(operand, node.Operand))
+        {
+            return UpdateNode(NewPrefixUnaryExpression(@operator, operand), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewPostfixUnaryExpression(Node? operand, Kind @operator)
@@ -827,6 +1443,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.PostfixUnaryExpression, data);
     }
 
+    public Node UpdatePostfixUnaryExpression(PostfixUnaryExpression node, Node? operand, Kind @operator)
+    {
+        if (!ReferenceEquals(operand, node.Operand) || @operator != node.Operator)
+        {
+            return UpdateNode(NewPostfixUnaryExpression(operand, @operator), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewYieldExpression(Node? asteriskToken, Node? expression)
     {
         var data = new YieldExpression();
@@ -834,6 +1460,16 @@ internal sealed partial class NodeFactory
         data.Expression = expression;
 
         return NewNode(Kind.YieldExpression, data);
+    }
+
+    public Node UpdateYieldExpression(YieldExpression node, Node? asteriskToken, Node? expression)
+    {
+        if (!ReferenceEquals(asteriskToken, node.AsteriskToken) || !ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewYieldExpression(asteriskToken, expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewArrowFunction(ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? equalsGreaterThanToken, Node? body)
@@ -855,6 +1491,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ArrowFunction, data);
     }
 
+    public Node UpdateArrowFunction(ArrowFunction node, ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? equalsGreaterThanToken, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(equalsGreaterThanToken, node.EqualsGreaterThanToken) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewArrowFunction(modifiers, typeParameters, parameters, typeNode, fullSignature, equalsGreaterThanToken, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewFunctionExpression(ModifierList? modifiers, Node? asteriskToken, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
     {
         var data = new FunctionExpression();
@@ -870,6 +1516,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.FunctionExpression, data);
     }
 
+    public Node UpdateFunctionExpression(FunctionExpression node, ModifierList? modifiers, Node? asteriskToken, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(asteriskToken, node.AsteriskToken) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(fullSignature, node.FullSignature) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewFunctionExpression(modifiers, asteriskToken, name, typeParameters, parameters, typeNode, fullSignature, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewAsExpression(Node? expression, Node? typeNode)
     {
         var data = new AsExpression();
@@ -879,6 +1535,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.AsExpression, data);
     }
 
+    public Node UpdateAsExpression(AsExpression node, Node? expression, Node? typeNode)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewAsExpression(expression, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSatisfiesExpression(Node? expression, Node? typeNode)
     {
         var data = new SatisfiesExpression();
@@ -886,6 +1552,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.SatisfiesExpression, data);
+    }
+
+    public Node UpdateSatisfiesExpression(SatisfiesExpression node, Node? expression, Node? typeNode)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewSatisfiesExpression(expression, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewConditionalExpression(Node? condition, Node? questionToken, Node? whenTrue, Node? colonToken, Node? whenFalse)
@@ -900,6 +1576,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ConditionalExpression, data);
     }
 
+    public Node UpdateConditionalExpression(ConditionalExpression node, Node? condition, Node? questionToken, Node? whenTrue, Node? colonToken, Node? whenFalse)
+    {
+        if (!ReferenceEquals(condition, node.Condition) || !ReferenceEquals(questionToken, node.QuestionToken) || !ReferenceEquals(whenTrue, node.WhenTrue) || !ReferenceEquals(colonToken, node.ColonToken) || !ReferenceEquals(whenFalse, node.WhenFalse))
+        {
+            return UpdateNode(NewConditionalExpression(condition, questionToken, whenTrue, colonToken, whenFalse), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewPropertyAccessExpression(Node? expression, Node? questionDotToken, Node? name, NodeFlags flags)
     {
         var data = new PropertyAccessExpression();
@@ -912,6 +1598,16 @@ internal sealed partial class NodeFactory
         return node;
     }
 
+    public Node UpdatePropertyAccessExpression(PropertyAccessExpression node, Node? expression, Node? questionDotToken, Node? name, NodeFlags flags)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(questionDotToken, node.QuestionDotToken) || !ReferenceEquals(name, node.Name) || flags != node.Flags)
+        {
+            return UpdateNode(NewPropertyAccessExpression(expression, questionDotToken, name, flags), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewElementAccessExpression(Node? expression, Node? questionDotToken, Node? argumentExpression, NodeFlags flags)
     {
         var data = new ElementAccessExpression();
@@ -922,6 +1618,16 @@ internal sealed partial class NodeFactory
         var node = NewNode(Kind.ElementAccessExpression, data);
         node.Flags |= flags & NodeFlags.OptionalChain;
         return node;
+    }
+
+    public Node UpdateElementAccessExpression(ElementAccessExpression node, Node? expression, Node? questionDotToken, Node? argumentExpression, NodeFlags flags)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(questionDotToken, node.QuestionDotToken) || !ReferenceEquals(argumentExpression, node.ArgumentExpression) || flags != node.Flags)
+        {
+            return UpdateNode(NewElementAccessExpression(expression, questionDotToken, argumentExpression, flags), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewCallExpression(Node? expression, Node? questionDotToken, NodeList? typeArguments, NodeList? arguments, NodeFlags flags)
@@ -937,6 +1643,16 @@ internal sealed partial class NodeFactory
         return node;
     }
 
+    public Node UpdateCallExpression(CallExpression node, Node? expression, Node? questionDotToken, NodeList? typeArguments, NodeList? arguments, NodeFlags flags)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(questionDotToken, node.QuestionDotToken) || !ReferenceEquals(typeArguments, node.TypeArguments) || !ReferenceEquals(arguments, node.Arguments) || flags != node.Flags)
+        {
+            return UpdateNode(NewCallExpression(expression, questionDotToken, typeArguments, arguments, flags), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewNewExpression(Node? expression, NodeList? typeArguments, NodeList? arguments)
     {
         var data = new NewExpression();
@@ -947,6 +1663,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.NewExpression, data);
     }
 
+    public Node UpdateNewExpression(NewExpression node, Node? expression, NodeList? typeArguments, NodeList? arguments)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(typeArguments, node.TypeArguments) || !ReferenceEquals(arguments, node.Arguments))
+        {
+            return UpdateNode(NewNewExpression(expression, typeArguments, arguments), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewMetaProperty(Kind keywordToken, Node? name)
     {
         var data = new MetaProperty();
@@ -954,6 +1680,16 @@ internal sealed partial class NodeFactory
         data.Name = name;
 
         return NewNode(Kind.MetaProperty, data);
+    }
+
+    public Node UpdateMetaProperty(MetaProperty node, Kind keywordToken, Node? name)
+    {
+        if (keywordToken != node.KeywordToken || !ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewMetaProperty(keywordToken, name), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewNonNullExpression(Node? expression, NodeFlags flags)
@@ -966,12 +1702,32 @@ internal sealed partial class NodeFactory
         return node;
     }
 
+    public Node UpdateNonNullExpression(NonNullExpression node, Node? expression, NodeFlags flags)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || flags != node.Flags)
+        {
+            return UpdateNode(NewNonNullExpression(expression, flags), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSpreadElement(Node? expression)
     {
         var data = new SpreadElement();
         data.Expression = expression;
 
         return NewNode(Kind.SpreadElement, data);
+    }
+
+    public Node UpdateSpreadElement(SpreadElement node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewSpreadElement(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTemplateExpression(Node? head, NodeList? templateSpans)
@@ -983,6 +1739,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TemplateExpression, data);
     }
 
+    public Node UpdateTemplateExpression(TemplateExpression node, Node? head, NodeList? templateSpans)
+    {
+        if (!ReferenceEquals(head, node.Head) || !ReferenceEquals(templateSpans, node.TemplateSpans))
+        {
+            return UpdateNode(NewTemplateExpression(head, templateSpans), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTemplateSpan(Node? expression, Node? literal)
     {
         var data = new TemplateSpan();
@@ -990,6 +1756,16 @@ internal sealed partial class NodeFactory
         data.Literal = literal;
 
         return NewNode(Kind.TemplateSpan, data);
+    }
+
+    public Node UpdateTemplateSpan(TemplateSpan node, Node? expression, Node? literal)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(literal, node.Literal))
+        {
+            return UpdateNode(NewTemplateSpan(expression, literal), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTaggedTemplateExpression(Node? tag, Node? questionDotToken, NodeList? typeArguments, Node? template, NodeFlags flags)
@@ -1005,12 +1781,32 @@ internal sealed partial class NodeFactory
         return node;
     }
 
+    public Node UpdateTaggedTemplateExpression(TaggedTemplateExpression node, Node? tag, Node? questionDotToken, NodeList? typeArguments, Node? template, NodeFlags flags)
+    {
+        if (!ReferenceEquals(tag, node.Tag) || !ReferenceEquals(questionDotToken, node.QuestionDotToken) || !ReferenceEquals(typeArguments, node.TypeArguments) || !ReferenceEquals(template, node.Template) || flags != node.Flags)
+        {
+            return UpdateNode(NewTaggedTemplateExpression(tag, questionDotToken, typeArguments, template, flags), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewParenthesizedExpression(Node? expression)
     {
         var data = new ParenthesizedExpression();
         data.Expression = expression;
 
         return NewNode(Kind.ParenthesizedExpression, data);
+    }
+
+    public Node UpdateParenthesizedExpression(ParenthesizedExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewParenthesizedExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewArrayLiteralExpression(NodeList? elements, bool multiLine)
@@ -1022,6 +1818,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ArrayLiteralExpression, data);
     }
 
+    public Node UpdateArrayLiteralExpression(ArrayLiteralExpression node, NodeList? elements, bool multiLine)
+    {
+        if (!ReferenceEquals(elements, node.Elements) || multiLine != node.MultiLine)
+        {
+            return UpdateNode(NewArrayLiteralExpression(elements, multiLine), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewObjectLiteralExpression(NodeList? properties, bool multiLine)
     {
         var data = new ObjectLiteralExpression();
@@ -1031,12 +1837,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ObjectLiteralExpression, data);
     }
 
+    public Node UpdateObjectLiteralExpression(ObjectLiteralExpression node, NodeList? properties, bool multiLine)
+    {
+        if (!ReferenceEquals(properties, node.Properties) || multiLine != node.MultiLine)
+        {
+            return UpdateNode(NewObjectLiteralExpression(properties, multiLine), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSpreadAssignment(Node? expression)
     {
         var data = new SpreadAssignment();
         data.Expression = expression;
 
         return NewNode(Kind.SpreadAssignment, data);
+    }
+
+    public Node UpdateSpreadAssignment(SpreadAssignment node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewSpreadAssignment(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewPropertyAssignment(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
@@ -1049,6 +1875,16 @@ internal sealed partial class NodeFactory
         data.Initializer = initializer;
 
         return NewNode(Kind.PropertyAssignment, data);
+    }
+
+    public Node UpdatePropertyAssignment(PropertyAssignment node, ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewPropertyAssignment(modifiers, name, postfixToken, typeNode, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewShorthandPropertyAssignment(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? equalsToken, Node? objectAssignmentInitializer)
@@ -1064,12 +1900,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ShorthandPropertyAssignment, data);
     }
 
+    public Node UpdateShorthandPropertyAssignment(ShorthandPropertyAssignment node, ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? equalsToken, Node? objectAssignmentInitializer)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(postfixToken, node.PostfixToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(equalsToken, node.EqualsToken) || !ReferenceEquals(objectAssignmentInitializer, node.ObjectAssignmentInitializer))
+        {
+            return UpdateNode(NewShorthandPropertyAssignment(modifiers, name, postfixToken, typeNode, equalsToken, objectAssignmentInitializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewDeleteExpression(Node? expression)
     {
         var data = new DeleteExpression();
         data.Expression = expression;
 
         return NewNode(Kind.DeleteExpression, data);
+    }
+
+    public Node UpdateDeleteExpression(DeleteExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewDeleteExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTypeOfExpression(Node? expression)
@@ -1080,12 +1936,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TypeOfExpression, data);
     }
 
+    public Node UpdateTypeOfExpression(TypeOfExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewTypeOfExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewVoidExpression(Node? expression)
     {
         var data = new VoidExpression();
         data.Expression = expression;
 
         return NewNode(Kind.VoidExpression, data);
+    }
+
+    public Node UpdateVoidExpression(VoidExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewVoidExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewAwaitExpression(Node? expression)
@@ -1096,6 +1972,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.AwaitExpression, data);
     }
 
+    public Node UpdateAwaitExpression(AwaitExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewAwaitExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTypeAssertion(Node? typeNode, Node? expression)
     {
         var data = new TypeAssertion();
@@ -1103,6 +1989,16 @@ internal sealed partial class NodeFactory
         data.Expression = expression;
 
         return NewNode(Kind.TypeAssertionExpression, data);
+    }
+
+    public Node UpdateTypeAssertion(TypeAssertion node, Node? typeNode, Node? expression)
+    {
+        if (!ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewTypeAssertion(typeNode, expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewKeywordTypeNode(Kind kind)
@@ -1124,12 +2020,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.UnionType, data);
     }
 
+    public Node UpdateUnionTypeNode(UnionTypeNode node, NodeList? types)
+    {
+        if (!ReferenceEquals(types, node.Types))
+        {
+            return UpdateNode(NewUnionTypeNode(types), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewIntersectionTypeNode(NodeList? types)
     {
         var data = new IntersectionTypeNode();
         data.Types = types;
 
         return NewNode(Kind.IntersectionType, data);
+    }
+
+    public Node UpdateIntersectionTypeNode(IntersectionTypeNode node, NodeList? types)
+    {
+        if (!ReferenceEquals(types, node.Types))
+        {
+            return UpdateNode(NewIntersectionTypeNode(types), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewConditionalTypeNode(Node? checkType, Node? extendsType, Node? trueType, Node? falseType)
@@ -1143,6 +2059,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ConditionalType, data);
     }
 
+    public Node UpdateConditionalTypeNode(ConditionalTypeNode node, Node? checkType, Node? extendsType, Node? trueType, Node? falseType)
+    {
+        if (!ReferenceEquals(checkType, node.CheckType) || !ReferenceEquals(extendsType, node.ExtendsType) || !ReferenceEquals(trueType, node.TrueType) || !ReferenceEquals(falseType, node.FalseType))
+        {
+            return UpdateNode(NewConditionalTypeNode(checkType, extendsType, trueType, falseType), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTypeOperatorNode(Kind @operator, Node? typeNode)
     {
         var data = new TypeOperatorNode();
@@ -1150,6 +2076,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.TypeOperator, data);
+    }
+
+    public Node UpdateTypeOperatorNode(TypeOperatorNode node, Kind @operator, Node? typeNode)
+    {
+        if (@operator != node.Operator || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewTypeOperatorNode(@operator, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewInferTypeNode(Node? typeParameter)
@@ -1160,12 +2096,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.InferType, data);
     }
 
+    public Node UpdateInferTypeNode(InferTypeNode node, Node? typeParameter)
+    {
+        if (!ReferenceEquals(typeParameter, node.TypeParameter))
+        {
+            return UpdateNode(NewInferTypeNode(typeParameter), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewArrayTypeNode(Node? elementType)
     {
         var data = new ArrayTypeNode();
         data.ElementType = elementType;
 
         return NewNode(Kind.ArrayType, data);
+    }
+
+    public Node UpdateArrayTypeNode(ArrayTypeNode node, Node? elementType)
+    {
+        if (!ReferenceEquals(elementType, node.ElementType))
+        {
+            return UpdateNode(NewArrayTypeNode(elementType), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewIndexedAccessTypeNode(Node? objectType, Node? indexType)
@@ -1177,6 +2133,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.IndexedAccessType, data);
     }
 
+    public Node UpdateIndexedAccessTypeNode(IndexedAccessTypeNode node, Node? objectType, Node? indexType)
+    {
+        if (!ReferenceEquals(objectType, node.ObjectType) || !ReferenceEquals(indexType, node.IndexType))
+        {
+            return UpdateNode(NewIndexedAccessTypeNode(objectType, indexType), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTypeReferenceNode(Node? typeName, NodeList? typeArguments)
     {
         var data = new TypeReferenceNode();
@@ -1184,6 +2150,16 @@ internal sealed partial class NodeFactory
         data.TypeArguments = typeArguments;
 
         return NewNode(Kind.TypeReference, data);
+    }
+
+    public Node UpdateTypeReferenceNode(TypeReferenceNode node, Node? typeName, NodeList? typeArguments)
+    {
+        if (!ReferenceEquals(typeName, node.TypeName) || !ReferenceEquals(typeArguments, node.TypeArguments))
+        {
+            return UpdateNode(NewTypeReferenceNode(typeName, typeArguments), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewExpressionWithTypeArguments(Node? expression, NodeList? typeArguments)
@@ -1195,12 +2171,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ExpressionWithTypeArguments, data);
     }
 
+    public Node UpdateExpressionWithTypeArguments(ExpressionWithTypeArguments node, Node? expression, NodeList? typeArguments)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(typeArguments, node.TypeArguments))
+        {
+            return UpdateNode(NewExpressionWithTypeArguments(expression, typeArguments), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewLiteralTypeNode(Node? literal)
     {
         var data = new LiteralTypeNode();
         data.Literal = literal;
 
         return NewNode(Kind.LiteralType, data);
+    }
+
+    public Node UpdateLiteralTypeNode(LiteralTypeNode node, Node? literal)
+    {
+        if (!ReferenceEquals(literal, node.Literal))
+        {
+            return UpdateNode(NewLiteralTypeNode(literal), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewThisTypeNode()
@@ -1219,6 +2215,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TypePredicate, data);
     }
 
+    public Node UpdateTypePredicateNode(TypePredicateNode node, Node? assertsModifier, Node? parameterName, Node? typeNode)
+    {
+        if (!ReferenceEquals(assertsModifier, node.AssertsModifier) || !ReferenceEquals(parameterName, node.ParameterName) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewTypePredicateNode(assertsModifier, parameterName, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewImportAttribute(Node? name, Node? value)
     {
         var data = new ImportAttribute();
@@ -1226,6 +2232,16 @@ internal sealed partial class NodeFactory
         data.Value = value;
 
         return NewNode(Kind.ImportAttribute, data);
+    }
+
+    public Node UpdateImportAttribute(ImportAttribute node, Node? name, Node? value)
+    {
+        if (!ReferenceEquals(name, node.Name) || !ReferenceEquals(value, node.Value))
+        {
+            return UpdateNode(NewImportAttribute(name, value), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewImportAttributes(Kind token, NodeList? attributes, bool multiLine)
@@ -1238,6 +2254,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ImportAttributes, data);
     }
 
+    public Node UpdateImportAttributes(ImportAttributes node, Kind token, NodeList? attributes, bool multiLine)
+    {
+        if (token != node.Token || !ReferenceEquals(attributes, node.Attributes) || multiLine != node.MultiLine)
+        {
+            return UpdateNode(NewImportAttributes(token, attributes, multiLine), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTypeQueryNode(Node? exprName, NodeList? typeArguments)
     {
         var data = new TypeQueryNode();
@@ -1245,6 +2271,16 @@ internal sealed partial class NodeFactory
         data.TypeArguments = typeArguments;
 
         return NewNode(Kind.TypeQuery, data);
+    }
+
+    public Node UpdateTypeQueryNode(TypeQueryNode node, Node? exprName, NodeList? typeArguments)
+    {
+        if (!ReferenceEquals(exprName, node.ExprName) || !ReferenceEquals(typeArguments, node.TypeArguments))
+        {
+            return UpdateNode(NewTypeQueryNode(exprName, typeArguments), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewMappedTypeNode(Node? readonlyToken, Node? typeParameter, Node? nameType, Node? questionToken, Node? typeNode, NodeList? members)
@@ -1260,6 +2296,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.MappedType, data);
     }
 
+    public Node UpdateMappedTypeNode(MappedTypeNode node, Node? readonlyToken, Node? typeParameter, Node? nameType, Node? questionToken, Node? typeNode, NodeList? members)
+    {
+        if (!ReferenceEquals(readonlyToken, node.ReadonlyToken) || !ReferenceEquals(typeParameter, node.TypeParameter) || !ReferenceEquals(nameType, node.NameType) || !ReferenceEquals(questionToken, node.QuestionToken) || !ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewMappedTypeNode(readonlyToken, typeParameter, nameType, questionToken, typeNode, members), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTypeLiteralNode(NodeList? members)
     {
         var data = new TypeLiteralNode();
@@ -1268,12 +2314,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TypeLiteral, data);
     }
 
+    public Node UpdateTypeLiteralNode(TypeLiteralNode node, NodeList? members)
+    {
+        if (!ReferenceEquals(members, node.Members))
+        {
+            return UpdateNode(NewTypeLiteralNode(members), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTupleTypeNode(NodeList? elements)
     {
         var data = new TupleTypeNode();
         data.Elements = elements;
 
         return NewNode(Kind.TupleType, data);
+    }
+
+    public Node UpdateTupleTypeNode(TupleTypeNode node, NodeList? elements)
+    {
+        if (!ReferenceEquals(elements, node.Elements))
+        {
+            return UpdateNode(NewTupleTypeNode(elements), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewNamedTupleMember(Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode)
@@ -1287,12 +2353,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.NamedTupleMember, data);
     }
 
+    public Node UpdateNamedTupleMember(NamedTupleMember node, Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode)
+    {
+        if (!ReferenceEquals(dotDotDotToken, node.DotDotDotToken) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(questionToken, node.QuestionToken) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewNamedTupleMember(dotDotDotToken, name, questionToken, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewOptionalTypeNode(Node? typeNode)
     {
         var data = new OptionalTypeNode();
         data.Type = typeNode;
 
         return NewNode(Kind.OptionalType, data);
+    }
+
+    public Node UpdateOptionalTypeNode(OptionalTypeNode node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewOptionalTypeNode(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewRestTypeNode(Node? typeNode)
@@ -1303,12 +2389,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.RestType, data);
     }
 
+    public Node UpdateRestTypeNode(RestTypeNode node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewRestTypeNode(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewParenthesizedTypeNode(Node? typeNode)
     {
         var data = new ParenthesizedTypeNode();
         data.Type = typeNode;
 
         return NewNode(Kind.ParenthesizedType, data);
+    }
+
+    public Node UpdateParenthesizedTypeNode(ParenthesizedTypeNode node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewParenthesizedTypeNode(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewFunctionTypeNode(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
@@ -1321,6 +2427,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.FunctionType, data);
     }
 
+    public Node UpdateFunctionTypeNode(FunctionTypeNode node, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewFunctionTypeNode(typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewConstructorTypeNode(ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
     {
         var data = new ConstructorTypeNode();
@@ -1330,6 +2446,16 @@ internal sealed partial class NodeFactory
         data.Type = typeNode;
 
         return NewNode(Kind.ConstructorType, data);
+    }
+
+    public Node UpdateConstructorTypeNode(ConstructorTypeNode node, ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewConstructorTypeNode(modifiers, typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTemplateHead(string text, string rawText, TokenFlags templateFlags)
@@ -1377,6 +2503,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TemplateLiteralType, data);
     }
 
+    public Node UpdateTemplateLiteralTypeNode(TemplateLiteralTypeNode node, Node? head, NodeList? templateSpans)
+    {
+        if (!ReferenceEquals(head, node.Head) || !ReferenceEquals(templateSpans, node.TemplateSpans))
+        {
+            return UpdateNode(NewTemplateLiteralTypeNode(head, templateSpans), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewTemplateLiteralTypeSpan(Node? typeNode, Node? literal)
     {
         var data = new TemplateLiteralTypeSpan();
@@ -1384,6 +2520,16 @@ internal sealed partial class NodeFactory
         data.Literal = literal;
 
         return NewNode(Kind.TemplateLiteralTypeSpan, data);
+    }
+
+    public Node UpdateTemplateLiteralTypeSpan(TemplateLiteralTypeSpan node, Node? typeNode, Node? literal)
+    {
+        if (!ReferenceEquals(typeNode, node.Type) || !ReferenceEquals(literal, node.Literal))
+        {
+            return UpdateNode(NewTemplateLiteralTypeSpan(typeNode, literal), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewSyntheticExpression(object? typeNode, bool isSpread, Node? tupleNameSource)
@@ -1396,12 +2542,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.SyntheticExpression, data);
     }
 
+    public Node UpdateSyntheticExpression(SyntheticExpression node, object? typeNode, bool isSpread, Node? tupleNameSource)
+    {
+        if (!Equals(typeNode, node.Type) || isSpread != node.IsSpread || !ReferenceEquals(tupleNameSource, node.TupleNameSource))
+        {
+            return UpdateNode(NewSyntheticExpression(typeNode, isSpread, tupleNameSource), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewPartiallyEmittedExpression(Node? expression)
     {
         var data = new PartiallyEmittedExpression();
         data.Expression = expression;
 
         return NewNode(Kind.PartiallyEmittedExpression, data);
+    }
+
+    public Node UpdatePartiallyEmittedExpression(PartiallyEmittedExpression node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewPartiallyEmittedExpression(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxElement(Node? openingElement, NodeList? children, Node? closingElement)
@@ -1414,12 +2580,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxElement, data);
     }
 
+    public Node UpdateJsxElement(JsxElement node, Node? openingElement, NodeList? children, Node? closingElement)
+    {
+        if (!ReferenceEquals(openingElement, node.OpeningElement) || !ReferenceEquals(children, node.Children) || !ReferenceEquals(closingElement, node.ClosingElement))
+        {
+            return UpdateNode(NewJsxElement(openingElement, children, closingElement), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJsxAttributes(NodeList? properties)
     {
         var data = new JsxAttributes();
         data.Properties = properties;
 
         return NewNode(Kind.JsxAttributes, data);
+    }
+
+    public Node UpdateJsxAttributes(JsxAttributes node, NodeList? properties)
+    {
+        if (!ReferenceEquals(properties, node.Properties))
+        {
+            return UpdateNode(NewJsxAttributes(properties), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxNamespacedName(Node? @namespace, Node? name)
@@ -1429,6 +2615,16 @@ internal sealed partial class NodeFactory
         data.Name = name;
 
         return NewNode(Kind.JsxNamespacedName, data);
+    }
+
+    public Node UpdateJsxNamespacedName(JsxNamespacedName node, Node? @namespace, Node? name)
+    {
+        if (!ReferenceEquals(@namespace, node.Namespace) || !ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewJsxNamespacedName(@namespace, name), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxOpeningElement(Node? tagName, NodeList? typeArguments, Node? attributes)
@@ -1441,6 +2637,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxOpeningElement, data);
     }
 
+    public Node UpdateJsxOpeningElement(JsxOpeningElement node, Node? tagName, NodeList? typeArguments, Node? attributes)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeArguments, node.TypeArguments) || !ReferenceEquals(attributes, node.Attributes))
+        {
+            return UpdateNode(NewJsxOpeningElement(tagName, typeArguments, attributes), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJsxSelfClosingElement(Node? tagName, NodeList? typeArguments, Node? attributes)
     {
         var data = new JsxSelfClosingElement();
@@ -1451,6 +2657,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxSelfClosingElement, data);
     }
 
+    public Node UpdateJsxSelfClosingElement(JsxSelfClosingElement node, Node? tagName, NodeList? typeArguments, Node? attributes)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeArguments, node.TypeArguments) || !ReferenceEquals(attributes, node.Attributes))
+        {
+            return UpdateNode(NewJsxSelfClosingElement(tagName, typeArguments, attributes), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJsxFragment(Node? openingFragment, NodeList? children, Node? closingFragment)
     {
         var data = new JsxFragment();
@@ -1459,6 +2675,16 @@ internal sealed partial class NodeFactory
         data.ClosingFragment = closingFragment;
 
         return NewNode(Kind.JsxFragment, data);
+    }
+
+    public Node UpdateJsxFragment(JsxFragment node, Node? openingFragment, NodeList? children, Node? closingFragment)
+    {
+        if (!ReferenceEquals(openingFragment, node.OpeningFragment) || !ReferenceEquals(children, node.Children) || !ReferenceEquals(closingFragment, node.ClosingFragment))
+        {
+            return UpdateNode(NewJsxFragment(openingFragment, children, closingFragment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxOpeningFragment()
@@ -1482,12 +2708,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxAttribute, data);
     }
 
+    public Node UpdateJsxAttribute(JsxAttribute node, Node? name, Node? initializer)
+    {
+        if (!ReferenceEquals(name, node.Name) || !ReferenceEquals(initializer, node.Initializer))
+        {
+            return UpdateNode(NewJsxAttribute(name, initializer), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJsxSpreadAttribute(Node? expression)
     {
         var data = new JsxSpreadAttribute();
         data.Expression = expression;
 
         return NewNode(Kind.JsxSpreadAttribute, data);
+    }
+
+    public Node UpdateJsxSpreadAttribute(JsxSpreadAttribute node, Node? expression)
+    {
+        if (!ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewJsxSpreadAttribute(expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxClosingElement(Node? tagName)
@@ -1498,6 +2744,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxClosingElement, data);
     }
 
+    public Node UpdateJsxClosingElement(JsxClosingElement node, Node? tagName)
+    {
+        if (!ReferenceEquals(tagName, node.TagName))
+        {
+            return UpdateNode(NewJsxClosingElement(tagName), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJsxExpression(Node? dotDotDotToken, Node? expression)
     {
         var data = new JsxExpression();
@@ -1505,6 +2761,16 @@ internal sealed partial class NodeFactory
         data.Expression = expression;
 
         return NewNode(Kind.JsxExpression, data);
+    }
+
+    public Node UpdateJsxExpression(JsxExpression node, Node? dotDotDotToken, Node? expression)
+    {
+        if (!ReferenceEquals(dotDotDotToken, node.DotDotDotToken) || !ReferenceEquals(expression, node.Expression))
+        {
+            return UpdateNode(NewJsxExpression(dotDotDotToken, expression), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJsxText(string text, bool containsOnlyTriviaWhiteSpaces)
@@ -1526,6 +2792,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.SyntaxList, data);
     }
 
+    public Node UpdateSyntaxList(SyntaxList node, Node[]? children)
+    {
+        if (!SameSlice(children, node.Children))
+        {
+            return UpdateNode(NewSyntaxList(children), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDoc(NodeList? comment, NodeList? tags)
     {
         var data = new JSDoc();
@@ -1533,6 +2809,16 @@ internal sealed partial class NodeFactory
         data.Tags = tags;
 
         return NewNode(Kind.JSDoc, data);
+    }
+
+    public Node UpdateJSDoc(JSDoc node, NodeList? comment, NodeList? tags)
+    {
+        if (!ReferenceEquals(comment, node.Comment) || !ReferenceEquals(tags, node.Tags))
+        {
+            return UpdateNode(NewJSDoc(comment, tags), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocTypeExpression(Node? typeNode)
@@ -1543,6 +2829,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocTypeExpression, data);
     }
 
+    public Node UpdateJSDocTypeExpression(JSDocTypeExpression node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocTypeExpression(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocNonNullableType(Node? typeNode)
     {
         var data = new JSDocNonNullableType();
@@ -1551,12 +2847,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocNonNullableType, data);
     }
 
+    public Node UpdateJSDocNonNullableType(JSDocNonNullableType node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocNonNullableType(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocNullableType(Node? typeNode)
     {
         var data = new JSDocNullableType();
         data.Type = typeNode;
 
         return NewNode(Kind.JSDocNullableType, data);
+    }
+
+    public Node UpdateJSDocNullableType(JSDocNullableType node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocNullableType(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocAllType()
@@ -1573,12 +2889,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocVariadicType, data);
     }
 
+    public Node UpdateJSDocVariadicType(JSDocVariadicType node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocVariadicType(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocOptionalType(Node? typeNode)
     {
         var data = new JSDocOptionalType();
         data.Type = typeNode;
 
         return NewNode(Kind.JSDocOptionalType, data);
+    }
+
+    public Node UpdateJSDocOptionalType(JSDocOptionalType node, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocOptionalType(typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocTypeTag(Node? tagName, Node? typeExpression, NodeList? comment)
@@ -1591,6 +2927,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocTypeTag, data);
     }
 
+    public Node UpdateJSDocTypeTag(JSDocTypeTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocTypeTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocUnknownTag(Node? tagName, NodeList? comment)
     {
         var data = new JSDocUnknownTag();
@@ -1598,6 +2944,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocUnknownTag, data);
+    }
+
+    public Node UpdateJSDocUnknownTag(JSDocUnknownTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocUnknownTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocTemplateTag(Node? tagName, Node? constraint, NodeList? typeParameters, NodeList? comment)
@@ -1611,6 +2967,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocTemplateTag, data);
     }
 
+    public Node UpdateJSDocTemplateTag(JSDocTemplateTag node, Node? tagName, Node? constraint, NodeList? typeParameters, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(constraint, node.Constraint) || !ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocTemplateTag(tagName, constraint, typeParameters, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocReturnTag(Node? tagName, Node? typeExpression, NodeList? comment)
     {
         var data = new JSDocReturnTag();
@@ -1619,6 +2985,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocReturnTag, data);
+    }
+
+    public Node UpdateJSDocReturnTag(JSDocReturnTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocReturnTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocPublicTag(Node? tagName, NodeList? comment)
@@ -1630,6 +3006,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocPublicTag, data);
     }
 
+    public Node UpdateJSDocPublicTag(JSDocPublicTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocPublicTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocPrivateTag(Node? tagName, NodeList? comment)
     {
         var data = new JSDocPrivateTag();
@@ -1637,6 +3023,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocPrivateTag, data);
+    }
+
+    public Node UpdateJSDocPrivateTag(JSDocPrivateTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocPrivateTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocProtectedTag(Node? tagName, NodeList? comment)
@@ -1648,6 +3044,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocProtectedTag, data);
     }
 
+    public Node UpdateJSDocProtectedTag(JSDocProtectedTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocProtectedTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocReadonlyTag(Node? tagName, NodeList? comment)
     {
         var data = new JSDocReadonlyTag();
@@ -1655,6 +3061,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocReadonlyTag, data);
+    }
+
+    public Node UpdateJSDocReadonlyTag(JSDocReadonlyTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocReadonlyTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocOverrideTag(Node? tagName, NodeList? comment)
@@ -1666,6 +3082,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocOverrideTag, data);
     }
 
+    public Node UpdateJSDocOverrideTag(JSDocOverrideTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocOverrideTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocDeprecatedTag(Node? tagName, NodeList? comment)
     {
         var data = new JSDocDeprecatedTag();
@@ -1673,6 +3099,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocDeprecatedTag, data);
+    }
+
+    public Node UpdateJSDocDeprecatedTag(JSDocDeprecatedTag node, Node? tagName, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocDeprecatedTag(tagName, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocSeeTag(Node? tagName, Node? nameExpression, NodeList? comment)
@@ -1685,6 +3121,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocSeeTag, data);
     }
 
+    public Node UpdateJSDocSeeTag(JSDocSeeTag node, Node? tagName, Node? nameExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(nameExpression, node.NameExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocSeeTag(tagName, nameExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocImplementsTag(Node? tagName, Node? className, NodeList? comment)
     {
         var data = new JSDocImplementsTag();
@@ -1693,6 +3139,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocImplementsTag, data);
+    }
+
+    public Node UpdateJSDocImplementsTag(JSDocImplementsTag node, Node? tagName, Node? className, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(className, node.ClassName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocImplementsTag(tagName, className, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocAugmentsTag(Node? tagName, Node? className, NodeList? comment)
@@ -1705,6 +3161,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocAugmentsTag, data);
     }
 
+    public Node UpdateJSDocAugmentsTag(JSDocAugmentsTag node, Node? tagName, Node? className, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(className, node.ClassName) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocAugmentsTag(tagName, className, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocSatisfiesTag(Node? tagName, Node? typeExpression, NodeList? comment)
     {
         var data = new JSDocSatisfiesTag();
@@ -1713,6 +3179,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocSatisfiesTag, data);
+    }
+
+    public Node UpdateJSDocSatisfiesTag(JSDocSatisfiesTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocSatisfiesTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocThrowsTag(Node? tagName, Node? typeExpression, NodeList? comment)
@@ -1725,6 +3201,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocThrowsTag, data);
     }
 
+    public Node UpdateJSDocThrowsTag(JSDocThrowsTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocThrowsTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocThisTag(Node? tagName, Node? typeExpression, NodeList? comment)
     {
         var data = new JSDocThisTag();
@@ -1733,6 +3219,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocThisTag, data);
+    }
+
+    public Node UpdateJSDocThisTag(JSDocThisTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocThisTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocImportTag(Node? tagName, Node? importClause, Node? moduleSpecifier, Node? attributes, NodeList? comment)
@@ -1747,6 +3243,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocImportTag, data);
     }
 
+    public Node UpdateJSDocImportTag(JSDocImportTag node, Node? tagName, Node? importClause, Node? moduleSpecifier, Node? attributes, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(importClause, node.ImportClause) || !ReferenceEquals(moduleSpecifier, node.ModuleSpecifier) || !ReferenceEquals(attributes, node.Attributes) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocImportTag(tagName, importClause, moduleSpecifier, attributes, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocCallbackTag(Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
     {
         var data = new JSDocCallbackTag();
@@ -1758,6 +3264,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocCallbackTag, data);
     }
 
+    public Node UpdateJSDocCallbackTag(JSDocCallbackTag node, Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocCallbackTag(tagName, typeExpression, name, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocOverloadTag(Node? tagName, Node? typeExpression, NodeList? comment)
     {
         var data = new JSDocOverloadTag();
@@ -1766,6 +3282,16 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(Kind.JSDocOverloadTag, data);
+    }
+
+    public Node UpdateJSDocOverloadTag(JSDocOverloadTag node, Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocOverloadTag(tagName, typeExpression, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocTypedefTag(Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
@@ -1779,6 +3305,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocTypedefTag, data);
     }
 
+    public Node UpdateJSDocTypedefTag(JSDocTypedefTag node, Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(typeExpression, node.TypeExpression) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocTypedefTag(tagName, typeExpression, name, comment), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocSignature(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
     {
         var data = new JSDocSignature();
@@ -1789,12 +3325,32 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocSignature, data);
     }
 
+    public Node UpdateJSDocSignature(JSDocSignature node, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        if (!ReferenceEquals(typeParameters, node.TypeParameters) || !ReferenceEquals(parameters, node.Parameters) || !ReferenceEquals(typeNode, node.Type))
+        {
+            return UpdateNode(NewJSDocSignature(typeParameters, parameters, typeNode), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocNameReference(Node? name)
     {
         var data = new JSDocNameReference();
         data.Name = name;
 
         return NewNode(Kind.JSDocNameReference, data);
+    }
+
+    public Node UpdateJSDocNameReference(JSDocNameReference node, Node? name)
+    {
+        if (!ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewJSDocNameReference(name), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewModuleDeclaration(ModifierList? modifiers, Kind keyword, Node? name, Node? attributes, Node? body)
@@ -1809,6 +3365,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ModuleDeclaration, data);
     }
 
+    public Node UpdateModuleDeclaration(ModuleDeclaration node, ModifierList? modifiers, Kind keyword, Node? name, Node? attributes, Node? body)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || keyword != node.Keyword || !ReferenceEquals(name, node.Name) || !ReferenceEquals(attributes, node.Attributes) || !ReferenceEquals(body, node.Body))
+        {
+            return UpdateNode(NewModuleDeclaration(modifiers, keyword, name, attributes, body), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewImportEqualsDeclaration(ModifierList? modifiers, bool isTypeOnly, Node? name, Node? moduleReference)
     {
         var data = new ImportEqualsDeclaration();
@@ -1818,6 +3384,16 @@ internal sealed partial class NodeFactory
         data.ModuleReference = moduleReference;
 
         return NewNode(Kind.ImportEqualsDeclaration, data);
+    }
+
+    public Node UpdateImportEqualsDeclaration(ImportEqualsDeclaration node, ModifierList? modifiers, bool isTypeOnly, Node? name, Node? moduleReference)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || isTypeOnly != node.IsTypeOnly || !ReferenceEquals(name, node.Name) || !ReferenceEquals(moduleReference, node.ModuleReference))
+        {
+            return UpdateNode(NewImportEqualsDeclaration(modifiers, isTypeOnly, name, moduleReference), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewExportDeclaration(ModifierList? modifiers, bool isTypeOnly, Node? exportClause, Node? moduleSpecifier, Node? attributes)
@@ -1832,6 +3408,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ExportDeclaration, data);
     }
 
+    public Node UpdateExportDeclaration(ExportDeclaration node, ModifierList? modifiers, bool isTypeOnly, Node? exportClause, Node? moduleSpecifier, Node? attributes)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || isTypeOnly != node.IsTypeOnly || !ReferenceEquals(exportClause, node.ExportClause) || !ReferenceEquals(moduleSpecifier, node.ModuleSpecifier) || !ReferenceEquals(attributes, node.Attributes))
+        {
+            return UpdateNode(NewExportDeclaration(modifiers, isTypeOnly, exportClause, moduleSpecifier, attributes), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewImportTypeNode(bool isTypeOf, Node? argument, Node? attributes, Node? qualifier, NodeList? typeArguments)
     {
         var data = new ImportTypeNode();
@@ -1844,6 +3430,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ImportType, data);
     }
 
+    public Node UpdateImportTypeNode(ImportTypeNode node, bool isTypeOf, Node? argument, Node? attributes, Node? qualifier, NodeList? typeArguments)
+    {
+        if (isTypeOf != node.IsTypeOf || !ReferenceEquals(argument, node.Argument) || !ReferenceEquals(attributes, node.Attributes) || !ReferenceEquals(qualifier, node.Qualifier) || !ReferenceEquals(typeArguments, node.TypeArguments))
+        {
+            return UpdateNode(NewImportTypeNode(isTypeOf, argument, attributes, qualifier, typeArguments), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewImportClause(Kind phaseModifier, Node? name, Node? namedBindings)
     {
         var data = new ImportClause();
@@ -1854,6 +3450,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.ImportClause, data);
     }
 
+    public Node UpdateImportClause(ImportClause node, Kind phaseModifier, Node? name, Node? namedBindings)
+    {
+        if (phaseModifier != node.PhaseModifier || !ReferenceEquals(name, node.Name) || !ReferenceEquals(namedBindings, node.NamedBindings))
+        {
+            return UpdateNode(NewImportClause(phaseModifier, name, namedBindings), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewImportSpecifier(bool isTypeOnly, Node? propertyName, Node? name)
     {
         var data = new ImportSpecifier();
@@ -1862,6 +3468,16 @@ internal sealed partial class NodeFactory
         data.Name = name;
 
         return NewNode(Kind.ImportSpecifier, data);
+    }
+
+    public Node UpdateImportSpecifier(ImportSpecifier node, bool isTypeOnly, Node? propertyName, Node? name)
+    {
+        if (isTypeOnly != node.IsTypeOnly || !ReferenceEquals(propertyName, node.PropertyName) || !ReferenceEquals(name, node.Name))
+        {
+            return UpdateNode(NewImportSpecifier(isTypeOnly, propertyName, name), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocText(string[]? text)
@@ -1885,6 +3501,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocLink, data);
     }
 
+    public Node UpdateJSDocLink(JSDocLink node, Node? name, string[]? text)
+    {
+        if (!ReferenceEquals(name, node.Name) || !SameSlice(text, node.Text))
+        {
+            return UpdateNode(NewJSDocLink(name, text), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocLinkPlain(Node? name, string[]? text)
     {
         var data = new JSDocLinkPlain();
@@ -1896,6 +3522,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JSDocLinkPlain, data);
     }
 
+    public Node UpdateJSDocLinkPlain(JSDocLinkPlain node, Node? name, string[]? text)
+    {
+        if (!ReferenceEquals(name, node.Name) || !SameSlice(text, node.Text))
+        {
+            return UpdateNode(NewJSDocLinkPlain(name, text), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocLinkCode(Node? name, string[]? text)
     {
         var data = new JSDocLinkCode();
@@ -1905,6 +3541,16 @@ internal sealed partial class NodeFactory
         IncrementTextCount();
 
         return NewNode(Kind.JSDocLinkCode, data);
+    }
+
+    public Node UpdateJSDocLinkCode(JSDocLinkCode node, Node? name, string[]? text)
+    {
+        if (!ReferenceEquals(name, node.Name) || !SameSlice(text, node.Text))
+        {
+            return UpdateNode(NewJSDocLinkCode(name, text), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewTypeParameterDeclaration(ModifierList? modifiers, Node? name, Node? constraint, Node? expression, Node? defaultType)
@@ -1919,6 +3565,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TypeParameter, data);
     }
 
+    public Node UpdateTypeParameterDeclaration(TypeParameterDeclaration node, ModifierList? modifiers, Node? name, Node? constraint, Node? expression, Node? defaultType)
+    {
+        if (!ReferenceEquals(modifiers, node.Modifiers) || !ReferenceEquals(name, node.Name) || !ReferenceEquals(constraint, node.Constraint) || !ReferenceEquals(expression, node.Expression) || !ReferenceEquals(defaultType, node.DefaultType))
+        {
+            return UpdateNode(NewTypeParameterDeclaration(modifiers, name, constraint, expression, defaultType), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewSyntheticReferenceExpression(Node? expression, Node? thisArg)
     {
         var data = new SyntheticReferenceExpression();
@@ -1928,6 +3584,16 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.SyntheticReferenceExpression, data);
     }
 
+    public Node UpdateSyntheticReferenceExpression(SyntheticReferenceExpression node, Node? expression, Node? thisArg)
+    {
+        if (!ReferenceEquals(expression, node.Expression) || !ReferenceEquals(thisArg, node.ThisArg))
+        {
+            return UpdateNode(NewSyntheticReferenceExpression(expression, thisArg), node, Hooks);
+        }
+
+        return node.AsNode();
+    }
+
     public Node NewJSDocTypeLiteral(Node[]? jsdocPropertyTags, bool isArrayType)
     {
         var data = new JSDocTypeLiteral();
@@ -1935,6 +3601,16 @@ internal sealed partial class NodeFactory
         data.IsArrayType = isArrayType;
 
         return NewNode(Kind.JSDocTypeLiteral, data);
+    }
+
+    public Node UpdateJSDocTypeLiteral(JSDocTypeLiteral node, Node[]? jsdocPropertyTags, bool isArrayType)
+    {
+        if (!SameSlice(jsdocPropertyTags, node.JSDocPropertyTags) || isArrayType != node.IsArrayType)
+        {
+            return UpdateNode(NewJSDocTypeLiteral(jsdocPropertyTags, isArrayType), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 
     public Node NewJSDocParameterOrPropertyTag(Kind kind, Node? tagName, Node? name, bool isBracketed, Node? typeExpression, bool isNameFirst, NodeList? comment)
@@ -1953,5 +3629,15 @@ internal sealed partial class NodeFactory
         data.Comment = comment;
 
         return NewNode(kind, data);
+    }
+
+    public Node UpdateJSDocParameterOrPropertyTag(JSDocParameterOrPropertyTag node, Node? tagName, Node? name, bool isBracketed, Node? typeExpression, bool isNameFirst, NodeList? comment)
+    {
+        if (!ReferenceEquals(tagName, node.TagName) || !ReferenceEquals(name, node.Name) || isBracketed != node.IsBracketed || !ReferenceEquals(typeExpression, node.TypeExpression) || isNameFirst != node.IsNameFirst || !ReferenceEquals(comment, node.Comment))
+        {
+            return UpdateNode(NewJSDocParameterOrPropertyTag(node.Kind, tagName, name, isBracketed, typeExpression, isNameFirst, comment), node, Hooks);
+        }
+
+        return node.AsNode();
     }
 }

@@ -19,6 +19,9 @@ Run from the repository root with a read-only upstream source directory:
 dotnet run --project generators/Ast/AstGenerator.csproj -- schema --source .reference/TypeScript/tsc/internal/ast --output generators/Ast/Generated
 dotnet run --project generators/Ast/AstGenerator.csproj -- check --source .reference/TypeScript/tsc/internal/ast --output generators/Ast/Generated
 dotnet run --project generators/Ast/AstGenerator.csproj -- nodes --source .reference/TypeScript/tsc/internal/ast --output src/TypeScriptCS.Core/Ast/Generated --batch parser-core
+dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false
+dotnet build eng/verify/astnodes/AstNodesVerifier.csproj -c Release -m:1 -nr:false
+dotnet eng/verify/astnodes/bin/Release/net11.0/AstNodesVerifier.dll --upstream .reference/TypeScript/tsc/internal/ast
 ```
 
 `schema` writes two UTF-8 files with LF line endings:
@@ -39,10 +42,12 @@ input or usage error; exit code `1` reports generated output drift.
 - `AstNodeInterfaces.g.cs`: the transitive Go base-structure closure as C#
   interfaces with shared field contracts;
 - `CoreNodeTypes.g.cs`: concrete nodes with effective fields flattened in Go
-  layout order and generated `ForEachChild` traversals;
+  layout order, generated `ForEachChild`/`VisitEachChild` traversals, and
+  `Clone` overrides;
 - `CoreNodeFactory.g.cs`: `New*` constructors, TokenFlags masks, text-count
   updates, default-token creation, post-`NewNode` flag mutations, kind
-  validation, and the complete `NewToken` dispatch;
+  validation, all 167 identity-preserving `Update*` methods, and the complete
+  `NewToken` dispatch;
 - `CoreNodeGuards.g.cs`: the slice's node-based `Is*` guards in the existing
   `Ast` partial class, excluding the 52 Kind-only predicates already owned by
   `KindPredicates.cs`.
@@ -50,8 +55,9 @@ input or usage error; exit code `1` reports generated output drift.
 The current `parser-core` batch covers all 192 generated concrete nodes (the
 complete generated set other than hand-written `SourceFile`): tokens, literals,
 names, expressions, type nodes, binding patterns, statements, declarations,
-imports/exports, JSX, and JSDoc. It emits 194 `New*` constructors and 197
-node-based predicates. `JSDocParameterOrPropertyTag` uses its exact
+imports/exports, JSX, and JSDoc. It emits 194 `New*` constructors, 167
+`Update*` methods, 192 `Clone` overrides, 167 `VisitEachChild` overrides, and
+197 node-based predicates. `JSDocParameterOrPropertyTag` uses its exact
 `IsNameFirst`-dependent hand-written traversal order from `ast.go`.
 
 Binder-owned fields typed as `*FlowNode`, `*Symbol`, or `SymbolTable` are
@@ -81,7 +87,9 @@ Every concrete structure records:
 - every `Update*` function name;
 - every `Is*` guard and its kind set;
 - `ForEachChild` child order, or the hand-written delegate name when traversal
-  is delegated (currently `JSDocParameterOrPropertyTag`).
+  is delegated (currently `JSDocParameterOrPropertyTag`);
+- `VisitEachChild` updater/argument structure, required-node array maps, or
+  delegated visitor metadata.
 
 The source fingerprints in the JSON and Markdown outputs pin the exact Go files
 used to generate them. Hard count checks in the reader reject partial parses.
@@ -92,9 +100,10 @@ The shared foundation is `src/TypeScriptCS.Core/Ast/Node.cs`. It provides the
 shared `Node` object identity (`ReferenceEquals`), `Kind`, `NodeFlags`,
 `TextRange`, parent link, atomic `UInt64` ID cell, UTF-8 byte `Pos()`/`End()`,
 `NodeList`, `ModifierList`, `NodeFactoryHooks`, and the factory/core hook and
-clone order. Concrete node classes and accessor dispatch will be emitted into
-`src/TypeScriptCS.Core/Ast/Generated/` from the parsed schema as batches are
-completed.
+clone order, plus the `NodeVisitor` hook/list-lifting contract. Concrete node
+classes, factories, updaters, clones, and child visitors are emitted into
+`src/TypeScriptCS.Core/Ast/Generated/`; shared accessor/cast dispatch remains
+pending.
 
 The emitter consumes schema entries rather than the Go files directly. A node
 class must:
@@ -125,13 +134,11 @@ project contracts:
 - the existing `Ast.KindPredicates` methods used by factory kind validation
   (`IsTokenKind`, `IsKeywordExpressionKind`, and `IsKeywordTypeKind`).
 
-`SourceFile`, `Update*`, `Clone`, shared node accessors/casts, and
-`VisitEachChild` emission additionally need:
+`SourceFile`, shared node accessors/casts, and `SubtreeFacts` additionally
+need:
 
-- `ModifiersToFlags` for `NewModifierList`;
 - `Symbol`, `FlowNode`, and `SymbolTable` types used by declaration, flow, and
   locals-container base fields;
-- the node visitor contract for `VisitEachChild` and its typed child hooks;
 - `SourceFileParseOptions`, diagnostics, path, span-map, and source-file cache
   types referenced by the hand-written `SourceFile` fields;
 - the lazy node-ID utility that assigns IDs through

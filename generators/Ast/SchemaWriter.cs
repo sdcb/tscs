@@ -219,6 +219,25 @@ internal static class SchemaWriter
             {
                 Line(text, "- Child order: none");
             }
+
+            if (node.VisitEachChild is null)
+            {
+                Line(text, "- VisitEachChild: none");
+            }
+            else if (node.VisitEachChild.Kind == "updater")
+            {
+                Line(
+                    text,
+                    $"- VisitEachChild: `{node.VisitEachChild.Updater}({string.Join(", ", node.VisitEachChild.Arguments.Select(EscapeMarkdown))})`");
+            }
+            else if (node.VisitEachChild.Kind == "array-map")
+            {
+                Line(text, $"- VisitEachChild: required-node array map over `{node.VisitEachChild.ArrayField}`");
+            }
+            else
+            {
+                Line(text, $"- VisitEachChild: delegated to `{node.VisitEachChild.Delegate}`");
+            }
         }
 
         return text.ToString();
@@ -436,6 +455,45 @@ internal static class SchemaWriter
         else
         {
             writer.WriteString("delegatedChildren", node.DelegatedChildren);
+        }
+
+        if (node.VisitEachChild is null)
+        {
+            writer.WriteNull("visitEachChild");
+        }
+        else
+        {
+            writer.WriteStartObject("visitEachChild");
+            writer.WriteString("kind", node.VisitEachChild.Kind);
+            if (node.VisitEachChild.Updater is null)
+            {
+                writer.WriteNull("updater");
+            }
+            else
+            {
+                writer.WriteString("updater", node.VisitEachChild.Updater);
+            }
+
+            WriteStrings(writer, "arguments", node.VisitEachChild.Arguments);
+            if (node.VisitEachChild.ArrayField is null)
+            {
+                writer.WriteNull("arrayField");
+            }
+            else
+            {
+                writer.WriteString("arrayField", node.VisitEachChild.ArrayField);
+            }
+
+            if (node.VisitEachChild.Delegate is null)
+            {
+                writer.WriteNull("delegate");
+            }
+            else
+            {
+                writer.WriteString("delegate", node.VisitEachChild.Delegate);
+            }
+
+            writer.WriteEndObject();
         }
 
         writer.WriteEndObject();

@@ -229,6 +229,29 @@ internal static class CSharpNodeEmitter
                 AppendForEachChild(text, context, node);
             }
 
+            if (node.VisitEachChild is not null)
+            {
+                if (emittedFields.Count > 0
+                    || deferred.Count > 0
+                    || node.Children.Count > 0
+                    || node.DelegatedChildren is not null)
+                {
+                    text.Append('\n');
+                }
+
+                AppendVisitEachChild(text, node);
+            }
+
+            if (emittedFields.Count > 0
+                || deferred.Count > 0
+                || node.Children.Count > 0
+                || node.DelegatedChildren is not null)
+            {
+                text.Append('\n');
+            }
+
+            AppendClone(text, context, node);
+
             text.Append("}\n");
         }
 
@@ -265,6 +288,21 @@ internal static class CSharpNodeEmitter
                 else
                 {
                     AppendConstructor(text, context, node, constructor);
+                }
+            }
+
+            foreach (var updater in node.Updaters)
+            {
+                if (!first)
+                {
+                    text.Append('\n');
+                }
+
+                first = false;
+                AppendUpdater(text, context, node, updater);
+                if (!emittedMethods.Add(updater))
+                {
+                    throw new GeneratorException($"Duplicate generated factory method '{updater}'.");
                 }
             }
         }
@@ -516,6 +554,279 @@ internal static class CSharpNodeEmitter
         throw new GeneratorException($"Unsupported constructor assignment expression '{expression}'.");
     }
 
+    private static void AppendUpdater(
+        StringBuilder text,
+        EmitContext context,
+        NodeDefinition node,
+        string updaterName)
+    {
+        var analyses = node.Constructors
+            .Select(constructor => AnalyzeConstructor(context, node, constructor))
+            .ToList();
+        if (analyses.Count == 0)
+        {
+            throw new GeneratorException($"Updater {updaterName} has no constructor on {node.Name}.");
+        }
+
+        var primary = analyses[0];
+        var updaterBindings = primary.Parameters.Where(binding => !binding.IsRuntimeKind).ToList();
+        if (updaterBindings.Count == 0)
+        {
+            throw new GeneratorException($"Updater {updaterName} has no mutable constructor parameters.");
+        }
+
+        foreach (var analysis in analyses.Skip(1))
+        {
+            if (analysis.Constructor.Kinds.Count != 1 || primary.Constructor.Kinds.Count != 1)
+            {
+                throw new GeneratorException($"Variant updater {updaterName} must map each constructor to one Kind.");
+            }
+
+            var otherBindings = analysis.Parameters.Where(binding => !binding.IsRuntimeKind).ToList();
+            if (!MatchesBindings(updaterBindings, otherBindings))
+            {
+                throw new GeneratorException($"Variant updater {updaterName} has mismatched constructor parameters.");
+            }
+        }
+
+        string parameters = updaterBindings.Count == 0
+            ? string.Empty
+            : ", " + string.Join(
+                ", ",
+                updaterBindings.Select(binding => $"{binding.MappedType} {binding.CSharpName}"));
+        text.Append($"    public Node {updaterName}({node.Name} node{parameters})\n    {{\n");
+        string comparisons = string.Join(
+            " || ",
+            updaterBindings.Select(binding => BuildUpdateComparison(node, binding)));
+        text.Append($"        if ({comparisons})\n        {{\n");
+        if (analyses.Count == 1)
+        {
+            var arguments = BuildUpdateArguments(primary, updaterBindings);
+            text.Append(
+                $"            return UpdateNode({primary.Constructor.Name}({arguments}), node, Hooks);\n");
+        }
+        else
+        {
+            text.Append("            switch (node.Kind)\n            {\n");
+            foreach (var analysis in analyses)
+            {
+                var arguments = BuildUpdateArguments(analysis, updaterBindings);
+                text.Append($"                case {KindMember(analysis.Constructor.Kinds[0])}:\n");
+                text.Append(
+                    $"                    return UpdateNode({analysis.Constructor.Name}({arguments}), node, Hooks);\n");
+            }
+
+            text.Append("                default:\n");
+            text.Append(
+                $"                    throw new InvalidOperationException(\"unexpected kind in {updaterName}: \" + node.KindString());\n");
+            text.Append("            }\n");
+        }
+
+        text.Append("        }\n\n        return node.AsNode();\n    }\n");
+    }
+
+    private static void AppendClone(StringBuilder text, EmitContext context, NodeDefinition node)
+    {
+        var analyses = node.Constructors
+            .Select(constructor => AnalyzeConstructor(context, node, constructor))
+            .ToList();
+        if (analyses.Count == 0)
+        {
+            throw new GeneratorException($"Clone has no constructor on {node.Name}.");
+        }
+
+        text.Append("    public override Node? Clone(NodeFactoryCoercible f)\n    {\n");
+        if (analyses.Count == 1)
+        {
+            var arguments = BuildCloneArguments(analyses[0]);
+            text.Append(
+                $"        return NodeFactory.CloneNode(f.AsNodeFactory().{analyses[0].Constructor.Name}({arguments}), this, f.AsNodeFactory().Hooks);\n");
+        }
+        else
+        {
+            foreach (var analysis in analyses)
+            {
+                if (analysis.Constructor.Kinds.Count != 1)
+                {
+                    throw new GeneratorException($"Variant clone on {node.Name} must map each constructor to one Kind.");
+                }
+            }
+
+            text.Append("        switch (Kind)\n        {\n");
+            foreach (var analysis in analyses)
+            {
+                var arguments = BuildCloneArguments(analysis);
+                text.Append($"            case {KindMember(analysis.Constructor.Kinds[0])}:\n");
+                text.Append(
+                    $"                return NodeFactory.CloneNode(f.AsNodeFactory().{analysis.Constructor.Name}({arguments}), this, f.AsNodeFactory().Hooks);\n");
+            }
+
+            text.Append("            default:\n");
+            text.Append(
+                $"                throw new InvalidOperationException(\"unexpected kind in {node.Name}.Clone: \" + KindString());\n");
+            text.Append("        }\n");
+        }
+
+        text.Append("    }\n");
+    }
+
+    private static ConstructorAnalysis AnalyzeConstructor(
+        EmitContext context,
+        NodeDefinition node,
+        ConstructorDefinition constructor)
+    {
+        var parameterNames = constructor.Parameters.Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
+        ParameterDefinition? runtimeKindParameter = null;
+        if (constructor.Kinds.Count > 1)
+        {
+            runtimeKindParameter = constructor.Parameters.FirstOrDefault(parameter => parameter.Name == "kind");
+            if (runtimeKindParameter is null)
+            {
+                throw new GeneratorException($"Multi-kind constructor {constructor.Name} on {node.Name} has no kind parameter.");
+            }
+        }
+
+        var fieldsByParameter = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var assignment in constructor.Assignments)
+        {
+            var source = LeadingIdentifier(assignment.Expression);
+            if (source is null || !parameterNames.Contains(source))
+            {
+                throw new GeneratorException(
+                    $"Constructor {constructor.Name} assignment '{assignment.Expression}' has no parameter source.");
+            }
+
+            if (!fieldsByParameter.TryAdd(source, assignment.Field)
+                && fieldsByParameter[source] != assignment.Field)
+            {
+                throw new GeneratorException(
+                    $"Constructor {constructor.Name} maps parameter '{source}' to multiple fields.");
+            }
+        }
+
+        foreach (var mutation in constructor.PostNodeMutations)
+        {
+            var source = LeadingIdentifier(mutation.Expression);
+            if (source is null || !parameterNames.Contains(source))
+            {
+                throw new GeneratorException(
+                    $"Constructor {constructor.Name} mutation '{mutation.Expression}' has no parameter source.");
+            }
+
+            if (!fieldsByParameter.TryAdd(source, mutation.Field)
+                && fieldsByParameter[source] != mutation.Field)
+            {
+                throw new GeneratorException(
+                    $"Constructor {constructor.Name} maps parameter '{source}' to multiple fields.");
+            }
+        }
+
+        var bindings = new List<ParameterBinding>();
+        foreach (var parameter in constructor.Parameters)
+        {
+            string mappedType = context.MapType(parameter.GoType)
+                ?? throw new GeneratorException(
+                    $"Constructor {constructor.Name} uses unsupported parameter type '{parameter.GoType}'.");
+            bool isRuntimeKind = ReferenceEquals(parameter, runtimeKindParameter);
+            string? fieldName = null;
+            if (!isRuntimeKind && !fieldsByParameter.TryGetValue(parameter.Name, out fieldName))
+            {
+                throw new GeneratorException(
+                    $"Constructor {constructor.Name} parameter '{parameter.Name}' is not mapped to a field.");
+            }
+
+            bindings.Add(new ParameterBinding(
+                parameter,
+                EscapeIdentifier(parameter.Name),
+                mappedType,
+                fieldName,
+                isRuntimeKind));
+        }
+
+        return new ConstructorAnalysis(constructor, bindings);
+    }
+
+    private static bool MatchesBindings(List<ParameterBinding> left, List<ParameterBinding> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < left.Count; index++)
+        {
+            if (left[index].Parameter.Name != right[index].Parameter.Name
+                || left[index].Parameter.GoType != right[index].Parameter.GoType
+                || left[index].FieldName != right[index].FieldName
+                || left[index].IsRuntimeKind != right[index].IsRuntimeKind)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string BuildUpdateComparison(NodeDefinition node, ParameterBinding binding)
+    {
+        string field = $"node.{PascalMember(binding.FieldName!)}";
+        string goType = binding.Parameter.GoType;
+        if (goType == "any")
+        {
+            return $"!Equals({binding.CSharpName}, {field})";
+        }
+
+        if (goType.StartsWith("[]", StringComparison.Ordinal))
+        {
+            return $"!SameSlice({binding.CSharpName}, {field})";
+        }
+
+        if (binding.MappedType.EndsWith("?", StringComparison.Ordinal) && goType != "string")
+        {
+            return $"!ReferenceEquals({binding.CSharpName}, {field})";
+        }
+
+        return $"{binding.CSharpName} != {field}";
+    }
+
+    private static string BuildUpdateArguments(
+        ConstructorAnalysis analysis,
+        List<ParameterBinding> updaterBindings)
+    {
+        var byName = updaterBindings.ToDictionary(binding => binding.Parameter.Name, StringComparer.Ordinal);
+        return string.Join(
+            ", ",
+            analysis.Parameters.Select(binding =>
+            {
+                if (binding.IsRuntimeKind)
+                {
+                    return "node.Kind";
+                }
+
+                if (!byName.TryGetValue(binding.Parameter.Name, out var updater))
+                {
+                    throw new GeneratorException(
+                        $"Updater parameter '{binding.Parameter.Name}' is missing for {analysis.Constructor.Name}.");
+                }
+
+                return updater.CSharpName;
+            }));
+    }
+
+    private static string BuildCloneArguments(ConstructorAnalysis analysis)
+    {
+        return string.Join(
+            ", ",
+            analysis.Parameters.Select(binding =>
+                binding.IsRuntimeKind ? "Kind" : PascalMember(binding.FieldName!)));
+    }
+
+    private static string? LeadingIdentifier(string expression)
+    {
+        var match = Regex.Match(expression, @"^(\w+)", RegexOptions.CultureInvariant);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
     private static void AppendForEachChild(StringBuilder text, EmitContext context, NodeDefinition node)
     {
         text.Append("    public override bool ForEachChild(Visitor visitor)\n    {\n");
@@ -592,6 +903,120 @@ internal static class CSharpNodeEmitter
         text.Append("                    return true;\n                }\n            }\n        }\n");
         text.Append("\n        return false;\n    }\n");
     }
+
+    private static void AppendVisitEachChild(StringBuilder text, NodeDefinition node)
+    {
+        var visit = node.VisitEachChild
+            ?? throw new GeneratorException($"Node {node.Name} has no VisitEachChild metadata.");
+        text.Append("    public override Node? VisitEachChild(NodeVisitor v)\n    {\n");
+        switch (visit.Kind)
+        {
+            case "updater":
+            {
+                var arguments = new List<string> { "this" };
+                arguments.AddRange(visit.Arguments.Select(TranslateVisitArgument));
+                text.Append(
+                    $"        return v.Factory.{visit.Updater}({string.Join(", ", arguments)});\n");
+                break;
+            }
+            case "array-map":
+            {
+                if (visit.Arguments.Count == 0 || visit.Arguments[0] != "$mapped")
+                {
+                    throw new GeneratorException($"Array VisitEachChild metadata on {node.Name} is invalid.");
+                }
+
+                var arguments = new List<string>
+                {
+                    "this",
+                    $"NodeVisitor.VisitRequiredNodeArray({PascalMember(visit.ArrayField!)}, v)",
+                };
+                arguments.AddRange(visit.Arguments.Skip(1).Select(TranslateVisitArgument));
+                text.Append(
+                    $"        return v.Factory.{visit.Updater}({string.Join(", ", arguments)});\n");
+                break;
+            }
+            case "delegate" when visit.Delegate == "visitEachChild_JSDocParameterOrPropertyTag":
+                AppendJSDocParameterVisitEachChild(text);
+                break;
+            default:
+                throw new GeneratorException(
+                    $"Unsupported VisitEachChild metadata on {node.Name}: {visit.Kind}/{visit.Delegate}.");
+        }
+
+        text.Append("    }\n");
+    }
+
+    private static void AppendJSDocParameterVisitEachChild(StringBuilder text)
+    {
+        text.Append("        var tagName = v.VisitNodeWithHooks(TagName);\n");
+        text.Append("        Node? name;\n");
+        text.Append("        Node? typeExpression;\n");
+        text.Append("        if (IsNameFirst)\n        {\n");
+        text.Append("            name = v.VisitNodeWithHooks(Name);\n");
+        text.Append("            typeExpression = v.VisitNodeWithHooks(TypeExpression);\n");
+        text.Append("        }\n        else\n        {\n");
+        text.Append("            typeExpression = v.VisitNodeWithHooks(TypeExpression);\n");
+        text.Append("            name = v.VisitNodeWithHooks(Name);\n");
+        text.Append("        }\n\n");
+        text.Append("        return v.Factory.UpdateJSDocParameterOrPropertyTag(\n");
+        text.Append("            this,\n");
+        text.Append("            NodeVisitor.RequiredChild(TagName, tagName),\n");
+        text.Append("            NodeVisitor.RequiredChild(Name, name),\n");
+        text.Append("            IsBracketed,\n");
+        text.Append("            typeExpression,\n");
+        text.Append("            IsNameFirst,\n");
+        text.Append("            v.VisitNodesWithHooks(Comment));\n");
+    }
+
+    private static string TranslateVisitArgument(string expression)
+    {
+        var required = Regex.Match(
+            expression,
+            @"^requiredChild\(node\.(\w+),\s*v\.(\w+)\(node\.(\w+)\)\)$",
+            RegexOptions.CultureInvariant);
+        if (required.Success)
+        {
+            if (required.Groups[1].Value != required.Groups[3].Value)
+            {
+                throw new GeneratorException($"Mismatched requiredChild fields in '{expression}'.");
+            }
+
+            string field = PascalMember(required.Groups[1].Value);
+            return $"NodeVisitor.RequiredChild({field}, v.{VisitMethod(required.Groups[2].Value)}({field}))";
+        }
+
+        var visited = Regex.Match(
+            expression,
+            @"^v\.(\w+)\(node\.(\w+)\)$",
+            RegexOptions.CultureInvariant);
+        if (visited.Success)
+        {
+            return $"v.{VisitMethod(visited.Groups[1].Value)}({PascalMember(visited.Groups[2].Value)})";
+        }
+
+        var fieldOnly = Regex.Match(expression, @"^node\.(\w+)$", RegexOptions.CultureInvariant);
+        if (fieldOnly.Success)
+        {
+            return PascalMember(fieldOnly.Groups[1].Value);
+        }
+
+        throw new GeneratorException($"Unsupported VisitEachChild argument '{expression}'.");
+    }
+
+    private static string VisitMethod(string goMethod) => goMethod switch
+    {
+        "visitNode" => "VisitNodeWithHooks",
+        "visitEmbeddedStatement" => "VisitEmbeddedStatementWithHooks",
+        "visitIterationBody" => "VisitIterationBodyWithHooks",
+        "visitFunctionBody" => "VisitFunctionBodyWithHooks",
+        "visitToken" => "VisitTokenWithHooks",
+        "visitNodes" => "VisitNodesWithHooks",
+        "visitModifiers" => "VisitModifiersWithHooks",
+        "visitParameters" => "VisitParametersWithHooks",
+        "visitTopLevelStatements" => "VisitTopLevelStatementsWithHooks",
+        _ => throw new GeneratorException($"Unsupported VisitEachChild visitor method '{goMethod}'."),
+    };
 
     private static HashSet<string> CollectRequiredBases(EmitContext context, List<NodeDefinition> nodes)
     {
@@ -681,6 +1106,17 @@ internal static class CSharpNodeEmitter
 
         return "Kind." + goKind[prefix.Length..];
     }
+
+    private sealed record ParameterBinding(
+        ParameterDefinition Parameter,
+        string CSharpName,
+        string MappedType,
+        string? FieldName,
+        bool IsRuntimeKind);
+
+    private sealed record ConstructorAnalysis(
+        ConstructorDefinition Constructor,
+        List<ParameterBinding> Parameters);
 
     private sealed class EmitContext
     {
