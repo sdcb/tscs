@@ -65,54 +65,35 @@ internal static class Program
         ("commonjs-module-require", ScriptKind.JS, "module.exports = require(\"pkg\");"),
         ("commonjs-exports-element", ScriptKind.JS, "exports[\"value\"] = 1;"),
         ("javascript-syntax-diagnostic", ScriptKind.JS, "const fn = (value: T) => value;"),
-    ];
-
-    private static readonly (string Group, string RelativePath)[] RequiredRecoveredPaths =
-    [
-        ("vue", "packages/compiler-core/src/transforms/transformElement.ts"),
-        ("vue", "packages/compiler-core/src/transforms/vIf.ts"),
-        ("vue", "packages/runtime-core/src/compat/renderFn.ts"),
-        ("vue", "packages/runtime-core/src/components/KeepAlive.ts"),
-        ("vue", "packages/runtime-core/src/components/Teleport.ts"),
-        ("vue", "packages/runtime-core/src/devtools.ts"),
-        ("vue", "packages/runtime-core/src/helpers/useSsrContext.ts"),
-        ("vue", "packages/runtime-core/src/vnode.ts"),
-        ("vue", "packages/runtime-core/src/warning.ts"),
-        ("vue", "packages/shared/src/general.ts"),
-        ("hono", "src/compose.ts"),
-        ("hono", "src/helper/adapter/index.ts"),
-        ("hono", "src/helper/css/index.ts"),
-        ("hono", "src/helper/dev/index.ts"),
-        ("hono", "src/helper/factory/index.ts"),
-        ("hono", "src/helper/route/index.ts"),
-        ("hono", "src/helper/ssg/utils.ts"),
-        ("hono", "src/helper/testing/index.ts"),
-        ("hono", "src/helper/websocket/index.ts"),
-        ("hono", "src/jsx/base.ts"),
-        ("hono", "src/jsx/components.ts"),
-        ("hono", "src/jsx/context.ts"),
-        ("hono", "src/jsx/dom/context.ts"),
-        ("hono", "src/jsx/dom/css.ts"),
-        ("hono", "src/jsx/dom/hooks/index.ts"),
-        ("hono", "src/jsx/dom/index.ts"),
-        ("hono", "src/jsx/dom/intrinsic-element/components.ts"),
-        ("hono", "src/jsx/dom/render.ts"),
-        ("hono", "src/jsx/hooks/index.ts"),
-        ("hono", "src/jsx/intrinsic-element/components.ts"),
-        ("hono", "src/jsx/signal/index.ts"),
-        ("hono", "src/jsx/streaming.ts"),
-        ("hono", "src/middleware/language/language.ts"),
-        ("hono", "src/middleware/method-not-allowed/index.ts"),
-        ("hono", "src/router/reg-exp-router/prepared-router.ts"),
-        ("hono", "src/router/reg-exp-router/router.ts"),
-        ("hono", "src/router/trie-router/node.ts"),
-        ("hono", "src/utils/body.ts"),
-        ("hono", "src/validator/validator.ts"),
-    ];
-
-    private static readonly (string Group, string RelativePath)[] KnownDownstreamMismatches =
-    [
-        ("vue", "packages/shared/src/toDisplayString.ts"),
+        ("vue-collection-handlers-generic-arrow", ScriptKind.TS,
+            "const getProto = <T extends CollectionTypes>(value: T): any => Reflect.getPrototypeOf(value);"),
+        ("vue-api-lifecycle-generic-default-arrow", ScriptKind.TS,
+            "const createHook = <T extends Function = () => any>(lifecycle: T) => "
+            + "(hook: T, target: object | null = currentInstance): void => { hook(target); };"),
+        ("vue-renderer-typed-parenthesized-arrow", ScriptKind.TS,
+            "const processElement = (first: Node | null, second: Node, slotScopeIds: string[] | null, optimized: boolean,) => "
+            + "{ return second; };"),
+        ("vue-to-display-string-object-array-call", ScriptKind.TS,
+            "const result = { values: [...items.entries()].reduce((entries, [key, value], index) => "
+            + "{ entries[key] = value; return entries; }, {} as Record<string, unknown>) };"),
+        ("hono-client-generic-callback-arrow", ScriptKind.TS,
+            "const hc = <T extends Client<any, any, any>, Prefix extends string = string>"
+            + "(baseUrl: Prefix, options?: RequestOptions) => "
+            + "createProxy(function callback(request) { return request; });"),
+        ("hono-jsx-parenthesized-destructure-as", ScriptKind.TS,
+            "const ErrorBoundary = (({ children, fallback, onError }: any) => { return children; }) as any;"),
+        ("hono-request-id-destructure-default-arrow", ScriptKind.TS,
+            "const requestId = ({ limitLength = 255, generator = () => crypto.randomUUID(), }: RequestIdOptions = {}): "
+            + "MiddlewareHandler => { return async function requestId(c, next) { return generator(c); }; };"),
+        ("hono-serve-static-generic-intersection-arrow", ScriptKind.TS,
+            "const serveStatic = <E extends Env = Env>(options: ServeStaticOptions<E> & "
+            + "{ getContent: (path: string) => Promise<Data | null> }): MiddlewareHandler => { return options; };"),
+        ("hono-concurrent-destructure-pattern-default", ScriptKind.TS,
+            "const createPool = ({ concurrency, interval, }: { concurrency?: number; interval?: number } = {}): Pool => "
+            + "{ return { concurrency, interval }; };"),
+        ("hono-cookie-async-parenthesized-arrow", ScriptKind.TS,
+            "const serializeSigned = async (name: string, value: string, secret: string | BufferSource, "
+            + "opt: CookieOptions = {}): Promise<string> => { value = encodeURIComponent(value); return value; };"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -196,37 +177,20 @@ internal static class Program
             }
 
             var corpusSummaries = new List<CorpusSummary>();
-            int recoveredStrict = 0;
-            int recoveredPrimaryCleared = 0;
-            int recoveredExpected = 0;
             foreach (CorpusGroup group in groups)
             {
                 int passed = 0;
-                int mismatched = 0;
-                int knownMismatches = 0;
-                int unsupported = 0;
-                int otherFailures = 0;
-                var unsupportedMessages = new Dictionary<string, int>(StringComparer.Ordinal);
-                var downstreamMismatchMessages = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (CorpusFile file in group.Files)
                 {
                     RequestInfo info = caseById.Values.Single(item => item.Group == group.Label && item.RelativePath == file.RelativePath);
-                    bool required = RequiredRecoveredPaths.Contains((group.Label, file.RelativePath));
-                    if (required)
-                    {
-                        recoveredExpected++;
-                    }
-
                     if (!goById.TryGetValue(info.Request.Id, out OracleResponse? goResponse))
                     {
-                        otherFailures++;
                         failures.Add($"corpus {info.Name}: missing Go oracle response");
                         continue;
                     }
 
                     if (!goResponse.Ok)
                     {
-                        otherFailures++;
                         failures.Add($"corpus {info.Name}: Go oracle failed ({goResponse.ErrorKind}: {goResponse.Message})");
                         continue;
                     }
@@ -234,99 +198,41 @@ internal static class Program
                     OracleResponse actual = ParseSource(info.Request);
                     if (!actual.Ok)
                     {
-                        bool oldPrimaryBlocker = actual.Message.Contains(
-                                "Destructuring arrow function parameter parsing",
-                                StringComparison.Ordinal)
-                            || actual.Message.Contains(
-                                "Generic arrow function parsing",
-                                StringComparison.Ordinal);
-                        if (required && oldPrimaryBlocker)
-                        {
-                            failures.Add($"corpus {info.Name}: required recovered file still reports a Primary blocker ({actual.Message})");
-                        }
-                        else if (actual.ErrorKind == "not_supported")
-                        {
-                            unsupported++;
-                            string key = actual.Message;
-                            unsupportedMessages[key] = unsupportedMessages.TryGetValue(key, out int count) ? count + 1 : 1;
-                            if (required)
-                            {
-                                recoveredPrimaryCleared++;
-                            }
-                        }
-                        else
-                        {
-                            otherFailures++;
-                            failures.Add($"corpus {info.Name}: C# {actual.ErrorKind} {actual.ErrorType}: {actual.Message}");
-                        }
-
+                        failures.Add($"corpus {info.Name}: C# {actual.ErrorKind} {actual.ErrorType}: {actual.Message}");
                         continue;
                     }
 
                     DiffCollector differences = CompareResponses(goResponse, actual);
                     if (differences.Count != 0)
                     {
-                        string detail = $"{differences.Count} difference(s): {string.Join(" | ", differences.Samples.Take(6))}";
-                        if (!required && KnownDownstreamMismatches.Contains((group.Label, file.RelativePath)))
-                        {
-                            knownMismatches++;
-                            downstreamMismatchMessages[detail] = downstreamMismatchMessages.TryGetValue(detail, out int count) ? count + 1 : 1;
-                        }
-                        else
-                        {
-                            mismatched++;
-                            failures.Add($"corpus {info.Name}: {detail}");
-                        }
-
+                        failures.Add($"corpus {info.Name}: {differences.Count} difference(s): "
+                            + string.Join(" | ", differences.Samples.Take(6)));
                         continue;
                     }
 
                     passed++;
-                    if (required)
-                    {
-                        recoveredStrict++;
-                        recoveredPrimaryCleared++;
-                    }
                 }
 
-                corpusSummaries.Add(new CorpusSummary(
-                    group.Label,
-                    group.Files.Count,
-                    passed,
-                    mismatched,
-                    knownMismatches,
-                    unsupported,
-                    otherFailures,
-                    unsupportedMessages,
-                    downstreamMismatchMessages));
+                corpusSummaries.Add(new CorpusSummary(group.Label, group.Files.Count, passed));
             }
 
             foreach (CorpusSummary summary in corpusSummaries)
             {
-                Console.WriteLine(
-                    $"Corpus {summary.Label}: files={summary.Files}, strictMatches={summary.Passed}, "
-                    + $"mismatches={summary.Mismatched}, knownDownstreamMismatches={summary.KnownMismatches}, "
-                    + $"unsupported={summary.Unsupported}, errors={summary.Errors}");
-                foreach ((string detail, int count) in summary.DownstreamMismatchMessages)
-                {
-                    Console.WriteLine($"  known downstream mismatch x{count}: {detail}");
-                }
-
-                foreach ((string message, int count) in summary.UnsupportedMessages.OrderByDescending(item => item.Value).ThenBy(item => item.Key, StringComparer.Ordinal).Take(8))
-                {
-                    Console.WriteLine($"  unsupported x{count}: {message}");
-                }
+                Console.WriteLine($"Corpus {summary.Label}: {summary.Passed}/{summary.Files} strict Go matches");
             }
 
-            if (recoveredExpected != 0)
+            int corpusFiles = corpusSummaries.Sum(item => item.Files);
+            int corpusMatches = corpusSummaries.Sum(item => item.Passed);
+            if (corpusSummaries.Count != 0)
             {
-                Console.WriteLine(
-                    $"Required recovered paths: {recoveredPrimaryCleared}/{recoveredExpected} Primary blockers cleared, "
-                    + $"{recoveredStrict}/{recoveredExpected} strict Go matches, "
-                    + $"{recoveredExpected - recoveredStrict} downstream unsupported");
-                if (recoveredPrimaryCleared != recoveredExpected)
+                if (corpusFiles != 282)
                 {
-                    failures.Add($"required recovered paths cleared {recoveredPrimaryCleared}/{recoveredExpected}");
+                    throw new InvalidDataException($"Locked real corpus contains {corpusFiles} files; expected 282.");
+                }
+
+                if (corpusMatches != corpusFiles)
+                {
+                    failures.Add($"locked real corpus matched {corpusMatches}/{corpusFiles}; all 282 files must match Go");
                 }
             }
 
@@ -345,16 +251,22 @@ internal static class Program
                 return 1;
             }
 
-            int corpusFiles = corpusSummaries.Sum(item => item.Files);
-            int corpusMatches = corpusSummaries.Sum(item => item.Passed);
-            int corpusUnsupported = corpusSummaries.Sum(item => item.Unsupported);
-            int knownDownstreamMismatches = corpusSummaries.Sum(item => item.KnownMismatches);
-            Console.WriteLine(
-                $"ALL PASSED primaryreal: {targetedPassed}/{TargetedCases.Length} targeted Go-oracle full-tree comparisons"
-                + (corpusFiles == 0
-                    ? ", locked corpus not configured"
-                    : $", locked corpus {corpusMatches}/{corpusFiles} strict matches, {corpusUnsupported} explicit unsupported gaps, "
-                        + $"{knownDownstreamMismatches} known downstream mismatch, {recoveredPrimaryCleared}/{recoveredExpected} Primary blockers cleared"));
+            if (corpusSummaries.Count == 0)
+            {
+                Console.WriteLine(
+                    "Locked real corpus: not run (provide both --vue-root and --hono-root or both "
+                    + "TSCS_PARSE_CORPUS_VUE_ROOT and TSCS_PARSE_CORPUS_HONO_ROOT)");
+                Console.WriteLine(
+                    $"ALL PASSED primaryreal: {targetedPassed}/{TargetedCases.Length} built-in Go-oracle full-tree comparisons; "
+                    + "locked real corpus not run");
+            }
+            else
+            {
+                Console.WriteLine(
+                    $"ALL PASSED primaryreal: {targetedPassed}/{TargetedCases.Length} built-in Go-oracle full-tree comparisons; "
+                    + $"locked real corpus {corpusMatches}/{corpusFiles} strict Go matches (Vue 125, Hono 157)");
+            }
+
             return 0;
         }
         catch (Exception exception)
@@ -408,19 +320,18 @@ internal static class Program
             }
         }
 
-        options.VueRoot ??= Environment.GetEnvironmentVariable("TSCS_PARSE_CORPUS_VUE_ROOT");
-        options.HonoRoot ??= Environment.GetEnvironmentVariable("TSCS_PARSE_CORPUS_HONO_ROOT");
+        string? vueRoot = options.VueRoot ?? Environment.GetEnvironmentVariable("TSCS_PARSE_CORPUS_VUE_ROOT");
+        string? honoRoot = options.HonoRoot ?? Environment.GetEnvironmentVariable("TSCS_PARSE_CORPUS_HONO_ROOT");
+        options.VueRoot = string.IsNullOrWhiteSpace(vueRoot) ? null : Path.GetFullPath(vueRoot);
+        options.HonoRoot = string.IsNullOrWhiteSpace(honoRoot) ? null : Path.GetFullPath(honoRoot);
         options.Upstream = Path.GetFullPath(options.Upstream);
         options.Oracle = Path.GetFullPath(options.Oracle);
         options.Repo = Path.GetFullPath(options.Repo);
-        if (options.VueRoot is not null)
+        if ((options.VueRoot is null) != (options.HonoRoot is null))
         {
-            options.VueRoot = Path.GetFullPath(options.VueRoot);
-        }
-
-        if (options.HonoRoot is not null)
-        {
-            options.HonoRoot = Path.GetFullPath(options.HonoRoot);
+            throw new ArgumentException(
+                "Locked real corpus verification requires both Vue and Hono roots: provide both "
+                + "--vue-root/--hono-root or both TSCS_PARSE_CORPUS_VUE_ROOT/TSCS_PARSE_CORPUS_HONO_ROOT.");
         }
 
         return options;
@@ -428,18 +339,21 @@ internal static class Program
 
     private static List<CorpusGroup> LoadCorpusGroups(Options options)
     {
-        var groups = new List<CorpusGroup>();
-        if (options.VueRoot is not null)
+        if (options.VueRoot is null && options.HonoRoot is null)
         {
-            groups.Add(LoadCorpusGroup("vue", 125, options.VueRoot, options.Repo));
+            return [];
         }
 
-        if (options.HonoRoot is not null)
+        if (options.VueRoot is null || options.HonoRoot is null)
         {
-            groups.Add(LoadCorpusGroup("hono", 157, options.HonoRoot, options.Repo));
+            throw new InvalidOperationException("Both locked corpus roots are required when corpus verification is enabled.");
         }
 
-        return groups;
+        return
+        [
+            LoadCorpusGroup("vue", 125, options.VueRoot, options.Repo),
+            LoadCorpusGroup("hono", 157, options.HonoRoot, options.Repo),
+        ];
     }
 
     private static CorpusGroup LoadCorpusGroup(string label, int expectedCount, string root, string repo)
@@ -1091,14 +1005,5 @@ internal static class Program
 
     private sealed record CorpusGroup(string Label, string Root, List<CorpusFile> Files);
 
-    private sealed record CorpusSummary(
-        string Label,
-        int Files,
-        int Passed,
-        int Mismatched,
-        int KnownMismatches,
-        int Unsupported,
-        int Errors,
-        Dictionary<string, int> UnsupportedMessages,
-        Dictionary<string, int> DownstreamMismatchMessages);
+    private sealed record CorpusSummary(string Label, int Files, int Passed);
 }
