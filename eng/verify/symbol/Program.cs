@@ -1,9 +1,10 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// tsc/internal/ast/symbol.go, symbol_test.go, ids.go, and utilities.go (atomic IDs and table helpers).
+// tsc/internal/ast/symbol.go, symbol_test.go, ids.go, and utilities.go (symbol, source-file, and ambient-module helpers).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: standalone C# verification for Symbol, SymbolTable, SymbolWithData, and atomic IDs.
+// Apache-2.0 modifications: standalone C# verification for symbols, tables, source-file ownership, and atomic IDs.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.TsPath;
 
 namespace SymbolVerifier;
 
@@ -23,6 +24,10 @@ internal static class Program
             VerifyNullSymbolTable(checks);
             VerifySymbolTableFactories(checks);
             VerifyInternalSymbolNames(checks);
+            VerifyAmbientModuleSymbolNames(checks);
+            VerifyModifierFlagsAndPrivateIdentifiers(checks);
+            VerifySourceFileUtilities(checks);
+            VerifySymbolNameAndFlags(checks);
             VerifyAtomicIds(checks);
 
             Console.WriteLine($"PASS {checks.Count} symbol checks");
@@ -534,6 +539,446 @@ internal static class Program
         checks.Equal("___" + prefix + "x", Ast.EscapeSymbolName("__" + prefix + "x"), "escape symbol double underscore marker");
     }
 
+    private static void VerifyAmbientModuleSymbolNames(Checks checks)
+    {
+        const string quote = "\"";
+        checks.True(Ast.IsAmbientModuleSymbolName(quote + "pkg" + quote), "quoted ambient module name");
+        checks.True(Ast.IsAmbientModuleSymbolName(quote + "模块" + quote), "Unicode ambient module name");
+        checks.True(Ast.IsAmbientModuleSymbolName(quote + quote), "empty quoted ambient module name");
+        checks.True(!Ast.IsAmbientModuleSymbolName(string.Empty), "empty symbol name is not ambient");
+        checks.True(!Ast.IsAmbientModuleSymbolName(quote + "unterminated"), "unterminated quote is not ambient");
+        checks.True(!Ast.IsAmbientModuleSymbolName("unterminated" + quote), "leading quote is required");
+        checks.True(!Ast.IsAmbientModuleSymbolName("pkg"), "plain name is not ambient");
+
+        var quoted = Ast.TryGetAmbientModuleNameFromSymbolName(quote + "pkg" + quote);
+        checks.True(quoted.Ok, "quoted ambient name extracted");
+        checks.Equal("pkg", quoted.Name, "quoted ambient name text");
+        var unicode = Ast.TryGetAmbientModuleNameFromSymbolName(quote + "模块" + quote);
+        checks.True(unicode.Ok, "Unicode ambient name extracted");
+        checks.Equal("模块", unicode.Name, "Unicode ambient name text");
+        var empty = Ast.TryGetAmbientModuleNameFromSymbolName(quote + quote);
+        checks.True(empty.Ok, "empty quoted ambient name accepted");
+        checks.Equal(string.Empty, empty.Name, "empty quoted ambient name text");
+
+        var missing = Ast.TryGetAmbientModuleNameFromSymbolName("pkg");
+        checks.True(!missing.Ok, "plain name rejected");
+        checks.Equal(string.Empty, missing.Name, "rejected name returns empty text");
+        checks.Throws<ArgumentOutOfRangeException>(
+            () => Ast.TryGetAmbientModuleNameFromSymbolName(quote),
+            "single quote slices invalid bounds");
+
+        var pattern = Ast.InternalSymbolNamePrefix + quote + "pkg" + quote + "pattern@123";
+        checks.True(Ast.IsAmbientModuleSymbolName(pattern), "pattern ambient module name");
+        var patternResult = Ast.TryGetAmbientModuleNameFromSymbolName(pattern);
+        checks.True(patternResult.Ok, "pattern ambient name extracted");
+        checks.Equal("pkg", patternResult.Name, "pattern ambient name text");
+
+        var unicodePattern = Ast.InternalSymbolNamePrefix + quote + "模块" + quote + "pattern@9";
+        var unicodePatternResult = Ast.TryGetAmbientModuleNameFromSymbolName(unicodePattern);
+        checks.True(unicodePatternResult.Ok, "Unicode pattern ambient name extracted");
+        checks.Equal("模块", unicodePatternResult.Name, "Unicode pattern ambient name text");
+
+        var missingId = Ast.TryGetAmbientModuleNameFromSymbolName(
+            Ast.InternalSymbolNamePrefix + quote + "pkg" + quote + "pattern@");
+        checks.True(missingId.Ok, "pattern marker needs no trailing ID");
+        checks.Equal("pkg", missingId.Name, "pattern without ID keeps module name");
+
+        var emptyPattern = Ast.TryGetAmbientModuleNameFromSymbolName(
+            Ast.InternalSymbolNamePrefix + quote + quote + "pattern@1");
+        checks.True(!emptyPattern.Ok, "empty pattern module name rejected");
+        checks.Equal(string.Empty, emptyPattern.Name, "empty pattern returns empty name");
+
+        var noMarker = Ast.TryGetAmbientModuleNameFromSymbolName(
+            Ast.InternalSymbolNamePrefix + quote + "pkg" + quote);
+        checks.True(!noMarker.Ok, "internal quoted name without marker rejected");
+        checks.Equal(string.Empty, noMarker.Name, "missing marker returns empty name");
+
+        var noOpeningQuote = Ast.TryGetAmbientModuleNameFromSymbolName(
+            Ast.InternalSymbolNamePrefix + "pkg" + quote + "pattern@1");
+        checks.True(!noOpeningQuote.Ok, "pattern requires opening quote");
+
+        var repeatedMarker = Ast.TryGetAmbientModuleNameFromSymbolName(
+            Ast.InternalSymbolNamePrefix + quote + "pkg" + quote + "pattern@1" + quote + "pattern@2");
+        checks.True(repeatedMarker.Ok, "repeated pattern marker accepted");
+        checks.Equal("pkg" + quote + "pattern@1", repeatedMarker.Name, "last pattern marker wins");
+
+        var quotedPattern = Ast.TryGetAmbientModuleNameFromSymbolName(
+            quote + "pkg" + quote + "pattern@1" + quote);
+        checks.True(quotedPattern.Ok, "fully quoted pattern-like text uses quote path");
+        checks.Equal("pkg" + quote + "pattern@1", quotedPattern.Name, "quote path removes only outer quotes");
+    }
+
+    private static void VerifyModifierFlagsAndPrivateIdentifiers(Checks checks)
+    {
+        var factory = new NodeFactory();
+        var source = checks.RequireNotNull(
+            factory.NewSourceFile(default, "class C { static #secret = 1; }", null, null) as SourceFile,
+            "source file factory");
+        var identifier = factory.NewIdentifier("member");
+        checks.Equal(ModifierFlags.None, source.ModifierFlags(), "source has no modifiers");
+        checks.Equal(ModifierFlags.None, identifier.ModifierFlags(), "identifier has no modifiers");
+        Node nullNode = null!;
+        checks.Throws<NullReferenceException>(() => nullNode.ModifierFlags(), "nil node modifier flags");
+
+        var propertyModifiers = new ModifierList
+        {
+            ModifierFlags = ModifierFlags.Public | ModifierFlags.Static | ModifierFlags.Readonly,
+        };
+        var privateProperty = factory.NewPropertyDeclaration(
+            propertyModifiers,
+            factory.NewPrivateIdentifier("#field"),
+            null,
+            null,
+            null);
+        checks.Equal(
+            ModifierFlags.Public | ModifierFlags.Static | ModifierFlags.Readonly,
+            privateProperty.ModifierFlags(),
+            "property modifier flags");
+        checks.True(!Ast.IsMethodOrAccessor(privateProperty), "property is not a method or accessor");
+        checks.True(
+            Ast.IsPrivateIdentifierClassElementDeclaration(privateProperty),
+            "private property declaration");
+
+        var publicProperty = factory.NewPropertyDeclaration(
+            null,
+            factory.NewIdentifier("field"),
+            null,
+            null,
+            null);
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(publicProperty),
+            "public property is not a private identifier declaration");
+
+        var methodModifiers = new ModifierList { ModifierFlags = ModifierFlags.Static };
+        var privateMethod = factory.NewMethodDeclaration(
+            methodModifiers,
+            null,
+            factory.NewPrivateIdentifier("#method"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+        var privateGetter = factory.NewGetAccessorDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#get"),
+            null,
+            null,
+            null,
+            null,
+            null);
+        var privateSetter = factory.NewSetAccessorDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#set"),
+            null,
+            null,
+            null,
+            null,
+            null);
+        checks.True(Ast.IsMethodOrAccessor(privateMethod), "method is method or accessor");
+        checks.True(Ast.IsMethodOrAccessor(privateGetter), "get accessor is method or accessor");
+        checks.True(Ast.IsMethodOrAccessor(privateSetter), "set accessor is method or accessor");
+        checks.True(
+            Ast.IsPrivateIdentifierClassElementDeclaration(privateMethod),
+            "private method declaration");
+        checks.True(
+            Ast.IsPrivateIdentifierClassElementDeclaration(privateGetter),
+            "private get accessor declaration");
+        checks.True(
+            Ast.IsPrivateIdentifierClassElementDeclaration(privateSetter),
+            "private set accessor declaration");
+        checks.Equal(ModifierFlags.Static, privateMethod.ModifierFlags(), "method modifier flags");
+
+        var publicMethod = factory.NewMethodDeclaration(
+            null,
+            null,
+            factory.NewIdentifier("method"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(publicMethod),
+            "public method is not private identifier declaration");
+
+        var privatePropertySignature = factory.NewPropertySignatureDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#signature"),
+            null,
+            null,
+            null);
+        var privateMethodSignature = factory.NewMethodSignatureDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#methodSignature"),
+            null,
+            null,
+            null,
+            null);
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(privatePropertySignature),
+            "property signature is excluded");
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(privateMethodSignature),
+            "method signature is excluded");
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(factory.NewPrivateIdentifier("#standalone")),
+            "standalone private identifier is excluded");
+
+        var classModifiers = new ModifierList { ModifierFlags = ModifierFlags.Export | ModifierFlags.Abstract };
+        var classNode = factory.NewClassDeclaration(
+            classModifiers,
+            factory.NewIdentifier("C"),
+            null,
+            null,
+            null);
+        checks.Equal(
+            ModifierFlags.Export | ModifierFlags.Abstract,
+            classNode.ModifierFlags(),
+            "class modifier flags");
+        checks.True(
+            !Ast.IsPrivateIdentifierClassElementDeclaration(classNode),
+            "class declaration is excluded");
+
+        var moduleModifiers = new ModifierList { ModifierFlags = ModifierFlags.Ambient };
+        var moduleNode = factory.NewModuleDeclaration(
+            moduleModifiers,
+            Kind.NamespaceKeyword,
+            factory.NewIdentifier("N"),
+            null,
+            null);
+        checks.Equal(ModifierFlags.Ambient, moduleNode.ModifierFlags(), "module modifier flags");
+    }
+
+    private static void VerifySourceFileUtilities(Checks checks)
+    {
+        var factory = new NodeFactory();
+        var options = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath("/project/file.ts"),
+        };
+        var source = checks.RequireNotNull(
+            factory.NewSourceFile(options, "class Outer { #member = 1; }", null, null) as SourceFile,
+            "source file factory for ancestry");
+        var className = factory.NewIdentifier("Outer");
+        var classNode = factory.NewClassDeclaration(null, className, null, null, null);
+        classNode.Parent = source;
+        var memberName = factory.NewPrivateIdentifier("#member");
+        var member = factory.NewPropertyDeclaration(null, memberName, null, null, null);
+        member.Parent = classNode;
+        var nestedName = factory.NewPrivateIdentifier("#nested");
+        var nested = factory.NewPropertyDeclaration(null, nestedName, null, null, null);
+        nested.Parent = member;
+        var orphan = factory.NewIdentifier("orphan");
+
+        checks.Null(Ast.GetSourceFileOfNode(null), "GetSourceFileOfNode nil");
+        checks.Same(source, Ast.GetSourceFileOfNode(source), "source owns itself");
+        checks.Same(source, Ast.GetSourceFileOfNode(classNode), "direct child source ownership");
+        checks.Same(source, Ast.GetSourceFileOfNode(member), "child source ownership");
+        checks.Same(source, Ast.GetSourceFileOfNode(nested), "nested descendant source ownership");
+        checks.Null(Ast.GetSourceFileOfNode(orphan), "orphan has no source file");
+
+        var secondSource = checks.RequireNotNull(
+            factory.NewSourceFile(default, string.Empty, null, null) as SourceFile,
+            "second source file");
+        secondSource.Parent = orphan;
+        checks.Same(secondSource, Ast.GetSourceFileOfNode(secondSource), "walk stops at nearest source file");
+
+        var symbol = NamedSymbol("member");
+        symbol.SetDeclarations(new Node[] { member });
+        symbol.SetValueDeclaration(member);
+        checks.Same(source, Ast.GetSourceFileOfSymbol(symbol), "file-bound symbol ownership");
+
+        var firstOwned = NamedSymbol("first-owned");
+        firstOwned.SetDeclarations(new Node[] { member, orphan });
+        checks.Same(source, Ast.GetSourceFileOfSymbol(firstOwned), "only first declaration is inspected");
+
+        var firstOrphan = NamedSymbol("first-orphan");
+        firstOrphan.SetDeclarations(new Node[] { orphan, member });
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(firstOrphan),
+            "File-bound declaration has no source file",
+            "first declaration without file fails");
+
+        var transient = NamedSymbol("transient");
+        transient.SetFlags(SymbolFlags.Transient);
+        transient.SetDeclarations(new Node[] { member });
+        checks.Null(Ast.GetSourceFileOfSymbol(transient), "transient symbol has no owning file");
+        var transientEmpty = NamedSymbol("transient-empty");
+        transientEmpty.SetFlags(SymbolFlags.Transient);
+        checks.Null(Ast.GetSourceFileOfSymbol(transientEmpty), "transient check precedes declaration checks");
+
+        var classSymbol = NamedSymbol("Outer");
+        classSymbol.SetFlags(SymbolFlags.Class);
+        classSymbol.SetDeclarations(new Node[] { classNode });
+        var prototype = NamedSymbol("prototype");
+        prototype.SetFlags(SymbolFlags.Prototype);
+        prototype.SetParent(classSymbol);
+        checks.Same(source, Ast.GetSourceFileOfSymbol(prototype), "prototype recovers declaring class file");
+        prototype.SetDeclarations(Array.Empty<Node>());
+        checks.Same(source, Ast.GetSourceFileOfSymbol(prototype), "empty prototype declarations recover declaring class file");
+
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(null!),
+            "Expected a symbol",
+            "nil symbol assertion");
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(NamedSymbol("empty")),
+            "File-bound symbol has no declarations",
+            "symbol without declarations assertion");
+
+        var prototypeNoParent = NamedSymbol("prototype-no-parent");
+        prototypeNoParent.SetFlags(SymbolFlags.Prototype);
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(prototypeNoParent),
+            "Prototype has no declaring class",
+            "prototype without parent assertion");
+
+        var wrongParent = NamedSymbol("wrong-parent");
+        wrongParent.SetFlags(SymbolFlags.Function);
+        var wrongParentPrototype = NamedSymbol("wrong-parent-prototype");
+        wrongParentPrototype.SetFlags(SymbolFlags.Prototype);
+        wrongParentPrototype.SetParent(wrongParent);
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(wrongParentPrototype),
+            "Prototype has no declaring class",
+            "prototype parent must be a class");
+
+        var transientParent = NamedSymbol("transient-parent");
+        transientParent.SetFlags(SymbolFlags.Class | SymbolFlags.Transient);
+        transientParent.SetDeclarations(new Node[] { classNode });
+        var transientParentPrototype = NamedSymbol("transient-parent-prototype");
+        transientParentPrototype.SetFlags(SymbolFlags.Prototype);
+        transientParentPrototype.SetParent(transientParent);
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(transientParentPrototype),
+            "Prototype parent is not file-bound",
+            "prototype parent cannot be transient");
+
+        var emptyParent = NamedSymbol("empty-parent");
+        emptyParent.SetFlags(SymbolFlags.Class);
+        var emptyParentPrototype = NamedSymbol("empty-parent-prototype");
+        emptyParentPrototype.SetFlags(SymbolFlags.Prototype);
+        emptyParentPrototype.SetParent(emptyParent);
+        checks.ThrowsContaining<InvalidOperationException>(
+            () => Ast.GetSourceFileOfSymbol(emptyParentPrototype),
+            "Prototype parent has no declarations",
+            "prototype parent needs declarations");
+    }
+
+    private static void VerifySymbolNameAndFlags(Checks checks)
+    {
+        var factory = new NodeFactory();
+        var symbol = NamedSymbol("stored");
+        checks.Equal("stored", Ast.SymbolName(symbol), "stored symbol name without declaration");
+        checks.True(!symbol.IsStatic(), "symbol without declaration is not static");
+
+        var modifiers = new ModifierList
+        {
+            ModifierFlags = ModifierFlags.Public | ModifierFlags.Static,
+        };
+        var privateProperty = factory.NewPropertyDeclaration(
+            modifiers,
+            factory.NewPrivateIdentifier("#actual"),
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(privateProperty);
+        checks.Equal("#actual", Ast.SymbolName(symbol), "private property declaration name");
+        checks.True(symbol.IsStatic(), "static private property symbol");
+
+        var privateMethod = factory.NewMethodDeclaration(
+            null,
+            null,
+            factory.NewPrivateIdentifier("#method"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(privateMethod);
+        checks.Equal("#method", Ast.SymbolName(symbol), "private method declaration name");
+        checks.True(!symbol.IsStatic(), "unmodified method symbol is not static");
+
+        var privateGetter = factory.NewGetAccessorDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#get"),
+            null,
+            null,
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(privateGetter);
+        checks.Equal("#get", Ast.SymbolName(symbol), "private getter declaration name");
+
+        var privateSetter = factory.NewSetAccessorDeclaration(
+            null,
+            factory.NewPrivateIdentifier("#set"),
+            null,
+            null,
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(privateSetter);
+        checks.Equal("#set", Ast.SymbolName(symbol), "private setter declaration name");
+
+        var ordinaryProperty = factory.NewPropertyDeclaration(
+            null,
+            factory.NewIdentifier("declared"),
+            null,
+            null,
+            null);
+        symbol.SetName("stored-name");
+        symbol.SetValueDeclaration(ordinaryProperty);
+        checks.Equal("stored-name", Ast.SymbolName(symbol), "ordinary declaration keeps stored symbol name");
+
+        var readonlyModifiers = new ModifierList
+        {
+            ModifierFlags = ModifierFlags.Protected | ModifierFlags.Readonly,
+        };
+        var readonlyProperty = factory.NewPropertyDeclaration(
+            readonlyModifiers,
+            factory.NewIdentifier("readonlyField"),
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(readonlyProperty);
+        checks.True(!symbol.IsStatic(), "non-static property symbol");
+
+        var staticClass = factory.NewClassDeclaration(
+            new ModifierList { ModifierFlags = ModifierFlags.Static },
+            factory.NewIdentifier("StaticClass"),
+            null,
+            null,
+            null);
+        symbol.SetValueDeclaration(staticClass);
+        checks.True(symbol.IsStatic(), "IsStatic checks the value declaration modifier bit");
+
+        symbol.SetValueDeclaration(null);
+        checks.Equal("stored-name", Ast.SymbolName(symbol), "cleared declaration keeps stored name");
+        checks.True(!symbol.IsStatic(), "cleared declaration is not static");
+
+        var externalModule = NamedSymbol("\"pkg\"");
+        externalModule.SetFlags(SymbolFlags.Module);
+        checks.True(externalModule.IsExternalModule(), "module flag and quoted ambient name");
+        externalModule.SetFlags(SymbolFlags.ValueModule);
+        checks.True(externalModule.IsExternalModule(), "value module ambient name");
+        externalModule.SetFlags(SymbolFlags.NamespaceModule);
+        checks.True(externalModule.IsExternalModule(), "namespace module ambient name");
+        externalModule.SetName("\"\"");
+        checks.True(externalModule.IsExternalModule(), "empty quoted ambient module name");
+        externalModule.SetName(Ast.InternalSymbolNamePrefix + "\"pkg\"pattern@7");
+        checks.True(externalModule.IsExternalModule(), "pattern ambient module name");
+        externalModule.SetName("default");
+        checks.True(!externalModule.IsExternalModule(), "non-ambient module name");
+        externalModule.SetName("\"pkg\"");
+        externalModule.SetFlags(SymbolFlags.Class);
+        checks.True(!externalModule.IsExternalModule(), "module flag is required");
+    }
+
     private static void VerifyAtomicIds(Checks checks)
     {
         checks.Equal(0x1_0000_0000_0000UL, Ast.BlockIdOffset, "block ID offset");
@@ -842,6 +1287,29 @@ internal static class Program
             }
 
             throw new InvalidDataException($"Assertion failed: {message}; expected {typeof(TException).Name}");
+        }
+
+        internal void ThrowsContaining<TException>(Action action, string expectedMessagePart, string message)
+            where TException : Exception
+        {
+            try
+            {
+                action();
+            }
+            catch (TException exception) when (
+                exception.Message.Contains(expectedMessagePart, StringComparison.Ordinal))
+            {
+                Count++;
+                return;
+            }
+            catch (TException exception)
+            {
+                throw new InvalidDataException(
+                    $"Assertion failed: {message}; expected message containing '{expectedMessagePart}'; actual='{exception.Message}'");
+            }
+
+            throw new InvalidDataException(
+                $"Assertion failed: {message}; expected {typeof(TException).Name} containing '{expectedMessagePart}'");
         }
     }
 }

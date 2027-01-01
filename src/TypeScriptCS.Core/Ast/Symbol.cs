@@ -155,6 +155,24 @@ internal sealed class Symbol
         _data = other._data;
     }
 
+    /// <summary>Returns true when the symbol is a module whose name denotes an ambient module.</summary>
+    internal bool IsExternalModule()
+    {
+        return (Flags() & SymbolFlags.Module) != 0 && Ast.IsAmbientModuleSymbolName(Name());
+    }
+
+    /// <summary>Returns true when the symbol's value declaration carries the static modifier.</summary>
+    internal bool IsStatic()
+    {
+        var valueDeclaration = ValueDeclaration();
+        if (valueDeclaration is null)
+        {
+            return false;
+        }
+
+        return (valueDeclaration.ModifierFlags() & ModifierFlags.Static) != 0;
+    }
+
     /// <summary>Returns the cached atomic ID without allocating one.</summary>
     internal ulong GetCachedId() => Volatile.Read(ref _id);
 
@@ -171,6 +189,52 @@ internal sealed class Symbol
         }
 
         return Flags();
+    }
+}
+
+internal static partial class Ast
+{
+    /// <summary>
+    /// Returns the owning file of a published binder symbol, or null for a non-file-owned
+    /// symbol even when it borrows declarations from a file. Only the first declaration's
+    /// AST parents are searched when recovering ownership.
+    /// </summary>
+    internal static SourceFile? GetSourceFileOfSymbol(Symbol symbol)
+    {
+        DebugAssert(symbol is not null, "Expected a symbol");
+        if ((symbol.Flags() & SymbolFlags.Transient) != 0)
+        {
+            return null;
+        }
+
+        var declarations = symbol.Declarations();
+        if (declarations is null || declarations.Length == 0)
+        {
+            // A class's implicit prototype has no declaration of its own.
+            DebugAssert((symbol.Flags() & SymbolFlags.Prototype) != 0, "File-bound symbol has no declarations");
+            var parent = symbol.Parent();
+            DebugAssert(parent is not null && (parent.Flags() & SymbolFlags.Class) != 0, "Prototype has no declaring class");
+            symbol = parent!;
+            DebugAssert((symbol.Flags() & SymbolFlags.Transient) == 0, "Prototype parent is not file-bound");
+            declarations = symbol.Declarations();
+            DebugAssert(declarations is not null && declarations.Length != 0, "Prototype parent has no declarations");
+        }
+
+        var file = GetSourceFileOfNode(declarations![0]);
+        DebugAssert(file is not null, "File-bound declaration has no source file");
+        return file!;
+    }
+
+    /// <summary>Returns a symbol's private-identifier declaration name or its stored symbol name.</summary>
+    internal static string SymbolName(Symbol symbol)
+    {
+        var valueDeclaration = symbol.ValueDeclaration();
+        if (valueDeclaration is not null && IsPrivateIdentifierClassElementDeclaration(valueDeclaration))
+        {
+            return ((PrivateIdentifier)((INamedMemberBase)valueDeclaration).Name!).Text;
+        }
+
+        return symbol.Name();
     }
 }
 

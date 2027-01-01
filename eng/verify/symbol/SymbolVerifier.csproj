@@ -12,13 +12,39 @@
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/Ids.cs" Link="Ast/Ids.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/Symbol.cs" Link="Ast/Symbol.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/SymbolTable.cs" Link="Ast/SymbolTable.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/SymbolUtilities.cs" Link="Ast/SymbolUtilities.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/SymbolFlags.cs" Link="Ast/SymbolFlags.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/CheckFlags.cs" Link="Ast/CheckFlags.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/Node.cs" Link="Ast/Node.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/ModifierFlags.cs" Link="Ast/ModifierFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/TokenFlags.cs" Link="Ast/TokenFlags.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindPredicates.cs" Link="Ast/KindPredicates.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/SourceFile.cs" Link="Ast/SourceFile.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ParseOptions.cs" Link="Ast/ParseOptions.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Generated/AstNodeInterfaces.g.cs" Link="Ast/Generated/AstNodeInterfaces.g.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Generated/CoreNodeTypes.g.cs" Link="Ast/Generated/CoreNodeTypes.g.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Generated/CoreNodeFactory.g.cs" Link="Ast/Generated/CoreNodeFactory.g.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Generated/CoreNodeGuards.g.cs" Link="Ast/Generated/CoreNodeGuards.g.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/ModuleKind.cs" Link="ModuleKind.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/RootedPath.cs" Link="TsPath/RootedPath.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/RootedFilePath.cs" Link="TsPath/RootedFilePath.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/RootedDirectoryPath.cs" Link="TsPath/RootedDirectoryPath.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/PathKey.cs" Link="TsPath/PathKey.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/PathText.cs" Link="TsPath/PathText.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/Path.cs" Link="TsPath/Path.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/CaseSensitivity.cs" Link="TsPath/CaseSensitivity.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/RelativePath.cs" Link="TsPath/RelativePath.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/RootedRelations.cs" Link="TsPath/RootedRelations.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/ModuleSpecifier.cs" Link="TsPath/ModuleSpecifier.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/Extension.cs" Link="TsPath/Extension.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/ExtensionRewrite.cs" Link="TsPath/ExtensionRewrite.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/FileSpec.cs" Link="TsPath/FileSpec.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/DynamicPath.cs" Link="TsPath/DynamicPath.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/IgnoredPaths.cs" Link="TsPath/IgnoredPaths.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/TsPath/SourceMapLocation.cs" Link="TsPath/SourceMapLocation.cs" />
   </ItemGroup>
 </Project>
