@@ -2,7 +2,8 @@
 // .reference/TypeScript/tsc/internal/parser/parser.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: moved parser diagnostic entry points to Parser.Diagnostics,
-// connected them to the mainline diagnostic recorder, and restored parser storage lengths on rewind.
+// connected them to the mainline diagnostic recorder, restored parser storage lengths on rewind,
+// and cached the per-parser immediate-child parent visitor delegate.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -33,8 +34,17 @@ internal partial class Parser
     internal bool HasParseError;
     internal int IdentifierCount;
     internal Node? CurrentParent;
+    internal readonly Visitor SetParentFromContextVisitor;
     internal Node? CommonJSModuleIndicator;
     internal bool JSDocHasCommonJSConstruct;
+
+    /// <summary>
+    /// Initializes a parser and binds its immediate-child parent visitor once for this instance.
+    /// </summary>
+    internal Parser()
+    {
+        SetParentFromContextVisitor = SetParentFromContext;
+    }
 
     /// <summary>
     /// Resets the scanner and initializes parser state for the supplied source text.
@@ -622,7 +632,7 @@ internal partial class Parser
     internal void OverrideParentInImmediateChildren(Node node)
     {
         CurrentParent = node;
-        node.ForEachChild(SetParentFromContext);
+        node.ForEachChild(SetParentFromContextVisitor);
         CurrentParent = null;
     }
 

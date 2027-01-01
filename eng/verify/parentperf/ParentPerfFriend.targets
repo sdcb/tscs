@@ -1,0 +1,9 @@
+<!--
+  Apache-2.0 modifications: grants ParentPerfVerifier access to the real internal
+  parser solely for this build-scoped verification project reference.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="ParentPerfVerifier" />
+  </ItemGroup>
+</Project>

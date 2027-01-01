@@ -1,0 +1,27 @@
+{
+  "assemblyName": "ParentPerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "parser/utilities.go",
+    "tspath/path.go",
+    "tspath/pathkey.go",
+    "tspath/rooted_path.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/upstream-oracle/parentperf_oracle_test.go"
+  ],
+  "supportsAot": false
+}
