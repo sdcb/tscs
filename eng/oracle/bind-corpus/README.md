@@ -22,6 +22,8 @@ with `[assembly: InternalsVisibleTo("BindCorpusProbe")]`.
   classifier, JSON Lines report writer, and aggregate summary writer.
 - `run-bind-corpus.ps1`: lock-checked Release builder and runner using the
   shared `eng/oracle/parse-corpus` manifests and manifest verifier.
+- `BASELINE.md`: reproducible 282-file baseline, observed failure classes, and
+  the next binder slice to implement.
 
 All source and documentation comments are in English. Modified files carry an
 Apache-2.0 modifications notice. Build outputs and reports remain under ignored
