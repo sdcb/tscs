@@ -1,0 +1,52 @@
+# Checker type core verification
+
+Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2
+(commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`) for the TypeScriptCS port.
+
+This verifier exercises the checker type contract against the real
+`TypeScriptCS.Core` assembly and the pinned Go `checker` package. It covers:
+
+- 32-bit `TypeId` and `SignatureId` storage and wrapping checker counters.
+- All 20 concrete casts, all embedded-base casts, reference identity, mutation
+  independence, and invalid-cast failures.
+- `Type`, `TypeBase`, intrinsic, literal, unique symbol, object, tuple,
+  interface, union, intersection, index, template, string-mapping, substitution,
+  type-parameter, and conditional storage contracts.
+- Literal value formatting for strings, numbers, booleans, bigint, enum nils,
+  escapes, Unicode, and panic behavior.
+- Value/type symbol links, lazy extra allocation, node links, nil aliases,
+  `TypePredicate`, `IndexInfo`, and nil-versus-empty slice behavior.
+
+The Go oracle is compiled with Go 1.27.4 (`GOWORK=off`, `GOPROXY=off`) using a
+temporary `-overlay` JSON file. The overlay adds `oracle_hook.go` to the upstream
+`checker` package only in the Go build's virtual filesystem, so the hook can call
+the real unexported constructors without modifying the read-only upstream tree.
+No reflection or dynamic code is used by the C# verifier.
+
+Run from the repository root:
+
+```powershell
+dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false --disable-build-servers
+dotnet build eng/verify/checkertypes/CheckerTypesVerifier.csproj -c Release -m:1 -nr:false --disable-build-servers
+dotnet eng/verify/checkertypes/bin/Release/net11.0/CheckerTypesVerifier.dll --upstream .reference/TypeScript/tsc/internal
+```
+
+The temporary module is created under the system temp directory and removed
+after the run.
+
+## Deferred dependency seams
+
+The following members require types owned by later checker slices and remain
+extension points on the partial classes:
+
+- `TypeMapper`-backed fields and `Type.Mapper()`, including mapper fields on
+  `ValueSymbolLinks`, `ObjectType`, `LazyState`, `TypeParameter`, and
+  `ConditionalType`, plus mapper-dependent conditional/reference factories.
+- `CacheHashKey`-backed instantiation maps on `TypeAliasLinks`, `ObjectType`,
+  and `ConditionalRoot`.
+- `Signature`-backed structured-type extras, signature accessors, interface
+  declared signatures, `SignatureLinks`, and `NewAnonymousType`.
+- Lazy member resolution (`StructuredType.Properties`, member lookup, and lazy
+  property materialization) that depends on the mapper slice.
+- `Ast.EntityName`-backed JSX factory fields on `SourceFileLinks` and the
+  evaluator-backed `EnumMemberLinks` model.
