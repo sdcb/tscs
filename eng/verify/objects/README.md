@@ -15,6 +15,13 @@ including node kind, UTF-8 byte range, flags, literal text and token flags,
 parent kind, object/array `MultiLine`, list location/nil/trailing-comma
 metadata, and property modifier flags.
 
+Seven malformed-input cases compare ordered production parser diagnostics with
+the Go oracle by numeric code and UTF-8 byte range, together with the recovered
+AST and `ThisNodeHasError` flags. They cover missing array and object closing
+delimiters at EOF, missing-comma recovery within a literal and into a following
+statement, Unicode byte offsets, same-offset diagnostic deduplication across
+nested literals, and multiple distinct diagnostics in source order.
+
 The cases cover empty and multiline literals, array elisions and trailing
 commas, nested literals, spread elements and spread assignments, shorthand and
 defaulted shorthand properties, ordinary and computed property names, string /
@@ -66,12 +73,13 @@ member by routing computed keys through
 `ParseComputedPropertyNameWithExpression`; object binding patterns with
 computed names still await delegation from the shared Types entry point.
 
-Until the shared matching-bracket helper and parser diagnostic storage are
-integrated, this slice consumes closing delimiters through the existing
-`ParseExpected` path. Malformed input therefore throws the expected-token
-diagnostic, while the upstream related opening-bracket diagnostic is not yet
-attached and the generic matching-bracket helper is left to its adjacent parser
-slice.
+This slice consumes closing delimiters through the production `ParseExpected`
+path, which records real parser diagnostics through `ParseErrorAtRange` with
+upstream deduplication and recovery semantics. Malformed input therefore returns
+a recovered AST with `ThisNodeHasError` and ordered production diagnostics; the
+verifier checks those diagnostics against Go instead of expecting an exception.
+The upstream related opening-bracket diagnostic and the generic matching-bracket
+helper remain responsibilities of the adjacent shared parser slice.
 
 Run from the repository root:
 

@@ -1,7 +1,7 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
 // Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
 // Apache-2.0 modifications: object/array literal verifier that calls the locked upstream Go
-// parser and emits node, list, multiline, modifier, and parent metadata as JSON.
+// parser and emits node, list, multiline, modifier, parent, and ordered diagnostic metadata as JSON.
 package main
 
 import (
@@ -20,7 +20,14 @@ type oracleRequest struct {
 }
 
 type oracleResponse struct {
-	Trees [][]oracleNode `json:"trees"`
+	Trees       [][]oracleNode       `json:"trees"`
+	Diagnostics [][]oracleDiagnostic `json:"diagnostics"`
+}
+
+type oracleDiagnostic struct {
+	Code int `json:"code"`
+	Pos  int `json:"pos"`
+	End  int `json:"end"`
 }
 
 type oracleNode struct {
@@ -55,12 +62,24 @@ func main() {
 		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
 	}
 
-	response := oracleResponse{Trees: make([][]oracleNode, len(request.Sources))}
+	response := oracleResponse{
+		Trees:       make([][]oracleNode, len(request.Sources)),
+		Diagnostics: make([][]oracleDiagnostic, len(request.Sources)),
+	}
 	for index, sourceText := range request.Sources {
 		source := parser.ParseSourceFile(opts, sourceText, core.ScriptKindTS)
 		nodes := make([]oracleNode, 0, 64)
 		walk(source.AsNode(), &nodes)
 		response.Trees[index] = nodes
+		diagnostics := make([]oracleDiagnostic, 0)
+		for _, diagnostic := range source.Diagnostics() {
+			diagnostics = append(diagnostics, oracleDiagnostic{
+				Code: int(diagnostic.Code()),
+				Pos:  diagnostic.Pos(),
+				End:  diagnostic.End(),
+			})
+		}
+		response.Diagnostics[index] = diagnostics
 	}
 
 	if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
