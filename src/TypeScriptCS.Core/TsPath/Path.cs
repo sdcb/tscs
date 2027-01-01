@@ -6,6 +6,7 @@
 // path behavior.
 
 using System.Text;
+using StringUtilities = global::TypeScriptCS.StringUtil.StringUtil;
 
 namespace TypeScriptCS.TsPath;
 
@@ -758,7 +759,7 @@ public static partial class TsPath
             }
             else
             {
-                builder.Append(PathText.GoToLower(rune).ToString());
+                builder.Append(StringUtilities.GoToLower(rune).ToString());
             }
         }
 

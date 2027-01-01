@@ -2,11 +2,12 @@
 // internal/tspath/path.go and internal/stringutil/compare.go.
 // Copyright (c) Microsoft Corporation.
 // Licensed under the Apache License, Version 2.0.
-// Modified for TypeScriptCS: C# translation and explicit UTF-8 byte semantics
-// independent of the host operating system and process culture.
+// Modified for TypeScriptCS: C# translation, explicit UTF-8 byte semantics, and
+// delegation of Go Unicode casing to the shared StringUtil implementation.
 
 using System.Buffers;
 using System.Text;
+using StringUtilities = global::TypeScriptCS.StringUtil.StringUtil;
 
 namespace TypeScriptCS.TsPath;
 
@@ -199,104 +200,11 @@ internal static class PathText
 
     /// <summary>Matches Go stringutil.CompareStringsCaseInsensitive.</summary>
     public static int CompareCaseInsensitive(string left, string right)
-    {
-        if (string.Equals(left, right, StringComparison.Ordinal))
-        {
-            return 0;
-        }
+        => (int)StringUtilities.CompareStringsCaseInsensitive(left, right);
 
-        var leftRunes = left.EnumerateRunes();
-        var rightRunes = right.EnumerateRunes();
-        while (true)
-        {
-            var hasLeft = leftRunes.MoveNext();
-            var hasRight = rightRunes.MoveNext();
-            if (!hasLeft || !hasRight)
-            {
-                return hasLeft ? 1 : hasRight ? -1 : 0;
-            }
-
-            var leftLower = GoToLower(leftRunes.Current).Value;
-            var rightLower = GoToLower(rightRunes.Current).Value;
-            if (leftLower != rightLower)
-            {
-                return leftLower < rightLower ? -1 : 1;
-            }
-        }
-    }
-
-    /// <summary>Matches Go strings.EqualFold for valid Unicode scalar values.</summary>
+    /// <summary>Matches Go strings.EqualFold through shared StringUtil.</summary>
     public static bool EqualsCaseInsensitive(string left, string right)
-    {
-        if (string.Equals(left, right, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var leftRunes = left.EnumerateRunes();
-        var rightRunes = right.EnumerateRunes();
-        while (true)
-        {
-            var hasLeft = leftRunes.MoveNext();
-            var hasRight = rightRunes.MoveNext();
-            if (!hasLeft || !hasRight)
-            {
-                return !hasLeft && !hasRight;
-            }
-
-            if (FoldKey(leftRunes.Current.Value) == FoldKey(rightRunes.Current.Value))
-            {
-                continue;
-            }
-
-            return false;
-        }
-    }
-
-    /// <summary>Matches Go unicode.ToLower, whose simple mapping folds U+0130 to i.</summary>
-    public static Rune GoToLower(Rune rune)
-        => rune.Value == 0x0130 ? new Rune('i') : Rune.ToLowerInvariant(rune);
-
-    /// <summary>
-    /// Returns the minimum scalar value in the simple case-fold orbit. The
-    /// .NET invariant single-rune upper/lower mappings provide the same simple
-    /// fold closure as Go unicode.SimpleFold without Turkish locale effects.
-    /// </summary>
-    internal static int FoldKey(int value)
-    {
-        // Orbits where Go's SimpleFold table connects characters that the .NET
-        // invariant single-rune mappings keep separate.
-        switch (value)
-        {
-            case 0x0345:
-            case 0x0399:
-            case 0x03B9:
-            case 0x1FBE:
-                return 0x0345;
-            case 0x00B5:
-            case 0x039C:
-            case 0x03BC:
-                return 0x00B5;
-            case 0x1C88:
-            case 0xA64A:
-            case 0xA64B:
-                return 0x1C88;
-        }
-
-        while (true)
-        {
-            var rune = new Rune(value);
-            var next = Math.Min(
-                value,
-                Math.Min(Rune.ToLowerInvariant(rune).Value, Rune.ToUpperInvariant(rune).Value));
-            if (next == value)
-            {
-                return value;
-            }
-
-            value = next;
-        }
-    }
+        => StringUtilities.EquateStringCaseInsensitive(left, right);
 
     public static bool EqualsNormalized(string left, string right) => string.Equals(left, right, StringComparison.Ordinal);
 
