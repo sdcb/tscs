@@ -596,5 +596,41 @@ func RunTSCSCheckDiagOracle() []string {
 	buildCheckDiagGlobalOracle(&lines)
 	buildCheckDiagSerializationOracle(&lines)
 	buildCheckDiagChainsOracle(&lines)
+	buildCheckDiagBasicObjectPrimitiveOracle(&lines)
 	return lines
+}
+
+// buildCheckDiagBasicObjectPrimitiveOracle emits the Go TS2322 observation for
+// an initialized empty anonymous object assigned to a primitive target.
+func buildCheckDiagBasicObjectPrimitiveOracle(lines *[]string) {
+	prepared := prepareCheckDiagFixture(`let value: number = "text";`, true)
+	objectType := prepared.checker.newAnonymousType(nil, nil, nil, nil, nil)
+	ok := prepared.checker.checkTypeAssignableTo(
+		objectType,
+		prepared.checker.stringType,
+		prepared.declaration,
+		nil,
+	)
+	emitCheckDiagBool(lines, "objectPrimitive.ok", ok)
+	emitCheckDiagList(
+		lines,
+		"objectPrimitive.stored",
+		prepared.checker.diagnostics.GetDiagnosticsForFile(prepared.file),
+	)
+
+	exactOptional := prepareCheckDiagFixture(`let value: number = "text";`, true)
+	exactOptional.checker.exactOptionalPropertyTypes = true
+	exactOptionalObjectType := exactOptional.checker.newAnonymousType(nil, nil, nil, nil, nil)
+	exactOptionalOK := exactOptional.checker.checkTypeAssignableTo(
+		exactOptionalObjectType,
+		exactOptional.checker.stringType,
+		exactOptional.declaration,
+		nil,
+	)
+	emitCheckDiagBool(lines, "objectPrimitive.exactOptional.ok", exactOptionalOK)
+	emitCheckDiagList(
+		lines,
+		"objectPrimitive.exactOptional.stored",
+		exactOptional.checker.diagnostics.GetDiagnosticsForFile(exactOptional.file),
+	)
 }

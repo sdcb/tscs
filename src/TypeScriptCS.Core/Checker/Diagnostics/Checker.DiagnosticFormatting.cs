@@ -7,7 +7,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: owns diagnostic type-name and suggestion selection only;
 // actual serialization, truncation, flags, and printing are delegated to the shared
-// Checker/TypeDisplay implementation.
+// Checker/TypeDisplay implementation. Empty anonymous objects receive the upstream
+// `{}` diagnostic spelling without widening general TypeDisplay support.
 
 using System;
 using System.Collections.Generic;
@@ -24,10 +25,10 @@ internal partial class Checker
     {
         string leftString = SymbolValueDeclarationIsContextSensitive(left.Symbol())
             ? throw UnsupportedDiagnosticNameAnalysis("context-sensitive symbol type display")
-            : TypeToString(left);
+            : TypeToStringForErrorDisplay(left);
         string rightString = SymbolValueDeclarationIsContextSensitive(right.Symbol())
             ? throw UnsupportedDiagnosticNameAnalysis("context-sensitive symbol type display")
-            : TypeToString(right);
+            : TypeToStringForErrorDisplay(right);
         if (string.Equals(leftString, rightString, StringComparison.Ordinal))
         {
             leftString = GetTypeNameForErrorDisplay(left);
@@ -39,7 +40,56 @@ internal partial class Checker
 
     /// <summary>Returns the fully qualified error-display name for a supported type.</summary>
     internal string GetTypeNameForErrorDisplay(Type type) =>
-        TypeToStringEx(type, null, TypeFormatFlags.UseFullyQualifiedType, null);
+        SerializationLevel < MaxSerializationLevel &&
+        IsBasicEmptyAnonymousObjectForDiagnostic(type)
+            ? "{}"
+            : TypeToStringEx(type, null, TypeFormatFlags.UseFullyQualifiedType, null);
+
+    /// <summary>
+    /// Returns the upstream diagnostic spelling of a basic empty anonymous object.
+    /// The primitive checker slice can allocate the object before members are resolved;
+    /// both that representation and an explicitly resolved empty member table display as `{}`.
+    /// </summary>
+    internal static bool IsBasicEmptyAnonymousObjectForDiagnostic(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Object) == 0 ||
+            type.Kind() != TypeKind.Object ||
+            (type.ObjectFlags() & ObjectFlags.Anonymous) == 0 ||
+            (type.ObjectFlags() & (ObjectFlags.Instantiated |
+                                   ObjectFlags.ObjectRestType |
+                                   ObjectFlags.JsxAttributes |
+                                   ObjectFlags.ObjectLiteralPatternWithComputedProperties |
+                                   ObjectFlags.JSLiteral |
+                                   ObjectFlags.ContainsSpread |
+                                   ObjectFlags.SingleSignatureType)) != 0 ||
+            type.Alias() is not null)
+        {
+            return false;
+        }
+
+        Symbol? symbol = type.SymbolValue;
+        if (symbol is not null &&
+            ((symbol.Flags() & (SymbolFlags.TypeLiteral | SymbolFlags.ObjectLiteral)) == 0 ||
+             (symbol.Members()?.Len() ?? 0) != 0 ||
+             (symbol.Exports()?.Len() ?? 0) != 0))
+        {
+            return false;
+        }
+
+        StructuredType data = type.AsStructuredType()
+            ?? throw new InvalidOperationException("Anonymous object type is not structured.");
+        return (data.Members?.Len() ?? 0) == 0 &&
+               (data.PropertiesData?.Length ?? 0) == 0 &&
+               (data.CallSignatures()?.Length ?? 0) == 0 &&
+               (data.ConstructSignatures()?.Length ?? 0) == 0 &&
+               (data.GetIndexInfos()?.Length ?? 0) == 0;
+    }
+
+    private string TypeToStringForErrorDisplay(Type type) =>
+        SerializationLevel < MaxSerializationLevel &&
+        IsBasicEmptyAnonymousObjectForDiagnostic(type)
+            ? "{}"
+            : TypeToString(type);
 
     /// <summary>Ports the upstream context-sensitive symbol value-declaration test.</summary>
     internal bool SymbolValueDeclarationIsContextSensitive(Symbol? symbol)

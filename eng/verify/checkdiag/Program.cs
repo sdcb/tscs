@@ -43,7 +43,7 @@ internal static class Program
                 $"PASS checker diagnostics: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential lines cover parsed/bound TS2322/TS2820/TS2345/TS2678 reports, UTF-8 ranges, " +
                 "message chains, related information, suggestion/error/deferred routing, capture, deduplication, " +
-                "and sorting; " + boundaryChecks.ToString(CultureInfo.InvariantCulture) +
+                "basic object-to-primitive TS2322, and sorting; " + boundaryChecks.ToString(CultureInfo.InvariantCulture) +
                 " explicit boundary checks passed.");
             return 0;
         }
@@ -112,6 +112,7 @@ internal static class Program
         BuildGlobalRouting(lines);
         BuildSerializationSuppression(lines);
         BuildChains(lines);
+        BuildObjectPrimitive(lines);
         return lines;
     }
 
@@ -457,6 +458,39 @@ internal static class Program
                 mismatch.RelatedInfo?.ToArray()));
     }
 
+    private static void BuildObjectPrimitive(List<string> lines)
+    {
+        const string source = "let value: number = \"text\";";
+        (Checker checker, SourceFile file, Node declaration, _, _) =
+            PrepareFixture(source, strictNullChecks: true);
+        CheckerType objectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        bool ok = checker.CheckTypeAssignableTo(
+            objectType,
+            checker.StringType!,
+            declaration,
+            null);
+        Emit(lines, "objectPrimitive.ok", ok);
+        EmitDiagnostics(
+            lines,
+            "objectPrimitive.stored",
+            checker.Diagnostics.GetDiagnosticsForFile(file));
+
+        (Checker exactOptionalChecker, SourceFile exactOptionalFile, Node exactOptionalDeclaration, _, _) =
+            PrepareFixture(source, strictNullChecks: true);
+        exactOptionalChecker.ExactOptionalPropertyTypes = true;
+        CheckerType exactOptionalObjectType = exactOptionalChecker.NewObjectType(ObjectFlags.Anonymous, null);
+        bool exactOptionalOk = exactOptionalChecker.CheckTypeAssignableTo(
+            exactOptionalObjectType,
+            exactOptionalChecker.StringType!,
+            exactOptionalDeclaration,
+            null);
+        Emit(lines, "objectPrimitive.exactOptional.ok", exactOptionalOk);
+        EmitDiagnostics(
+            lines,
+            "objectPrimitive.exactOptional.stored",
+            exactOptionalChecker.Diagnostics.GetDiagnosticsForFile(exactOptionalFile));
+    }
+
     private static int VerifyExplicitBoundaries()
     {
         (Checker checker, SourceFile file, Node declaration, _, _) =
@@ -480,9 +514,24 @@ internal static class Program
             () => checker.TypeToString(rawIntersection),
             "Intersection display reduction");
         count++;
-        ExpectUnsupported(
-            () => checker.CheckTypeAssignableTo(objectType, checker.StringType!, declaration, null),
-            "object-to-primitive shortcut");
+        bool basicObjectAssignable = checker.CheckTypeAssignableTo(
+            objectType,
+            checker.StringType!,
+            declaration,
+            null);
+        Diagnostic[]? basicObjectDiagnostics = checker.Diagnostics.GetDiagnosticsForFile(file);
+        if (basicObjectAssignable ||
+            basicObjectDiagnostics is not { Length: 1 } ||
+            basicObjectDiagnostics[0].Code() != DiagnosticMessages.Type0IsNotAssignableToType1.Code ||
+            !string.Equals(
+                basicObjectDiagnostics[0].ToString(),
+                DiagnosticMessages.Type0IsNotAssignableToType1.Format("{}", "string"),
+                StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                "Basic empty anonymous object assignability did not report TS2322 for '{}' to 'string'.");
+        }
+
         count++;
         var reporter = new RelationDiagnosticReporter(checker, checker.AssignableRelation, declaration);
         ExpectUnsupported(
@@ -491,6 +540,35 @@ internal static class Program
                 objectType,
                 checker.StringType!,
                 objectType,
+                null),
+            "structured object, generic, or JSX relation diagnostics");
+        count++;
+        CheckerType structuredType = checker.NewObjectType(ObjectFlags.Interface, null);
+        ExpectUnsupported(
+            () => checker.CheckTypeAssignableTo(structuredType, checker.StringType!, declaration, null),
+            "structured object, generic, or JSX relation diagnostics");
+        count++;
+        CheckerType instantiableType = checker.NewTypeParameter(null);
+        var instantiableReporter = new RelationDiagnosticReporter(checker, checker.AssignableRelation, declaration);
+        ExpectUnsupported(
+            () => instantiableReporter.ReportErrorResults(
+                instantiableType,
+                checker.StringType!,
+                instantiableType,
+                checker.StringType!,
+                null),
+            "structured object, generic, or JSX relation diagnostics");
+        count++;
+        CheckerType jsxAttributesType = checker.NewObjectType(
+            ObjectFlags.Anonymous | ObjectFlags.JsxAttributes,
+            null);
+        var jsxReporter = new RelationDiagnosticReporter(checker, checker.AssignableRelation, declaration);
+        ExpectUnsupported(
+            () => jsxReporter.ReportErrorResults(
+                jsxAttributesType,
+                checker.StringType!,
+                jsxAttributesType,
+                checker.StringType!,
                 null),
             "structured object, generic, or JSX relation diagnostics");
         count++;
