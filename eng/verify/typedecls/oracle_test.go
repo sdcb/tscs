@@ -97,10 +97,11 @@ type oracleState struct {
 }
 
 type oracleCaseResult struct {
-	Name        string             `json:"name"`
-	Node        *oracleNode        `json:"node"`
-	State       oracleState        `json:"state"`
-	Diagnostics []oracleDiagnostic `json:"diagnostics"`
+	Name             string             `json:"name"`
+	Node             *oracleNode        `json:"node"`
+	State            oracleState        `json:"state"`
+	ParseDiagnostics []oracleDiagnostic `json:"parseDiagnostics"`
+	JSDiagnostics    []oracleDiagnostic `json:"jsDiagnostics"`
 }
 
 func TestTSCSTypeDeclsOracle(t *testing.T) {
@@ -132,16 +133,17 @@ func TestTSCSTypeDeclsOracle(t *testing.T) {
 
 		seen := make(map[*ast.Node]bool)
 		treeCount, parentsValid := inspectTypeDeclsTree(node, nil, seen)
-		diagnostics := make([]oracleDiagnostic, 0, len(p.diagnostics)+len(p.jsDiagnostics))
+		parseDiagnostics := make([]oracleDiagnostic, 0, len(p.diagnostics))
 		for _, diagnostic := range p.diagnostics {
-			diagnostics = append(diagnostics, oracleDiagnostic{
+			parseDiagnostics = append(parseDiagnostics, oracleDiagnostic{
 				Code: int(diagnostic.Code()),
 				Pos:  diagnostic.Pos(),
 				End:  diagnostic.End(),
 			})
 		}
+		jsDiagnostics := make([]oracleDiagnostic, 0, len(p.jsDiagnostics))
 		for _, diagnostic := range p.jsDiagnostics {
-			diagnostics = append(diagnostics, oracleDiagnostic{
+			jsDiagnostics = append(jsDiagnostics, oracleDiagnostic{
 				Code: int(diagnostic.Code()),
 				Pos:  diagnostic.Pos(),
 				End:  diagnostic.End(),
@@ -167,7 +169,8 @@ func TestTSCSTypeDeclsOracle(t *testing.T) {
 				TreeCount:                   treeCount,
 				ParentsValid:                parentsValid,
 			},
-			Diagnostics: diagnostics,
+			ParseDiagnostics: parseDiagnostics,
+			JSDiagnostics:    jsDiagnostics,
 		})
 	}
 

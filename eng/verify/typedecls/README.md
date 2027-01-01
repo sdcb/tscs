@@ -14,10 +14,11 @@ expressions, JavaScript declaration diagnostics, and UTF-8 byte offsets.
 
 The verifier uses the unique `TypeDeclsVerifier` assembly identity and checks production parser
 paths directly. Every valid fixture is compared with the real Go AST and parser state, including
-speculative node counts; diagnostic fixtures compare every Go parser and JavaScript diagnostic code
-and UTF-8 byte span in order, including `TS1477` for `A<B>.C`, plus the recovered AST and full parser
-state. JavaScript declaration diagnostics are aggregated from the separate parser and JS diagnostic
-storages to match the Go oracle while preserving Go's `HasParseError` behavior.
+speculative node counts. Diagnostic fixtures compare the Go parser's diagnostics and JavaScript
+diagnostics as separate ordered streams, checking every code and UTF-8 byte span, including
+`TS1477` for `A<B>.C`, plus the recovered AST and full parser state. The C# side snapshots
+`Parser.ParseDiagnostics` and `Parser.JSDiagnostics` directly so JavaScript declaration diagnostics
+remain distinct while preserving Go's `HasParseError` behavior.
 
 From the repository root:
 
@@ -32,6 +33,6 @@ dotnet eng/verify/typedecls/bin/Release/net11.0/TypeDeclsVerifier.dll --upstream
 The verifier creates a temporary Go overlay, runs the upstream parser test package with
 `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`, and removes the temporary overlay directory
 after reading the oracle output. It compares AST fields, parser state, node and identifier counts,
-parent identity, first parser/JavaScript diagnostic spans, and direct production parser entry
+parent identity, ordered parse and JavaScript diagnostic streams, and direct production parser entry
 checks. The dedicated `TypeDeclsVerifier` internals grant lives
 in `Parser/TypeDeclsVerificationAccess.cs`.

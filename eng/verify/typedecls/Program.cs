@@ -44,7 +44,8 @@ internal static class Program
         internal string Message { get; init; } = "";
         internal Snapshot? Node { get; init; }
         internal StateSnapshot? State { get; init; }
-        internal List<DiagnosticSnapshot> Diagnostics { get; init; } = [];
+        internal List<DiagnosticSnapshot> ParseDiagnostics { get; init; } = [];
+        internal List<DiagnosticSnapshot> JSDiagnostics { get; init; } = [];
     }
 
     private sealed class OracleCaseResult
@@ -52,7 +53,8 @@ internal static class Program
         public string Name { get; set; } = "";
         public Snapshot? Node { get; set; }
         public StateSnapshot State { get; set; } = new();
-        public List<OracleDiagnostic> Diagnostics { get; set; } = [];
+        public List<OracleDiagnostic> ParseDiagnostics { get; set; } = [];
+        public List<OracleDiagnostic> JSDiagnostics { get; set; } = [];
     }
 
     private sealed class OracleDiagnostic
@@ -245,7 +247,7 @@ internal static class Program
             await Console.Out.WriteLineAsync(
                 "PASS type declarations: "
                 + $"{validCount} Go-oracle AST/state comparisons (ASCII and UTF-8 byte offsets, modifiers, JSDoc flags, type parameters, type literals, interface members, heritage clauses, parent identity), "
-                + $"{diagnosticCount} diagnostic-sequence and recovery-state comparisons, "
+                + $"{diagnosticCount} recovery-state comparisons with ordered parse and JavaScript diagnostic streams, "
                 + "and direct production parser entry checks.");
             return 0;
         }
@@ -353,14 +355,16 @@ internal static class Program
                 TreeCount = treeCount,
                 ParentsValid = true,
             };
-            List<DiagnosticSnapshot> diagnostics = SnapshotDiagnostics(parser, fixture.Source);
+            List<DiagnosticSnapshot> parseDiagnostics = SnapshotDiagnostics(parser.ParseDiagnostics);
+            List<DiagnosticSnapshot> jsDiagnostics = SnapshotDiagnostics(parser.JSDiagnostics);
 
             return new CSharpResult
             {
                 Status = "ok",
                 Node = SnapshotNode(node),
                 State = state,
-                Diagnostics = diagnostics,
+                ParseDiagnostics = parseDiagnostics,
+                JSDiagnostics = jsDiagnostics,
             };
         }
         catch (Exception exception)
@@ -420,20 +424,8 @@ internal static class Program
         }
     }
 
-    private static List<DiagnosticSnapshot> SnapshotDiagnostics(Parser parser, string sourceText)
+    private static List<DiagnosticSnapshot> SnapshotDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
     {
-        var sourceFile = (SourceFile)parser.Factory.NewSourceFile(
-            default,
-            sourceText,
-            statements: null,
-            endOfFileToken: null);
-        parser.FinishSourceFile(sourceFile, isDeclarationFile: false);
-        IEnumerable<Diagnostic> diagnostics = sourceFile.Diagnostics() ?? [];
-        if (sourceFile.JSDiagnostics() is { } jsDiagnostics)
-        {
-            diagnostics = diagnostics.Concat(jsDiagnostics);
-        }
-
         return diagnostics
             .Select(diagnostic => new DiagnosticSnapshot
             {
@@ -935,8 +927,18 @@ internal static class Program
         {
             case CaseMode.Valid:
                 Require(actual.Status == "ok", $"{fixture.Name}: C# parse failed: {actual.Message}");
-                Require(oracle.Diagnostics.Count == 0, $"{fixture.Name}: Go reported {oracle.Diagnostics.Count} diagnostics");
-                Require(actual.Diagnostics.Count == 0, $"{fixture.Name}: C# reported {actual.Diagnostics.Count} diagnostics");
+                Require(
+                    oracle.ParseDiagnostics.Count == 0,
+                    $"{fixture.Name}: Go reported {oracle.ParseDiagnostics.Count} parse diagnostics");
+                Require(
+                    oracle.JSDiagnostics.Count == 0,
+                    $"{fixture.Name}: Go reported {oracle.JSDiagnostics.Count} JavaScript diagnostics");
+                Require(
+                    actual.ParseDiagnostics.Count == 0,
+                    $"{fixture.Name}: C# reported {actual.ParseDiagnostics.Count} parse diagnostics");
+                Require(
+                    actual.JSDiagnostics.Count == 0,
+                    $"{fixture.Name}: C# reported {actual.JSDiagnostics.Count} JavaScript diagnostics");
                 Require(oracle.State.ParentsValid, $"{fixture.Name}: Go parent validation failed");
                 RequireJsonEqual(oracle.Node, actual.Node, $"{fixture.Name} AST");
                 RequireJsonEqual(oracle.State, actual.State, $"{fixture.Name} parser state");
@@ -944,27 +946,47 @@ internal static class Program
 
             case CaseMode.Diagnostic:
                 Require(actual.Status == "ok", $"{fixture.Name}: C# parse failed during diagnostic recovery: {actual.Message}");
-                Require(oracle.Diagnostics.Count != 0, $"{fixture.Name}: Go did not report a diagnostic");
                 Require(
-                    actual.Diagnostics.Count == oracle.Diagnostics.Count,
-                    $"{fixture.Name}: diagnostic count mismatch, Go={oracle.Diagnostics.Count}, C#={actual.Diagnostics.Count}");
-                for (int diagnosticIndex = 0; diagnosticIndex < oracle.Diagnostics.Count; diagnosticIndex++)
-                {
-                    OracleDiagnostic oracleDiagnostic = oracle.Diagnostics[diagnosticIndex];
-                    DiagnosticSnapshot actualDiagnostic = actual.Diagnostics[diagnosticIndex];
-                    Require(
-                        actualDiagnostic.Code == oracleDiagnostic.Code
-                        && actualDiagnostic.Pos == oracleDiagnostic.Pos
-                        && actualDiagnostic.End == oracleDiagnostic.End,
-                        $"{fixture.Name}: diagnostic {diagnosticIndex} mismatch, "
-                        + $"Go=TS{oracleDiagnostic.Code}@{oracleDiagnostic.Pos}..{oracleDiagnostic.End}, "
-                        + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}");
-                }
+                    oracle.ParseDiagnostics.Count + oracle.JSDiagnostics.Count != 0,
+                    $"{fixture.Name}: Go did not report a diagnostic");
+                VerifyDiagnosticStream(
+                    fixture.Name,
+                    "parse",
+                    oracle.ParseDiagnostics,
+                    actual.ParseDiagnostics);
+                VerifyDiagnosticStream(
+                    fixture.Name,
+                    "JavaScript",
+                    oracle.JSDiagnostics,
+                    actual.JSDiagnostics);
 
                 Require(oracle.State.ParentsValid, $"{fixture.Name}: Go parent validation failed");
                 RequireJsonEqual(oracle.Node, actual.Node, $"{fixture.Name} recovered AST");
                 RequireJsonEqual(oracle.State, actual.State, $"{fixture.Name} recovery parser state");
                 break;
+        }
+    }
+
+    private static void VerifyDiagnosticStream(
+        string fixtureName,
+        string streamName,
+        IReadOnlyList<OracleDiagnostic> expected,
+        IReadOnlyList<DiagnosticSnapshot> actual)
+    {
+        Require(
+            expected.Count == actual.Count,
+            $"{fixtureName}: {streamName} diagnostic count mismatch, Go={expected.Count}, C#={actual.Count}");
+        for (int diagnosticIndex = 0; diagnosticIndex < expected.Count; diagnosticIndex++)
+        {
+            OracleDiagnostic oracleDiagnostic = expected[diagnosticIndex];
+            DiagnosticSnapshot actualDiagnostic = actual[diagnosticIndex];
+            Require(
+                actualDiagnostic.Code == oracleDiagnostic.Code
+                && actualDiagnostic.Pos == oracleDiagnostic.Pos
+                && actualDiagnostic.End == oracleDiagnostic.End,
+                $"{fixtureName}: {streamName} diagnostic {diagnosticIndex} mismatch, "
+                + $"Go=TS{oracleDiagnostic.Code}@{oracleDiagnostic.Pos}..{oracleDiagnostic.End}, "
+                + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}");
         }
     }
 
