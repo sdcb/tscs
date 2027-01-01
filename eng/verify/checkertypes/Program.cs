@@ -28,7 +28,8 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
-                "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, guards, and links.");
+                "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, " +
+                "type references, type parameters, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -1059,6 +1060,188 @@ internal static class Program
         if (!DidPanic(() => _ = literals.CompareTypes(unionSA, looseChecker.StringType)))
         {
             throw new InvalidDataException("Comparing types from different checkers must fail.");
+        }
+
+        var references = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        references.InitializePrimitiveTypes();
+        Type refSA = references.GetStringLiteralType("a");
+        Type refN2 = references.GetNumberLiteralType(new Number(2));
+        Symbol refSymbol = Symbol.NewSymbol();
+        Type refTarget = references.NewObjectType(ObjectFlags.Interface, refSymbol);
+        InterfaceType refTargetInterface = refTarget.AsInterfaceType()!;
+        refTargetInterface.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type[] refArgs = [refSA, refN2];
+        Type createdReference = references.CreateTypeReference(refTarget, refArgs);
+        Emit("ref.flags", (uint)createdReference.Flags());
+        Emit("ref.objectFlags", (uint)createdReference.ObjectFlags());
+        Emit("ref.kind", (byte)createdReference.Kind());
+        Emit("ref.targetIdentity", ReferenceEquals(createdReference.Target(), refTarget));
+        Emit("ref.targetInterfaceIdentity", ReferenceEquals(createdReference.TargetInterfaceType(), refTargetInterface));
+        Emit("ref.symbolIdentity", ReferenceEquals(createdReference.Symbol(), refSymbol));
+        Type[]? refTypeArgs = references.GetTypeArguments(createdReference);
+        Emit("ref.argsCount", refTypeArgs?.Length ?? 0);
+        Emit("ref.arg0Identity", ReferenceEquals(refTypeArgs![0], refSA));
+        Emit("ref.arg1Identity", ReferenceEquals(refTypeArgs[1], refN2));
+        Emit("ref.cacheSize", refTargetInterface.Instantiations.Count);
+        Emit("ref.cacheIdentity", ReferenceEquals(references.CreateTypeReference(refTarget, [refSA, refN2]), createdReference));
+        Type refReversed = references.CreateTypeReference(refTarget, [refN2, refSA]);
+        Emit("ref.reversedDistinct", !ReferenceEquals(refReversed, createdReference));
+        Emit("ref.reversedArgs",
+            ReferenceEquals(references.GetTypeArguments(refReversed)![0], refN2) &&
+            ReferenceEquals(references.GetTypeArguments(refReversed)![1], refSA));
+        Emit("ref.cacheSizeTwo", refTargetInterface.Instantiations.Count);
+        Type refWithFlags = references.CreateTypeReferenceEx(refTarget, [refSA, refN2], ObjectFlags.NonInferrableType);
+        Emit("ref.cachedIgnoresNewFlags",
+            ReferenceEquals(refWithFlags, createdReference) && refWithFlags.ObjectFlags() == createdReference.ObjectFlags());
+        Type refOne = references.CreateTypeReferenceEx(refTarget, [refSA], ObjectFlags.ContainsWideningType);
+        Emit("ref.extraFlags", (uint)refOne.ObjectFlags());
+        Type refPropArg = references.NewIntrinsicTypeEx(
+            TypeFlags.String,
+            "prop",
+            ObjectFlags.ContainsWideningType | ObjectFlags.ContainsObjectOrArrayLiteral | ObjectFlags.NonInferrableType);
+        Type refProp = references.CreateTypeReference(refTarget, [refPropArg]);
+        Emit("ref.propagatingFlags", (uint)refProp.ObjectFlags());
+
+        Type nilRef = references.CreateTypeReference(refTarget, null);
+        Type emptyRef = references.CreateTypeReference(refTarget, []);
+        Emit("ref.nilEmptySame", ReferenceEquals(nilRef, emptyRef));
+        Emit("ref.nilArgsNil", nilRef.AsTypeReference()!.ResolvedTypeArguments is null);
+        Type refTarget2 = references.NewObjectType(ObjectFlags.Interface, null);
+        InterfaceType refTarget2Interface = refTarget2.AsInterfaceType()!;
+        refTarget2Interface.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type emptyFirstRef = references.CreateTypeReference(refTarget2, []);
+        Type[]? emptyFirstArgs = references.GetTypeArguments(emptyFirstRef);
+        Emit("ref.emptyFirstNonNil", emptyFirstArgs is not null);
+        Emit("ref.emptyFirstLength", emptyFirstArgs?.Length ?? -1);
+        Type refTarget2Ref = references.CreateTypeReference(refTarget2, [refSA, refN2]);
+        Emit("ref.perTargetIsolation", !ReferenceEquals(refTarget2Ref, createdReference));
+        Emit("ref.perTargetCache", refTarget2Interface.Instantiations.Count);
+
+        Type sharedTarget = references.NewObjectType(ObjectFlags.Interface, null);
+        sharedTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type[] sharedArgs = [refSA, refN2];
+        Type sharedRef = references.CreateTypeReference(sharedTarget, sharedArgs);
+        sharedArgs[0] = refPropArg;
+        Emit("ref.argsShare", ReferenceEquals(references.GetTypeArguments(sharedRef)![0], refPropArg));
+        Type tupleTarget = references.NewObjectType(ObjectFlags.Tuple, null);
+        tupleTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type tupleReference = references.CreateTypeReference(tupleTarget, [refSA]);
+        Emit("ref.tupleTargetIdentity", ReferenceEquals(tupleReference.TargetTupleType(), tupleTarget.AsTupleType()));
+        Emit("ref.tupleTargetInterface", ReferenceEquals(tupleReference.TargetInterfaceType(), tupleTarget.AsInterfaceType()));
+
+        Type sourceRef = createdReference;
+        sourceRef.ObjectFlagsValue |= ObjectFlags.MembersResolved;
+        Type cloneRef = references.CloneTypeReference(sourceRef);
+        Emit("clone.distinct", !ReferenceEquals(cloneRef, sourceRef));
+        Emit("clone.objectFlags", (uint)cloneRef.ObjectFlags());
+        Emit("clone.targetIdentity", ReferenceEquals(cloneRef.Target(), createdReference.Target()));
+        Emit("clone.args0Identity", ReferenceEquals(references.GetTypeArguments(cloneRef)![0], refSA));
+        Emit("clone.symbolIdentity", ReferenceEquals(cloneRef.Symbol(), createdReference.Symbol()));
+        Emit("clone.cacheUnchanged", refTargetInterface.Instantiations.Count);
+
+        references.EmptyGenericType = references.NewObjectType(ObjectFlags.Anonymous, null);
+        Emit("ref.tryEmptyGenericUnknown", ReferenceEquals(
+            references.TryCreateTypeReference(references.EmptyGenericType, [refSA]),
+            references.UnknownType));
+
+        var parameters = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        parameters.InitializePrimitiveTypes();
+        Type tpString = parameters.NewTypeParameter(Symbol.NewSymbol());
+        tpString.AsTypeParameter().Constraint = parameters.StringType;
+        Type tpUnconstrained = parameters.NewTypeParameter(null);
+        Emit("tp.constraint", ReferenceEquals(parameters.GetConstraintFromTypeParameter(tpString), parameters.StringType));
+        Emit("tp.constraintNonParameter", parameters.GetConstraintFromTypeParameter(parameters.StringType!) is null);
+        Emit("tp.constraintOrUnknown", ReferenceEquals(parameters.GetConstraintOrUnknownFromTypeParameter(tpString), parameters.StringType));
+        Emit("tp.constraintOrUnknownAbsent", ReferenceEquals(parameters.GetConstraintOrUnknownFromTypeParameter(tpUnconstrained), parameters.UnknownType));
+        Emit("tp.constraintOfTypeParameter", ReferenceEquals(parameters.GetConstraintOfTypeParameter(tpString), parameters.StringType));
+        Emit("tp.baseConstraint", ReferenceEquals(parameters.GetBaseConstraintOfType(tpString), parameters.StringType));
+        Emit("tp.baseConstraintCache", ReferenceEquals(tpString.AsTypeParameter().ResolvedBaseConstraint, parameters.StringType));
+        Emit("tp.baseConstraintOrType", ReferenceEquals(parameters.GetBaseConstraintOrType(tpUnconstrained), tpUnconstrained));
+        Emit("tp.unconstrainedNil", parameters.GetBaseConstraintOfType(tpUnconstrained) is null);
+        Emit("tp.constraintOfNonParameter", parameters.GetConstraintOfTypeParameter(parameters.StringType!) is null);
+        Emit("tp.constraintOfPrimitive", parameters.GetConstraintOfType(parameters.StringType!) is null);
+
+        Type tpChain = parameters.NewTypeParameter(null);
+        tpChain.AsTypeParameter().Constraint = tpString;
+        Emit("tp.chainConstraint", ReferenceEquals(parameters.GetConstraintOfType(tpChain), tpString));
+        Emit("tp.chainBaseConstraint", ReferenceEquals(parameters.GetBaseConstraintOfType(tpChain), parameters.StringType));
+        Emit("tp.chainCache", ReferenceEquals(tpChain.AsTypeParameter().ResolvedBaseConstraint, parameters.StringType));
+
+        Type tpUnionCore = parameters.GetUnionType([parameters.StringType!, parameters.NumberType!]);
+        Type tpUnionConstraint = parameters.NewTypeParameter(null);
+        tpUnionConstraint.AsTypeParameter().Constraint = tpUnionCore;
+        Emit("tp.unionConstraint", ReferenceEquals(parameters.GetBaseConstraintOfType(tpUnionConstraint), tpUnionCore));
+        Type tpUnionVariable = parameters.GetUnionType([tpString, parameters.NumberType!]);
+        Emit("tp.unionBaseMapped", ReferenceEquals(parameters.GetBaseConstraintOfType(tpUnionVariable), tpUnionCore));
+        Emit("tp.unionBaseCached", ReferenceEquals(tpUnionVariable.AsUnionType().ResolvedBaseConstraint, tpUnionCore));
+        Type rawTypeVariableIntersection = parameters.NewIntersectionType(ObjectFlags.None, [tpString, parameters.NumberType!]);
+        Type noSuperIntersection = parameters.GetIntersectionTypeEx(
+            [parameters.StringType!, refSA],
+            IntersectionFlags.NoSupertypeReduction,
+            null);
+        Type tpIntersectionConstraint = parameters.NewTypeParameter(null);
+        tpIntersectionConstraint.AsTypeParameter().Constraint = noSuperIntersection;
+        Emit("tp.intersectionConstraint", ReferenceEquals(parameters.GetBaseConstraintOfType(tpIntersectionConstraint), noSuperIntersection));
+        Emit("tp.typeVariableIntersectionBase", ReferenceEquals(parameters.GetBaseConstraintOfType(rawTypeVariableIntersection), parameters.NeverType));
+
+        Type tpCircularA = parameters.NewTypeParameter(null);
+        Type tpCircularB = parameters.NewTypeParameter(null);
+        tpCircularA.AsTypeParameter().Constraint = tpCircularB;
+        tpCircularB.AsTypeParameter().Constraint = tpCircularA;
+        Emit("tp.circularConstraint", parameters.GetConstraintOfTypeParameter(tpCircularA) is null);
+        Emit("tp.circularBase", parameters.GetBaseConstraintOfType(tpCircularA) is null);
+
+        Type tpDefault = parameters.NewTypeParameter(null);
+        tpDefault.AsTypeParameter().ResolvedDefaultType = parameters.NumberType;
+        Emit("tp.default", ReferenceEquals(parameters.GetDefaultFromTypeParameter(tpDefault), parameters.NumberType));
+        Emit("tp.defaultResolved", ReferenceEquals(parameters.GetResolvedTypeParameterDefault(tpDefault), parameters.NumberType));
+        Emit("tp.defaultAbsent", parameters.GetDefaultFromTypeParameter(tpString) is null);
+        Emit("tp.defaultNonParameter", parameters.GetDefaultFromTypeParameter(parameters.StringType!) is null);
+        Emit("tp.defaultTypeArgJS", ReferenceEquals(parameters.GetDefaultTypeArgumentType(true), parameters.AnyType));
+        Emit("tp.defaultTypeArgTS", ReferenceEquals(parameters.GetDefaultTypeArgumentType(false), parameters.UnknownType));
+        Emit("tp.minCountNil", parameters.GetMinTypeArgumentCount(null));
+        Emit("tp.minCountTwo", parameters.GetMinTypeArgumentCount([tpUnconstrained, tpString]));
+
+        Type tpDistributed = parameters.NewTypeParameter(null);
+        tpDistributed.AsTypeParameter().Constraint = parameters.StringType;
+        tpDistributed.AsTypeParameter().IsDistributed = true;
+        Emit("tp.nonDistributed", ReferenceEquals(Checker.GetNonDistributedTypeParameter(tpDistributed), parameters.StringType));
+        Emit("tp.nonDistributedRegular", ReferenceEquals(Checker.GetNonDistributedTypeParameter(tpUnconstrained), tpUnconstrained));
+        Emit("tp.actualDistributed", ReferenceEquals(parameters.GetActualTypeVariable(tpDistributed), parameters.StringType));
+        Emit("tp.actualRegular", ReferenceEquals(parameters.GetActualTypeVariable(tpUnconstrained), tpUnconstrained));
+        Type subDistributed = parameters.NewSubstitutionType(tpDistributed, parameters.StringType!);
+        Type subRegular = parameters.NewSubstitutionType(tpString, parameters.StringType!);
+        Emit("tp.actualSubstitutionDistributed", ReferenceEquals(parameters.GetActualTypeVariable(subDistributed), parameters.StringType));
+        Emit("tp.actualSubstitutionRegular", ReferenceEquals(parameters.GetActualTypeVariable(subRegular), tpString));
+        Type tpThis = parameters.NewTypeParameter(null);
+        tpThis.AsTypeParameter().Constraint = parameters.StringType;
+        tpThis.AsTypeParameter().IsThisTypeData = true;
+        Emit("tp.thisGuard", Checker.IsThisTypeParameter(tpThis));
+        Emit("tp.nonThisGuard", Checker.IsThisTypeParameter(tpString));
+
+        parameters.StringNumberSymbolType = parameters.GetUnionType(
+            [parameters.StringType!, parameters.NumberType!, parameters.ESSymbolType!]);
+        Type tpIndexType = parameters.NewIndexType(parameters.StringType!, IndexFlags.None);
+        Emit("tp.indexBase", ReferenceEquals(parameters.GetBaseConstraintOfType(tpIndexType), parameters.StringNumberSymbolType));
+        Type subUnknown = parameters.NewSubstitutionType(parameters.StringType!, parameters.UnknownType!);
+        Emit("tp.substitutionUnknownBase", ReferenceEquals(parameters.GetBaseConstraintOfType(subUnknown), parameters.StringType));
+        Type subConstrained = parameters.NewSubstitutionType(parameters.UnknownType!, parameters.StringType!);
+        Emit("tp.substitutionConstrainedBase", ReferenceEquals(parameters.GetBaseConstraintOfType(subConstrained), parameters.StringType));
+        Type coreUnionBase = parameters.GetBaseConstraintOfType(tpUnionCore)!;
+        Emit("tp.unionBaseIdentity", ReferenceEquals(coreUnionBase, tpUnionCore));
+        Emit("tp.unionBaseCacheIdentity", ReferenceEquals(tpUnionCore.AsUnionType().ResolvedBaseConstraint, tpUnionCore));
+        Type indexedUnchanged = parameters.NewIndexedAccessType(parameters.StringType!, parameters.NumberType!, AccessFlags.None);
+        Emit("tp.actualIndexedUnchanged", ReferenceEquals(parameters.GetActualTypeVariable(indexedUnchanged), indexedUnchanged));
+
+        if (!DidPanic(() => _ = references.CreateTypeReference(refSA, [refN2])))
+        {
+            throw new InvalidDataException("Creating a type reference from a non-interface target must fail.");
+        }
+
+        Type changedIndexed = parameters.NewIndexedAccessType(tpDistributed, parameters.NumberType!, AccessFlags.None);
+        if (!DidPanic(() => _ = parameters.GetActualTypeVariable(changedIndexed)))
+        {
+            throw new InvalidDataException("Reconstructing a changed indexed-access type variable must fail until indexed-access interning exists.");
         }
 
         return lines;

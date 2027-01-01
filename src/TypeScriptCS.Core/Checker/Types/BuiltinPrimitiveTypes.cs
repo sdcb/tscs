@@ -75,6 +75,7 @@ internal partial class Checker
     internal Type? ImplicitNeverType;
     internal Type? UnreachableNeverType;
     internal Type? NonPrimitiveType;
+    internal Type? StringNumberSymbolType;
     internal Type? UniqueLiteralType;
     internal Type? EmptyStringType;
     internal Type? ZeroType;

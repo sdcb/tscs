@@ -30,7 +30,10 @@ internal partial class ObjectType : StructuredType
     /// <summary>Target of an instantiated type.</summary>
     internal Type? TargetData;
 
-    // TypeMapper and CacheHashKey-backed instantiations are added by later slices.
+    // TypeMapper is added by the mapper slice.
+
+    /// <summary>Per-origin instantiation cache keyed by serialized type argument IDs.</summary>
+    internal Dictionary<CacheHashKey, Type>? Instantiations;
 
     internal override ObjectType? AsObjectType() => this;
 }

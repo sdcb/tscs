@@ -32,6 +32,15 @@ This verifier exercises the checker type contract against the real
   normalization, alias/flag cache keys, primitive-union intersection, union
   distribution/cross-products, and undefined/null union specializations.
 - `MapType`/`MapTypeEx` and regular literal mapping of union constituent lists.
+- Eager `TypeReference` creation and per-target instantiation caching via the
+  shared `CacheHashKey`, argument-order isolation, object-flag propagation,
+  nil-versus-empty argument lists, tuple/interface targets, reference cloning,
+  empty-generic erasure, and resolved type-argument access.
+- Type-parameter constraints and defaults, constraint chains, union/intersection
+  base constraints, circular constraint handling, index and substitution base
+  constraints, distributed parameters, this-type predicates, actual type
+  variables, and minimum type-argument counts through the shared
+  `Checker/Signatures` helper contract.
 - Shared `Checker.Links.CacheHashKey` and upstream key-builder byte streams for
   type-list, alias, origin, union, and intersection caches. The shared 128-bit key is filled
   with deterministic FNV-1a over those bytes until the external xxh3 digest is
@@ -82,6 +91,12 @@ extension points on the partial classes:
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those
   slices are available.
+- Deferred type references, mapper instantiation, permissive/restrictive mapper
+  caches, AST constraint/default type-node resolution, mapped/generic-tuple/
+  template/string-mapping/indexed-access/conditional base constraints, and
+  reconstruction of changed indexed-access variables fail explicitly until
+  their owning slices are present. Signature construction remains with the
+  independent `Checker/Signatures` slice.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not
   expected to equal xxh3 output.

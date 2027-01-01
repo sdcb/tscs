@@ -424,7 +424,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...)
+	return append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -1012,6 +1012,177 @@ func runIntersectionTypeOracle() []string {
 	regularRegularUnion := c.getRegularTypeOfLiteralType(rawRegularUnion)
 	emit("inter.regularUnion.unchangedIdentity", regularRegularUnion == rawRegularUnion)
 	emit("inter.regularUnion.unchangedCache", rawRegularUnion.AsUnionType().regularType == rawRegularUnion)
+
+	return lines
+}
+
+func runReferenceAndParameterOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(c)
+	sA := c.getStringLiteralType("a")
+	n2 := c.getNumberLiteralType(2)
+	symbol := ast.NewSymbol()
+	target := c.newObjectType(ObjectFlagsInterface, symbol)
+	targetInterface := target.AsInterfaceType()
+	targetInterface.instantiations = make(map[CacheHashKey]*Type)
+	args := []*Type{sA, n2}
+	refType := c.createTypeReference(target, args)
+	emit("ref.flags", uint32(refType.flags))
+	emit("ref.objectFlags", uint32(refType.objectFlags))
+	emit("ref.kind", uint8(refType.kind))
+	emit("ref.targetIdentity", refType.Target() == target)
+	emit("ref.targetInterfaceIdentity", refType.TargetInterfaceType() == targetInterface)
+	emit("ref.symbolIdentity", refType.Symbol() == symbol)
+	emit("ref.argsCount", len(c.getTypeArguments(refType)))
+	emit("ref.arg0Identity", c.getTypeArguments(refType)[0] == sA)
+	emit("ref.arg1Identity", c.getTypeArguments(refType)[1] == n2)
+	emit("ref.cacheSize", len(targetInterface.instantiations))
+	emit("ref.cacheIdentity", c.createTypeReference(target, []*Type{sA, n2}) == refType)
+	refReversed := c.createTypeReference(target, []*Type{n2, sA})
+	emit("ref.reversedDistinct", refReversed != refType)
+	emit("ref.reversedArgs", c.getTypeArguments(refReversed)[0] == n2 && c.getTypeArguments(refReversed)[1] == sA)
+	emit("ref.cacheSizeTwo", len(targetInterface.instantiations))
+	refWithFlags := c.createTypeReferenceEx(target, []*Type{sA, n2}, ObjectFlagsNonInferrableType)
+	emit("ref.cachedIgnoresNewFlags", refWithFlags == refType && refWithFlags.objectFlags == refType.objectFlags)
+	refOne := c.createTypeReferenceEx(target, []*Type{sA}, ObjectFlagsContainsWideningType)
+	emit("ref.extraFlags", uint32(refOne.objectFlags))
+	propArg := c.newIntrinsicTypeEx(
+		TypeFlagsString,
+		"prop",
+		ObjectFlagsContainsWideningType|ObjectFlagsContainsObjectOrArrayLiteral|ObjectFlagsNonInferrableType,
+	)
+	refProp := c.createTypeReference(target, []*Type{propArg})
+	emit("ref.propagatingFlags", uint32(refProp.objectFlags))
+
+	nilRef := c.createTypeReference(target, nil)
+	emptyRef := c.createTypeReference(target, []*Type{})
+	emit("ref.nilEmptySame", nilRef == emptyRef)
+	emit("ref.nilArgsNil", nilRef.AsTypeReference().resolvedTypeArguments == nil)
+	target2 := c.newObjectType(ObjectFlagsInterface, nil)
+	target2Interface := target2.AsInterfaceType()
+	target2Interface.instantiations = make(map[CacheHashKey]*Type)
+	emptyFirstRef := c.createTypeReference(target2, []*Type{})
+	emptyFirstArgs := c.getTypeArguments(emptyFirstRef)
+	emit("ref.emptyFirstNonNil", emptyFirstArgs != nil)
+	emit("ref.emptyFirstLength", len(emptyFirstArgs))
+	target2Ref := c.createTypeReference(target2, []*Type{sA, n2})
+	emit("ref.perTargetIsolation", target2Ref != refType)
+	emit("ref.perTargetCache", len(target2Interface.instantiations))
+
+	sharedTarget := c.newObjectType(ObjectFlagsInterface, nil)
+	sharedTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	sharedArgs := []*Type{sA, n2}
+	sharedRef := c.createTypeReference(sharedTarget, sharedArgs)
+	sharedArgs[0] = propArg
+	emit("ref.argsShare", c.getTypeArguments(sharedRef)[0] == propArg)
+	tupleTarget := c.newObjectType(ObjectFlagsTuple, nil)
+	tupleTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	tupleRef := c.createTypeReference(tupleTarget, []*Type{sA})
+	emit("ref.tupleTargetIdentity", tupleRef.TargetTupleType() == tupleTarget.AsTupleType())
+	emit("ref.tupleTargetInterface", tupleRef.TargetInterfaceType() == tupleTarget.AsInterfaceType())
+
+	sourceRef := refType
+	sourceRef.objectFlags |= ObjectFlagsMembersResolved
+	cloneRef := c.cloneTypeReference(sourceRef)
+	emit("clone.distinct", cloneRef != sourceRef)
+	emit("clone.objectFlags", uint32(cloneRef.objectFlags))
+	emit("clone.targetIdentity", cloneRef.Target() == refType.Target())
+	emit("clone.args0Identity", c.getTypeArguments(cloneRef)[0] == sA)
+	emit("clone.symbolIdentity", cloneRef.Symbol() == refType.Symbol())
+	emit("clone.cacheUnchanged", len(targetInterface.instantiations))
+
+	c.emptyGenericType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	emit("ref.tryEmptyGenericUnknown", c.tryCreateTypeReference(c.emptyGenericType, []*Type{sA}) == c.unknownType)
+
+	p := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(p)
+	tpString := p.newTypeParameter(ast.NewSymbol())
+	tpString.AsTypeParameter().constraint = p.stringType
+	tpUnconstrained := p.newTypeParameter(nil)
+	emit("tp.constraint", p.getConstraintFromTypeParameter(tpString) == p.stringType)
+	emit("tp.constraintNonParameter", p.getConstraintFromTypeParameter(p.stringType) == nil)
+	emit("tp.constraintOrUnknown", p.getConstraintOrUnknownFromTypeParameter(tpString) == p.stringType)
+	emit("tp.constraintOrUnknownAbsent", p.getConstraintOrUnknownFromTypeParameter(tpUnconstrained) == p.unknownType)
+	emit("tp.constraintOfTypeParameter", p.getConstraintOfTypeParameter(tpString) == p.stringType)
+	emit("tp.baseConstraint", p.getBaseConstraintOfType(tpString) == p.stringType)
+	emit("tp.baseConstraintCache", tpString.AsTypeParameter().resolvedBaseConstraint == p.stringType)
+	emit("tp.baseConstraintOrType", p.getBaseConstraintOrType(tpUnconstrained) == tpUnconstrained)
+	emit("tp.unconstrainedNil", p.getBaseConstraintOfType(tpUnconstrained) == nil)
+	emit("tp.constraintOfNonParameter", p.getConstraintOfTypeParameter(p.stringType) == nil)
+	emit("tp.constraintOfPrimitive", p.getConstraintOfType(p.stringType) == nil)
+
+	tpChain := p.newTypeParameter(nil)
+	tpChain.AsTypeParameter().constraint = tpString
+	emit("tp.chainConstraint", p.getConstraintOfType(tpChain) == tpString)
+	emit("tp.chainBaseConstraint", p.getBaseConstraintOfType(tpChain) == p.stringType)
+	emit("tp.chainCache", tpChain.AsTypeParameter().resolvedBaseConstraint == p.stringType)
+
+	uCore := p.getUnionType([]*Type{p.stringType, p.numberType})
+	tpUnionConstraint := p.newTypeParameter(nil)
+	tpUnionConstraint.AsTypeParameter().constraint = uCore
+	emit("tp.unionConstraint", p.getBaseConstraintOfType(tpUnionConstraint) == uCore)
+	uTypeVariable := p.getUnionType([]*Type{tpString, p.numberType})
+	emit("tp.unionBaseMapped", p.getBaseConstraintOfType(uTypeVariable) == uCore)
+	emit("tp.unionBaseCached", uTypeVariable.AsUnionType().resolvedBaseConstraint == uCore)
+	rawIntersection := p.newIntersectionType(ObjectFlagsNone, []*Type{tpString, p.numberType})
+	noSuperIntersection := p.getIntersectionTypeEx([]*Type{p.stringType, sA}, IntersectionFlagsNoSupertypeReduction, nil)
+	tpIntersectionConstraint := p.newTypeParameter(nil)
+	tpIntersectionConstraint.AsTypeParameter().constraint = noSuperIntersection
+	emit("tp.intersectionConstraint", p.getBaseConstraintOfType(tpIntersectionConstraint) == noSuperIntersection)
+	emit("tp.typeVariableIntersectionBase", p.getBaseConstraintOfType(rawIntersection) == p.neverType)
+
+	tpCircularA := p.newTypeParameter(nil)
+	tpCircularB := p.newTypeParameter(nil)
+	tpCircularA.AsTypeParameter().constraint = tpCircularB
+	tpCircularB.AsTypeParameter().constraint = tpCircularA
+	emit("tp.circularConstraint", p.getConstraintOfTypeParameter(tpCircularA) == nil)
+	emit("tp.circularBase", p.getBaseConstraintOfType(tpCircularA) == nil)
+
+	tpDefault := p.newTypeParameter(nil)
+	tpDefault.AsTypeParameter().resolvedDefaultType = p.numberType
+	emit("tp.default", p.getDefaultFromTypeParameter(tpDefault) == p.numberType)
+	emit("tp.defaultResolved", p.getResolvedTypeParameterDefault(tpDefault) == p.numberType)
+	emit("tp.defaultAbsent", p.getDefaultFromTypeParameter(tpString) == nil)
+	emit("tp.defaultNonParameter", p.getDefaultFromTypeParameter(p.stringType) == nil)
+	emit("tp.defaultTypeArgJS", p.getDefaultTypeArgumentType(true) == p.anyType)
+	emit("tp.defaultTypeArgTS", p.getDefaultTypeArgumentType(false) == p.unknownType)
+	emit("tp.minCountNil", p.getMinTypeArgumentCount(nil))
+	emit("tp.minCountTwo", p.getMinTypeArgumentCount([]*Type{tpUnconstrained, tpString}))
+
+	tpDistributed := p.newTypeParameter(nil)
+	tpDistributed.AsTypeParameter().constraint = p.stringType
+	tpDistributed.AsTypeParameter().isDistributed = true
+	emit("tp.nonDistributed", getNonDistributedTypeParameter(tpDistributed) == p.stringType)
+	emit("tp.nonDistributedRegular", getNonDistributedTypeParameter(tpUnconstrained) == tpUnconstrained)
+	emit("tp.actualDistributed", p.getActualTypeVariable(tpDistributed) == p.stringType)
+	emit("tp.actualRegular", p.getActualTypeVariable(tpUnconstrained) == tpUnconstrained)
+	subDistributed := p.newSubstitutionType(tpDistributed, p.stringType)
+	subRegular := p.newSubstitutionType(tpString, p.stringType)
+	emit("tp.actualSubstitutionDistributed", p.getActualTypeVariable(subDistributed) == p.stringType)
+	emit("tp.actualSubstitutionRegular", p.getActualTypeVariable(subRegular) == tpString)
+	tpThis := p.newTypeParameter(nil)
+	tpThis.AsTypeParameter().constraint = p.stringType
+	tpThis.AsTypeParameter().isThisType = true
+	emit("tp.thisGuard", isThisTypeParameter(tpThis))
+	emit("tp.nonThisGuard", isThisTypeParameter(tpString))
+
+	p.stringNumberSymbolType = p.getUnionType([]*Type{p.stringType, p.numberType, p.esSymbolType})
+	indexType := p.newIndexType(p.stringType, IndexFlagsNone)
+	emit("tp.indexBase", p.getBaseConstraintOfType(indexType) == p.stringNumberSymbolType)
+	subUnknown := p.newSubstitutionType(p.stringType, p.unknownType)
+	emit("tp.substitutionUnknownBase", p.getBaseConstraintOfType(subUnknown) == p.stringType)
+	subConstrained := p.newSubstitutionType(p.unknownType, p.stringType)
+	emit("tp.substitutionConstrainedBase", p.getBaseConstraintOfType(subConstrained) == p.stringType)
+	coreUnionBase := p.getBaseConstraintOfType(uCore)
+	emit("tp.unionBaseIdentity", coreUnionBase == uCore)
+	emit("tp.unionBaseCacheIdentity", uCore.AsUnionType().resolvedBaseConstraint == uCore)
+	indexedUnchanged := p.newIndexedAccessType(p.stringType, p.numberType, AccessFlagsNone)
+	emit("tp.actualIndexedUnchanged", p.getActualTypeVariable(indexedUnchanged) == indexedUnchanged)
 
 	return lines
 }
