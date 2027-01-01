@@ -26,14 +26,63 @@ type diagnosticRecord struct {
 	length int
 }
 
+type rescanOptions struct {
+	slash    bool
+	template bool
+	greater  bool
+}
+
 func main() {
-	if err := run(); err != nil {
+	options, err := parseRescanArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "corpus-go-probe:", err)
+		os.Exit(2)
+	}
+	if err := run(options); err != nil {
 		fmt.Fprintln(os.Stderr, "corpus-go-probe:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func parseRescanArgs(args []string) (rescanOptions, error) {
+	value := "none"
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--rescan" || i+1 >= len(args) {
+			return rescanOptions{}, fmt.Errorf("unknown or incomplete argument %q", args[i])
+		}
+		value = strings.ToLower(strings.TrimSpace(args[i+1]))
+		i++
+	}
+	return parseRescanValue(value)
+}
+
+func parseRescanValue(value string) (rescanOptions, error) {
+	if value == "none" {
+		return rescanOptions{}, nil
+	}
+	var result rescanOptions
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(value, ",") {
+		part = strings.ToLower(strings.TrimSpace(part))
+		switch part {
+		case "all":
+			seen["slash"], seen["template"], seen["greater"] = true, true, true
+		case "slash", "template", "greater":
+			seen[part] = true
+		default:
+			return rescanOptions{}, fmt.Errorf("unknown rescan path %q", part)
+		}
+	}
+	result.slash = seen["slash"]
+	result.template = seen["template"]
+	result.greater = seen["greater"]
+	if !result.slash && !result.template && !result.greater {
+		return rescanOptions{}, fmt.Errorf("rescan mode %q selects no paths", value)
+	}
+	return result, nil
+}
+
+func run(options rescanOptions) error {
 	reader := bufio.NewReaderSize(os.Stdin, 64*1024)
 	writer := bufio.NewWriterSize(os.Stdout, 64*1024)
 	for {
@@ -50,7 +99,7 @@ func run() error {
 			if err != nil {
 				return err
 			}
-			if err := scanFile(writer, id, path); err != nil {
+			if err := scanFile(writer, id, path, options); err != nil {
 				return err
 			}
 			if err := writer.Flush(); err != nil {
@@ -82,7 +131,7 @@ func parseRequest(line string) (int, string, error) {
 	return id, string(pathBytes), nil
 }
 
-func scanFile(writer *bufio.Writer, id int, path string) error {
+func scanFile(writer *bufio.Writer, id int, path string, options rescanOptions) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return writeError(writer, id, err.Error())
@@ -109,12 +158,40 @@ func scanFile(writer *bufio.Writer, id int, path string) error {
 	}
 	tokenCount := 0
 	diagnosticCount := 0
+	var templateFrames []int
 	for {
 		if tokenCount >= maxTokens {
 			return writeError(writer, id, fmt.Sprintf("scanner exceeded %d tokens", maxTokens))
 		}
 		pending = pending[:0]
 		kind := s.Scan()
+		if options.greater && kind == ast.KindGreaterThanToken {
+			kind = s.ReScanGreaterThanToken()
+		}
+		if options.slash && (kind == ast.KindSlashToken || kind == ast.KindSlashEqualsToken) {
+			kind = s.ReScanSlashToken(false)
+		}
+		if options.template {
+			switch kind {
+			case ast.KindTemplateHead:
+				templateFrames = append(templateFrames, 0)
+			case ast.KindOpenBraceToken:
+				if count := len(templateFrames); count > 0 {
+					templateFrames[count-1]++
+				}
+			case ast.KindCloseBraceToken:
+				if count := len(templateFrames); count > 0 {
+					if templateFrames[count-1] > 0 {
+						templateFrames[count-1]--
+					} else {
+						kind = s.ReScanTemplateToken(false)
+						if kind == ast.KindTemplateTail {
+							templateFrames = templateFrames[:count-1]
+						}
+					}
+				}
+			}
+		}
 		diagnosticCount += len(pending)
 		diagnosticField := formatDiagnostics(pending)
 		text := s.TokenText()

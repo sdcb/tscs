@@ -13,12 +13,14 @@ namespace TypeScriptCS.Oracle.Corpus;
 internal static class Program
 {
     private readonly record struct DiagnosticRecord(int Code, int Pos, int Length);
+    private readonly record struct RescanOptions(bool Slash, bool Template, bool Greater);
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
-            Run();
+            RescanOptions options = ParseRescanArgs(args);
+            Run(options);
             return 0;
         }
         catch (Exception exception)
@@ -28,7 +30,55 @@ internal static class Program
         }
     }
 
-    private static void Run()
+    private static RescanOptions ParseRescanArgs(string[] args)
+    {
+        string value = "none";
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] != "--rescan" || i + 1 >= args.Length)
+            {
+                throw new ArgumentException($"Unknown or incomplete argument '{args[i]}'.");
+            }
+            value = args[++i].Trim().ToLowerInvariant();
+        }
+        return ParseRescanValue(value);
+    }
+
+    private static RescanOptions ParseRescanValue(string value)
+    {
+        if (value == "none")
+        {
+            return new RescanOptions(false, false, false);
+        }
+
+        HashSet<string> selected = new(StringComparer.Ordinal);
+        foreach (string rawPart in value.Split(','))
+        {
+            string part = rawPart.Trim().ToLowerInvariant();
+            if (part is "slash" or "template" or "greater")
+            {
+                selected.Add(part);
+            }
+            else if (part == "all")
+            {
+                selected.Add("slash");
+                selected.Add("template");
+                selected.Add("greater");
+            }
+            else
+            {
+                throw new ArgumentException($"Invalid rescan path '{part}' in mode '{value}'.");
+            }
+        }
+
+        if (selected.Count == 0)
+        {
+            throw new ArgumentException($"Rescan mode '{value}' selects no paths.");
+        }
+        return new RescanOptions(selected.Contains("slash"), selected.Contains("template"), selected.Contains("greater"));
+    }
+
+    private static void Run(RescanOptions options)
     {
         using StreamReader reader = new(
             Console.OpenStandardInput(),
@@ -62,23 +112,19 @@ internal static class Program
             int id = int.Parse(line.AsSpan(0, tab), NumberStyles.None, CultureInfo.InvariantCulture);
             byte[] pathBytes = Convert.FromBase64String(line[(tab + 1)..]);
             string path = Encoding.UTF8.GetString(pathBytes);
-            ScanFile(writer, id, path);
+            ScanFile(writer, id, path, options);
             writer.Flush();
         }
     }
 
-    private static void ScanFile(StreamWriter writer, int id, string path)
+    private static void ScanFile(StreamWriter writer, int id, string path, RescanOptions options)
     {
         byte[] rawBytes;
-        string text;
         try
         {
             rawBytes = File.ReadAllBytes(path);
-            text = new UTF8Encoding(
-                encoderShouldEmitUTF8Identifier: false,
-                throwOnInvalidBytes: true).GetString(rawBytes);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             WriteError(writer, id, exception.Message);
             return;
@@ -97,11 +143,12 @@ internal static class Program
         List<DiagnosticRecord> pendingDiagnostics = new(4);
         scanner.SetOnError((message, start, length, _) =>
             pendingDiagnostics.Add(new DiagnosticRecord(message.Code, start, length)));
-        scanner.SetText(text);
+        scanner.SetTextBytes(rawBytes);
 
         long maxTokens = Math.Max(16L, rawBytes.LongLength + 2L);
         long tokenCount = 0;
         long diagnosticCount = 0;
+        List<int> templateFrames = new();
         while (true)
         {
             if (tokenCount >= maxTokens)
@@ -112,9 +159,49 @@ internal static class Program
 
             pendingDiagnostics.Clear();
             Kind kind = scanner.Scan();
+            if (options.Greater && kind == Kind.GreaterThanToken)
+            {
+                kind = scanner.ReScanGreaterThanToken();
+            }
+            if (options.Slash && kind is Kind.SlashToken or Kind.SlashEqualsToken)
+            {
+                kind = scanner.ReScanSlashToken(false);
+            }
+            if (options.Template)
+            {
+                switch (kind)
+                {
+                    case Kind.TemplateHead:
+                        templateFrames.Add(0);
+                        break;
+                    case Kind.OpenBraceToken:
+                        if (templateFrames.Count > 0)
+                        {
+                            templateFrames[^1]++;
+                        }
+                        break;
+                    case Kind.CloseBraceToken:
+                        if (templateFrames.Count > 0)
+                        {
+                            if (templateFrames[^1] > 0)
+                            {
+                                templateFrames[^1]--;
+                            }
+                            else
+                            {
+                                kind = scanner.ReScanTemplateToken(false);
+                                if (kind == Kind.TemplateTail)
+                                {
+                                    templateFrames.RemoveAt(templateFrames.Count - 1);
+                                }
+                            }
+                        }
+                        break;
+                }
+            }
             diagnosticCount += pendingDiagnostics.Count;
             string diagnostics = FormatDiagnostics(pendingDiagnostics);
-            string tokenTextHex = Convert.ToHexString(EncodeGoString(scanner.TokenText())).ToLowerInvariant();
+            string tokenTextHex = Convert.ToHexString(scanner.TokenTextBytes()).ToLowerInvariant();
             string tokenValueHex = Convert.ToHexString(EncodeGoString(scanner.TokenValue())).ToLowerInvariant();
             writer.Write("TOKEN\t");
             writer.Write(id);

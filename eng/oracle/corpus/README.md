@@ -9,9 +9,11 @@ never copied into the repository and build outputs remain in ignored `bin/`,
 ## Components
 
 - `go-probe/main.go`: persistent stdin/stdout worker that calls locked upstream
-  `internal/scanner.Scanner.Scan()`.
+  `internal/scanner.Scanner`.
 - `csharp-probe/Program.cs`: persistent stdin/stdout worker compiled in Release
-  against the real `src/TypeScriptCS.Core/TypeScriptCS.Core.csproj`.
+  against the real `src/TypeScriptCS.Core/TypeScriptCS.Core.csproj`, feeding
+  source through `SetTextBytes` and reading exact token text through
+  `TokenTextBytes`.
 - `diff-corpus/main.go`: streaming coordinator that walks each root, skips
   excluded directories, sends one path at a time to both probes, compares each
   token as it arrives, and never materializes the corpus or all token streams.
@@ -20,8 +22,27 @@ never copied into the repository and build outputs remain in ignored `bin/`,
 
 The scanner configuration matches the existing scanner oracle: standard or JSX
 language variant from file extension, `ScriptTarget.ESNext`, trivia skipped,
-and raw `Scan()` calls through the first `EndOfFile` token. No contextual
-rescans are performed.
+and scanning through the first `EndOfFile` token. Source files are read as raw
+bytes on both sides, so invalid UTF-8 and other non-text inputs are compared
+without lossy decoding.
+
+The default mode is pure `Scan()`. Optional automatic rescans are selected with
+`-Rescan` and are deliberately limited to three explicit token-triggered paths:
+
+- `slash`: immediately call `ReScanSlashToken(false)` for every `SlashToken` or
+  `SlashEqualsToken`.
+- `template`: track template expression frames and brace depth; call
+  `ReScanTemplateToken(false)` when a `CloseBraceToken` closes a template
+  substitution at depth zero. `TemplateTail` pops the frame and
+  `TemplateMiddle` keeps it for the next substitution.
+- `greater`: immediately call `ReScanGreaterThanToken()` for every
+  `GreaterThanToken`.
+
+`all` selects `slash,template,greater` in that canonical order, and explicit
+comma-separated combinations are accepted. These rules are deterministic and
+identical in both probes; they are lexical selections rather than full parser
+context and run only when a non-`none` mode is requested. Diagnostics emitted by
+a rescan are attached to the resulting token record.
 
 ## Stream protocol
 
@@ -33,10 +54,10 @@ TOKEN\t<id>\t<index>\t<fullStart>\t<start>\t<end>\t<kind>\t<flags>\t<textHex>\t<
 END\t<id>\t<tokenCount>\t<diagnosticCount>
 ```
 
-Fields are tab-separated. `textHex` and `valueHex` encode Go-compatible UTF-8,
-including WTF-8 encoding for lone UTF-16 surrogates, so text and decoded values
-compare byte-for-byte. `<diagnostics>` is `-` or comma-separated
-`code:pos:length` entries emitted during that token scan, preserving diagnostic
+Fields are tab-separated. `textHex` is the exact raw token byte slice;
+`valueHex` encodes Go-compatible UTF-8, including WTF-8 for lone UTF-16
+surrogates. `<diagnostics>` is `-` or comma-separated `code:pos:length` entries
+emitted during that token scan and any selected rescan, preserving diagnostic
 order and token association. Probe failures use `ERROR` followed by `END`.
 
 Each file compares token index, full start, start, end, Kind, TokenFlags, text,
@@ -71,6 +92,12 @@ Useful controls:
   still counted unless `-FailFast` is set.
 - `-MaxFieldDiffs N`: cap printed field differences per file.
 - `-ProgressEvery N`: progress interval on stderr; `0` disables progress.
+- `-Rescan mode`: `none` (default), `slash`, `template`, `greater`, `all`, or a
+  comma-separated combination of selected rescan paths.
+- `-JsonSummary path`: write a small JSON summary containing schema version,
+  canonical rescan mode, per-root counts, totals, mismatch-field counts, stop
+  state, and elapsed milliseconds; no per-file paths or token streams are
+  included.
 - `-ExcludeDir name`: additional excluded directory name.
 - `-ShowPasses`: print one `PASS` line per matched file.
 - `-FailFast`: stop at the first failing file.
@@ -86,6 +113,7 @@ current file and one token record, and the coordinator retains only one response
 line from each probe plus bounded mismatch details. Response lines are read
 without Scanner's token-size limit so large single tokens remain supported.
 
-The C# probe accepts valid UTF-8 source files, which matches the main Scanner's
-public `SetText(string)` boundary; invalid UTF-8 is reported as a probe file
-error. Inputs and detailed outputs are intentionally not committed.
+Both probes retain raw source bytes, so all eight fixed scanner fixtures,
+including the invalid-UTF-8 binary marker case, can be compared directly.
+Inputs, detailed outputs, and optional summary files are intentionally not
+committed unless a caller explicitly places a summary elsewhere.

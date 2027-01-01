@@ -9,6 +9,8 @@ param(
     [int]$MaxFieldDiffs = 10,
     [long]$ProgressEvery = 100,
     [string]$Extensions = 'ts,tsx,mts,cts',
+    [string]$Rescan = 'none',
+    [string]$JsonSummary = '',
     [string[]]$ExcludeDir = @(),
     [switch]$ShowPasses,
     [switch]$FailFast
@@ -123,6 +125,12 @@ $runArguments.Add('--max-field-diffs')
 $runArguments.Add([string]$MaxFieldDiffs)
 $runArguments.Add('--progress-every')
 $runArguments.Add([string]$ProgressEvery)
+$runArguments.Add('--rescan')
+$runArguments.Add($Rescan)
+if ($JsonSummary) {
+    $runArguments.Add('--json-summary')
+    $runArguments.Add((Resolve-UserPath $JsonSummary))
+}
 foreach ($directoryName in $ExcludeDir) {
     $runArguments.Add('--exclude-dir')
     $runArguments.Add($directoryName)

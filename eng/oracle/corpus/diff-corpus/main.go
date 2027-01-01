@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -443,6 +444,75 @@ type groupStats struct {
 	Diagnostics int64
 }
 
+type jsonRootSummary struct {
+	Label       string `json:"label"`
+	Files       int64  `json:"files"`
+	Passed      int64  `json:"passed"`
+	Failed      int64  `json:"failed"`
+	Tokens      int64  `json:"tokens"`
+	Diagnostics int64  `json:"diagnostics"`
+}
+
+type jsonSummary struct {
+	SchemaVersion  int               `json:"schemaVersion"`
+	RescanMode     string            `json:"rescanMode"`
+	Roots          []jsonRootSummary `json:"roots"`
+	Files          int64             `json:"files"`
+	Passed         int64             `json:"passed"`
+	Failed         int64             `json:"failed"`
+	Tokens         int64             `json:"tokens"`
+	Diagnostics    int64             `json:"diagnostics"`
+	DetailsPrinted int               `json:"detailsPrinted"`
+	Stopped        bool              `json:"stopped"`
+	MismatchFields map[string]int64  `json:"mismatchFields"`
+	ElapsedMillis  int64             `json:"elapsedMilliseconds"`
+}
+
+func writeJSONSummary(path string, summary jsonSummary) error {
+	data, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func canonicalRescanMode(value string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "none" {
+		return "none", nil
+	}
+	selected := make(map[string]bool)
+	for _, part := range strings.Split(normalized, ",") {
+		part = strings.TrimSpace(part)
+		switch part {
+		case "slash", "template", "greater":
+			selected[part] = true
+		case "all":
+			selected["slash"] = true
+			selected["template"] = true
+			selected["greater"] = true
+		default:
+			return "", fmt.Errorf("invalid rescan mode %q", value)
+		}
+	}
+	ordered := []string{"slash", "template", "greater"}
+	result := make([]string, 0, len(ordered))
+	for _, name := range ordered {
+		if selected[name] {
+			result = append(result, name)
+		}
+	}
+	if len(result) == 0 {
+		return "", fmt.Errorf("rescan mode %q selects no paths", value)
+	}
+	return strings.Join(result, ","), nil
+}
+
 func splitPathParts(path string) []string {
 	volume := filepath.VolumeName(path)
 	rest := strings.TrimPrefix(path, volume)
@@ -555,6 +625,8 @@ func run() int {
 	maxFailures := fs.Int("max-failures", 20, "maximum failing files to print; 0 suppresses details")
 	maxFieldDiffs := fs.Int("max-field-diffs", 10, "maximum field differences printed per file; 0 suppresses details")
 	progressEvery := fs.Int64("progress-every", 100, "progress interval in files; 0 disables progress")
+	rescanFlag := fs.String("rescan", "none", "selected automatic rescan paths: none, slash, template, greater, all, or a comma-separated combination")
+	jsonSummaryPath := fs.String("json-summary", "", "optional path for a small JSON summary")
 	timeout := fs.Duration("timeout", 30*time.Second, "timeout waiting for one probe response line")
 	verbose := fs.Bool("verbose", false, "print one PASS line per file")
 	failFast := fs.Bool("fail-fast", false, "stop after the first failing file")
@@ -585,6 +657,11 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "diff-corpus:", err)
 		return 2
 	}
+	rescanMode, err := canonicalRescanMode(*rescanFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "diff-corpus:", err)
+		return 2
+	}
 	excludeDirs := map[string]bool{"node_modules": true}
 	for _, name := range extraExcludeDirs {
 		name = strings.ToLower(strings.TrimSpace(name))
@@ -593,13 +670,18 @@ func run() int {
 		}
 	}
 
-	goProbe, err := startProbe("go", *goProbePath, goProbeArgs)
+	goArguments := append([]string(nil), []string(goProbeArgs)...)
+	goArguments = append(goArguments, "--rescan", rescanMode)
+	csArguments := append([]string(nil), []string(csProbeArgs)...)
+	csArguments = append(csArguments, "--rescan", rescanMode)
+
+	goProbe, err := startProbe("go", *goProbePath, goArguments)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "diff-corpus:", err)
 		return 2
 	}
 	defer goProbe.stop()
-	csProbe, err := startProbe("csharp", *csProbePath, csProbeArgs)
+	csProbe, err := startProbe("csharp", *csProbePath, csArguments)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "diff-corpus:", err)
 		return 2
@@ -738,9 +820,45 @@ func run() int {
 	if stopped {
 		stoppedSuffix = " stopped=true"
 	}
+	elapsed := time.Since(started)
 	fmt.Printf("SUMMARY files=%d passed=%d failed=%d tokens=%d diagnostics=%d detailsPrinted=%d elapsed=%s%s\n",
 		totalFiles, totalPassed, totalFailed, totalTokens, totalDiagnostics, failuresPrinted,
-		time.Since(started).Round(time.Millisecond), stoppedSuffix)
+		elapsed.Round(time.Millisecond), stoppedSuffix)
+	if *jsonSummaryPath != "" {
+		rootSummaries := make([]jsonRootSummary, len(groups))
+		for i, group := range groups {
+			rootSummaries[i] = jsonRootSummary{
+				Label:       group.Root.Label,
+				Files:       group.Files,
+				Passed:      group.Passed,
+				Failed:      group.Failed,
+				Tokens:      group.Tokens,
+				Diagnostics: group.Diagnostics,
+			}
+		}
+		mismatchFields := make(map[string]int64, len(cfg.fieldCounts))
+		for name, count := range cfg.fieldCounts {
+			mismatchFields[name] = count
+		}
+		summary := jsonSummary{
+			SchemaVersion:  1,
+			RescanMode:     rescanMode,
+			Roots:          rootSummaries,
+			Files:          totalFiles,
+			Passed:         totalPassed,
+			Failed:         totalFailed,
+			Tokens:         totalTokens,
+			Diagnostics:    totalDiagnostics,
+			DetailsPrinted: failuresPrinted,
+			Stopped:        stopped,
+			MismatchFields: mismatchFields,
+			ElapsedMillis:  elapsed.Milliseconds(),
+		}
+		if err := writeJSONSummary(*jsonSummaryPath, summary); err != nil {
+			fmt.Fprintln(os.Stderr, "diff-corpus: write JSON summary:", err)
+			return 2
+		}
+	}
 	if totalFailed > 0 {
 		return 1
 	}
