@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <AssemblyName>ParserVerifier</AssemblyName>
+    <AssemblyName>LoopsVerifier</AssemblyName>
     <RootNamespace>LoopsVerifier</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

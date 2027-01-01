@@ -12,7 +12,6 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Parser;
-using AstHelpers = TypeScriptCS.Ast.Ast;
 
 namespace LoopsVerifier;
 
@@ -58,6 +57,9 @@ internal static class Program
         new("for-of-expression", "for (x of xs) ;"),
         new("for-of-typed-let", "for (let x: number of xs) ;"),
         new("for-of-array-binding", "for (const [a, b] of xs) ;"),
+        new("for-of-object-binding", "for (const {x} of xs) ;"),
+        new("for-of-object-binding-elements", "for (const {a, b: c, ...rest} of xs) ;"),
+        new("for-of-object-binding-literal", "for (const {\"key\": value} of xs) ;"),
         new("for-of-let-of-binding", "for (let of of xs) ;"),
         new("for-of-const-of-binding", "for (const of of xs) ;"),
         new("for-of-let-missing-list", "for (let of xs) ;"),
@@ -71,6 +73,7 @@ internal static class Program
         new("for-trivia", "for /*a*/ ( /*b*/ let /*c*/ x /*d*/ of /*e*/ xs /*f*/ ) /*g*/ ;"),
         new("for-loop-body", "for (let i = 0; i < 2; i = i + 1) do ; while (x)"),
         new("for-block-expression-body", "for (;;) { x; let y = 1; }"),
+        new("for-arrow-initializer", "for (f = x => x; ; ) ;"),
         new("js-while", "while (x) ;", ScriptKind.JS),
         new("js-do", "do ; while (x);", ScriptKind.JS),
         new("js-for", "for (let i = 0; i < 2; i = i + 1) ;", ScriptKind.JS),
@@ -194,9 +197,12 @@ internal static class Program
     {
         Parser parser = context.Parser;
         AssignmentExpressionParseDependencies expressionDependencies = context.ExpressionDependencies;
-        parser.ParseArrayBindingPatternHook = parser.ParseArrayBindingPatternCore;
-        parser.ParseAssignmentExpressionOrHigherHook = () => parser.ParseAssignmentExpressionOrHigher(expressionDependencies);
-        parser.ParseTypeHook = () => ParseTypeForVerification(parser);
+        parser.ParsePropertyNameHook = parser.ParsePropertyName;
+        parser.ParseTypeHook = parser.ParseType;
+        // Keep variable initializers on the production assignment parser when they need
+        // full expression parsing, such as the parenthesized-in loop fixture below.
+        parser.ParseAssignmentExpressionOrHigherHook =
+            () => parser.ParseAssignmentExpressionOrHigher(expressionDependencies);
         if (wireMissingList)
         {
             parser.CreateMissingListNodeListHook = parser.CreateMissingList;
@@ -205,21 +211,19 @@ internal static class Program
         parser.LoopDependencies = new LoopStatementParseDependencies(
             context.ParseEmbeddedStatement,
             expressionDependencies);
+        Require(
+            parser.ParseDelimitedListHook is null
+                && parser.ParseArrayBindingPatternHook is null
+                && parser.ParseObjectBindingPatternHook is null,
+            "loop verification must use the default production list and binding-pattern paths");
     }
 
     private static Node ParseStatementForVerification(ParserContext context, Parser parser)
     {
         switch (parser.Token)
         {
-            case Kind.SemicolonToken:
-                return ParseEmptyStatementForVerification(parser);
             case Kind.OpenBraceToken:
                 return ParseBlockForVerification(context, parser);
-            case Kind.VarKeyword:
-            case Kind.LetKeyword:
-            case Kind.ConstKeyword:
-            case Kind.UsingKeyword:
-                return parser.ParseVariableStatement(parser.NodePos(), parser.GetJSDocScannerInfo(), null);
             case Kind.DoKeyword:
                 return parser.ParseDoStatement();
             case Kind.WhileKeyword:
@@ -227,18 +231,8 @@ internal static class Program
             case Kind.ForKeyword:
                 return parser.ParseForOrForInOrForOfStatement();
             default:
-                return ParseExpressionStatementForVerification(context, parser);
+                return parser.ParseStatement();
         }
-    }
-
-    private static Node ParseEmptyStatementForVerification(Parser parser)
-    {
-        int pos = parser.NodePos();
-        JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
-        parser.ParseExpected(Kind.SemicolonToken);
-        Node result = parser.FinishNode(parser.Factory.NewEmptyStatement(), pos);
-        parser.WithJSDoc(result, jsdoc);
-        return result;
     }
 
     private static Node ParseBlockForVerification(ParserContext context, Parser parser)
@@ -270,33 +264,6 @@ internal static class Program
             pos);
         parser.WithJSDoc(missing, jsdoc);
         return missing;
-    }
-
-    private static Node ParseExpressionStatementForVerification(ParserContext context, Parser parser)
-    {
-        int pos = parser.NodePos();
-        JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
-        bool hasParen = parser.Token == Kind.OpenParenToken;
-        Node expression = parser.ParseExpression(context.ExpressionDependencies);
-        if (expression.Kind == Kind.Identifier && parser.ParseOptional(Kind.ColonToken))
-        {
-            throw new NotSupportedException(
-                "Labeled statements are outside the loop verification statement subset.");
-        }
-
-        if (!parser.TryParseSemicolon())
-        {
-            parser.ParseSemicolon();
-        }
-
-        Node result = parser.FinishNode(parser.Factory.NewExpressionStatement(expression), pos);
-        if (hasParen)
-        {
-            jsdoc &= ~JSDocScannerInfo.HasJSDoc;
-        }
-
-        parser.WithJSDoc(result, jsdoc);
-        return result;
     }
 
     private static Snapshot Capture(Node node, string fixtureName)
@@ -365,16 +332,21 @@ internal static class Program
     private static AssignmentExpressionParseDependencies CreateExpressionDependencies()
     {
         AssignmentExpressionParseDependencies? dependencies = null;
+        var binaryDependencies = new BinaryExpressionParseDependencies(
+            parser => ParseVerificationUnaryExpressionOrHigher(parser, dependencies!),
+            static parser => parser.ParseType(),
+            CheckVerificationJSSyntax,
+            CheckVerificationCommonJSModuleIndicator);
         dependencies = new AssignmentExpressionParseDependencies(
-            (parser, precedence) => ParseVerificationBinaryExpressionOrHigher(parser, precedence, dependencies!),
+            (parser, precedence) => parser.ParseBinaryExpressionOrHigher(precedence, binaryDependencies),
             MakeVerificationBinaryExpression,
-            NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine,
-            NextTokenIsIdentifier,
-            IsVerificationStartOfExpression,
-            IsVerificationStartOfExpression,
-            ParseVerificationTypeParameters,
-            ParseVerificationParametersWorker,
-            ParseVerificationReturnType,
+            static parser => parser.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine(),
+            static parser => parser.NextTokenIsIdentifier(),
+            static parser => parser.IsStartOfExpression(),
+            static parser => parser.IsStartOfStatement(),
+            static parser => parser.ParseTypeParameters(),
+            static (parser, flags, allowAmbiguity) => parser.ParseParametersWorker(flags, allowAmbiguity),
+            static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
             ParseVerificationFunctionBlock,
             static parser => parser.ParseModifiersForArrowFunction(),
             static parser => parser.CreateMissingList(),
@@ -382,51 +354,6 @@ internal static class Program
             static (parser, node, info) => parser.WithJSDoc(node, info),
             CheckVerificationJSSyntax);
         return dependencies;
-    }
-
-    private static Node ParseVerificationBinaryExpressionOrHigher(
-        Parser parser,
-        OperatorPrecedence precedence,
-        AssignmentExpressionParseDependencies dependencies)
-    {
-        int pos = parser.NodePos();
-        Node leftOperand = ParseVerificationUnaryExpressionOrHigher(parser, dependencies);
-        while (true)
-        {
-            Kind @operator = parser.ReScanGreaterThanToken();
-            OperatorPrecedence newPrecedence = AstHelpers.GetBinaryOperatorPrecedence(@operator);
-            if (!AstHelpers.ShouldConsumeBinaryOperator(@operator, newPrecedence, precedence))
-            {
-                break;
-            }
-
-            bool leftOperandIsPresent = leftOperand.Pos() != leftOperand.End()
-                || leftOperand.Pos() < 0
-                || leftOperand.Kind == Kind.EndOfFile;
-            if (parser.HasPrecedingLineBreak()
-                && (parser.Scanner.HasUnicodeEscape() || parser.Scanner.HasExtendedUnicodeEscape())
-                && leftOperandIsPresent)
-            {
-                break;
-            }
-
-            if (@operator == Kind.InKeyword && parser.InDisallowInContext())
-            {
-                break;
-            }
-
-            if (@operator == Kind.AsKeyword || @operator == Kind.SatisfiesKeyword)
-            {
-                throw new NotSupportedException(
-                    "The loop verification expression adapter does not exercise as or satisfies operands.");
-            }
-
-            Node operatorToken = parser.ParseTokenNode();
-            Node rightOperand = ParseVerificationBinaryExpressionOrHigher(parser, newPrecedence, dependencies);
-            leftOperand = MakeVerificationBinaryExpression(parser, leftOperand, operatorToken, rightOperand, pos);
-        }
-
-        return leftOperand;
     }
 
     private static Node ParseVerificationUnaryExpressionOrHigher(
@@ -448,27 +375,29 @@ internal static class Program
             case Kind.ThisKeyword:
                 return parser.ParseKeywordExpression();
             case Kind.OpenParenToken:
-            {
-                int pos = parser.NodePos();
-                JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
-                parser.ParseExpected(Kind.OpenParenToken);
-                Node expression = parser.ParseExpressionAllowIn(dependencies);
-                parser.ParseExpected(Kind.CloseParenToken);
-                Node parenthesized = parser.FinishNode(
-                    parser.Factory.NewParenthesizedExpression(expression),
-                    pos);
-                parser.WithJSDoc(parenthesized, jsdoc);
-                return parenthesized;
-            }
+                break;
             default:
                 if (parser.IsIdentifier())
                 {
                     return parser.ParseIdentifier();
                 }
 
-                throw new NotSupportedException(
-                    $"The loop verification expression adapter does not support operand token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
+                return parser.ParseUnaryExpressionOrHigher();
         }
+
+        // Parser.Primary parses parenthesized contents through its simple unary subset.
+        // Compose the production expression parser here so parenthesized-in loop fixtures
+        // remain real Go-differential cases until that neighboring path is widened.
+        int pos = parser.NodePos();
+        JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
+        parser.ParseExpected(Kind.OpenParenToken);
+        Node expression = parser.ParseExpressionAllowIn(dependencies);
+        parser.ParseExpected(Kind.CloseParenToken);
+        Node parenthesized = parser.FinishNode(
+            parser.Factory.NewParenthesizedExpression(expression),
+            pos);
+        parser.WithJSDoc(parenthesized, jsdoc);
+        return parenthesized;
     }
 
     private static Node MakeVerificationBinaryExpression(
@@ -478,136 +407,14 @@ internal static class Program
         Node right,
         int pos)
     {
-        return parser.MakeBinaryExpression(
-            left,
-            operatorToken,
-            right,
-            pos,
-            static (_, node) => node);
-    }
-
-    private static bool NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine(Parser parser)
-    {
-        bool identifierOrKeyword = ParserUtilities.TokenIsIdentifierOrKeyword(parser.NextToken());
-        return (identifierOrKeyword
-                || parser.Token == Kind.NumericLiteral
-                || parser.Token == Kind.BigIntLiteral
-                || parser.Token == Kind.StringLiteral)
-            && !parser.HasPrecedingLineBreak();
-    }
-
-    private static bool NextTokenIsIdentifier(Parser parser)
-    {
-        parser.NextToken();
-        return parser.IsIdentifier();
-    }
-
-    private static bool IsVerificationStartOfExpression(Parser parser)
-    {
-        switch (parser.Token)
-        {
-            case Kind.ThisKeyword:
-            case Kind.NullKeyword:
-            case Kind.TrueKeyword:
-            case Kind.FalseKeyword:
-            case Kind.NumericLiteral:
-            case Kind.BigIntLiteral:
-            case Kind.StringLiteral:
-            case Kind.NoSubstitutionTemplateLiteral:
-            case Kind.OpenParenToken:
-            case Kind.Identifier:
-            case Kind.AsyncKeyword:
-            case Kind.YieldKeyword:
-            case Kind.AwaitKeyword:
-                return true;
-            default:
-                return parser.IsIdentifier();
-        }
-    }
-
-    private static NodeList? ParseVerificationTypeParameters(Parser parser)
-    {
-        if (parser.Token != Kind.LessThanToken)
-        {
-            return null;
-        }
-
-        throw new NotSupportedException(
-            "The loop verification expression adapter does not parse arrow type parameters.");
-    }
-
-    private static NodeList ParseVerificationParametersWorker(Parser parser, ParseFlags flags, bool allowAmbiguity)
-    {
-        _ = allowAmbiguity;
-        NodeFlags saveContextFlags = parser.ContextFlags;
-        parser.SetContextFlags(NodeFlags.YieldContext, (flags & ParseFlags.Yield) != 0);
-        parser.SetContextFlags(NodeFlags.AwaitContext, (flags & ParseFlags.Await) != 0);
-        int pos = parser.NodePos();
-        var parameters = new List<Node>();
-        while (parser.Token != Kind.CloseParenToken && parser.Token != Kind.EndOfFile)
-        {
-            if (!parser.IsBindingIdentifier())
-            {
-                throw new NotSupportedException(
-                    $"The loop verification expression adapter only parses simple binding parameters, found {parser.Token}.");
-            }
-
-            int parameterPos = parser.NodePos();
-            Node name = parser.ParseBindingIdentifier();
-            Node parameter = parser.FinishNode(
-                parser.Factory.NewParameterDeclaration(null, null, name, null, null, null),
-                parameterPos);
-            parameters.Add(parameter);
-            if (!parser.ParseOptional(Kind.CommaToken))
-            {
-                break;
-            }
-        }
-
-        NodeList result = parser.NewNodeList(
-            new TypeScriptCS.Core.TextRange(pos, parser.NodePos()),
-            parameters.Count == 0 ? null : parameters.ToArray());
-        parser.ContextFlags = saveContextFlags;
-        return result;
-    }
-
-    private static Node? ParseVerificationReturnType(Parser parser, Kind returnToken, bool isType)
-    {
-        _ = isType;
-        if (returnToken != Kind.ColonToken || !parser.ParseOptional(Kind.ColonToken))
-        {
-            return null;
-        }
-
-        return parser.DoInContext(
-            NodeFlags.DisallowConditionalTypesContext,
-            false,
-            ParseTypeForVerification);
-    }
-
-    private static Node ParseTypeForVerification(Parser parser)
-    {
-        int pos = parser.NodePos();
-        switch (parser.Token)
-        {
-            case Kind.AnyKeyword:
-            case Kind.BooleanKeyword:
-            case Kind.NumberKeyword:
-            case Kind.StringKeyword:
-            case Kind.UnknownKeyword:
-                Kind kind = parser.Token;
-                parser.NextToken();
-                return parser.FinishNode(parser.Factory.NewKeywordTypeNode(kind), pos);
-        }
-
-        if (parser.IsIdentifier())
-        {
-            Node typeName = parser.ParseIdentifier();
-            return parser.FinishNode(parser.Factory.NewTypeReferenceNode(typeName, null), pos);
-        }
-
-        throw new NotSupportedException(
-            $"The loop verification adapter only parses simple types, found {parser.Token}.");
+        return (parser.ContextFlags & NodeFlags.JavaScriptFile) == 0
+            ? parser.MakeBinaryExpression(left, operatorToken, right, pos)
+            : parser.MakeBinaryExpression(
+                left,
+                operatorToken,
+                right,
+                pos,
+                CheckVerificationCommonJSModuleIndicator);
     }
 
     private static Node ParseVerificationFunctionBlock(Parser parser, ParseFlags flags, Message? diagnosticMessage)
@@ -616,10 +423,16 @@ internal static class Program
         _ = flags;
         _ = diagnosticMessage;
         throw new NotSupportedException(
-            "The loop verification expression adapter does not parse arrow block bodies.");
+            "Parser.Entry does not integrate ParseFunctionBlock; loop fixtures use expression arrow bodies only.");
     }
 
     private static Node CheckVerificationJSSyntax(Parser parser, Node node)
+    {
+        _ = parser;
+        return node;
+    }
+
+    private static Node CheckVerificationCommonJSModuleIndicator(Parser parser, Node node)
     {
         _ = parser;
         return node;
@@ -964,6 +777,24 @@ internal static class Program
         Require(
             ReferenceEquals(missingListDeclaration.Declarations!.Nodes, repeatedDeclaration.Declarations!.Nodes),
             "missing declaration lists must share the upstream sentinel backing array");
+
+        ParserContext objectBindingContext = CreateParserContext("for (const {x, y: z} of xs) ;", ScriptKind.TS);
+        Require(
+            objectBindingContext.Parser.ParsePropertyNameHook is not null,
+            "object binding must use the production ParsePropertyName hook");
+        var objectBindingLoop = (ForInOrOfStatement)objectBindingContext.ParseStatement();
+        var objectBindingList = (VariableDeclarationList)objectBindingLoop.Initializer!;
+        var objectBindingDeclaration = (VariableDeclaration)objectBindingList.Declarations!.Nodes![0];
+        var objectBindingPattern = (BindingPattern)objectBindingDeclaration.Name!;
+        Require(objectBindingPattern.Kind == Kind.ObjectBindingPattern, "production object binding kind");
+        Require(objectBindingPattern.Elements?.Nodes?.Length == 2, "production object binding element count");
+        Require(
+            objectBindingPattern.Elements!.Nodes![1] is BindingElement
+            {
+                PropertyName: Identifier { Text: "y" },
+                Name: Identifier { Text: "z" },
+            },
+            "production object binding rename fields");
     }
 
     private static void VerifyUnsupportedPaths()
@@ -982,10 +813,6 @@ internal static class Program
 
         ParserContext missingListHookContext = CreateParserContext("for (let of xs) ;", ScriptKind.TS, wireMissingList: false);
         ExpectNotSupported(() => missingListHookContext.ParseStatement(), "CreateMissingList is not integrated yet");
-
-        ParserContext objectPatternContext = CreateParserContext("for (const {x} of xs) ;", ScriptKind.TS);
-        objectPatternContext.Parser.ParseObjectBindingPatternHook = objectPatternContext.Parser.ParseObjectBindingPatternCore;
-        ExpectNotSupported(() => objectPatternContext.ParseStatement(), "ParsePropertyName is not integrated yet");
     }
 
     private static Parser NewInitializedParser(string source, ScriptKind scriptKind)
