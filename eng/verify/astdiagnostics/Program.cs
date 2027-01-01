@@ -8,8 +8,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.TsPath;
 using AstApi = TypeScriptCS.Ast.Ast;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
 using DiagnosticsCollection = TypeScriptCS.Ast.DiagnosticsCollection;
@@ -81,10 +83,11 @@ internal static class Program
             }
 
             const int corpusCount = 30;
-            int pairCount = corpusCount * corpusCount;
+            const int fileCorpusCount = 16;
+            int pairCount = (corpusCount * corpusCount) + (fileCorpusCount * fileCorpusCount);
             Console.WriteLine(
-                $"PASS {corpusCount} diagnostic snapshots, {pairCount} equality/order pairs, " +
-                "mutation/clone checks, and fileless collection checks match upstream Go.");
+                $"PASS {corpusCount + fileCorpusCount} diagnostic snapshots, {pairCount} equality/order pairs, " +
+                "mutation/clone checks, and file/global collection checks match upstream Go.");
             return 0;
         }
         catch (Exception exception)
@@ -204,7 +207,7 @@ internal static class Program
         Diagnostic relatedB = AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0IsDeclaredHere, "beta");
         Diagnostic extra = AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0Expected, "extra");
 
-        Diagnostic mut = AstApi.NewDiagnostic(
+        Diagnostic mut = AstApi.NewDiagnostic(null,
                 new TextRange(1, 3),
                 DiagnosticMessages.CannotFindName0,
                 "a")
@@ -327,6 +330,7 @@ internal static class Program
             AstApi.CompareDiagnostics(nilChain, emptyChain) == 0);
 
         object?[] collections = BuildCollections(checks, relatedA, relatedB);
+        object?[] fileBound = BuildFileBound(checks);
         object?[] values =
         [
             new object?[]
@@ -366,6 +370,7 @@ internal static class Program
                 SnapshotDiagnostic(emptyChain),
             },
             collections,
+            fileBound,
         ];
     }
 
@@ -375,14 +380,14 @@ internal static class Program
         Diagnostic relatedB = AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0IsDeclaredHere, "beta");
         Diagnostic chainInner = AstApi.NewCompilerDiagnostic(DiagnosticMessages.CannotFindName0, "inner")
             .AddRelatedInfo(relatedA);
-        Diagnostic chainSameCodeOtherLoc = AstApi.NewDiagnostic(
+        Diagnostic chainSameCodeOtherLoc = AstApi.NewDiagnostic(null,
             new TextRange(200, 201),
             DiagnosticMessages.IdentifierExpected);
         Diagnostic chainArgA = AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0Expected, "a");
         Diagnostic chainArgB = AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0Expected, "b");
         Diagnostic chainNested = AstApi.NewCompilerDiagnostic(DiagnosticMessages.CannotFindName0, "n")
             .AddMessageChain(AstApi.NewCompilerDiagnostic(DiagnosticMessages.X0Expected, "x"));
-        Diagnostic baseChain = AstApi.NewDiagnostic(
+        Diagnostic baseChain = AstApi.NewDiagnostic(null,
                 new TextRange(70, 80),
                 DiagnosticMessages.CannotFindName0,
                 "base")
@@ -392,11 +397,11 @@ internal static class Program
 
         return
         [
-            AstApi.NewDiagnostic(new TextRange(5, 10), DiagnosticMessages.CannotFindName0, "x", 42, true, false),
+            AstApi.NewDiagnostic(null, new TextRange(5, 10), DiagnosticMessages.CannotFindName0, "x", 42, true, false),
             AstApi.NewCompilerDiagnostic(DiagnosticMessages.IdentifierExpected),
-            AstApi.NewDiagnostic(new TextRange(20, 22), DiagnosticMessages.X0IsDeclaredButItsValueIsNeverRead, "unused"),
-            AstApi.NewDiagnostic(new TextRange(23, 27), DiagnosticMessages.X0IsDeprecated, "old"),
-            AstApi.NewDiagnosticFromText(
+            AstApi.NewDiagnostic(null, new TextRange(20, 22), DiagnosticMessages.X0IsDeclaredButItsValueIsNeverRead, "unused"),
+            AstApi.NewDiagnostic(null, new TextRange(23, 27), DiagnosticMessages.X0IsDeprecated, "old"),
+            AstApi.NewDiagnosticFromText(null,
                 new TextRange(30, 34),
                 -1,
                 Category.Error,
@@ -405,7 +410,7 @@ internal static class Program
                 null,
                 false,
                 false),
-            AstApi.NewDiagnosticFromText(
+            AstApi.NewDiagnosticFromText(null,
                 new TextRange(35, 39),
                 77,
                 Category.Warning,
@@ -414,7 +419,7 @@ internal static class Program
                 Array.Empty<Diagnostic>(),
                 true,
                 true),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(40, 50),
                 1007,
                 Category.Error,
@@ -425,7 +430,7 @@ internal static class Program
                 true,
                 true,
                 true),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(40, 50),
                 1007,
                 Category.Error,
@@ -436,7 +441,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(40, 50),
                 1007,
                 Category.Error,
@@ -447,19 +452,19 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewExternalDiagnostic(new TextRange(60, 61), "vue", Category.Warning, 1001, "mapper warning α"),
-            AstApi.NewExternalDiagnostic(new TextRange(60, 61), "vue", Category.Warning, 1001, "mapper warning β"),
-            AstApi.NewExternalDiagnostic(new TextRange(60, 61), "svelte", Category.Warning, 1001, "mapper warning α"),
-            AstApi.NewExternalDiagnostic(new TextRange(60, 61), "vue", Category.Error, 1001, "mapper warning α"),
+            AstApi.NewExternalDiagnostic(null, new TextRange(60, 61), "vue", Category.Warning, 1001, "mapper warning α"),
+            AstApi.NewExternalDiagnostic(null, new TextRange(60, 61), "vue", Category.Warning, 1001, "mapper warning β"),
+            AstApi.NewExternalDiagnostic(null, new TextRange(60, 61), "svelte", Category.Warning, 1001, "mapper warning α"),
+            AstApi.NewExternalDiagnostic(null, new TextRange(60, 61), "vue", Category.Error, 1001, "mapper warning α"),
             AstApi.NewDiagnosticChain(baseChain, DiagnosticMessages.X0Expected, "end"),
             AstApi.NewDiagnosticChain(
                 null,
                 DiagnosticMessages.TheParserExpectedToFindA1ToMatchThe0TokenHere,
                 "{",
                 "}"),
-            AstApi.NewDiagnosticFromText(new TextRange(90, 92), -1, Category.Error, "A\uE000", null, null, false, false),
-            AstApi.NewDiagnosticFromText(new TextRange(90, 92), -1, Category.Error, "A\U00010000", null, null, false, false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromText(null, new TextRange(90, 92), -1, Category.Error, "A\uE000", null, null, false, false),
+            AstApi.NewDiagnosticFromText(null, new TextRange(90, 92), -1, Category.Error, "A\U00010000", null, null, false, false),
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -470,7 +475,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -481,7 +486,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -492,7 +497,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -503,7 +508,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -514,7 +519,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -525,7 +530,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -536,7 +541,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -547,7 +552,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -558,7 +563,7 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnosticFromSerialized(
+            AstApi.NewDiagnosticFromSerialized(null,
                 new TextRange(90, 95),
                 1003,
                 Category.Error,
@@ -569,9 +574,436 @@ internal static class Program
                 false,
                 false,
                 false),
-            AstApi.NewDiagnostic(new TextRange(int.MinValue, int.MaxValue), DiagnosticMessages.IdentifierExpected),
-            AstApi.NewDiagnostic(new TextRange(0, 0), DiagnosticMessages.IdentifierExpected),
-            AstApi.NewDiagnosticFromText(new TextRange(30, 34), -1, Category.Error, "ad hoc α", null, null, false, false),
+            AstApi.NewDiagnostic(null, new TextRange(int.MinValue, int.MaxValue), DiagnosticMessages.IdentifierExpected),
+            AstApi.NewDiagnostic(null, new TextRange(0, 0), DiagnosticMessages.IdentifierExpected),
+            AstApi.NewDiagnosticFromText(null, new TextRange(30, 34), -1, Category.Error, "ad hoc α", null, null, false, false),
+        ];
+    }
+
+    private static object?[] BuildFileBound(List<object?> checks)
+    {
+        SourceFile fileA1 = NewSourceFile("/src/a.ts", "/src/a.ts", "const α = 1;\nlet beta = 2;");
+        SourceFile fileA2 = NewSourceFile("/src/a.ts", "/src/a.ts", "const α = 1;\nlet beta = 2;");
+        SourceFile fileCapitalA = NewSourceFile("/src/A.ts", "/src/a.ts", "const upper = 3;");
+        SourceFile fileB = NewSourceFile("/src/b.ts", "/src/b.ts", "let b = 4;");
+        SourceFile fileC = NewSourceFile("/src/c.ts", "/src/c.ts", "let c = 5;");
+        SourceFile fileAlias = NewSourceFile("/src/c.ts", "/alt/c.ts", "let c = 5;");
+        Key key1003 = DiagnosticMessages.IdentifierExpected.Key;
+        Key key2304 = DiagnosticMessages.CannotFindName0.Key;
+
+        Diagnostic chainRelated = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(2, 5),
+            DiagnosticMessages.X0IsDeclaredHere,
+            "outer");
+        Diagnostic chainBase = AstApi.NewDiagnostic(
+                fileA1,
+                new TextRange(6, 9),
+                DiagnosticMessages.CannotFindName0,
+                "outer")
+            .AddRelatedInfo(chainRelated);
+        Diagnostic fileChain = AstApi.NewDiagnosticChain(chainBase, DiagnosticMessages.X0Expected, "inner");
+        Diagnostic fAmsg = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(6, 9),
+            DiagnosticMessages.CannotFindName0,
+            "α");
+        Diagnostic fAserial = AstApi.NewDiagnosticFromSerialized(
+            fileA1,
+            new TextRange(2, 5),
+            1003,
+            Category.Error,
+            key1003,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic fAserialEquiv = AstApi.NewDiagnosticFromSerialized(
+            fileA2,
+            new TextRange(2, 5),
+            1003,
+            Category.Error,
+            key1003,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic fAserialArgs = AstApi.NewDiagnosticFromSerialized(
+            fileA2,
+            new TextRange(2, 5),
+            1003,
+            Category.Error,
+            key1003,
+            ["z"],
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic fCap = AstApi.NewDiagnosticFromSerialized(
+            fileCapitalA,
+            new TextRange(2, 5),
+            1003,
+            Category.Error,
+            key1003,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic fAexternal = AstApi.NewExternalDiagnostic(
+            fileA1,
+            new TextRange(0, 5),
+            "vue",
+            Category.Warning,
+            2001,
+            "mapped α");
+        Diagnostic fAtext = AstApi.NewDiagnosticFromText(
+            fileA1,
+            new TextRange(10, 12),
+            -1,
+            Category.Error,
+            "adhoc",
+            null,
+            null,
+            false,
+            false);
+        Diagnostic fArelated = AstApi.NewDiagnostic(
+                fileA1,
+                new TextRange(6, 9),
+                DiagnosticMessages.CannotFindName0,
+                "α")
+            .AddRelatedInfo(AstApi.NewDiagnostic(
+                fileA1,
+                new TextRange(2, 5),
+                DiagnosticMessages.X0IsDeclaredHere,
+                "α"));
+        Diagnostic fB1 = AstApi.NewDiagnostic(
+            fileB,
+            new TextRange(0, 1),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic fB2 = AstApi.NewDiagnostic(
+            fileB,
+            new TextRange(0, 1),
+            DiagnosticMessages.CannotFindName0,
+            "b");
+        Diagnostic fB3 = AstApi.NewDiagnostic(
+            fileB,
+            new TextRange(0, 2),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic global = AstApi.NewCompilerDiagnostic(DiagnosticMessages.IdentifierExpected);
+        Diagnostic fAargsText = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(0, 5),
+            DiagnosticMessages.CannotFindName0,
+            "const α");
+        Diagnostic fC = AstApi.NewDiagnostic(
+            fileC,
+            new TextRange(0, 1),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic fAlias = AstApi.NewDiagnostic(
+            fileAlias,
+            new TextRange(0, 1),
+            DiagnosticMessages.IdentifierExpected);
+
+        Diagnostic[] corpus =
+        [
+            fAmsg,
+            fAserial,
+            fAserialEquiv,
+            fAserialArgs,
+            fCap,
+            fAexternal,
+            fAtext,
+            fArelated,
+            fileChain,
+            fB1,
+            fB2,
+            fB3,
+            global,
+            fAargsText,
+            fC,
+            fAlias,
+        ];
+        object?[] states = DiagnosticSlice(corpus);
+        var pairs = new List<object?>(corpus.Length * corpus.Length);
+        for (int i = 0; i < corpus.Length; i++)
+        {
+            for (int j = 0; j < corpus.Length; j++)
+            {
+                pairs.Add(new object?[]
+                {
+                    i,
+                    j,
+                    AstApi.EqualDiagnostics(corpus[i], corpus[j]),
+                    AstApi.EqualDiagnosticsNoRelatedInfo(corpus[i], corpus[j]),
+                    Math.Sign(AstApi.CompareDiagnostics(corpus[i], corpus[j])),
+                });
+            }
+        }
+
+        AddCheck(
+            checks,
+            "file-constructors-associate",
+            ReferenceEquals(fAmsg.File(), fileA1) &&
+            ReferenceEquals(fAserial.File(), fileA1) &&
+            ReferenceEquals(fAexternal.File(), fileA1) &&
+            ReferenceEquals(fAtext.File(), fileA1) &&
+            ReferenceEquals(fCap.File(), fileCapitalA) &&
+            ReferenceEquals(fB1.File(), fileB) &&
+            global.File() is null);
+        AddCheck(
+            checks,
+            "file-chain-preserves-file-and-related",
+            ReferenceEquals(fileChain.File(), fileA1) &&
+            ReferenceEquals(fileChain.RelatedInformation(), chainBase.RelatedInformation()) &&
+            fileChain.MessageChain() is { Length: 1 } &&
+            ReferenceEquals(fileChain.MessageChain()![0], chainBase));
+        AddCheck(
+            checks,
+            "file-path-compare",
+            AstApi.CompareDiagnostics(global, fAserial) < 0 &&
+            AstApi.CompareDiagnostics(fCap, fAserial) < 0 &&
+            AstApi.EqualDiagnostics(fAserial, fAserialEquiv) &&
+            !AstApi.EqualDiagnostics(fAserial, fCap));
+        AddCheck(
+            checks,
+            "file-pathkey-ignored-by-equality",
+            AstApi.EqualDiagnostics(fC, fAlias) &&
+            AstApi.CompareDiagnostics(fC, fAlias) == 0);
+
+        Diagnostic[]? emptyFileQuery = new DiagnosticsCollection().GetDiagnosticsForFile(fileA1);
+        AddCheck(checks, "file-empty-query-nil", emptyFileQuery is null);
+
+        Diagnostic eqDiag = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(0, 0),
+            DiagnosticMessages.CannotFindName0,
+            "x");
+        var collectionE = new DiagnosticsCollection();
+        Diagnostic addedE = collectionE.Add(eqDiag);
+        Diagnostic[]? eqQuery = collectionE.GetDiagnosticsForFile(fileA2);
+        Diagnostic? eqLookup = collectionE.Lookup(AstApi.NewDiagnostic(
+            fileA2,
+            new TextRange(0, 0),
+            DiagnosticMessages.CannotFindName0,
+            "x"));
+        Diagnostic[]? eqGlobal = collectionE.GetGlobalDiagnostics();
+        Diagnostic[] eqAll = collectionE.GetDiagnostics();
+        AddCheck(
+            checks,
+            "file-equivalent-sourcefile",
+            ReferenceEquals(addedE, eqDiag) &&
+            eqQuery is { Length: 1 } &&
+            ReferenceEquals(eqQuery[0], eqDiag) &&
+            ReferenceEquals(eqLookup, eqDiag) &&
+            eqGlobal is null &&
+            eqAll is { Length: 1 } &&
+            ReferenceEquals(eqAll[0], eqDiag));
+        object?[] equivalentResult =
+        [
+            SnapshotDiagnostics(eqQuery),
+            SnapshotNullableDiagnostic(eqLookup),
+            SnapshotDiagnostics(eqGlobal),
+            SnapshotDiagnostics(eqAll),
+        ];
+
+        var collectionF = new DiagnosticsCollection();
+        Diagnostic a1 = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(10, 12),
+            DiagnosticMessages.CannotFindName0,
+            "x");
+        Diagnostic a2 = AstApi.NewDiagnosticFromSerialized(
+            fileA2,
+            new TextRange(10, 12),
+            2304,
+            Category.Error,
+            key2304,
+            ["x"],
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic cap1 = AstApi.NewDiagnosticFromSerialized(
+            fileCapitalA,
+            new TextRange(0, 1),
+            1003,
+            Category.Error,
+            key1003,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false);
+        Diagnostic aEarly = AstApi.NewDiagnostic(
+            fileA1,
+            new TextRange(2, 4),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic b1 = fB1;
+        Diagnostic bEnd = fB3;
+        Diagnostic globalF = AstApi.NewCompilerDiagnostic(DiagnosticMessages.IdentifierExpected);
+        collectionF.Add(a1);
+        collectionF.Add(bEnd);
+        collectionF.Add(globalF);
+        collectionF.Add(b1);
+        collectionF.Add(cap1);
+        Diagnostic returnedA2 = collectionF.Add(a2);
+        collectionF.Add(aEarly);
+        Diagnostic[]? aQuery = collectionF.GetDiagnosticsForFile(fileA2);
+        Diagnostic[]? bQuery = collectionF.GetDiagnosticsForFile(fileB);
+        Diagnostic[]? unknownQuery = collectionF.GetDiagnosticsForFile(
+            NewSourceFile("/src/unknown.ts", "/src/unknown.ts", string.Empty));
+        Diagnostic? lookupA = collectionF.Lookup(a2);
+        Diagnostic? lookupCap = collectionF.Lookup(AstApi.NewDiagnosticFromSerialized(
+            fileCapitalA,
+            new TextRange(10, 12),
+            2304,
+            Category.Error,
+            key2304,
+            ["x"],
+            null,
+            null,
+            false,
+            false,
+            false));
+        Diagnostic[]? globalFQuery = collectionF.GetGlobalDiagnostics();
+        Diagnostic[] allFQuery = collectionF.GetDiagnostics();
+        AddCheck(
+            checks,
+            "file-group-dedup",
+            ReferenceEquals(returnedA2, a1) && aQuery is { Length: 3 });
+        AddCheck(
+            checks,
+            "file-group-order",
+            aQuery is { Length: 3 } &&
+            ReferenceEquals(aQuery[0], cap1) &&
+            ReferenceEquals(aQuery[1], aEarly) &&
+            ReferenceEquals(aQuery[2], a1));
+        AddCheck(
+            checks,
+            "file-second-order",
+            bQuery is { Length: 2 } &&
+            ReferenceEquals(bQuery[0], b1) &&
+            ReferenceEquals(bQuery[1], bEnd));
+        AddCheck(checks, "file-unknown-query-nil", unknownQuery is null);
+        AddCheck(checks, "file-lookup-equivalent", ReferenceEquals(lookupA, a1));
+        AddCheck(checks, "file-lookup-distinct-filename-nil", lookupCap is null);
+        AddCheck(
+            checks,
+            "file-global-excludes-files",
+            globalFQuery is { Length: 1 } && ReferenceEquals(globalFQuery[0], globalF));
+        AddCheck(
+            checks,
+            "file-all-order",
+            allFQuery is { Length: 6 } &&
+            ReferenceEquals(allFQuery[0], globalF) &&
+            ReferenceEquals(allFQuery[1], cap1) &&
+            ReferenceEquals(allFQuery[2], aEarly) &&
+            ReferenceEquals(allFQuery[3], a1) &&
+            ReferenceEquals(allFQuery[4], b1) &&
+            ReferenceEquals(allFQuery[5], bEnd));
+        object?[] groupedResult =
+        [
+            SnapshotDiagnostics(aQuery),
+            SnapshotDiagnostics(bQuery),
+            SnapshotDiagnostics(unknownQuery),
+            SnapshotNullableDiagnostic(lookupA),
+            SnapshotNullableDiagnostic(lookupCap),
+            SnapshotDiagnostics(globalFQuery),
+            SnapshotDiagnostics(allFQuery),
+            ReferenceEquals(returnedA2, a1),
+        ];
+
+        var collectionG = new DiagnosticsCollection();
+        collectionG.Add(fC);
+        collectionG.Add(fAlias);
+        Diagnostic[]? cQuery = collectionG.GetDiagnosticsForFile(fileC);
+        Diagnostic[]? aliasQuery = collectionG.GetDiagnosticsForFile(fileAlias);
+        Diagnostic? aliasLookup = collectionG.Lookup(AstApi.NewDiagnostic(
+            fileAlias,
+            new TextRange(0, 1),
+            DiagnosticMessages.IdentifierExpected));
+        AddCheck(
+            checks,
+            "file-pathkey-buckets",
+            cQuery is { Length: 1 } &&
+            ReferenceEquals(cQuery[0], fC) &&
+            aliasQuery is { Length: 1 } &&
+            ReferenceEquals(aliasQuery[0], fAlias) &&
+            ReferenceEquals(aliasLookup, fAlias));
+        object?[] pathKeyResult =
+        [
+            SnapshotDiagnostics(cQuery),
+            SnapshotDiagnostics(aliasQuery),
+            SnapshotNullableDiagnostic(aliasLookup),
+        ];
+
+        var collectionH = new DiagnosticsCollection();
+        Diagnostic[]? hBefore = collectionH.GetDiagnosticsForFile(fileB);
+        collectionH.Add(bEnd);
+        Diagnostic[]? hAfterEnd = collectionH.GetDiagnosticsForFile(fileB);
+        collectionH.Add(b1);
+        Diagnostic[]? hAfterB1 = collectionH.GetDiagnosticsForFile(fileB);
+        Diagnostic[]? hClone = collectionH.GetDiagnosticsForFile(fileB);
+        AddCheck(
+            checks,
+            "file-sorted-cache-invalidated",
+            hBefore is null &&
+            hAfterEnd is { Length: 1 } &&
+            ReferenceEquals(hAfterEnd[0], bEnd) &&
+            hAfterB1 is { Length: 2 } &&
+            ReferenceEquals(hAfterB1[0], b1) &&
+            ReferenceEquals(hAfterB1[1], bEnd) &&
+            hClone is { Length: 2 });
+        hClone![0] = null!;
+        Diagnostic[]? hAfterCloneMutation = collectionH.GetDiagnosticsForFile(fileB);
+        AddCheck(
+            checks,
+            "file-query-clone",
+            hAfterCloneMutation is { Length: 2 } && ReferenceEquals(hAfterCloneMutation[0], b1));
+        object?[] cacheResult =
+        [
+            SnapshotDiagnostics(hBefore),
+            SnapshotDiagnostics(hAfterEnd),
+            SnapshotDiagnostics(hAfterB1),
+            SnapshotDiagnostics(hAfterCloneMutation),
+        ];
+
+        Diagnostic setDiag = AstApi.NewCompilerDiagnostic(DiagnosticMessages.IdentifierExpected);
+        setDiag.SetFile(fileB);
+        Diagnostic setClone = setDiag.Clone();
+        setClone.SetFile(fileCapitalA);
+        Diagnostic detached = setDiag.Clone();
+        detached.SetFile(null);
+        AddCheck(
+            checks,
+            "file-setfile-and-clone",
+            ReferenceEquals(setDiag.File(), fileB) &&
+            ReferenceEquals(setClone.File(), fileCapitalA) &&
+            detached.File() is null);
+
+        return
+        [
+            states,
+            pairs,
+            new object?[]
+            {
+                equivalentResult,
+                groupedResult,
+                pathKeyResult,
+                cacheResult,
+                SnapshotDiagnostic(setDiag),
+                SnapshotDiagnostic(setClone),
+                SnapshotDiagnostic(detached),
+            },
         ];
     }
 
@@ -626,7 +1058,7 @@ internal static class Program
             ReferenceEquals(adHocCanonical, adHocFirst) && globalB is { Length: 2 });
         object?[] testB = [DiagnosticSlice(globalB)];
 
-        Diagnostic d2 = AstApi.NewDiagnosticFromSerialized(
+        Diagnostic d2 = AstApi.NewDiagnosticFromSerialized(null,
             new TextRange(100, 105),
             1003,
             Category.Error,
@@ -637,7 +1069,7 @@ internal static class Program
             false,
             false,
             false);
-        Diagnostic d1 = AstApi.NewDiagnosticFromSerialized(
+        Diagnostic d1 = AstApi.NewDiagnosticFromSerialized(null,
             new TextRange(100, 105),
             1003,
             Category.Error,
@@ -649,7 +1081,7 @@ internal static class Program
             false,
             false);
         Diagnostic d3 = AstApi.NewCompilerDiagnostic(DiagnosticMessages.IdentifierExpected);
-        Diagnostic d4 = AstApi.NewDiagnosticFromSerialized(
+        Diagnostic d4 = AstApi.NewDiagnosticFromSerialized(null,
             TextRange.UndefinedTextRange(),
             1003,
             Category.Error,
@@ -672,7 +1104,7 @@ internal static class Program
             ReferenceEquals(returnedD3, d3) && ReferenceEquals(returnedD4, d3) && globalC is { Length: 3 });
         object?[] testC = [DiagnosticSlice(globalC)];
 
-        Diagnostic stable1 = AstApi.NewDiagnosticFromSerialized(
+        Diagnostic stable1 = AstApi.NewDiagnosticFromSerialized(null,
             new TextRange(200, 201),
             1003,
             Category.Error,
@@ -683,7 +1115,7 @@ internal static class Program
             true,
             false,
             false);
-        Diagnostic stable2 = AstApi.NewDiagnosticFromSerialized(
+        Diagnostic stable2 = AstApi.NewDiagnosticFromSerialized(null,
             new TextRange(200, 201),
             1003,
             Category.Error,
@@ -763,7 +1195,43 @@ internal static class Program
             SnapshotRepopulateInfo(diagnostic.RepopulateInfo()),
             Base64(diagnostic.Localize(null)),
             Base64(diagnostic.ToString()),
+            SnapshotFile(diagnostic.File()),
         ];
+    }
+
+    private static object?[]? SnapshotNullableDiagnostic(Diagnostic? diagnostic)
+    {
+        return diagnostic is null ? null : SnapshotDiagnostic(diagnostic);
+    }
+
+    private static object? SnapshotFile(SourceFile? file)
+    {
+        if (file is null)
+        {
+            return null;
+        }
+
+        return new object?[]
+        {
+            Base64(file.FileName.AsString()),
+            Base64(file.PathKey.AsString()),
+            Base64(file.Text),
+        };
+    }
+
+    private static SourceFile NewSourceFile(string fileName, string pathKey, string text)
+    {
+        var factory = new NodeFactory();
+        return factory.NewSourceFile(
+                new SourceFileParseOptions
+                {
+                    FileName = new RootedFilePath(fileName),
+                    PathKey = new PathKey(pathKey),
+                },
+                text,
+                null,
+                null)
+            .AsSourceFile();
     }
 
     private static object? SnapshotStrings(string[]? values)

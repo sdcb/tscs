@@ -4,13 +4,18 @@ Apache-2.0 modifications. Ported from microsoft/TypeScript v7.1.2
 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`), `internal/ast/diagnostic.go`
 and `internal/ast/diagnostic_test.go`.
 
-This verifier compiles only the diagnostic slice and its real dependencies from
-`src/TypeScriptCS.Core`: `Ast/Diagnostic*.cs`, `Text.cs`, `Diagnostics/*.cs`,
-`ModuleKind.cs`, and `TsPath/PathText.cs`. It builds a temporary Go module that
-imports the pinned upstream `internal/ast` package and compares diagnostic
-construction, nil/empty slices, message chains, related information, cloning,
-localization, equality/order matrices, and fileless collection deduplication and
-stable sorting.
+This verifier references the real `src/TypeScriptCS.Core/TypeScriptCS.Core.csproj`
+assembly and builds a temporary Go module that imports the pinned upstream
+`internal/ast` package. It compares diagnostic construction, nil/empty slices,
+message chains, related information, cloning, localization, equality/order
+matrices, real `SourceFile` association, `FileName` path ordering, `PathKey`
+grouping and lookup, per-file sorted snapshots, sorted-cache invalidation, and
+global/file combined ordering.
+
+The current `SourceFile` contract exposes `FileName`, `PathKey`, and `Text` but
+does not yet expose content-mapper `SpanMap()` or `OriginalText()`. Alias-span
+argument substitution therefore remains outside this verifier until those real
+members land; stored message arguments remain unchanged.
 
 Build and run from the repository root:
 

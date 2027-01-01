@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 	"github.com/microsoft/TypeScript/tsc/internal/locale"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 func b64(value string) string {
@@ -82,11 +83,43 @@ func snapshotDiagnostic(diagnostic *ast.Diagnostic) []any {
 		snapshotRepopulateInfo(diagnostic.RepopulateInfo()),
 		b64(diagnostic.Localize(locale.Default)),
 		b64(diagnostic.String()),
+		snapshotFile(diagnostic.File()),
+	}
+}
+
+func snapshotNullableDiagnostic(diagnostic *ast.Diagnostic) any {
+	if diagnostic == nil {
+		return nil
+	}
+	return snapshotDiagnostic(diagnostic)
+}
+
+func snapshotFile(file *ast.SourceFile) any {
+	if file == nil {
+		return nil
+	}
+	return []any{
+		b64(file.FileName().AsString()),
+		b64(file.PathKey().AsString()),
+		b64(file.Text()),
 	}
 }
 
 func entry(loc core.TextRange, message *diagnostics.Message, args ...any) *ast.Diagnostic {
 	return ast.NewDiagnostic(nil, loc, message, args...)
+}
+
+func newSourceFile(fileName string, pathKey string, text string) *ast.SourceFile {
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	return factory.NewSourceFile(
+		ast.SourceFileParseOptions{
+			FileName: tspath.RootedFilePathFromNormalized(fileName),
+			PathKey:  tspath.PathKeyFromCanonical(pathKey),
+		},
+		text,
+		nil,
+		nil,
+	).AsSourceFile()
 }
 
 func buildCorpus() []*ast.Diagnostic {
@@ -242,6 +275,228 @@ func buildCollections(checks []any, relatedA *ast.Diagnostic, relatedB *ast.Diag
 	return checks, collections
 }
 
+func buildFileBound(checks []any) ([]any, []any) {
+	fileA1 := newSourceFile("/src/a.ts", "/src/a.ts", "const α = 1;\nlet beta = 2;")
+	fileA2 := newSourceFile("/src/a.ts", "/src/a.ts", "const α = 1;\nlet beta = 2;")
+	fileCapitalA := newSourceFile("/src/A.ts", "/src/a.ts", "const upper = 3;")
+	fileB := newSourceFile("/src/b.ts", "/src/b.ts", "let b = 4;")
+	fileC := newSourceFile("/src/c.ts", "/src/c.ts", "let c = 5;")
+	fileAlias := newSourceFile("/src/c.ts", "/alt/c.ts", "let c = 5;")
+	key1003 := diagnostics.Identifier_expected.Key()
+	key2304 := diagnostics.Cannot_find_name_0.Key()
+
+	chainRelated := ast.NewDiagnostic(fileA1, core.NewTextRange(2, 5), diagnostics.X_0_is_declared_here, "outer")
+	chainBase := ast.NewDiagnostic(fileA1, core.NewTextRange(6, 9), diagnostics.Cannot_find_name_0, "outer").
+		AddRelatedInfo(chainRelated)
+	fileChain := ast.NewDiagnosticChain(chainBase, diagnostics.X_0_expected, "inner")
+	fAmsg := ast.NewDiagnostic(fileA1, core.NewTextRange(6, 9), diagnostics.Cannot_find_name_0, "α")
+	fAserial := ast.NewDiagnosticFromSerialized(fileA1, core.NewTextRange(2, 5), 1003, diagnostics.CategoryError, key1003, nil, nil, nil, false, false, false)
+	fAserialEquiv := ast.NewDiagnosticFromSerialized(fileA2, core.NewTextRange(2, 5), 1003, diagnostics.CategoryError, key1003, nil, nil, nil, false, false, false)
+	fAserialArgs := ast.NewDiagnosticFromSerialized(fileA2, core.NewTextRange(2, 5), 1003, diagnostics.CategoryError, key1003, []string{"z"}, nil, nil, false, false, false)
+	fCap := ast.NewDiagnosticFromSerialized(fileCapitalA, core.NewTextRange(2, 5), 1003, diagnostics.CategoryError, key1003, nil, nil, nil, false, false, false)
+	fAexternal := ast.NewExternalDiagnostic(fileA1, core.NewTextRange(0, 5), "vue", diagnostics.CategoryWarning, 2001, "mapped α")
+	fAtext := ast.NewDiagnosticFromText(fileA1, core.NewTextRange(10, 12), -1, diagnostics.CategoryError, "adhoc", nil, nil, false, false)
+	fArelated := ast.NewDiagnostic(fileA1, core.NewTextRange(6, 9), diagnostics.Cannot_find_name_0, "α").
+		AddRelatedInfo(ast.NewDiagnostic(fileA1, core.NewTextRange(2, 5), diagnostics.X_0_is_declared_here, "α"))
+	fB1 := ast.NewDiagnostic(fileB, core.NewTextRange(0, 1), diagnostics.Identifier_expected)
+	fB2 := ast.NewDiagnostic(fileB, core.NewTextRange(0, 1), diagnostics.Cannot_find_name_0, "b")
+	fB3 := ast.NewDiagnostic(fileB, core.NewTextRange(0, 2), diagnostics.Identifier_expected)
+	global := ast.NewCompilerDiagnostic(diagnostics.Identifier_expected)
+	fAargsText := ast.NewDiagnostic(fileA1, core.NewTextRange(0, 5), diagnostics.Cannot_find_name_0, "const α")
+	fC := ast.NewDiagnostic(fileC, core.NewTextRange(0, 1), diagnostics.Identifier_expected)
+	fAlias := ast.NewDiagnostic(fileAlias, core.NewTextRange(0, 1), diagnostics.Identifier_expected)
+
+	corpus := []*ast.Diagnostic{
+		fAmsg,
+		fAserial,
+		fAserialEquiv,
+		fAserialArgs,
+		fCap,
+		fAexternal,
+		fAtext,
+		fArelated,
+		fileChain,
+		fB1,
+		fB2,
+		fB3,
+		global,
+		fAargsText,
+		fC,
+		fAlias,
+	}
+	states := diagnosticSlice(corpus)
+	pairs := make([]any, 0, len(corpus)*len(corpus))
+	for i, left := range corpus {
+		for j, right := range corpus {
+			pairs = append(pairs, []any{
+				i,
+				j,
+				ast.EqualDiagnostics(left, right),
+				ast.EqualDiagnosticsNoRelatedInfo(left, right),
+				sign(ast.CompareDiagnostics(left, right)),
+			})
+		}
+	}
+
+	checks = addCheck(checks, "file-constructors-associate",
+		fAmsg.File() == fileA1 &&
+			fAserial.File() == fileA1 &&
+			fAexternal.File() == fileA1 &&
+			fAtext.File() == fileA1 &&
+			fCap.File() == fileCapitalA &&
+			fB1.File() == fileB &&
+			global.File() == nil)
+	checks = addCheck(checks, "file-chain-preserves-file-and-related",
+		fileChain.File() == fileA1 &&
+			fileChain.RelatedInformation()[0] == chainBase.RelatedInformation()[0] &&
+			len(fileChain.MessageChain()) == 1 && fileChain.MessageChain()[0] == chainBase)
+	checks = addCheck(checks, "file-path-compare",
+		ast.CompareDiagnostics(global, fAserial) < 0 &&
+			ast.CompareDiagnostics(fCap, fAserial) < 0 &&
+			ast.EqualDiagnostics(fAserial, fAserialEquiv) &&
+			!ast.EqualDiagnostics(fAserial, fCap))
+	checks = addCheck(checks, "file-pathkey-ignored-by-equality",
+		ast.EqualDiagnostics(fC, fAlias) && ast.CompareDiagnostics(fC, fAlias) == 0)
+
+	var emptyFileCollection ast.DiagnosticsCollection
+	emptyFileQuery := emptyFileCollection.GetDiagnosticsForFile(fileA1)
+	checks = addCheck(checks, "file-empty-query-nil", emptyFileQuery == nil)
+
+	eqDiag := ast.NewDiagnostic(fileA1, core.NewTextRange(0, 0), diagnostics.Cannot_find_name_0, "x")
+	var collectionE ast.DiagnosticsCollection
+	addedE := collectionE.Add(eqDiag)
+	eqQuery := collectionE.GetDiagnosticsForFile(fileA2)
+	eqLookup := collectionE.Lookup(ast.NewDiagnostic(fileA2, core.NewTextRange(0, 0), diagnostics.Cannot_find_name_0, "x"))
+	eqGlobal := collectionE.GetGlobalDiagnostics()
+	eqAll := collectionE.GetDiagnostics()
+	checks = addCheck(checks, "file-equivalent-sourcefile",
+		addedE == eqDiag &&
+			len(eqQuery) == 1 && eqQuery[0] == eqDiag &&
+			eqLookup == eqDiag &&
+			eqGlobal == nil &&
+			len(eqAll) == 1 && eqAll[0] == eqDiag)
+	equivalentResult := []any{
+		snapshotDiagnostics(eqQuery),
+		snapshotNullableDiagnostic(eqLookup),
+		snapshotDiagnostics(eqGlobal),
+		snapshotDiagnostics(eqAll),
+	}
+
+	var collectionF ast.DiagnosticsCollection
+	a1 := ast.NewDiagnostic(fileA1, core.NewTextRange(10, 12), diagnostics.Cannot_find_name_0, "x")
+	a2 := ast.NewDiagnosticFromSerialized(fileA2, core.NewTextRange(10, 12), 2304, diagnostics.CategoryError, key2304, []string{"x"}, nil, nil, false, false, false)
+	cap1 := ast.NewDiagnosticFromSerialized(fileCapitalA, core.NewTextRange(0, 1), 1003, diagnostics.CategoryError, key1003, nil, nil, nil, false, false, false)
+	aEarly := ast.NewDiagnostic(fileA1, core.NewTextRange(2, 4), diagnostics.Identifier_expected)
+	b1 := fB1
+	bEnd := fB3
+	globalF := ast.NewCompilerDiagnostic(diagnostics.Identifier_expected)
+	collectionF.Add(a1)
+	collectionF.Add(bEnd)
+	collectionF.Add(globalF)
+	collectionF.Add(b1)
+	collectionF.Add(cap1)
+	returnedA2 := collectionF.Add(a2)
+	collectionF.Add(aEarly)
+	aQuery := collectionF.GetDiagnosticsForFile(fileA2)
+	bQuery := collectionF.GetDiagnosticsForFile(fileB)
+	unknownQuery := collectionF.GetDiagnosticsForFile(newSourceFile("/src/unknown.ts", "/src/unknown.ts", ""))
+	lookupA := collectionF.Lookup(a2)
+	lookupCap := collectionF.Lookup(ast.NewDiagnosticFromSerialized(fileCapitalA, core.NewTextRange(10, 12), 2304, diagnostics.CategoryError, key2304, []string{"x"}, nil, nil, false, false, false))
+	globalFQuery := collectionF.GetGlobalDiagnostics()
+	allFQuery := collectionF.GetDiagnostics()
+	checks = addCheck(checks, "file-group-dedup", returnedA2 == a1 && len(aQuery) == 3)
+	checks = addCheck(checks, "file-group-order",
+		len(aQuery) == 3 && aQuery[0] == cap1 && aQuery[1] == aEarly && aQuery[2] == a1)
+	checks = addCheck(checks, "file-second-order",
+		len(bQuery) == 2 && bQuery[0] == b1 && bQuery[1] == bEnd)
+	checks = addCheck(checks, "file-unknown-query-nil", unknownQuery == nil)
+	checks = addCheck(checks, "file-lookup-equivalent", lookupA == a1)
+	checks = addCheck(checks, "file-lookup-distinct-filename-nil", lookupCap == nil)
+	checks = addCheck(checks, "file-global-excludes-files",
+		len(globalFQuery) == 1 && globalFQuery[0] == globalF)
+	checks = addCheck(checks, "file-all-order",
+		len(allFQuery) == 6 &&
+			allFQuery[0] == globalF &&
+			allFQuery[1] == cap1 &&
+			allFQuery[2] == aEarly &&
+			allFQuery[3] == a1 &&
+			allFQuery[4] == b1 &&
+			allFQuery[5] == bEnd)
+	groupedResult := []any{
+		snapshotDiagnostics(aQuery),
+		snapshotDiagnostics(bQuery),
+		snapshotDiagnostics(unknownQuery),
+		snapshotNullableDiagnostic(lookupA),
+		snapshotNullableDiagnostic(lookupCap),
+		snapshotDiagnostics(globalFQuery),
+		snapshotDiagnostics(allFQuery),
+		returnedA2 == a1,
+	}
+
+	var collectionG ast.DiagnosticsCollection
+	collectionG.Add(fC)
+	collectionG.Add(fAlias)
+	cQuery := collectionG.GetDiagnosticsForFile(fileC)
+	aliasQuery := collectionG.GetDiagnosticsForFile(fileAlias)
+	aliasLookup := collectionG.Lookup(ast.NewDiagnostic(fileAlias, core.NewTextRange(0, 1), diagnostics.Identifier_expected))
+	checks = addCheck(checks, "file-pathkey-buckets",
+		len(cQuery) == 1 && cQuery[0] == fC &&
+			len(aliasQuery) == 1 && aliasQuery[0] == fAlias &&
+			aliasLookup == fAlias)
+	pathKeyResult := []any{
+		snapshotDiagnostics(cQuery),
+		snapshotDiagnostics(aliasQuery),
+		snapshotNullableDiagnostic(aliasLookup),
+	}
+
+	var collectionH ast.DiagnosticsCollection
+	hBefore := collectionH.GetDiagnosticsForFile(fileB)
+	collectionH.Add(bEnd)
+	hAfterEnd := collectionH.GetDiagnosticsForFile(fileB)
+	collectionH.Add(b1)
+	hAfterB1 := collectionH.GetDiagnosticsForFile(fileB)
+	hClone := collectionH.GetDiagnosticsForFile(fileB)
+	checks = addCheck(checks, "file-sorted-cache-invalidated",
+		hBefore == nil &&
+			len(hAfterEnd) == 1 && hAfterEnd[0] == bEnd &&
+			len(hAfterB1) == 2 && hAfterB1[0] == b1 && hAfterB1[1] == bEnd &&
+			len(hClone) == 2)
+	hClone[0] = nil
+	hAfterCloneMutation := collectionH.GetDiagnosticsForFile(fileB)
+	checks = addCheck(checks, "file-query-clone",
+		len(hAfterCloneMutation) == 2 && hAfterCloneMutation[0] == b1)
+	cacheResult := []any{
+		snapshotDiagnostics(hBefore),
+		snapshotDiagnostics(hAfterEnd),
+		snapshotDiagnostics(hAfterB1),
+		snapshotDiagnostics(hAfterCloneMutation),
+	}
+
+	setDiag := ast.NewCompilerDiagnostic(diagnostics.Identifier_expected)
+	setDiag.SetFile(fileB)
+	setClone := setDiag.Clone()
+	setClone.SetFile(fileCapitalA)
+	detached := setDiag.Clone()
+	detached.SetFile(nil)
+	checks = addCheck(checks, "file-setfile-and-clone",
+		setDiag.File() == fileB && setClone.File() == fileCapitalA && detached.File() == nil)
+
+	fileBound := []any{
+		states,
+		pairs,
+		[]any{
+			equivalentResult,
+			groupedResult,
+			pathKeyResult,
+			cacheResult,
+			snapshotDiagnostic(setDiag),
+			snapshotDiagnostic(setClone),
+			snapshotDiagnostic(detached),
+		},
+	}
+	return checks, fileBound
+}
+
 func buildResult() []any {
 	corpus := buildCorpus()
 	states := diagnosticSlice(corpus)
@@ -331,6 +586,7 @@ func buildResult() []any {
 	checks = addCheck(checks, "nil-empty-compare-zero", ast.CompareDiagnostics(nilChain, emptyChain) == 0)
 
 	checks, collections := buildCollections(checks, relatedA, relatedB)
+	checks, fileBound := buildFileBound(checks)
 	values := []any{
 		[]any{"repopulate", int(ast.RepopulateModeMismatch), int(ast.RepopulateModuleNotFound)},
 		[]any{"resolution-mode", int(core.ResolutionModeNone), int(core.ResolutionModeCommonJS), int(core.ResolutionModeESM)},
@@ -349,6 +605,7 @@ func buildResult() []any {
 			snapshotDiagnostic(emptyChain),
 		},
 		collections,
+		fileBound,
 	}
 }
 

@@ -4,6 +4,8 @@
 
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.SpanMap;
+using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Ast;
 
@@ -38,13 +40,14 @@ internal sealed class RepopulateDiagnosticInfo
 /// message chain, related information, and incremental-build repopulation metadata.
 /// </summary>
 /// <remarks>
-/// The SourceFile field and the methods that depend on SourceFile are intentionally deferred
-/// until the shared SourceFile contract exists. This slice ports the fileless call domain used
-/// by parser recovery and compiler diagnostics; nil and non-nil slices remain distinct.
+/// File association, path ordering, message chains, related information, and collection behavior
+/// use the shared SourceFile contract. Nil and non-nil slices remain distinct. Content-mapper alias
+/// spans display their original text without mutating stored arguments.
 /// </remarks>
 internal sealed partial class Diagnostic
 {
     // Upstream fields are package-private; internal models Go package visibility in C#.
+    internal SourceFile? _file;
     internal TextRange _loc;
     internal int _code;
     internal Category _category;
@@ -59,6 +62,9 @@ internal sealed partial class Diagnostic
     internal bool _reportsDeprecated;
     internal bool _skippedOnNoEmit;
     internal RepopulateDiagnosticInfo? _repopulateInfo;
+
+    /// <summary>Gets the associated source file, or <see langword="null"/> for a global diagnostic.</summary>
+    public SourceFile? File() => _file;
 
     /// <summary>Gets the inclusive start UTF-8 byte offset.</summary>
     public int Pos() => _loc.Pos;
@@ -107,6 +113,9 @@ internal sealed partial class Diagnostic
 
     /// <summary>Gets incremental-build repopulation metadata, or <see langword="null"/> when absent.</summary>
     public RepopulateDiagnosticInfo? RepopulateInfo() => _repopulateInfo;
+
+    /// <summary>Associates the diagnostic with a source file.</summary>
+    public void SetFile(SourceFile? file) => _file = file;
 
     /// <summary>Sets the diagnostic's UTF-8 byte range.</summary>
     public void SetLocation(TextRange loc) => _loc = loc;
@@ -169,6 +178,7 @@ internal sealed partial class Diagnostic
     {
         return new Diagnostic
         {
+            _file = _file,
             _loc = _loc,
             _code = _code,
             _category = _category,
@@ -208,9 +218,54 @@ internal sealed partial class Diagnostic
         return DiagnosticMessages.Localize(null, _message, _messageKey, DisplayMessageArgs());
     }
 
-    // A fileless diagnostic cannot be content mapped, so the stored arguments are displayed.
-    // Alias-span substitution belongs with the deferred SourceFile-bound slice.
-    private string[]? DisplayMessageArgs() => _messageArgs;
+    private string[]? DisplayMessageArgs()
+    {
+        if (_file is null || _source.Length != 0)
+        {
+            return _messageArgs;
+        }
+
+        (Segment segment, bool ok) = _file.SpanMap().AliasForVirtualSpan(_loc);
+        if (!ok)
+        {
+            return _messageArgs;
+        }
+
+        string virtualText = _file.Text;
+        string originalText = _file.OriginalText();
+        if (segment.VirtualStart.Value < 0 ||
+            segment.VirtualEnd.Value > PathText.ByteLength(virtualText) ||
+            segment.OriginalStart.Value < 0 ||
+            segment.OriginalEnd.Value > PathText.ByteLength(originalText))
+        {
+            return _messageArgs;
+        }
+
+        string virtualName = PathText.SliceUtf8(
+            virtualText,
+            segment.VirtualStart.Value,
+            segment.VirtualEnd.Value);
+        string originalName = PathText.SliceUtf8(
+            originalText,
+            segment.OriginalStart.Value,
+            segment.OriginalEnd.Value);
+        string[]? result = null;
+        if (_messageArgs is not null)
+        {
+            for (int i = 0; i < _messageArgs.Length; i++)
+            {
+                if (!string.Equals(_messageArgs[i], virtualName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                result ??= (string[])_messageArgs.Clone();
+                result[i] = originalName;
+            }
+        }
+
+        return result ?? _messageArgs;
+    }
 
     private static T[] Append<T>(T[]? values, T value)
     {
@@ -228,8 +283,9 @@ internal sealed partial class Diagnostic
 
 internal static partial class Ast
 {
-    /// <summary>Creates a fileless diagnostic from serialized fields.</summary>
+    /// <summary>Creates a diagnostic from serialized fields.</summary>
     internal static Diagnostic NewDiagnosticFromSerialized(
+        SourceFile? file,
         TextRange loc,
         int code,
         Category category,
@@ -243,6 +299,7 @@ internal static partial class Ast
     {
         return new Diagnostic
         {
+            _file = file,
             _loc = loc,
             _code = code,
             _category = category,
@@ -253,6 +310,59 @@ internal static partial class Ast
             _reportsUnnecessary = reportsUnnecessary,
             _reportsDeprecated = reportsDeprecated,
             _skippedOnNoEmit = skippedOnNoEmit,
+        };
+    }
+
+    /// <summary>Creates a fileless diagnostic from serialized fields.</summary>
+    internal static Diagnostic NewDiagnosticFromSerialized(
+        TextRange loc,
+        int code,
+        Category category,
+        Key messageKey,
+        string[]? messageArgs,
+        Diagnostic[]? messageChain,
+        Diagnostic[]? relatedInformation,
+        bool reportsUnnecessary,
+        bool reportsDeprecated,
+        bool skippedOnNoEmit)
+    {
+        return NewDiagnosticFromSerialized(
+            null,
+            loc,
+            code,
+            category,
+            messageKey,
+            messageArgs,
+            messageChain,
+            relatedInformation,
+            reportsUnnecessary,
+            reportsDeprecated,
+            skippedOnNoEmit);
+    }
+
+    /// <summary>Creates a diagnostic that uses an ad hoc message as its template.</summary>
+    internal static Diagnostic NewDiagnosticFromText(
+        SourceFile? file,
+        TextRange loc,
+        int code,
+        Category category,
+        string text,
+        Diagnostic[]? messageChain,
+        Diagnostic[]? relatedInformation,
+        bool reportsUnnecessary,
+        bool reportsDeprecated)
+    {
+        return new Diagnostic
+        {
+            _file = file,
+            _loc = loc,
+            _code = code,
+            _category = category,
+            _message = DiagnosticMessages.NewAdHocMessage(text),
+            _messageChain = messageChain,
+            _relatedInformation = relatedInformation,
+            _reportsUnnecessary = reportsUnnecessary,
+            _reportsDeprecated = reportsDeprecated,
         };
     }
 
@@ -267,24 +377,28 @@ internal static partial class Ast
         bool reportsUnnecessary,
         bool reportsDeprecated)
     {
-        return new Diagnostic
-        {
-            _loc = loc,
-            _code = code,
-            _category = category,
-            _message = DiagnosticMessages.NewAdHocMessage(text),
-            _messageChain = messageChain,
-            _relatedInformation = relatedInformation,
-            _reportsUnnecessary = reportsUnnecessary,
-            _reportsDeprecated = reportsDeprecated,
-        };
+        return NewDiagnosticFromText(
+            null,
+            loc,
+            code,
+            category,
+            text,
+            messageChain,
+            relatedInformation,
+            reportsUnnecessary,
+            reportsDeprecated);
     }
 
-    /// <summary>Creates a fileless diagnostic from a generated diagnostic message and arguments.</summary>
-    internal static Diagnostic NewDiagnostic(TextRange loc, Message message, params object?[]? args)
+    /// <summary>Creates a diagnostic from a generated diagnostic message and arguments.</summary>
+    internal static Diagnostic NewDiagnostic(
+        SourceFile? file,
+        TextRange loc,
+        Message message,
+        params object?[]? args)
     {
         return new Diagnostic
         {
+            _file = file,
             _loc = loc,
             _code = message.Code,
             _category = message.Category,
@@ -296,23 +410,52 @@ internal static partial class Ast
         };
     }
 
-    /// <summary>Creates a diagnostic that prepends a message before an existing fileless chain.</summary>
+    /// <summary>Creates a fileless diagnostic from a generated diagnostic message and arguments.</summary>
+    internal static Diagnostic NewDiagnostic(
+        TextRange loc,
+        Message message,
+        params object?[]? args)
+    {
+        return NewDiagnostic(null, loc, message, args);
+    }
+
+    /// <summary>Creates a diagnostic that prepends a message before an existing chain.</summary>
     internal static Diagnostic NewDiagnosticChain(Diagnostic? chain, Message message, params object?[]? args)
     {
         if (chain is not null)
         {
-            return NewDiagnostic(chain._loc, message, args)
+            return NewDiagnostic(chain._file, chain._loc, message, args)
                 .AddMessageChain(chain)
                 .SetRelatedInfo(chain._relatedInformation);
         }
 
-        return NewDiagnostic(default, message, args);
+        return NewDiagnostic(null, default, message, args);
     }
 
     /// <summary>Creates a fileless compiler diagnostic with the undefined range (-1, -1).</summary>
     internal static Diagnostic NewCompilerDiagnostic(Message message, params object?[]? args)
     {
-        return NewDiagnostic(TextRange.UndefinedTextRange(), message, args);
+        return NewDiagnostic(null, TextRange.UndefinedTextRange(), message, args);
+    }
+
+    /// <summary>Creates a diagnostic from external pre-localized data.</summary>
+    internal static Diagnostic NewExternalDiagnostic(
+        SourceFile? file,
+        TextRange loc,
+        string source,
+        Category category,
+        int code,
+        string messageText)
+    {
+        return new Diagnostic
+        {
+            _file = file,
+            _loc = loc,
+            _code = code,
+            _category = category,
+            _source = source,
+            _messageText = messageText,
+        };
     }
 
     /// <summary>Creates a fileless diagnostic from external pre-localized data.</summary>
@@ -323,13 +466,6 @@ internal static partial class Ast
         int code,
         string messageText)
     {
-        return new Diagnostic
-        {
-            _loc = loc,
-            _code = code,
-            _category = category,
-            _source = source,
-            _messageText = messageText,
-        };
+        return NewExternalDiagnostic(null, loc, source, category, code, messageText);
     }
 }

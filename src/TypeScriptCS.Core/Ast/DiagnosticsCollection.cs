@@ -3,18 +3,20 @@
 // internal/ast/diagnostic.go.
 
 using TypeScriptCS.Core;
+using TypeScriptCS.Collections;
+using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Ast;
 
 /// <summary>
-/// Stores diagnostics with location/code indexing, exact deduplication, and deterministic sorting.
-/// This fileless slice preserves nil-file behavior; SourceFile grouping and GetDiagnosticsForFile are
-/// deferred until the SourceFile contract is available.
+/// Stores diagnostics with file/path/location/code indexing, exact deduplication, and deterministic sorting.
 /// </summary>
 internal sealed class DiagnosticsCollection
 {
     private readonly object _mu = new();
     private int _count;
+    private Dictionary<PathKey, Diagnostic[]>? _fileDiagnostics;
+    private readonly Set<PathKey> _fileDiagnosticsSorted = new();
     private Diagnostic[]? _nonFileDiagnostics;
     private bool _nonFileDiagnosticsSorted;
     private Dictionary<DiagnosticLocationKey, Diagnostic>? _diagnosticIndex;
@@ -65,8 +67,22 @@ internal sealed class DiagnosticsCollection
 
             _count++;
 
-            _nonFileDiagnostics = Append(_nonFileDiagnostics, diagnostic);
-            _nonFileDiagnosticsSorted = false;
+            if (diagnostic.File() is not null)
+            {
+                PathKey path = diagnostic.File()!.PathKey;
+                _fileDiagnostics ??= new Dictionary<PathKey, Diagnostic[]>();
+                Diagnostic[]? diagnostics = _fileDiagnostics.TryGetValue(path, out Diagnostic[]? current)
+                    ? current
+                    : null;
+                _fileDiagnostics[path] = Append(diagnostics, diagnostic);
+                _fileDiagnosticsSorted.Delete(path);
+            }
+            else
+            {
+                _nonFileDiagnostics = Append(_nonFileDiagnostics, diagnostic);
+                _nonFileDiagnosticsSorted = false;
+            }
+
             return diagnostic;
         }
     }
@@ -76,7 +92,9 @@ internal sealed class DiagnosticsCollection
     {
         lock (_mu)
         {
-            Diagnostic[]? diagnostics = GetGlobalDiagnosticsLocked();
+            Diagnostic[]? diagnostics = diagnostic.File() is not null
+                ? GetDiagnosticsForFileLocked(diagnostic.File()!)
+                : GetGlobalDiagnosticsLocked();
             if (diagnostics is null)
             {
                 return null;
@@ -96,15 +114,35 @@ internal sealed class DiagnosticsCollection
         }
     }
 
+    /// <summary>Returns a sorted snapshot of diagnostics for the supplied file's canonical path key.</summary>
+    public Diagnostic[]? GetDiagnosticsForFile(SourceFile file)
+    {
+        lock (_mu)
+        {
+            return GetDiagnosticsForFileLocked(file);
+        }
+    }
+
     /// <summary>Returns all diagnostics sorted with the unstable comparator used by upstream GetDiagnostics.</summary>
     public Diagnostic[] GetDiagnostics()
     {
         lock (_mu)
         {
             var diagnostics = new Diagnostic[_count];
+            int index = 0;
             if (_nonFileDiagnostics is not null)
             {
                 Array.Copy(_nonFileDiagnostics, diagnostics, _nonFileDiagnostics.Length);
+                index += _nonFileDiagnostics.Length;
+            }
+
+            if (_fileDiagnostics is not null)
+            {
+                foreach (Diagnostic[] fileDiagnostics in _fileDiagnostics.Values)
+                {
+                    Array.Copy(fileDiagnostics, 0, diagnostics, index, fileDiagnostics.Length);
+                    index += fileDiagnostics.Length;
+                }
             }
 
             Array.Sort(diagnostics, Ast.CompareDiagnostics);
@@ -127,9 +165,36 @@ internal sealed class DiagnosticsCollection
         return _nonFileDiagnostics is null ? null : (Diagnostic[])_nonFileDiagnostics.Clone();
     }
 
+    private Diagnostic[]? GetDiagnosticsForFileLocked(SourceFile file)
+    {
+        PathKey path = file.PathKey;
+        if (!_fileDiagnosticsSorted.Has(path))
+        {
+            if (_fileDiagnostics is not null && _fileDiagnostics.TryGetValue(path, out Diagnostic[]? diagnostics))
+            {
+                StableSort(diagnostics, Ast.CompareDiagnostics);
+            }
+
+            _fileDiagnosticsSorted.Add(path);
+        }
+
+        if (_fileDiagnostics is not null && _fileDiagnostics.TryGetValue(path, out Diagnostic[]? result))
+        {
+            return (Diagnostic[])result.Clone();
+        }
+
+        return null;
+    }
+
     private static DiagnosticLocationKey GetDiagnosticLocationKey(Diagnostic diagnostic)
     {
-        return new DiagnosticLocationKey(diagnostic.Loc(), diagnostic.Code());
+        PathKey path = default;
+        if (diagnostic.File() is not null)
+        {
+            path = diagnostic.File()!.PathKey;
+        }
+
+        return new DiagnosticLocationKey(path, diagnostic.Loc(), diagnostic.Code());
     }
 
     private static (int Index, bool Found) BinarySearch(Diagnostic[] diagnostics, Diagnostic target)
@@ -225,19 +290,22 @@ internal sealed class DiagnosticsCollection
 
     private readonly struct DiagnosticLocationKey : IEquatable<DiagnosticLocationKey>
     {
+        private readonly PathKey _path;
         private readonly TextRange _loc;
         private readonly int _code;
 
-        public DiagnosticLocationKey(TextRange loc, int code)
+        public DiagnosticLocationKey(PathKey path, TextRange loc, int code)
         {
+            _path = path;
             _loc = loc;
             _code = code;
         }
 
-        public bool Equals(DiagnosticLocationKey other) => _loc == other._loc && _code == other._code;
+        public bool Equals(DiagnosticLocationKey other) =>
+            _path == other._path && _loc == other._loc && _code == other._code;
 
         public override bool Equals(object? obj) => obj is DiagnosticLocationKey other && Equals(other);
 
-        public override int GetHashCode() => HashCode.Combine(_loc, _code);
+        public override int GetHashCode() => HashCode.Combine(_path, _loc, _code);
     }
 }

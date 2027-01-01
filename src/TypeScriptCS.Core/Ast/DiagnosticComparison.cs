@@ -111,9 +111,7 @@ internal static partial class Ast
 
     private static string GetDiagnosticPath(Diagnostic diagnostic)
     {
-        // Every diagnostic reachable in this slice has a nil Go file and therefore an empty path.
-        // The SourceFile-bound slice will return FileName().AsString() here.
-        return string.Empty;
+        return diagnostic.File() is null ? string.Empty : diagnostic.File()!.FileName.AsString();
     }
 
     private static string GetDiagnosticMessageIdentity(Diagnostic diagnostic)
