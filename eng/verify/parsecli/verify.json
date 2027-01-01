@@ -1,7 +1,29 @@
 {
   "assemblyName": "ParseCliVerifier",
-  "needsUpstream": false,
+  "needsUpstream": true,
   "needsRepo": true,
-  "needsGo": false,
+  "needsGo": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/kind_stringer_generated.go",
+    "ast/nodeflags.go",
+    "ast/tokenflags.go",
+    "core/core.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "core/scriptkind_stringer_generated.go",
+    "core/text.go",
+    "diagnostics/diagnostics.go",
+    "diagnostics/stringer_generated.go",
+    "parser/parser.go",
+    "parser/types.go",
+    "parser/utilities.go",
+    "tspath/path.go"
+  ],
   "supportsAot": true
 }

@@ -11,13 +11,14 @@ The checks cover:
 - Complete preorder node records for TypeScript, TSX, JavaScript, and JSON source files, including depth, kind, unsigned 32-bit flags, UTF-8 byte `pos`/`end`, and root `scriptKind`.
 - Diagnostics emitted after node records in production order, with error diagnostics producing exit code 3 rather than success.
 - UTF-8 byte offsets after multi-byte identifiers and supplementary-plane characters, including diagnostic ranges.
-- Explicit exit code 2 for unsupported extensions, exit code 1 for I/O and invalid UTF-8 errors, and exit code 4 for parser slices that throw `NotSupportedException`.
+- Explicit exit code 2 for unsupported extensions and exit code 1 for I/O and invalid UTF-8 errors; `--help` still documents exit code 4 for parser slices that hit a not-yet-migrated branch.
+- Decorated class properties, methods, parameters, and top-level classes parsed through the real CLI, with every preorder node record, depth, kind, unsigned flags, UTF-8 offset, and script kind compared field-for-field against the read-only Go parser.
 
 Run from the repository root:
 
 ```powershell
 dotnet build eng/verify/parsecli/ParseCliVerifier.csproj -c Release -m:1 -nr:false
-dotnet eng/verify/parsecli/bin/Release/net11.0/ParseCliVerifier.dll
+dotnet eng/verify/parsecli/bin/Release/net11.0/ParseCliVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
 Run through the shared offline verifier harness:
@@ -28,3 +29,5 @@ pwsh eng/verify/run.ps1 -Name parsecli -Aot
 ```
 
 The verifier defaults to the framework-dependent CLI produced by the project reference. Pass `--cli <path>` to test a NativeAOT `tscs` executable. This validates syntax-tree preview output only; parsing is not claimed to be complete, and type checking, emit, project loading, and compilation remain unavailable.
+
+The Go oracle is an in-package overlay test in `parse_oracle_test.go`. At runtime the verifier creates a temporary overlay that hides the upstream `parser_test.go` and adds the oracle without writing under the upstream tree. Go runs with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, `GOPROXY=off`, `GOSUMDB=off`, and `GOFLAGS=-mod=readonly`. Set `TSCS_GO1274` to an explicit Go 1.27.4 executable if needed. The default upstream internal directory is `.reference/TypeScript/tsc/internal`; pass `--upstream <tsc/internal>` or use the repository verification runner to select another read-only checkout.

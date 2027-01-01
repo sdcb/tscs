@@ -5,6 +5,7 @@
 // Apache-2.0 modifications: process-level verifier for the syntax-tree preview CLI.
 
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -35,7 +36,7 @@ internal sealed record ParsedNdjson(ParsedNodeRecord[] Nodes, ParsedDiagnosticRe
 
 internal static class Program
 {
-    private const string Usage = "Usage: ParseCliVerifier [--cli <path>] [--repo <repository-root>]";
+    private const string Usage = "Usage: ParseCliVerifier [--cli <path>] [--repo <repository-root>] [--upstream <tsc/internal>]";
     private const string Version = "0.1.0-preview.1";
     private const uint JavaScriptFlags = 1u << 16;
     private const uint JsonFlags = JavaScriptFlags | (1u << 25);
@@ -57,11 +58,13 @@ internal static class Program
     private const string MissingSemicolonSource = "1 2";
     private const string UnterminatedStringSource = "const x = \"🦀";
 
+    private sealed record CliOracleCase(string Name, string Source, string ScriptKind);
+
     private static async Task<int> Main(string[] args)
     {
         try
         {
-            (bool showHelp, string? cliArgument, string? repositoryArgument) = ParseArguments(args);
+            (bool showHelp, string? cliArgument, string? repositoryArgument, string? upstreamArgument) = ParseArguments(args);
             if (showHelp)
             {
                 Console.WriteLine(Usage);
@@ -71,6 +74,7 @@ internal static class Program
             string repositoryRoot = repositoryArgument is null
                 ? FindRepositoryRoot()
                 : ValidateRepositoryRoot(repositoryArgument);
+            string upstreamDirectory = ResolveUpstreamDirectory(upstreamArgument);
             CliRunner runner = CreateRunner(repositoryRoot, cliArgument);
             string temporaryDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -84,7 +88,7 @@ internal static class Program
                 await VerifyUnsupportedAndInputErrors(runner, temporaryDirectory);
                 await VerifyCleanTrees(runner, temporaryDirectory);
                 await VerifyErrorDiagnostics(runner, temporaryDirectory);
-                await VerifyUnsupportedParserSlice(runner, temporaryDirectory);
+                await VerifyDecoratorParserSupport(runner, temporaryDirectory, repositoryRoot, upstreamDirectory);
             }
             finally
             {
@@ -370,17 +374,259 @@ internal static class Program
             new ExpectedDiagnostic(1002, "Error", "Unterminated string literal.", 15, 15));
     }
 
-    private static async Task VerifyUnsupportedParserSlice(CliRunner runner, string temporaryDirectory)
+    private static async Task VerifyDecoratorParserSupport(
+        CliRunner runner,
+        string temporaryDirectory,
+        string repositoryRoot,
+        string upstreamDirectory)
     {
-        string inputPath = Path.Combine(temporaryDirectory, "unsupported.ts");
-        File.WriteAllBytes(inputPath, StrictUtf8.GetBytes("class C { @dec x: T; }"));
-        CliResult result = await runner.RunAsync("--parse", inputPath);
-        Check(result.ExitCode == 4, $"unsupported parser slice exited with {result.ExitCode}");
-        Check(result.StandardOutput.Length == 0, "unsupported parser slice wrote partial stdout");
+        CliOracleCase[] cases =
+        [
+            new("decorator-property", "class C { @dec x: T; }", "TS"),
+            new("decorator-method", "class C { @dec m(): void {} }", "TS"),
+            new("decorator-parameter", "class C { m(@dec x: T): void {} }", "TS"),
+            new("decorator-class", "@dec class C {}", "TS"),
+        ];
+        Dictionary<string, string> oracleNdjson = await RunGoOracleAsync(repositoryRoot, upstreamDirectory, cases);
+        foreach (CliOracleCase testCase in cases)
+        {
+            string inputPath = Path.Combine(temporaryDirectory, testCase.Name + ".ts");
+            File.WriteAllBytes(inputPath, StrictUtf8.GetBytes(testCase.Source));
+            CliResult result = await runner.RunAsync("--parse", inputPath);
+            Check(result.ExitCode == 0, $"{testCase.Name}: exited with {result.ExitCode}: {result.StandardError}");
+            Check(result.StandardError.Length == 0, $"{testCase.Name}: wrote stderr: {Quote(result.StandardError)}");
+            ParsedNdjson actual = ParseNdjson(result.StandardOutput, testCase.Name);
+            Check(
+                oracleNdjson.TryGetValue(testCase.Name, out string? expectedText),
+                $"{testCase.Name}: Go oracle did not emit a result.");
+            ParsedNdjson expected = ParseNdjson(expectedText!, $"Go oracle {testCase.Name}");
+            ExpectNdjsonEqual(expected, actual, testCase.Name);
+        }
+    }
+
+    private static async Task<Dictionary<string, string>> RunGoOracleAsync(
+        string repositoryRoot,
+        string upstreamDirectory,
+        IReadOnlyList<CliOracleCase> cases)
+    {
+        string oraclePath = Path.Combine(repositoryRoot, "eng", "verify", "parsecli", "parse_oracle_test.go");
+        Check(File.Exists(oraclePath), $"Go oracle test source not found: {oraclePath}");
+        string tscRoot = Directory.GetParent(upstreamDirectory)?.FullName
+            ?? throw new InvalidDataException($"Upstream tsc root not found for '{upstreamDirectory}'.");
+        string temporaryDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "tscs-parsecli-oracle-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporaryDirectory);
+        try
+        {
+            string inputPath = Path.Combine(temporaryDirectory, "input.json");
+            string outputPath = Path.Combine(temporaryDirectory, "output.json");
+            string overlayPath = Path.Combine(temporaryDirectory, "overlay.json");
+            string emptyTestPath = Path.Combine(temporaryDirectory, "parser_test.go");
+            File.WriteAllText(emptyTestPath, "package parser_test\n", new UTF8Encoding(false));
+
+            using (FileStream stream = File.Create(inputPath))
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartArray();
+                foreach (CliOracleCase testCase in cases)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", testCase.Name);
+                    writer.WriteString("source", testCase.Source);
+                    writer.WriteString("scriptKind", testCase.ScriptKind);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            string parserDirectory = Path.Combine(upstreamDirectory, "parser");
+            var replacements = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [Path.Combine(parserDirectory, "parser_test.go")] = emptyTestPath,
+                [Path.Combine(parserDirectory, "zz_tscs_parsecli_oracle_test.go")] = oraclePath,
+            };
+            using (FileStream stream = File.Create(overlayPath))
+            using (var writer = new Utf8JsonWriter(stream))
+            {
+                writer.WriteStartObject();
+                writer.WritePropertyName("Replace");
+                writer.WriteStartObject();
+                foreach (var pair in replacements)
+                {
+                    writer.WriteString(pair.Key, pair.Value);
+                }
+
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            string goExecutable = ResolveGoExecutable();
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = goExecutable,
+                WorkingDirectory = tscRoot,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("test");
+            startInfo.ArgumentList.Add("-overlay");
+            startInfo.ArgumentList.Add(overlayPath);
+            startInfo.ArgumentList.Add("-run");
+            startInfo.ArgumentList.Add("^TestTSCSCliOracle$");
+            startInfo.ArgumentList.Add("-count=1");
+            startInfo.ArgumentList.Add("./internal/parser");
+            startInfo.Environment["CGO_ENABLED"] = "0";
+            startInfo.Environment["GO111MODULE"] = "on";
+            startInfo.Environment["GOTOOLCHAIN"] = Path.IsPathRooted(goExecutable) ? "local" : "go1.27.4";
+            startInfo.Environment["GOWORK"] = "off";
+            startInfo.Environment["GOPROXY"] = "off";
+            startInfo.Environment["GOSUMDB"] = "off";
+            startInfo.Environment["GOFLAGS"] = "-mod=readonly";
+            startInfo.Environment["TSCS_CLI_ORACLE_INPUT"] = inputPath;
+            startInfo.Environment["TSCS_CLI_ORACLE_OUTPUT"] = outputPath;
+
+            using Process process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("Failed to start the Go parsecli oracle process.");
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                await process.WaitForExitAsync();
+                throw new TimeoutException("The Go parsecli oracle did not finish within 120 seconds.");
+            }
+
+            string stdout = await stdoutTask;
+            string stderr = await stderrTask;
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidDataException(
+                    $"The Go parsecli oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{TrimOutput(stderr)}{Environment.NewLine}{TrimOutput(stdout)}");
+            }
+
+            Check(File.Exists(outputPath), "The Go parsecli oracle did not emit its output file.");
+            var results = new Dictionary<string, string>(StringComparer.Ordinal);
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath, Encoding.UTF8));
+            Check(document.RootElement.ValueKind == JsonValueKind.Array, "Go parsecli oracle output was not an array.");
+            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            {
+                string name = RequireString(element, "name", "Go parsecli oracle result");
+                string ndjson = RequireString(element, "ndjson", $"Go parsecli oracle result {name}");
+                Check(results.TryAdd(name, ndjson), $"Go parsecli oracle emitted duplicate result '{name}'.");
+            }
+
+            return results;
+        }
+        finally
+        {
+            TryDeleteDirectory(temporaryDirectory);
+        }
+    }
+
+    private static void ExpectNdjsonEqual(ParsedNdjson expected, ParsedNdjson actual, string context)
+    {
         Check(
-            result.StandardError.Contains("parsing is not supported for this input", StringComparison.Ordinal) &&
-            result.StandardError.Contains("Decorator expressions", StringComparison.Ordinal),
-            $"unsupported parser slice wrote unexpected stderr: {Quote(result.StandardError)}");
+            actual.Nodes.Length == expected.Nodes.Length,
+            $"{context}: expected {expected.Nodes.Length} nodes from Go, actual {actual.Nodes.Length}");
+        for (int index = 0; index < expected.Nodes.Length; index++)
+        {
+            ParsedNodeRecord expectedNode = expected.Nodes[index];
+            ParsedNodeRecord actualNode = actual.Nodes[index];
+            string path = $"{context} node {index}";
+            Check(actualNode.Depth == expectedNode.Depth, $"{path}: expected depth {expectedNode.Depth}, actual {actualNode.Depth}");
+            Check(actualNode.Kind == expectedNode.Kind, $"{path}: expected kind {expectedNode.Kind}, actual {actualNode.Kind}");
+            Check(actualNode.Flags == expectedNode.Flags, $"{path}: expected flags {expectedNode.Flags}, actual {actualNode.Flags}");
+            Check(actualNode.Pos == expectedNode.Pos, $"{path}: expected pos {expectedNode.Pos}, actual {actualNode.Pos}");
+            Check(actualNode.End == expectedNode.End, $"{path}: expected end {expectedNode.End}, actual {actualNode.End}");
+            Check(
+                actualNode.ScriptKind == expectedNode.ScriptKind,
+                $"{path}: expected scriptKind {expectedNode.ScriptKind ?? "<none>"}, actual {actualNode.ScriptKind ?? "<none>"}");
+        }
+
+        Check(
+            actual.Diagnostics.Length == expected.Diagnostics.Length,
+            $"{context}: expected {expected.Diagnostics.Length} diagnostics, actual {actual.Diagnostics.Length}");
+        for (int index = 0; index < expected.Diagnostics.Length; index++)
+        {
+            ParsedDiagnosticRecord expectedDiagnostic = expected.Diagnostics[index];
+            ParsedDiagnosticRecord actualDiagnostic = actual.Diagnostics[index];
+            string path = $"{context} diagnostic {index}";
+            Check(actualDiagnostic.Code == expectedDiagnostic.Code, $"{path}: code differed");
+            Check(actualDiagnostic.Category == expectedDiagnostic.Category, $"{path}: category differed");
+            Check(actualDiagnostic.Message == expectedDiagnostic.Message, $"{path}: message differed");
+            Check(actualDiagnostic.Pos == expectedDiagnostic.Pos, $"{path}: pos differed");
+            Check(actualDiagnostic.End == expectedDiagnostic.End, $"{path}: end differed");
+        }
+    }
+
+    private static string ResolveGoExecutable()
+    {
+        string? configured = Environment.GetEnvironmentVariable("TSCS_GO1274");
+        if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
+        {
+            return configured;
+        }
+
+        string goOs = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
+        string goArch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "amd64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "386",
+            Architecture.Arm => "arm",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+        };
+        string executableName = OperatingSystem.IsWindows() ? "go.exe" : "go";
+        string toolchainRelative = Path.Combine(
+            "golang.org",
+            $"toolchain@v0.0.1-go1.27.4.{goOs}-{goArch}",
+            "bin",
+            executableName);
+        var moduleCaches = new List<string>();
+        string? configuredCache = Environment.GetEnvironmentVariable("GOMODCACHE");
+        if (!string.IsNullOrEmpty(configuredCache))
+        {
+            moduleCaches.Add(configuredCache);
+        }
+
+        string? goPath = Environment.GetEnvironmentVariable("GOPATH");
+        if (!string.IsNullOrEmpty(goPath))
+        {
+            foreach (string root in goPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                moduleCaches.Add(Path.Combine(root, "pkg", "mod"));
+            }
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userProfile))
+        {
+            moduleCaches.Add(Path.Combine(userProfile, "go", "pkg", "mod"));
+        }
+
+        foreach (string cache in moduleCaches)
+        {
+            string candidate = Path.Combine(cache, toolchainRelative);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "go";
     }
 
     private static ParsedNdjson ParseNdjson(string output, string context)
@@ -708,29 +954,33 @@ internal static class Program
         throw new InvalidDataException($"{path}.{propertyName}: expected a 32-bit unsigned integer");
     }
 
-    private static (bool ShowHelp, string? CliPath, string? RepositoryRoot) ParseArguments(string[] args)
+    private static (bool ShowHelp, string? CliPath, string? RepositoryRoot, string? UpstreamDirectory) ParseArguments(string[] args)
     {
         string? cliPath = null;
         string? repositoryRoot = null;
+        string? upstreamDirectory = null;
         for (int index = 0; index < args.Length; index++)
         {
             switch (args[index])
             {
                 case "--help":
                 case "-h":
-                    return (true, null, null);
+                    return (true, null, null, null);
                 case "--cli":
                     cliPath = ResolveOptionPath(args, ref index, "--cli");
                     break;
                 case "--repo":
                     repositoryRoot = ResolveOptionPath(args, ref index, "--repo");
                     break;
+                case "--upstream":
+                    upstreamDirectory = ResolveOptionPath(args, ref index, "--upstream");
+                    break;
                 default:
                     throw new ArgumentException($"Unknown argument '{args[index]}'. {Usage}");
             }
         }
 
-        return (false, cliPath, repositoryRoot);
+        return (false, cliPath, repositoryRoot, upstreamDirectory);
     }
 
     private static string ResolveOptionPath(string[] args, ref int index, string option)
@@ -777,6 +1027,26 @@ internal static class Program
         }
 
         return repositoryRoot;
+    }
+
+    private static string ResolveUpstreamDirectory(string? argument)
+    {
+        string path = argument ?? Path.Combine(
+            Directory.GetCurrentDirectory(),
+            ".reference",
+            "TypeScript",
+            "tsc",
+            "internal");
+        path = Path.GetFullPath(path);
+        Check(Directory.Exists(path), $"Upstream internal directory not found: {path}");
+        Check(
+            File.Exists(Path.Combine(path, "parser", "parser.go")),
+            "Upstream parser/parser.go was not found under --upstream.");
+        string? tscRoot = Directory.GetParent(path)?.FullName;
+        Check(
+            tscRoot is not null && File.Exists(Path.Combine(tscRoot, "go.mod")),
+            "Upstream tsc/go.mod was not found.");
+        return path;
     }
 
     private static CliRunner CreateRunner(string repositoryRoot, string? cliArgument)
@@ -834,6 +1104,12 @@ internal static class Program
             .Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace("\t", "\\t", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    }
+
+    private static string TrimOutput(string value)
+    {
+        const int maximumLength = 4000;
+        return value.Length <= maximumLength ? value : value[..maximumLength] + "...";
     }
 
     private static void Check(bool condition, string message)
