@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "microsoft/TypeScript",
+    "version": "7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+  },
+  "corpora": {
+    "vue": {
+      "projectFile": "tsconfig.json",
+      "projectFileSha256": "c5a7fc52ed207d85555e614d6799ed62abf1d9a677fd2106bb6f72fd0c8c25b4",
+      "sourceManifest": "../parse-corpus/locked-corpus/vue.sha256",
+      "sourceFileCount": 125,
+      "sourceTreeSha256": "ac5197f7ec0860ef4fd810a1106aea12c2acc1f6d6915a7e6c0bd8eb0977431e"
+    },
+    "hono": {
+      "projectFile": "tsconfig.json",
+      "projectFileSha256": "763e640bba81e83d1f3e4fd413e472f66d16f7e49e014f9c5691f76f24066bb5",
+      "sourceManifest": "../parse-corpus/locked-corpus/hono.sha256",
+      "sourceFileCount": 157,
+      "sourceTreeSha256": "377720eb9180b29f062f0c828c5ab118bce4bbb32bace3005b0a2b7c6b8dfc3c"
+    }
+  }
+}
