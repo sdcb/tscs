@@ -12,9 +12,18 @@
     "execute/incremental/snapshot.go",
     "execute/incremental/referencemap.go",
     "execute/incremental/programtosnapshot.go",
+    "execute/incremental/snapshottobuildinfo.go",
+    "execute/incremental/affectedfileshandler.go",
+    "execute/incremental/program.go",
+    "compiler/program.go",
+    "compiler/host.go",
     "tsoptions/options_generated.go",
     "tsoptions/parsedcommandline.go",
-    "tspath/pathkey.go"
+    "tsoptions/enummaps.go",
+    "tsoptions/tsconfigparsing.go",
+    "tspath/pathkey.go",
+    "tspath/rooted_path.go",
+    "vfs/vfstest/vfstest.go"
   ],
   "needsGo": true,
   "arguments": [

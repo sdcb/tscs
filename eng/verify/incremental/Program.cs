@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Collections;
+using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Incremental;
@@ -35,7 +36,10 @@ internal sealed record OracleRequest
     public bool CaseSensitive { get; init; }
     public Dictionary<string, bool>? Options { get; init; }
     public string[]? QueryPaths { get; init; }
+    public string? Scenario { get; init; }
 }
+
+internal sealed record ScenarioOutput(string Cold, string WarmProgram, string WarmCollect);
 
 internal sealed class OracleResponse
 {
@@ -130,6 +134,8 @@ internal static class Program
                 requests.Select(item => item.Request).ToArray());
             VerifyOracleResponses(requests, responses);
             VerifyDirectModels();
+            VerifyGraphIncrementalTransitions();
+            VerifyExplicitGraphFailures();
             VerifySnapshotReconstruction();
             VerifySnapshotCaseInsensitiveIdentity();
             VerifySnapshotMutations();
@@ -644,6 +650,32 @@ internal static class Program
             false,
             null));
 
+        foreach (string scenarioName in new[]
+        {
+            "dependency-change",
+            "global-change",
+            "delete-module",
+            "delete-global",
+            "isolated-change",
+            "assume-direct",
+            "package-json-change",
+            "typescript-program-change",
+        })
+        {
+            ScenarioOutput scenarioOutput = RunCSharpScenario(scenarioName);
+            result.Add(new ExpectedOracleRequest(
+                new OracleRequest
+                {
+                    Id = "scenario-" + scenarioName,
+                    Kind = "scenario",
+                    Scenario = scenarioName,
+                },
+                null,
+                JsonSerializer.SerializeToElement(scenarioOutput, JsonOptions),
+                false,
+                null));
+        }
+
         return result;
 
         void AddCanonicalize(string label, string payload, bool exactCandidate = false)
@@ -850,7 +882,34 @@ internal static class Program
                 throw new InvalidDataException("Missing Go oracle response: " + expected.Request.Id);
             }
 
-            if (expected.Request.Kind is "options" or "rootInfo")
+            if (expected.Request.Kind == "scenario")
+            {
+                ScenarioOutput expectedScenario = JsonSerializer.Deserialize<ScenarioOutput>(
+                    expected.ExpectedData.GetRawText(),
+                    JsonOptions)!;
+                ScenarioOutput actualScenario = JsonSerializer.Deserialize<ScenarioOutput>(
+                    actual.Data.GetRawText(),
+                    JsonOptions)!;
+                if (!string.Equals(expectedScenario.Cold, actualScenario.Cold, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        "Go cold build-info mismatch for " + expected.Request.Scenario +
+                        ":\nC#: " + expectedScenario.Cold + "\nGo: " + actualScenario.Cold);
+                }
+
+                if (!string.Equals(expectedScenario.WarmProgram, actualScenario.WarmProgram, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        "Go warm program-snapshot mismatch for " + expected.Request.Scenario +
+                        ":\nC#: " + expectedScenario.WarmProgram + "\nGo: " + actualScenario.WarmProgram);
+                }
+
+                VerifyBuildInfoExceptSemanticCache(
+                    expectedScenario.WarmCollect,
+                    actualScenario.WarmCollect,
+                    expected.Request.Scenario!);
+            }
+            else if (expected.Request.Kind is "options" or "rootInfo")
             {
                 if (!JsonEquals(expected.ExpectedData, actual.Data))
                 {
@@ -1071,6 +1130,178 @@ internal static class Program
         return "go";
     }
 
+    private static ScenarioOutput RunCSharpScenario(string name)
+    {
+        Dictionary<string, string> files = CreateScenarioFiles(name);
+        (MemoryFileSystem coldFs, ProgramGraph coldGraph) = BuildScenarioGraph(files);
+        var coldHost = new IncrementalGraphHost { FileSystem = coldFs };
+        IncrementalGraphProgram coldProgram = GraphIncrementalProgram.NewProgram(
+            coldGraph,
+            null,
+            coldHost);
+        string cold = SerializeScenarioBuildInfo(coldProgram);
+
+        Dictionary<string, string> warmFiles = new(files, StringComparer.Ordinal);
+        switch (name)
+        {
+            case "dependency-change":
+            case "isolated-change":
+            case "assume-direct":
+                warmFiles["/project/a.d.ts"] += "\n// dependency edit\n";
+                break;
+            case "global-change":
+                warmFiles["/project/global.d.ts"] += "\n// global edit\n";
+                break;
+            case "delete-module":
+                warmFiles.Remove("/project/c.d.ts");
+                break;
+            case "delete-global":
+                warmFiles.Remove("/project/global.d.ts");
+                break;
+            case "package-json-change":
+                warmFiles["/project/package.json"] = "{\"type\":\"commonjs\"}";
+                break;
+            case "typescript-program-change":
+                warmFiles["/project/a.ts"] += "\n// dependency edit\n";
+                break;
+            default:
+                throw new ArgumentException("Unknown scenario: " + name);
+        }
+
+        (MemoryFileSystem warmFs1, ProgramGraph warmGraph1) = BuildScenarioGraph(warmFiles);
+        IncrementalGraphProgram warmProgram = GraphIncrementalProgram.NewProgram(
+            warmGraph1,
+            coldProgram,
+            new IncrementalGraphHost { FileSystem = warmFs1 });
+        string warmProgramInfo = SerializeScenarioBuildInfo(warmProgram);
+
+        (MemoryFileSystem warmFs2, ProgramGraph warmGraph2) = BuildScenarioGraph(warmFiles);
+        IncrementalGraphProgram warmCollect = GraphIncrementalProgram.NewProgram(
+            warmGraph2,
+            coldProgram,
+            new IncrementalGraphHost { FileSystem = warmFs2 });
+        if (name != "typescript-program-change")
+        {
+            AffectedFilesHandler.CollectAllAffectedFiles(warmGraph2, warmCollect.Snapshot);
+        }
+        string warmCollectInfo = SerializeScenarioBuildInfo(warmCollect);
+        return new ScenarioOutput(cold, warmProgramInfo, warmCollectInfo);
+    }
+
+    private static Dictionary<string, string> CreateScenarioFiles(string name)
+    {
+        bool isolated = name == "isolated-change";
+        bool assumeDirect = name == "assume-direct";
+        bool typescriptProgram = name == "typescript-program-change";
+        string tsconfig =
+            "{\"compilerOptions\":{\"incremental\":true,\"noEmit\":true,\"target\":\"es2015\"," +
+            "\"declaration\":true,\"declarationMap\":true";
+        if (isolated)
+        {
+            tsconfig += ",\"isolatedModules\":true";
+        }
+
+        if (assumeDirect)
+        {
+            tsconfig += ",\"assumeChangesOnlyAffectDirectDependencies\":true";
+        }
+
+        if (name == "package-json-change")
+        {
+            tsconfig += ",\"module\":\"node16\",\"moduleResolution\":\"node16\"";
+        }
+
+        tsconfig += typescriptProgram
+            ? "},\"include\":[\"*.ts\"]}"
+            : "},\"include\":[\"*.d.ts\"]}";
+        var result = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["/lib/lib.es6.d.ts"] =
+                "interface Array<T> {}\ninterface Boolean {}\ninterface CallableFunction {}\ninterface Function {}\n" +
+                "interface IArguments {}\ninterface NewableFunction {}\ninterface Number {}\ninterface Object {}\n" +
+                "interface RegExp {}\ninterface String {}\n",
+            ["/project/tsconfig.json"] = tsconfig,
+        };
+        if (typescriptProgram)
+        {
+            result["/project/a.ts"] =
+                "export const enum Mode { A = 1 }\nexport interface A { x: string; }\nexport const a = 1;\n";
+            result["/project/b.ts"] =
+                "import { A, Mode, a } from \"./a\";\nexport interface B extends A { mode: Mode; }\nexport const b = a;\n";
+            result["/project/c.ts"] = "import { B } from \"./b\";\nexport const c: B = { mode: 0, x: \"\" };\n";
+        }
+        else
+        {
+            result["/project/a.d.ts"] = "export const enum Mode { A = 1 }\nexport interface A { x: string; }\n";
+            result["/project/b.d.ts"] = "import { A, Mode } from \"./a\";\nexport interface B extends A { mode: Mode; }\n";
+            result["/project/c.d.ts"] = "import { B } from \"./b\";\nexport interface C extends B {}\n";
+            result["/project/global.d.ts"] = "interface GlobalThing { value: string; }\n";
+        }
+        if (name == "package-json-change")
+        {
+            result["/project/package.json"] = "{\"type\":\"module\"}";
+        }
+
+        return result;
+    }
+
+    private static (MemoryFileSystem FileSystem, ProgramGraph Graph) BuildScenarioGraph(
+        Dictionary<string, string> files)
+    {
+        var fileSystem = new MemoryFileSystem(files, CaseSensitivity.CaseSensitive);
+        ProgramGraph graph = ProgramGraphLoader.LoadFromConfigFile(
+            TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.json"),
+            fileSystem,
+            new ProgramGraphOptions
+            {
+                DefaultLibraryPath = TsPathApi.RootedDirectoryPathFromNormalized("/lib"),
+            });
+        return (fileSystem, graph);
+    }
+
+    private static string SerializeScenarioBuildInfo(IncrementalGraphProgram program) =>
+        Encoding.UTF8.GetString(BuildInfoJson.Marshal(GraphSnapshotToBuildInfo.SnapshotToBuildInfo(
+            program.Snapshot,
+            program.Graph,
+            TsPathApi.RootedFilePathFromNormalized("/project/tsconfig.tsbuildinfo"))));
+
+    private static void VerifyBuildInfoExceptSemanticCache(string expected, string actual, string scenario)
+    {
+        using JsonDocument expectedDocument = JsonDocument.Parse(expected);
+        using JsonDocument actualDocument = JsonDocument.Parse(actual);
+        JsonElement expectedRoot = expectedDocument.RootElement;
+        JsonElement actualRoot = actualDocument.RootElement;
+        foreach (JsonProperty property in expectedRoot.EnumerateObject())
+        {
+            if (property.Name == "semanticDiagnosticsPerFile")
+            {
+                continue;
+            }
+
+            if (!actualRoot.TryGetProperty(property.Name, out JsonElement actualValue) ||
+                !JsonEquals(property.Value, actualValue))
+            {
+                throw new InvalidDataException(
+                    "Go collected warm-state mismatch for " + scenario + " property " + property.Name +
+                    ":\nC#: " + property.Value.GetRawText() + "\nGo: " + actualValue.GetRawText());
+            }
+        }
+
+        foreach (JsonProperty property in actualRoot.EnumerateObject())
+        {
+            if (property.Name == "semanticDiagnosticsPerFile")
+            {
+                continue;
+            }
+
+            if (!expectedRoot.TryGetProperty(property.Name, out _))
+            {
+                throw new InvalidDataException(
+                    "Go collected warm-state has an extra property for " + scenario + ": " + property.Name);
+            }
+        }
+    }
+
     private static void VerifyDirectModels()
     {
         var valid = new BuildInfo { Version = "7.1.2", FileNames = ["./a.ts"] };
@@ -1106,6 +1337,295 @@ internal static class Program
             BuildInfo.ResolveBuildInfoFileName("/external/a.ts", buildInfoDirectory, libraryDirectory).AsString() ==
             "/external/a.ts",
             "absolute file names remain rooted");
+    }
+
+    private static void VerifyGraphIncrementalTransitions()
+    {
+        Dictionary<string, string> files = CreateScenarioFiles("dependency-change");
+        (MemoryFileSystem coldFs, ProgramGraph coldGraph) = BuildScenarioGraph(files);
+        var coldHost = new IncrementalGraphHost { FileSystem = coldFs };
+        IncrementalGraphProgram cold = GraphIncrementalProgram.NewProgram(coldGraph, null, coldHost);
+        ProgramGraphNode nodeA = coldGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/a.d.ts"))!;
+        ProgramGraphNode nodeB = coldGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/b.d.ts"))!;
+        ProgramGraphNode nodeC = coldGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/c.d.ts"))!;
+        ProgramGraphNode nodeGlobal = coldGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/global.d.ts"))!;
+
+        Check(cold.Snapshot.BuildInfoEmitPending, "cold incremental graph marks build info pending");
+        Check(cold.Snapshot.CanUseIncrementalState(), "incremental graph can use incremental state");
+        var (infoA, infoAOk) = cold.Snapshot.FileInfos.Load(nodeA.PathKey);
+        Check(infoAOk && infoA.Signature == infoA.Version && !infoA.AffectsGlobalScope,
+            "cold module file info stores version-derived signature");
+        Check(cold.Snapshot.FileInfos.Load(nodeGlobal.PathKey) is (var infoGlobal, true) &&
+              infoGlobal.AffectsGlobalScope,
+            "global declaration file is classified as affecting global scope");
+        Check(cold.Snapshot.ReferencedMap.GetReferences(nodeB.PathKey) is { Ok: true, References: { } refsB } &&
+              refsB.Has(nodeA.PathKey),
+            "graph import edge becomes an incremental reference");
+        Check(cold.Snapshot.ReferencedMap.GetReferences(nodeC.PathKey) is { Ok: true, References: { } refsC } &&
+              refsC.Has(nodeB.PathKey),
+            "second graph import edge becomes an incremental reference");
+
+        cold.Snapshot.AffectedFilesPendingEmit.Range((path, _) =>
+        {
+            cold.Snapshot.AffectedFilesPendingEmit.Delete(path);
+            return true;
+        });
+        cold.Snapshot.StoreBuildInfoEmitPending(false);
+        foreach (ProgramGraphNode node in coldGraph.Files)
+        {
+            cold.Snapshot.SemanticDiagnosticsPerFile.Store(
+                node.PathKey,
+                new DiagnosticsOrBuildInfoDiagnosticsWithFileName { Diagnostics = [] });
+        }
+
+        files["/project/a.d.ts"] += "\n// dependency edit\n";
+        (MemoryFileSystem warmFs, ProgramGraph warmGraph) = BuildScenarioGraph(files);
+        IncrementalGraphProgram warm = GraphIncrementalProgram.NewProgram(
+            warmGraph,
+            cold,
+            new IncrementalGraphHost { FileSystem = warmFs });
+        Check(warm.Snapshot.ChangedFilesSet.Size() == 1 &&
+              warm.Snapshot.ChangedFilesSet.Has(nodeA.PathKey),
+            "content change marks only the changed declaration file");
+        Check(warm.Snapshot.AffectedFilesPendingEmit.Size() == 0,
+            "warm snapshot starts with old pending emits cleared in this setup");
+        AffectedFilesHandler.CollectAllAffectedFiles(warmGraph, warm.Snapshot);
+
+        FileEmitKind fullKind = FileEmitKinds.GetFileEmitKind(warm.Snapshot.Options);
+        Check(warm.Snapshot.ChangedFilesSet.Size() == 0, "affected-file commit clears changed files");
+        Check(warm.Snapshot.AffectedFilesPendingEmit.Load(nodeA.PathKey) is (var pendingA, true) &&
+              pendingA == fullKind,
+            "changed declaration file gets its initial full pending emit");
+        Check(warm.Snapshot.AffectedFilesPendingEmit.Load(nodeC.PathKey) is (var pendingC, true) &&
+              pendingC == fullKind,
+            "exported const enum invalidates a transitive JavaScript consumer");
+        var (pendingB, pendingBOk) = warm.Snapshot.AffectedFilesPendingEmit.Load(nodeB.PathKey);
+        Check(pendingBOk && pendingB == fullKind,
+            "every affected file receives the initial full pending emit kind");
+        Check(warm.Snapshot.SemanticDiagnosticsPerFile.Load(nodeA.PathKey) is (_, false) &&
+              warm.Snapshot.SemanticDiagnosticsPerFile.Load(nodeB.PathKey) is (_, false) &&
+              warm.Snapshot.SemanticDiagnosticsPerFile.Load(nodeC.PathKey) is (_, false),
+            "affected and transitively referenced semantic caches are removed");
+        Check(warm.Snapshot.SemanticDiagnosticsPerFile.Load(nodeGlobal.PathKey) is (_, true),
+            "unrelated global file diagnostics remain cached");
+        Check(warm.Snapshot.FileInfos.Load(nodeA.PathKey) is (var updatedA, true) &&
+              updatedA.Signature != infoA.Signature,
+            "changed declaration signature advances to the new version");
+
+        VerifyDeclaredSignatureProviderRequirement();
+        VerifyGraphHostAndOptionEffects();
+    }
+
+    private static void VerifyDeclaredSignatureProviderRequirement()
+    {
+        const string tsconfig =
+            "{\"compilerOptions\":{\"incremental\":true,\"noEmit\":true,\"noLib\":true,\"declaration\":true}," +
+            "\"include\":[\"*.ts\"]}";
+        var files = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["/project/tsconfig.json"] = tsconfig,
+            ["/project/a.ts"] = "export const a: number = 1;\n",
+        };
+        (MemoryFileSystem coldFs, ProgramGraph coldGraph) = BuildScenarioGraph(files);
+        IncrementalGraphProgram cold = GraphIncrementalProgram.NewProgram(
+            coldGraph,
+            null,
+            new IncrementalGraphHost { FileSystem = coldFs });
+        cold.Snapshot.AffectedFilesPendingEmit.Range((path, _) =>
+        {
+            cold.Snapshot.AffectedFilesPendingEmit.Delete(path);
+            return true;
+        });
+
+        files["/project/a.ts"] = "export const a: number = 2;\n";
+        (MemoryFileSystem warmFs, ProgramGraph warmGraph) = BuildScenarioGraph(files);
+        IncrementalGraphProgram warm = GraphIncrementalProgram.NewProgram(
+            warmGraph,
+            cold,
+            new IncrementalGraphHost { FileSystem = warmFs });
+        ProgramGraphNode nodeA = warmGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/a.ts"))!;
+
+        bool threw = false;
+        try
+        {
+            AffectedFilesHandler.CollectAllAffectedFiles(warmGraph, warm.Snapshot);
+        }
+        catch (NotSupportedException exception)
+        {
+            threw = exception.Message.Contains("emit provider", StringComparison.Ordinal);
+        }
+
+        Check(threw, "non-declaration shape signature update fails explicitly without an emit provider");
+
+        int providerCalls = 0;
+        var handler = new AffectedFilesHandler(
+            warmGraph,
+            warm.Snapshot,
+            _ =>
+            {
+                providerCalls++;
+                return "shape-v2";
+            });
+        bool firstChanged = handler.UpdateShapeSignature(nodeA.SourceFile, false);
+        bool secondChanged = handler.UpdateShapeSignature(nodeA.SourceFile, false);
+        Check(firstChanged && secondChanged && providerCalls == 1,
+            "shape signature provider result is computed once and cached per handler");
+        Check(handler.UpdatedSignatureKinds.Count == 0,
+            "updated signature kinds are committed only during UpdateSnapshot");
+
+        AffectedFilesHandler.CollectAllAffectedFiles(
+            warmGraph,
+            warm.Snapshot,
+            _ => "shape-v2");
+        Check(warm.Snapshot.FileInfos.Load(nodeA.PathKey) is (var updated, true) &&
+              updated.Signature == "shape-v2",
+            "provided declaration signature is stored in the committed snapshot");
+        Check(warm.Snapshot.AffectedFilesPendingEmit.Load(nodeA.PathKey) is (var pending, true) &&
+              pending == FileEmitKinds.GetFileEmitKind(warm.Snapshot.Options),
+            "changed TypeScript file is queued for full emit");
+    }
+
+    private static void VerifyGraphHostAndOptionEffects()
+    {
+        var fileSystem = new MemoryFileSystem(new Dictionary<string, string>(), CaseSensitivity.CaseSensitive);
+        var host = new IncrementalGraphHost { FileSystem = fileSystem };
+        RootedFilePath path = TsPathApi.RootedFilePathFromNormalized("/project/a.ts");
+        fileSystem.WriteFile(path, string.Empty);
+        DateTimeOffset mtime = DateTimeOffset.FromUnixTimeSeconds(123456);
+        Check(host.SetMTime(path, mtime) is null && host.GetMTime(path) == mtime,
+            "graph host reads and writes modification times through FS");
+        Check(host.GetMTime(TsPathApi.RootedFilePathFromNormalized("/missing.ts")) == DateTimeOffset.MinValue,
+            "missing file modification time uses the Go zero time");
+
+        var oldOptions = new CompilerOptions { Strict = Tristate.TSFalse };
+        var newOptions = new CompilerOptions { NoImplicitAny = Tristate.TSTrue };
+        Check(IncrementalOptionEffects.AffectSemanticDiagnostics(oldOptions, oldOptions) == false,
+            "identical option instances do not affect semantic diagnostics");
+        Check(IncrementalOptionEffects.AffectSemanticDiagnostics(oldOptions, newOptions),
+            "strict option fallback participates in semantic diagnostic invalidation");
+        Check(!IncrementalOptionEffects.AffectDeclarationPath(new CompilerOptions(), new CompilerOptions()),
+            "equal declaration paths do not invalidate declaration reuse");
+        Check(IncrementalOptionEffects.AffectDeclarationPath(
+                new CompilerOptions { OutDir = TsPathApi.RootedDirectoryPathFromNormalized("/out1") },
+                new CompilerOptions { OutDir = TsPathApi.RootedDirectoryPathFromNormalized("/out2") }),
+            "output directory change invalidates declaration paths");
+        Check(IncrementalOptionEffects.AffectEmit(
+                new CompilerOptions { EmitBOM = Tristate.TSFalse },
+                new CompilerOptions { EmitBOM = Tristate.TSTrue }),
+            "emit BOM change invalidates emit");
+        Check(!IncrementalOptionEffects.AffectEmit(
+                new CompilerOptions { NoErrorTruncation = Tristate.TSFalse },
+                new CompilerOptions { NoErrorTruncation = Tristate.TSTrue }),
+            "unrelated diagnostic formatting option does not invalidate emit");
+    }
+
+    private static void VerifyExplicitGraphFailures()
+    {
+        const string tsconfig =
+            "{\"compilerOptions\":{\"incremental\":true,\"noEmit\":true,\"noLib\":true}," +
+            "\"include\":[\"*.ts\"]}";
+
+        (MemoryFileSystem unresolvedFs, ProgramGraph unresolvedGraph) = BuildScenarioGraph(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["/project/tsconfig.json"] = tsconfig,
+                ["/project/a.ts"] = "import \"missing-package\";\nexport const x = 1;\n",
+            });
+        bool unresolvedThrew = false;
+        try
+        {
+            _ = GraphIncrementalProgram.NewProgram(
+                unresolvedGraph,
+                null,
+                new IncrementalGraphHost { FileSystem = unresolvedFs });
+        }
+        catch (NotSupportedException exception)
+        {
+            unresolvedThrew = exception.Message.Contains("unresolved package", StringComparison.Ordinal);
+        }
+
+        Check(unresolvedThrew,
+            "unresolved package reference fails explicitly when package.json cache state cannot be reconstructed");
+
+        (MemoryFileSystem augmentationFs, ProgramGraph augmentationGraph) = BuildScenarioGraph(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["/project/tsconfig.json"] = tsconfig,
+                ["/project/a.ts"] = "export {};\ndeclare module \"./b\" { interface X {} }\n",
+                ["/project/b.ts"] = "export interface X {}\n",
+            });
+        bool augmentationThrew = false;
+        try
+        {
+            _ = GraphIncrementalProgram.NewProgram(
+                augmentationGraph,
+                null,
+                new IncrementalGraphHost { FileSystem = augmentationFs });
+        }
+        catch (NotSupportedException exception)
+        {
+            augmentationThrew = exception.Message.Contains("module augmentations", StringComparison.Ordinal);
+        }
+
+        Check(augmentationThrew,
+            "module-augmentation merged dependency lookup fails explicitly without the checker");
+
+        Dictionary<string, string> files = CreateScenarioFiles("dependency-change");
+        (MemoryFileSystem oldFs, ProgramGraph oldGraph) = BuildScenarioGraph(files);
+        IncrementalGraphProgram oldProgram = GraphIncrementalProgram.NewProgram(
+            oldGraph,
+            null,
+            new IncrementalGraphHost { FileSystem = oldFs });
+        ProgramGraphNode nodeA = oldGraph.GetNode(TsPathApi.RootedFilePathFromNormalized("/project/a.d.ts"))!;
+        Diagnostic nested = TypeScriptCS.Ast.Ast.NewDiagnosticFromSerialized(
+            new TextRange(0, 1),
+            9001,
+            Category.Error,
+            new Key("nested"),
+            [],
+            null,
+            null,
+            false,
+            false,
+            false);
+        nested.SetRepopulateInfo(new RepopulateDiagnosticInfo
+        {
+            Kind = RepopulateDiagnosticKind.ModuleNotFound,
+            ModuleReference = "./missing",
+            Mode = ModuleKind.ESNext,
+            PackageName = "pkg",
+        });
+        Diagnostic parent = TypeScriptCS.Ast.Ast.NewDiagnosticFromSerialized(
+            new TextRange(0, 1),
+            2322,
+            Category.Error,
+            new Key("parent"),
+            [],
+            [nested],
+            null,
+            false,
+            false,
+            false);
+        oldProgram.Snapshot.SemanticDiagnosticsPerFile.Store(
+            nodeA.PathKey,
+            new DiagnosticsOrBuildInfoDiagnosticsWithFileName { Diagnostics = [parent] });
+        files["/project/b.d.ts"] += "\n// unrelated edit\n";
+        (MemoryFileSystem newFs, ProgramGraph newGraph) = BuildScenarioGraph(files);
+        bool repopulationThrew = false;
+        try
+        {
+            _ = GraphIncrementalProgram.NewProgram(
+                newGraph,
+                oldProgram,
+                new IncrementalGraphHost { FileSystem = newFs });
+        }
+        catch (NotSupportedException exception)
+        {
+            repopulationThrew = exception.Message.Contains("repopulation", StringComparison.Ordinal);
+        }
+
+        Check(repopulationThrew,
+            "diagnostic chain repopulation fails explicitly when copied across a rebuild");
     }
 
     private static void VerifySnapshotReconstruction()

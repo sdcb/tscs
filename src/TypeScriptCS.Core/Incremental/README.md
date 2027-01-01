@@ -33,6 +33,26 @@ graph foundation of that package.
   spelling, non-module prefixes, and normalized path-key serialization.
 - `programtosnapshot.go` and `program.go` pure helpers: deleted-file traversal,
   shared global-scope order comparison, and package.json sort/deduplication.
+- `host.go`: graph host modification-time reads and writes through Core `FS`.
+- `programtosnapshot.go` over `Compiler.Graph.ProgramGraph`:
+  `GraphIncrementalProgram.ProgramToSnapshot` builds file versions, implied node
+  formats, global-scope classification, graph-derived reference sets, changed
+  files, deleted-file cleanup, global-scope invalidation, option-sensitive
+  pending emit, pending-check state, package.json lookup tracking, and emit
+  signature copying. `CompilerOptionsAffectSemanticDiagnostics`,
+  `CompilerOptionsAffectDeclarationPath`, and `CompilerOptionsAffectEmit` are
+  ported in `IncrementalOptionEffects` in their generated field order.
+- `affectedfileshandler.go` over `ProgramGraph`: changed-file collection, reverse
+  dependency traversal, global-scope expansion, isolated-module handling,
+  assume-direct-dependencies handling, const-enum JavaScript invalidation,
+  version-based shape signatures, semantic-cache deletion, pending-emit merge,
+  and final snapshot commit. Non-declaration shape signatures accept a supplied
+  emit-signature provider and fail with `NotSupportedException` when that service
+  is absent.
+- `snapshottobuildinfo.go` over `ProgramGraph`: root/range encoding, library-name
+  file IDs, reference-list deduplication, file info and emit-signature emission,
+  compiler options, changed files, semantic and emit diagnostics, pending emit,
+  latest declaration path, and package.json paths.
 - `tsoptions` build-info option subset: all 83 nonzero option fields that affect
   build info, visited in upstream field order; relative path conversion; and
   reconstruction of typed `CompilerOptions` from the ordered raw map, including
@@ -51,17 +71,25 @@ with assembly name `IncrementalVerifier`; Core grants only that assembly access
 through `AssemblyInfo.cs`. The verifier runs an offline Go oracle against the
 real read-only upstream package and compares:
 
-- XXH3-128 hashes for boundary lengths from 0 through 2048 bytes and Unicode;
+- XXH3-128 hashes for boundary lengths from 0 through 8192 bytes and Unicode;
 - compact build-info JSON canonicalization, including C#-constructed values;
 - compiler option serialization, relative paths, order, and restoration;
 - default-library and case-sensitive/case-insensitive root and resolved-root
   identity resolution;
 - `FileEmitKind` combinations and `BuildInfo.IsEmitPending` cases;
 - upstream version text.
+- six complete incremental graph scenarios compared against upstream
+  `compiler.NewProgram` and `incremental.NewProgram`: dependency change, global
+  scope change, module deletion, global-file deletion, isolated modules, and
+  direct-dependency-only mode; two further scenarios cover package.json-driven
+  implied format/package path state and a TypeScript program snapshot with
+  serialized pending-emit state.
 
 Direct checks cover snapshot reconstruction, diagnostics and signature round
 trips, pending-emit mutation, reverse reference caching, global order changes,
-deleted-file traversal, package.json normalization, and malformed JSON.
+deleted-file traversal, package.json normalization, malformed JSON, graph
+reference extraction, global-scope classification, signature-provider caching,
+explicit unsupported-path failures, host timestamps, and option effect checks.
 
 Run it through the repository verifier with the real main project:
 
@@ -77,15 +105,18 @@ not replaced by test-only bridges:
 
 - `BuildInfoReader`, `buildInfoReader.ReadBuildInfo`, `ContentMapperIdentities`,
   and `ReadBuildInfoProgram`, which need `CompilerHost`, `contentmapper.Project`,
-  and an incremental `Program`;
-- `NewProgram`, the `Program` wrapper, `programToSnapshot`, AST/binder/checker
-  reference discovery, global-scope classification, pending-check and pending-emit
-  transitions over real source files;
-- `snapshotToBuildInfo` and the `toBuildInfo` program-dependent collectors for
-  source files, default library IDs, roots, diagnostics, and emitted files;
-- `collectAllAffectedFiles`, `affectedFilesHandler`, `emitFilesHandler`, and
-  declaration-shape computation, which require checker/emitter services;
-- diagnostic materialization (`toDiagnostic`, repopulation, and `getDiagnostics`),
-  `getAllFilesExcludingDefaultLibraryFile`, and signature formatting over
-  `WriteFileData`;
-- host modification-time access and build-info file read/write orchestration.
+  and the full compiler `Program`;
+- merged-symbol dependency discovery for module augmentations and alias-resolved
+  const enums, which require checker symbol services and currently fail
+  explicitly when encountered;
+- package.json cache reconstruction for unresolved non-relative package imports,
+  unresolved type directives, and resolved imports excluded by options, which
+  require the compiler resolution cache and fail explicitly when encountered;
+- actual declaration emit for shape signatures and emit signatures; the graph
+  handler requires an explicit signature provider and otherwise throws;
+- checker diagnostic collection and materialization (`toDiagnostic`, repopulation,
+  and `getDiagnostics`); copying a diagnostic chain containing repopulation
+  metadata fails explicitly;
+- JavaScript `checkJs` mode classification, JSON emit-path comparison, content
+  mappers, project references, `emitFilesHandler`, and build-info file
+  read/write orchestration.

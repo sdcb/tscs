@@ -272,8 +272,13 @@ internal static class BuildInfoToSnapshot
                 return;
             }
 
-            foreach (BuildInfoDiagnosticsOfFile diagnostic in BuildInfo.EmitDiagnosticsPerFile)
+            foreach (BuildInfoDiagnosticsOfFile? diagnostic in BuildInfo.EmitDiagnosticsPerFile)
             {
+                if (diagnostic is null)
+                {
+                    throw new InvalidOperationException("Emit diagnostic entry is null.");
+                }
+
                 PathKey filePath = FilePathKey(diagnostic.FileId);
                 Snapshot.EmitDiagnosticsPerFile.Store(
                     filePath,

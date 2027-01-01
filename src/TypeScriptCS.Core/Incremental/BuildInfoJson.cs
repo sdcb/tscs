@@ -98,7 +98,7 @@ internal static class BuildInfoJson
                     result.SemanticDiagnosticsPerFile = ReadNullableArray(property.Value, ReadSemanticDiagnostic);
                     break;
                 case "emitDiagnosticsPerFile":
-                    result.EmitDiagnosticsPerFile = ReadNullableArray(property.Value, ReadDiagnosticsOfFile);
+                    result.EmitDiagnosticsPerFile = ReadNullableArray(property.Value, ReadNullableDiagnosticsOfFile);
                     break;
                 case "changeFileSet":
                     result.ChangeFileSet = ReadNullableArray(property.Value, ReadBuildInfoFileId);
@@ -149,7 +149,7 @@ internal static class BuildInfoJson
 
         WriteArrayIfPresent(writer, "referencedMap", buildInfo.ReferencedMap, WriteReferenceMapEntry);
         WriteArrayIfPresent(writer, "semanticDiagnosticsPerFile", buildInfo.SemanticDiagnosticsPerFile, WriteSemanticDiagnostic);
-        WriteArrayIfPresent(writer, "emitDiagnosticsPerFile", buildInfo.EmitDiagnosticsPerFile, WriteDiagnosticsOfFile);
+        WriteArrayIfPresent(writer, "emitDiagnosticsPerFile", buildInfo.EmitDiagnosticsPerFile, WriteNullableDiagnosticsOfFile);
         WriteArrayIfPresent(writer, "changeFileSet", buildInfo.ChangeFileSet, WriteBuildInfoFileId);
         WriteArrayIfPresent(writer, "affectedFilesPendingEmit", buildInfo.AffectedFilesPendingEmit, WritePendingEmit);
         WriteNonEmptyString(writer, "latestChangedDtsFile", buildInfo.LatestChangedDtsFile.AsString());
@@ -269,6 +269,20 @@ internal static class BuildInfoJson
         writer.WriteNumberValue(diagnostics.FileId.Value);
         WriteArray(writer, diagnostics.Diagnostics, WriteDiagnostic);
         writer.WriteEndArray();
+    }
+
+    private static void WriteNullableDiagnosticsOfFile(
+        Utf8JsonWriter writer,
+        BuildInfoDiagnosticsOfFile? diagnostics)
+    {
+        if (diagnostics is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            WriteDiagnosticsOfFile(writer, diagnostics);
+        }
     }
 
     private static void WriteSemanticDiagnostic(Utf8JsonWriter writer, BuildInfoSemanticDiagnostic diagnostic)
@@ -657,6 +671,9 @@ internal static class BuildInfoJson
             Diagnostics = ReadNullableArray(value[1], ReadDiagnostic),
         };
     }
+
+    private static BuildInfoDiagnosticsOfFile? ReadNullableDiagnosticsOfFile(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Null ? null : ReadDiagnosticsOfFile(value);
 
     private static BuildInfoSemanticDiagnostic ReadSemanticDiagnostic(JsonElement value)
     {

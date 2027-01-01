@@ -327,7 +327,7 @@ internal sealed class BuildInfo
 
     internal BuildInfoSemanticDiagnostic[]? SemanticDiagnosticsPerFile { get; set; }
 
-    internal BuildInfoDiagnosticsOfFile[]? EmitDiagnosticsPerFile { get; set; }
+    internal BuildInfoDiagnosticsOfFile?[]? EmitDiagnosticsPerFile { get; set; }
 
     internal BuildInfoFileId[]? ChangeFileSet { get; set; }
 

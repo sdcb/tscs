@@ -5,16 +5,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/microsoft/TypeScript/tsc/internal/compiler"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
 	tsjson "github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/tsoptions"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 )
 
 type oracleRequest struct {
@@ -27,6 +32,13 @@ type oracleRequest struct {
 	CaseSensitive      bool            `json:"caseSensitive"`
 	Options            map[string]bool `json:"options"`
 	QueryPaths         []string        `json:"queryPaths"`
+	Scenario           string          `json:"scenario"`
+}
+
+type scenarioOutput struct {
+	Cold        string `json:"cold"`
+	WarmProgram string `json:"warmProgram"`
+	WarmCollect string `json:"warmCollect"`
 }
 
 type oracleResponse struct {
@@ -156,10 +168,161 @@ func run(request oracleRequest) oracleResponse {
 		response.Data = mustJSON(summarizeRoots(buildInfo, directory, caseSensitivity, request.QueryPaths))
 	case "version":
 		response.Output = core.Version()
+	case "scenario":
+		response.Data = mustJSON(runScenario(request.Scenario))
 	default:
 		fatalf("unknown request kind %q", request.Kind)
 	}
 	return response
+}
+
+func runScenario(name string) scenarioOutput {
+	isolated := name == "isolated-change"
+	assumeDirect := name == "assume-direct"
+	packageJson := name == "package-json-change"
+	typescriptProgram := name == "typescript-program-change"
+	tsconfig := `{"compilerOptions":{"incremental":true,"noEmit":true,"target":"es2015","declaration":true,"declarationMap":true`
+	if isolated {
+		tsconfig += `,"isolatedModules":true`
+	}
+	if assumeDirect {
+		tsconfig += `,"assumeChangesOnlyAffectDirectDependencies":true`
+	}
+	if packageJson {
+		tsconfig += `,"module":"node16","moduleResolution":"node16"`
+	}
+	include := "*.d.ts"
+	if typescriptProgram {
+		include = "*.ts"
+	}
+	tsconfig += `},"include":["` + include + `"]}`
+	files := map[string]string{
+		"/lib/lib.es6.d.ts":      "interface Array<T> {}\ninterface Boolean {}\ninterface CallableFunction {}\ninterface Function {}\ninterface IArguments {}\ninterface NewableFunction {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\n",
+		"/project/tsconfig.json": tsconfig,
+	}
+	if typescriptProgram {
+		files["/project/a.ts"] = "export const enum Mode { A = 1 }\nexport interface A { x: string; }\nexport const a = 1;\n"
+		files["/project/b.ts"] = "import { A, Mode, a } from \"./a\";\nexport interface B extends A { mode: Mode; }\nexport const b = a;\n"
+		files["/project/c.ts"] = "import { B } from \"./b\";\nexport const c: B = { mode: 0, x: \"\" };\n"
+	} else {
+		files["/project/a.d.ts"] = "export const enum Mode { A = 1 }\nexport interface A { x: string; }\n"
+		files["/project/b.d.ts"] = "import { A, Mode } from \"./a\";\nexport interface B extends A { mode: Mode; }\n"
+		files["/project/c.d.ts"] = "import { B } from \"./b\";\nexport interface C extends B {}\n"
+		files["/project/global.d.ts"] = "interface GlobalThing { value: string; }\n"
+	}
+	if packageJson {
+		files["/project/package.json"] = `{"type":"module"}`
+	}
+
+	cold, err := buildScenarioProgram(files, nil)
+	must(err)
+	if diagnostics := scenarioDiagnostics(cold); len(diagnostics) != 0 {
+		fatalf("scenario %s diagnostics: %v", name, diagnostics)
+	}
+	coldText := emitScenarioBuildInfo(cold)
+
+	warmFiles := maps.Clone(files)
+	switch name {
+	case "dependency-change", "isolated-change", "assume-direct":
+		warmFiles["/project/a.d.ts"] += "\n// dependency edit\n"
+	case "global-change":
+		warmFiles["/project/global.d.ts"] += "\n// global edit\n"
+	case "delete-module":
+		delete(warmFiles, "/project/c.d.ts")
+	case "delete-global":
+		delete(warmFiles, "/project/global.d.ts")
+	case "package-json-change":
+		warmFiles["/project/package.json"] = `{"type":"commonjs"}`
+	case "typescript-program-change":
+		warmFiles["/project/a.ts"] += "\n// dependency edit\n"
+	default:
+		fatalf("unknown scenario %q", name)
+	}
+
+	warmProgram, err := buildScenarioProgram(warmFiles, cold)
+	must(err)
+	warmProgramText := emitScenarioBuildInfo(warmProgram)
+
+	warmCollectText := warmProgramText
+	if !typescriptProgram {
+		warmCollect, err := buildScenarioProgram(warmFiles, cold)
+		must(err)
+		_ = warmCollect.GetSemanticDiagnostics(context.Background(), nil)
+		warmCollectText = emitScenarioBuildInfo(warmCollect)
+	}
+	return scenarioOutput{
+		Cold:        coldText,
+		WarmProgram: warmProgramText,
+		WarmCollect: warmCollectText,
+	}
+}
+
+func scenarioDiagnostics(program *incremental.Program) []string {
+	p := program.GetProgram()
+	var result []string
+	if diagnostics := p.GetConfigFileParsingDiagnostics(); len(diagnostics) != 0 {
+		result = append(result, fmt.Sprintf("config=%v", diagnostics))
+	}
+	if diagnostics := p.GetProgramDiagnostics(); len(diagnostics) != 0 {
+		result = append(result, fmt.Sprintf("program=%v", diagnostics))
+	}
+	if diagnostics := p.GetGlobalDiagnostics(context.Background()); len(diagnostics) != 0 {
+		result = append(result, fmt.Sprintf("global=%v", diagnostics))
+	}
+	for _, file := range p.GetSourceFiles() {
+		if diagnostics := p.GetSyntacticDiagnostics(context.Background(), file); len(diagnostics) != 0 {
+			result = append(result, fmt.Sprintf("syntax:%s=%v", file.FileName(), diagnostics))
+		}
+	}
+	return result
+}
+
+func buildScenarioProgram(files map[string]string, old *incremental.Program) (*incremental.Program, error) {
+	fs := vfstest.FromMap(files, tspath.CaseSensitive)
+	config, diagnostics := tsoptions.GetParsedCommandLineOfConfigFile(
+		"/project/tsconfig.json",
+		&core.CompilerOptions{},
+		nil,
+		tsoptions.NewDefaultParseConfigHost(fs),
+		nil,
+	)
+	if len(diagnostics) != 0 {
+		return nil, fmt.Errorf("config diagnostics: %v", diagnostics)
+	}
+	host := compiler.NewCompilerHost(
+		fs,
+		tspath.RootedDirectoryPathFromNormalized("/lib"),
+		nil,
+		nil,
+		nil,
+	)
+	program, err := compiler.NewProgram(context.Background(), compiler.ProgramOptions{
+		Config: config,
+		Host:   host,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return incremental.NewProgram(program, old, incremental.CreateHost(host), nil, false), nil
+}
+
+func emitScenarioBuildInfo(program *incremental.Program) string {
+	var resultText string
+	result := program.Emit(context.Background(), compiler.EmitOptions{
+		WriteFile: func(fileName tspath.RootedFilePath, text string, _ *compiler.WriteFileData) error {
+			if strings.HasSuffix(fileName.AsString(), ".tsbuildinfo") {
+				resultText = text
+			}
+			return nil
+		},
+	})
+	if result != nil && len(result.Diagnostics) != 0 {
+		fatalf("incremental scenario emit diagnostics: %v", result.Diagnostics)
+	}
+	if resultText == "" {
+		fatalf("incremental scenario did not emit build info")
+	}
+	return resultText
 }
 
 func decodeBuildInfo(payload string) *incremental.BuildInfo {
