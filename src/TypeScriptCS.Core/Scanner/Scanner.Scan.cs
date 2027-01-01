@@ -7,7 +7,9 @@ using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.JsNum;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
+using JsNumberValue = TypeScriptCS.JsNum.Number;
 using TokenFlagSet = TypeScriptCS.Ast.TokenFlags;
 
 namespace TypeScriptCS.Scanner;
@@ -1103,7 +1105,7 @@ public partial class Scanner
         if ((_state.TokenFlags & TokenFlagSet.ContainsLeadingZero) != 0)
         {
             ErrorAt(DiagnosticMessages.DecimalsWithLeadingZerosAreNotAllowed, start, _state.Pos - start);
-            _state.TokenValue = JsNumber.NumberToString(JsNumber.FromString(_state.TokenValue));
+            _state.TokenValue = JsNumberValue.FromString(_state.TokenValue).ToString();
             return Kind.NumericLiteral;
         }
 
@@ -1114,7 +1116,7 @@ public partial class Scanner
         }
         else
         {
-            _state.TokenValue = JsNumber.NumberToString(JsNumber.FromString(_state.TokenValue));
+            _state.TokenValue = JsNumberValue.FromString(_state.TokenValue).ToString();
             result = Kind.NumericLiteral;
         }
         (int ch, _) = CharAndSize();
@@ -1272,7 +1274,7 @@ public partial class Scanner
             _state.TokenValue = (_state.TokenValue ?? string.Empty) + "n";
             if ((_state.TokenFlags & TokenFlagSet.BinaryOrOctalSpecifier) != 0)
             {
-                _state.TokenValue = JsNumber.ParsePseudoBigInt(_state.TokenValue) + "n";
+                _state.TokenValue = PseudoBigInt.ParsePseudoBigInt(_state.TokenValue) + "n";
             }
             _state.Pos++;
             return Kind.BigIntLiteral;
@@ -1284,7 +1286,7 @@ public partial class Scanner
         }
         else
         {
-            string tokenValue = JsNumber.NumberToString(JsNumber.FromString(input));
+            string tokenValue = JsNumberValue.FromString(input).ToString();
             if (tokenValue == input)
             {
                 tokenValue = input;
