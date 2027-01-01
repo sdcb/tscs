@@ -16,9 +16,11 @@ import (
 )
 
 type oracleRequest struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Target string `json:"target"`
+	ID           string `json:"id"`
+	Source       string `json:"source"`
+	Target       string `json:"target"`
+	ScriptKind   string `json:"scriptKind"`
+	IncludeJSDoc bool   `json:"includeJSDoc"`
 }
 
 type oracleDiagnostic struct {
@@ -39,9 +41,11 @@ type oracleNode struct {
 }
 
 type oracleResponse struct {
-	ID          string             `json:"id"`
-	Node        *oracleNode        `json:"node"`
-	Diagnostics []oracleDiagnostic `json:"diagnostics"`
+	ID            string             `json:"id"`
+	Node          *oracleNode        `json:"node"`
+	Diagnostics   []oracleDiagnostic `json:"diagnostics"`
+	JSDiagnostics []oracleDiagnostic `json:"jsDiagnostics"`
+	JSDocs        []oracleNode       `json:"jsdocs"`
 }
 
 func main() {
@@ -70,33 +74,55 @@ func main() {
 }
 
 func runRequest(request oracleRequest) (oracleResponse, error) {
-	fileName := tspath.RootedFilePathFromNormalized("/oracle/input.ts")
+	scriptKind := core.ScriptKindTS
+	fileNameText := "/oracle/input.ts"
+	switch request.ScriptKind {
+	case "", "TS":
+	case "JS":
+		scriptKind = core.ScriptKindJS
+		fileNameText = "/oracle/input.js"
+	default:
+		return oracleResponse{}, fmt.Errorf("unknown script kind %q", request.ScriptKind)
+	}
+
+	fileName := tspath.RootedFilePathFromNormalized(fileNameText)
 	options := ast.SourceFileParseOptions{
 		FileName: fileName,
 		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
 	}
-	sourceFile := parser.ParseSourceFile(options, request.Source, core.ScriptKindTS)
+	sourceFile := parser.ParseSourceFile(options, request.Source, scriptKind)
 	target, err := findTarget(sourceFile.AsNode(), request.Target)
 	if err != nil {
 		return oracleResponse{}, err
 	}
 
 	converted := convertNode(target)
-	diagnostics := sourceFile.Diagnostics()
-	convertedDiagnostics := make([]oracleDiagnostic, 0, len(diagnostics))
+	convertedJSDocs := make([]oracleNode, 0)
+	if request.IncludeJSDoc {
+		for _, jsdoc := range target.JSDoc(sourceFile) {
+			convertedJSDocs = append(convertedJSDocs, convertNode(jsdoc))
+		}
+	}
+
+	return oracleResponse{
+		ID:            request.ID,
+		Node:          &converted,
+		Diagnostics:   convertDiagnostics(sourceFile.Diagnostics()),
+		JSDiagnostics: convertDiagnostics(sourceFile.JSDiagnostics()),
+		JSDocs:        convertedJSDocs,
+	}, nil
+}
+
+func convertDiagnostics(diagnostics []*ast.Diagnostic) []oracleDiagnostic {
+	converted := make([]oracleDiagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
-		convertedDiagnostics = append(convertedDiagnostics, oracleDiagnostic{
+		converted = append(converted, oracleDiagnostic{
 			Code: int(diagnostic.Code()),
 			Pos:  diagnostic.Pos(),
 			End:  diagnostic.End(),
 		})
 	}
-
-	return oracleResponse{
-		ID:          request.ID,
-		Node:        &converted,
-		Diagnostics: convertedDiagnostics,
-	}, nil
+	return converted
 }
 
 func findTarget(sourceFile *ast.Node, target string) (*ast.Node, error) {

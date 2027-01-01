@@ -6,18 +6,19 @@ This verifier references the real `TypeScriptCS.Core` project through `ProjectRe
 
 - function, method, and constructor declaration paths;
 - mainline `Parser.Types.cs` type parameter lists, formal parameters, return types, and property-name parsing consumed through the integrated declarations;
-- `Parser.Lists.cs` bracketed and delimited lists, `Parser.Modifiers.cs` modifier handling, `Parser.Assignment.cs` initializers, and `Parser.Source.cs` JSDoc/JS-syntax boundaries;
+- `Parser.Lists.cs` bracketed and delimited lists, `Parser.Modifiers.cs` modifier handling, `Parser.Assignment.cs` initializers, and `Parser.Source.cs` JSDoc/JS-syntax handling;
 - rest, optional, modifier, `this`, type, type-predicate, function-type, literal-type, and initializer parameter positions;
 - production `Parser.Statements.ParseBlock` function, method, and constructor bodies with locals, assignments, generator `yield`, multiline statements, and overload selection;
+- production `Parser.ParseSourceFile` entries for expression constraints in type parameter lists, JavaScript diagnostics, eager JSDoc comments, parameter initializers, and object/array destructuring parameters;
 - yield, await, decorator, ambient, and outer context restoration order;
 - UTF-8 byte ranges for non-ASCII names, parameters, and literals.
 
-The verifier runs two groups of checks. Direct checks cover parser state restoration, token advancement, factory counts, parent links, and explicit `NotSupportedException` failures at production boundaries. Differential checks send 48 declarations through the locked upstream Go parser using a temporary offline module under the system temporary directory, then compare:
+The verifier runs two groups of checks. Direct checks cover parser state restoration, token advancement, factory counts, parent links, source-file parent integration, JavaScript diagnostic storage, and parsed JSDoc attachment. Differential checks send 54 declarations through the locked upstream Go parser using a temporary offline module under the system temporary directory, then compare:
 
-- 43 successful declarations across the complete AST subtree: kind, position/end in UTF-8 bytes, node flags, token flags, text, relative parent identity, and child order;
-- 5 invalid declarations: every Go parser diagnostic code and byte range, in order, must match the production `Parser.ParseDiagnostics` entries, and the recovered declaration AST must match the complete Go subtree.
+- 47 successful declarations across the complete AST subtree: kind, position/end in UTF-8 bytes, node flags, token flags, text, relative parent identity, and child order, plus attached eager JSDoc subtrees where present;
+- 7 diagnostic declarations: every Go parser diagnostic code and byte range, in order, must match the production parse or JavaScript diagnostics, and the recovered declaration AST must match the complete Go subtree.
 
-No block collaborator remains: function bodies execute the production `ParseBlock` path directly. Parameter initializers are wired to the real production `ParseAssignmentExpressionOrHigher` method through the existing mainline hook. Expression constraints in type parameter lists, destructuring parameters, eager JSDoc parsing, and JavaScript syntax diagnostics reach explicit mainline `NotSupportedException` boundaries rather than returning synthetic ASTs.
+No block collaborator remains: function bodies execute the production `ParseBlock` path directly, and isolated slice checks use the existing mainline initializer hook. The former negative boundaries are now positive production-entry cases: expression constraints in type parameter lists, JavaScript syntax diagnostics, eager JSDoc parsing for JavaScript comments and TypeScript `@see` comments, parameter initializers, and destructuring parameters are parsed through `Parser.ParseSourceFile` and matched against `oracle.go`, while all pre-existing direct checks and 48 differential cases remain covered.
 
 Run from the repository root:
 

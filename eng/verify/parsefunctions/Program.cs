@@ -11,6 +11,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Parser;
+using TypeScriptCS.TsPath;
 
 namespace ParseFunctionsVerifier;
 
@@ -73,6 +74,16 @@ internal static class Program
         ("this-modifier-order", "function f(public this: number other) {}", "statement", false, false),
     ];
 
+    private static readonly (string Id, string Source, string Target, bool ExpectSuccess, bool ClassMember, ScriptKind ScriptKind, bool IncludeJSDoc)[] ProductionOracleCases =
+    [
+        ("expression-constraint", "function constrained<T extends +x>(): void {}", "statement", true, false, ScriptKind.TS, false),
+        ("js-signature-without-body", "function f();", "statement", false, false, ScriptKind.JS, false),
+        ("eager-js-jsdoc", "/** doc */ function f();", "statement", false, false, ScriptKind.JS, true),
+        ("eager-ts-see-jsdoc", "/** @see target */ function f();", "statement", true, false, ScriptKind.TS, true),
+        ("parameter-initializer-production", "function initialized(value = 1) {}", "statement", true, false, ScriptKind.TS, false),
+        ("destructuring-parameters-production", "function destructured({x, y: z}, [first, ...rest]) {}", "statement", true, false, ScriptKind.TS, false),
+    ];
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -84,18 +95,27 @@ internal static class Program
             VerifyParameterPaths();
             VerifyDeclarationVariants();
             VerifyReturnTypePaths();
-            VerifyMissingIntegrationSeams();
+            VerifyProductionSourceEntry();
 
             List<OracleCase> cases = OracleCases
                 .Select(item => new OracleCase(item.Id, item.Source, item.Target, item.ExpectSuccess, item.ClassMember))
                 .ToList();
+            cases.AddRange(ProductionOracleCases.Select(item => new OracleCase(
+                item.Id,
+                item.Source,
+                item.Target,
+                item.ExpectSuccess,
+                item.ClassMember,
+                item.ScriptKind,
+                includeJSDoc: item.IncludeJSDoc,
+                productionEntry: true)));
             List<OracleResponse> responses = await RunGoOracleAsync(internalDirectory, cases);
             await VerifyOracleCases(cases, responses);
 
             int successfulCases = cases.Count(item => item.ExpectSuccess);
             int diagnosticCases = cases.Count - successfulCases;
             await Console.Out.WriteLineAsync(
-                $"PASS parsefunctions ({successfulCases} Go-oracle AST comparisons, {diagnosticCases} Go-oracle diagnostic-sequence and recovery comparisons, context ordering, UTF-8 ranges, and explicit integration boundaries)");
+                $"PASS parsefunctions ({successfulCases} Go-oracle AST comparisons, {diagnosticCases} Go-oracle diagnostic-sequence and recovery comparisons, production source-file entry, context ordering, and UTF-8 ranges)");
             return 0;
         }
         catch (Exception exception)
@@ -246,10 +266,30 @@ internal static class Program
         Require(second.Constraint is KeywordTypeNode { Kind: Kind.NumberKeyword }, "second constraint keyword type");
         Require(second.DefaultType is null && second.Expression is null, "second type parameter has no default or expression");
 
-        Parser unsupportedConstraint = CreateParser("<T extends +x>");
-        ExpectNotSupported(
-            () => unsupportedConstraint.ParseTypeParameters(),
-            "expression constraints in type parameter lists");
+        SourceFile expressionConstraintFile = ParseProductionSourceFile(
+            "function constrained<T extends +x>(): void {}",
+            ScriptKind.TS);
+        RequireNoDiagnostics(expressionConstraintFile, "expression constraint");
+        FunctionDeclaration expressionConstraintFunction = RequireSingleTopLevelFunction(
+            expressionConstraintFile,
+            "expression constraint");
+        Node[] expressionTypeParameters = expressionConstraintFunction.TypeParameters?.Nodes
+            ?? throw new InvalidDataException("expression-constraint type parameter list is missing");
+        Require(expressionTypeParameters.Length == 1, "expression-constraint must contain one type parameter");
+        var expressionConstraint = RequireType<TypeParameterDeclaration>(
+            expressionTypeParameters[0],
+            nameof(TypeParameterDeclaration));
+        Require(expressionConstraint.Modifiers is null, "expression-constraint type parameter must have no modifiers");
+        Require(expressionConstraint.Name is Identifier { Text: "T" }, "expression-constraint type parameter name");
+        Require(expressionConstraint.Constraint is null, "expression constraint must not produce a type node");
+        Require(
+            expressionConstraint.Expression is PrefixUnaryExpression
+            {
+                Operator: Kind.PlusToken,
+                Operand: Identifier { Text: "x" },
+            },
+            "expression constraint must keep the parsed unary expression");
+        Require(expressionConstraint.DefaultType is null, "expression constraint must have no default type");
     }
 
     private static void VerifyParameterPaths()
@@ -337,32 +377,93 @@ internal static class Program
             $"diagnostic reporting must advance past the misplaced arrow and consume the type: {badArrow.Token}");
     }
 
-    private static void VerifyMissingIntegrationSeams()
+    private static void VerifyProductionSourceEntry()
     {
-        Parser noJsCheck = NewInitializedParser("function f();", ScriptKind.JS);
-        ExpectNotSupported(
-            () => noJsCheck.ParseFunctionDeclaration(noJsCheck.NodePos(), noJsCheck.GetJSDocScannerInfo(), null),
-            "JavaScript syntax checking");
+        SourceFile jsSignatureFile = ParseProductionSourceFile("function f();", ScriptKind.JS);
+        FunctionDeclaration jsSignature = RequireSingleTopLevelFunction(jsSignatureFile, "JavaScript signature");
+        Require(jsSignature.Body is null, "JavaScript signature function must have no body");
+        Require(jsSignature.Name is Identifier { Text: "f" }, "JavaScript signature function name");
+        Require(jsSignatureFile.Diagnostics() is null or { Length: 0 },
+            "JavaScript signature must not add parse diagnostics");
+        Require(SnapshotDiagnostics(jsSignatureFile.JSDiagnostics()).Length == 1,
+            "JavaScript signature must report its type-only declaration diagnostic");
 
-        Parser eagerJsDoc = NewInitializedParser("/** doc */ function f();", ScriptKind.JS);
-        ExpectNotSupported(
-            () => eagerJsDoc.ParseFunctionDeclaration(eagerJsDoc.NodePos(), eagerJsDoc.GetJSDocScannerInfo(), null),
-            "Eager JSDoc parsing");
+        SourceFile eagerJsDocFile = ParseProductionSourceFile("/** doc */ function f();", ScriptKind.JS);
+        FunctionDeclaration eagerJsDocFunction = RequireSingleTopLevelFunction(eagerJsDocFile, "JavaScript JSDoc");
+        Require((eagerJsDocFunction.Flags & NodeFlags.HasJSDoc) != 0,
+            "JavaScript function must retain its eager JSDoc flag");
+        Node[] eagerJsDocs = eagerJsDocFile.ResolveJSDoc(eagerJsDocFunction)
+            ?? throw new InvalidDataException("JavaScript function JSDoc was not parsed");
+        Require(eagerJsDocs is [JSDoc], "JavaScript function must carry one eager JSDoc node");
+        Require(ReferenceEquals(eagerJsDocs[0].Parent, eagerJsDocFunction),
+            "JavaScript JSDoc parent must be the function declaration");
+        Require(SnapshotDiagnostics(eagerJsDocFile.JSDiagnostics()).Length == 1,
+            "eager JavaScript JSDoc function must report its type-only declaration diagnostic");
 
-        Parser seeJsDoc = NewInitializedParser("/** @see target */ function f();", ScriptKind.TS);
-        ExpectNotSupported(
-            () => seeJsDoc.ParseFunctionDeclaration(seeJsDoc.NodePos(), seeJsDoc.GetJSDocScannerInfo(), null),
-            "Eager JSDoc parsing");
+        SourceFile eagerTsDocFile = ParseProductionSourceFile("/** @see target */ function f();", ScriptKind.TS);
+        RequireNoDiagnostics(eagerTsDocFile, "TypeScript eager JSDoc");
+        FunctionDeclaration eagerTsDocFunction = RequireSingleTopLevelFunction(eagerTsDocFile, "TypeScript eager JSDoc");
+        Require((eagerTsDocFunction.Flags & NodeFlags.HasJSDoc) != 0,
+            "TypeScript function with @see must retain its JSDoc flag");
+        Node[] eagerTsDocs = eagerTsDocFile.ResolveJSDoc(eagerTsDocFunction)
+            ?? throw new InvalidDataException("TypeScript @see JSDoc was not parsed");
+        Require(eagerTsDocs is [JSDoc { Tags.Nodes: [JSDocSeeTag] }],
+            "TypeScript @see comment must produce an eager JSDoc with a see tag");
+        Require(ReferenceEquals(eagerTsDocs[0].Parent, eagerTsDocFunction),
+            "TypeScript JSDoc parent must be the function declaration");
 
-        Parser initializerWithoutHook = NewInitializedParser("x = 1");
-        ExpectNotSupported(
-            () => initializerWithoutHook.ParseParameterEx(false, true),
-            "parameter and property initializers");
+        SourceFile initializerFile = ParseProductionSourceFile(
+            "function initialized(value = 1) {}",
+            ScriptKind.TS);
+        RequireNoDiagnostics(initializerFile, "parameter initializer");
+        FunctionDeclaration initializerFunction = RequireSingleTopLevelFunction(initializerFile, "parameter initializer");
+        Node[] initializerParameters = initializerFunction.Parameters?.Nodes
+            ?? throw new InvalidDataException("initializer function parameters are missing");
+        Require(initializerParameters is [ParameterDeclaration], "initializer function must contain one parameter");
+        var initializedParameter = (ParameterDeclaration)initializerParameters[0];
+        Require(initializedParameter.Name is Identifier { Text: "value" }, "initializer parameter name");
+        Node parameterInitializer = initializedParameter.Initializer
+            ?? throw new InvalidDataException("initializer parameter expression is missing");
+        Require(parameterInitializer is NumericLiteral { Text: "1" }, "initializer parameter value");
+        Require(ReferenceEquals(parameterInitializer.Parent, initializedParameter),
+            "initializer expression parent must be the parameter");
 
-        Parser destructuringParameter = NewInitializedParser("{x}");
-        ExpectNotSupported(
-            () => destructuringParameter.ParseParameterEx(false, true),
-            "destructuring parameters");
+        SourceFile destructuringFile = ParseProductionSourceFile(
+            "function destructured({x, y: z}, [first, ...rest]) {}",
+            ScriptKind.TS);
+        RequireNoDiagnostics(destructuringFile, "destructuring parameters");
+        FunctionDeclaration destructuringFunction = RequireSingleTopLevelFunction(destructuringFile, "destructuring parameters");
+        Node[] destructuringParameters = destructuringFunction.Parameters?.Nodes
+            ?? throw new InvalidDataException("destructuring function parameters are missing");
+        Require(destructuringParameters.Length == 2, "destructuring function must contain two parameters");
+        var objectParameter = RequireType<ParameterDeclaration>(destructuringParameters[0], nameof(ParameterDeclaration));
+        var objectPattern = RequireType<BindingPattern>(
+            objectParameter.Name ?? throw new InvalidDataException("object binding pattern is missing"),
+            nameof(BindingPattern));
+        Require(objectPattern.Kind == Kind.ObjectBindingPattern, "first parameter must use an object binding pattern");
+        Require(
+            objectPattern.Elements?.Nodes is
+            [
+                BindingElement { PropertyName: null, Name: Identifier { Text: "x" } },
+                BindingElement
+                {
+                    PropertyName: Identifier { Text: "y" },
+                    Name: Identifier { Text: "z" },
+                },
+            ],
+            "object binding elements must preserve shorthand and renamed properties");
+        var arrayParameter = RequireType<ParameterDeclaration>(destructuringParameters[1], nameof(ParameterDeclaration));
+        var arrayPattern = RequireType<BindingPattern>(
+            arrayParameter.Name ?? throw new InvalidDataException("array binding pattern is missing"),
+            nameof(BindingPattern));
+        Require(arrayPattern.Kind == Kind.ArrayBindingPattern, "second parameter must use an array binding pattern");
+        Require(
+            arrayPattern.Elements?.Nodes is
+            [
+                BindingElement { DotDotDotToken: null, Name: Identifier { Text: "first" } },
+                BindingElement { DotDotDotToken: not null, Name: Identifier { Text: "rest" } },
+            ],
+            "array binding elements must preserve leading and rest bindings");
     }
 
     private static async Task VerifyOracleCases(List<OracleCase> cases, List<OracleResponse> responses)
@@ -373,27 +474,36 @@ internal static class Program
             OracleCase item = cases[index];
             OracleResponse response = responses[index];
             Require(response.Id == item.Id, $"oracle response order mismatch: {item.Id}");
+            OracleDiagnostic[] expectedParseDiagnostics = response.Diagnostics ?? [];
+            OracleDiagnostic[] expectedJsDiagnostics = response.JSDiagnostics ?? [];
+            OracleNode[] expectedJsDocs = response.JSDocs ?? [];
 
             if (!item.ExpectSuccess)
             {
-                Require(response.Diagnostics.Length > 0, $"Go oracle has no diagnostic for {item.Id}");
+                Require(
+                    expectedParseDiagnostics.Length + expectedJsDiagnostics.Length > 0,
+                    $"Go oracle has no diagnostic for {item.Id}");
             }
             else
             {
-                Require(response.Diagnostics.Length == 0,
+                Require(expectedParseDiagnostics.Length == 0 && expectedJsDiagnostics.Length == 0,
                     $"unexpected Go diagnostics for {item.Id}: "
-                    + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
+                    + string.Join(", ", expectedParseDiagnostics.Concat(expectedJsDiagnostics)
+                        .Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
             }
 
             OracleNode expectedNode = response.Node ?? throw new InvalidDataException($"missing oracle node for {item.Id}");
 
             ParsedCase parsed = ParseCaseForVerification(item);
-            ExpectedDiagnostic[] expectedDiagnostics = response.Diagnostics
+            ExpectedDiagnostic[] expectedDiagnostics = expectedParseDiagnostics
                 .Select(diagnostic => new ExpectedDiagnostic(diagnostic.Code, diagnostic.Pos, diagnostic.End))
                 .ToArray();
-            ExpectedDiagnostic[] actualDiagnostics = SnapshotDiagnostics(parsed.Parser, 0);
-            RequireDiagnostics(actualDiagnostics, expectedDiagnostics, $"diagnostic sequence for {item.Id}");
-            if (item.ExpectSuccess)
+            ExpectedDiagnostic[] expectedJsDiagnosticsSnapshot = expectedJsDiagnostics
+                .Select(diagnostic => new ExpectedDiagnostic(diagnostic.Code, diagnostic.Pos, diagnostic.End))
+                .ToArray();
+            RequireDiagnostics(parsed.ParseDiagnostics, expectedDiagnostics, $"parse diagnostic sequence for {item.Id}");
+            RequireDiagnostics(parsed.JSDiagnostics, expectedJsDiagnosticsSnapshot, $"JS diagnostic sequence for {item.Id}");
+            if (item.ExpectSuccess && parsed.Parser is not null)
             {
                 Kind expectedNextToken = item.ClassMember ? Kind.CloseBraceToken : Kind.EndOfFile;
                 Require(parsed.Parser.Token == expectedNextToken,
@@ -402,20 +512,82 @@ internal static class Program
 
             CanonicalNode expectedCanonical = FromOracle(expectedNode);
             expectedCanonical = expectedCanonical with { ParentKind = -1 };
-            CanonicalNode actualCanonical = FromActual(parsed.Node);
+            CanonicalNode actualCanonical = FromActual(parsed.Node) with { ParentKind = -1 };
             CompareCanonical(expectedCanonical, actualCanonical, item.Id, "root");
+
+            Require(
+                parsed.JSDocs.Length == expectedJsDocs.Length,
+                $"JSDoc count mismatch for {item.Id}: Go={expectedJsDocs.Length}, C#={parsed.JSDocs.Length}");
+            for (int jsdocIndex = 0; jsdocIndex < expectedJsDocs.Length; jsdocIndex++)
+            {
+                CompareCanonical(
+                    FromOracle(expectedJsDocs[jsdocIndex]),
+                    FromActual(parsed.JSDocs[jsdocIndex]),
+                    item.Id,
+                    $"jsdocs[{jsdocIndex}]");
+            }
         }
     }
 
     private static ParsedCase ParseCaseForVerification(OracleCase item)
     {
+        if (item.ProductionEntry)
+        {
+            return ParseProductionCaseForVerification(item);
+        }
+
         Parser parser = item.ClassMember
             ? CreateClassMemberParser(item.Source)
             : CreateParser(item.Source);
         Node node = item.ClassMember
             ? ParseClassMemberForVerification(parser)
             : ParseTopLevelFunctionForVerification(parser);
-        return new ParsedCase(node, parser);
+        return new ParsedCase(node, parser, SnapshotDiagnostics(parser, 0), [], []);
+    }
+
+    private static ParsedCase ParseProductionCaseForVerification(OracleCase item)
+    {
+        SourceFile sourceFile = ParseProductionSourceFile(item.Source, item.ScriptKind);
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException($"production source file for {item.Id} has no statements");
+        Require(statements.Length > 0, $"production source file for {item.Id} has no statements");
+        Require(sourceFile.EndOfFileToken?.Kind == Kind.EndOfFile,
+            $"production source file for {item.Id} did not end at EOF");
+
+        Node node;
+        if (item.ClassMember)
+        {
+            var classDeclaration = RequireType<ClassDeclaration>(statements[0], nameof(ClassDeclaration));
+            Node[] members = classDeclaration.Members?.Nodes
+                ?? throw new InvalidDataException($"class in {item.Id} has no members");
+            Require(members.Length > 0, $"class in {item.Id} has no members");
+            node = members[0];
+        }
+        else
+        {
+            node = statements[0];
+        }
+
+        Node[] jsDocs = item.IncludeJSDoc
+            ? sourceFile.ResolveJSDoc(node) ?? []
+            : [];
+        return new ParsedCase(
+            node,
+            Parser: null,
+            SnapshotDiagnostics(sourceFile.Diagnostics()),
+            SnapshotDiagnostics(sourceFile.JSDiagnostics()),
+            jsDocs);
+    }
+
+    private static SourceFile ParseProductionSourceFile(string source, ScriptKind scriptKind)
+    {
+        string fileName = scriptKind == ScriptKind.JS ? "/oracle/input.js" : "/oracle/input.ts";
+        var options = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath(fileName),
+            PathKey = new PathKey(fileName),
+        };
+        return Parser.ParseSourceFile(options, source, scriptKind);
     }
 
     private static Parser CreateClassMemberParser(string source)
@@ -628,6 +800,37 @@ internal static class Program
             .ToArray();
     }
 
+    private static ExpectedDiagnostic[] SnapshotDiagnostics(IEnumerable<Diagnostic>? diagnostics)
+    {
+        if (diagnostics is null)
+        {
+            return [];
+        }
+
+        return diagnostics
+            .Select(diagnostic => new ExpectedDiagnostic(diagnostic.Code(), diagnostic.Pos(), diagnostic.End()))
+            .ToArray();
+    }
+
+    private static void RequireNoDiagnostics(SourceFile sourceFile, string label)
+    {
+        ExpectedDiagnostic[] parseDiagnostics = SnapshotDiagnostics(sourceFile.Diagnostics());
+        ExpectedDiagnostic[] jsDiagnostics = SnapshotDiagnostics(sourceFile.JSDiagnostics());
+        Require(
+            parseDiagnostics.Length == 0 && jsDiagnostics.Length == 0,
+            $"{label} produced diagnostics: parse=[{string.Join(", ", parseDiagnostics)}], js=[{string.Join(", ", jsDiagnostics)}]");
+    }
+
+    private static FunctionDeclaration RequireSingleTopLevelFunction(SourceFile sourceFile, string label)
+    {
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException($"{label}: source-file statements are missing");
+        Require(statements.Length == 1, $"{label}: expected one top-level statement, received {statements.Length}");
+        Require(ReferenceEquals(statements[0].Parent, sourceFile),
+            $"{label}: top-level statement parent must be the source file");
+        return RequireType<FunctionDeclaration>(statements[0], nameof(FunctionDeclaration));
+    }
+
     private static void RequireDiagnostics(
         ExpectedDiagnostic[] actual,
         ExpectedDiagnostic[] expected,
@@ -636,23 +839,6 @@ internal static class Program
         Require(
             actual.SequenceEqual(expected),
             $"{label} mismatch: Go/expected=[{string.Join(", ", expected)}], C#=[{string.Join(", ", actual)}]");
-    }
-
-    private static void ExpectNotSupported(Action action, string messageFragment)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(messageFragment, StringComparison.Ordinal),
-                $"Expected NotSupportedException containing `{messageFragment}`, got `{exception.Message}`");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected NotSupportedException containing `{messageFragment}`.");
     }
 
     private static T RequireType<T>(Node node, string expectedName)
@@ -704,7 +890,12 @@ internal static class Program
                 File.Copy(upstreamGoSum, Path.Combine(temporaryDirectory, "go.sum"), overwrite: true);
             }
 
-            var requests = cases.Select(item => new OracleRequest(item.Id, item.Source, item.Target)).ToList();
+            var requests = cases.Select(item => new OracleRequest(
+                item.Id,
+                item.Source,
+                item.Target,
+                item.ScriptKind == ScriptKind.JS ? "JS" : "TS",
+                item.IncludeJSDoc)).ToList();
             string requestJson = JsonSerializer.Serialize(requests, JsonOptions);
             string goExecutable = ResolveGo1274Executable();
             var startInfo = new ProcessStartInfo
@@ -829,13 +1020,24 @@ internal static class Program
 
     private sealed class OracleCase
     {
-        internal OracleCase(string id, string source, string target, bool expectSuccess, bool classMember)
+        internal OracleCase(
+            string id,
+            string source,
+            string target,
+            bool expectSuccess,
+            bool classMember,
+            ScriptKind scriptKind = ScriptKind.TS,
+            bool includeJSDoc = false,
+            bool productionEntry = false)
         {
             Id = id;
             Source = source;
             Target = target;
             ExpectSuccess = expectSuccess;
             ClassMember = classMember;
+            ScriptKind = scriptKind;
+            IncludeJSDoc = includeJSDoc;
+            ProductionEntry = productionEntry;
         }
 
         internal string Id { get; }
@@ -843,13 +1045,26 @@ internal static class Program
         internal string Target { get; }
         internal bool ExpectSuccess { get; }
         internal bool ClassMember { get; }
+        internal ScriptKind ScriptKind { get; }
+        internal bool IncludeJSDoc { get; }
+        internal bool ProductionEntry { get; }
     }
 
-    private sealed record ParsedCase(Node Node, Parser Parser);
+    private sealed record ParsedCase(
+        Node Node,
+        Parser? Parser,
+        ExpectedDiagnostic[] ParseDiagnostics,
+        ExpectedDiagnostic[] JSDiagnostics,
+        Node[] JSDocs);
 
-    private sealed record OracleRequest(string Id, string Source, string Target);
+    private sealed record OracleRequest(string Id, string Source, string Target, string ScriptKind, bool IncludeJSDoc);
 
-    private sealed record OracleResponse(string Id, OracleNode? Node, OracleDiagnostic[] Diagnostics);
+    private sealed record OracleResponse(
+        string Id,
+        OracleNode? Node,
+        OracleDiagnostic[] Diagnostics,
+        OracleDiagnostic[]? JSDiagnostics,
+        OracleNode[]? JSDocs);
 
     private sealed record OracleNode(
         int Kind,
