@@ -1,0 +1,23 @@
+{
+  "assemblyName": "DeclUtilsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/modifierflags.go",
+    "ast/nodeflags.go",
+    "ast/symbol.go",
+    "ast/symbolflags.go",
+    "ast/utilities.go",
+    "core/scriptkind.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
