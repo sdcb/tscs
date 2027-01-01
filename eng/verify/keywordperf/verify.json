@@ -1,0 +1,17 @@
+{
+  "assemblyName": "KeywordPerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "ast/kind_generated.go",
+    "scanner/scanner.go",
+    "scanner/scanner_test.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/upstream-oracle/keywordperf_oracle_test.go"
+  ],
+  "supportsAot": false
+}

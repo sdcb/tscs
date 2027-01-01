@@ -1,0 +1,9 @@
+<!--
+  Apache-2.0 modifications: grants KeywordPerfVerifier build-scoped access to
+  the real internal keyword lookup contract without changing Core project files.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="KeywordPerfVerifier" />
+  </ItemGroup>
+</Project>

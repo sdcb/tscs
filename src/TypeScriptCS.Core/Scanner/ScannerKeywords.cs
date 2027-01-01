@@ -3,15 +3,16 @@
 // Apache-2.0 modifications for TypeScriptCS.
 
 using System.Collections.Generic;
+using System.Text;
 using TypeScriptCS.Ast;
 
 namespace TypeScriptCS.Scanner;
 
 public partial class Scanner
 {
-    private const int MinKeywordLength = 2;
-    private const int MaxKeywordLength = 11;
-    private const uint KeywordHashMultiplier = 0x9E6867BF;
+    internal const int MinKeywordLength = 2;
+    internal const int MaxKeywordLength = 11;
+    internal const uint KeywordHashMultiplier = 0x9E6867BF;
 
     private readonly struct KeywordEntry(string text, Kind kind)
     {
@@ -119,12 +120,12 @@ public partial class Scanner
         foreach (KeyValuePair<string, Kind> pair in TextToKeyword)
         {
             string text = pair.Key;
-            byte[] bytes = ScannerUTF8.Encode(text);
-            if (bytes.Length < MinKeywordLength || bytes.Length > MaxKeywordLength || bytes[0] < (byte)'a' || bytes[0] > (byte)'z')
+            if (text.Length < MinKeywordLength || text.Length > MaxKeywordLength ||
+                text[0] < 'a' || text[0] > 'z' || !Ascii.IsValid(text.AsSpan()))
             {
                 throw new InvalidOperationException("keyword " + text + " is outside the bounds checked by LookupKeyword");
             }
-            int index = KeywordHash(bytes, KeywordHashMultiplier);
+            int index = KeywordHash(text.AsSpan(), KeywordHashMultiplier);
             ref KeywordEntry entry = ref table[index];
             if (entry.Text is not null)
             {
@@ -145,22 +146,35 @@ public partial class Scanner
         return (byte)(unchecked(value * multiplier) >> 24);
     }
 
+    /// <summary>Hashes an ASCII keyword span using the same formula as KeywordHash.</summary>
+    private static byte KeywordHash(ReadOnlySpan<char> text, uint multiplier)
+    {
+        uint value = (uint)text.Length |
+            (uint)text[0] << 8 |
+            (uint)text[1] << 16 |
+            (uint)text[text.Length - 1] << 24;
+        return (byte)(unchecked(value * multiplier) >> 24);
+    }
+
     /// <summary>Returns the keyword kind for the exact lowercase text, or Unknown.</summary>
     internal static Kind LookupKeyword(string str)
     {
-        if (str.Length == 0)
+        int length = str.Length;
+        if (length < MinKeywordLength || length > MaxKeywordLength)
         {
             return Kind.Unknown;
         }
-        byte[] bytes = ScannerUTF8.Encode(str);
-        if (bytes.Length >= MinKeywordLength && bytes.Length <= MaxKeywordLength &&
-            bytes[0] >= (byte)'a' && bytes[0] <= (byte)'z')
+
+        char first = str[0];
+        if (first < 'a' || first > 'z' || !Ascii.IsValid(str.AsSpan()))
         {
-            KeywordEntry entry = KeywordTable[KeywordHash(bytes, KeywordHashMultiplier)];
-            if (string.Equals(entry.Text, str, StringComparison.Ordinal))
-            {
-                return entry.Kind;
-            }
+            return Kind.Unknown;
+        }
+
+        KeywordEntry entry = KeywordTable[KeywordHash(str.AsSpan(), KeywordHashMultiplier)];
+        if (string.Equals(entry.Text, str, StringComparison.Ordinal))
+        {
+            return entry.Kind;
         }
         return Kind.Unknown;
     }
