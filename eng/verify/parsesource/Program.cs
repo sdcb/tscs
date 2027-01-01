@@ -108,6 +108,42 @@ internal static class Program
         Fixture("typed-variable-array", "var items: number[] = values;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("typed-variable-function", "let callback: (value: string) => number = handler;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("typed-variable-object", "let value: { name: string } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-side-effect", "import \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-default", "import defaultValue from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-namespace", "import * as namespace from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-named", "import { a, b as c, type T } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-default-named", "import def, { a as b } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-type-only", "import type { T, U as V } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-type-namespace", "import type * as types from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-type-default", "import type Type from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-defer", "import defer * as ns from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-source", "import source wasm from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-string-export-names", "import { \"str\" as local } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-doc", "/** docs */ import x from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-empty", "import {} from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-empty", "export {};", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-named-local", "export { a, b as c, type T };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-named-from", "export { a as b } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-star", "export * from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-star-as", "export * as ns from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-type-star", "export type * from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-type-named", "export type { T } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-namespace", "export as namespace MyLibrary;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-string-named", "export { \"str\" as name } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-doc", "/** docs */ export { a } from \"mod\";", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-var", "export const x = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-let-typed", "export let x: number = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-declare-const", "export declare const value: number;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("do-empty", "do ; while (false);", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("while-body", "while (a) a = a + 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-classic", "for (let i = 0; i; i = i + 1) total = total + i;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-empty", "for (;;) ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-in", "for (key in source) ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-of", "for (const value of values) result = value;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-await-of", "for await (const value of values) ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("nested-loops", "while (1) for (let i = 0; i; i = i + 1) ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("for-array-pattern", "for (const [a, b] of values) ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("while-jsdoc", "/** loop */ while (1);", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -126,7 +162,7 @@ internal static class Program
         }
         catch (Exception exception)
         {
-            await Console.Error.WriteLineAsync(exception.Message);
+            await Console.Error.WriteLineAsync(exception.ToString());
             return 1;
         }
     }
@@ -201,6 +237,7 @@ internal static class Program
         VerifyJSDocLazyFlags(checks);
         VerifyIdentifiers(checks);
         VerifyProductionStatements(checks);
+        VerifyImportsExportsAndLoops(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
@@ -623,6 +660,135 @@ internal static class Program
         }
     }
 
+    private static void VerifyImportsExportsAndLoops(Checks checks)
+    {
+        SourceFile sideEffectImport = ParseFixture(OracleFixtures[78]);
+        var sideEffect = (ImportDeclaration)sideEffectImport.Statements!.Nodes![0];
+        checks.Equal(Kind.ImportDeclaration, sideEffect.Kind, "side-effect import kind");
+        checks.Null(sideEffect.ImportClause, "side-effect import has no clause");
+        checks.Equal("mod", ((StringLiteral)sideEffect.ModuleSpecifier!).Text, "side-effect module specifier");
+        checks.Equal(NodeFlags.None, sideEffect.Flags, "side-effect import flags");
+        CheckTree(sideEffectImport, checks, "import-side-effect");
+
+        SourceFile defaultImport = ParseFixture(OracleFixtures[79]);
+        var defaultNode = (ImportDeclaration)defaultImport.Statements!.Nodes![0];
+        var defaultClause = (ImportClause)defaultNode.ImportClause!;
+        checks.Equal("defaultValue", ((Identifier)defaultClause.Name!).Text, "default import binding");
+        checks.Null(defaultClause.NamedBindings, "default import named bindings");
+        CheckTree(defaultImport, checks, "import-default");
+
+        SourceFile namespaceImport = ParseFixture(OracleFixtures[80]);
+        var namespaceClause = (ImportClause)((ImportDeclaration)namespaceImport.Statements!.Nodes![0]).ImportClause!;
+        checks.Equal(Kind.NamespaceImport, namespaceClause.NamedBindings!.Kind, "namespace import kind");
+        CheckTree(namespaceImport, checks, "import-namespace");
+
+        SourceFile namedImport = ParseFixture(OracleFixtures[81]);
+        var namedClause = (ImportClause)((ImportDeclaration)namedImport.Statements!.Nodes![0]).ImportClause!;
+        checks.Equal(Kind.NamedImports, namedClause.NamedBindings!.Kind, "named import kind");
+        checks.Equal(3, ((NamedImports)namedClause.NamedBindings).Elements!.Nodes!.Length, "named import specifier count");
+        CheckTree(namedImport, checks, "import-named");
+
+        SourceFile typeImport = ParseFixture(OracleFixtures[83]);
+        var typeClause = (ImportClause)((ImportDeclaration)typeImport.Statements!.Nodes![0]).ImportClause!;
+        checks.Equal(Kind.TypeKeyword, typeClause.PhaseModifier, "type-only import phase modifier");
+        CheckTree(typeImport, checks, "import-type-only");
+
+        SourceFile deferImport = ParseFixture(OracleFixtures[86]);
+        var deferClause = (ImportClause)((ImportDeclaration)deferImport.Statements!.Nodes![0]).ImportClause!;
+        checks.Equal(Kind.DeferKeyword, deferClause.PhaseModifier, "defer import phase modifier");
+
+        SourceFile docImport = ParseFixture(OracleFixtures[89]);
+        checks.Equal(NodeFlags.HasJSDoc, docImport.Statements!.Nodes![0].Flags, "import lazy JSDoc flag");
+
+        SourceFile emptyExport = ParseFixture(OracleFixtures[91]);
+        var exportEmpty = (ExportDeclaration)emptyExport.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportDeclaration, exportEmpty.Kind, "empty export kind");
+        checks.Null(((NamedExports)exportEmpty.ExportClause!).Elements!.Nodes, "empty export specifier nil slice");
+        CheckTree(emptyExport, checks, "export-empty");
+
+        SourceFile localExport = ParseFixture(OracleFixtures[92]);
+        var exportLocal = (ExportDeclaration)localExport.Statements!.Nodes![0];
+        checks.Null(exportLocal.ModuleSpecifier, "local export has no module specifier");
+        checks.Equal(3, ((NamedExports)exportLocal.ExportClause!).Elements!.Nodes!.Length, "local export specifier count");
+        CheckTree(localExport, checks, "export-named-local");
+
+        SourceFile starExport = ParseFixture(OracleFixtures[94]);
+        var exportStar = (ExportDeclaration)starExport.Statements!.Nodes![0];
+        checks.Null(exportStar.ExportClause, "plain star export has no export clause");
+        checks.Equal("mod", ((StringLiteral)exportStar.ModuleSpecifier!).Text, "star export specifier");
+        CheckTree(starExport, checks, "export-star");
+
+        SourceFile typeStarExport = ParseFixture(OracleFixtures[96]);
+        checks.True(((ExportDeclaration)typeStarExport.Statements!.Nodes![0]).IsTypeOnly, "type-only star export flag");
+
+        SourceFile namespaceExport = ParseFixture(OracleFixtures[98]);
+        checks.Equal(
+            Kind.NamespaceExportDeclaration,
+            namespaceExport.Statements!.Nodes![0].Kind,
+            "namespace export declaration kind");
+        CheckTree(namespaceExport, checks, "export-namespace");
+
+        SourceFile exportVariable = ParseFixture(OracleFixtures[101]);
+        var exportedVariable = (VariableStatement)exportVariable.Statements!.Nodes![0];
+        checks.Equal("x", ((Identifier)((VariableDeclaration)((VariableDeclarationList)exportedVariable.DeclarationList!).Declarations!.Nodes![0]).Name!).Text, "exported variable name");
+        checks.True(exportedVariable.Modifiers?.Nodes is { Length: 1 }, "export modifier list");
+        CheckTree(exportVariable, checks, "export-var");
+
+        SourceFile exportedDeclaration = ParseFixture(OracleFixtures[103]);
+        Node exportedDeclarationNode = exportedDeclaration.Statements!.Nodes![0];
+        checks.Equal(Kind.VariableStatement, exportedDeclarationNode.Kind, "export declare const kind");
+        checks.True((exportedDeclarationNode.Flags & NodeFlags.Ambient) != 0, "export declare ambient flag");
+        checks.True(((VariableStatement)exportedDeclarationNode).Modifiers?.Nodes is { Length: 2 }, "export declare modifiers");
+
+        SourceFile doStatement = ParseFixture(OracleFixtures[104]);
+        checks.Equal(Kind.DoStatement, doStatement.Statements!.Nodes![0].Kind, "do statement kind");
+        CheckTree(doStatement, checks, "do-empty");
+
+        SourceFile whileStatement = ParseFixture(OracleFixtures[105]);
+        checks.Equal(Kind.WhileStatement, whileStatement.Statements!.Nodes![0].Kind, "while statement kind");
+        CheckTree(whileStatement, checks, "while-body");
+
+        SourceFile forStatement = ParseFixture(OracleFixtures[106]);
+        var classicFor = (ForStatement)forStatement.Statements!.Nodes![0];
+        checks.Equal(Kind.ForStatement, classicFor.Kind, "classic for kind");
+        checks.Equal(Kind.VariableDeclarationList, classicFor.Initializer!.Kind, "classic for initializer");
+        CheckTree(forStatement, checks, "for-classic");
+
+        SourceFile forIn = ParseFixture(OracleFixtures[108]);
+        checks.Equal(Kind.ForInStatement, forIn.Statements!.Nodes![0].Kind, "for-in statement kind");
+        CheckTree(forIn, checks, "for-in");
+
+        SourceFile forOf = ParseFixture(OracleFixtures[109]);
+        var forOfNode = (ForInOrOfStatement)forOf.Statements!.Nodes![0];
+        checks.Equal(Kind.ForOfStatement, forOfNode.Kind, "for-of statement kind");
+        checks.Null(forOfNode.AwaitModifier, "ordinary for-of await modifier");
+        CheckTree(forOf, checks, "for-of");
+
+        SourceFile forAwait = ParseFixture(OracleFixtures[110]);
+        var forAwaitNode = (ForInOrOfStatement)forAwait.Statements!.Nodes![0];
+        checks.Equal(Kind.ForOfStatement, forAwaitNode.Kind, "for-await-of statement kind");
+        checks.Equal(Kind.AwaitKeyword, forAwaitNode.AwaitModifier!.Kind, "for-await-of await modifier");
+        CheckTree(forAwait, checks, "for-await-of");
+
+        SourceFile nested = ParseFixture(OracleFixtures[111]);
+        Node nestedWhile = nested.Statements!.Nodes![0];
+        checks.Equal(Kind.WhileStatement, nestedWhile.Kind, "nested loops outer kind");
+        checks.Equal(Kind.ForStatement, ((WhileStatement)nestedWhile).Statement!.Kind, "nested loops inner kind");
+        CheckTree(nested, checks, "nested-loops");
+
+        SourceFile arrayLoop = ParseFixture(OracleFixtures[112]);
+        var arrayLoopNode = (ForInOrOfStatement)arrayLoop.Statements!.Nodes![0];
+        checks.Equal(
+            Kind.ArrayBindingPattern,
+            ((VariableDeclarationList)arrayLoopNode.Initializer!).Declarations!.Nodes![0] is VariableDeclaration arrayLoopDeclaration
+                ? arrayLoopDeclaration.Name!.Kind
+                : Kind.Unknown,
+            "for-of array binding initializer");
+
+        SourceFile jsdocLoop = ParseFixture(OracleFixtures[113]);
+        checks.Equal(NodeFlags.HasJSDoc, jsdocLoop.Statements!.Nodes![0].Flags, "loop lazy JSDoc flag");
+    }
+
     private static void VerifyDiagnostics(Checks checks)
     {
         SourceFile missingSemicolon = ParseFixture(OracleFixtures[52]);
@@ -703,11 +869,11 @@ internal static class Program
             force: true);
         NotSupportedException reparseFailure = checks.Throws<NotSupportedException>(
             () => ParseFixture(forcedAwait),
-            "top-level await reparse explicitly rejects unavailable unary expression slice");
+            "top-level await reparse reaches the current expression diagnostic boundary");
         checks.Contains(
             reparseFailure.Message,
-            "ParseUnaryExpressionOrHigher is not integrated",
-            "top-level await unsupported slice message");
+            "TS1109",
+            "top-level await reparse diagnostic code");
 
         InvalidOperationException unknownKind = checks.Throws<InvalidOperationException>(
             () => Parser.ParseSourceFile(default, string.Empty, CoreScriptKind.Unknown),
@@ -729,8 +895,8 @@ internal static class Program
         OracleFixture callExpression = Fixture("call-expression", "foo();", CoreScriptKind.TS, "/oracle/input.ts");
         NotSupportedException callFailure = checks.Throws<NotSupportedException>(
             () => ParseFixture(callExpression),
-            "call expression explicitly rejects unavailable left-hand-side parser");
-        checks.Contains(callFailure.Message, "ParseLeftHandSideExpressionOrHigher is not integrated", "call unsupported message");
+            "call expression explicitly rejects unavailable argument-list parser");
+        checks.Contains(callFailure.Message, "Call expression parsing requires ParseArgumentList", "call unsupported message");
 
         OracleFixture computedBinding = Fixture(
             "computed-binding",
@@ -744,6 +910,69 @@ internal static class Program
             computedBindingFailure.Message,
             "computed property names without expression-parser integration",
             "computed binding unsupported message");
+
+        OracleFixture comparisonLoop = Fixture(
+            "comparison-loop",
+            "while (a < 10) ;",
+            CoreScriptKind.TS,
+            "/oracle/input.ts");
+        NotSupportedException comparisonFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(comparisonLoop),
+            "comparison operator explicitly rejects unavailable speculative type-argument parsing");
+        checks.Contains(
+            comparisonFailure.Message,
+            "Speculative type-argument parsing",
+            "comparison loop unsupported message");
+
+        OracleFixture exportDefault = Fixture("export-default", "export default 1;", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException exportDefaultFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(exportDefault),
+            "export default assignment stays explicitly unsupported");
+        checks.Contains(exportDefaultFailure.Message, "Export assignments are outside", "export default unsupported message");
+
+        OracleFixture exportEquals = Fixture("export-equals", "export = value;", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException exportEqualsFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(exportEquals),
+            "export-equals assignment stays explicitly unsupported");
+        checks.Contains(exportEqualsFailure.Message, "Export assignments are outside", "export-equals unsupported message");
+
+        OracleFixture importEquals = Fixture("import-equals", "import x = require(\"mod\");", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException importEqualsFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(importEquals),
+            "import-equals declaration stays explicitly unsupported");
+        checks.Contains(importEqualsFailure.Message, "Import-equals declarations are outside", "import-equals unsupported message");
+
+        OracleFixture importAttributes = Fixture(
+            "import-attributes",
+            "import data from \"mod\" with { type: \"json\" };",
+            CoreScriptKind.TS,
+            "/oracle/input.ts");
+        NotSupportedException importAttributesFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(importAttributes),
+            "import attributes stay explicitly unsupported");
+        checks.Contains(importAttributesFailure.Message, "Import attributes are outside", "import attributes unsupported message");
+
+        OracleFixture jsImport = Fixture("js-import", "import x from \"mod\";", CoreScriptKind.JS, "/oracle/input.js");
+        NotSupportedException jsImportFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(jsImport),
+            "JavaScript import diagnostics stay explicitly unsupported");
+        checks.Contains(jsImportFailure.Message, "JavaScript syntax diagnostics require CheckJSSyntaxDelegate", "JS import unsupported message");
+
+        foreach ((string name, string text) in new[]
+        {
+            ("function-declaration", "function f() {}"),
+            ("class-declaration", "class C {}"),
+            ("interface-declaration", "interface I {}"),
+            ("type-alias-declaration", "type T = number;"),
+            ("enum-declaration", "enum E {}"),
+        })
+        {
+            OracleFixture unsupportedDeclaration = Fixture(name, text, CoreScriptKind.TS, "/oracle/input.ts");
+            NotSupportedException declarationFailure = checks.Throws<NotSupportedException>(
+                () => ParseFixture(unsupportedDeclaration),
+                $"{name} branch is explicitly unsupported");
+            checks.Contains(declarationFailure.Message, "ParseStatement branch", $"{name} unsupported message");
+        }
     }
 
     private static async Task RunOracleChecksAsync(

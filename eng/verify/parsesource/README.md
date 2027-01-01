@@ -10,9 +10,11 @@ No statement, list, expression, entity-name, JSDoc, or diagnostic test delegates
 
 - `Parser.Lists.cs` for source-element and delimited lists, statement/list decisions, and lookahead.
 - `Parser.Variables.cs` for `var`, `let`, `const`, `using`, `await using`, declaration lists, initializers, semicolons, and lower-case binding declarations.
+- `Parser.Loops.cs` for `do`, `while`, `for`, `for-in`, `for-of`, and `for await` statements through production loop dependencies.
+- `Parser.Imports.cs` and `Parser.Exports.cs` for import/export declarations, clauses, named/namespace bindings, type-only and phase modifiers, re-exports, and namespace exports.
 - `Parser.BindingPatterns.cs` and `Parser.Types.cs` for array/object binding patterns, binding elements, and the shared real `ParsePropertyName` / `ParsePropertyNameWorker` / `ParseComputedPropertyName` methods.
 - `Parser.Types.cs` `ParseType` through `Parser.Variables.cs` `ParseTypeHook` for typed variable declarations.
-- `Parser.Binary.cs` and the parameterless `Parser.Assignment.cs` entry points for ordinary operands, binary operators, assignment operators, conditional expressions, comma expressions, and labeled/expression statement entry.
+- `Parser.Primary.cs`, `Parser.Binary.cs`, and `Parser.Assignment.cs` through production dependency wiring for primary/unary/member expressions, binary operators, assignments, conditionals, comma expressions, and labeled/expression statement entry.
 - `Parser.Modifiers.cs` for modifier helpers used by arrow-expression dependency wiring.
 - `SourceFile.Diagnostics.cs` for real `SetDiagnostics`, `SetJSDiagnostics`, and `SetJSDocDiagnostics` attachment.
 
@@ -20,16 +22,18 @@ The verifier checks:
 
 - Empty/whitespace files, semicolons, literal/keyword/identifier expression statements, ASI, trailing trivia, and UTF-8 byte `Pos`/`End` values.
 - `var`, `let`, `const`, `using`, `await using`, ASI, labeled statements, multi-declarator lists, typed declarations, initializers, binary precedence, conditional expressions, comma expressions, and nested/compound assignments.
+- `do`, `while`, classic `for`, `for-in`, `for-of`, `for await`, nested loops, and loop-embedded variable/expression statements.
+- Side-effect, default, namespace, named, mixed, type-only, defer, and source imports; named/local/re-export, star, namespace, type-only, and `export as namespace` declarations; exported and ambient variable declarations.
 - Array, nested, rest, object, literal-property, defaulted, and elided binding patterns.
 - TypeScript, JS, TSX, declaration-file, JSON-empty, and forced-module metadata.
 - Scanner comment directives, `@ts-check`/`@ts-nocheck`, triple-slash references, multiline JSX pragmas, and lazy JSDoc flags.
 - Real parse diagnostics for scanner errors, missing semicolons after expression statements, invalid reference pragmas, invalid `resolution-mode`, and type-predicate misuse, including code, category, UTF-8 range, message key/arguments, and attached source file.
-- Explicit `NotSupportedException` paths for statement kinds, JSON expressions, eager JSDoc, computed binding properties, call expressions, and top-level await reparsing that require slices not yet merged.
-- Exact structural parity with the read-only Go parser at `.reference/TypeScript/tsc/internal` for 88 source-file fixtures, including ten complete locked upstream `bundled/libs/*.d.ts` files read without modification. The harness runs the locked Go 1.27.4 parser in an ephemeral module with `GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`.
+- Explicit `NotSupportedException` paths for block/control-flow and non-variable declarations, export assignments, import-equals, import attributes, JS declaration syntax checks, computed binding properties, calls, speculative type-argument parsing, JSON expressions, eager JSDoc, and top-level await reparsing.
+- Exact structural parity with the read-only Go parser at `.reference/TypeScript/tsc/internal` for 124 source-file fixtures, including ten complete locked upstream `bundled/libs/*.d.ts` files read without modification. The harness runs the locked Go 1.27.4 parser in an ephemeral module with `GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`.
 
 `Parser.Entry.cs` records scanner diagnostics, missing-semicolon diagnostics owned by expression-statement entry, and pragma diagnostics directly into real `SourceFile` diagnostic arrays. Grammar diagnostics raised inside merged sibling slices still call the legacy diagnostics boundary in `Parser.cs`; those unsupported paths throw `NotSupportedException` explicitly and are not claimed as recovered diagnostics.
 
-The verifier executable has the unique assembly name `ParseSourceVerifier`. Remaining expression dependencies are explicit: direct arrow parsing in `Parser.Assignment.cs` still defers type-parameter, parameter-list, and function-block operations, while direct binary parsing in `Parser.Binary.cs` still uses ordinary operands and does not yet delegate to `Parser.Primary.cs`.
+The verifier executable has the unique assembly name `ParseSourceVerifier`. Remaining dependencies are explicit: function-block parsing, JavaScript syntax diagnostics, CommonJS indicator classification, argument lists, and speculative type-argument parsing are still absent; reaching those branches throws `NotSupportedException` rather than producing a partial AST.
 
 From the repository root:
 
