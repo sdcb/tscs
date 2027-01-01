@@ -1,0 +1,25 @@
+# CheckSourceVerifier
+
+Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
+
+This verifier exercises `Checker/SourceChecking` through the real Program path.
+It loads minimal `tsconfig.json` projects with the production ProgramGraph and
+Checker.Program, creates a checker with `Checker.NewChecker`, and checks source
+files through `CheckSourceFileAndGetDiagnostics`. Assignability failures flow
+through `Checker.Declarations.TypeAssignabilityFailureSink` into the shared
+`Checker.Diagnostics` collection and real relation diagnostic reporter.
+
+The pinned Go oracle uses a temporary read-only overlay to call the real
+`compiler.NewProgram`, `Program.GetTypeChecker`, and `Checker.GetDiagnostics`
+for the same projects. Observations compare complete TS2322/TS2820 diagnostics,
+including message identity, arguments, UTF-8 byte positions, ordering, repeated
+checks, and multiple files. C#-only checks cover the explicit failure boundaries
+for unsupported statements, `var`, modifiers, JSDoc, unused checking, and the
+failure-sink-to-diagnostics bridge.
+
+Run from the repository root:
+
+```powershell
+pwsh eng/verify/run.ps1 -Name checksource -UpstreamRoot ../upstream/tsc/internal
+```

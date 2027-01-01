@@ -1,0 +1,773 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Standalone differential verifier for the Checker/SourceChecking slice.
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: compares real Program-bound source checking to the
+// pinned Go checker and verifies explicit unsupported-statement boundaries.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Compiler.Graph;
+using TypeScriptCS.Core;
+using TypeScriptCS.TsPath;
+using TypeScriptCS.Vfs.OsVfs;
+using CheckerApi = TypeScriptCS.Checker.Checker;
+using CheckerProgram = TypeScriptCS.Checker.Program;
+using Diagnostic = TypeScriptCS.Ast.Diagnostic;
+using TypeAssignabilityFailure = TypeScriptCS.Checker.TypeAssignabilityFailure;
+using TsPathUtil = TypeScriptCS.TsPath.TsPath;
+
+namespace CheckSourceVerifier;
+
+internal sealed record OracleRequest(string Id, string Config, string Root);
+
+internal sealed record OracleResponse(string Id, string Error, string[] Lines);
+
+internal sealed record DifferentialCase(string Id, string Config, Dictionary<string, string> Files);
+
+internal static class Program
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false,
+    };
+
+    private const string StrictConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
+    private const string TwoFileConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/a.ts", "src/b.ts"]
+        }
+        """;
+
+    private const string LooseNullConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "strictNullChecks": false,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
+    private static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            string repositoryRoot = FindRepositoryRoot();
+            string upstreamInternal = ParseArguments(repositoryRoot, args);
+            string upstreamRoot = Directory.GetParent(upstreamInternal)?.FullName
+                ?? throw new DirectoryNotFoundException("Upstream internal directory has no parent.");
+
+            DifferentialCase[] cases = BuildCases();
+            string temporaryDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "tscs-checksource-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(temporaryDirectory);
+            try
+            {
+                string fixtureContainer = Path.Combine(temporaryDirectory, "cases");
+                var csharpSnapshots = new List<OracleResponse>(cases.Length);
+                var requests = new List<OracleRequest>(cases.Length);
+                foreach (DifferentialCase item in cases)
+                {
+                    var files = new Dictionary<string, string>(item.Files, StringComparer.Ordinal)
+                    {
+                        ["tsconfig.json"] = item.Config,
+                    };
+                    string projectRoot = CreateFixture(
+                        Path.Combine(fixtureContainer, item.Id),
+                        files);
+                    var request = new OracleRequest(
+                        item.Id,
+                        "tsconfig.json",
+                        projectRoot.Replace('\\', '/'));
+                    requests.Add(request);
+                    csharpSnapshots.Add(new OracleResponse(item.Id, string.Empty, RunCSharp(request).ToArray()));
+                }
+
+                List<OracleResponse> goSnapshots = await RunGoOracleAsync(
+                    repositoryRoot,
+                    upstreamInternal,
+                    upstreamRoot,
+                    temporaryDirectory,
+                    requests);
+                CompareSnapshots(csharpSnapshots, goSnapshots);
+
+                int boundaryChecks = VerifyExplicitBoundaries(fixtureContainer);
+                int bridgeChecks = VerifyFailureSinkBridge(fixtureContainer);
+                Console.WriteLine(
+                    $"PASS check source: {cases.Length.ToString(CultureInfo.InvariantCulture)} Go differential cases " +
+                    $"({csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations), " +
+                    $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} unsupported boundaries, and " +
+                    $"{bridgeChecks.ToString(CultureInfo.InvariantCulture)} failure-sink bridge checks.");
+                return 0;
+            }
+            finally
+            {
+                TryDeleteDirectory(temporaryDirectory);
+            }
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidDataException
+            or IOException
+            or InvalidOperationException
+            or NotSupportedException
+            or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+    }
+
+    private static DifferentialCase[] BuildCases() =>
+    [
+        new DifferentialCase(
+            "valid-basic-unions",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let s: string = \"ok\";\n" +
+                    "let n: number = 42;\n" +
+                    "let b: boolean = true;\n" +
+                    "let bi: bigint = 1n;\n" +
+                    "let u: string | number = \"x\";\n" +
+                    "let ul: string | null = null;\n" +
+                    "const t: true = true;\n" +
+                    "let mixed: \"a\" | 1 | true = 1;\n",
+            }),
+        new DifferentialCase(
+            "basic-mismatches",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let first: string = 42;\n" +
+                    "let second: number = \"text\";\n" +
+                    "let third: boolean = \"yes\";\n" +
+                    "let good: string = \"ok\";\n" +
+                    "let fourth: bigint = 1;\n" +
+                    "let fifth: false = true;\n",
+            }),
+        new DifferentialCase(
+            "union-mismatches",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let a: 1 | 2 = 3;\n" +
+                    "let b: \"a\" | \"b\" = \"c\";\n" +
+                    "let c: string | number = true;\n" +
+                    "let d: string | null = 42;\n" +
+                    "let e: boolean | bigint = 1n;\n" +
+                    "let f: number = 1;\n" +
+                    "let g: \"yes\" | \"no\" = \"yess\";\n" +
+                    "let h: 1 | \"a\" | true | null = false;\n",
+            }),
+        new DifferentialCase(
+            "multi-declaration-list",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let a: number = \"a\", good: string = \"ok\", b: string = 1;\n" +
+                    "const c: \"x\" = \"y\", d: boolean = 1;\n",
+            }),
+        new DifferentialCase(
+            "utf8-diagnostic-offsets",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "// 中文注释😀\n" +
+                    "let 正确: string = \"ok\";\n" +
+                    "let 值: number = \"错误\";\n" +
+                    "let another: boolean = 123;\n",
+            }),
+        new DifferentialCase(
+            "strict-null-on",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let a: string = null;\n" +
+                    "let b: string | null = null;\n" +
+                    "let c: number = null;\n",
+            }),
+        new DifferentialCase(
+            "strict-null-off",
+            LooseNullConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let a: string = null;\n" +
+                    "let b: string | null = null;\n" +
+                    "let c: number = null;\n",
+            }),
+        new DifferentialCase(
+            "parenthesized-initializers",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let p: number = (\"wrong\");\n" +
+                    "const q: string = 7;\n" +
+                    "let ok: number = (1);\n",
+            }),
+        new DifferentialCase(
+            "two-files",
+            TwoFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/a.ts"] =
+                    "let aText: string = 1;\n" +
+                    "let aOk: number | string = \"a\";\n",
+                ["src/b.ts"] =
+                    "let bText: number = \"b\";\n" +
+                    "let bOk: boolean = true;\n",
+            }),
+    ];
+
+    private static List<string> RunCSharp(OracleRequest request)
+    {
+        var lines = new List<string>();
+        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        SourceFile[] files = program.SourceFiles();
+        EmitInt(lines, "fileCount", files.Length);
+        for (int index = 0; index < files.Length; index++)
+        {
+            SourceFile file = files[index];
+            string prefix = "file." + index.ToString(CultureInfo.InvariantCulture);
+            Emit(lines, prefix + ".path", Normalize(file.FileName.AsString(), request.Root));
+            Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
+            EmitDiagnostics(lines, prefix + ".first", first, request.Root);
+            Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
+            EmitDiagnostics(lines, prefix + ".second", second, request.Root);
+        }
+
+        return lines;
+    }
+
+    private static int VerifyExplicitBoundaries(string fixtureContainer)
+    {
+        (string Id, string Source, string ExpectedToken, string? Config)[] cases =
+        [
+            ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null),
+            ("expression-statement", "1 + 2;\nlet x: number = 1;", "ExpressionStatement", null),
+            ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null),
+            ("export-modifier", "export let x: number = 1;", "checkGrammarModifiers", null),
+            ("jsdoc-comment", "/** docs */\nlet x: number = 1;", "checkJSDocComments", null),
+            (
+                "unused-check",
+                "let x: number = 1;",
+                "checkUnusedIdentifiers",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "noUnusedLocals": true,
+                    "strict": true,
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"]
+                }
+                """
+            ),
+        ];
+
+        foreach ((string id, string source, string expectedToken, string? config) in cases)
+        {
+            string projectRoot = CreateFixture(
+                Path.Combine(fixtureContainer, "boundary-" + id),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["tsconfig.json"] = config ?? StrictConfig,
+                    ["src/main.ts"] = source,
+                });
+            var request = new OracleRequest(id, "tsconfig.json", projectRoot.Replace('\\', '/'));
+            (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+            SourceFile file = program.SourceFiles().Single();
+            try
+            {
+                _ = checker.CheckSourceFileAndGetDiagnostics(file);
+            }
+            catch (NotSupportedException exception) when (
+                exception.Message.Contains(expectedToken, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            throw new InvalidDataException(
+                $"Expected NotSupportedException containing '{expectedToken}' for boundary '{id}'.");
+        }
+
+        return cases.Length;
+    }
+
+    private static int VerifyFailureSinkBridge(string fixtureContainer)
+    {
+        string projectRoot = CreateFixture(
+            Path.Combine(fixtureContainer, "bridge-sink"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = StrictConfig,
+                ["src/main.ts"] =
+                    "let first: number = \"a\";\n" +
+                    "let second: string = 1;\n",
+            });
+        var request = new OracleRequest("bridge-sink", "tsconfig.json", projectRoot.Replace('\\', '/'));
+        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        SourceFile file = program.SourceFiles().Single();
+        var failures = new List<TypeAssignabilityFailure>();
+        checker.TypeAssignabilityFailureSink = failures.Add;
+        Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
+        if (failures.Count != 2 || first is not { Length: 2 } ||
+            first.Any(static diagnostic => diagnostic.Code() != 2322))
+        {
+            throw new InvalidDataException(
+                "TypeAssignabilityFailureSink was not bridged to two real TS2322 diagnostics.");
+        }
+
+        Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
+        if (failures.Count != 2 || second is not { Length: 2 })
+        {
+            throw new InvalidDataException(
+                "Repeated source checking duplicated diagnostics or bypassed TypeChecked state.");
+        }
+
+        return 2;
+    }
+
+    private static (CheckerProgram Program, CheckerApi Checker) LoadProgram(OracleRequest request)
+    {
+        RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root);
+        RootedFilePath configFileName = rootDirectory.ResolveFile(request.Config);
+        ProgramGraph graph = ProgramGraphLoader.LoadFromConfigFile(configFileName, OsVfs.FS());
+        var program = new CheckerProgram(graph);
+        CheckerApi checker = CheckerApi.NewChecker(program);
+        return (program, checker);
+    }
+
+    private static void Emit(List<string> lines, string key, string value) =>
+        lines.Add(key + "\t" + EscapeLine(value));
+
+    private static void EmitBool(List<string> lines, string key, bool value) =>
+        lines.Add(key + "\t" + (value ? "true" : "false"));
+
+    private static void EmitInt(List<string> lines, string key, int value) =>
+        lines.Add(key + "\t" + value.ToString(CultureInfo.InvariantCulture));
+
+    private static void EmitStrings(List<string> lines, string prefix, string[]? values)
+    {
+        EmitBool(lines, prefix + ".nil", values is null);
+        if (values is null)
+        {
+            return;
+        }
+
+        EmitInt(lines, prefix + ".length", values.Length);
+        for (int index = 0; index < values.Length; index++)
+        {
+            Emit(lines, prefix + "." + index.ToString(CultureInfo.InvariantCulture), values[index]);
+        }
+    }
+
+    private static void EmitDiagnostics(
+        List<string> lines,
+        string prefix,
+        Diagnostic[]? diagnostics,
+        string normalizeRoot)
+    {
+        EmitBool(lines, prefix + ".nil", diagnostics is null);
+        EmitInt(lines, prefix + ".count", diagnostics?.Length ?? 0);
+        if (diagnostics is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < diagnostics.Length; index++)
+        {
+            EmitDiagnostic(
+                lines,
+                prefix + "." + index.ToString(CultureInfo.InvariantCulture),
+                diagnostics[index],
+                normalizeRoot);
+        }
+    }
+
+    private static void EmitDiagnostic(
+        List<string> lines,
+        string prefix,
+        Diagnostic? diagnostic,
+        string normalizeRoot)
+    {
+        EmitBool(lines, prefix + ".nil", diagnostic is null);
+        if (diagnostic is null)
+        {
+            return;
+        }
+
+        string fileName = diagnostic.File() is { } file
+            ? Normalize(file.FileName.AsString(), normalizeRoot)
+            : "-";
+        EmitInt(lines, prefix + ".code", diagnostic.Code());
+        EmitInt(lines, prefix + ".category", (int)diagnostic.Category());
+        EmitInt(lines, prefix + ".pos", diagnostic.Pos());
+        EmitInt(lines, prefix + ".end", diagnostic.End());
+        EmitInt(lines, prefix + ".len", diagnostic.Len());
+        Emit(lines, prefix + ".key", diagnostic.MessageKey().Value);
+        Emit(lines, prefix + ".text", diagnostic.ToString());
+        Emit(lines, prefix + ".file", fileName);
+        EmitBool(lines, prefix + ".skipped", diagnostic.SkippedOnNoEmit());
+        EmitBool(lines, prefix + ".unnecessary", diagnostic.ReportsUnnecessary());
+        EmitBool(lines, prefix + ".deprecated", diagnostic.ReportsDeprecated());
+        EmitStrings(lines, prefix + ".args", diagnostic.MessageArgs());
+
+        Diagnostic[]? chain = diagnostic.MessageChain();
+        EmitBool(lines, prefix + ".chain.nil", chain is null);
+        if (chain is not null)
+        {
+            EmitInt(lines, prefix + ".chain.length", chain.Length);
+            for (int index = 0; index < chain.Length; index++)
+            {
+                EmitDiagnostic(
+                    lines,
+                    prefix + ".chain." + index.ToString(CultureInfo.InvariantCulture),
+                    chain[index],
+                    normalizeRoot);
+            }
+        }
+
+        Diagnostic[]? related = diagnostic.RelatedInformation();
+        EmitBool(lines, prefix + ".related.nil", related is null);
+        if (related is not null)
+        {
+            EmitInt(lines, prefix + ".related.length", related.Length);
+            for (int index = 0; index < related.Length; index++)
+            {
+                EmitDiagnostic(
+                    lines,
+                    prefix + ".related." + index.ToString(CultureInfo.InvariantCulture),
+                    related[index],
+                    normalizeRoot);
+            }
+        }
+    }
+
+    private static string EscapeLine(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal);
+
+    private static string Normalize(string value, string normalizeRoot)
+    {
+        value = value.Replace('\\', '/');
+        string root = normalizeRoot.Replace('\\', '/').TrimEnd('/');
+        if (root.Length == 0)
+        {
+            return value;
+        }
+
+        while (true)
+        {
+            int index = value.IndexOf(root, StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+            {
+                return value;
+            }
+
+            value = value[..index] + "<ROOT>" + value[(index + root.Length)..];
+        }
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+            {
+                if (File.Exists(Path.Combine(directory.FullName, "TypeScriptCS.slnx")) &&
+                    Directory.Exists(Path.Combine(directory.FullName, "eng", "verify", "checksource")))
+                {
+                    return directory.FullName;
+                }
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the repository root.");
+    }
+
+    private static string ParseArguments(string repositoryRoot, string[] args)
+    {
+        string? requestedUpstream = null;
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index] == "--upstream" && index + 1 < args.Length)
+            {
+                requestedUpstream = args[++index];
+            }
+            else
+            {
+                throw new ArgumentException(
+                    $"Unknown or incomplete argument '{args[index]}'. Usage: CheckSourceVerifier [--upstream <tsc/internal>]");
+            }
+        }
+
+        string upstream = requestedUpstream ?? Path.Combine(
+            Directory.GetParent(repositoryRoot)?.FullName ?? repositoryRoot,
+            "upstream",
+            "tsc",
+            "internal");
+        upstream = Path.GetFullPath(upstream);
+        if (!File.Exists(Path.Combine(upstream, "compiler", "program.go")) ||
+            !File.Exists(Path.Combine(upstream, "checker", "checker.go")))
+        {
+            throw new DirectoryNotFoundException(
+                $"Upstream internal directory was not found: {upstream}");
+        }
+
+        return upstream;
+    }
+
+    private static string CreateFixture(string projectRoot, IReadOnlyDictionary<string, string> files)
+    {
+        Directory.CreateDirectory(projectRoot);
+        foreach ((string relativePath, string contents) in files)
+        {
+            string fullPath = Path.Combine(projectRoot, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            string? directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllText(fullPath, contents, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        return projectRoot;
+    }
+
+    private static async Task<List<OracleResponse>> RunGoOracleAsync(
+        string repositoryRoot,
+        string upstreamInternal,
+        string upstreamRoot,
+        string temporaryDirectory,
+        List<OracleRequest> requests)
+    {
+        string oracleMain = Path.Combine(repositoryRoot, "eng", "verify", "checksource", "oracle", "main.go");
+        string oracleHook = Path.Combine(repositoryRoot, "eng", "verify", "checksource", "oracle_hook.go");
+        string oracleCompilerHook = Path.Combine(repositoryRoot, "eng", "verify", "checksource", "oracle_compiler_hook.go");
+        string goSumPath = Path.Combine(upstreamRoot, "go.sum");
+        if (!File.Exists(oracleMain) ||
+            !File.Exists(oracleHook) ||
+            !File.Exists(oracleCompilerHook) ||
+            !File.Exists(goSumPath))
+        {
+            throw new FileNotFoundException("Required Go oracle sources or upstream go.sum were not found.");
+        }
+
+        string goDirectory = Path.Combine(temporaryDirectory, "oracle-go");
+        string overlayDirectory = Path.Combine(temporaryDirectory, "oracle-overlay");
+        Directory.CreateDirectory(goDirectory);
+        Directory.CreateDirectory(overlayDirectory);
+        File.Copy(oracleMain, Path.Combine(goDirectory, "main.go"));
+        File.Copy(goSumPath, Path.Combine(goDirectory, "go.sum"));
+        string backingHook = Path.Combine(overlayDirectory, "oracle_hook.go");
+        string backingCompilerHook = Path.Combine(overlayDirectory, "oracle_compiler_hook.go");
+        File.Copy(oracleHook, backingHook);
+        File.Copy(oracleCompilerHook, backingCompilerHook);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(goDirectory, "go.mod"),
+            "module github.com/microsoft/TypeScript/tsc/checksourceoracle\n\n" +
+            "go 1.27\n\n" +
+            "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n" +
+            $"replace github.com/microsoft/TypeScript/tsc => {upstreamRoot.Replace('\\', '/')}\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        string virtualHook = Path.Combine(upstreamInternal, "checker", "zz_tscs_checksource_oracle.go")
+            .Replace('\\', '/');
+        string virtualCompilerHook = Path.Combine(upstreamInternal, "compiler", "zz_tscs_checksource_oracle.go")
+            .Replace('\\', '/');
+        string overlayJson = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["Replace"] = new Dictionary<string, string>
+            {
+                [virtualHook] = backingHook.Replace('\\', '/'),
+                [virtualCompilerHook] = backingCompilerHook.Replace('\\', '/'),
+            },
+        });
+        await File.WriteAllTextAsync(
+            Path.Combine(goDirectory, "overlay.json"),
+            overlayJson,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        string goCommand = Environment.GetEnvironmentVariable("TSCS_GO1274") is { Length: > 0 } resolvedGo
+            ? resolvedGo
+            : "go";
+        string requestJson = JsonSerializer.Serialize(requests, JsonOptions);
+        string output = await RunProcessAsync(
+            goCommand,
+            ["run", "-mod=mod", "-overlay", "overlay.json", "."],
+            goDirectory,
+            new Dictionary<string, string>
+            {
+                ["GOTOOLCHAIN"] = Path.IsPathRooted(goCommand) ? "local" : "go1.27.4",
+                ["GOWORK"] = "off",
+                ["GOPROXY"] = "off",
+                ["GOSUMDB"] = "off",
+            },
+            requestJson);
+
+        OracleResponse[]? responses = JsonSerializer.Deserialize<OracleResponse[]>(output, JsonOptions);
+        if (responses is null)
+        {
+            throw new InvalidDataException("The Go oracle returned an empty response.");
+        }
+
+        return [.. responses];
+    }
+
+    private static async Task<string> RunProcessAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string> environment,
+        string standardInput)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        foreach ((string key, string value) in environment)
+        {
+            startInfo.Environment[key] = value;
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Unable to start the Go oracle process.");
+        }
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(standardInput);
+        process.StandardInput.Close();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("The Go oracle process exceeded 120 seconds.");
+        }
+
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"The Go oracle exited with code {process.ExitCode.ToString(CultureInfo.InvariantCulture)}: {stderr}");
+        }
+
+        return stdout;
+    }
+
+    private static void CompareSnapshots(
+        IReadOnlyList<OracleResponse> expectedSnapshots,
+        IReadOnlyList<OracleResponse> actualSnapshots)
+    {
+        if (expectedSnapshots.Count != actualSnapshots.Count)
+        {
+            throw new InvalidDataException("The C# and Go snapshot counts differ.");
+        }
+
+        for (int snapshotIndex = 0; snapshotIndex < expectedSnapshots.Count; snapshotIndex++)
+        {
+            OracleResponse expected = expectedSnapshots[snapshotIndex];
+            OracleResponse actual = actualSnapshots[snapshotIndex];
+            if (!string.Equals(expected.Id, actual.Id, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"Snapshot ID mismatch: C# '{expected.Id}', Go '{actual.Id}'.");
+            }
+
+            if (actual.Error.Length != 0)
+            {
+                throw new InvalidDataException($"Go oracle error in case '{actual.Id}': {actual.Error}");
+            }
+
+            int count = Math.Max(expected.Lines.Length, actual.Lines.Length);
+            for (int index = 0; index < count; index++)
+            {
+                string? expectedLine = index < expected.Lines.Length ? expected.Lines[index] : null;
+                string? actualLine = index < actual.Lines.Length ? actual.Lines[index] : null;
+                if (!string.Equals(expectedLine, actualLine, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        $"Go oracle mismatch in case '{expected.Id}' at line {(index + 1).ToString(CultureInfo.InvariantCulture)}.\n" +
+                        $"C#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+                }
+            }
+        }
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+}
