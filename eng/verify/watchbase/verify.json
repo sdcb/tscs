@@ -1,0 +1,25 @@
+{
+  "assemblyName": "WatchbaseVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "fswatch/event.go",
+    "fswatch/watcher.go",
+    "execute/watchmanager/watchmanager.go",
+    "execute/watchmanager/watchbackend.go",
+    "project/watch.go",
+    "lsp/lsproto/lsp_generated.go",
+    "ls/lsconv/converters.go",
+    "tspath/path.go",
+    "tspath/rooted_path.go",
+    "tspath/dynamic.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle"
+  ],
+  "supportsAot": false
+}
