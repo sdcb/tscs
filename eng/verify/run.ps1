@@ -673,6 +673,15 @@ function Get-DiscoveredProjects {
         $projects.Add((New-DiscoveredProject -Name $name `
                     -ProjectPath "eng/verify/$relativeFile" -ProjectFile $filePath))
     }
+    $assemblyOwners = [Collections.Generic.Dictionary[string, string]]::new(
+        [StringComparer]::OrdinalIgnoreCase)
+    foreach ($project in $projects) {
+        if ($assemblyOwners.ContainsKey($project.AssemblyName)) {
+            $owner = $assemblyOwners[$project.AssemblyName]
+            throw "Duplicate verifier AssemblyName '$($project.AssemblyName)' is used by both '$owner' and '$($project.Name)'. Each verifier must declare a unique AssemblyName matching its directory."
+        }
+        $assemblyOwners[$project.AssemblyName] = $project.Name
+    }
     return @($projects | Sort-Object Name)
 }
 
