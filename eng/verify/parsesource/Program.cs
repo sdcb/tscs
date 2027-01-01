@@ -74,6 +74,34 @@ internal static class Program
         "lib.es2025.promise.d.ts",
         "lib.es2026.array.d.ts",
         "lib.esnext.sharedmemory.d.ts",
+        "lib.es2019.intl.d.ts",
+        "lib.es2018.regexp.d.ts",
+        "lib.es2022.regexp.d.ts",
+        "lib.es2017.intl.d.ts",
+        "lib.es2016.intl.d.ts",
+        "lib.es2020.symbol.wellknown.d.ts",
+        "lib.es2026.json.d.ts",
+        "lib.es2017.object.d.ts",
+        "lib.es2015.generator.d.ts",
+        "lib.es2018.asyncgenerator.d.ts",
+        "lib.es2018.intl.d.ts",
+        "lib.es2023.intl.d.ts",
+        "lib.es2021.weakref.d.ts",
+        "lib.esnext.intl.d.ts",
+        "lib.es2015.reflect.d.ts",
+        "lib.es2017.sharedmemory.d.ts",
+        "lib.es2022.intl.d.ts",
+        "lib.es2021.intl.d.ts",
+        "lib.esnext.iterator.d.ts",
+        "lib.es2025.iterator.d.ts",
+        "lib.es2025.intl.d.ts",
+        "lib.scripthost.d.ts",
+        "lib.decorators.d.ts",
+        "lib.es2025.float16.d.ts",
+        "lib.esnext.temporal.d.ts",
+        "lib.es2020.intl.d.ts",
+        "lib.esnext.modulesource.d.ts",
+        "lib.esnext.decorators.d.ts",
     ];
 
     private static readonly OracleFixture[] OracleFixtures =
@@ -238,25 +266,58 @@ internal static class Program
         Fixture("labeled-break", "outer: while (1) { break outer; }", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("nested-statements", "function f(a) { if (a) { return 1; } else { return 0; } }", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("arrow-block-if", "const f = (x: number) => { if (x) { return 1; } return 0; };", CoreScriptKind.TS, "/oracle/input.ts"),
-    ];
-
-    private static readonly OracleFixture[] PendingOracleFixtures =
-    [
-        Fixture("forced-await", "await;", CoreScriptKind.TS, "/oracle/input.ts", force: true),
-        Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js"),
-        Fixture("jsdoc-see", "/** @see x */\n;", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("computed-binding", "const { [key]: value } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-declaration", "class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-export", "export class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-declare", "declare class C { x: number; m(): void; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-extends-implements", "class C extends Base implements I, J { constructor(x: number) { super(); } method(): void {} }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-property-initializer", "class C { x = 1; static y: string = \"a\"; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-accessors", "class C { get x() { return 1; } set x(value: number) {} }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-static-block", "class C { static { let x = 1; } }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-semicolon-element", "class C { ; x; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-private-members", "class C { #x = 1; get #y() { return this.#x; } }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("enum-declaration", "enum E {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("enum-members", "enum E { A, B = 2, C = \"c\" }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("const-enum", "const enum E { A = 1 }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-enum", "export enum E { A }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("declare-enum", "declare enum E { A = 1 }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("module-declaration", "module M { export const x = 1; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("namespace-declaration", "namespace N { export interface I {} }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("namespace-dotted", "namespace A.B { export const x = 1; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("namespace-declare", "declare namespace N { function f(): void; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("global-augmentation", "declare global { interface Window { x: number; } }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("ambient-module", "declare module \"mod\" { export function f(): void; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("namespace-class", "namespace N { export class C {} }", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-default", "export default 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-identifier", "export default value;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-equals", "export = value;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("import-equals", "import x = require(\"mod\");", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("import-attributes", "import data from \"mod\" with { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-equals-entity", "import x = A.B;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-equals-type", "import type x = require(\"mod\");", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("computed-binding", "const { [key]: value } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("forced-await", "await;", CoreScriptKind.TS, "/oracle/input.ts", force: true),
         Fixture("js-import", "import x from \"mod\";", CoreScriptKind.JS, "/oracle/input.js"),
-        Fixture("class-declaration", "class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("enum-declaration", "enum E {}", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("function-missing-name", "function () {}", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("type-alias-missing-type", "type T = ;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("function-missing-body", "function f()", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("interface-missing-brace", "interface I", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-missing-name", "class {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("class-missing-brace", "class C", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("enum-missing-name", "enum {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("enum-missing-brace", "enum E", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("namespace-missing-brace", "namespace N", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-class", "export default class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-class-anonymous", "export default class {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-function", "export default function f() {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-function-anonymous", "export default function () {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-interface", "export default interface I { x: number; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("export-default-abstract-class", "export default abstract class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
+    ];
+
+    private static readonly OracleFixture[] PendingOracleFixtures =
+    [
+        Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js"),
+        Fixture("jsdoc-see", "/** @see x */\n;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-attributes", "import data from \"mod\" with { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -356,6 +417,7 @@ internal static class Program
         VerifyExpandedMainlineExpressions(checks);
         VerifyDeclarationsAndArrowBodies(checks);
         VerifyIntegratedStatements(checks);
+        VerifyClassesModulesAndExports(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
@@ -1296,6 +1358,300 @@ internal static class Program
         CheckTree(arrowIfFile, checks, "arrow-block-if");
     }
 
+    private static void VerifyClassesModulesAndExports(Checks checks)
+    {
+        SourceFile classFile = ParseNamed("class-declaration");
+        var classDeclaration = (ClassDeclaration)classFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ClassDeclaration, classDeclaration.Kind, "class declaration kind");
+        checks.Equal("C", ((Identifier)classDeclaration.Name!).Text, "class declaration name");
+        checks.Null(classDeclaration.Members!.Nodes, "empty class members nil slice");
+        checks.Null(classDeclaration.Modifiers, "plain class has no modifiers");
+        checks.Equal(new TextRange(0, 10), classDeclaration.Loc, "class declaration range");
+        CheckTree(classFile, checks, "class-declaration");
+
+        SourceFile exportedClassFile = ParseNamed("class-export");
+        var exportedClass = (ClassDeclaration)exportedClassFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, exportedClass.Modifiers!.Nodes![0].Kind, "export class modifier");
+        checks.True(exportedClassFile.ExternalModuleIndicator is not null, "export class external module indicator");
+        CheckTree(exportedClassFile, checks, "class-export");
+
+        SourceFile ambientClassFile = ParseNamed("class-declare");
+        var ambientClass = (ClassDeclaration)ambientClassFile.Statements!.Nodes![0];
+        checks.True((ambientClass.Flags & NodeFlags.Ambient) != 0, "declare class ambient flag");
+        checks.True((ambientClass.Modifiers!.Nodes![0].Flags & NodeFlags.Ambient) != 0, "declare class modifier ambient flag");
+        checks.Equal(2, ambientClass.Members!.Nodes!.Length, "declare class member count");
+        var classProperty = (PropertyDeclaration)ambientClass.Members.Nodes[0];
+        checks.Equal("x", ((Identifier)classProperty.Name!).Text, "declare class property name");
+        checks.Equal(Kind.NumberKeyword, classProperty.Type!.Kind, "declare class property type");
+        var classMethod = (MethodDeclaration)ambientClass.Members.Nodes[1];
+        checks.Equal("m", ((Identifier)classMethod.Name!).Text, "declare class method name");
+        checks.Null(classMethod.Body, "declare class method has no body");
+        CheckTree(ambientClassFile, checks, "class-declare");
+
+        SourceFile heritageClassFile = ParseNamed("class-extends-implements");
+        var heritageClass = (ClassDeclaration)heritageClassFile.Statements!.Nodes![0];
+        checks.Equal(2, heritageClass.HeritageClauses!.Nodes!.Length, "class heritage clause count");
+        checks.Equal(Kind.ExtendsKeyword, ((HeritageClause)heritageClass.HeritageClauses.Nodes[0]).Token, "class extends clause token");
+        var implementsClause = (HeritageClause)heritageClass.HeritageClauses.Nodes[1];
+        checks.Equal(Kind.ImplementsKeyword, implementsClause.Token, "class implements clause token");
+        checks.Equal(2, implementsClause.Types!.Nodes!.Length, "class implements type count");
+        checks.Equal(Kind.Constructor, heritageClass.Members!.Nodes![0].Kind, "class constructor kind");
+        var constructorDeclaration = (ConstructorDeclaration)heritageClass.Members.Nodes[0];
+        checks.Equal(Kind.Block, constructorDeclaration.Body!.Kind, "class constructor body kind");
+        checks.Equal(Kind.MethodDeclaration, heritageClass.Members.Nodes[1].Kind, "class method kind");
+        CheckTree(heritageClassFile, checks, "class-extends-implements");
+
+        SourceFile propertyClassFile = ParseNamed("class-property-initializer");
+        var propertyClass = (ClassDeclaration)propertyClassFile.Statements!.Nodes![0];
+        var firstProperty = (PropertyDeclaration)propertyClass.Members!.Nodes![0];
+        var staticProperty = (PropertyDeclaration)propertyClass.Members.Nodes[1];
+        checks.Equal(Kind.NumericLiteral, firstProperty.Initializer!.Kind, "class property initializer kind");
+        checks.Equal(Kind.StaticKeyword, staticProperty.Modifiers!.Nodes![0].Kind, "class static modifier kind");
+        checks.Equal(Kind.StringKeyword, staticProperty.Type!.Kind, "class static property type kind");
+        checks.Equal(Kind.StringLiteral, staticProperty.Initializer!.Kind, "class static property initializer kind");
+        CheckTree(propertyClassFile, checks, "class-property-initializer");
+
+        SourceFile accessorClassFile = ParseNamed("class-accessors");
+        var accessorClass = (ClassDeclaration)accessorClassFile.Statements!.Nodes![0];
+        checks.Equal(Kind.GetAccessor, accessorClass.Members!.Nodes![0].Kind, "class get accessor kind");
+        checks.Equal(Kind.SetAccessor, accessorClass.Members.Nodes[1].Kind, "class set accessor kind");
+        checks.Equal(Kind.Block, ((GetAccessorDeclaration)accessorClass.Members.Nodes[0]).Body!.Kind, "class get accessor body kind");
+        CheckTree(accessorClassFile, checks, "class-accessors");
+
+        SourceFile staticBlockFile = ParseNamed("class-static-block");
+        var staticBlockClass = (ClassDeclaration)staticBlockFile.Statements!.Nodes![0];
+        var staticBlock = (ClassStaticBlockDeclaration)staticBlockClass.Members!.Nodes![0];
+        var staticBlockBody = (Block)staticBlock.Body!;
+        checks.Equal(Kind.ClassStaticBlockDeclaration, staticBlock.Kind, "class static block kind");
+        checks.Equal(Kind.VariableStatement, staticBlockBody.Statements!.Nodes![0].Kind, "class static block statement kind");
+        CheckTree(staticBlockFile, checks, "class-static-block");
+
+        SourceFile semicolonClassFile = ParseNamed("class-semicolon-element");
+        var semicolonClass = (ClassDeclaration)semicolonClassFile.Statements!.Nodes![0];
+        checks.Equal(2, semicolonClass.Members!.Nodes!.Length, "class semicolon element member count");
+        checks.Equal(Kind.SemicolonClassElement, semicolonClass.Members.Nodes[0].Kind, "class semicolon element kind");
+        checks.Equal(Kind.PropertyDeclaration, semicolonClass.Members.Nodes[1].Kind, "class member after semicolon kind");
+        CheckTree(semicolonClassFile, checks, "class-semicolon-element");
+
+        SourceFile privateClassFile = ParseNamed("class-private-members");
+        var privateClass = (ClassDeclaration)privateClassFile.Statements!.Nodes![0];
+        checks.Equal("#x", ((PrivateIdentifier)((PropertyDeclaration)privateClass.Members!.Nodes![0]).Name!).Text, "class private property name");
+        checks.Equal("#y", ((PrivateIdentifier)((GetAccessorDeclaration)privateClass.Members.Nodes[1]).Name!).Text, "class private accessor name");
+        CheckTree(privateClassFile, checks, "class-private-members");
+
+        SourceFile enumFile = ParseNamed("enum-declaration");
+        var enumDeclaration = (EnumDeclaration)enumFile.Statements!.Nodes![0];
+        checks.Equal(Kind.EnumDeclaration, enumDeclaration.Kind, "enum declaration kind");
+        checks.Equal("E", ((Identifier)enumDeclaration.Name!).Text, "enum declaration name");
+        checks.Null(enumDeclaration.Members!.Nodes, "empty enum members nil slice");
+        CheckTree(enumFile, checks, "enum-declaration");
+
+        SourceFile enumMembersFile = ParseNamed("enum-members");
+        var enumMembers = (EnumDeclaration)enumMembersFile.Statements!.Nodes![0];
+        checks.Equal(3, enumMembers.Members!.Nodes!.Length, "enum member count");
+        var firstMember = (EnumMember)enumMembers.Members.Nodes[0];
+        var secondMember = (EnumMember)enumMembers.Members.Nodes[1];
+        var thirdMember = (EnumMember)enumMembers.Members.Nodes[2];
+        checks.Equal("A", ((Identifier)firstMember.Name!).Text, "first enum member name");
+        checks.Null(firstMember.Initializer, "first enum member initializer");
+        checks.Equal(Kind.NumericLiteral, secondMember.Initializer!.Kind, "second enum member initializer kind");
+        checks.Equal(Kind.StringLiteral, thirdMember.Initializer!.Kind, "third enum member initializer kind");
+        CheckTree(enumMembersFile, checks, "enum-members");
+
+        SourceFile constEnumFile = ParseNamed("const-enum");
+        var constEnum = (EnumDeclaration)constEnumFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ConstKeyword, constEnum.Modifiers!.Nodes![0].Kind, "const enum modifier");
+        CheckTree(constEnumFile, checks, "const-enum");
+
+        SourceFile exportedEnumFile = ParseNamed("export-enum");
+        var exportedEnum = (EnumDeclaration)exportedEnumFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, exportedEnum.Modifiers!.Nodes![0].Kind, "export enum modifier");
+
+        SourceFile ambientEnumFile = ParseNamed("declare-enum");
+        var ambientEnum = (EnumDeclaration)ambientEnumFile.Statements!.Nodes![0];
+        checks.True((ambientEnum.Flags & NodeFlags.Ambient) != 0, "declare enum ambient flag");
+        checks.True((ambientEnum.Modifiers!.Nodes![0].Flags & NodeFlags.Ambient) != 0, "declare enum modifier ambient flag");
+
+        SourceFile moduleFile = ParseNamed("module-declaration");
+        var moduleDeclaration = (ModuleDeclaration)moduleFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ModuleKeyword, moduleDeclaration.Keyword, "module declaration keyword");
+        checks.Equal("M", ((Identifier)moduleDeclaration.Name!).Text, "module declaration name");
+        var moduleBlock = (ModuleBlock)moduleDeclaration.Body!;
+        checks.Equal(Kind.ModuleBlock, moduleBlock.Kind, "module declaration body kind");
+        var moduleVariable = (VariableStatement)moduleBlock.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, moduleVariable.Modifiers!.Nodes![0].Kind, "module exported variable modifier");
+        CheckTree(moduleFile, checks, "module-declaration");
+
+        SourceFile namespaceFile = ParseNamed("namespace-declaration");
+        var namespaceDeclaration = (ModuleDeclaration)namespaceFile.Statements!.Nodes![0];
+        checks.Equal(Kind.NamespaceKeyword, namespaceDeclaration.Keyword, "namespace declaration keyword");
+        checks.Equal("N", ((Identifier)namespaceDeclaration.Name!).Text, "namespace declaration name");
+        var namespaceBlock = (ModuleBlock)namespaceDeclaration.Body!;
+        checks.Equal(Kind.InterfaceDeclaration, namespaceBlock.Statements!.Nodes![0].Kind, "namespace interface statement kind");
+        checks.Equal(Kind.ExportKeyword, ((InterfaceDeclaration)namespaceBlock.Statements.Nodes[0]).Modifiers!.Nodes![0].Kind, "namespace exported interface modifier");
+        CheckTree(namespaceFile, checks, "namespace-declaration");
+
+        SourceFile dottedFile = ParseNamed("namespace-dotted");
+        var outerNamespace = (ModuleDeclaration)dottedFile.Statements!.Nodes![0];
+        checks.Equal("A", ((Identifier)outerNamespace.Name!).Text, "dotted namespace outer name");
+        var nestedNamespace = (ModuleDeclaration)outerNamespace.Body!;
+        checks.Equal(Kind.ModuleDeclaration, nestedNamespace.Kind, "dotted namespace nested declaration kind");
+        checks.Equal("B", ((Identifier)nestedNamespace.Name!).Text, "dotted namespace nested name");
+        checks.Equal(Kind.ExportKeyword, nestedNamespace.Modifiers!.Nodes![0].Kind, "dotted namespace synthetic export modifier");
+        checks.True((nestedNamespace.Modifiers.Nodes[0].Flags & NodeFlags.Reparsed) != 0, "dotted namespace synthetic export reparse flag");
+        checks.Equal(Kind.ModuleBlock, nestedNamespace.Body!.Kind, "dotted namespace inner body kind");
+        CheckTree(dottedFile, checks, "namespace-dotted");
+
+        SourceFile ambientNamespaceFile = ParseNamed("namespace-declare");
+        var ambientNamespace = (ModuleDeclaration)ambientNamespaceFile.Statements!.Nodes![0];
+        checks.True((ambientNamespace.Flags & NodeFlags.Ambient) != 0, "declare namespace ambient flag");
+        var ambientFunction = (FunctionDeclaration)((ModuleBlock)ambientNamespace.Body!).Statements!.Nodes![0];
+        checks.Null(ambientFunction.Body, "declare namespace function has no body");
+        CheckTree(ambientNamespaceFile, checks, "namespace-declare");
+
+        SourceFile globalFile = ParseNamed("global-augmentation");
+        var globalDeclaration = (ModuleDeclaration)globalFile.Statements!.Nodes![0];
+        checks.Equal(Kind.GlobalKeyword, globalDeclaration.Keyword, "global augmentation keyword");
+        checks.Equal("global", ((Identifier)globalDeclaration.Name!).Text, "global augmentation name");
+        checks.Equal(Kind.ModuleBlock, globalDeclaration.Body!.Kind, "global augmentation body kind");
+        CheckTree(globalFile, checks, "global-augmentation");
+
+        SourceFile ambientModuleFile = ParseNamed("ambient-module");
+        var ambientModule = (ModuleDeclaration)ambientModuleFile.Statements!.Nodes![0];
+        checks.Equal(Kind.StringLiteral, ambientModule.Name!.Kind, "ambient module string name kind");
+        checks.Equal("mod", ((StringLiteral)ambientModule.Name).Text, "ambient module string name text");
+        checks.Equal(Kind.ModuleBlock, ambientModule.Body!.Kind, "ambient module body kind");
+        CheckTree(ambientModuleFile, checks, "ambient-module");
+
+        SourceFile namespaceClassFile = ParseNamed("namespace-class");
+        var namespaceClass = (ModuleDeclaration)namespaceClassFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ClassDeclaration, ((ModuleBlock)namespaceClass.Body!).Statements!.Nodes![0].Kind, "namespace class statement kind");
+        CheckTree(namespaceClassFile, checks, "namespace-class");
+
+        SourceFile defaultExportFile = ParseNamed("export-default");
+        var defaultExport = (ExportAssignment)defaultExportFile.Statements!.Nodes![0];
+        checks.True(!defaultExport.IsExportEquals, "export default assignment flag");
+        checks.Equal(Kind.NumericLiteral, defaultExport.Expression!.Kind, "export default expression kind");
+        CheckTree(defaultExportFile, checks, "export-default");
+
+        SourceFile defaultIdentifierFile = ParseNamed("export-default-identifier");
+        var defaultIdentifier = (ExportAssignment)defaultIdentifierFile.Statements!.Nodes![0];
+        checks.True(!defaultIdentifier.IsExportEquals, "export default identifier assignment flag");
+        checks.Equal("value", ((Identifier)defaultIdentifier.Expression!).Text, "export default identifier text");
+        CheckTree(defaultIdentifierFile, checks, "export-default-identifier");
+
+        SourceFile defaultClassFile = ParseNamed("export-default-class");
+        var defaultClass = (ClassDeclaration)defaultClassFile.Statements!.Nodes![0];
+        checks.Equal(2, defaultClass.Modifiers!.Nodes!.Length, "export default class modifier count");
+        checks.Equal(Kind.DefaultKeyword, defaultClass.Modifiers.Nodes[1].Kind, "export default class modifier kind");
+        checks.Equal("C", ((Identifier)defaultClass.Name!).Text, "export default class name");
+        CheckTree(defaultClassFile, checks, "export-default-class");
+
+        SourceFile anonymousDefaultClassFile = ParseNamed("export-default-class-anonymous");
+        var anonymousDefaultClass = (ClassDeclaration)anonymousDefaultClassFile.Statements!.Nodes![0];
+        checks.Null(anonymousDefaultClass.Name, "anonymous export default class name");
+        CheckTree(anonymousDefaultClassFile, checks, "export-default-class-anonymous");
+
+        SourceFile defaultFunctionFile = ParseNamed("export-default-function");
+        var defaultFunction = (FunctionDeclaration)defaultFunctionFile.Statements!.Nodes![0];
+        checks.Equal(2, defaultFunction.Modifiers!.Nodes!.Length, "export default function modifier count");
+        checks.Equal(Kind.DefaultKeyword, defaultFunction.Modifiers.Nodes[1].Kind, "export default function modifier kind");
+        checks.Equal("f", ((Identifier)defaultFunction.Name!).Text, "export default function name");
+        CheckTree(defaultFunctionFile, checks, "export-default-function");
+
+        SourceFile anonymousDefaultFunctionFile = ParseNamed("export-default-function-anonymous");
+        var anonymousDefaultFunction = (FunctionDeclaration)anonymousDefaultFunctionFile.Statements!.Nodes![0];
+        checks.Null(anonymousDefaultFunction.Name, "anonymous export default function name");
+        CheckTree(anonymousDefaultFunctionFile, checks, "export-default-function-anonymous");
+
+        SourceFile defaultInterfaceFile = ParseNamed("export-default-interface");
+        var defaultInterface = (InterfaceDeclaration)defaultInterfaceFile.Statements!.Nodes![0];
+        checks.Equal(2, defaultInterface.Modifiers!.Nodes!.Length, "export default interface modifier count");
+        checks.Equal(Kind.DefaultKeyword, defaultInterface.Modifiers.Nodes[1].Kind, "export default interface modifier kind");
+        CheckTree(defaultInterfaceFile, checks, "export-default-interface");
+
+        SourceFile abstractDefaultClassFile = ParseNamed("export-default-abstract-class");
+        var abstractDefaultClass = (ClassDeclaration)abstractDefaultClassFile.Statements!.Nodes![0];
+        checks.Equal(3, abstractDefaultClass.Modifiers!.Nodes!.Length, "export default abstract class modifier count");
+        checks.Equal(Kind.AbstractKeyword, abstractDefaultClass.Modifiers.Nodes[2].Kind, "export default abstract class modifier kind");
+        CheckTree(abstractDefaultClassFile, checks, "export-default-abstract-class");
+
+        SourceFile equalsExportFile = ParseNamed("export-equals");
+        var equalsExport = (ExportAssignment)equalsExportFile.Statements!.Nodes![0];
+        checks.True(equalsExport.IsExportEquals, "export equals assignment flag");
+        checks.Equal("value", ((Identifier)equalsExport.Expression!).Text, "export equals expression text");
+        CheckTree(equalsExportFile, checks, "export-equals");
+
+        SourceFile importEqualsFile = ParseNamed("import-equals");
+        var importEquals = (ImportEqualsDeclaration)importEqualsFile.Statements!.Nodes![0];
+        checks.True(!importEquals.IsTypeOnly, "import equals type-only flag");
+        checks.Equal("x", ((Identifier)importEquals.Name!).Text, "import equals binding name");
+        var externalReference = (ExternalModuleReference)importEquals.ModuleReference!;
+        checks.Equal(Kind.ExternalModuleReference, externalReference.Kind, "import equals external reference kind");
+        checks.Equal("mod", ((StringLiteral)externalReference.Expression!).Text, "import equals module specifier");
+        CheckTree(importEqualsFile, checks, "import-equals");
+
+        SourceFile importEqualsEntityFile = ParseNamed("import-equals-entity");
+        var importEqualsEntity = (ImportEqualsDeclaration)importEqualsEntityFile.Statements!.Nodes![0];
+        checks.Equal(Kind.QualifiedName, importEqualsEntity.ModuleReference!.Kind, "import equals entity module reference kind");
+        CheckTree(importEqualsEntityFile, checks, "import-equals-entity");
+
+        SourceFile importEqualsTypeFile = ParseNamed("import-equals-type");
+        var importEqualsType = (ImportEqualsDeclaration)importEqualsTypeFile.Statements!.Nodes![0];
+        checks.True(importEqualsType.IsTypeOnly, "import type equals type-only flag");
+        CheckTree(importEqualsTypeFile, checks, "import-equals-type");
+
+        SourceFile computedBindingFile = ParseNamed("computed-binding");
+        var computedVariable = (VariableStatement)computedBindingFile.Statements!.Nodes![0];
+        var computedDeclaration = (VariableDeclaration)((VariableDeclarationList)computedVariable.DeclarationList!).Declarations!.Nodes![0];
+        var computedPattern = (BindingPattern)computedDeclaration.Name!;
+        var computedElement = (BindingElement)computedPattern.Elements!.Nodes![0];
+        checks.Equal(Kind.ComputedPropertyName, computedElement.PropertyName!.Kind, "computed binding property name kind");
+        checks.Equal("key", ((Identifier)((ComputedPropertyName)computedElement.PropertyName).Expression!).Text, "computed binding property expression");
+        checks.Equal("value", ((Identifier)computedElement.Name!).Text, "computed binding local name");
+        CheckTree(computedBindingFile, checks, "computed-binding");
+
+        SourceFile forcedAwaitFile = ParseNamed("forced-await");
+        var forcedAwaitExpression = (ExpressionStatement)forcedAwaitFile.Statements!.Nodes![0];
+        checks.Equal(Kind.AwaitExpression, forcedAwaitExpression.Expression!.Kind, "forced module await expression kind");
+        CheckTree(forcedAwaitFile, checks, "forced-await");
+
+        SourceFile jsImportFile = ParseNamed("js-import");
+        var jsImport = (ImportDeclaration)jsImportFile.Statements!.Nodes![0];
+        checks.True((jsImport.Flags & NodeFlags.JavaScriptFile) != 0, "JavaScript import file flag");
+        CheckTree(jsImportFile, checks, "js-import");
+
+        checkDiagnosticsPresent(ParseNamed("function-missing-name"), "function-missing-name");
+        checkDiagnosticsPresent(ParseNamed("type-alias-missing-type"), "type-alias-missing-type");
+        checkDiagnosticsPresent(ParseNamed("interface-missing-brace"), "interface-missing-brace");
+        checkDiagnosticsPresent(ParseNamed("enum-missing-name"), "enum-missing-name");
+        checkDiagnosticsPresent(ParseNamed("enum-missing-brace"), "enum-missing-brace");
+        checkDiagnosticsPresent(ParseNamed("class-missing-brace"), "class-missing-brace");
+        checkDiagnosticsPresent(ParseNamed("namespace-missing-brace"), "namespace-missing-brace");
+
+        SourceFile classMissingNameFile = ParseNamed("class-missing-name");
+        var classMissingName = (ClassDeclaration)classMissingNameFile.Statements!.Nodes![0];
+        checks.Null(classMissingName.Name, "anonymous class declaration has no name");
+        CheckTree(classMissingNameFile, checks, "class-missing-name");
+
+        SourceFile functionMissingBodyFile = ParseNamed("function-missing-body");
+        var functionMissingBody = (FunctionDeclaration)functionMissingBodyFile.Statements!.Nodes![0];
+        checks.Null(functionMissingBody.Body, "function declaration without body has null body");
+        CheckTree(functionMissingBodyFile, checks, "function-missing-body");
+
+        void checkDiagnosticsPresent(SourceFile file, string label)
+        {
+            Diagnostic[]? diagnostics = file.Diagnostics();
+            checks.True(diagnostics is { Length: > 0 }, label + " records parse diagnostics");
+            foreach (Diagnostic diagnostic in diagnostics!)
+            {
+                checks.Same(file, diagnostic.File(), label + " diagnostic attaches source file");
+            }
+
+            CheckTree(file, checks, label);
+        }
+    }
+
     private static void VerifyExplicitUnsupportedPaths(Checks checks)
     {
         checks.Throws<NotSupportedException>(
@@ -1342,6 +1698,12 @@ internal static class Program
                 // the exact AST/diagnostic comparison below without any verifier edit.
                 checks.Count++;
                 continue;
+            }
+            catch (Exception exception) when (exception is not InvalidOperationException || !exception.Message.StartsWith("Go-oracle mismatch", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Fixture '{fixture.Name}' failed: {exception.GetType().Name}: {exception.Message}",
+                    exception);
             }
 
             JsonNode expected = JsonNode.Parse(expectedOutputs[index])

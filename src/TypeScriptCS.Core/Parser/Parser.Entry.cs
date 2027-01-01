@@ -79,7 +79,7 @@ internal partial class Parser
             case Kind.FunctionKeyword:
                 return ParseFunctionDeclaration(NodePos(), GetJSDocScannerInfo(), null /*modifiers*/);
             case Kind.ClassKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseClassDeclaration(NodePos(), GetJSDocScannerInfo(), null /*modifiers*/);
             case Kind.IfKeyword:
                 return ParseIfStatement();
             case Kind.DoKeyword:
@@ -201,15 +201,17 @@ internal partial class Parser
             case Kind.FunctionKeyword:
                 return ParseFunctionDeclaration(pos, jsdoc, modifiers);
             case Kind.ClassKeyword:
-            case Kind.EnumKeyword:
-            case Kind.GlobalKeyword:
-            case Kind.ModuleKeyword:
-            case Kind.NamespaceKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseClassDeclaration(pos, jsdoc, modifiers);
             case Kind.InterfaceKeyword:
                 return ParseInterfaceDeclaration(pos, jsdoc, modifiers);
             case Kind.TypeKeyword:
                 return ParseTypeAliasDeclaration(pos, jsdoc, modifiers);
+            case Kind.EnumKeyword:
+                return ParseEnumDeclaration(pos, jsdoc, modifiers);
+            case Kind.GlobalKeyword:
+            case Kind.ModuleKeyword:
+            case Kind.NamespaceKeyword:
+                return ParseModuleDeclaration(pos, jsdoc, modifiers);
             case Kind.ImportKeyword:
                 return ParseImportDeclarationOrImportEqualsDeclaration(pos, jsdoc, modifiers);
             case Kind.ExportKeyword:
@@ -236,12 +238,6 @@ internal partial class Parser
         }
 
         throw new InvalidOperationException("Unhandled case in ParseDeclarationWorker");
-    }
-
-    private NotSupportedException StatementBranchNotIntegrated(Kind token)
-    {
-        return new NotSupportedException(
-            $"ParseStatement branch for {token} is not integrated in Parser.Entry at UTF-8 byte {NodePos()}.");
     }
 
     private bool IsLetDeclaration()
