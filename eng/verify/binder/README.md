@@ -72,6 +72,12 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
 - Real namespace files containing type-only and instantiated namespaces, exported and
   local members, nested namespaces, and function/type children, plus object/array
   destructuring assignment flow with `InAssignmentPattern` traversal and target mutations.
+- Optional-chain flow files covering property, element, call, chained continuation,
+  parenthesized boundary, assignment-argument side effects, nullish fallback, conditions,
+  and non-null chain expressions; logical-flow files covering `??`, `||=`, `&&=`, `??=`,
+  property assignment targets, and mixed logical expressions; and IIFE function/arrow
+  files covering argument-first evaluation, parenthesized invocation, nested scopes,
+  conditional arrow bodies, and return-flow propagation against the Go oracle.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

@@ -607,12 +607,7 @@ internal sealed partial class Binder
 
             case Kind.PropertyAccessExpression:
             case Kind.ElementAccessExpression:
-                if (AstTools.IsOptionalChain(node))
-                {
-                    throw new NotSupportedException("Optional-chain flow binding is not yet ported.");
-                }
-
-                BindEachChild(node);
+                BindAccessExpressionFlow(node);
                 break;
 
             case Kind.CallExpression:
@@ -620,12 +615,7 @@ internal sealed partial class Binder
                 break;
 
             case Kind.NonNullExpression:
-                if (AstTools.IsOptionalChain(node))
-                {
-                    throw new NotSupportedException("Optional-chain flow binding is not yet ported.");
-                }
-
-                BindEachChild(node);
+                BindNonNullExpressionFlow(node);
                 break;
 
             case Kind.SourceFile:
@@ -1207,22 +1197,25 @@ internal sealed partial class Binder
         var call = (CallExpression)node;
         if (AstTools.IsOptionalChain(node))
         {
-            throw new NotSupportedException("Optional-chain call flow binding is not yet ported.");
+            BindOptionalChainFlow(node);
         }
-
-        if (call.Expression is not null)
+        else
         {
-            var expression = AstTools.SkipParentheses(call.Expression);
+            var expression = AstTools.SkipParentheses(call.Expression!);
             if (expression.Kind is Kind.FunctionExpression or Kind.ArrowFunction)
             {
-                throw new NotSupportedException("Immediately invoked function binding is not yet ported.");
+                BindNodeList(call.TypeArguments);
+                BindEach(call.Arguments?.Nodes);
+                Bind(call.Expression);
             }
-        }
-
-        BindEachChild(node);
-        if (call.Expression?.Kind == Kind.SuperKeyword)
-        {
-            CurrentFlow = CreateFlowCall(CurrentFlow!, node);
+            else
+            {
+                BindEachChild(node);
+                if (call.Expression?.Kind == Kind.SuperKeyword)
+                {
+                    CurrentFlow = CreateFlowCall(CurrentFlow!, node);
+                }
+            }
         }
 
         if (call.Expression is PropertyAccessExpression access &&

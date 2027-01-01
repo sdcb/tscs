@@ -2164,4 +2164,58 @@ func writeBoundFiles(w io.Writer) {
 			"  return result;\n"+
 			"}",
 	)
+	writeBoundFile(
+		w,
+		"optional-chain-flow",
+		"function optionalChains(a, b, c) {\n"+
+			"  var first = a?.b;\n"+
+			"  var nested = a?.b.c;\n"+
+			"  var element = a?.[b];\n"+
+			"  var called = a?.b?.(c);\n"+
+			"  var chainedCall = a?.b().c;\n"+
+			"  var assigned = a?.[b = c];\n"+
+			"  var optionalCall = a?.(b = c);\n"+
+			"  var grouped = (a?.b).c;\n"+
+			"  var fallback = a?.b ?? c;\n"+
+			"  var conditional = a?.b ? c : b;\n"+
+			"  if (a?.b) {\n"+
+			"    first = c;\n"+
+			"  }\n"+
+			"  a?.b?.(c);\n"+
+			"  return a?.b!;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"logical-assignment-flow",
+		"function logicalAssignments(a, b, c, target) {\n"+
+			"  var value = a ?? b;\n"+
+			"  value ||= c;\n"+
+			"  value &&= a;\n"+
+			"  value ??= b;\n"+
+			"  target.value ??= c;\n"+
+			"  if (a ?? b) {\n"+
+			"    value = c;\n"+
+			"  }\n"+
+			"  var mixed = a && b || c;\n"+
+			"  return value ?? mixed;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"iife-flow",
+		"function invoke(source) {\n"+
+			"  var first = (function (value) {\n"+
+			"    var local = value;\n"+
+			"    return local;\n"+
+			"  })(source = 1);\n"+
+			"  var second = ((value) => value ? 1 : 2)(source);\n"+
+			"  var third = (value => value + source)(source = 2);\n"+
+			"  (function () {\n"+
+			"    var inner = 1;\n"+
+			"    return inner;\n"+
+			"  })();\n"+
+			"  return first + second;\n"+
+			"}",
+	)
 }

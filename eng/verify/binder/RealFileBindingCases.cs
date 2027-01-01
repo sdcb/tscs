@@ -1338,6 +1338,63 @@ internal static partial class Program
                 "destructuring-assignment-flow",
                 BuildControlFlowFile(destructuringText),
                 destructuringText);
+            const string optionalChainText =
+                "function optionalChains(a, b, c) {\n" +
+                "  var first = a?.b;\n" +
+                "  var nested = a?.b.c;\n" +
+                "  var element = a?.[b];\n" +
+                "  var called = a?.b?.(c);\n" +
+                "  var chainedCall = a?.b().c;\n" +
+                "  var assigned = a?.[b = c];\n" +
+                "  var optionalCall = a?.(b = c);\n" +
+                "  var grouped = (a?.b).c;\n" +
+                "  var fallback = a?.b ?? c;\n" +
+                "  var conditional = a?.b ? c : b;\n" +
+                "  if (a?.b) {\n" +
+                "    first = c;\n" +
+                "  }\n" +
+                "  a?.b?.(c);\n" +
+                "  return a?.b!;\n" +
+                "}";
+            WriteBoundFile(
+                "optional-chain-flow",
+                BuildControlFlowFile(optionalChainText),
+                optionalChainText);
+            const string logicalAssignmentText =
+                "function logicalAssignments(a, b, c, target) {\n" +
+                "  var value = a ?? b;\n" +
+                "  value ||= c;\n" +
+                "  value &&= a;\n" +
+                "  value ??= b;\n" +
+                "  target.value ??= c;\n" +
+                "  if (a ?? b) {\n" +
+                "    value = c;\n" +
+                "  }\n" +
+                "  var mixed = a && b || c;\n" +
+                "  return value ?? mixed;\n" +
+                "}";
+            WriteBoundFile(
+                "logical-assignment-flow",
+                BuildControlFlowFile(logicalAssignmentText),
+                logicalAssignmentText);
+            const string iifeText =
+                "function invoke(source) {\n" +
+                "  var first = (function (value) {\n" +
+                "    var local = value;\n" +
+                "    return local;\n" +
+                "  })(source = 1);\n" +
+                "  var second = ((value) => value ? 1 : 2)(source);\n" +
+                "  var third = (value => value + source)(source = 2);\n" +
+                "  (function () {\n" +
+                "    var inner = 1;\n" +
+                "    return inner;\n" +
+                "  })();\n" +
+                "  return first + second;\n" +
+                "}";
+            WriteBoundFile(
+                "iife-flow",
+                BuildControlFlowFile(iifeText),
+                iifeText);
         }
     }
 
@@ -1521,16 +1578,30 @@ internal static partial class Program
 
             if (Peek("("))
             {
-                var start = _cursor;
-                var parameters = ParseParameters();
-                SkipTrivia();
-                var arrowStart = _cursor;
-                if (!TryConsume("=>"))
+                if (LooksLikeParenthesizedArrow())
                 {
-                    throw new InvalidOperationException("Expected '=>' after flow arrow parameters.");
+                    var start = _cursor;
+                    var parameters = ParseParameters();
+                    SkipTrivia();
+                    var arrowStart = _cursor;
+                    if (!TryConsume("=>"))
+                    {
+                        throw new InvalidOperationException("Expected '=>' after flow arrow parameters.");
+                    }
+
+                    return FinishArrowFunction(parameters, start, arrowStart);
                 }
 
-                return FinishArrowFunction(parameters, start, arrowStart);
+                var open = _cursor;
+                Expect("(");
+                var expression = ParseExpression();
+                SkipTrivia();
+                var close = _cursor;
+                Expect(")");
+                var parenthesized = _factory.NewParenthesizedExpression(expression);
+                SetLocation(parenthesized, open, close + 1);
+                expression.Parent = parenthesized;
+                return parenthesized;
             }
 
             if (PeekKeyword("new"))
@@ -1571,6 +1642,36 @@ internal static partial class Program
                 : ParseIdentifier();
         }
 
+        private bool LooksLikeParenthesizedArrow()
+        {
+            var depth = 0;
+            for (var index = _cursor; index < _text.Length; index++)
+            {
+                if (_text[index] == '(')
+                {
+                    depth++;
+                }
+                else if (_text[index] == ')')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        var next = index + 1;
+                        while (next < _text.Length && char.IsWhiteSpace(_text[next]))
+                        {
+                            next++;
+                        }
+
+                        return next + 1 < _text.Length &&
+                            _text[next] == '=' &&
+                            _text[next + 1] == '>';
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private Node ParseExpression(int minPrecedence = 0)
         {
             var left = ParsePrimary();
@@ -1597,10 +1698,45 @@ internal static partial class Program
             while (true)
             {
                 SkipTrivia();
+                if (Peek("?."))
+                {
+                    var questionStart = _cursor;
+                    Expect("?.");
+                    var questionDotToken = _factory.NewToken(Kind.QuestionDotToken);
+                    SetLocation(questionDotToken, questionStart, _cursor);
+                    if (Peek("("))
+                    {
+                        left = ParseCallExpression(left, questionDotToken);
+                        continue;
+                    }
+
+                    if (Peek("["))
+                    {
+                        left = ParseElementAccessExpression(left, questionDotToken);
+                        continue;
+                    }
+
+                    var optionalMember = ParseMemberName();
+                    var optionalAccess = _factory.NewPropertyAccessExpression(
+                        left,
+                        questionDotToken,
+                        optionalMember,
+                        NodeFlags.OptionalChain);
+                    SetLocation(optionalAccess, left.Pos(), optionalMember.End());
+                    left.Parent = optionalAccess;
+                    questionDotToken.Parent = optionalAccess;
+                    optionalMember.Parent = optionalAccess;
+                    left = optionalAccess;
+                    continue;
+                }
+
                 if (TryConsume("."))
                 {
                     var member = ParseMemberName();
-                    var access = _factory.NewPropertyAccessExpression(left, null, member, NodeFlags.None);
+                    var flags = AstTools.IsOptionalChain(left)
+                        ? NodeFlags.OptionalChain
+                        : NodeFlags.None;
+                    var access = _factory.NewPropertyAccessExpression(left, null, member, flags);
                     SetLocation(access, left.Pos(), member.End());
                     left.Parent = access;
                     member.Parent = access;
@@ -1608,7 +1744,32 @@ internal static partial class Program
                     continue;
                 }
 
-                if (minPrecedence <= 1 && Peek("?"))
+                if (Peek("["))
+                {
+                    left = ParseElementAccessExpression(left, null);
+                    continue;
+                }
+
+                if (Peek("("))
+                {
+                    left = ParseCallExpression(left, null);
+                    continue;
+                }
+
+                if (Peek("!") && !Peek("!="))
+                {
+                    Expect("!");
+                    var flags = AstTools.IsOptionalChain(left)
+                        ? NodeFlags.OptionalChain
+                        : NodeFlags.None;
+                    var nonNull = _factory.NewNonNullExpression(left, flags);
+                    SetLocation(nonNull, left.Pos(), _cursor);
+                    left.Parent = nonNull;
+                    left = nonNull;
+                    continue;
+                }
+
+                if (minPrecedence <= 1 && Peek("?") && !Peek("??") && !Peek("?."))
                 {
                     var questionStart = _cursor;
                     Expect("?");
@@ -1658,7 +1819,28 @@ internal static partial class Program
                 string operatorText;
                 int precedence;
                 bool rightAssociative;
-                if (Peek("==="))
+                if (Peek("&&="))
+                {
+                    operatorKind = Kind.AmpersandAmpersandEqualsToken;
+                    operatorText = "&&=";
+                    precedence = 1;
+                    rightAssociative = true;
+                }
+                else if (Peek("||="))
+                {
+                    operatorKind = Kind.BarBarEqualsToken;
+                    operatorText = "||=";
+                    precedence = 1;
+                    rightAssociative = true;
+                }
+                else if (Peek("??="))
+                {
+                    operatorKind = Kind.QuestionQuestionEqualsToken;
+                    operatorText = "??=";
+                    precedence = 1;
+                    rightAssociative = true;
+                }
+                else if (Peek("==="))
                 {
                     operatorKind = Kind.EqualsEqualsEqualsToken;
                     operatorText = "===";
@@ -1677,6 +1859,13 @@ internal static partial class Program
                     operatorKind = Kind.PlusToken;
                     operatorText = "+";
                     precedence = 5;
+                    rightAssociative = false;
+                }
+                else if (Peek("??"))
+                {
+                    operatorKind = Kind.QuestionQuestionToken;
+                    operatorText = "??";
+                    precedence = 2;
                     rightAssociative = false;
                 }
                 else if (Peek("&&"))
@@ -1724,6 +1913,79 @@ internal static partial class Program
             }
 
             return left;
+        }
+
+        private Node ParseElementAccessExpression(Node expression, Node? questionDotToken)
+        {
+            var open = _cursor;
+            Expect("[");
+            var argument = ParseExpression();
+            SkipTrivia();
+            var close = _cursor;
+            Expect("]");
+            var flags = questionDotToken is not null || AstTools.IsOptionalChain(expression)
+                ? NodeFlags.OptionalChain
+                : NodeFlags.None;
+            var access = _factory.NewElementAccessExpression(
+                expression,
+                questionDotToken,
+                argument,
+                flags);
+            SetLocation(access, expression.Pos(), close + 1);
+            expression.Parent = access;
+            if (questionDotToken is not null)
+            {
+                questionDotToken.Parent = access;
+            }
+
+            argument.Parent = access;
+            return access;
+        }
+
+        private Node ParseCallExpression(Node expression, Node? questionDotToken)
+        {
+            var open = _cursor;
+            Expect("(");
+            var arguments = new List<Node>();
+            if (!Peek(")"))
+            {
+                while (true)
+                {
+                    arguments.Add(ParseExpression());
+                    if (!TryConsume(","))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            SkipTrivia();
+            var close = _cursor;
+            Expect(")");
+            var argumentList = _factory.NewNodeList(arguments.Count == 0 ? null : arguments.ToArray());
+            argumentList.Loc = new TextRange(open + 1, close);
+            var flags = questionDotToken is not null || AstTools.IsOptionalChain(expression)
+                ? NodeFlags.OptionalChain
+                : NodeFlags.None;
+            var call = _factory.NewCallExpression(
+                expression,
+                questionDotToken,
+                null,
+                argumentList,
+                flags);
+            SetLocation(call, expression.Pos(), close + 1);
+            expression.Parent = call;
+            if (questionDotToken is not null)
+            {
+                questionDotToken.Parent = call;
+            }
+
+            foreach (var argument in arguments)
+            {
+                argument.Parent = call;
+            }
+
+            return call;
         }
 
         private Node ParseVariableDeclarationList(out NodeFlags flags)
