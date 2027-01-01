@@ -1,6 +1,11 @@
 # Token utility verification
 
-This verifier compiles `src/TypeScriptCS.Core/Ast/TokenUtilities.cs` against the real `Kind.cs`, `ModifierFlags.cs`, `Node.cs`, `NodeFlags.cs`, and `Text.cs` sources. It covers the five Kind/ModifierFlags mapping functions and predicates ported from `internal/ast/utilities.go` with the constants from `internal/ast/modifierflags.go`:
+This verifier compiles all real source files under `src/TypeScriptCS.Core` from this
+worktree, excluding `Bundled` and build output, together with `Program.cs`. This keeps the
+real `Ast` and its supporting sources in one compilation, including any new files added to
+the main project, and has no fallback to adjacent worktrees. It covers the five
+Kind/ModifierFlags mapping functions and predicates ported from
+`internal/ast/utilities.go` with the constants from `internal/ast/modifierflags.go`:
 
 - `ModifierToFlag`
 - `ModifiersToFlags`

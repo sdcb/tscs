@@ -17,15 +17,6 @@
     <Compile Include="$(CoreRoot)/**/*.cs"
              Exclude="$(CoreRoot)/Bundled/**;$(CoreRoot)/bin/**;$(CoreRoot)/obj/**"
              Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
-    <Compile Include="../../../../scan/src/TypeScriptCS.Core/Scanner/*.cs"
-             Condition="!Exists('$(CoreRoot)/Scanner/Scanner.cs')"
-             Link="Scanner/%(Filename)%(Extension)" />
-    <Compile Include="../../../../scan/src/TypeScriptCS.Core/Ast/Comments.cs"
-             Condition="!Exists('$(CoreRoot)/Ast/Comments.cs')"
-             Link="Ast/Comments.cs" />
-    <Compile Include="../../../../strings/src/TypeScriptCS.Core/StringUtil/*.cs"
-             Condition="!Exists('$(CoreRoot)/StringUtil/Util.cs')"
-             Link="StringUtil/%(Filename)%(Extension)" />
     <Compile Include="Program.cs" />
   </ItemGroup>
 

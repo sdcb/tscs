@@ -8,14 +8,12 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>TokenUtilitiesVerifier</AssemblyName>
     <RootNamespace>TokenUtilitiesVerifier</RootNamespace>
+    <CoreRoot>../../../src/TypeScriptCS.Core</CoreRoot>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ModifierFlags.cs" Link="Ast/ModifierFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Node.cs" Link="Ast/Node.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/TokenUtilities.cs" Link="Ast/TokenUtilities.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
+    <Compile Include="$(CoreRoot)/**/*.cs"
+             Exclude="$(CoreRoot)/Bundled/**;$(CoreRoot)/bin/**;$(CoreRoot)/obj/**"
+             Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

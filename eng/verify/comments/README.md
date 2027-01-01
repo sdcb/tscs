@@ -20,10 +20,10 @@ dotnet build eng/verify/comments/TypeScriptCS.Comments.Verify.csproj -c Release 
 dotnet eng/verify/comments/bin/Release/net11.0/TypeScriptCS.Comments.Verify.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-The committed project uses the repository's own `TypeScriptCS.Core` sources when the
-real scanner, `Ast/Comments.cs`, and `StringUtil` files are present. Until those parallel
-slices land in this branch, the project reads those three real source groups from the
-adjacent `scan` and `strings` worktrees; it does not compile stubs.
+The committed project compiles all real source files under `src/TypeScriptCS.Core` from
+this worktree, excluding `Bundled` and build output, together with `Program.cs`. It has no
+fallback to adjacent worktrees, so a missing mainline scanner, AST, or string utility source
+fails the build instead of being satisfied elsewhere.
 
 ## Parser integration contract
 
