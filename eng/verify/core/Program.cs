@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using TypeScriptCS.Core;
+using TypeScriptCS.Verify.Core;
 
 int checks = 0;
 
@@ -246,4 +247,6 @@ Tristate[] values = JsonSerializer.Deserialize<Tristate[]>("[true,false,null,\"t
 Equal("TSTrue,TSFalse,TSUnknown,TSUnknown,TSUnknown,TSUnknown,TSUnknown,TSFalse,TSTrue", string.Join(',', values.Select(static value => value.String())), "JSON deserialize mixed sequence");
 Equal("[true,false,null,null]", JsonSerializer.Serialize(new[] { Tristate.TSTrue, Tristate.TSFalse, Tristate.TSUnknown, (Tristate)255 }), "JSON serialize sequence");
 
+checks += SliceChecks.Run();
+checks += BreadthFirstSearchChecks.Run();
 Console.WriteLine($"PASS {checks} checks");
