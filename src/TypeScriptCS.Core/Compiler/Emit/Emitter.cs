@@ -1,0 +1,441 @@
+// Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+// .reference/TypeScript/tsc/internal/compiler/emitter.go and program.go (Emit, CombineEmitResults, HandleNoEmitOptions).
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: translated the per-file transform/print/write
+// sequence and program emit ordering for the guarded in-memory JavaScript slice.
+
+using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Printer.Emit;
+using TypeScriptCS.Printer.Writer;
+using TypeScriptCS.TsPath;
+using TypeScriptCS.Transformer.TypeScript;
+using AstTools = TypeScriptCS.Ast.Ast;
+using PrinterClass = TypeScriptCS.Printer.Emit.Printer;
+using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
+using TsPathApi = TypeScriptCS.TsPath.TsPath;
+using WriterImpl = TypeScriptCS.Printer.Writer.TextWriter;
+
+namespace TypeScriptCS.Compiler.Emit;
+
+/// <summary>Runs the guarded JavaScript emit state machine for one source file.</summary>
+internal sealed class Emitter
+{
+    private readonly EmitHost _host;
+    private readonly EmitOnly _emitOnly;
+    private readonly SourceFile _sourceFile;
+    private readonly bool _forceEmit;
+    private readonly EmitWriteFile? _writeFile;
+    private readonly CancellationToken _cancellationToken;
+    private readonly DiagnosticsCollection _emitterDiagnostics = new();
+    private readonly List<Action<EmitTextWriter>> _prints = [];
+
+    /// <summary>Initializes one emitter from program-level emit settings.</summary>
+    internal Emitter(
+        EmitHost host,
+        EmitOnly emitOnly,
+        SourceFile sourceFile,
+        bool forceEmit,
+        EmitWriteFile? writeFile,
+        CancellationToken cancellationToken)
+    {
+        _host = host;
+        _emitOnly = emitOnly;
+        _sourceFile = sourceFile;
+        _forceEmit = forceEmit;
+        _writeFile = writeFile;
+        _cancellationToken = cancellationToken;
+    }
+
+    /// <summary>Gets the output paths assigned before transformation, matching upstream emit order.</summary>
+    internal OutputPaths Paths { get; set; } = new();
+
+    /// <summary>Gets the per-file result accumulated by this emitter.</summary>
+    internal EmitResult EmitResult { get; } = new();
+
+    /// <summary>Creates transform state and queues the print work for the source file.</summary>
+    internal void Transform()
+    {
+        EmitContext emitContext = EmitContext.NewEmitContext();
+        EmitJSFile(emitContext, _sourceFile, Paths.JsFilePath, Paths.SourceMapFilePath);
+    }
+
+    /// <summary>Runs queued print actions and snapshots diagnostics in upstream order.</summary>
+    internal void Print(EmitTextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        foreach (Action<EmitTextWriter> print in _prints)
+        {
+            print(writer);
+        }
+
+        _prints.Clear();
+        EmitResult.Diagnostics = new List<Diagnostic>(_emitterDiagnostics.GetDiagnostics());
+    }
+
+    private void EmitJSFile(
+        EmitContext emitContext,
+        SourceFile sourceFile,
+        RootedFilePath jsFilePath,
+        RootedFilePath sourceMapFilePath)
+    {
+        CompilerOptions options = _host.Options;
+        if ((_emitOnly != EmitOnly.All && _emitOnly != EmitOnly.OnlyJs) ||
+            jsFilePath.AsString().Length == 0)
+        {
+            return;
+        }
+
+        if (!_forceEmit && (options.NoEmit.IsTrue() || _host.IsEmitBlocked(jsFilePath)))
+        {
+            EmitResult.EmitSkipped = true;
+            return;
+        }
+
+        sourceFile = RunScriptTransformers(emitContext, sourceFile);
+
+        var printerOptions = new PrinterOptions
+        {
+            RemoveComments = options.RemoveComments.IsTrue(),
+            NewLine = options.NewLine,
+            NoEmitHelpers = options.NoEmitHelpers.IsTrue(),
+            SourceMap = options.SourceMap.IsTrue(),
+            InlineSourceMap = options.InlineSourceMap.IsTrue(),
+            InlineSources = options.InlineSources.IsTrue(),
+            Target = options.Target,
+        };
+
+        PrinterClass printer = PrinterClass.NewPrinter(
+            printerOptions,
+            new PrintHandlers(),
+            emitContext);
+
+        _prints.Add(writer => PrintSourceFile(
+            emitContext,
+            jsFilePath,
+            sourceMapFilePath,
+            sourceFile,
+            printer,
+            writer));
+    }
+
+    private SourceFile RunScriptTransformers(EmitContext emitContext, SourceFile sourceFile)
+    {
+        // Upstream getScriptTransformers runs type erasure, runtime syntax,
+        // downleveling, use-strict, module emit, and const-enum inlining. The
+        // guards below prove the intervening stages are identity transforms for
+        // this input before invoking the real TypeEraserTransformer.
+        SupportedSubset.ValidateSourceFile(sourceFile);
+        var typeEraser = new TypeEraserTransformer(_host.Options, emitContext);
+        sourceFile = typeEraser.TransformSourceFile(sourceFile);
+        SupportedSubset.ValidateTransformedSourceFile(sourceFile);
+
+        ModuleKind format = _host.GetEmitModuleFormatOfFile(sourceFile);
+        sourceFile = UseStrictTransformer.TransformSourceFile(
+            sourceFile,
+            _host.Options,
+            format,
+            emitContext);
+        return sourceFile;
+    }
+
+    private void PrintSourceFile(
+        EmitContext emitContext,
+        RootedFilePath jsFilePath,
+        RootedFilePath sourceMapFilePath,
+        SourceFile sourceFile,
+        PrinterClass printer,
+        EmitTextWriter writer)
+    {
+        _ = emitContext;
+        _ = sourceMapFilePath;
+        CompilerOptions options = _host.Options;
+        if (ShouldEmitSourceMaps(options, sourceFile))
+        {
+            throw new EmitUnsupportedException("Source-map emission is not implemented.");
+        }
+
+        printer.Write(sourceFile.AsNode(), sourceFile, writer, sourceMapGenerator: null);
+        writer.WriteLine();
+
+        string text = writer.ToString() ?? string.Empty;
+        if (options.EmitBOM.IsTrue())
+        {
+            text = StringUtilities.AddUTF8ByteOrderMark(text);
+        }
+
+        var data = new EmitWriteFileData
+        {
+            SourceMapUrlPos = -1,
+            Diagnostics = _emitterDiagnostics.GetDiagnostics(),
+            SourceFile = _sourceFile,
+        };
+        Exception? error = WriteText(jsFilePath, text, data);
+        if (error is not null)
+        {
+            _emitterDiagnostics.Add(AstTools.NewCompilerDiagnostic(
+                DiagnosticMessages.CouldNotWriteFile0Colon1,
+                jsFilePath.AsString(),
+                error.Message));
+        }
+        else if (!data.SkippedDtsWrite)
+        {
+            EmitResult.EmittedFiles.Add(jsFilePath);
+        }
+
+        writer.Clear();
+    }
+
+    private Exception? WriteText(RootedFilePath fileName, string text, EmitWriteFileData data)
+    {
+        if (_cancellationToken.IsCancellationRequested)
+        {
+            return new OperationCanceledException(_cancellationToken);
+        }
+
+        return _writeFile is not null
+            ? _writeFile(fileName, text, data)
+            : _host.WriteFile(fileName, text);
+    }
+
+    private static bool ShouldEmitSourceMaps(CompilerOptions mapOptions, SourceFile sourceFile)
+    {
+        return (mapOptions.SourceMap.IsTrue() || mapOptions.InlineSourceMap.IsTrue()) &&
+            !sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionJson);
+    }
+}
+
+/// <summary>Coordinates program-level filtering, transform/print order, and result combination.</summary>
+internal static class EmitterDriver
+{
+    /// <summary>Emits eligible source files or returns null when cancellation is observed.</summary>
+    internal static EmitResult? Emit(
+        EmitHost host,
+        CancellationToken cancellationToken,
+        EmitOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(options);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        if (!options.ForceEmit && options.EmitOnly != EmitOnly.OnlyBuilderSignature)
+        {
+            EmitResult? noEmitResult = HandleNoEmitOptions(
+                host.Options,
+                options.TargetSourceFiles);
+            if (noEmitResult is not null || cancellationToken.IsCancellationRequested)
+            {
+                return noEmitResult;
+            }
+        }
+
+        SupportedSubset.ValidateOptions(host.Options, options.EmitOnly);
+
+        bool forceDtsEmit = options.EmitOnly == EmitOnly.OnlyBuilderSignature ||
+            (options.ForceEmit && options.EmitOnly == EmitOnly.OnlyDts);
+        bool forceJsEmit = options.ForceEmit && options.EmitOnly == EmitOnly.OnlyJs;
+        SourceFile[] sourceFiles = GetSourceFilesToEmit(
+            host,
+            options.TargetSourceFiles,
+            forceDtsEmit,
+            forceJsEmit);
+
+        var emitters = new List<Emitter>(sourceFiles.Length);
+        foreach (SourceFile sourceFile in sourceFiles)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            var emitter = new Emitter(
+                host,
+                options.EmitOnly,
+                sourceFile,
+                options.ForceEmit,
+                options.WriteFile,
+                cancellationToken);
+            emitter.Paths = OutputPathsCalculator.GetOutputPathsFor(
+                sourceFile,
+                host.Options,
+                host,
+                forceJsEmit);
+            // Preflight every file that will enter script transformation before
+            // any output is written. Blocked and path-less files return before
+            // transformation in upstream emitJSFile and are skipped here too.
+            if (emitter.Paths.JsFilePath.AsString().Length != 0 &&
+                (options.ForceEmit || !host.IsEmitBlocked(emitter.Paths.JsFilePath)))
+            {
+                SupportedSubset.ValidateSourceFile(sourceFile);
+            }
+
+            emitters.Add(emitter);
+        }
+
+        // Upstream singleThreadedWorkGroup pops queued callbacks from the end.
+        // Program.Emit queues source files in forward order and each callback
+        // transforms then prints its file, so writes occur in reverse order.
+        for (int index = emitters.Count - 1; index >= 0; index--)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            Emitter current = emitters[index];
+            EmitTextWriter writer = WriterImpl.NewTextWriter(
+                host.Options.NewLine.GetNewLineCharacter(),
+                0);
+            current.Transform();
+            current.Print(writer);
+            writer.Clear();
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        return CombineEmitResults(emitters.Select(emitter => emitter.EmitResult));
+    }
+
+    /// <summary>Combines per-file results while preserving emitter order.</summary>
+    internal static EmitResult CombineEmitResults(IEnumerable<EmitResult?> results)
+    {
+        var result = new EmitResult();
+        foreach (EmitResult? emitResult in results)
+        {
+            if (emitResult is null)
+            {
+                continue;
+            }
+
+            if (emitResult.EmitSkipped)
+            {
+                result.EmitSkipped = true;
+            }
+
+            result.Diagnostics.AddRange(emitResult.Diagnostics);
+            result.EmittedFiles.AddRange(emitResult.EmittedFiles);
+        }
+
+        return result;
+    }
+
+    /// <summary>Applies the no-emit subset of upstream HandleNoEmitOptions.</summary>
+    internal static EmitResult? HandleNoEmitOptions(CompilerOptions options, SourceFile[]? files)
+    {
+        if (!options.NoEmit.IsTrue())
+        {
+            if (!options.NoEmitOnError.IsTrue())
+            {
+                return null;
+            }
+
+            throw new EmitUnsupportedException(
+                "NoEmitOnError requires checker diagnostics, which are not available in this emit slice.");
+        }
+
+        if (files is not null)
+        {
+            return new EmitResult { EmitSkipped = true };
+        }
+
+        return new EmitResult();
+    }
+
+    /// <summary>Filters target files using the upstream emit eligibility rules implemented here.</summary>
+    internal static SourceFile[] GetSourceFilesToEmit(
+        EmitHost host,
+        SourceFile[]? targetSourceFiles,
+        bool forceDtsEmit = false,
+        bool forceJsEmit = false)
+    {
+        IReadOnlyList<SourceFile> candidates = targetSourceFiles ?? host.SourceFiles;
+        var result = new List<SourceFile>(candidates.Count);
+        foreach (SourceFile sourceFile in candidates)
+        {
+            if (SourceFileMayBeEmitted(sourceFile, host, forceDtsEmit, forceJsEmit))
+            {
+                result.Add(sourceFile);
+            }
+        }
+
+        return result.ToArray();
+    }
+
+    /// <summary>Returns whether one source file belongs in the emit set for the current options.</summary>
+    internal static bool SourceFileMayBeEmitted(
+        SourceFile sourceFile,
+        EmitHost host,
+        bool forceDtsEmit,
+        bool forceJsEmit)
+    {
+        CompilerOptions options = host.Options;
+        if (!forceJsEmit && options.NoEmitForJsFiles.IsTrue() && AstTools.IsSourceFileJS(sourceFile))
+        {
+            return false;
+        }
+
+        if (sourceFile.IsDeclarationFile)
+        {
+            return false;
+        }
+
+        if (sourceFile.ContentMapper().Length != 0 && !forceDtsEmit && !options.GetEmitDeclarations())
+        {
+            return false;
+        }
+
+        if (host.IsSourceFileFromExternalLibrary(sourceFile))
+        {
+            return false;
+        }
+
+        if (forceDtsEmit || forceJsEmit)
+        {
+            return true;
+        }
+
+        PathKey sourcePath = sourceFile.PathKey;
+        SourceFile? canonical = sourceFile.CanonicalSourceFile();
+        if (canonical is not null)
+        {
+            sourcePath = canonical.PathKey;
+        }
+
+        if (host.HasProjectReference(sourcePath))
+        {
+            return false;
+        }
+
+        if (!AstTools.IsJsonSourceFile(sourceFile))
+        {
+            return true;
+        }
+
+        if (options.OutDir.Value.Length == 0)
+        {
+            return false;
+        }
+
+        if (options.RootDir.Value.Length != 0 || options.ConfigFilePath.Value.Length != 0)
+        {
+            RootedFilePath outputPath = OutputPathsCalculator.GetSourceFileNameInNewDir(
+                sourceFile.FileName,
+                options.OutDir,
+                host.CommonSourceDirectory,
+                host.CaseSensitivity);
+            if (host.CaseSensitivity.CompareFilePaths(sourceFile.FileName, outputPath) == 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

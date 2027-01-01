@@ -1,0 +1,25 @@
+{
+  "assemblyName": "EmitbaseVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "compiler/emitter.go",
+    "compiler/emitHost.go",
+    "compiler/program.go",
+    "compiler/host.go",
+    "tsoptions/parsedcommandline.go",
+    "outputpaths/outputpaths.go",
+    "outputpaths/commonsourcedirectory.go",
+    "printer/printer.go",
+    "parser/parser.go",
+    "binder/binder.go",
+    "transformers/transformer.go",
+    "transformers/tstransforms/typeeraser.go",
+    "transformers/estransforms/usestrict.go",
+    "vfs/vfstest/vfstest.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
