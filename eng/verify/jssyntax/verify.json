@@ -1,0 +1,21 @@
+{
+  "assemblyName": "JSSyntaxVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/utilities.go",
+    "diagnostics/diagnostics_generated.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/jssyntax_oracle_test.go"
+  ],
+  "supportsAot": false
+}
