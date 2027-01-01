@@ -19,6 +19,10 @@
     "checker/relater.go",
     "checker/types.go",
     "checker/utilities.go",
+    "evaluator/evaluator.go",
+    "jsnum/jsnum.go",
+    "jsnum/pseudobigint.go",
+    "jsnum/string.go",
     "parser/parser.go",
     "parser/utilities.go"
   ],

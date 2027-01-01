@@ -1,7 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkVariableDeclaration, checkVariableLikeDeclaration, checkExpressionCached,
-// checkExpressionCachedEx, getCombinedNodeFlagsCached, convertAutoToAny, and
+// checkExpressionCachedEx, checkDeclarationInitializer,
+// widenTypeInferredFromInitializer, getWidenedLiteralTypeForInitializer,
+// getWidenedLiteralType, getCombinedNodeFlagsCached, convertAutoToAny, and
 // checkTypeAssignableToAndOptionallyElaborate), and
 // .reference/TypeScript/tsc/internal/checker/grammarchecks.go
 // (checkGrammarVariableDeclaration and its supported helper branches).
@@ -110,6 +112,11 @@ internal partial class Checker
         if (AstApi.IsBigIntLiteral(name))
         {
             throw UnsupportedDeclarationFeature("bigint literal property-name grammar diagnostic");
+        }
+
+        if (typeNode is null && initializer is not null)
+        {
+            EnsureInferredVariableTypeCached(node, symbol);
         }
 
         Type type = ConvertAutoToAny(GetTypeOfSymbol(symbol));
@@ -330,6 +337,162 @@ internal partial class Checker
         return ReferenceEquals(type, AutoType)
             ? RequireInitializedType(AnyType, nameof(AnyType))
             : type;
+    }
+
+    /// <summary>
+    /// Materializes the upstream unannotated variable inference result into the shared symbol cache
+    /// before GetTypeOfSymbol reads it. This preserves the checker's normal value-symbol link identity.
+    /// </summary>
+    private void EnsureInferredVariableTypeCached(Node declaration, Symbol symbol)
+    {
+        ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
+        if (links.ResolvedType is not null)
+        {
+            return;
+        }
+
+        if (!PushTypeResolution(symbol, TypeSystemPropertyName.Type))
+        {
+            links.ResolvedType = ReportCircularityError(symbol);
+            return;
+        }
+
+        Type type = WidenTypeForVariableLikeDeclaration(
+            GetTypeForUnannotatedVariableDeclaration(declaration),
+            declaration,
+            reportErrors: true);
+
+        if (!PopTypeResolution())
+        {
+            links.ResolvedType = ReportCircularityError(symbol);
+            return;
+        }
+
+        if (links.ResolvedType is null)
+        {
+            links.ResolvedType = type;
+        }
+    }
+
+    /// <summary>Ports the supported initializer-inference portion of upstream <c>getTypeForVariableLikeDeclaration</c>.</summary>
+    private Type GetTypeForUnannotatedVariableDeclaration(Node declaration)
+    {
+        if (NoImplicitAny &&
+            AstApi.IsVariableDeclaration(declaration) &&
+            NodeAccessors.Name(declaration) is { } variableName &&
+            !AstApi.IsBindingPattern(variableName) &&
+            (AstApi.GetCombinedModifierFlags(declaration) & ModifierFlags.Export) == 0 &&
+            (declaration.Flags & NodeFlags.Ambient) == 0)
+        {
+            throw UnsupportedDeclarationFeature("noImplicitAny control-flow auto typing");
+        }
+
+        if (AstApi.IsParameterDeclaration(declaration))
+        {
+            throw UnsupportedDeclarationFeature("contextual parameter type inference");
+        }
+
+        if (NodeAccessors.Initializer(declaration) is null)
+        {
+            throw UnsupportedDeclarationFeature("unannotated declaration type inference");
+        }
+
+        Type initializerType = CheckDeclarationInitializer(declaration, CheckMode.Normal);
+        return WidenTypeInferredFromInitializer(declaration, initializerType);
+    }
+
+    /// <summary>Ports upstream <c>checkDeclarationInitializer</c> for supported variable initializers.</summary>
+    private Type CheckDeclarationInitializer(Node declaration, CheckMode checkMode)
+    {
+        Node initializer = NodeAccessors.Initializer(declaration)
+            ?? throw new InvalidOperationException("Declaration has no initializer.");
+        Type? type = GetQuickTypeOfExpression(initializer);
+        if (type is null)
+        {
+            type = CheckExpressionCachedEx(initializer, checkMode);
+        }
+
+        // The primitive declaration slice has no parameter binding-pattern padding path.
+        if (AstApi.IsParameterDeclaration(AstApi.GetRootDeclaration(declaration)))
+        {
+            throw UnsupportedDeclarationFeature("parameter initializer binding-pattern padding");
+        }
+
+        return type;
+    }
+
+    /// <summary>Ports upstream <c>widenTypeInferredFromInitializer</c> for TypeScript declarations.</summary>
+    private Type WidenTypeInferredFromInitializer(Node declaration, Type type)
+    {
+        Type widened = GetWidenedLiteralTypeForInitializer(declaration, type);
+        if ((declaration.Flags & NodeFlags.JavaScriptFile) != 0)
+        {
+            throw UnsupportedDeclarationFeature("JavaScript initializer literal widening diagnostics");
+        }
+
+        return widened;
+    }
+
+    /// <summary>Ports upstream <c>getWidenedLiteralTypeForInitializer</c>.</summary>
+    private Type GetWidenedLiteralTypeForInitializer(Node declaration, Type type)
+    {
+        if ((GetCombinedNodeFlagsCached(declaration) & NodeFlags.Constant) != 0 ||
+            IsDeclarationReadonlyForVariable(declaration))
+        {
+            return type;
+        }
+
+        return GetWidenedLiteralTypeForDeclaration(type);
+    }
+
+    /// <summary>
+    /// Ports the variable-declaration result of upstream <c>isDeclarationReadonly</c>. Parameter
+    /// properties cannot reach this variable-declaration path.
+    /// </summary>
+    private static bool IsDeclarationReadonlyForVariable(Node declaration)
+    {
+        return (AstApi.GetCombinedModifierFlags(declaration) & ModifierFlags.Readonly) != 0;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>getWidenedLiteralType</c>, including literal-union mapping. Enum-like
+    /// literals await their declared-symbol resolution slice and fail explicitly.
+    /// </summary>
+    private Type GetWidenedLiteralTypeForDeclaration(Type type)
+    {
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.EnumLike) != 0 && IsFreshLiteralType(type))
+        {
+            throw UnsupportedDeclarationFeature("enum-like fresh literal widening");
+        }
+
+        if ((flags & TypeFlags.StringLiteral) != 0 && IsFreshLiteralType(type))
+        {
+            return RequireInitializedType(StringType, nameof(StringType));
+        }
+
+        if ((flags & TypeFlags.NumberLiteral) != 0 && IsFreshLiteralType(type))
+        {
+            return RequireInitializedType(NumberType, nameof(NumberType));
+        }
+
+        if ((flags & TypeFlags.BigIntLiteral) != 0 && IsFreshLiteralType(type))
+        {
+            return RequireInitializedType(BigIntType, nameof(BigIntType));
+        }
+
+        if ((flags & TypeFlags.BooleanLiteral) != 0 && IsFreshLiteralType(type))
+        {
+            return RequireInitializedType(BooleanType, nameof(BooleanType));
+        }
+
+        if ((flags & TypeFlags.Union) != 0)
+        {
+            return MapType(type, GetWidenedLiteralTypeForDeclaration)
+                ?? throw new InvalidOperationException("Literal union widening returned null.");
+        }
+
+        return type;
     }
 
     /// <summary>Ports upstream <c>getCombinedNodeFlagsCached</c> one-entry cache behavior.</summary>

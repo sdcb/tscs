@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/evaluator"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
 )
@@ -79,6 +80,36 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"initializer.nullToSymbol", "let x: symbol = null;"},
 	{"initializer.nullToObject", "let x: object = null;"},
 	{"initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"},
+	{"infer.let.string", `let x = "hello";`},
+	{"infer.const.string", `const x = "hello";`},
+	{"infer.let.stringEscapes", `let x = "a\n";`},
+	{"infer.let.number", "let x = 1;"},
+	{"infer.const.number", "const x = 1;"},
+	{"infer.let.decimal", "let x = 1.5;"},
+	{"infer.let.negativeNumber", "let x = -1;"},
+	{"infer.const.negativeNumber", "const x = -1;"},
+	{"infer.let.positiveNumber", "let x = +1;"},
+	{"infer.let.bigint", "let x = 1n;"},
+	{"infer.const.bigint", "const x = 1n;"},
+	{"infer.let.negativeBigintHex", "let x = -0x10n;"},
+	{"infer.const.negativeBigintHex", "const x = -0x10n;"},
+	{"infer.let.booleanTrue", "let x = true;"},
+	{"infer.const.booleanTrue", "const x = true;"},
+	{"infer.let.booleanFalse", "let x = false;"},
+	{"infer.const.booleanFalse", "const x = false;"},
+	{"infer.let.parenthesized", "let x = (1);"},
+	{"infer.const.parenthesized", "const x = (1);"},
+	{"infer.let.templateNoSub", "let x = `hello`;"},
+	{"infer.const.templateNoSub", "const x = `hello`;"},
+	{"infer.let.templateExpression", "let x = `hello${1}`;"},
+	{"infer.const.templateExpression", "const x = `hello${1}`;"},
+	{"infer.let.conditionalUnion", `let x = true ? "a" : "b";`},
+	{"infer.const.conditionalUnion", `const x = true ? "a" : "b";`},
+	{"infer.let.numericConditionalUnion", "let x = true ? 1 : 2;"},
+	{"infer.let.null", "let x = null;"},
+	{"infer.const.null", "const x = null;"},
+	{"infer.let.multiple", `let a = "x", b = 1;`},
+	{"infer.exported.let", `export let x = "a";`},
 }
 
 // Embedding Program supplies the full method set while only the calls reached by
@@ -117,6 +148,8 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -170,12 +203,27 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool) {
 		c.getStringLiteralType("symbol"),
 		c.getStringLiteralType("undefined"),
 	})
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.templateConstraintType = c.getUnionType([]*Type{
+		c.stringType,
+		c.numberType,
+		c.booleanType,
+		c.bigintType,
+		c.nullType,
+		c.undefinedType,
+	})
 
 	c.globalStringType = c.anyType
 	c.globalNumberType = c.anyType
 	c.globalBooleanType = c.anyType
 	c.getGlobalESSymbolType = func() *Type { return c.anyType }
 	c.getGlobalBigIntType = func() *Type { return c.anyType }
+	c.getGlobalPromiseType = func() *Type { return nil }
+	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
+	c.getGlobalPromiseLikeType = func() *Type { return nil }
+	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
+	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
 
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
@@ -283,10 +331,16 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 					continue
 				}
 
+				countBeforeRead := c.TypeCount
 				typ := c.GetTypeOfSymbol(symbol)
 				emitType(dp+".type", typ)
+				emit(dp+".symbol.readCountDelta", c.TypeCount-countBeforeRead)
 				valueLinks := c.valueSymbolLinks.Get(symbol)
 				emitBool(dp+".valueLink.identity", valueLinks.resolvedType == typ)
+				countBeforeRepeat := c.TypeCount
+				repeated := c.GetTypeOfSymbol(symbol)
+				emitBool(dp+".symbol.repeat.identity", repeated == typ)
+				emit(dp+".symbol.repeat.countDelta", c.TypeCount-countBeforeRepeat)
 
 				typeNode := declaration.Type()
 				emitBool(dp+".typeNode.present", typeNode != nil)

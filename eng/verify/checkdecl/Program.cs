@@ -41,9 +41,9 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker declarations: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
-                "Go differential observations cover real parsed/bound variable lists, explicit primitive/literal/" +
-                "union/intersection annotations, literal/unary/parenthesized initializers, strict and loose null " +
-                "relations, type/symbol/expression links, and relation cache state; " +
+                "Go differential observations cover real parsed/bound variable lists, explicit annotations, " +
+                "unannotated let/const inference, literal and union widening, template expressions, strict and " +
+                "loose null relations, symbol/type/expression links, and relation cache state; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unported paths blocked explicitly; " +
                 $"{sinkChecks.ToString(CultureInfo.InvariantCulture)} deferred-diagnostic sink checks passed.");
             return 0;
@@ -119,6 +119,36 @@ internal static class Program
         new("initializer.nullToSymbol", "let x: symbol = null;"),
         new("initializer.nullToObject", "let x: object = null;"),
         new("initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"),
+        new("infer.let.string", "let x = \"hello\";"),
+        new("infer.const.string", "const x = \"hello\";"),
+        new("infer.let.stringEscapes", "let x = \"a\\n\";"),
+        new("infer.let.number", "let x = 1;"),
+        new("infer.const.number", "const x = 1;"),
+        new("infer.let.decimal", "let x = 1.5;"),
+        new("infer.let.negativeNumber", "let x = -1;"),
+        new("infer.const.negativeNumber", "const x = -1;"),
+        new("infer.let.positiveNumber", "let x = +1;"),
+        new("infer.let.bigint", "let x = 1n;"),
+        new("infer.const.bigint", "const x = 1n;"),
+        new("infer.let.negativeBigintHex", "let x = -0x10n;"),
+        new("infer.const.negativeBigintHex", "const x = -0x10n;"),
+        new("infer.let.booleanTrue", "let x = true;"),
+        new("infer.const.booleanTrue", "const x = true;"),
+        new("infer.let.booleanFalse", "let x = false;"),
+        new("infer.const.booleanFalse", "const x = false;"),
+        new("infer.let.parenthesized", "let x = (1);"),
+        new("infer.const.parenthesized", "const x = (1);"),
+        new("infer.let.templateNoSub", "let x = `hello`;"),
+        new("infer.const.templateNoSub", "const x = `hello`;"),
+        new("infer.let.templateExpression", "let x = `hello${1}`;"),
+        new("infer.const.templateExpression", "const x = `hello${1}`;"),
+        new("infer.let.conditionalUnion", "let x = true ? \"a\" : \"b\";"),
+        new("infer.const.conditionalUnion", "const x = true ? \"a\" : \"b\";"),
+        new("infer.let.numericConditionalUnion", "let x = true ? 1 : 2;"),
+        new("infer.let.null", "let x = null;"),
+        new("infer.const.null", "const x = null;"),
+        new("infer.let.multiple", "let a = \"x\", b = 1;"),
+        new("infer.exported.let", "export let x = \"a\";"),
     ];
 
     private static List<string> BuildExpected()
@@ -227,12 +257,18 @@ internal static class Program
                 continue;
             }
 
+            uint countBeforeRead = checker.TypeCount;
             CheckerType type = checker.GetTypeOfSymbol(symbol);
             EmitType(declarationPrefix + ".type", type);
+            Emit(declarationPrefix + ".symbol.readCountDelta", checker.TypeCount - countBeforeRead);
             ValueSymbolLinks? valueLinks = checker.ValueSymbolLinks.TryGet(symbol);
             Emit(
                 declarationPrefix + ".valueLink.identity",
                 valueLinks is not null && ReferenceEquals(valueLinks.ResolvedType, type));
+            uint countBeforeRepeat = checker.TypeCount;
+            CheckerType repeated = checker.GetTypeOfSymbol(symbol);
+            Emit(declarationPrefix + ".symbol.repeat.identity", ReferenceEquals(repeated, type));
+            Emit(declarationPrefix + ".symbol.repeat.countDelta", checker.TypeCount - countBeforeRepeat);
 
             Node? typeNode = declaration.Type;
             Emit(declarationPrefix + ".typeNode.present", typeNode is not null);
@@ -354,7 +390,6 @@ internal static class Program
     {
         (string Key, string Source, string ExpectedToken)[] cases =
         [
-            ("unannotated.initializer", "let x = 1;", "checkDeclarationInitializer"),
             ("unannotated.empty", "let x;", "unannotated declaration type inference"),
             ("bindingPattern", "let { x }: any = null;", "binding-pattern variable declarations"),
             ("typeReference", "let x: Missing;", "TypeReference"),
@@ -403,7 +438,15 @@ internal static class Program
             "checkVariableLikeDeclaration for binding elements",
             "bindingElement");
 
-        return cases.Length + 1;
+        Checker noImplicitAny = NewChecker(strictNullChecks: true);
+        noImplicitAny.NoImplicitAny = true;
+        VariableDeclaration inferredDeclaration = CollectDeclarations(ParseAndBind("let x = \"a\";")).Single();
+        ExpectUnsupported(
+            () => noImplicitAny.CheckVariableDeclaration(inferredDeclaration),
+            "noImplicitAny control-flow auto typing",
+            "noImplicitAny.inference");
+
+        return cases.Length + 2;
     }
 
     private static int VerifyFailureSinkWithoutReporter()
