@@ -14,7 +14,7 @@ namespace TypeScriptCS.Parser;
 internal partial class Parser
 {
     /// <summary>
-    /// Parses a delimited list for the variable-declarations slice until the real parser list implementation is wired.
+    /// Overrides delimited-list parsing when supplied; otherwise the real parser list implementation is used.
     /// </summary>
     internal Func<ParsingContext, Func<Parser, Node>, NodeList?>? ParseDelimitedListHook;
 
@@ -342,7 +342,7 @@ internal partial class Parser
     private NodeList? ParseDelimitedList(ParsingContext kind, Func<Parser, Node> parseElement)
     {
         Func<ParsingContext, Func<Parser, Node>, NodeList?> parseDelimitedList = ParseDelimitedListHook
-            ?? throw new NotSupportedException("ParseDelimitedList is not integrated yet.");
+            ?? ((kind, parseElement) => ParseDelimitedListCore(kind, parseElement));
         return parseDelimitedList(kind, parseElement);
     }
 

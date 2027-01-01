@@ -32,7 +32,7 @@ internal static class Program
                 $"PASS parser lists: {elementMaskCount} element masks x 65536 Kinds, "
                 + $"{terminatorMaskCount} terminator masks x 65536 Kinds, {stateCount} lookahead states, "
                 + $"{diagnosticCount} diagnostic contexts, {listCount} upstream list facts, "
-                + "8 engine/recovery-boundary invariants");
+                + "9 engine/recovery-boundary invariants");
             return 0;
         }
         catch (Exception exception)
@@ -469,8 +469,14 @@ internal static class Program
                 Require(parser.Token == Kind.EndOfFile, $"Root list did not consume all tokens for list case {parts[1]}.");
                 break;
             case "var":
-                parser = NewParserState(source, 1);
-                list = parser.ParseDelimitedListCore(ParsingContext.VariableDeclarations, ParseSimpleVariableDeclaration);
+                parser = NewParserState(source, 0);
+                if (source.Contains('=', StringComparison.Ordinal))
+                {
+                    parser.ParseAssignmentExpressionOrHigherHook = () => ParseSimpleExpression(parser);
+                }
+
+                var declarationList = (VariableDeclarationList)parser.ParseVariableDeclarationList(false);
+                list = declarationList.Declarations;
                 break;
             case "args":
                 parser = NewParserState(source, 1);
@@ -599,6 +605,7 @@ internal static class Program
         VerifyNestedContextsRestoreInOrder();
         VerifyReparseListPropagation();
         VerifyMissingListSentinel();
+        VerifyParseDelimitedListHookPrecedence();
         VerifySharedDiagnosticBoundaryFailsExplicitly();
     }
 
@@ -819,6 +826,26 @@ internal static class Program
         }
 
         Require(parser.Token == Kind.CloseParenToken, "Shared diagnostic boundary unexpectedly advanced the token.");
+    }
+
+    private static void VerifyParseDelimitedListHookPrecedence()
+    {
+        Parser parser = NewParserState("var a;", 0);
+        NodeList sentinel = parser.NewNodeList(new TextRange(0, 0), null);
+        bool invoked = false;
+        parser.ParseDelimitedListHook = (kind, _) =>
+        {
+            invoked = true;
+            Require(kind == ParsingContext.VariableDeclarations, "ParseDelimitedListHook received the wrong context.");
+            return sentinel;
+        };
+
+        var declarationList = (VariableDeclarationList)parser.ParseVariableDeclarationList(false);
+        Require(invoked, "ParseVariableDeclarationList did not invoke the injected ParseDelimitedListHook.");
+        Require(
+            ReferenceEquals(declarationList.Declarations, sentinel),
+            "ParseDelimitedListHook result did not override the default list implementation.");
+        Require(parser.Token == Kind.Identifier, "Injected ParseDelimitedListHook semantics changed token advancement.");
     }
 
     private static Parser NewParserState(string source, int skipTokens)

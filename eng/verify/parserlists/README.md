@@ -5,6 +5,10 @@ microsoft/TypeScript v7.1.2 Go parser at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It compiles the real `TypeScriptCS.Core` sources with
 `Program.cs`; it does not use parser stubs or a mocked node factory.
 
+`ParseDelimitedListCore` supplies the real implementation behind the existing
+`Parser.Variables.ParseDelimitedList` integration seam. An injected `ParseDelimitedListHook` retains
+precedence; when the hook is unset, variable declaration parsing calls the real list implementation.
+
 The Go oracle is an overlay test under `upstream-oracle/parserlists_oracle_test.go`. At runtime the
 verifier writes an overlay manifest into a temporary directory and runs `go test -overlay` with
 `-mod=readonly`, `GOWORK=off`, `GOPROXY=off`, `GOSUMDB=off`, and Go 1.27.4. The overlay exposes the
@@ -23,10 +27,12 @@ The C# side compares against the Go output for:
 - Real upstream `ParseSourceFile` list facts for source elements, variable declarations, argument
   expressions, and array literal members: ranges, trailing-comma bits, nil versus non-null nodes,
   element counts, kinds, UTF-8 byte offsets, and node flags. Cases include empty lists, elisions,
-  comments, non-ASCII source, literals, initializers, and trailing commas.
+  comments, non-ASCII source, literals, initializers, and trailing commas. Variable-declaration
+  cases enter through the real `ParseVariableDeclarationList` and the default hook fallback.
 - Synthetic engine invariants for missing-context failure, recovery boundary decisions, null list
   callback restoration, nested context restoration, missing-list sentinel identity, `ReparseList`
-  propagation and ordering, callback indices after reparsing, and explicit diagnostic failure.
+  propagation and ordering, callback indices after reparsing, injected-hook precedence, and explicit
+  diagnostic failure.
 
 Build the real main project and verify from the repository root:
 
@@ -46,3 +52,8 @@ comma recovery branches are implemented in source order but cannot execute past 
 until diagnostics are integrated. The verifier's simple element callbacks also intentionally cover
 only identifiers, literals, keyword expressions, omissions, and simple initializers; spread parsing
 belongs to the expression-parser slice.
+
+`eng/verify/variables` still contains its pre-integration negative assertion expecting the default
+`ParseDelimitedList` seam to throw `ParseDelimitedList is not integrated yet`. That verifier is outside
+this slice's write scope and now stops at the next unintegrated seam, `ParseAssignmentExpressionOrHigher`.
+The parser-lists verifier covers the integrated default path and preserves injected-hook precedence.
