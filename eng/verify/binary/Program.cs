@@ -146,7 +146,7 @@ internal static class Program
         return
         [
             new("precedence-add-mul", "a + b * c", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("precedence-paren", "(a + b) * c", WrapperKind.Variable, true),
+            new("precedence-paren", "(a + b) * c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("precedence-mul-add", "a * b + c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("assoc-subtract", "a - b - c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("assoc-exponent", "a ** b ** c", WrapperKind.Variable, true),
@@ -162,7 +162,7 @@ internal static class Program
             new("unary-parenthesized", "( -a ) ** b", WrapperKind.Variable, true),
             new("exponent-unary-rhs", "a ** -b", WrapperKind.Variable, true),
             new("exponent-prefix-update", "++a ** b", WrapperKind.Variable, true),
-            new("postfix-update-exponent", "a++ ** b ** c", WrapperKind.Variable, true),
+            new("postfix-update-exponent", "a++ ** b ** c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("exponent-postfix-update-rhs", "a ** b++", WrapperKind.Variable, true),
             new("as-simple", "a as T", WrapperKind.Variable, true, UseDirectEntry: true),
             new("satisfies-simple", "a satisfies T", WrapperKind.Variable, true, UseDirectEntry: true),
@@ -195,6 +195,8 @@ internal static class Program
             new("direct-member-non-null-unary", "a.b + c! * -d", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-parenthesized-simple", "(a) * c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-assertion-member", "a.b as T satisfies U", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-call-then-add", "a() + c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-type-assertion-add", "<T>a + b", WrapperKind.Variable, true, UseDirectEntry: true),
         ];
     }
 
@@ -608,10 +610,8 @@ internal static class Program
             && memberParser.Token == Kind.EndOfFile,
             "Direct binary entry did not use Primary member-expression parsing.");
 
-        ExpectDirectEntryNotSupported("(a + b) * c", "ParseExpressionAllowIn");
-        ExpectDirectEntryNotSupported("a() + c", "ParseArgumentList");
-        ExpectDirectEntryNotSupported("a++ ** b", "Exponentiation expression parsing");
-        ExpectDirectEntryNotSupported("<T>a", "Type assertion parsing");
+        // Parenthesized operands, calls, update exponentiation, and type assertions are
+        // compared through the direct-entry Go-oracle cases.
 
         Parser nonNullParser = CreateParser("a! + b");
         Node nonNullResult = nonNullParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
@@ -668,23 +668,6 @@ internal static class Program
         Require(jsKnownIndicatorResult.Kind == Kind.BinaryExpression
             && jsKnownIndicatorParser.Token == Kind.EndOfFile,
             "Direct JavaScript path did not preserve the existing CommonJS indicator early return.");
-    }
-
-    private static void ExpectDirectEntryNotSupported(string source, string expectedMessage)
-    {
-        Parser parser = CreateParser(source);
-        try
-        {
-            _ = parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(exception.Message.Contains(expectedMessage, StringComparison.Ordinal),
-                $"Expected direct entry failure containing '{expectedMessage}' for '{source}', received: {exception.Message}");
-            return;
-        }
-
-        throw new InvalidDataException($"Direct entry did not reject unsupported input '{source}'.");
     }
 
     private static void ExpectDirectNodeCheckNotSupported(
