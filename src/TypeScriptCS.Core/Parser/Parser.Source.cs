@@ -467,9 +467,12 @@ internal partial class Parser
                 node.Flags |= NodeFlags.PossiblyContainsDeprecatedTag;
             }
 
-            // Upstream invokes reparseTags here for JavaScript; hosted/unhosted AST reparse
-            // remains in the separate JavaScript reparser slice.
             Node[] jsDocs = jsdoc.ToArray();
+            if (IsJavaScript())
+            {
+                ReparseTags(node, jsDocs);
+            }
+
             _jsdocInfos.Add((node, jsDocs));
             return jsDocs;
         }

@@ -110,6 +110,134 @@ internal static class Program
             "js-declarator-comment-eager",
             "const first = 1, /** @deprecated Second. */ second = 2;",
             CoreScriptKind.JS),
+        WholeFile("js-type-variable-eager", "/** @type {{name: string}} */\nconst user = source;", CoreScriptKind.JS),
+        WholeFile(
+            "js-type-first-declarator-eager",
+            "/** @type {string} */\nconst first = 1, second = 2;",
+            CoreScriptKind.JS),
+        WholeFile("js-satisfies-variable-eager", "/** @satisfies {{name: string}} */\nconst user = source;", CoreScriptKind.JS),
+        WholeFile(
+            "js-param-returns-function-eager",
+            "/**\n * @param {string} value The value.\n * @returns {number} The length.\n */\nfunction measure(value) { return value; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-optional-param-function-eager",
+            "/**\n * @param {number} [count] Optional count.\n * @returns {number}\n */\nfunction countUp(count) { return count; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-this-function-eager",
+            "/** @this {Widget} */\nfunction current() { return this; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-type-function-eager",
+            "/** @type {number} */\nfunction answer() { return 42; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-template-function-eager",
+            "/** @template T,U */\nfunction pair(first, second) { return first; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-template-class-eager",
+            "/** @template T */\nclass Box {}",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-typedef-unhosted",
+            "/** @typedef {string} UserId */\nconst id = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-typedef-namespace-unhosted",
+            "/** @typedef {{name: string}} Models.User */\nconst user = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-typedef-properties-unhosted",
+            "/**\n * @typedef {Object} Options\n * @property {string} name The name.\n * @property {number} [count] The count.\n */\nconst options = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-callback-unhosted",
+            "/**\n * @callback Handler\n * @param {string} value The value.\n */\nconst handler = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-overload-unhosted",
+            "/**\n * @overload\n * @param {string} value\n * @returns {number}\n */\nfunction parse(value) { return value; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-implements-augments-class-eager",
+            "/** @implements {Disposable}\n * @extends {Base<string>}\n */\nclass Derived extends Base {}",
+            CoreScriptKind.JS),
+        WholeFile("js-override-class-eager", "/** @override */\nclass Derived {}", CoreScriptKind.JS),
+        WholeFile(
+            "js-override-method-eager",
+            "class Derived { /** @override */ method() { return 1; } }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-readonly-object-method-skip",
+            "const obj = { /** @readonly */ method() { return 1; } };",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-readonly-property-eager",
+            "class Model { /** @readonly */ value = 1; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-type-property-eager",
+            "class Model { /** @type {string} */ name = \"\"; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-type-return-eager",
+            "function getValue() { /** @type {number} */ return 1; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-satisfies-return-eager",
+            "function make() { /** @satisfies {{x: number}} */ return { x: 1 }; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-variadic-param-eager",
+            "/** @param {...string} values */\nfunction log(values) { return values; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-name-first-param-eager",
+            "/** @param value {string} */\nfunction take(value) { return value; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-template-constrained-function-eager",
+            "/** @template {object} T,U */\nfunction combiner(first, second) { return first; }",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-typedef-template-unhosted",
+            "/**\n * @template T\n * @typedef {{value: T}} Box\n */\nconst box = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-callback-template-unhosted",
+            "/**\n * @template T\n * @callback Mapper\n * @param {T} value\n */\nconst mapper = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-callback-missing-param-unhosted",
+            "/**\n * @callback Handler\n * @param {string}\n */\nconst handler = source;",
+            CoreScriptKind.JS),
+        WholeFile(
+            "js-import-reparse-named",
+            "/** @import { Foo as Bar } from \"./types.js\" */\nconst value = source;",
+            CoreScriptKind.JS,
+            skipReferenceCollection: true),
+        WholeFile(
+            "js-import-reparse-namespace",
+            "/** @import * as Types from \"./types.js\" */\nconst value = source;",
+            CoreScriptKind.JS,
+            skipReferenceCollection: true),
+        WholeFile(
+            "js-import-reparse-default",
+            "/** @import Default from \"./types.js\" */\nconst value = source;",
+            CoreScriptKind.JS,
+            skipReferenceCollection: true),
+        WholeFile(
+            "js-import-reparse-default-named",
+            "/** @import Default, { Foo } from \"./types.js\" */\nconst value = source;",
+            CoreScriptKind.JS,
+            skipReferenceCollection: true),
+        WholeFile(
+            "js-typedef-import-type-unhosted",
+            "/** @typedef {import(\"./types.js\").Foo} ImportedFoo */\nconst value = source;",
+            CoreScriptKind.JS,
+            skipReferenceCollection: true),
         WholeFile("js-duplicate-type-diagnostic", "/** @type {string}\n * @type {number}\n */\nfoo;", CoreScriptKind.JS),
         WholeFile("js-missing-close-diagnostic", "/** @type {string */\nfoo;", CoreScriptKind.JS),
         WholeFile("ts-type-variable-lazy", "/** @type {string} */\nconst value = 1;", CoreScriptKind.TS),
@@ -183,10 +311,19 @@ internal static class Program
         return new JSDocFixture(name, comment + "\nconst target = 1;", scriptKind, "/oracle/input" + extension);
     }
 
-    private static WholeFileFixture WholeFile(string name, string source, CoreScriptKind scriptKind)
+    private static WholeFileFixture WholeFile(
+        string name,
+        string source,
+        CoreScriptKind scriptKind,
+        bool skipReferenceCollection = false)
     {
         string extension = scriptKind == CoreScriptKind.TS ? ".ts" : ".js";
-        return new WholeFileFixture(name, source, scriptKind, "/oracle/input" + extension);
+        return new WholeFileFixture(
+            name,
+            source,
+            scriptKind,
+            "/oracle/input" + extension,
+            skipReferenceCollection);
     }
 
     private static List<OracleResponse> CaptureCSharpFixtures()
@@ -285,7 +422,9 @@ internal static class Program
                 FileName = new RootedFilePath(fixture.FileName),
                 PathKey = new PathKey(fixture.FileName),
             };
-            SourceFile file = Parser.ParseSourceFile(options, fixture.Source, fixture.ScriptKind);
+            SourceFile file = fixture.SkipReferenceCollection
+                ? ParseSourceFileWithoutReferenceCollection(options, fixture.Source, fixture.ScriptKind)
+                : Parser.ParseSourceFile(options, fixture.Source, fixture.ScriptKind);
             var wholeFile = new WholeFileSnapshot
             {
                 Node = CaptureNode(file, -1, new Dictionary<Node, int>(), fixture.Name),
@@ -296,6 +435,8 @@ internal static class Program
                 TextCount = file.TextCount,
                 IdentifierCount = file.IdentifierCount,
                 ReparsedCloneCount = file.ReparsedClones?.Length ?? 0,
+                ReparsedClones = file.ReparsedClones?.Select(clone =>
+                    CaptureNode(clone, -1, new Dictionary<Node, int>(), fixture.Name + ":clone")).ToArray(),
                 JsdocEntries = [],
                 ParseDiagnostics = CaptureDiagnostics(file.Diagnostics(), nonNilWhenEmpty: false),
                 JsdocDiagnostics = CaptureDiagnostics(file.JSDocDiagnostics(), nonNilWhenEmpty: false),
@@ -322,6 +463,42 @@ internal static class Program
         }
 
         return results;
+    }
+
+    private static SourceFile ParseSourceFileWithoutReferenceCollection(
+        SourceFileParseOptions options,
+        string source,
+        CoreScriptKind scriptKind)
+    {
+        var seed = new Parser();
+        SourceFile seedFile = seed.Factory.NewSourceFile(options, source, null, null).AsSourceFile();
+        seedFile.ScriptKind = scriptKind;
+        Parser parser = Parser.CreateJSDocParser(seedFile);
+        parser.NextToken();
+        int pos = parser.NodePos();
+        Node[]? statements = parser.ParseListIndex(
+            ParsingContext.SourceElements,
+            static (current, index) => current.ParseToplevelStatement(index));
+        int end = parser.NodePos();
+        JSDocScannerInfo endJSDoc = parser.GetJSDocScannerInfo();
+        Node eof = parser.ParseTokenNode();
+        parser.WithJSDoc(eof, endJSDoc);
+        if (parser.ReparseList is { Count: > 0 } trailing)
+        {
+            statements = statements is null ? trailing.ToArray() : [.. statements, .. trailing];
+            parser.ReparseList = null;
+        }
+
+        Node node = parser.FinishNode(
+            parser.Factory.NewSourceFile(
+                options,
+                source,
+                parser.NewNodeList(new TextRange(pos, end), statements),
+                eof),
+            pos);
+        SourceFile result = node.AsSourceFile();
+        parser.FinishSourceFile(result, isDeclarationFile: false);
+        return result;
     }
 
     private static void CaptureJSDocEntry(
@@ -351,9 +528,13 @@ internal static class Program
             Target = targetName,
             Jsdocs = docs.Select(doc =>
             {
-                Require(
-                    ReferenceEquals(doc.Parent, target),
-                    $"{fixtureName}: {targetName} JSDoc parent");
+                if (target.Kind != Kind.JSTypeAliasDeclaration)
+                {
+                    Require(
+                        ReferenceEquals(doc.Parent, target),
+                        $"{fixtureName}: {targetName} JSDoc parent");
+                }
+
                 return CaptureNode(doc, -1, new Dictionary<Node, int>(), fixtureName + ":" + targetName);
             }).ToArray(),
         });
@@ -361,7 +542,9 @@ internal static class Program
 
     private static Node CreateTargetNode(Parser parser, string source)
     {
-        Node target = parser.Factory.NewExpressionStatement(parser.Factory.NewIdentifier("target"));
+        Node target = parser.Factory.NewVariableStatement(
+            modifiers: null,
+            parser.Factory.NewVariableDeclarationList(declarations: null, NodeFlags.None));
         target.Loc = new TextRange(0, Encoding.UTF8.GetByteCount(source));
         return target;
     }
@@ -385,6 +568,7 @@ internal static class Program
             Flags = (uint)node.Flags,
             ModifierFlags = (uint)NodeAccessors.ModifierFlags(node),
             Parent = parent,
+            ActualParentKind = node.Parent is null ? -1 : (int)node.Parent.Kind,
             Lists = [],
             Children = [],
         };
@@ -879,7 +1063,12 @@ internal static class Program
 
     private sealed record JSDocFixture(string Name, string Source, CoreScriptKind ScriptKind, string FileName);
 
-    private sealed record WholeFileFixture(string Name, string Source, CoreScriptKind ScriptKind, string FileName);
+    private sealed record WholeFileFixture(
+        string Name,
+        string Source,
+        CoreScriptKind ScriptKind,
+        string FileName,
+        bool SkipReferenceCollection);
 
     private sealed record Options(string TscRoot, string OracleSourcePath);
 
@@ -927,6 +1116,8 @@ internal static class Program
 
         public int ReparsedCloneCount { get; set; }
 
+        public NodeSnapshot[]? ReparsedClones { get; set; }
+
         public List<JSDocEntrySnapshot> JsdocEntries { get; set; } = [];
 
         public DiagnosticSnapshot[]? ParseDiagnostics { get; set; }
@@ -970,6 +1161,8 @@ internal static class Program
         public List<NodeSnapshot> Children { get; set; } = [];
 
         public int Parent { get; set; }
+
+        public int ActualParentKind { get; set; }
     }
 
     private sealed class ListSnapshot

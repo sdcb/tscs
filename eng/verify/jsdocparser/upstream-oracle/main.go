@@ -45,6 +45,7 @@ type nodeSnapshot struct {
 	Lists         []listSnapshot `json:"lists"`
 	Children      []nodeSnapshot `json:"children"`
 	Parent        int            `json:"parent"`
+	ActualParentKind int         `json:"actualParentKind"`
 }
 
 type diagnosticSnapshot struct {
@@ -67,6 +68,7 @@ type wholeFileSnapshot struct {
 	TextCount         int                 `json:"textCount"`
 	IdentifierCount   int                 `json:"identifierCount"`
 	ReparsedCloneCount int                `json:"reparsedCloneCount"`
+	ReparsedClones    []nodeSnapshot      `json:"reparsedClones"`
 	JsdocEntries      []jsdocEntrySnapshot `json:"jsdocEntries"`
 	ParseDiagnostics  []diagnosticSnapshot `json:"parseDiagnostics"`
 	JsdocDiagnostics  []diagnosticSnapshot `json:"jsdocDiagnostics"`
@@ -160,6 +162,12 @@ func captureWholeFile(source *ast.SourceFile) wholeFileSnapshot {
 		ParseDiagnostics:   captureWholeFileDiagnostics(source.Diagnostics()),
 		JsdocDiagnostics:   captureWholeFileDiagnostics(source.JSDocDiagnostics()),
 	}
+	if source.ReparsedClones != nil {
+		result.ReparsedClones = make([]nodeSnapshot, 0, len(source.ReparsedClones))
+		for _, clone := range source.ReparsedClones {
+			result.ReparsedClones = append(result.ReparsedClones, captureNode(clone, -1, nil))
+		}
+	}
 	for index, statement := range source.Statements.Nodes {
 		if jsdocs := statement.JSDoc(source); jsdocs != nil {
 			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry(fmt.Sprintf("statement:%d", index), jsdocs))
@@ -222,6 +230,11 @@ func captureNode(node *ast.Node, parent int, indexes *map[*ast.Node]int) nodeSna
 		Lists:         make([]listSnapshot, 0),
 		Children:      make([]nodeSnapshot, 0),
 		Parent:        parent,
+	}
+	if node.Parent != nil {
+		result.ActualParentKind = int(node.Parent.Kind)
+	} else {
+		result.ActualParentKind = -1
 	}
 	result.Text = captureText(node)
 	captureSpecific(node, &result)
