@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Parser;
 
 namespace ModuleDeclVerifier;
@@ -70,6 +71,9 @@ internal static class Program
         ModuleCase("ambient-module-jsdoc", "/** @deprecated */\nmodule \"legacy\" {}"),
         ModuleCase("ambient-module-utf8", "/* 📦 */\nmodule \"模块\" {}"),
         ModuleCase("ambient-module-js", "module \"pkg\" {}", ScriptKind.JS),
+        EnumDiagnosticCase("js-enum-diagnostic", "enum E {}", ScriptKind.JS),
+        ModuleDiagnosticCase("js-namespace-diagnostic", "namespace N {}", ScriptKind.JS),
+        ModuleDiagnosticCase("js-module-diagnostic", "module M {}", ScriptKind.JS),
         EnumDiagnosticCase("enum-diagnostic-missing-open", "enum E"),
         EnumDiagnosticCase("enum-diagnostic-missing-close", "enum E { A"),
         EnumDiagnosticCase("enum-diagnostic-initializer-recovery", "enum E { A = , B = 2 }"),
@@ -88,14 +92,13 @@ internal static class Program
             VerifyAwaitIdentifierRestoration();
             VerifySyntheticNestedNamespace();
             VerifyAmbientModuleShapes();
-            VerifyJavaScriptBoundaries();
 
             List<FixtureResult> csharpResults = VerifyCSharpFixtures();
             List<OracleResponse> oracleResponses = await RunGoOracleAsync(options, Fixtures);
             VerifyOracleResponses(csharpResults, oracleResponses);
 
             await Console.Out.WriteLineAsync(
-                $"PASS moduledecl: {Fixtures.Length} Go AST/diagnostic comparisons ({Fixtures.Count(static fixture => fixture.ExpectDiagnostics)} with production diagnostic recovery) plus enum/module context, await-state, nested-modifier, ambient-shape, UTF-8 offset, and JavaScript-boundary checks");
+                $"PASS moduledecl: {Fixtures.Length} Go AST/diagnostic comparisons ({Fixtures.Count(static fixture => fixture.ExpectDiagnostics)} fixtures with production diagnostics) plus enum/module context, await-state, nested-modifier, ambient-shape, UTF-8 offset, parse/JS diagnostic streams, and JavaScript diagnostic checks");
             return 0;
         }
         catch (Exception exception)
@@ -127,24 +130,21 @@ internal static class Program
             Require(!parser.StatementHasAwaitIdentifier, $"{fixture.Name}: await-identifier state must be restored");
             Require(!parser.HasParseError, $"{fixture.Name}: FinishNode must clear the pending parse error");
             VerifyParentLinks(statement, fixture.Name);
-            DiagnosticSnapshot[] diagnostics = parser.ParseDiagnostics
-                .Select(static diagnostic => new DiagnosticSnapshot
-                {
-                    Code = diagnostic.Code(),
-                    Pos = diagnostic.Pos(),
-                    End = diagnostic.End(),
-                })
-                .ToArray();
+            DiagnosticSnapshot[] parseDiagnostics = SnapshotDiagnostics(parser.ParseDiagnostics);
+            DiagnosticSnapshot[] jsDiagnostics = SnapshotDiagnostics(parser.JSDiagnostics);
             if (fixture.ExpectDiagnostics)
             {
-                Require(diagnostics.Length > 0, $"{fixture.Name}: expected production diagnostics");
+                Require(
+                    parseDiagnostics.Length + jsDiagnostics.Length > 0,
+                    $"{fixture.Name}: expected production parse or JavaScript diagnostics");
             }
             else
             {
-                Require(diagnostics.Length == 0, $"{fixture.Name}: unexpected production diagnostics");
+                Require(parseDiagnostics.Length == 0, $"{fixture.Name}: unexpected production parse diagnostics");
+                Require(jsDiagnostics.Length == 0, $"{fixture.Name}: unexpected production JavaScript diagnostics");
             }
 
-            results.Add(new FixtureResult(Capture(statement), diagnostics));
+            results.Add(new FixtureResult(Capture(statement), parseDiagnostics, jsDiagnostics));
         }
 
         return results;
@@ -274,27 +274,6 @@ internal static class Program
         Require(shorthandParser.Token == Kind.EndOfFile, "ambient module shorthand EOF");
     }
 
-    private static void VerifyJavaScriptBoundaries()
-    {
-        foreach ((string source, DeclarationKind kind) in new[]
-        {
-            ("enum E {}", DeclarationKind.Enum),
-            ("namespace N {}", DeclarationKind.Module),
-            ("module M {}", DeclarationKind.Module),
-        })
-        {
-            Parser parser = CreateParser(source, ScriptKind.JS);
-            ExpectNotSupported(
-                () => ParseDeclaration(parser, kind),
-                "CheckJSSyntaxDelegate");
-        }
-
-        Parser ambientParser = CreateParser("module \"pkg\" {}", ScriptKind.JS);
-        var ambient = (ModuleDeclaration)ParseDeclaration(ambientParser, DeclarationKind.Module);
-        Require(ambient.Keyword == Kind.ModuleKeyword, "ambient external module bypasses declaration JS syntax filter upstream");
-        Require(ambientParser.Token == Kind.EndOfFile, "JavaScript ambient external module EOF");
-    }
-
     private static Node ParseDeclaration(Parser parser, DeclarationKind kind)
     {
         // Mirrors the shared upstream parseDeclaration wrapper around this slice.
@@ -363,6 +342,18 @@ internal static class Program
         parser.ParseTypeHook = parser.ParseType;
         parser.NextToken();
         return parser;
+    }
+
+    private static DiagnosticSnapshot[] SnapshotDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        return diagnostics
+            .Select(static diagnostic => new DiagnosticSnapshot
+            {
+                Code = diagnostic.Code(),
+                Pos = diagnostic.Pos(),
+                End = diagnostic.End(),
+            })
+            .ToArray();
     }
 
     private static void VerifyParentLinks(Node node, string fixtureName)
@@ -682,19 +673,16 @@ internal static class Program
             FixtureResult actual = csharpResults[index];
             Require(oracle.Name == fixture.Name, $"oracle response order at {fixture.Name}");
             Require(oracle.StatementCount == 1, $"{fixture.Name}: expected one Go statement, got {oracle.StatementCount}");
-            Require(
-                oracle.Diagnostics.Length == actual.Diagnostics.Length,
-                $"{fixture.Name}: diagnostic count mismatch: Go={oracle.Diagnostics.Length}, C#={actual.Diagnostics.Length}");
-            for (int diagnosticIndex = 0; diagnosticIndex < oracle.Diagnostics.Length; diagnosticIndex++)
-            {
-                DiagnosticSnapshot expectedDiagnostic = oracle.Diagnostics[diagnosticIndex];
-                DiagnosticSnapshot actualDiagnostic = actual.Diagnostics[diagnosticIndex];
-                Require(
-                    expectedDiagnostic.Code == actualDiagnostic.Code
-                        && expectedDiagnostic.Pos == actualDiagnostic.Pos
-                        && expectedDiagnostic.End == actualDiagnostic.End,
-                    $"{fixture.Name}: diagnostic {diagnosticIndex} differs: Go=TS{expectedDiagnostic.Code}@{expectedDiagnostic.Pos}..{expectedDiagnostic.End}, C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}");
-            }
+            VerifyDiagnosticStream(
+                fixture.Name,
+                "parse",
+                oracle.Diagnostics,
+                actual.ParseDiagnostics);
+            VerifyDiagnosticStream(
+                fixture.Name,
+                "JavaScript",
+                oracle.JSDiagnostics,
+                actual.JSDiagnostics);
 
             Snapshot goSnapshot = oracle.Statement
                 ?? throw new InvalidDataException($"{fixture.Name}: Go statement is missing");
@@ -707,6 +695,27 @@ internal static class Program
                 throw new InvalidDataException(
                     $"{fixture.Name}: AST mismatch.\nC#: {csharpJson}\nGo: {goJson}");
             }
+        }
+    }
+
+    private static void VerifyDiagnosticStream(
+        string fixtureName,
+        string streamName,
+        DiagnosticSnapshot[] expected,
+        DiagnosticSnapshot[] actual)
+    {
+        Require(
+            expected.Length == actual.Length,
+            $"{fixtureName}: {streamName} diagnostic count mismatch: Go={expected.Length}, C#={actual.Length}");
+        for (int diagnosticIndex = 0; diagnosticIndex < expected.Length; diagnosticIndex++)
+        {
+            DiagnosticSnapshot expectedDiagnostic = expected[diagnosticIndex];
+            DiagnosticSnapshot actualDiagnostic = actual[diagnosticIndex];
+            Require(
+                expectedDiagnostic.Code == actualDiagnostic.Code
+                    && expectedDiagnostic.Pos == actualDiagnostic.Pos
+                    && expectedDiagnostic.End == actualDiagnostic.End,
+                $"{fixtureName}: {streamName} diagnostic {diagnosticIndex} differs: Go=TS{expectedDiagnostic.Code}@{expectedDiagnostic.Pos}..{expectedDiagnostic.End}, C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}");
         }
     }
 
@@ -743,27 +752,6 @@ internal static class Program
         return new Options(tscRoot, oracleSourcePath);
     }
 
-    private static void ExpectNotSupported(Action action, string expectedMessageFragment)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception) when (
-            exception.Message.Contains(expectedMessageFragment, StringComparison.Ordinal))
-        {
-            return;
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidOperationException(
-                $"Expected NotSupportedException containing '{expectedMessageFragment}', got {exception.GetType().Name}: {exception.Message}");
-        }
-
-        throw new InvalidOperationException(
-            $"Expected explicit NotSupportedException containing '{expectedMessageFragment}'.");
-    }
-
     private static void Require(bool condition, string message)
     {
         if (!condition)
@@ -788,14 +776,14 @@ internal static class Program
         return new Fixture(name, source, DeclarationKind.Module, scriptKind);
     }
 
-    private static Fixture EnumDiagnosticCase(string name, string source)
+    private static Fixture EnumDiagnosticCase(string name, string source, ScriptKind scriptKind = ScriptKind.TS)
     {
-        return new Fixture(name, source, DeclarationKind.Enum, ExpectDiagnostics: true);
+        return new Fixture(name, source, DeclarationKind.Enum, scriptKind, ExpectDiagnostics: true);
     }
 
-    private static Fixture ModuleDiagnosticCase(string name, string source)
+    private static Fixture ModuleDiagnosticCase(string name, string source, ScriptKind scriptKind = ScriptKind.TS)
     {
-        return new Fixture(name, source, DeclarationKind.Module, ExpectDiagnostics: true);
+        return new Fixture(name, source, DeclarationKind.Module, scriptKind, ExpectDiagnostics: true);
     }
 
     private sealed record Fixture(
@@ -805,7 +793,10 @@ internal static class Program
         ScriptKind ScriptKind = ScriptKind.TS,
         bool ExpectDiagnostics = false);
 
-    private sealed record FixtureResult(Snapshot Statement, DiagnosticSnapshot[] Diagnostics);
+    private sealed record FixtureResult(
+        Snapshot Statement,
+        DiagnosticSnapshot[] ParseDiagnostics,
+        DiagnosticSnapshot[] JSDiagnostics);
 
     private sealed record Options(string TscRoot, string OracleSourcePath);
 
@@ -820,6 +811,8 @@ internal static class Program
         public int StatementCount { get; init; }
 
         public DiagnosticSnapshot[] Diagnostics { get; init; } = [];
+
+        public DiagnosticSnapshot[] JSDiagnostics { get; init; } = [];
     }
 
     private sealed class DiagnosticSnapshot

@@ -62,6 +62,7 @@ type oracleResponse struct {
 	Statement      *oracleNode        `json:"statement"`
 	StatementCount int                `json:"statementCount"`
 	Diagnostics    []oracleDiagnostic `json:"diagnostics"`
+	JSDiagnostics  []oracleDiagnostic `json:"jsDiagnostics"`
 }
 
 func main() {
@@ -101,17 +102,24 @@ func run(request oracleRequest) oracleResponse {
 		Name:           request.Name,
 		StatementCount: len(sourceFile.Statements.Nodes),
 		Diagnostics:    make([]oracleDiagnostic, 0),
+		JSDiagnostics:  make([]oracleDiagnostic, 0),
 	}
-	for _, diagnostic := range sourceFile.Diagnostics() {
-		result.Diagnostics = append(result.Diagnostics, oracleDiagnostic{
+	result.Diagnostics = appendDiagnostics(result.Diagnostics, sourceFile.Diagnostics())
+	result.JSDiagnostics = appendDiagnostics(result.JSDiagnostics, sourceFile.JSDiagnostics())
+	if len(sourceFile.Statements.Nodes) != 0 {
+		captured := capture(sourceFile.Statements.Nodes[0])
+		result.Statement = &captured
+	}
+	return result
+}
+
+func appendDiagnostics(result []oracleDiagnostic, diagnostics []*ast.Diagnostic) []oracleDiagnostic {
+	for _, diagnostic := range diagnostics {
+		result = append(result, oracleDiagnostic{
 			Code: int(diagnostic.Code()),
 			Pos:  diagnostic.Pos(),
 			End:  diagnostic.End(),
 		})
-	}
-	if len(sourceFile.Statements.Nodes) != 0 {
-		captured := capture(sourceFile.Statements.Nodes[0])
-		result.Statement = &captured
 	}
 	return result
 }
