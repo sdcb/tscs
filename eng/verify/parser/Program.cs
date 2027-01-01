@@ -145,6 +145,12 @@ internal static class Program
         "async (alpha) => { alpha; };",
         "async alpha => { alpha; };",
         "async (alpha) => { await alpha; };",
+        "<T>(alpha) => alpha;",
+        "<T>(alpha: T): T => alpha;",
+        "<T>(alpha) => { alpha; };",
+        "({ alpha }) => alpha;",
+        "([alpha, beta]) => alpha;",
+        "({ alpha }) => { alpha; };",
         "(function () {});",
         "(function named(alpha) { alpha; });",
         "(function named(alpha) { alpha; beta(); });",
@@ -248,6 +254,17 @@ internal static class Program
         "[alpha, , ...beta];",
         "[alpha + beta, gamma()];",
         "[<T>alpha];",
+        "café + 名;",
+        "<T>café;",
+        "`é${café}`;",
+        "café.名;",
+    ];
+
+    // Parenthesized object literals are parsed through ParsePrimaryExpression so computed
+    // properties, nested literals, methods, and accessors stay in the Go oracle comparison
+    // without entering speculative destructuring-arrow parameter parsing.
+    private static readonly string[] ParenthesizedObjectLiteralOracleLines =
+    [
         "({});",
         "({ alpha: 1, beta: gamma });",
         "({ alpha, beta = gamma });",
@@ -260,10 +277,6 @@ internal static class Program
         "({ get value() { alpha; } });",
         "({ set value(next) { alpha = next; } });",
         "({ get value() { return alpha; } });",
-        "café + 名;",
-        "<T>café;",
-        "`é${café}`;",
-        "café.名;",
     ];
 
     private static async Task<int> Main(string[] args)
@@ -282,6 +295,8 @@ internal static class Program
             VerifyPrimaryExpressions();
             VerifyArrowBlockBodies();
             VerifyObjectLiteralAccessorBodies();
+            VerifyGenericAndDestructuringArrows();
+            VerifyJavaScriptCommonJSIndicators();
             await VerifyParserDiagnosticsAsync(internalDirectory);
             await VerifyUpstreamParserNodesAsync(internalDirectory);
             await VerifyUpstreamExpressionNodesAsync(internalDirectory);
@@ -317,7 +332,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons including arrow and accessor block bodies, production diagnostic Go-oracle comparisons with recovery/order checks, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
+                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length + ParenthesizedObjectLiteralOracleLines.Length} expression Go-oracle comparisons including generic/destructuring arrows, arrow and accessor block bodies, production diagnostic Go-oracle comparisons with CommonJS indicators and recovery/order checks, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -734,7 +749,25 @@ internal static class Program
 
     private static async Task VerifyUpstreamExpressionNodesAsync(string internalDirectory)
     {
-        string source = string.Join("\n", ExpressionOracleLines) + "\n";
+        await VerifyUpstreamExpressionCorpusAsync(
+            internalDirectory,
+            "Expression",
+            ExpressionOracleLines,
+            static parser => parser.ParseExpressionAllowInWithPrimaryDependencies());
+        await VerifyUpstreamExpressionCorpusAsync(
+            internalDirectory,
+            "Parenthesized object-literal expression",
+            ParenthesizedObjectLiteralOracleLines,
+            static parser => parser.ParsePrimaryExpression());
+    }
+
+    private static async Task VerifyUpstreamExpressionCorpusAsync(
+        string internalDirectory,
+        string corpusName,
+        string[] lines,
+        Func<Parser, Node> parseExpression)
+    {
+        string source = string.Join("\n", lines) + "\n";
         string json = await RunUpstreamParserOracleAsync(internalDirectory, source);
         int[] wrapperKinds =
         [
@@ -748,7 +781,7 @@ internal static class Program
         {
             Require(
                 document.RootElement.GetProperty("diagnostics").GetArrayLength() == 0,
-                "Go expression oracle unexpectedly reported parser diagnostics.");
+                $"Go {corpusName.ToLowerInvariant()} oracle unexpectedly reported parser diagnostics.");
             foreach (JsonElement element in document.RootElement.GetProperty("nodes").EnumerateArray())
             {
                 int kind = element.GetProperty("kind").GetInt32();
@@ -770,18 +803,29 @@ internal static class Program
         int expressionCount = 0;
         while (parser.Token != Kind.EndOfFile)
         {
-            Node expression = parser.ParseExpressionAllowInWithPrimaryDependencies();
+            Node expression;
+            try
+            {
+                expression = parseExpression(parser);
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidDataException(
+                    $"{corpusName} oracle line {expressionCount} '{lines[expressionCount]}' failed: {exception.GetType().Name}: {exception.Message}",
+                    exception);
+            }
+
             AppendOracleNodes(expression, actual);
             Require(
                 parser.Token == Kind.SemicolonToken,
-                $"Expression oracle line {expressionCount} did not stop at a semicolon: token={parser.Token}, value='{parser.Scanner.TokenValue()}'.");
+                $"{corpusName} oracle line {expressionCount} did not stop at a semicolon: token={parser.Token}, value='{parser.Scanner.TokenValue()}'.");
             parser.NextToken();
             expressionCount++;
         }
 
         Require(
-            expressionCount == ExpressionOracleLines.Length,
-            $"Parsed {expressionCount} oracle expressions, expected {ExpressionOracleLines.Length}.");
+            expressionCount == lines.Length,
+            $"Parsed {expressionCount} {corpusName.ToLowerInvariant()} lines, expected {lines.Length}.");
         int comparableCount = Math.Min(expected.Count, actual.Count);
         for (int index = 0; index < comparableCount; index++)
         {
@@ -789,13 +833,13 @@ internal static class Program
             AstOracleNode right = actual[index];
             Require(
                 left == right,
-                $"Expression AST node {index} differs from Go oracle: Go={left}, C#={right}.");
+                $"{corpusName} AST node {index} differs from Go oracle: Go={left}, C#={right}.");
         }
 
         Require(
             actual.Count == expected.Count,
-            $"Go expression oracle returned {expected.Count} AST nodes, but C# produced {actual.Count}.");
-        Require(parser.ParseDiagnostics.Count == 0, "C# expression parsing unexpectedly reported parser diagnostics.");
+            $"Go {corpusName.ToLowerInvariant()} oracle returned {expected.Count} AST nodes, but C# produced {actual.Count}.");
+        Require(parser.ParseDiagnostics.Count == 0, $"C# {corpusName.ToLowerInvariant()} parsing unexpectedly reported parser diagnostics.");
     }
 
     private static void AppendOracleNodes(Node node, List<AstOracleNode> nodes)
@@ -1070,9 +1114,6 @@ internal static class Program
         (ScriptKind Kind, string Source, string Expected, string Context)[] unsupportedCases =
         [
             (ScriptKind.TS, "@dec x", "Decorated expression", "decorated expression"),
-            (ScriptKind.JS, "a + b", "CheckCommonJSModuleIndicator", "JavaScript binary expression without CommonJS integration"),
-            (ScriptKind.TS, "<T>(alpha) => alpha", "Generic arrow function", "generic arrow type parameters"),
-            (ScriptKind.TS, "({ alpha }) => alpha", "Destructuring arrow", "destructuring arrow parameter"),
         ];
         foreach ((ScriptKind kind, string source, string expected, string context) in unsupportedCases)
         {
@@ -1187,7 +1228,7 @@ internal static class Program
         var getterParser = new Parser();
         getterParser.InitializeState(getterSource, ScriptKind.TS);
         Require(getterParser.NextToken() == Kind.OpenParenToken, "object accessor getter opening token");
-        Node getterNode = getterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Node getterNode = getterParser.ParsePrimaryExpression();
         Require(getterParser.Token == Kind.EndOfFile, "object accessor getter consumes the complete input");
         Require(getterParser.ParseDiagnostics.Count == 0, "object accessor getter must not report parser diagnostics");
         Require(
@@ -1217,7 +1258,7 @@ internal static class Program
         var setterParser = new Parser();
         setterParser.InitializeState(setterSource, ScriptKind.TS);
         Require(setterParser.NextToken() == Kind.OpenParenToken, "object accessor setter opening token");
-        Node setterNode = setterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Node setterNode = setterParser.ParsePrimaryExpression();
         Require(setterParser.Token == Kind.EndOfFile, "object accessor setter consumes the complete input");
         Require(setterParser.ParseDiagnostics.Count == 0, "object accessor setter must not report parser diagnostics");
         Require(
@@ -1261,7 +1302,7 @@ internal static class Program
         var returnGetterParser = new Parser();
         returnGetterParser.InitializeState(returnGetterSource, ScriptKind.TS);
         Require(returnGetterParser.NextToken() == Kind.OpenParenToken, "returning accessor getter opening token");
-        Node returnGetterNode = returnGetterParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Node returnGetterNode = returnGetterParser.ParsePrimaryExpression();
         Require(returnGetterParser.Token == Kind.EndOfFile, "returning accessor getter consumes the complete input");
         Require(returnGetterParser.ParseDiagnostics.Count == 0, "returning accessor getter must not report parser diagnostics");
         Require(
@@ -1283,6 +1324,209 @@ internal static class Program
                 && ReferenceEquals(returnStatement.Parent, returnBlock)
                 && ReferenceEquals(returned.Parent, returnStatement),
             "returning object-literal getter body AST and parent identity");
+    }
+
+    private static void VerifyGenericAndDestructuringArrows()
+    {
+        const string genericSource = "<T>(alpha) => alpha";
+        var genericParser = new Parser();
+        genericParser.InitializeState(genericSource, ScriptKind.TS);
+        Require(genericParser.NextToken() == Kind.LessThanToken, "generic arrow opening token");
+        Node genericNode = genericParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(genericParser.Token == Kind.EndOfFile, "generic arrow consumes the complete input");
+        Require(
+            genericParser.ParseDiagnostics.Count == 0 && genericParser.JSDiagnostics.Count == 0,
+            "generic arrow must not report parser diagnostics");
+        Require(
+            genericNode is ArrowFunction
+            {
+                TypeParameters.Nodes: [TypeParameterDeclaration
+                {
+                    Name: Identifier { Text: "T" } typeParameterName
+                } typeParameter],
+                Parameters.Nodes: [ParameterDeclaration
+                {
+                    Name: Identifier { Text: "alpha" } parameterName
+                } parameter],
+                Body: Identifier { Text: "alpha" } genericBody
+            } genericArrow
+                && genericArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(genericSource))
+                && ReferenceEquals(typeParameter.Parent, genericArrow)
+                && ReferenceEquals(typeParameterName.Parent, typeParameter)
+                && ReferenceEquals(parameter.Parent, genericArrow)
+                && ReferenceEquals(parameterName.Parent, parameter)
+                && ReferenceEquals(genericBody.Parent, genericArrow),
+            "generic arrow function AST, ranges, and parent identity");
+
+        const string objectSource = "({ alpha }) => alpha";
+        var objectParser = new Parser();
+        objectParser.InitializeState(objectSource, ScriptKind.TS);
+        Require(objectParser.NextToken() == Kind.OpenParenToken, "object destructuring arrow opening token");
+        Node objectNode = objectParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(objectParser.Token == Kind.EndOfFile, "object destructuring arrow consumes the complete input");
+        Require(
+            objectParser.ParseDiagnostics.Count == 0 && objectParser.JSDiagnostics.Count == 0,
+            "object destructuring arrow must not report parser diagnostics");
+        Require(
+            objectNode is ArrowFunction
+            {
+                Parameters.Nodes: [ParameterDeclaration
+                {
+                    Name: BindingPattern
+                    {
+                        Kind: Kind.ObjectBindingPattern,
+                        Elements.Nodes: [BindingElement
+                        {
+                            Name: Identifier { Text: "alpha" } boundName
+                        } bindingElement]
+                    } bindingPattern
+                } objectParameter],
+                Body: Identifier { Text: "alpha" } objectBody
+            } objectArrow
+                && objectArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(objectSource))
+                && ReferenceEquals(objectParameter.Parent, objectArrow)
+                && ReferenceEquals(bindingPattern.Parent, objectParameter)
+                && ReferenceEquals(bindingElement.Parent, bindingPattern)
+                && ReferenceEquals(boundName.Parent, bindingElement)
+                && ReferenceEquals(objectBody.Parent, objectArrow),
+            "object destructuring arrow AST and parent identity");
+
+        const string arraySource = "([alpha, beta]) => alpha";
+        var arrayParser = new Parser();
+        arrayParser.InitializeState(arraySource, ScriptKind.TS);
+        Require(arrayParser.NextToken() == Kind.OpenParenToken, "array destructuring arrow opening token");
+        Node arrayNode = arrayParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(arrayParser.Token == Kind.EndOfFile, "array destructuring arrow consumes the complete input");
+        Require(
+            arrayParser.ParseDiagnostics.Count == 0 && arrayParser.JSDiagnostics.Count == 0,
+            "array destructuring arrow must not report parser diagnostics");
+        Require(
+            arrayNode is ArrowFunction
+            {
+                Parameters.Nodes: [ParameterDeclaration
+                {
+                    Name: BindingPattern
+                    {
+                        Kind: Kind.ArrayBindingPattern,
+                        Elements.Nodes: [BindingElement { Name: Identifier { Text: "alpha" } }, BindingElement { Name: Identifier { Text: "beta" } }]
+                    }
+                }],
+                Body: Identifier { Text: "alpha" } arrayBody
+            } arrayArrow
+                && arrayArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(arraySource))
+                && ReferenceEquals(arrayBody.Parent, arrayArrow),
+            "array destructuring arrow AST and parent identity");
+    }
+
+    private static void VerifyJavaScriptCommonJSIndicators()
+    {
+        const string binarySource = "a + b";
+        var binaryParser = new Parser();
+        binaryParser.InitializeState(binarySource, ScriptKind.JS);
+        Require(binaryParser.NextToken() == Kind.Identifier, "JavaScript binary expression opening token");
+        Node binaryNode = binaryParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(binaryParser.Token == Kind.EndOfFile, "JavaScript binary expression consumes the complete input");
+        Require(
+            binaryNode is BinaryExpression
+            {
+                Left: Identifier { Text: "a" } left,
+                OperatorToken.Kind: Kind.PlusToken,
+                Right: Identifier { Text: "b" } right
+            } binary
+                && binary.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(binarySource))
+                && ReferenceEquals(left.Parent, binary)
+                && ReferenceEquals(right.Parent, binary)
+                && binaryParser.CommonJSModuleIndicator is null
+                && binaryParser.ParseDiagnostics.Count == 0
+                && binaryParser.JSDiagnostics.Count == 0,
+            "JavaScript binary expression through primary CommonJS indicator path");
+
+        const string moduleExportsSource = "module.exports = value";
+        var moduleExportsParser = new Parser();
+        moduleExportsParser.InitializeState(moduleExportsSource, ScriptKind.JS);
+        Require(moduleExportsParser.NextToken() == Kind.ModuleKeyword, "CommonJS module.exports opening token");
+        Node moduleExportsNode = moduleExportsParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(moduleExportsParser.Token == Kind.EndOfFile, "CommonJS module.exports consumes the complete input");
+        Require(
+            moduleExportsNode is BinaryExpression
+            {
+                Left: PropertyAccessExpression
+                {
+                    Expression: Identifier { Text: "module" },
+                    Name: Identifier { Text: "exports" }
+                },
+                OperatorToken.Kind: Kind.EqualsToken,
+                Right: Identifier { Text: "value" }
+            }
+                && ReferenceEquals(moduleExportsParser.CommonJSModuleIndicator, moduleExportsNode)
+                && moduleExportsParser.ParseDiagnostics.Count == 0
+                && moduleExportsParser.JSDiagnostics.Count == 0,
+            "CommonJS module.exports assignment indicator");
+
+        const string exportsPropertySource = "exports.value = alpha";
+        var exportsPropertyParser = new Parser();
+        exportsPropertyParser.InitializeState(exportsPropertySource, ScriptKind.JS);
+        Require(exportsPropertyParser.NextToken() == Kind.Identifier, "CommonJS exports property opening token");
+        Node exportsPropertyNode = exportsPropertyParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(exportsPropertyParser.Token == Kind.EndOfFile, "CommonJS exports property consumes the complete input");
+        Require(
+            exportsPropertyNode is BinaryExpression
+            {
+                Left: PropertyAccessExpression
+                {
+                    Expression: Identifier { Text: "exports" },
+                    Name: Identifier { Text: "value" }
+                },
+                OperatorToken.Kind: Kind.EqualsToken,
+                Right: Identifier { Text: "alpha" }
+            }
+                && ReferenceEquals(exportsPropertyParser.CommonJSModuleIndicator, exportsPropertyNode)
+                && exportsPropertyParser.ParseDiagnostics.Count == 0
+                && exportsPropertyParser.JSDiagnostics.Count == 0,
+            "CommonJS exports property assignment indicator");
+
+        const string requireSource = "require('mod')";
+        var requireParser = new Parser();
+        requireParser.InitializeState(requireSource, ScriptKind.JS);
+        Require(requireParser.NextToken() == Kind.RequireKeyword || requireParser.Token == Kind.Identifier, "CommonJS require opening token");
+        Node requireNode = requireParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(requireParser.Token == Kind.EndOfFile, "CommonJS require call consumes the complete input");
+        Require(
+            requireNode is CallExpression
+            {
+                Expression: Identifier { Text: "require" },
+                Arguments.Nodes: [StringLiteral { Text: "mod" }]
+            }
+                && ReferenceEquals(requireParser.CommonJSModuleIndicator, requireNode)
+                && requireParser.ParseDiagnostics.Count == 0
+                && requireParser.JSDiagnostics.Count == 0,
+            "CommonJS require call indicator");
+
+        const string definePropertySource = "Object.defineProperty(exports, 'value', { value: alpha })";
+        var definePropertyParser = new Parser();
+        definePropertyParser.InitializeState(definePropertySource, ScriptKind.JS);
+        Require(definePropertyParser.NextToken() == Kind.Identifier, "CommonJS Object.defineProperty opening token");
+        Node definePropertyNode = definePropertyParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(definePropertyParser.Token == Kind.EndOfFile, "CommonJS Object.defineProperty consumes the complete input");
+        Require(
+            definePropertyNode is CallExpression
+            {
+                Expression: PropertyAccessExpression
+                {
+                    Expression: Identifier { Text: "Object" },
+                    Name: Identifier { Text: "defineProperty" }
+                },
+                Arguments.Nodes:
+                [
+                    Identifier { Text: "exports" },
+                    StringLiteral { Text: "value" },
+                    ObjectLiteralExpression
+                ]
+            }
+                && ReferenceEquals(definePropertyParser.CommonJSModuleIndicator, definePropertyNode)
+                && definePropertyParser.ParseDiagnostics.Count == 0
+                && definePropertyParser.JSDiagnostics.Count == 0,
+            "CommonJS Object.defineProperty exports indicator");
     }
 
     private static async Task VerifyParserDiagnosticsAsync(string internalDirectory)
@@ -1320,6 +1564,11 @@ internal static class Program
             new("super type arguments", ScriptKind.TS, "super<T>()", CompareAst: true, ExpectEndOfFile: true),
             new("escaped import phase property", ScriptKind.TS, "import.sour\\u0063e", CompareAst: true, ExpectEndOfFile: true),
             new("JavaScript non-null assertion", ScriptKind.JS, "a!", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript binary expression", ScriptKind.JS, "a + b", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript CommonJS module.exports assignment", ScriptKind.JS, "module.exports = value", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript CommonJS exports property assignment", ScriptKind.JS, "exports.value = alpha", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript CommonJS require call", ScriptKind.JS, "require('mod')", CompareAst: true, ExpectEndOfFile: true),
+            new("JavaScript CommonJS Object.defineProperty", ScriptKind.JS, "Object.defineProperty(exports, 'value', { value: alpha })", CompareAst: true, ExpectEndOfFile: true),
             new("optional chain with private identifier", ScriptKind.TS, "a?.#p", CompareAst: true, ExpectEndOfFile: true),
             new("question-dot without continuation", ScriptKind.TS, "a?.", CompareAst: true, ExpectEndOfFile: true),
             new("empty element access", ScriptKind.TS, "a[]", CompareAst: true, ExpectEndOfFile: true),
