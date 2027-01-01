@@ -421,9 +421,79 @@ internal sealed class GoAstReader
             Kinds = kinds,
             Dispatch = dispatch,
             DefaultNode = defaultNode,
+            Assignments = ReadAssignments(factory.Body),
+            DefaultTokens = ReadDefaultTokens(factory.Body),
+            PostNodeMutations = ReadPostNodeMutations(factory.Body),
             Allocation = allocation,
             IncrementsTextCount = factory.Body.Contains("f.textCount++", StringComparison.Ordinal),
         };
+    }
+
+    private static List<FieldAssignment> ReadAssignments(string body)
+    {
+        var assignments = new List<FieldAssignment>();
+        foreach (var rawLine in body.Split('\n'))
+        {
+            var match = Regex.Match(
+                rawLine.Trim(),
+                @"^data\.(\w+)\s*=\s*(.+)$",
+                RegexOptions.CultureInvariant);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            assignments.Add(new FieldAssignment
+            {
+                Field = match.Groups[1].Value,
+                Expression = Regex.Replace(match.Groups[2].Value.Trim(), @"\s+", " "),
+            });
+        }
+
+        return assignments;
+    }
+
+    private static List<DefaultTokenInitialization> ReadDefaultTokens(string body)
+    {
+        var result = new List<DefaultTokenInitialization>();
+        foreach (Match match in Regex.Matches(
+                     body,
+                     @"if\s+(\w+)\s*==\s*nil\s*\{\s*\1\s*=\s*f\.NewToken\((Kind[A-Z][A-Za-z0-9_]*)\)\s*\}",
+                     RegexOptions.CultureInvariant))
+        {
+            result.Add(new DefaultTokenInitialization
+            {
+                Parameter = match.Groups[1].Value,
+                Kind = match.Groups[2].Value,
+            });
+        }
+
+        return result;
+    }
+
+    private static List<NodeConstructionMutation> ReadPostNodeMutations(string body)
+    {
+        var result = new List<NodeConstructionMutation>();
+        foreach (var rawLine in body.Split('\n'))
+        {
+            var match = Regex.Match(
+                rawLine.Trim(),
+                @"^node\.(\w+)\s*(\|=|=)\s*(.+)$",
+                RegexOptions.CultureInvariant);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            result.Add(new NodeConstructionMutation
+            {
+                Field = match.Groups[1].Value,
+                Operator = match.Groups[2].Value,
+                Expression = Regex.Replace(match.Groups[3].Value.Trim(), @"\s+", " "),
+            });
+        }
+
+        return result;
     }
 
     private static ConstructorDefinition CopyConstructorWithKinds(
@@ -437,6 +507,9 @@ internal sealed class GoAstReader
             Kinds = kinds,
             Dispatch = constructor.Dispatch,
             DefaultNode = constructor.DefaultNode,
+            Assignments = constructor.Assignments,
+            DefaultTokens = constructor.DefaultTokens,
+            PostNodeMutations = constructor.PostNodeMutations,
             Allocation = constructor.Allocation,
             IncrementsTextCount = constructor.IncrementsTextCount,
         };

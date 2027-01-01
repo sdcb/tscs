@@ -38,16 +38,7 @@ internal abstract partial class Node
 
     public int KindValue() => (short)Kind;
 
-    public string KindString()
-    {
-        var value = Kind.ToString();
-        if (value.Length > 0 && (value[0] == '-' || char.IsAsciiDigit(value[0])))
-        {
-            return $"Kind({(short)Kind})";
-        }
-
-        return value;
-    }
+    public string KindString() => KindExtensions.ToGoString(Kind);
 
     public virtual bool ForEachChild(Visitor visitor) => false;
 
@@ -87,6 +78,34 @@ internal abstract partial class Node
     {
         Loc = new TextRange(-1, -1);
         Kind = kind;
+    }
+}
+
+// Mirrors sync/atomic.Uint32 used by CompositeBase.facts in the Go AST.
+internal sealed class AtomicUInt32
+{
+    private uint _value;
+
+    public uint Load() => Volatile.Read(ref _value);
+
+    public void Store(uint value) => Volatile.Write(ref _value, value);
+
+    public uint Swap(uint value) => Interlocked.Exchange(ref _value, value);
+
+    public bool CompareAndSwap(uint oldValue, uint newValue) =>
+        Interlocked.CompareExchange(ref _value, newValue, oldValue) == oldValue;
+
+    public uint Add(uint delta)
+    {
+        while (true)
+        {
+            var oldValue = Volatile.Read(ref _value);
+            var newValue = unchecked(oldValue + delta);
+            if (Interlocked.CompareExchange(ref _value, newValue, oldValue) == oldValue)
+            {
+                return newValue;
+            }
+        }
     }
 }
 

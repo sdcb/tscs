@@ -29,13 +29,17 @@ internal static class Program
         }
 
         var command = args[0];
-        if (command is not ("schema" or "check"))
+        if (command is not ("schema" or "check" or "nodes"))
         {
-            throw new GeneratorException($"Unknown command '{command}'. Expected 'schema' or 'check'.");
+            throw new GeneratorException(
+                $"Unknown command '{command}'. Expected 'schema', 'check', or 'nodes'.");
         }
 
         string? source = null;
-        var output = Path.Combine("generators", "Ast", "Generated");
+        var output = command == "nodes"
+            ? Path.Combine("src", "TypeScriptCS.Core", "Ast", "Generated")
+            : Path.Combine("generators", "Ast", "Generated");
+        var batch = CSharpNodeEmitter.ParserCoreBatch;
         for (var index = 1; index < args.Length; index++)
         {
             switch (args[index])
@@ -45,6 +49,9 @@ internal static class Program
                     break;
                 case "--output":
                     output = NextValue(args, ref index, "--output");
+                    break;
+                case "--batch":
+                    batch = NextValue(args, ref index, "--batch");
                     break;
                 default:
                     throw new GeneratorException($"Unknown option '{args[index]}'.");
@@ -63,6 +70,14 @@ internal static class Program
             Console.WriteLine(
                 $"Ast schema: {schema.Nodes.Count} nodes, {schema.BaseStructures.Count} bases, "
                 + $"{schema.NodeAliases.Count + schema.ListAliases.Count + schema.UnionAliases.Count} aliases -> {Path.GetFullPath(output)}");
+            return 0;
+        }
+
+        if (command == "nodes")
+        {
+            CSharpNodeEmitter.WriteFiles(schema, output, batch);
+            Console.WriteLine(
+                $"Ast nodes ({batch}): generated C# interfaces, nodes, factory, and guards -> {Path.GetFullPath(output)}");
             return 0;
         }
 
@@ -120,5 +135,6 @@ internal static class Program
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  AstGenerator schema --source <upstream/internal/ast> [--output <directory>]");
         Console.Error.WriteLine("  AstGenerator check  --source <upstream/internal/ast> [--output <directory>]");
+        Console.Error.WriteLine("  AstGenerator nodes  --source <upstream/internal/ast> [--output <directory>] [--batch parser-core]");
     }
 }

@@ -62,8 +62,30 @@ internal sealed class ConstructorDefinition
     public List<string> Kinds { get; init; } = new();
     public List<ConstructorDispatch> Dispatch { get; init; } = new();
     public string? DefaultNode { get; init; }
+    public List<FieldAssignment> Assignments { get; init; } = new();
+    public List<DefaultTokenInitialization> DefaultTokens { get; init; } = new();
+    public List<NodeConstructionMutation> PostNodeMutations { get; init; } = new();
     public string Allocation { get; init; } = "";
     public bool IncrementsTextCount { get; init; }
+}
+
+internal sealed class FieldAssignment
+{
+    public string Field { get; init; } = "";
+    public string Expression { get; init; } = "";
+}
+
+internal sealed class DefaultTokenInitialization
+{
+    public string Parameter { get; init; } = "";
+    public string Kind { get; init; } = "";
+}
+
+internal sealed class NodeConstructionMutation
+{
+    public string Field { get; init; } = "";
+    public string Operator { get; init; } = "";
+    public string Expression { get; init; } = "";
 }
 
 internal sealed class ConstructorDispatch

@@ -3287,7 +3287,10 @@
           ],
           "defaultNode": "Token",
           "allocation": "dispatch",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -3515,7 +3518,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -3569,7 +3580,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -3657,7 +3676,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Left",
+              "expression": "left"
+            },
+            {
+              "field": "Right",
+              "expression": "right"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -3730,7 +3761,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -3799,7 +3838,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -3847,7 +3894,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -3952,7 +4002,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "ThenStatement",
+              "expression": "thenStatement"
+            },
+            {
+              "field": "ElseStatement",
+              "expression": "elseStatement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4047,7 +4113,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Statement",
+              "expression": "statement"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4138,7 +4216,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Statement",
+              "expression": "statement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4280,7 +4370,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            },
+            {
+              "field": "Condition",
+              "expression": "condition"
+            },
+            {
+              "field": "Incrementor",
+              "expression": "incrementor"
+            },
+            {
+              "field": "Statement",
+              "expression": "statement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4442,7 +4552,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "AwaitModifier",
+              "expression": "awaitModifier"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Statement",
+              "expression": "statement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4528,7 +4658,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Label",
+              "expression": "label"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4596,7 +4734,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Label",
+              "expression": "label"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4672,7 +4818,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4766,7 +4920,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Statement",
+              "expression": "statement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4864,7 +5030,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "CaseBlock",
+              "expression": "caseBlock"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -4952,7 +5130,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Clauses",
+              "expression": "clauses"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5040,7 +5226,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Statements",
+              "expression": "statements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5113,7 +5311,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Statements",
+              "expression": "statements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5189,7 +5395,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5301,7 +5515,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TryBlock",
+              "expression": "tryBlock"
+            },
+            {
+              "field": "CatchClause",
+              "expression": "catchClause"
+            },
+            {
+              "field": "FinallyBlock",
+              "expression": "finallyBlock"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5411,7 +5641,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "VariableDeclaration",
+              "expression": "variableDeclaration"
+            },
+            {
+              "field": "Block",
+              "expression": "block"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5463,7 +5705,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -5542,7 +5787,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Label",
+              "expression": "label"
+            },
+            {
+              "field": "Statement",
+              "expression": "statement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5614,7 +5871,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5723,7 +5988,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Statements",
+              "expression": "statements"
+            },
+            {
+              "field": "MultiLine",
+              "expression": "multiLine"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5811,7 +6088,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "DeclarationList",
+              "expression": "declarationList"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -5954,7 +6243,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "ExclamationToken",
+              "expression": "exclamationToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6039,7 +6348,21 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Declarations",
+              "expression": "declarations"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "=",
+              "expression": "flags"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -6113,7 +6436,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Elements",
+              "expression": "elements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6280,7 +6611,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "DotDotDotToken",
+              "expression": "dotDotDotToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "QuestionToken",
+              "expression": "questionToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6447,7 +6806,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "DotDotDotToken",
+              "expression": "dotDotDotToken"
+            },
+            {
+              "field": "PropertyName",
+              "expression": "propertyName"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6528,7 +6907,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6734,7 +7121,43 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "AsteriskToken",
+              "expression": "asteriskToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -6903,7 +7326,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "HeritageClauses",
+              "expression": "heritageClauses"
+            },
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7053,7 +7500,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "HeritageClauses",
+              "expression": "heritageClauses"
+            },
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7156,7 +7627,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Token",
+              "expression": "token"
+            },
+            {
+              "field": "Types",
+              "expression": "types"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7307,7 +7790,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "HeritageClauses",
+              "expression": "heritageClauses"
+            },
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7471,7 +7978,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         },
         {
           "name": "NewJSTypeAliasDeclaration",
@@ -7499,7 +8026,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7620,7 +8167,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7746,7 +8305,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7830,7 +8405,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Statements",
+              "expression": "statements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -7878,7 +8461,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -7921,7 +8507,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -8046,7 +8635,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "ImportClause",
+              "expression": "importClause"
+            },
+            {
+              "field": "ModuleSpecifier",
+              "expression": "moduleSpecifier"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         },
         {
           "name": "NewJSImportDeclaration",
@@ -8074,7 +8683,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "ImportClause",
+              "expression": "importClause"
+            },
+            {
+              "field": "ModuleSpecifier",
+              "expression": "moduleSpecifier"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8153,7 +8782,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8230,7 +8867,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8299,7 +8944,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Elements",
+              "expression": "elements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8431,7 +9084,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "IsExportEquals",
+              "expression": "isExportEquals"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8528,7 +9201,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8601,7 +9286,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8670,7 +9363,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Elements",
+              "expression": "elements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8791,7 +9492,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "IsTypeOnly",
+              "expression": "isTypeOnly"
+            },
+            {
+              "field": "PropertyName",
+              "expression": "propertyName"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -8902,7 +9619,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9017,7 +9750,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9195,7 +9944,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9390,7 +10167,39 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9589,7 +10398,39 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9729,7 +10570,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -9878,7 +10735,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -10088,7 +10973,47 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "AsteriskToken",
+              "expression": "asteriskToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -10243,7 +11168,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -10389,7 +11338,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -10455,7 +11428,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10567,7 +11543,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -10611,7 +11599,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10663,7 +11654,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10725,7 +11719,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "TokenFlags",
+              "expression": "tokenFlags \u0026 TokenFlagsStringLiteralFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10782,7 +11788,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "TokenFlags",
+              "expression": "tokenFlags \u0026 TokenFlagsNumericLiteralFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10839,7 +11857,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "TokenFlags",
+              "expression": "tokenFlags \u0026 TokenFlagsNumericLiteralFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10896,7 +11926,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "TokenFlags",
+              "expression": "tokenFlags \u0026 TokenFlagsRegularExpressionLiteralFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -10976,7 +12018,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "TemplateFlags",
+              "expression": "templateFlags \u0026 TokenFlagsTemplateLiteralLikeFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -11112,7 +12166,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "Left",
+              "expression": "left"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "OperatorToken",
+              "expression": "operatorToken"
+            },
+            {
+              "field": "Right",
+              "expression": "right"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11207,7 +12285,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Operator",
+              "expression": "operator"
+            },
+            {
+              "field": "Operand",
+              "expression": "operand"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11286,7 +12376,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Operand",
+              "expression": "operand"
+            },
+            {
+              "field": "Operator",
+              "expression": "operator"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11365,7 +12467,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "AsteriskToken",
+              "expression": "asteriskToken"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11550,7 +12664,44 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "EqualsGreaterThanToken",
+              "expression": "equalsGreaterThanToken"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [
+            {
+              "parameter": "equalsGreaterThanToken",
+              "kind": "KindEqualsGreaterThanToken"
+            }
+          ],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11773,7 +12924,43 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "AsteriskToken",
+              "expression": "asteriskToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "FullSignature",
+              "expression": "fullSignature"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11880,7 +13067,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -11963,7 +13162,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -12108,7 +13319,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Condition",
+              "expression": "condition"
+            },
+            {
+              "field": "QuestionToken",
+              "expression": "questionToken"
+            },
+            {
+              "field": "WhenTrue",
+              "expression": "whenTrue"
+            },
+            {
+              "field": "ColonToken",
+              "expression": "colonToken"
+            },
+            {
+              "field": "WhenFalse",
+              "expression": "whenFalse"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -12241,7 +13476,29 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "QuestionDotToken",
+              "expression": "questionDotToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "|=",
+              "expression": "flags \u0026 NodeFlagsOptionalChain"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -12366,7 +13623,29 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "QuestionDotToken",
+              "expression": "questionDotToken"
+            },
+            {
+              "field": "ArgumentExpression",
+              "expression": "argumentExpression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "|=",
+              "expression": "flags \u0026 NodeFlagsOptionalChain"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -12509,7 +13788,33 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "QuestionDotToken",
+              "expression": "questionDotToken"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            },
+            {
+              "field": "Arguments",
+              "expression": "arguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "|=",
+              "expression": "flags \u0026 NodeFlagsOptionalChain"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -12626,7 +13931,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            },
+            {
+              "field": "Arguments",
+              "expression": "arguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -12729,7 +14050,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "KeywordToken",
+              "expression": "keywordToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -12794,7 +14127,21 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "|=",
+              "expression": "flags \u0026 NodeFlagsOptionalChain"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -12855,7 +14202,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -12942,7 +14297,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Head",
+              "expression": "head"
+            },
+            {
+              "field": "TemplateSpans",
+              "expression": "templateSpans"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13025,7 +14392,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "Literal",
+              "expression": "literal"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13156,7 +14535,33 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Tag",
+              "expression": "tag"
+            },
+            {
+              "field": "QuestionDotToken",
+              "expression": "questionDotToken"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            },
+            {
+              "field": "Template",
+              "expression": "template"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": [
+            {
+              "field": "Flags",
+              "operator": "|=",
+              "expression": "flags \u0026 NodeFlagsOptionalChain"
+            }
+          ]
         }
       ],
       "updaters": [
@@ -13229,7 +14634,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13316,7 +14729,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Elements",
+              "expression": "elements"
+            },
+            {
+              "field": "MultiLine",
+              "expression": "multiLine"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13411,7 +14836,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Properties",
+              "expression": "properties"
+            },
+            {
+              "field": "MultiLine",
+              "expression": "multiLine"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13481,7 +14918,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13611,7 +15056,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13775,7 +15244,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "PostfixToken",
+              "expression": "postfixToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "EqualsToken",
+              "expression": "equalsToken"
+            },
+            {
+              "field": "ObjectAssignmentInitializer",
+              "expression": "objectAssignmentInitializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13856,7 +15353,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13917,7 +15422,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -13978,7 +15491,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14039,7 +15560,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14118,7 +15647,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14178,7 +15719,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -14235,7 +15779,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Types",
+              "expression": "types"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14288,7 +15840,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Types",
+              "expression": "types"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14418,7 +15978,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "CheckType",
+              "expression": "checkType"
+            },
+            {
+              "field": "ExtendsType",
+              "expression": "extendsType"
+            },
+            {
+              "field": "TrueType",
+              "expression": "trueType"
+            },
+            {
+              "field": "FalseType",
+              "expression": "falseType"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14509,7 +16089,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Operator",
+              "expression": "operator"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14570,7 +16162,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeParameter",
+              "expression": "typeParameter"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14631,7 +16231,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "ElementType",
+              "expression": "elementType"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14710,7 +16318,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "ObjectType",
+              "expression": "objectType"
+            },
+            {
+              "field": "IndexType",
+              "expression": "indexType"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14786,7 +16406,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeName",
+              "expression": "typeName"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14877,7 +16509,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14942,7 +16586,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Literal",
+              "expression": "literal"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -14982,7 +16634,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -15072,7 +16727,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "AssertsModifier",
+              "expression": "assertsModifier"
+            },
+            {
+              "field": "ParameterName",
+              "expression": "parameterName"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15167,7 +16838,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Value",
+              "expression": "value"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15276,7 +16959,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Token",
+              "expression": "token"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            },
+            {
+              "field": "MultiLine",
+              "expression": "multiLine"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15348,7 +17047,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "ExprName",
+              "expression": "exprName"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15526,7 +17237,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "ReadonlyToken",
+              "expression": "readonlyToken"
+            },
+            {
+              "field": "TypeParameter",
+              "expression": "typeParameter"
+            },
+            {
+              "field": "NameType",
+              "expression": "nameType"
+            },
+            {
+              "field": "QuestionToken",
+              "expression": "questionToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15615,7 +17354,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Members",
+              "expression": "members"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15676,7 +17423,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Elements",
+              "expression": "elements"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15799,7 +17554,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "DotDotDotToken",
+              "expression": "dotDotDotToken"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "QuestionToken",
+              "expression": "questionToken"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15872,7 +17647,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15933,7 +17716,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -15994,7 +17785,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16104,7 +17903,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16226,7 +18041,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16321,7 +18156,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "RawText",
+              "expression": "rawText"
+            },
+            {
+              "field": "TemplateFlags",
+              "expression": "templateFlags \u0026 TokenFlagsTemplateLiteralLikeFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -16397,7 +18248,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "RawText",
+              "expression": "rawText"
+            },
+            {
+              "field": "TemplateFlags",
+              "expression": "templateFlags \u0026 TokenFlagsTemplateLiteralLikeFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -16473,7 +18340,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "RawText",
+              "expression": "rawText"
+            },
+            {
+              "field": "TemplateFlags",
+              "expression": "templateFlags \u0026 TokenFlagsTemplateLiteralLikeFlags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -16545,7 +18428,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Head",
+              "expression": "head"
+            },
+            {
+              "field": "TemplateSpans",
+              "expression": "templateSpans"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16628,7 +18523,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "Literal",
+              "expression": "literal"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16729,7 +18636,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            },
+            {
+              "field": "IsSpread",
+              "expression": "isSpread"
+            },
+            {
+              "field": "TupleNameSource",
+              "expression": "tupleNameSource"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16790,7 +18713,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16895,7 +18826,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "OpeningElement",
+              "expression": "openingElement"
+            },
+            {
+              "field": "Children",
+              "expression": "children"
+            },
+            {
+              "field": "ClosingElement",
+              "expression": "closingElement"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -16980,7 +18927,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Properties",
+              "expression": "properties"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17067,7 +19022,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Namespace",
+              "expression": "namespace"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17176,7 +19143,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17289,7 +19272,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17402,7 +19401,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "OpeningFragment",
+              "expression": "openingFragment"
+            },
+            {
+              "field": "Children",
+              "expression": "children"
+            },
+            {
+              "field": "ClosingFragment",
+              "expression": "closingFragment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17450,7 +19465,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -17483,7 +19501,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -17571,7 +19592,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Initializer",
+              "expression": "initializer"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17645,7 +19678,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17706,7 +19747,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17785,7 +19834,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "DotDotDotToken",
+              "expression": "dotDotDotToken"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -17869,7 +19930,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "Text",
+              "expression": "text"
+            },
+            {
+              "field": "ContainsOnlyTriviaWhiteSpaces",
+              "expression": "containsOnlyTriviaWhiteSpaces"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -17923,7 +19996,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Children",
+              "expression": "children"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18002,7 +20083,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Comment",
+              "expression": "comment"
+            },
+            {
+              "field": "Tags",
+              "expression": "tags"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18067,7 +20160,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18128,7 +20229,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18189,7 +20298,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18229,7 +20346,10 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -18283,7 +20403,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18344,7 +20472,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18427,7 +20563,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18499,7 +20651,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18604,7 +20768,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Constraint",
+              "expression": "constraint"
+            },
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18699,7 +20883,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18771,7 +20971,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18839,7 +21051,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18907,7 +21131,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -18975,7 +21211,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19043,7 +21291,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19111,7 +21371,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19198,7 +21470,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "NameExpression",
+              "expression": "nameExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19289,7 +21577,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "ClassName",
+              "expression": "className"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19380,7 +21684,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "ClassName",
+              "expression": "className"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19471,7 +21791,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19562,7 +21898,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19653,7 +22005,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19780,7 +22148,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "ImportClause",
+              "expression": "importClause"
+            },
+            {
+              "field": "ModuleSpecifier",
+              "expression": "moduleSpecifier"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19897,7 +22289,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -19992,7 +22404,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -20101,7 +22529,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -20218,7 +22666,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TypeParameters",
+              "expression": "typeParameters"
+            },
+            {
+              "field": "Parameters",
+              "expression": "parameters"
+            },
+            {
+              "field": "Type",
+              "expression": "typeNode"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -20287,7 +22751,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21119,7 +23591,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "fileName",
+              "expression": "opts.FileName"
+            },
+            {
+              "field": "parseOptions",
+              "expression": "opts"
+            },
+            {
+              "field": "text",
+              "expression": "text"
+            },
+            {
+              "field": "Statements",
+              "expression": "statements"
+            },
+            {
+              "field": "EndOfFileToken",
+              "expression": "endOfFileToken"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21304,7 +23800,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "Keyword",
+              "expression": "keyword"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            },
+            {
+              "field": "Body",
+              "expression": "body"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21456,7 +23976,27 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "IsTypeOnly",
+              "expression": "isTypeOnly"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "ModuleReference",
+              "expression": "moduleReference"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21614,7 +24154,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "IsTypeOnly",
+              "expression": "isTypeOnly"
+            },
+            {
+              "field": "ExportClause",
+              "expression": "exportClause"
+            },
+            {
+              "field": "ModuleSpecifier",
+              "expression": "moduleSpecifier"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21752,7 +24316,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "IsTypeOf",
+              "expression": "isTypeOf"
+            },
+            {
+              "field": "Argument",
+              "expression": "argument"
+            },
+            {
+              "field": "Attributes",
+              "expression": "attributes"
+            },
+            {
+              "field": "Qualifier",
+              "expression": "qualifier"
+            },
+            {
+              "field": "TypeArguments",
+              "expression": "typeArguments"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -21885,7 +24473,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "PhaseModifier",
+              "expression": "phaseModifier"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "NamedBindings",
+              "expression": "namedBindings"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22010,7 +24614,23 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "IsTypeOnly",
+              "expression": "isTypeOnly"
+            },
+            {
+              "field": "PropertyName",
+              "expression": "propertyName"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22067,7 +24687,15 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [],
@@ -22132,7 +24760,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22204,7 +24844,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22276,7 +24928,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": true
+          "incrementsTextCount": true,
+          "assignments": [
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "text",
+              "expression": "text"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22412,7 +25076,31 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "arena",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "modifiers",
+              "expression": "modifiers"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "Constraint",
+              "expression": "constraint"
+            },
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "DefaultType",
+              "expression": "defaultType"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22507,7 +25195,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "Expression",
+              "expression": "expression"
+            },
+            {
+              "field": "ThisArg",
+              "expression": "thisArg"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22598,7 +25298,19 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "JSDocPropertyTags",
+              "expression": "jsdocPropertyTags"
+            },
+            {
+              "field": "IsArrayType",
+              "expression": "isArrayType"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [
@@ -22740,7 +25452,35 @@
           "dispatch": [],
           "defaultNode": null,
           "allocation": "heap",
-          "incrementsTextCount": false
+          "incrementsTextCount": false,
+          "assignments": [
+            {
+              "field": "TagName",
+              "expression": "tagName"
+            },
+            {
+              "field": "name",
+              "expression": "name"
+            },
+            {
+              "field": "IsBracketed",
+              "expression": "isBracketed"
+            },
+            {
+              "field": "TypeExpression",
+              "expression": "typeExpression"
+            },
+            {
+              "field": "IsNameFirst",
+              "expression": "isNameFirst"
+            },
+            {
+              "field": "Comment",
+              "expression": "comment"
+            }
+          ],
+          "defaultTokens": [],
+          "postNodeMutations": []
         }
       ],
       "updaters": [

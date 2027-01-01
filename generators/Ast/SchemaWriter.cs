@@ -160,6 +160,25 @@ internal static class SchemaWriter
                     flags.Add("increments textCount");
                 }
 
+                if (constructor.Assignments.Count > 0)
+                {
+                    flags.Add(
+                        "assigns: "
+                        + string.Join(
+                            "; ",
+                            constructor.Assignments.Select(item => $"{item.Field}={item.Expression}")));
+                }
+
+                foreach (var defaultToken in constructor.DefaultTokens)
+                {
+                    flags.Add($"default {defaultToken.Parameter} -> {defaultToken.Kind}");
+                }
+
+                foreach (var mutation in constructor.PostNodeMutations)
+                {
+                    flags.Add($"post node.{mutation.Field} {mutation.Operator} {mutation.Expression}");
+                }
+
                 if (constructor.Dispatch.Count > 0)
                 {
                     flags.Add(
@@ -354,6 +373,37 @@ internal static class SchemaWriter
 
             writer.WriteString("allocation", constructor.Allocation);
             writer.WriteBoolean("incrementsTextCount", constructor.IncrementsTextCount);
+            writer.WriteStartArray("assignments");
+            foreach (var assignment in constructor.Assignments)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("field", assignment.Field);
+                writer.WriteString("expression", assignment.Expression);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("defaultTokens");
+            foreach (var defaultToken in constructor.DefaultTokens)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("parameter", defaultToken.Parameter);
+                writer.WriteString("kind", defaultToken.Kind);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("postNodeMutations");
+            foreach (var mutation in constructor.PostNodeMutations)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("field", mutation.Field);
+                writer.WriteString("operator", mutation.Operator);
+                writer.WriteString("expression", mutation.Expression);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
             writer.WriteEndObject();
         }
 

@@ -18,12 +18,14 @@ Run from the repository root with a read-only upstream source directory:
 ```powershell
 dotnet run --project generators/Ast/AstGenerator.csproj -- schema --source .reference/TypeScript/tsc/internal/ast --output generators/Ast/Generated
 dotnet run --project generators/Ast/AstGenerator.csproj -- check --source .reference/TypeScript/tsc/internal/ast --output generators/Ast/Generated
+dotnet run --project generators/Ast/AstGenerator.csproj -- nodes --source .reference/TypeScript/tsc/internal/ast --output src/TypeScriptCS.Core/Ast/Generated --batch parser-core
 ```
 
 `schema` writes two UTF-8 files with LF line endings:
 
 - `Generated/ast-schema.json`: complete machine-readable inventory of the 193
   concrete node structs, 36 base structures, aliases, constructors, guards,
+  assignable fields, default-token initialization, post-creation mutations,
   child traversal order, allocation class, and text-count effects.
 - `Generated/NODE_STRUCTURES.md`: the same complete structure inventory in a
   reviewable form.
@@ -31,6 +33,26 @@ dotnet run --project generators/Ast/AstGenerator.csproj -- check --source .refer
 `check` parses the upstream Go source without writing files and fails if either
 generated file is missing or differs byte-for-byte. Exit code `2` reports an
 input or usage error; exit code `1` reports generated output drift.
+
+`nodes` emits a compiler-ready C# slice into `Ast/Generated`:
+
+- `AstNodeInterfaces.g.cs`: the transitive Go base-structure closure as C#
+  interfaces with shared field contracts;
+- `CoreNodeTypes.g.cs`: concrete nodes with effective fields flattened in Go
+  layout order and generated `ForEachChild` traversals;
+- `CoreNodeFactory.g.cs`: `New*` constructors, TokenFlags masks, text-count
+  updates, default-token creation, post-`NewNode` flag mutations, kind
+  validation, and the complete `NewToken` dispatch;
+- `CoreNodeGuards.g.cs`: the slice's node-based `Is*` guards in the existing
+  `Ast` partial class, excluding the 52 Kind-only predicates already owned by
+  `KindPredicates.cs`.
+
+The current `parser-core` batch covers Token dispatch and the fundamental
+name/literal/expression nodes. Binder-owned fields typed as `*FlowNode`,
+`*Symbol`, or `SymbolTable` are listed in generated comments as deferred until
+those real contracts exist in the main project; no placeholder types or
+properties are emitted. `CommentDirective` and `CommentRange` are not part of
+the AST generator because the Scanner slice owns them.
 
 The local `.gitattributes` keeps the generator's text files at LF on checkout
 so generated-output checks are identical on Windows and Linux.
@@ -48,6 +70,8 @@ Every concrete structure records:
 - every `New*` constructor signature, allowed kind set, arena/heap/dispatch
   allocation class, and whether it increments `textCount`; `NewToken` also
   records the kind-to-concrete-node switch cases and default `Token` target;
+  data-field assignments, default token arguments, and mutations performed
+  after `newNode` are preserved as separate ordered entries;
 - every `Update*` function name;
 - every `Is*` guard and its kind set;
 - `ForEachChild` child order, or the hand-written delegate name when traversal
@@ -58,18 +82,21 @@ used to generate them. Hard count checks in the reader reject partial parses.
 
 ## Node generation interface
 
-The first compiled slice is `src/TypeScriptCS.Core/Ast/Node.cs`. It provides the
+The shared foundation is `src/TypeScriptCS.Core/Ast/Node.cs`. It provides the
 shared `Node` object identity (`ReferenceEquals`), `Kind`, `NodeFlags`,
 `TextRange`, parent link, atomic `UInt64` ID cell, UTF-8 byte `Pos()`/`End()`,
 `NodeList`, `ModifierList`, `NodeFactoryHooks`, and the factory/core hook and
 clone order. Concrete node classes and accessor dispatch will be emitted into
-`src/TypeScriptCS.Core/Ast/Generated/` from the JSON schema in the next slice.
+`src/TypeScriptCS.Core/Ast/Generated/` from the parsed schema as batches are
+completed.
 
 The emitter consumes schema entries rather than the Go files directly. A node
 class must:
 
 1. derive from `Node`, call the protected constructor, and expose PascalCase
-   properties for every effective field while retaining the Go field order;
+   properties for every resolved effective field while retaining Go field
+   order (the current parser-core batch defers only binder/flow fields whose
+   `*FlowNode`, `*Symbol`, or `SymbolTable` contracts are not yet ported);
 2. receive its `Kind` only through `NodeFactory.NewNode` so `OnCreate` fires
    after fields are populated and `Loc` starts at `(-1, -1)`;
 3. preserve reference identity in `New*`, `Update*`, `Clone`, and `NodeList`
@@ -81,22 +108,24 @@ class must:
 
 ## External contracts needed by the node emitter
 
-The current foundation compiles against only these agreed Core/Ast names:
+The current foundation and parser-core slice compile against these real main
+project contracts:
 
 - `TypeScriptCS.Core.TextRange(int Pos, int End)` with `Pos` and `End`;
 - `TypeScriptCS.Ast.Kind` (`short`) with `Kind.SourceFile` for `Node.Contains`;
-- `TypeScriptCS.Ast.NodeFlags` and `TypeScriptCS.Ast.ModifierFlags`;
-- `System.Action<T>` and `System.Threading.Interlocked` from the framework.
+- `TypeScriptCS.Ast.NodeFlags`, `ModifierFlags`, and `TokenFlags`;
+- the generated Go `Kind` name table through `KindExtensions.ToGoString`;
+- `System.Action<T>` and `System.Threading.Interlocked` from the framework;
+- the existing `Ast.KindPredicates` methods used by factory kind validation
+  (`IsTokenKind`, `IsKeywordExpressionKind`, and `IsKeywordTypeKind`).
 
-Full node/accessor emission additionally needs the following contracts before
-it can be compiled without placeholders:
+Remaining batches and accessor emission additionally need:
 
-- `Ast.TokenFlags`, `Ast.ModifierFlags` values, `ModifiersToFlags`, and the full
-  `Ast.Kind` member names for constructors and `Is*` guards;
+- `ModifiersToFlags` for `NewModifierList`;
 - `Symbol`, `FlowNode`, and `SymbolTable` types used by declaration, flow, and
-  locals-container base fields (including `Facts` width if `SubtreeFacts` is
-  emitted as `uint`);
-- the node visitor interface for `VisitEachChild` and its typed child hooks;
+  locals-container base fields;
+- the node visitor contract for `VisitEachChild` and its typed child hooks,
+  plus `Update*`/`Clone` emission from the constructor metadata;
 - `SourceFileParseOptions`, diagnostics, path, span-map, and source-file cache
   types referenced by the hand-written `SourceFile` fields;
 - the lazy node-ID utility that assigns IDs through

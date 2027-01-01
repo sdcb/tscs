@@ -675,7 +675,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `FlowNodeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Text: string`
 - Constructors:
-  - `NewIdentifier(text string) -> *Node` [arena, increments textCount]
+  - `NewIdentifier(text string) -> *Node` [arena, increments textCount, assigns: Text=text]
 - Updaters: none
 - Guards: `IsIdentifier` -> `KindIdentifier`
 - Child order: none
@@ -687,7 +687,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`
 - Effective fields: `Text: string`
 - Constructors:
-  - `NewPrivateIdentifier(text string) -> *Node` [heap, increments textCount]
+  - `NewPrivateIdentifier(text string) -> *Node` [heap, increments textCount, assigns: Text=text]
 - Updaters: none
 - Guards: `IsPrivateIdentifier` -> `KindPrivateIdentifier`
 - Child order: none
@@ -699,7 +699,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Left: *EntityName`, `Right: *MemberName`
 - Constructors:
-  - `NewQualifiedName(left *EntityName, right *MemberName) -> *Node` [heap]
+  - `NewQualifiedName(left *EntityName, right *MemberName) -> *Node` [heap, assigns: Left=left; Right=right]
 - Updaters: `UpdateQualifiedName`
 - Guards: `IsQualifiedName` -> `KindQualifiedName`
 - Child order: `visit(node.Left)` -> `visit(node.Right)`
@@ -711,7 +711,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`
 - Constructors:
-  - `NewComputedPropertyName(expression *Expression) -> *Node` [heap]
+  - `NewComputedPropertyName(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateComputedPropertyName`
 - Guards: `IsComputedPropertyName` -> `KindComputedPropertyName`
 - Child order: `visit(node.Expression)`
@@ -723,7 +723,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Expression: *LeftHandSideExpression`
 - Constructors:
-  - `NewDecorator(expression *LeftHandSideExpression) -> *Node` [heap]
+  - `NewDecorator(expression *LeftHandSideExpression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateDecorator`
 - Guards: `IsDecorator` -> `KindDecorator`
 - Child order: `visit(node.Expression)`
@@ -747,7 +747,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `ThenStatement: *Statement`, `ElseStatement: *Statement` (optional)
 - Constructors:
-  - `NewIfStatement(expression *Expression, thenStatement *Statement, elseStatement *Statement) -> *Node` [arena]
+  - `NewIfStatement(expression *Expression, thenStatement *Statement, elseStatement *Statement) -> *Node` [arena, assigns: Expression=expression; ThenStatement=thenStatement; ElseStatement=elseStatement]
 - Updaters: `UpdateIfStatement`
 - Guards: `IsIfStatement` -> `KindIfStatement`
 - Child order: `visit(node.Expression)` -> `visit(node.ThenStatement)` -> `visit(node.ElseStatement)`
@@ -759,7 +759,7 @@ Source: `ast_generated.go`
 - Embeds: `IterationStatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Statement: *Statement` [from IterationStatementBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`
 - Constructors:
-  - `NewDoStatement(statement *Statement, expression *Expression) -> *Node` [heap]
+  - `NewDoStatement(statement *Statement, expression *Expression) -> *Node` [heap, assigns: Statement=statement; Expression=expression]
 - Updaters: `UpdateDoStatement`
 - Guards: `IsDoStatement` -> `KindDoStatement`
 - Child order: `visit(node.Statement)` -> `visit(node.Expression)`
@@ -771,7 +771,7 @@ Source: `ast_generated.go`
 - Embeds: `IterationStatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Statement: *Statement` [from IterationStatementBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`
 - Constructors:
-  - `NewWhileStatement(expression *Expression, statement *Statement) -> *Node` [heap]
+  - `NewWhileStatement(expression *Expression, statement *Statement) -> *Node` [heap, assigns: Expression=expression; Statement=statement]
 - Updaters: `UpdateWhileStatement`
 - Guards: `IsWhileStatement` -> `KindWhileStatement`
 - Child order: `visit(node.Expression)` -> `visit(node.Statement)`
@@ -783,7 +783,7 @@ Source: `ast_generated.go`
 - Embeds: `IterationStatementBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Statement: *Statement` [from IterationStatementBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `Initializer: *ForInitializer` (optional), `Condition: *Expression` (optional), `Incrementor: *Expression` (optional)
 - Constructors:
-  - `NewForStatement(initializer *ForInitializer, condition *Expression, incrementor *Expression, statement *Statement) -> *Node` [heap]
+  - `NewForStatement(initializer *ForInitializer, condition *Expression, incrementor *Expression, statement *Statement) -> *Node` [heap, assigns: Initializer=initializer; Condition=condition; Incrementor=incrementor; Statement=statement]
 - Updaters: `UpdateForStatement`
 - Guards: `IsForStatement` -> `KindForStatement`
 - Child order: `visit(node.Initializer)` -> `visit(node.Condition)` -> `visit(node.Incrementor)` -> `visit(node.Statement)`
@@ -795,7 +795,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `AwaitModifier: *AwaitKeyword` (optional), `Initializer: *ForInitializer`, `Expression: *Expression`, `Statement: *Statement`
 - Constructors:
-  - `NewForInOrOfStatement(kind Kind, awaitModifier *AwaitKeyword, initializer *ForInitializer, expression *Expression, statement *Statement) -> *Node` [heap]
+  - `NewForInOrOfStatement(kind Kind, awaitModifier *AwaitKeyword, initializer *ForInitializer, expression *Expression, statement *Statement) -> *Node` [heap, assigns: AwaitModifier=awaitModifier; Initializer=initializer; Expression=expression; Statement=statement]
 - Updaters: `UpdateForInOrOfStatement`
 - Guards: `IsForInStatement` -> `KindForInStatement`; `IsForOfStatement` -> `KindForOfStatement`
 - Child order: `visit(node.AwaitModifier)` -> `visit(node.Initializer)` -> `visit(node.Expression)` -> `visit(node.Statement)`
@@ -807,7 +807,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Label: *IdentifierNode` (optional)
 - Constructors:
-  - `NewBreakStatement(label *IdentifierNode) -> *Node` [heap]
+  - `NewBreakStatement(label *IdentifierNode) -> *Node` [heap, assigns: Label=label]
 - Updaters: `UpdateBreakStatement`
 - Guards: `IsBreakStatement` -> `KindBreakStatement`
 - Child order: `visit(node.Label)`
@@ -819,7 +819,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Label: *IdentifierNode` (optional)
 - Constructors:
-  - `NewContinueStatement(label *IdentifierNode) -> *Node` [heap]
+  - `NewContinueStatement(label *IdentifierNode) -> *Node` [heap, assigns: Label=label]
 - Updaters: `UpdateContinueStatement`
 - Guards: `IsContinueStatement` -> `KindContinueStatement`
 - Child order: `visit(node.Label)`
@@ -831,7 +831,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression` (optional)
 - Constructors:
-  - `NewReturnStatement(expression *Expression) -> *Node` [arena]
+  - `NewReturnStatement(expression *Expression) -> *Node` [arena, assigns: Expression=expression]
 - Updaters: `UpdateReturnStatement`
 - Guards: `IsReturnStatement` -> `KindReturnStatement`
 - Child order: `visit(node.Expression)`
@@ -843,7 +843,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `Statement: *Statement`
 - Constructors:
-  - `NewWithStatement(expression *Expression, statement *Statement) -> *Node` [heap]
+  - `NewWithStatement(expression *Expression, statement *Statement) -> *Node` [heap, assigns: Expression=expression; Statement=statement]
 - Updaters: `UpdateWithStatement`
 - Guards: `IsWithStatement` -> `KindWithStatement`
 - Child order: `visit(node.Expression)` -> `visit(node.Statement)`
@@ -855,7 +855,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `CaseBlock: *CaseBlockNode`
 - Constructors:
-  - `NewSwitchStatement(expression *Expression, caseBlock *CaseBlockNode) -> *Node` [heap]
+  - `NewSwitchStatement(expression *Expression, caseBlock *CaseBlockNode) -> *Node` [heap, assigns: Expression=expression; CaseBlock=caseBlock]
 - Updaters: `UpdateSwitchStatement`
 - Guards: `IsSwitchStatement` -> `KindSwitchStatement`
 - Child order: `visit(node.Expression)` -> `visit(node.CaseBlock)`
@@ -867,7 +867,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `Clauses: *CaseClausesList`
 - Constructors:
-  - `NewCaseBlock(clauses *CaseClausesList) -> *Node` [heap]
+  - `NewCaseBlock(clauses *CaseClausesList) -> *Node` [heap, assigns: Clauses=clauses]
 - Updaters: `UpdateCaseBlock`
 - Guards: `IsCaseBlock` -> `KindCaseBlock`
 - Child order: `visitNodeList(node.Clauses)`
@@ -879,7 +879,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CaseOrDefaultClauseBase`, `CompositeBase`
 - Effective fields: `Statements: *StatementList` [from CaseOrDefaultClauseBase], `FallthroughFlowNode: *FlowNode` [from CaseOrDefaultClauseBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`
 - Constructors:
-  - `NewCaseClause(expression *Expression, statements *StatementList) -> *Node` [heap]
+  - `NewCaseClause(expression *Expression, statements *StatementList) -> *Node` [heap, assigns: Expression=expression; Statements=statements]
 - Updaters: `UpdateCaseClause`
 - Guards: `IsCaseClause` -> `KindCaseClause`
 - Child order: `visit(node.Expression)` -> `visitNodeList(node.Statements)`
@@ -891,7 +891,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CaseOrDefaultClauseBase`, `CompositeBase`
 - Effective fields: `Statements: *StatementList` [from CaseOrDefaultClauseBase], `FallthroughFlowNode: *FlowNode` [from CaseOrDefaultClauseBase], `facts: atomic.Uint32` [from CompositeBase]
 - Constructors:
-  - `NewDefaultClause(statements *StatementList) -> *Node` [heap]
+  - `NewDefaultClause(statements *StatementList) -> *Node` [heap, assigns: Statements=statements]
 - Updaters: `UpdateDefaultClause`
 - Guards: `IsDefaultClause` -> `KindDefaultClause`
 - Child order: `visitNodeList(node.Statements)`
@@ -903,7 +903,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`
 - Constructors:
-  - `NewThrowStatement(expression *Expression) -> *Node` [heap]
+  - `NewThrowStatement(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateThrowStatement`
 - Guards: `IsThrowStatement` -> `KindThrowStatement`
 - Child order: `visit(node.Expression)`
@@ -915,7 +915,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `TryBlock: *BlockNode`, `CatchClause: *CatchClauseNode` (optional), `FinallyBlock: *BlockNode` (optional)
 - Constructors:
-  - `NewTryStatement(tryBlock *BlockNode, catchClause *CatchClauseNode, finallyBlock *BlockNode) -> *Node` [heap]
+  - `NewTryStatement(tryBlock *BlockNode, catchClause *CatchClauseNode, finallyBlock *BlockNode) -> *Node` [heap, assigns: TryBlock=tryBlock; CatchClause=catchClause; FinallyBlock=finallyBlock]
 - Updaters: `UpdateTryStatement`
 - Guards: `IsTryStatement` -> `KindTryStatement`
 - Child order: `visit(node.TryBlock)` -> `visit(node.CatchClause)` -> `visit(node.FinallyBlock)`
@@ -927,7 +927,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `VariableDeclaration: *VariableDeclarationNode` (optional), `Block: *BlockNode`
 - Constructors:
-  - `NewCatchClause(variableDeclaration *VariableDeclarationNode, block *BlockNode) -> *Node` [heap]
+  - `NewCatchClause(variableDeclaration *VariableDeclarationNode, block *BlockNode) -> *Node` [heap, assigns: VariableDeclaration=variableDeclaration; Block=block]
 - Updaters: `UpdateCatchClause`
 - Guards: `IsCatchClause` -> `KindCatchClause`
 - Child order: `visit(node.VariableDeclaration)` -> `visit(node.Block)`
@@ -951,7 +951,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Label: *IdentifierNode`, `Statement: *Statement`
 - Constructors:
-  - `NewLabeledStatement(label *IdentifierNode, statement *Statement) -> *Node` [heap]
+  - `NewLabeledStatement(label *IdentifierNode, statement *Statement) -> *Node` [heap, assigns: Label=label; Statement=statement]
 - Updaters: `UpdateLabeledStatement`
 - Guards: `IsLabeledStatement` -> `KindLabeledStatement`
 - Child order: `visit(node.Label)` -> `visit(node.Statement)`
@@ -963,7 +963,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Expression: *Expression`
 - Constructors:
-  - `NewExpressionStatement(expression *Expression) -> *Node` [arena]
+  - `NewExpressionStatement(expression *Expression) -> *Node` [arena, assigns: Expression=expression]
 - Updaters: `UpdateExpressionStatement`
 - Guards: `IsExpressionStatement` -> `KindExpressionStatement`
 - Child order: `visit(node.Expression)`
@@ -975,7 +975,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `Statements: *StatementList`, `MultiLine: bool`
 - Constructors:
-  - `NewBlock(statements *StatementList, multiLine bool) -> *Node` [arena]
+  - `NewBlock(statements *StatementList, multiLine bool) -> *Node` [arena, assigns: Statements=statements; MultiLine=multiLine]
 - Updaters: `UpdateBlock`
 - Guards: `IsBlock` -> `KindBlock`
 - Child order: `visitNodeList(node.Statements)`
@@ -987,7 +987,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `DeclarationList: *VariableDeclarationListNode`
 - Constructors:
-  - `NewVariableStatement(modifiers *ModifierList, declarationList *VariableDeclarationListNode) -> *Node` [arena]
+  - `NewVariableStatement(modifiers *ModifierList, declarationList *VariableDeclarationListNode) -> *Node` [arena, assigns: modifiers=modifiers; DeclarationList=declarationList]
 - Updaters: `UpdateVariableStatement`
 - Guards: `IsVariableStatement` -> `KindVariableStatement`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.DeclarationList)`
@@ -999,7 +999,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `facts: atomic.Uint32` [from CompositeBase], `name: *BindingName`, `ExclamationToken: *ExclamationToken` (optional), `Type: *TypeNode` (optional), `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewVariableDeclaration(name *BindingName, exclamationToken *ExclamationToken, typeNode *TypeNode, initializer *Expression) -> *Node` [arena]
+  - `NewVariableDeclaration(name *BindingName, exclamationToken *ExclamationToken, typeNode *TypeNode, initializer *Expression) -> *Node` [arena, assigns: name=name; ExclamationToken=exclamationToken; Type=typeNode; Initializer=initializer]
 - Updaters: `UpdateVariableDeclaration`
 - Guards: `IsVariableDeclaration` -> `KindVariableDeclaration`
 - Child order: `visit(node.name)` -> `visit(node.ExclamationToken)` -> `visit(node.Type)` -> `visit(node.Initializer)`
@@ -1011,7 +1011,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Declarations: *VariableDeclarationNodeList`
 - Constructors:
-  - `NewVariableDeclarationList(declarations *VariableDeclarationNodeList, flags NodeFlags) -> *Node` [arena]
+  - `NewVariableDeclarationList(declarations *VariableDeclarationNodeList, flags NodeFlags) -> *Node` [arena, assigns: Declarations=declarations, post node.Flags = flags]
 - Updaters: `UpdateVariableDeclarationList`
 - Guards: `IsVariableDeclarationList` -> `KindVariableDeclarationList`
 - Child order: `visitNodeList(node.Declarations)`
@@ -1023,7 +1023,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Elements: *BindingElementList`
 - Constructors:
-  - `NewBindingPattern(kind Kind, elements *BindingElementList) -> *Node` [heap]
+  - `NewBindingPattern(kind Kind, elements *BindingElementList) -> *Node` [heap, assigns: Elements=elements]
 - Updaters: `UpdateBindingPattern`
 - Guards: `IsObjectBindingPattern` -> `KindObjectBindingPattern`; `IsArrayBindingPattern` -> `KindArrayBindingPattern`
 - Child order: `visitNodeList(node.Elements)`
@@ -1035,7 +1035,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `DotDotDotToken: *DotDotDotToken` (optional), `name: *BindingName`, `QuestionToken: *QuestionToken` (optional), `Type: *TypeNode` (optional), `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewParameterDeclaration(modifiers *ModifierList, dotDotDotToken *DotDotDotToken, name *BindingName, questionToken *QuestionToken, typeNode *TypeNode, initializer *Expression) -> *Node` [arena]
+  - `NewParameterDeclaration(modifiers *ModifierList, dotDotDotToken *DotDotDotToken, name *BindingName, questionToken *QuestionToken, typeNode *TypeNode, initializer *Expression) -> *Node` [arena, assigns: modifiers=modifiers; DotDotDotToken=dotDotDotToken; name=name; QuestionToken=questionToken; Type=typeNode; Initializer=initializer]
 - Updaters: `UpdateParameterDeclaration`
 - Guards: `IsParameterDeclaration` -> `KindParameter`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.DotDotDotToken)` -> `visit(node.name)` -> `visit(node.QuestionToken)` -> `visit(node.Type)` -> `visit(node.Initializer)`
@@ -1047,7 +1047,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `DotDotDotToken: *DotDotDotToken` (optional), `PropertyName: *PropertyName` (optional), `name: *BindingName` (optional), `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewBindingElement(dotDotDotToken *DotDotDotToken, propertyName *PropertyName, name *BindingName, initializer *Expression) -> *Node` [heap]
+  - `NewBindingElement(dotDotDotToken *DotDotDotToken, propertyName *PropertyName, name *BindingName, initializer *Expression) -> *Node` [heap, assigns: DotDotDotToken=dotDotDotToken; PropertyName=propertyName; name=name; Initializer=initializer]
 - Updaters: `UpdateBindingElement`
 - Guards: `IsBindingElement` -> `KindBindingElement`
 - Child order: `visit(node.DotDotDotToken)` -> `visit(node.PropertyName)` -> `visit(node.name)` -> `visit(node.Initializer)`
@@ -1059,7 +1059,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ModifiersBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase]
 - Constructors:
-  - `NewMissingDeclaration(modifiers *ModifierList) -> *Node` [heap]
+  - `NewMissingDeclaration(modifiers *ModifierList) -> *Node` [heap, assigns: modifiers=modifiers]
 - Updaters: `UpdateMissingDeclaration`
 - Guards: `IsMissingDeclaration` -> `KindMissingDeclaration`
 - Child order: `visitModifiers(node.modifiers)`
@@ -1071,7 +1071,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`, `FunctionLikeWithBodyBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `facts: atomic.Uint32` [from CompositeBase], `name: *IdentifierNode` (optional), `ReturnFlowNode: *FlowNode`
 - Constructors:
-  - `NewFunctionDeclaration(modifiers *ModifierList, asteriskToken *AsteriskToken, name *IdentifierNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [arena]
+  - `NewFunctionDeclaration(modifiers *ModifierList, asteriskToken *AsteriskToken, name *IdentifierNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [arena, assigns: modifiers=modifiers; AsteriskToken=asteriskToken; name=name; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateFunctionDeclaration`
 - Guards: `IsFunctionDeclaration` -> `KindFunctionDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.AsteriskToken)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1083,7 +1083,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ClassLikeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `name: *IdentifierNode` (optional) [from ClassLikeBase], `TypeParameters: *TypeParameterList` (optional) [from ClassLikeBase], `HeritageClauses: *HeritageClauseList` (optional) [from ClassLikeBase], `Members: *ClassElementList` [from ClassLikeBase]
 - Constructors:
-  - `NewClassDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *ClassElementList) -> *Node` [heap]
+  - `NewClassDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *ClassElementList) -> *Node` [heap, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; HeritageClauses=heritageClauses; Members=members]
 - Updaters: `UpdateClassDeclaration`
 - Guards: `IsClassDeclaration` -> `KindClassDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.HeritageClauses)` -> `visitNodeList(node.Members)`
@@ -1095,7 +1095,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `DeclarationBase`, `ClassLikeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `name: *IdentifierNode` (optional) [from ClassLikeBase], `TypeParameters: *TypeParameterList` (optional) [from ClassLikeBase], `HeritageClauses: *HeritageClauseList` (optional) [from ClassLikeBase], `Members: *ClassElementList` [from ClassLikeBase]
 - Constructors:
-  - `NewClassExpression(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *ClassElementList) -> *Node` [heap]
+  - `NewClassExpression(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *ClassElementList) -> *Node` [heap, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; HeritageClauses=heritageClauses; Members=members]
 - Updaters: `UpdateClassExpression`
 - Guards: `IsClassExpression` -> `KindClassExpression`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.HeritageClauses)` -> `visitNodeList(node.Members)`
@@ -1107,7 +1107,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Token: Kind`, `Types: *HeritageClauseElementList`
 - Constructors:
-  - `NewHeritageClause(token Kind, types *HeritageClauseElementList) -> *Node` [arena]
+  - `NewHeritageClause(token Kind, types *HeritageClauseElementList) -> *Node` [arena, assigns: Token=token; Types=types]
 - Updaters: `UpdateHeritageClause`
 - Guards: `IsHeritageClause` -> `KindHeritageClause`
 - Child order: `visitNodeList(node.Types)`
@@ -1119,7 +1119,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeSyntaxBase`, `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *IdentifierNode`, `TypeParameters: *TypeParameterList` (optional), `HeritageClauses: *HeritageClauseList` (optional), `Members: *TypeElementList`
 - Constructors:
-  - `NewInterfaceDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *TypeElementList) -> *Node` [arena]
+  - `NewInterfaceDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, heritageClauses *HeritageClauseList, members *TypeElementList) -> *Node` [arena, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; HeritageClauses=heritageClauses; Members=members]
 - Updaters: `UpdateInterfaceDeclaration`
 - Guards: `IsInterfaceDeclaration` -> `KindInterfaceDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.HeritageClauses)` -> `visitNodeList(node.Members)`
@@ -1131,8 +1131,8 @@ Source: `ast_generated.go`
 - Embeds: `TypeSyntaxBase`, `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`, `LocalsContainerBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `name: *IdentifierNode`, `TypeParameters: *TypeParameterList` (optional), `Type: *TypeNode`
 - Constructors:
-  - `NewTypeAliasDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, typeNode *TypeNode) -> *Node` [arena]
-  - `NewJSTypeAliasDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, typeNode *TypeNode) -> *Node` [arena]
+  - `NewTypeAliasDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, typeNode *TypeNode) -> *Node` [arena, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; Type=typeNode]
+  - `NewJSTypeAliasDeclaration(modifiers *ModifierList, name *IdentifierNode, typeParameters *TypeParameterList, typeNode *TypeNode) -> *Node` [arena, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; Type=typeNode]
 - Updaters: `UpdateTypeAliasDeclaration`
 - Guards: `IsTypeAliasDeclaration` -> `KindTypeAliasDeclaration`; `IsJSTypeAliasDeclaration` -> `KindJSTypeAliasDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visit(node.Type)`
@@ -1144,7 +1144,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `facts: atomic.Uint32` [from CompositeBase], `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewEnumMember(name *PropertyName, initializer *Expression) -> *Node` [heap]
+  - `NewEnumMember(name *PropertyName, initializer *Expression) -> *Node` [heap, assigns: name=name; Initializer=initializer]
 - Updaters: `UpdateEnumMember`
 - Guards: `IsEnumMember` -> `KindEnumMember`
 - Child order: `visit(node.name)` -> `visit(node.Initializer)`
@@ -1156,7 +1156,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `name: *IdentifierNode`, `Members: *EnumMemberList`
 - Constructors:
-  - `NewEnumDeclaration(modifiers *ModifierList, name *IdentifierNode, members *EnumMemberList) -> *Node` [heap]
+  - `NewEnumDeclaration(modifiers *ModifierList, name *IdentifierNode, members *EnumMemberList) -> *Node` [heap, assigns: modifiers=modifiers; name=name; Members=members]
 - Updaters: `UpdateEnumDeclaration`
 - Guards: `IsEnumDeclaration` -> `KindEnumDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.Members)`
@@ -1168,7 +1168,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Statements: *StatementList`
 - Constructors:
-  - `NewModuleBlock(statements *StatementList) -> *Node` [heap]
+  - `NewModuleBlock(statements *StatementList) -> *Node` [heap, assigns: Statements=statements]
 - Updaters: `UpdateModuleBlock`
 - Guards: `IsModuleBlock` -> `KindModuleBlock`
 - Child order: `visitNodeList(node.Statements)`
@@ -1204,8 +1204,8 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `ModifiersBase`, `CompositeBase`, `DeclarationBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `Symbol: *Symbol` [from DeclarationBase], `ImportClause: *ImportClauseNode` (optional), `ModuleSpecifier: *Expression`, `Attributes: *ImportAttributesNode` (optional)
 - Constructors:
-  - `NewImportDeclaration(modifiers *ModifierList, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap]
-  - `NewJSImportDeclaration(modifiers *ModifierList, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap]
+  - `NewImportDeclaration(modifiers *ModifierList, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap, assigns: modifiers=modifiers; ImportClause=importClause; ModuleSpecifier=moduleSpecifier; Attributes=attributes]
+  - `NewJSImportDeclaration(modifiers *ModifierList, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap, assigns: modifiers=modifiers; ImportClause=importClause; ModuleSpecifier=moduleSpecifier; Attributes=attributes]
 - Updaters: `UpdateImportDeclaration`
 - Guards: `IsImportDeclaration` -> `KindImportDeclaration`; `IsJSImportDeclaration` -> `KindJSImportDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.ImportClause)` -> `visit(node.ModuleSpecifier)` -> `visit(node.Attributes)`
@@ -1217,7 +1217,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewExternalModuleReference(expression *Expression) -> *Node` [heap]
+  - `NewExternalModuleReference(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateExternalModuleReference`
 - Guards: `IsExternalModuleReference` -> `KindExternalModuleReference`
 - Child order: `visit(node.Expression)`
@@ -1229,7 +1229,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `name: *IdentifierNode`
 - Constructors:
-  - `NewNamespaceImport(name *IdentifierNode) -> *Node` [heap]
+  - `NewNamespaceImport(name *IdentifierNode) -> *Node` [heap, assigns: name=name]
 - Updaters: `UpdateNamespaceImport`
 - Guards: `IsNamespaceImport` -> `KindNamespaceImport`
 - Child order: `visit(node.name)`
@@ -1241,7 +1241,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Elements: *ImportSpecifierList`
 - Constructors:
-  - `NewNamedImports(elements *ImportSpecifierList) -> *Node` [heap]
+  - `NewNamedImports(elements *ImportSpecifierList) -> *Node` [heap, assigns: Elements=elements]
 - Updaters: `UpdateNamedImports`
 - Guards: `IsNamedImports` -> `KindNamedImports`
 - Child order: `visitNodeList(node.Elements)`
@@ -1253,7 +1253,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `IsExportEquals: bool`, `Type: *TypeNode` (optional), `Expression: *Expression`
 - Constructors:
-  - `NewExportAssignment(modifiers *ModifierList, isExportEquals bool, typeNode *TypeNode, expression *Expression) -> *Node` [heap]
+  - `NewExportAssignment(modifiers *ModifierList, isExportEquals bool, typeNode *TypeNode, expression *Expression) -> *Node` [heap, assigns: modifiers=modifiers; IsExportEquals=isExportEquals; Type=typeNode; Expression=expression]
 - Updaters: `UpdateExportAssignment`
 - Guards: `IsExportAssignment` -> `KindExportAssignment`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.Type)` -> `visit(node.Expression)`
@@ -1265,7 +1265,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeSyntaxBase`, `StatementBase`, `DeclarationBase`, `ModifiersBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *IdentifierNode`
 - Constructors:
-  - `NewNamespaceExportDeclaration(modifiers *ModifierList, name *IdentifierNode) -> *Node` [heap]
+  - `NewNamespaceExportDeclaration(modifiers *ModifierList, name *IdentifierNode) -> *Node` [heap, assigns: modifiers=modifiers; name=name]
 - Updaters: `UpdateNamespaceExportDeclaration`
 - Guards: `IsNamespaceExportDeclaration` -> `KindNamespaceExportDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)`
@@ -1277,7 +1277,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `name: *ModuleExportName`
 - Constructors:
-  - `NewNamespaceExport(name *ModuleExportName) -> *Node` [heap]
+  - `NewNamespaceExport(name *ModuleExportName) -> *Node` [heap, assigns: name=name]
 - Updaters: `UpdateNamespaceExport`
 - Guards: `IsNamespaceExport` -> `KindNamespaceExport`
 - Child order: `visit(node.name)`
@@ -1289,7 +1289,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Elements: *ExportSpecifierList`
 - Constructors:
-  - `NewNamedExports(elements *ExportSpecifierList) -> *Node` [heap]
+  - `NewNamedExports(elements *ExportSpecifierList) -> *Node` [heap, assigns: Elements=elements]
 - Updaters: `UpdateNamedExports`
 - Guards: `IsNamedExports` -> `KindNamedExports`
 - Child order: `visitNodeList(node.Elements)`
@@ -1301,7 +1301,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `facts: atomic.Uint32` [from CompositeBase], `IsTypeOnly: bool`, `PropertyName: *ModuleExportName` (optional), `name: *ModuleExportName`
 - Constructors:
-  - `NewExportSpecifier(isTypeOnly bool, propertyName *ModuleExportName, name *ModuleExportName) -> *Node` [heap]
+  - `NewExportSpecifier(isTypeOnly bool, propertyName *ModuleExportName, name *ModuleExportName) -> *Node` [heap, assigns: IsTypeOnly=isTypeOnly; PropertyName=propertyName; name=name]
 - Updaters: `UpdateExportSpecifier`
 - Guards: `IsExportSpecifier` -> `KindExportSpecifier`
 - Child order: `visit(node.PropertyName)` -> `visit(node.name)`
@@ -1313,7 +1313,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeElementBase`, `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `FunctionLikeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewCallSignatureDeclaration(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap]
+  - `NewCallSignatureDeclaration(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap, assigns: TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateCallSignatureDeclaration`
 - Guards: `IsCallSignatureDeclaration` -> `KindCallSignature`
 - Child order: `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -1325,7 +1325,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeElementBase`, `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `FunctionLikeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewConstructSignatureDeclaration(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena]
+  - `NewConstructSignatureDeclaration(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena, assigns: TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateConstructSignatureDeclaration`
 - Guards: `IsConstructSignatureDeclaration` -> `KindConstructSignature`
 - Child order: `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -1337,7 +1337,7 @@ Source: `ast_generated.go`
 - Embeds: `ClassElementBase`, `NodeBase`, `DeclarationBase`, `ModifiersBase`, `FunctionLikeWithBodyBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `facts: atomic.Uint32` [from CompositeBase], `ReturnFlowNode: *FlowNode`
 - Constructors:
-  - `NewConstructorDeclaration(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap]
+  - `NewConstructorDeclaration(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap, assigns: modifiers=modifiers; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateConstructorDeclaration`
 - Guards: `IsConstructorDeclaration` -> `KindConstructor`
 - Child order: `visitModifiers(node.modifiers)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1349,7 +1349,7 @@ Source: `ast_generated.go`
 - Embeds: `AccessorDeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase]
 - Constructors:
-  - `NewGetAccessorDeclaration(modifiers *ModifierList, name *PropertyName, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap]
+  - `NewGetAccessorDeclaration(modifiers *ModifierList, name *PropertyName, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateGetAccessorDeclaration`
 - Guards: `IsGetAccessorDeclaration` -> `KindGetAccessor`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1361,7 +1361,7 @@ Source: `ast_generated.go`
 - Embeds: `AccessorDeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase]
 - Constructors:
-  - `NewSetAccessorDeclaration(modifiers *ModifierList, name *PropertyName, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap]
+  - `NewSetAccessorDeclaration(modifiers *ModifierList, name *PropertyName, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap, assigns: modifiers=modifiers; name=name; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateSetAccessorDeclaration`
 - Guards: `IsSetAccessorDeclaration` -> `KindSetAccessor`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1373,7 +1373,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeElementBase`, `ClassElementBase`, `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `ModifiersBase`, `FunctionLikeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewIndexSignatureDeclaration(modifiers *ModifierList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap]
+  - `NewIndexSignatureDeclaration(modifiers *ModifierList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap, assigns: modifiers=modifiers; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateIndexSignatureDeclaration`
 - Guards: `IsIndexSignatureDeclaration` -> `KindIndexSignature`
 - Child order: `visitModifiers(node.modifiers)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -1385,7 +1385,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeElementBase`, `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `FunctionLikeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewMethodSignatureDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena]
+  - `NewMethodSignatureDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena, assigns: modifiers=modifiers; name=name; PostfixToken=postfixToken; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateMethodSignatureDeclaration`
 - Guards: `IsMethodSignatureDeclaration` -> `KindMethodSignature`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -1397,7 +1397,7 @@ Source: `ast_generated.go`
 - Embeds: `ClassElementBase`, `ObjectLiteralElementBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `FunctionLikeWithBodyBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase]
 - Constructors:
-  - `NewMethodDeclaration(modifiers *ModifierList, asteriskToken *AsteriskToken, name *PropertyName, postfixToken *TokenNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap]
+  - `NewMethodDeclaration(modifiers *ModifierList, asteriskToken *AsteriskToken, name *PropertyName, postfixToken *TokenNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap, assigns: modifiers=modifiers; AsteriskToken=asteriskToken; name=name; PostfixToken=postfixToken; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateMethodDeclaration`
 - Guards: `IsMethodDeclaration` -> `KindMethodDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.AsteriskToken)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1409,7 +1409,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeElementBase`, `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `Type: *TypeNode` (optional), `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewPropertySignatureDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [arena]
+  - `NewPropertySignatureDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [arena, assigns: modifiers=modifiers; name=name; PostfixToken=postfixToken; Type=typeNode; Initializer=initializer]
 - Updaters: `UpdatePropertySignatureDeclaration`
 - Guards: `IsPropertySignatureDeclaration` -> `KindPropertySignature`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visit(node.Type)` -> `visit(node.Initializer)`
@@ -1421,7 +1421,7 @@ Source: `ast_generated.go`
 - Embeds: `ClassElementBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `facts: atomic.Uint32` [from CompositeBase], `Type: *TypeNode` (optional), `Initializer: *Expression` (optional)
 - Constructors:
-  - `NewPropertyDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [heap]
+  - `NewPropertyDeclaration(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [heap, assigns: modifiers=modifiers; name=name; PostfixToken=postfixToken; Type=typeNode; Initializer=initializer]
 - Updaters: `UpdatePropertyDeclaration`
 - Guards: `IsPropertyDeclaration` -> `KindPropertyDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visit(node.Type)` -> `visit(node.Initializer)`
@@ -1445,7 +1445,7 @@ Source: `ast_generated.go`
 - Embeds: `ClassElementBase`, `NodeBase`, `DeclarationBase`, `ModifiersBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `Body: *BlockNode`, `ReturnFlowNode: *FlowNode`
 - Constructors:
-  - `NewClassStaticBlockDeclaration(modifiers *ModifierList, body *BlockNode) -> *Node` [heap]
+  - `NewClassStaticBlockDeclaration(modifiers *ModifierList, body *BlockNode) -> *Node` [heap, assigns: modifiers=modifiers; Body=body]
 - Updaters: `UpdateClassStaticBlockDeclaration`
 - Guards: `IsClassStaticBlockDeclaration` -> `KindClassStaticBlockDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.Body)`
@@ -1481,7 +1481,7 @@ Source: `ast_generated.go`
 - Embeds: `LiteralExpressionBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase]
 - Constructors:
-  - `NewStringLiteral(text string, tokenFlags TokenFlags) -> *Node` [arena, increments textCount]
+  - `NewStringLiteral(text string, tokenFlags TokenFlags) -> *Node` [arena, increments textCount, assigns: Text=text; TokenFlags=tokenFlags & TokenFlagsStringLiteralFlags]
 - Updaters: none
 - Guards: `IsStringLiteral` -> `KindStringLiteral`
 - Child order: none
@@ -1493,7 +1493,7 @@ Source: `ast_generated.go`
 - Embeds: `LiteralExpressionBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase]
 - Constructors:
-  - `NewNumericLiteral(text string, tokenFlags TokenFlags) -> *Node` [arena, increments textCount]
+  - `NewNumericLiteral(text string, tokenFlags TokenFlags) -> *Node` [arena, increments textCount, assigns: Text=text; TokenFlags=tokenFlags & TokenFlagsNumericLiteralFlags]
 - Updaters: none
 - Guards: `IsNumericLiteral` -> `KindNumericLiteral`
 - Child order: none
@@ -1505,7 +1505,7 @@ Source: `ast_generated.go`
 - Embeds: `LiteralExpressionBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase]
 - Constructors:
-  - `NewBigIntLiteral(text string, tokenFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewBigIntLiteral(text string, tokenFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; TokenFlags=tokenFlags & TokenFlagsNumericLiteralFlags]
 - Updaters: none
 - Guards: `IsBigIntLiteral` -> `KindBigIntLiteral`
 - Child order: none
@@ -1517,7 +1517,7 @@ Source: `ast_generated.go`
 - Embeds: `LiteralExpressionBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase]
 - Constructors:
-  - `NewRegularExpressionLiteral(text string, tokenFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewRegularExpressionLiteral(text string, tokenFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; TokenFlags=tokenFlags & TokenFlagsRegularExpressionLiteralFlags]
 - Updaters: none
 - Guards: `IsRegularExpressionLiteral` -> `KindRegularExpressionLiteral`
 - Child order: none
@@ -1529,7 +1529,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `TemplateLiteralLikeNodeBase`, `DeclarationBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase], `RawText: string` [from TemplateLiteralLikeNodeBase], `TemplateFlags: TokenFlags` [from TemplateLiteralLikeNodeBase], `Symbol: *Symbol` [from DeclarationBase]
 - Constructors:
-  - `NewNoSubstitutionTemplateLiteral(text string, templateFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewNoSubstitutionTemplateLiteral(text string, templateFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; TemplateFlags=templateFlags & TokenFlagsTemplateLiteralLikeFlags]
 - Updaters: none
 - Guards: `IsNoSubstitutionTemplateLiteral` -> `KindNoSubstitutionTemplateLiteral`
 - Child order: none
@@ -1541,7 +1541,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `DeclarationBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `Left: *Expression`, `Type: *TypeNode` (optional), `OperatorToken: *BinaryOperatorToken`, `Right: *Expression`
 - Constructors:
-  - `NewBinaryExpression(modifiers *ModifierList, left *Expression, typeNode *TypeNode, operatorToken *BinaryOperatorToken, right *Expression) -> *Node` [arena]
+  - `NewBinaryExpression(modifiers *ModifierList, left *Expression, typeNode *TypeNode, operatorToken *BinaryOperatorToken, right *Expression) -> *Node` [arena, assigns: modifiers=modifiers; Left=left; Type=typeNode; OperatorToken=operatorToken; Right=right]
 - Updaters: `UpdateBinaryExpression`
 - Guards: `IsBinaryExpression` -> `KindBinaryExpression`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.Left)` -> `visit(node.Type)` -> `visit(node.OperatorToken)` -> `visit(node.Right)`
@@ -1553,7 +1553,7 @@ Source: `ast_generated.go`
 - Embeds: `UpdateExpressionBase`
 - Effective fields: `Operator: Kind`, `Operand: *Expression`
 - Constructors:
-  - `NewPrefixUnaryExpression(operator Kind, operand *Expression) -> *Node` [arena]
+  - `NewPrefixUnaryExpression(operator Kind, operand *Expression) -> *Node` [arena, assigns: Operator=operator; Operand=operand]
 - Updaters: `UpdatePrefixUnaryExpression`
 - Guards: `IsPrefixUnaryExpression` -> `KindPrefixUnaryExpression`
 - Child order: `visit(node.Operand)`
@@ -1565,7 +1565,7 @@ Source: `ast_generated.go`
 - Embeds: `UpdateExpressionBase`
 - Effective fields: `Operand: *Expression`, `Operator: Kind`
 - Constructors:
-  - `NewPostfixUnaryExpression(operand *Expression, operator Kind) -> *Node` [heap]
+  - `NewPostfixUnaryExpression(operand *Expression, operator Kind) -> *Node` [heap, assigns: Operand=operand; Operator=operator]
 - Updaters: `UpdatePostfixUnaryExpression`
 - Guards: `IsPostfixUnaryExpression` -> `KindPostfixUnaryExpression`
 - Child order: `visit(node.Operand)`
@@ -1577,7 +1577,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `AsteriskToken: *AsteriskToken` (optional), `Expression: *Expression` (optional)
 - Constructors:
-  - `NewYieldExpression(asteriskToken *AsteriskToken, expression *Expression) -> *Node` [heap]
+  - `NewYieldExpression(asteriskToken *AsteriskToken, expression *Expression) -> *Node` [heap, assigns: AsteriskToken=asteriskToken; Expression=expression]
 - Updaters: `UpdateYieldExpression`
 - Guards: `IsYieldExpression` -> `KindYieldExpression`
 - Child order: `visit(node.AsteriskToken)` -> `visit(node.Expression)`
@@ -1589,7 +1589,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `DeclarationBase`, `ModifiersBase`, `FunctionLikeWithBodyBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `EqualsGreaterThanToken: *EqualsGreaterThanToken`
 - Constructors:
-  - `NewArrowFunction(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, equalsGreaterThanToken *EqualsGreaterThanToken, body *ConciseBody) -> *Node` [heap]
+  - `NewArrowFunction(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, equalsGreaterThanToken *EqualsGreaterThanToken, body *ConciseBody) -> *Node` [heap, assigns: modifiers=modifiers; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; EqualsGreaterThanToken=equalsGreaterThanToken; Body=body, default equalsGreaterThanToken -> KindEqualsGreaterThanToken]
 - Updaters: `UpdateArrowFunction`
 - Guards: `IsArrowFunction` -> `KindArrowFunction`
 - Child order: `visitModifiers(node.modifiers)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.EqualsGreaterThanToken)` -> `visit(node.Body)`
@@ -1601,7 +1601,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `DeclarationBase`, `ModifiersBase`, `FunctionLikeWithBodyBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `name: *IdentifierNode` (optional), `ReturnFlowNode: *FlowNode`
 - Constructors:
-  - `NewFunctionExpression(modifiers *ModifierList, asteriskToken *AsteriskToken, name *IdentifierNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap]
+  - `NewFunctionExpression(modifiers *ModifierList, asteriskToken *AsteriskToken, name *IdentifierNode, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode, fullSignature *TypeNode, body *FunctionBody) -> *Node` [heap, assigns: modifiers=modifiers; AsteriskToken=asteriskToken; name=name; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode; FullSignature=fullSignature; Body=body]
 - Updaters: `UpdateFunctionExpression`
 - Guards: `IsFunctionExpression` -> `KindFunctionExpression`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.AsteriskToken)` -> `visit(node.name)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)` -> `visit(node.FullSignature)` -> `visit(node.Body)`
@@ -1613,7 +1613,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `Expression: *Expression`, `Type: *TypeNode`
 - Constructors:
-  - `NewAsExpression(expression *Expression, typeNode *TypeNode) -> *Node` [heap]
+  - `NewAsExpression(expression *Expression, typeNode *TypeNode) -> *Node` [heap, assigns: Expression=expression; Type=typeNode]
 - Updaters: `UpdateAsExpression`
 - Guards: `IsAsExpression` -> `KindAsExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.Type)`
@@ -1625,7 +1625,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `Expression: *Expression`, `Type: *TypeNode`
 - Constructors:
-  - `NewSatisfiesExpression(expression *Expression, typeNode *TypeNode) -> *Node` [heap]
+  - `NewSatisfiesExpression(expression *Expression, typeNode *TypeNode) -> *Node` [heap, assigns: Expression=expression; Type=typeNode]
 - Updaters: `UpdateSatisfiesExpression`
 - Guards: `IsSatisfiesExpression` -> `KindSatisfiesExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.Type)`
@@ -1637,7 +1637,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Condition: *Expression`, `QuestionToken: *QuestionToken`, `WhenTrue: *Expression`, `ColonToken: *ColonToken`, `WhenFalse: *Expression`
 - Constructors:
-  - `NewConditionalExpression(condition *Expression, questionToken *QuestionToken, whenTrue *Expression, colonToken *ColonToken, whenFalse *Expression) -> *Node` [arena]
+  - `NewConditionalExpression(condition *Expression, questionToken *QuestionToken, whenTrue *Expression, colonToken *ColonToken, whenFalse *Expression) -> *Node` [arena, assigns: Condition=condition; QuestionToken=questionToken; WhenTrue=whenTrue; ColonToken=colonToken; WhenFalse=whenFalse]
 - Updaters: `UpdateConditionalExpression`
 - Guards: `IsConditionalExpression` -> `KindConditionalExpression`
 - Child order: `visit(node.Condition)` -> `visit(node.QuestionToken)` -> `visit(node.WhenTrue)` -> `visit(node.ColonToken)` -> `visit(node.WhenFalse)`
@@ -1649,7 +1649,7 @@ Source: `ast_generated.go`
 - Embeds: `MemberExpressionBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `QuestionDotToken: *QuestionDotToken` (optional), `name: *MemberName`
 - Constructors:
-  - `NewPropertyAccessExpression(expression *Expression, questionDotToken *QuestionDotToken, name *MemberName, flags NodeFlags) -> *Node` [arena]
+  - `NewPropertyAccessExpression(expression *Expression, questionDotToken *QuestionDotToken, name *MemberName, flags NodeFlags) -> *Node` [arena, assigns: Expression=expression; QuestionDotToken=questionDotToken; name=name, post node.Flags |= flags & NodeFlagsOptionalChain]
 - Updaters: `UpdatePropertyAccessExpression`
 - Guards: `IsPropertyAccessExpression` -> `KindPropertyAccessExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.QuestionDotToken)` -> `visit(node.name)`
@@ -1661,7 +1661,7 @@ Source: `ast_generated.go`
 - Embeds: `MemberExpressionBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `QuestionDotToken: *QuestionDotToken` (optional), `ArgumentExpression: *Expression`
 - Constructors:
-  - `NewElementAccessExpression(expression *Expression, questionDotToken *QuestionDotToken, argumentExpression *Expression, flags NodeFlags) -> *Node` [arena]
+  - `NewElementAccessExpression(expression *Expression, questionDotToken *QuestionDotToken, argumentExpression *Expression, flags NodeFlags) -> *Node` [arena, assigns: Expression=expression; QuestionDotToken=questionDotToken; ArgumentExpression=argumentExpression, post node.Flags |= flags & NodeFlagsOptionalChain]
 - Updaters: `UpdateElementAccessExpression`
 - Guards: `IsElementAccessExpression` -> `KindElementAccessExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.QuestionDotToken)` -> `visit(node.ArgumentExpression)`
@@ -1673,7 +1673,7 @@ Source: `ast_generated.go`
 - Embeds: `LeftHandSideExpressionBase`, `DeclarationBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `QuestionDotToken: *QuestionDotToken` (optional), `TypeArguments: *TypeList` (optional), `Arguments: *ElementList`
 - Constructors:
-  - `NewCallExpression(expression *Expression, questionDotToken *QuestionDotToken, typeArguments *TypeList, arguments *ElementList, flags NodeFlags) -> *Node` [arena]
+  - `NewCallExpression(expression *Expression, questionDotToken *QuestionDotToken, typeArguments *TypeList, arguments *ElementList, flags NodeFlags) -> *Node` [arena, assigns: Expression=expression; QuestionDotToken=questionDotToken; TypeArguments=typeArguments; Arguments=arguments, post node.Flags |= flags & NodeFlagsOptionalChain]
 - Updaters: `UpdateCallExpression`
 - Guards: `IsCallExpression` -> `KindCallExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.QuestionDotToken)` -> `visitNodeList(node.TypeArguments)` -> `visitNodeList(node.Arguments)`
@@ -1685,7 +1685,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `TypeArguments: *TypeList` (optional), `Arguments: *ElementList` (optional)
 - Constructors:
-  - `NewNewExpression(expression *Expression, typeArguments *TypeList, arguments *ElementList) -> *Node` [heap]
+  - `NewNewExpression(expression *Expression, typeArguments *TypeList, arguments *ElementList) -> *Node` [heap, assigns: Expression=expression; TypeArguments=typeArguments; Arguments=arguments]
 - Updaters: `UpdateNewExpression`
 - Guards: `IsNewExpression` -> `KindNewExpression`
 - Child order: `visit(node.Expression)` -> `visitNodeList(node.TypeArguments)` -> `visitNodeList(node.Arguments)`
@@ -1697,7 +1697,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `FlowNodeBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `facts: atomic.Uint32` [from CompositeBase], `KeywordToken: Kind`, `name: *IdentifierNode`
 - Constructors:
-  - `NewMetaProperty(keywordToken Kind, name *IdentifierNode) -> *Node` [heap]
+  - `NewMetaProperty(keywordToken Kind, name *IdentifierNode) -> *Node` [heap, assigns: KeywordToken=keywordToken; name=name]
 - Updaters: `UpdateMetaProperty`
 - Guards: `IsMetaProperty` -> `KindMetaProperty`
 - Child order: `visit(node.name)`
@@ -1709,7 +1709,7 @@ Source: `ast_generated.go`
 - Embeds: `LeftHandSideExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewNonNullExpression(expression *Expression, flags NodeFlags) -> *Node` [heap]
+  - `NewNonNullExpression(expression *Expression, flags NodeFlags) -> *Node` [heap, assigns: Expression=expression, post node.Flags |= flags & NodeFlagsOptionalChain]
 - Updaters: `UpdateNonNullExpression`
 - Guards: `IsNonNullExpression` -> `KindNonNullExpression`
 - Child order: `visit(node.Expression)`
@@ -1721,7 +1721,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewSpreadElement(expression *Expression) -> *Node` [heap]
+  - `NewSpreadElement(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateSpreadElement`
 - Guards: `IsSpreadElement` -> `KindSpreadElement`
 - Child order: `visit(node.Expression)`
@@ -1733,7 +1733,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Head: *TemplateHeadNode`, `TemplateSpans: *TemplateSpanList`
 - Constructors:
-  - `NewTemplateExpression(head *TemplateHeadNode, templateSpans *TemplateSpanList) -> *Node` [heap]
+  - `NewTemplateExpression(head *TemplateHeadNode, templateSpans *TemplateSpanList) -> *Node` [heap, assigns: Head=head; TemplateSpans=templateSpans]
 - Updaters: `UpdateTemplateExpression`
 - Guards: `IsTemplateExpression` -> `KindTemplateExpression`
 - Child order: `visit(node.Head)` -> `visitNodeList(node.TemplateSpans)`
@@ -1745,7 +1745,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`
 - Effective fields: `Expression: *Expression`, `Literal: *TemplateMiddleOrTail`
 - Constructors:
-  - `NewTemplateSpan(expression *Expression, literal *TemplateMiddleOrTail) -> *Node` [heap]
+  - `NewTemplateSpan(expression *Expression, literal *TemplateMiddleOrTail) -> *Node` [heap, assigns: Expression=expression; Literal=literal]
 - Updaters: `UpdateTemplateSpan`
 - Guards: `IsTemplateSpan` -> `KindTemplateSpan`
 - Child order: `visit(node.Expression)` -> `visit(node.Literal)`
@@ -1757,7 +1757,7 @@ Source: `ast_generated.go`
 - Embeds: `MemberExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Tag: *Expression`, `QuestionDotToken: *QuestionDotToken` (optional), `TypeArguments: *TypeList` (optional), `Template: *TemplateLiteral`
 - Constructors:
-  - `NewTaggedTemplateExpression(tag *Expression, questionDotToken *QuestionDotToken, typeArguments *TypeList, template *TemplateLiteral, flags NodeFlags) -> *Node` [heap]
+  - `NewTaggedTemplateExpression(tag *Expression, questionDotToken *QuestionDotToken, typeArguments *TypeList, template *TemplateLiteral, flags NodeFlags) -> *Node` [heap, assigns: Tag=tag; QuestionDotToken=questionDotToken; TypeArguments=typeArguments; Template=template, post node.Flags |= flags & NodeFlagsOptionalChain]
 - Updaters: `UpdateTaggedTemplateExpression`
 - Guards: `IsTaggedTemplateExpression` -> `KindTaggedTemplateExpression`
 - Child order: `visit(node.Tag)` -> `visit(node.QuestionDotToken)` -> `visitNodeList(node.TypeArguments)` -> `visit(node.Template)`
@@ -1769,7 +1769,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewParenthesizedExpression(expression *Expression) -> *Node` [arena]
+  - `NewParenthesizedExpression(expression *Expression) -> *Node` [arena, assigns: Expression=expression]
 - Updaters: `UpdateParenthesizedExpression`
 - Guards: `IsParenthesizedExpression` -> `KindParenthesizedExpression`
 - Child order: `visit(node.Expression)`
@@ -1781,7 +1781,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Elements: *ElementList`, `MultiLine: bool`
 - Constructors:
-  - `NewArrayLiteralExpression(elements *ElementList, multiLine bool) -> *Node` [heap]
+  - `NewArrayLiteralExpression(elements *ElementList, multiLine bool) -> *Node` [heap, assigns: Elements=elements; MultiLine=multiLine]
 - Updaters: `UpdateArrayLiteralExpression`
 - Guards: `IsArrayLiteralExpression` -> `KindArrayLiteralExpression`
 - Child order: `visitNodeList(node.Elements)`
@@ -1793,7 +1793,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `DeclarationBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `facts: atomic.Uint32` [from CompositeBase], `Properties: *NodeList`, `MultiLine: bool`
 - Constructors:
-  - `NewObjectLiteralExpression(properties *NodeList, multiLine bool) -> *Node` [heap]
+  - `NewObjectLiteralExpression(properties *NodeList, multiLine bool) -> *Node` [heap, assigns: Properties=properties; MultiLine=multiLine]
 - Updaters: `UpdateObjectLiteralExpression`
 - Guards: `IsObjectLiteralExpression` -> `KindObjectLiteralExpression`
 - Child order: `visitNodeList(node.Properties)`
@@ -1805,7 +1805,7 @@ Source: `ast_generated.go`
 - Embeds: `ObjectLiteralElementBase`, `NodeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Expression: *Expression`
 - Constructors:
-  - `NewSpreadAssignment(expression *Expression) -> *Node` [heap]
+  - `NewSpreadAssignment(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateSpreadAssignment`
 - Guards: `IsSpreadAssignment` -> `KindSpreadAssignment`
 - Child order: `visit(node.Expression)`
@@ -1817,7 +1817,7 @@ Source: `ast_generated.go`
 - Embeds: `ObjectLiteralElementBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `facts: atomic.Uint32` [from CompositeBase], `Type: *TypeNode` (optional), `Initializer: *Expression`
 - Constructors:
-  - `NewPropertyAssignment(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [arena]
+  - `NewPropertyAssignment(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, initializer *Expression) -> *Node` [arena, assigns: modifiers=modifiers; name=name; PostfixToken=postfixToken; Type=typeNode; Initializer=initializer]
 - Updaters: `UpdatePropertyAssignment`
 - Guards: `IsPropertyAssignment` -> `KindPropertyAssignment`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visit(node.Type)` -> `visit(node.Initializer)`
@@ -1829,7 +1829,7 @@ Source: `ast_generated.go`
 - Embeds: `ObjectLiteralElementBase`, `NodeBase`, `DeclarationBase`, `NamedMemberBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *PropertyName` [from NamedMemberBase], `PostfixToken: *TokenNode` (optional) [from NamedMemberBase], `facts: atomic.Uint32` [from CompositeBase], `Type: *TypeNode` (optional), `EqualsToken: *EqualsToken` (optional), `ObjectAssignmentInitializer: *Expression` (optional)
 - Constructors:
-  - `NewShorthandPropertyAssignment(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, equalsToken *EqualsToken, objectAssignmentInitializer *Expression) -> *Node` [heap]
+  - `NewShorthandPropertyAssignment(modifiers *ModifierList, name *PropertyName, postfixToken *TokenNode, typeNode *TypeNode, equalsToken *EqualsToken, objectAssignmentInitializer *Expression) -> *Node` [heap, assigns: modifiers=modifiers; name=name; PostfixToken=postfixToken; Type=typeNode; EqualsToken=equalsToken; ObjectAssignmentInitializer=objectAssignmentInitializer]
 - Updaters: `UpdateShorthandPropertyAssignment`
 - Guards: `IsShorthandPropertyAssignment` -> `KindShorthandPropertyAssignment`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.PostfixToken)` -> `visit(node.Type)` -> `visit(node.EqualsToken)` -> `visit(node.ObjectAssignmentInitializer)`
@@ -1841,7 +1841,7 @@ Source: `ast_generated.go`
 - Embeds: `UnaryExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewDeleteExpression(expression *Expression) -> *Node` [heap]
+  - `NewDeleteExpression(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateDeleteExpression`
 - Guards: `IsDeleteExpression` -> `KindDeleteExpression`
 - Child order: `visit(node.Expression)`
@@ -1853,7 +1853,7 @@ Source: `ast_generated.go`
 - Embeds: `UnaryExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewTypeOfExpression(expression *Expression) -> *Node` [heap]
+  - `NewTypeOfExpression(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateTypeOfExpression`
 - Guards: `IsTypeOfExpression` -> `KindTypeOfExpression`
 - Child order: `visit(node.Expression)`
@@ -1865,7 +1865,7 @@ Source: `ast_generated.go`
 - Embeds: `UnaryExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewVoidExpression(expression *Expression) -> *Node` [heap]
+  - `NewVoidExpression(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateVoidExpression`
 - Guards: `IsVoidExpression` -> `KindVoidExpression`
 - Child order: `visit(node.Expression)`
@@ -1877,7 +1877,7 @@ Source: `ast_generated.go`
 - Embeds: `UnaryExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewAwaitExpression(expression *Expression) -> *Node` [heap]
+  - `NewAwaitExpression(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateAwaitExpression`
 - Guards: `IsAwaitExpression` -> `KindAwaitExpression`
 - Child order: `visit(node.Expression)`
@@ -1889,7 +1889,7 @@ Source: `ast_generated.go`
 - Embeds: `UnaryExpressionBase`
 - Effective fields: `Type: *TypeNode`, `Expression: *Expression`
 - Constructors:
-  - `NewTypeAssertion(typeNode *TypeNode, expression *Expression) -> *Node` [heap]
+  - `NewTypeAssertion(typeNode *TypeNode, expression *Expression) -> *Node` [heap, assigns: Type=typeNode; Expression=expression]
 - Updaters: `UpdateTypeAssertion`
 - Guards: `IsTypeAssertion` -> `KindTypeAssertionExpression`
 - Child order: `visit(node.Type)` -> `visit(node.Expression)`
@@ -1913,7 +1913,7 @@ Source: `ast_generated.go`
 - Embeds: `UnionOrIntersectionTypeNodeBase`
 - Effective fields: `Types: *TypeList` [from UnionOrIntersectionTypeNodeBase]
 - Constructors:
-  - `NewUnionTypeNode(types *TypeList) -> *Node` [arena]
+  - `NewUnionTypeNode(types *TypeList) -> *Node` [arena, assigns: Types=types]
 - Updaters: `UpdateUnionTypeNode`
 - Guards: `IsUnionTypeNode` -> `KindUnionType`
 - Child order: `visitNodeList(node.Types)`
@@ -1925,7 +1925,7 @@ Source: `ast_generated.go`
 - Embeds: `UnionOrIntersectionTypeNodeBase`
 - Effective fields: `Types: *TypeList` [from UnionOrIntersectionTypeNodeBase]
 - Constructors:
-  - `NewIntersectionTypeNode(types *TypeList) -> *Node` [arena]
+  - `NewIntersectionTypeNode(types *TypeList) -> *Node` [arena, assigns: Types=types]
 - Updaters: `UpdateIntersectionTypeNode`
 - Guards: `IsIntersectionTypeNode` -> `KindIntersectionType`
 - Child order: `visitNodeList(node.Types)`
@@ -1937,7 +1937,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`, `LocalsContainerBase`
 - Effective fields: `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `CheckType: *TypeNode`, `ExtendsType: *TypeNode`, `TrueType: *TypeNode`, `FalseType: *TypeNode`
 - Constructors:
-  - `NewConditionalTypeNode(checkType *TypeNode, extendsType *TypeNode, trueType *TypeNode, falseType *TypeNode) -> *Node` [heap]
+  - `NewConditionalTypeNode(checkType *TypeNode, extendsType *TypeNode, trueType *TypeNode, falseType *TypeNode) -> *Node` [heap, assigns: CheckType=checkType; ExtendsType=extendsType; TrueType=trueType; FalseType=falseType]
 - Updaters: `UpdateConditionalTypeNode`
 - Guards: `IsConditionalTypeNode` -> `KindConditionalType`
 - Child order: `visit(node.CheckType)` -> `visit(node.ExtendsType)` -> `visit(node.TrueType)` -> `visit(node.FalseType)`
@@ -1949,7 +1949,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Operator: Kind`, `Type: *TypeNode`
 - Constructors:
-  - `NewTypeOperatorNode(operator Kind, typeNode *TypeNode) -> *Node` [arena]
+  - `NewTypeOperatorNode(operator Kind, typeNode *TypeNode) -> *Node` [arena, assigns: Operator=operator; Type=typeNode]
 - Updaters: `UpdateTypeOperatorNode`
 - Guards: `IsTypeOperatorNode` -> `KindTypeOperator`
 - Child order: `visit(node.Type)`
@@ -1961,7 +1961,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `TypeParameter: *TypeParameterDeclarationNode`
 - Constructors:
-  - `NewInferTypeNode(typeParameter *TypeParameterDeclarationNode) -> *Node` [heap]
+  - `NewInferTypeNode(typeParameter *TypeParameterDeclarationNode) -> *Node` [heap, assigns: TypeParameter=typeParameter]
 - Updaters: `UpdateInferTypeNode`
 - Guards: `IsInferTypeNode` -> `KindInferType`
 - Child order: `visit(node.TypeParameter)`
@@ -1973,7 +1973,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `ElementType: *TypeNode`
 - Constructors:
-  - `NewArrayTypeNode(elementType *TypeNode) -> *Node` [arena]
+  - `NewArrayTypeNode(elementType *TypeNode) -> *Node` [arena, assigns: ElementType=elementType]
 - Updaters: `UpdateArrayTypeNode`
 - Guards: `IsArrayTypeNode` -> `KindArrayType`
 - Child order: `visit(node.ElementType)`
@@ -1985,7 +1985,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `ObjectType: *TypeNode`, `IndexType: *TypeNode`
 - Constructors:
-  - `NewIndexedAccessTypeNode(objectType *TypeNode, indexType *TypeNode) -> *Node` [arena]
+  - `NewIndexedAccessTypeNode(objectType *TypeNode, indexType *TypeNode) -> *Node` [arena, assigns: ObjectType=objectType; IndexType=indexType]
 - Updaters: `UpdateIndexedAccessTypeNode`
 - Guards: `IsIndexedAccessTypeNode` -> `KindIndexedAccessType`
 - Child order: `visit(node.ObjectType)` -> `visit(node.IndexType)`
@@ -1997,7 +1997,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeWithTypeArgumentsBase`
 - Effective fields: `TypeArguments: *TypeList` (optional) [from NodeWithTypeArgumentsBase], `TypeName: *EntityName`
 - Constructors:
-  - `NewTypeReferenceNode(typeName *EntityName, typeArguments *TypeList) -> *Node` [arena]
+  - `NewTypeReferenceNode(typeName *EntityName, typeArguments *TypeList) -> *Node` [arena, assigns: TypeName=typeName; TypeArguments=typeArguments]
 - Updaters: `UpdateTypeReferenceNode`
 - Guards: `IsTypeReferenceNode` -> `KindTypeReference`
 - Child order: `visit(node.TypeName)` -> `visitNodeList(node.TypeArguments)`
@@ -2009,7 +2009,7 @@ Source: `ast_generated.go`
 - Embeds: `MemberExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Expression: *Expression`, `TypeArguments: *TypeList` (optional)
 - Constructors:
-  - `NewExpressionWithTypeArguments(expression *Expression, typeArguments *TypeList) -> *Node` [arena]
+  - `NewExpressionWithTypeArguments(expression *Expression, typeArguments *TypeList) -> *Node` [arena, assigns: Expression=expression; TypeArguments=typeArguments]
 - Updaters: `UpdateExpressionWithTypeArguments`
 - Guards: `IsExpressionWithTypeArguments` -> `KindExpressionWithTypeArguments`
 - Child order: `visit(node.Expression)` -> `visitNodeList(node.TypeArguments)`
@@ -2021,7 +2021,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Literal: *Node`
 - Constructors:
-  - `NewLiteralTypeNode(literal *Node) -> *Node` [arena]
+  - `NewLiteralTypeNode(literal *Node) -> *Node` [arena, assigns: Literal=literal]
 - Updaters: `UpdateLiteralTypeNode`
 - Guards: `IsLiteralTypeNode` -> `KindLiteralType`
 - Child order: `visit(node.Literal)`
@@ -2045,7 +2045,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `AssertsModifier: *AssertsKeyword` (optional), `ParameterName: *TypePredicateParameterName`, `Type: *TypeNode` (optional)
 - Constructors:
-  - `NewTypePredicateNode(assertsModifier *AssertsKeyword, parameterName *TypePredicateParameterName, typeNode *TypeNode) -> *Node` [heap]
+  - `NewTypePredicateNode(assertsModifier *AssertsKeyword, parameterName *TypePredicateParameterName, typeNode *TypeNode) -> *Node` [heap, assigns: AssertsModifier=assertsModifier; ParameterName=parameterName; Type=typeNode]
 - Updaters: `UpdateTypePredicateNode`
 - Guards: `IsTypePredicateNode` -> `KindTypePredicate`
 - Child order: `visit(node.AssertsModifier)` -> `visit(node.ParameterName)` -> `visit(node.Type)`
@@ -2057,7 +2057,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `name: *ImportAttributeName`, `Value: *Expression`
 - Constructors:
-  - `NewImportAttribute(name *ImportAttributeName, value *Expression) -> *Node` [heap]
+  - `NewImportAttribute(name *ImportAttributeName, value *Expression) -> *Node` [heap, assigns: name=name; Value=value]
 - Updaters: `UpdateImportAttribute`
 - Guards: `IsImportAttribute` -> `KindImportAttribute`
 - Child order: `visit(node.name)` -> `visit(node.Value)`
@@ -2069,7 +2069,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Token: Kind`, `Attributes: *ImportAttributeList`, `MultiLine: bool`
 - Constructors:
-  - `NewImportAttributes(token Kind, attributes *ImportAttributeList, multiLine bool) -> *Node` [heap]
+  - `NewImportAttributes(token Kind, attributes *ImportAttributeList, multiLine bool) -> *Node` [heap, assigns: Token=token; Attributes=attributes; MultiLine=multiLine]
 - Updaters: `UpdateImportAttributes`
 - Guards: `IsImportAttributes` -> `KindImportAttributes`
 - Child order: `visitNodeList(node.Attributes)`
@@ -2081,7 +2081,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeWithTypeArgumentsBase`
 - Effective fields: `TypeArguments: *TypeList` (optional) [from NodeWithTypeArgumentsBase], `ExprName: *EntityName`
 - Constructors:
-  - `NewTypeQueryNode(exprName *EntityName, typeArguments *TypeList) -> *Node` [heap]
+  - `NewTypeQueryNode(exprName *EntityName, typeArguments *TypeList) -> *Node` [heap, assigns: ExprName=exprName; TypeArguments=typeArguments]
 - Updaters: `UpdateTypeQueryNode`
 - Guards: `IsTypeQueryNode` -> `KindTypeQuery`
 - Child order: `visit(node.ExprName)` -> `visitNodeList(node.TypeArguments)`
@@ -2093,7 +2093,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`, `DeclarationBase`, `LocalsContainerBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `ReadonlyToken: *TokenNode` (optional), `TypeParameter: *TypeParameterDeclarationNode`, `NameType: *TypeNode` (optional), `QuestionToken: *TokenNode` (optional), `Type: *TypeNode` (optional), `Members: *TypeElementList` (optional)
 - Constructors:
-  - `NewMappedTypeNode(readonlyToken *TokenNode, typeParameter *TypeParameterDeclarationNode, nameType *TypeNode, questionToken *TokenNode, typeNode *TypeNode, members *TypeElementList) -> *Node` [heap]
+  - `NewMappedTypeNode(readonlyToken *TokenNode, typeParameter *TypeParameterDeclarationNode, nameType *TypeNode, questionToken *TokenNode, typeNode *TypeNode, members *TypeElementList) -> *Node` [heap, assigns: ReadonlyToken=readonlyToken; TypeParameter=typeParameter; NameType=nameType; QuestionToken=questionToken; Type=typeNode; Members=members]
 - Updaters: `UpdateMappedTypeNode`
 - Guards: `IsMappedTypeNode` -> `KindMappedType`
 - Child order: `visit(node.ReadonlyToken)` -> `visit(node.TypeParameter)` -> `visit(node.NameType)` -> `visit(node.QuestionToken)` -> `visit(node.Type)` -> `visitNodeList(node.Members)`
@@ -2105,7 +2105,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Members: *TypeElementList`
 - Constructors:
-  - `NewTypeLiteralNode(members *TypeElementList) -> *Node` [arena]
+  - `NewTypeLiteralNode(members *TypeElementList) -> *Node` [arena, assigns: Members=members]
 - Updaters: `UpdateTypeLiteralNode`
 - Guards: `IsTypeLiteralNode` -> `KindTypeLiteral`
 - Child order: `visitNodeList(node.Members)`
@@ -2117,7 +2117,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Elements: *TypeList`
 - Constructors:
-  - `NewTupleTypeNode(elements *TypeList) -> *Node` [heap]
+  - `NewTupleTypeNode(elements *TypeList) -> *Node` [heap, assigns: Elements=elements]
 - Updaters: `UpdateTupleTypeNode`
 - Guards: `IsTupleTypeNode` -> `KindTupleType`
 - Child order: `visitNodeList(node.Elements)`
@@ -2129,7 +2129,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `DotDotDotToken: *DotDotDotToken` (optional), `name: *IdentifierNode`, `QuestionToken: *QuestionToken` (optional), `Type: *TypeNode`
 - Constructors:
-  - `NewNamedTupleMember(dotDotDotToken *DotDotDotToken, name *IdentifierNode, questionToken *QuestionToken, typeNode *TypeNode) -> *Node` [heap]
+  - `NewNamedTupleMember(dotDotDotToken *DotDotDotToken, name *IdentifierNode, questionToken *QuestionToken, typeNode *TypeNode) -> *Node` [heap, assigns: DotDotDotToken=dotDotDotToken; name=name; QuestionToken=questionToken; Type=typeNode]
 - Updaters: `UpdateNamedTupleMember`
 - Guards: `IsNamedTupleMember` -> `KindNamedTupleMember`
 - Child order: `visit(node.DotDotDotToken)` -> `visit(node.name)` -> `visit(node.QuestionToken)` -> `visit(node.Type)`
@@ -2141,7 +2141,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewOptionalTypeNode(typeNode *TypeNode) -> *Node` [heap]
+  - `NewOptionalTypeNode(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateOptionalTypeNode`
 - Guards: `IsOptionalTypeNode` -> `KindOptionalType`
 - Child order: `visit(node.Type)`
@@ -2153,7 +2153,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewRestTypeNode(typeNode *TypeNode) -> *Node` [heap]
+  - `NewRestTypeNode(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateRestTypeNode`
 - Guards: `IsRestTypeNode` -> `KindRestType`
 - Child order: `visit(node.Type)`
@@ -2165,7 +2165,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewParenthesizedTypeNode(typeNode *TypeNode) -> *Node` [arena]
+  - `NewParenthesizedTypeNode(typeNode *TypeNode) -> *Node` [arena, assigns: Type=typeNode]
 - Updaters: `UpdateParenthesizedTypeNode`
 - Guards: `IsParenthesizedTypeNode` -> `KindParenthesizedType`
 - Child order: `visit(node.Type)`
@@ -2177,7 +2177,7 @@ Source: `ast_generated.go`
 - Embeds: `FunctionOrConstructorTypeNodeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewFunctionTypeNode(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena]
+  - `NewFunctionTypeNode(typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [arena, assigns: TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateFunctionTypeNode`
 - Guards: `IsFunctionTypeNode` -> `KindFunctionType`
 - Child order: `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -2189,7 +2189,7 @@ Source: `ast_generated.go`
 - Embeds: `FunctionOrConstructorTypeNodeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `TypeParameters: *TypeParameterList` (optional) [from FunctionLikeBase], `Parameters: *ParameterList` [from FunctionLikeBase], `Type: *TypeNode` (optional) [from FunctionLikeBase], `FullSignature: *TypeNode` (optional) [from FunctionLikeBase]
 - Constructors:
-  - `NewConstructorTypeNode(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap]
+  - `NewConstructorTypeNode(modifiers *ModifierList, typeParameters *TypeParameterList, parameters *ParameterList, typeNode *TypeNode) -> *Node` [heap, assigns: modifiers=modifiers; TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateConstructorTypeNode`
 - Guards: `IsConstructorTypeNode` -> `KindConstructorType`
 - Child order: `visitModifiers(node.modifiers)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -2201,7 +2201,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `TemplateLiteralLikeNodeBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase], `RawText: string` [from TemplateLiteralLikeNodeBase], `TemplateFlags: TokenFlags` [from TemplateLiteralLikeNodeBase]
 - Constructors:
-  - `NewTemplateHead(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewTemplateHead(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; RawText=rawText; TemplateFlags=templateFlags & TokenFlagsTemplateLiteralLikeFlags]
 - Updaters: none
 - Guards: `IsTemplateHead` -> `KindTemplateHead`
 - Child order: none
@@ -2213,7 +2213,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `TemplateLiteralLikeNodeBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase], `RawText: string` [from TemplateLiteralLikeNodeBase], `TemplateFlags: TokenFlags` [from TemplateLiteralLikeNodeBase]
 - Constructors:
-  - `NewTemplateMiddle(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewTemplateMiddle(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; RawText=rawText; TemplateFlags=templateFlags & TokenFlagsTemplateLiteralLikeFlags]
 - Updaters: none
 - Guards: `IsTemplateMiddle` -> `KindTemplateMiddle`
 - Child order: none
@@ -2225,7 +2225,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `TemplateLiteralLikeNodeBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase], `RawText: string` [from TemplateLiteralLikeNodeBase], `TemplateFlags: TokenFlags` [from TemplateLiteralLikeNodeBase]
 - Constructors:
-  - `NewTemplateTail(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount]
+  - `NewTemplateTail(text string, rawText string, templateFlags TokenFlags) -> *Node` [heap, increments textCount, assigns: Text=text; RawText=rawText; TemplateFlags=templateFlags & TokenFlagsTemplateLiteralLikeFlags]
 - Updaters: none
 - Guards: `IsTemplateTail` -> `KindTemplateTail`
 - Child order: none
@@ -2237,7 +2237,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Head: *TemplateHeadNode`, `TemplateSpans: *TemplateLiteralTypeSpanList`
 - Constructors:
-  - `NewTemplateLiteralTypeNode(head *TemplateHeadNode, templateSpans *TemplateLiteralTypeSpanList) -> *Node` [heap]
+  - `NewTemplateLiteralTypeNode(head *TemplateHeadNode, templateSpans *TemplateLiteralTypeSpanList) -> *Node` [heap, assigns: Head=head; TemplateSpans=templateSpans]
 - Updaters: `UpdateTemplateLiteralTypeNode`
 - Guards: `IsTemplateLiteralTypeNode` -> `KindTemplateLiteralType`
 - Child order: `visit(node.Head)` -> `visitNodeList(node.TemplateSpans)`
@@ -2249,7 +2249,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Type: *TypeNode`, `Literal: *TemplateMiddleOrTail`
 - Constructors:
-  - `NewTemplateLiteralTypeSpan(typeNode *TypeNode, literal *TemplateMiddleOrTail) -> *Node` [heap]
+  - `NewTemplateLiteralTypeSpan(typeNode *TypeNode, literal *TemplateMiddleOrTail) -> *Node` [heap, assigns: Type=typeNode; Literal=literal]
 - Updaters: `UpdateTemplateLiteralTypeSpan`
 - Guards: `IsTemplateLiteralTypeSpan` -> `KindTemplateLiteralTypeSpan`
 - Child order: `visit(node.Type)` -> `visit(node.Literal)`
@@ -2261,7 +2261,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `Type: any`, `IsSpread: bool`, `TupleNameSource: *Node` (optional)
 - Constructors:
-  - `NewSyntheticExpression(typeNode any, isSpread bool, tupleNameSource *Node) -> *Node` [heap]
+  - `NewSyntheticExpression(typeNode any, isSpread bool, tupleNameSource *Node) -> *Node` [heap, assigns: Type=typeNode; IsSpread=isSpread; TupleNameSource=tupleNameSource]
 - Updaters: `UpdateSyntheticExpression`
 - Guards: `IsSyntheticExpression` -> `KindSyntheticExpression`
 - Child order: `visit(node.TupleNameSource)`
@@ -2273,7 +2273,7 @@ Source: `ast_generated.go`
 - Embeds: `LeftHandSideExpressionBase`
 - Effective fields: `Expression: *Expression`
 - Constructors:
-  - `NewPartiallyEmittedExpression(expression *Expression) -> *Node` [heap]
+  - `NewPartiallyEmittedExpression(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdatePartiallyEmittedExpression`
 - Guards: `IsPartiallyEmittedExpression` -> `KindPartiallyEmittedExpression`
 - Child order: `visit(node.Expression)`
@@ -2285,7 +2285,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `OpeningElement: *JsxOpeningElementNode`, `Children: *JsxChildList`, `ClosingElement: *JsxClosingElementNode`
 - Constructors:
-  - `NewJsxElement(openingElement *JsxOpeningElementNode, children *JsxChildList, closingElement *JsxClosingElementNode) -> *Node` [heap]
+  - `NewJsxElement(openingElement *JsxOpeningElementNode, children *JsxChildList, closingElement *JsxClosingElementNode) -> *Node` [heap, assigns: OpeningElement=openingElement; Children=children; ClosingElement=closingElement]
 - Updaters: `UpdateJsxElement`
 - Guards: `IsJsxElement` -> `KindJsxElement`
 - Child order: `visit(node.OpeningElement)` -> `visitNodeList(node.Children)` -> `visit(node.ClosingElement)`
@@ -2297,7 +2297,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `DeclarationBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `facts: atomic.Uint32` [from CompositeBase], `Properties: *JsxAttributeList`
 - Constructors:
-  - `NewJsxAttributes(properties *JsxAttributeList) -> *Node` [heap]
+  - `NewJsxAttributes(properties *JsxAttributeList) -> *Node` [heap, assigns: Properties=properties]
 - Updaters: `UpdateJsxAttributes`
 - Guards: `IsJsxAttributes` -> `KindJsxAttributes`
 - Child order: `visitNodeList(node.Properties)`
@@ -2309,7 +2309,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `Namespace: *IdentifierNode`, `name: *IdentifierNode`
 - Constructors:
-  - `NewJsxNamespacedName(namespace *IdentifierNode, name *IdentifierNode) -> *Node` [heap]
+  - `NewJsxNamespacedName(namespace *IdentifierNode, name *IdentifierNode) -> *Node` [heap, assigns: Namespace=namespace; name=name]
 - Updaters: `UpdateJsxNamespacedName`
 - Guards: `IsJsxNamespacedName` -> `KindJsxNamespacedName`
 - Child order: `visit(node.Namespace)` -> `visit(node.name)`
@@ -2321,7 +2321,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `TagName: *JsxTagNameExpression`, `TypeArguments: *TypeList` (optional), `Attributes: *JsxAttributesNode`
 - Constructors:
-  - `NewJsxOpeningElement(tagName *JsxTagNameExpression, typeArguments *TypeList, attributes *JsxAttributesNode) -> *Node` [heap]
+  - `NewJsxOpeningElement(tagName *JsxTagNameExpression, typeArguments *TypeList, attributes *JsxAttributesNode) -> *Node` [heap, assigns: TagName=tagName; TypeArguments=typeArguments; Attributes=attributes]
 - Updaters: `UpdateJsxOpeningElement`
 - Guards: `IsJsxOpeningElement` -> `KindJsxOpeningElement`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.TypeArguments)` -> `visit(node.Attributes)`
@@ -2333,7 +2333,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `TagName: *JsxTagNameExpression`, `TypeArguments: *TypeList` (optional), `Attributes: *JsxAttributesNode`
 - Constructors:
-  - `NewJsxSelfClosingElement(tagName *JsxTagNameExpression, typeArguments *TypeList, attributes *JsxAttributesNode) -> *Node` [heap]
+  - `NewJsxSelfClosingElement(tagName *JsxTagNameExpression, typeArguments *TypeList, attributes *JsxAttributesNode) -> *Node` [heap, assigns: TagName=tagName; TypeArguments=typeArguments; Attributes=attributes]
 - Updaters: `UpdateJsxSelfClosingElement`
 - Guards: `IsJsxSelfClosingElement` -> `KindJsxSelfClosingElement`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.TypeArguments)` -> `visit(node.Attributes)`
@@ -2345,7 +2345,7 @@ Source: `ast_generated.go`
 - Embeds: `PrimaryExpressionBase`, `CompositeBase`
 - Effective fields: `facts: atomic.Uint32` [from CompositeBase], `OpeningFragment: *JsxOpeningFragmentNode`, `Children: *JsxChildList`, `ClosingFragment: *JsxClosingFragmentNode`
 - Constructors:
-  - `NewJsxFragment(openingFragment *JsxOpeningFragmentNode, children *JsxChildList, closingFragment *JsxClosingFragmentNode) -> *Node` [heap]
+  - `NewJsxFragment(openingFragment *JsxOpeningFragmentNode, children *JsxChildList, closingFragment *JsxClosingFragmentNode) -> *Node` [heap, assigns: OpeningFragment=openingFragment; Children=children; ClosingFragment=closingFragment]
 - Updaters: `UpdateJsxFragment`
 - Guards: `IsJsxFragment` -> `KindJsxFragment`
 - Child order: `visit(node.OpeningFragment)` -> `visitNodeList(node.Children)` -> `visit(node.ClosingFragment)`
@@ -2381,7 +2381,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `facts: atomic.Uint32` [from CompositeBase], `name: *JsxAttributeName`, `Initializer: *JsxAttributeValue` (optional)
 - Constructors:
-  - `NewJsxAttribute(name *JsxAttributeName, initializer *JsxAttributeValue) -> *Node` [heap]
+  - `NewJsxAttribute(name *JsxAttributeName, initializer *JsxAttributeValue) -> *Node` [heap, assigns: name=name; Initializer=initializer]
 - Updaters: `UpdateJsxAttribute`
 - Guards: `IsJsxAttribute` -> `KindJsxAttribute`
 - Child order: `visit(node.name)` -> `visit(node.Initializer)`
@@ -2393,7 +2393,7 @@ Source: `ast_generated.go`
 - Embeds: `ObjectLiteralElementBase`, `NodeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Expression: *Expression`
 - Constructors:
-  - `NewJsxSpreadAttribute(expression *Expression) -> *Node` [heap]
+  - `NewJsxSpreadAttribute(expression *Expression) -> *Node` [heap, assigns: Expression=expression]
 - Updaters: `UpdateJsxSpreadAttribute`
 - Guards: `IsJsxSpreadAttribute` -> `KindJsxSpreadAttribute`
 - Child order: `visit(node.Expression)`
@@ -2405,7 +2405,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`
 - Effective fields: `TagName: *JsxTagNameExpression`
 - Constructors:
-  - `NewJsxClosingElement(tagName *JsxTagNameExpression) -> *Node` [heap]
+  - `NewJsxClosingElement(tagName *JsxTagNameExpression) -> *Node` [heap, assigns: TagName=tagName]
 - Updaters: `UpdateJsxClosingElement`
 - Guards: `IsJsxClosingElement` -> `KindJsxClosingElement`
 - Child order: `visit(node.TagName)`
@@ -2417,7 +2417,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `DotDotDotToken: *DotDotDotToken` (optional), `Expression: *Expression` (optional)
 - Constructors:
-  - `NewJsxExpression(dotDotDotToken *DotDotDotToken, expression *Expression) -> *Node` [heap]
+  - `NewJsxExpression(dotDotDotToken *DotDotDotToken, expression *Expression) -> *Node` [heap, assigns: DotDotDotToken=dotDotDotToken; Expression=expression]
 - Updaters: `UpdateJsxExpression`
 - Guards: `IsJsxExpression` -> `KindJsxExpression`
 - Child order: `visit(node.DotDotDotToken)` -> `visit(node.Expression)`
@@ -2429,7 +2429,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`, `LiteralLikeNodeBase`
 - Effective fields: `Text: string` [from LiteralLikeNodeBase], `TokenFlags: TokenFlags` [from LiteralLikeNodeBase], `ContainsOnlyTriviaWhiteSpaces: bool`
 - Constructors:
-  - `NewJsxText(text string, containsOnlyTriviaWhiteSpaces bool) -> *Node` [heap, increments textCount]
+  - `NewJsxText(text string, containsOnlyTriviaWhiteSpaces bool) -> *Node` [heap, increments textCount, assigns: Text=text; ContainsOnlyTriviaWhiteSpaces=containsOnlyTriviaWhiteSpaces]
 - Updaters: none
 - Guards: `IsJsxText` -> `KindJsxText`
 - Child order: none
@@ -2441,7 +2441,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`
 - Effective fields: `Children: []*Node`
 - Constructors:
-  - `NewSyntaxList(children []*Node) -> *Node` [heap]
+  - `NewSyntaxList(children []*Node) -> *Node` [heap, assigns: Children=children]
 - Updaters: `UpdateSyntaxList`
 - Guards: `IsSyntaxList` -> `KindSyntaxList`
 - Child order: `visitNodes(node.Children)`
@@ -2453,7 +2453,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`
 - Effective fields: `Comment: *NodeList`, `Tags: *NodeList` (optional)
 - Constructors:
-  - `NewJSDoc(comment *NodeList, tags *NodeList) -> *Node` [arena]
+  - `NewJSDoc(comment *NodeList, tags *NodeList) -> *Node` [arena, assigns: Comment=comment; Tags=tags]
 - Updaters: `UpdateJSDoc`
 - Guards: `IsJSDoc` -> `KindJSDoc`
 - Child order: `visitNodeList(node.Comment)` -> `visitNodeList(node.Tags)`
@@ -2465,7 +2465,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewJSDocTypeExpression(typeNode *TypeNode) -> *Node` [heap]
+  - `NewJSDocTypeExpression(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateJSDocTypeExpression`
 - Guards: `IsJSDocTypeExpression` -> `KindJSDocTypeExpression`
 - Child order: `visit(node.Type)`
@@ -2477,7 +2477,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewJSDocNonNullableType(typeNode *TypeNode) -> *Node` [heap]
+  - `NewJSDocNonNullableType(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateJSDocNonNullableType`
 - Guards: `IsJSDocNonNullableType` -> `KindJSDocNonNullableType`
 - Child order: `visit(node.Type)`
@@ -2489,7 +2489,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewJSDocNullableType(typeNode *TypeNode) -> *Node` [heap]
+  - `NewJSDocNullableType(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateJSDocNullableType`
 - Guards: `IsJSDocNullableType` -> `KindJSDocNullableType`
 - Child order: `visit(node.Type)`
@@ -2513,7 +2513,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewJSDocVariadicType(typeNode *TypeNode) -> *Node` [heap]
+  - `NewJSDocVariadicType(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateJSDocVariadicType`
 - Guards: `IsJSDocVariadicType` -> `KindJSDocVariadicType`
 - Child order: `visit(node.Type)`
@@ -2525,7 +2525,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`
 - Effective fields: `Type: *TypeNode`
 - Constructors:
-  - `NewJSDocOptionalType(typeNode *TypeNode) -> *Node` [heap]
+  - `NewJSDocOptionalType(typeNode *TypeNode) -> *Node` [heap, assigns: Type=typeNode]
 - Updaters: `UpdateJSDocOptionalType`
 - Guards: `IsJSDocOptionalType` -> `KindJSDocOptionalType`
 - Child order: `visit(node.Type)`
@@ -2537,7 +2537,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *Node`
 - Constructors:
-  - `NewJSDocTypeTag(tagName *IdentifierNode, typeExpression *Node, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocTypeTag(tagName *IdentifierNode, typeExpression *Node, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocTypeTag`
 - Guards: `IsJSDocTypeTag` -> `KindJSDocTypeTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2549,7 +2549,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocUnknownTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [arena]
+  - `NewJSDocUnknownTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [arena, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocUnknownTag`
 - Guards: `IsJSDocUnknownTag` -> `KindJSDocUnknownTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2561,7 +2561,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `Constraint: *Node` (optional), `TypeParameters: *TypeParameterList`
 - Constructors:
-  - `NewJSDocTemplateTag(tagName *IdentifierNode, constraint *Node, typeParameters *TypeParameterList, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocTemplateTag(tagName *IdentifierNode, constraint *Node, typeParameters *TypeParameterList, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Constraint=constraint; TypeParameters=typeParameters; Comment=comment]
 - Updaters: `UpdateJSDocTemplateTag`
 - Guards: `IsJSDocTemplateTag` -> `KindJSDocTemplateTag`
 - Child order: `visit(node.TagName)` -> `visit(node.Constraint)` -> `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Comment)`
@@ -2573,7 +2573,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode` (optional)
 - Constructors:
-  - `NewJSDocReturnTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocReturnTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocReturnTag`
 - Guards: `IsJSDocReturnTag` -> `KindJSDocReturnTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2585,7 +2585,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocPublicTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocPublicTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocPublicTag`
 - Guards: `IsJSDocPublicTag` -> `KindJSDocPublicTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2597,7 +2597,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocPrivateTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocPrivateTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocPrivateTag`
 - Guards: `IsJSDocPrivateTag` -> `KindJSDocPrivateTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2609,7 +2609,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocProtectedTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocProtectedTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocProtectedTag`
 - Guards: `IsJSDocProtectedTag` -> `KindJSDocProtectedTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2621,7 +2621,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocReadonlyTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocReadonlyTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocReadonlyTag`
 - Guards: `IsJSDocReadonlyTag` -> `KindJSDocReadonlyTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2633,7 +2633,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocOverrideTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocOverrideTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocOverrideTag`
 - Guards: `IsJSDocOverrideTag` -> `KindJSDocOverrideTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2645,7 +2645,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase]
 - Constructors:
-  - `NewJSDocDeprecatedTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [arena]
+  - `NewJSDocDeprecatedTag(tagName *IdentifierNode, comment *NodeList) -> *Node` [arena, assigns: TagName=tagName; Comment=comment]
 - Updaters: `UpdateJSDocDeprecatedTag`
 - Guards: `IsJSDocDeprecatedTag` -> `KindJSDocDeprecatedTag`
 - Child order: `visit(node.TagName)` -> `visitNodeList(node.Comment)`
@@ -2657,7 +2657,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `NameExpression: *TypeNode` (optional)
 - Constructors:
-  - `NewJSDocSeeTag(tagName *IdentifierNode, nameExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocSeeTag(tagName *IdentifierNode, nameExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; NameExpression=nameExpression; Comment=comment]
 - Updaters: `UpdateJSDocSeeTag`
 - Guards: `IsJSDocSeeTag` -> `KindJSDocSeeTag`
 - Child order: `visit(node.TagName)` -> `visit(node.NameExpression)` -> `visitNodeList(node.Comment)`
@@ -2669,7 +2669,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `ClassName: *TypeReferenceNodeNode`
 - Constructors:
-  - `NewJSDocImplementsTag(tagName *IdentifierNode, className *TypeReferenceNodeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocImplementsTag(tagName *IdentifierNode, className *TypeReferenceNodeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; ClassName=className; Comment=comment]
 - Updaters: `UpdateJSDocImplementsTag`
 - Guards: `IsJSDocImplementsTag` -> `KindJSDocImplementsTag`
 - Child order: `visit(node.TagName)` -> `visit(node.ClassName)` -> `visitNodeList(node.Comment)`
@@ -2681,7 +2681,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `ClassName: *TypeReferenceNodeNode`
 - Constructors:
-  - `NewJSDocAugmentsTag(tagName *IdentifierNode, className *TypeReferenceNodeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocAugmentsTag(tagName *IdentifierNode, className *TypeReferenceNodeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; ClassName=className; Comment=comment]
 - Updaters: `UpdateJSDocAugmentsTag`
 - Guards: `IsJSDocAugmentsTag` -> `KindJSDocAugmentsTag`
 - Child order: `visit(node.TagName)` -> `visit(node.ClassName)` -> `visitNodeList(node.Comment)`
@@ -2693,7 +2693,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode`
 - Constructors:
-  - `NewJSDocSatisfiesTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocSatisfiesTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocSatisfiesTag`
 - Guards: `IsJSDocSatisfiesTag` -> `KindJSDocSatisfiesTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2705,7 +2705,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode` (optional)
 - Constructors:
-  - `NewJSDocThrowsTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocThrowsTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocThrowsTag`
 - Guards: `IsJSDocThrowsTag` -> `KindJSDocThrowsTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2717,7 +2717,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode`
 - Constructors:
-  - `NewJSDocThisTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocThisTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocThisTag`
 - Guards: `IsJSDocThisTag` -> `KindJSDocThisTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2729,7 +2729,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `ImportClause: *ImportClauseNode` (optional), `ModuleSpecifier: *Expression`, `Attributes: *ImportAttributesNode` (optional)
 - Constructors:
-  - `NewJSDocImportTag(tagName *IdentifierNode, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocImportTag(tagName *IdentifierNode, importClause *ImportClauseNode, moduleSpecifier *Expression, attributes *ImportAttributesNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; ImportClause=importClause; ModuleSpecifier=moduleSpecifier; Attributes=attributes; Comment=comment]
 - Updaters: `UpdateJSDocImportTag`
 - Guards: `IsJSDocImportTag` -> `KindJSDocImportTag`
 - Child order: `visit(node.TagName)` -> `visit(node.ImportClause)` -> `visit(node.ModuleSpecifier)` -> `visit(node.Attributes)` -> `visitNodeList(node.Comment)`
@@ -2741,7 +2741,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode`, `name: *JSDocFullName` (optional)
 - Constructors:
-  - `NewJSDocCallbackTag(tagName *IdentifierNode, typeExpression *TypeNode, name *JSDocFullName, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocCallbackTag(tagName *IdentifierNode, typeExpression *TypeNode, name *JSDocFullName, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; name=name; Comment=comment]
 - Updaters: `UpdateJSDocCallbackTag`
 - Guards: `IsJSDocCallbackTag` -> `KindJSDocCallbackTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visit(node.name)` -> `visitNodeList(node.Comment)`
@@ -2753,7 +2753,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *TypeNode`
 - Constructors:
-  - `NewJSDocOverloadTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocOverloadTag(tagName *IdentifierNode, typeExpression *TypeNode, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; Comment=comment]
 - Updaters: `UpdateJSDocOverloadTag`
 - Guards: `IsJSDocOverloadTag` -> `KindJSDocOverloadTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visitNodeList(node.Comment)`
@@ -2765,7 +2765,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `TypeExpression: *Node` (optional), `name: *JSDocFullName` (optional)
 - Constructors:
-  - `NewJSDocTypedefTag(tagName *IdentifierNode, typeExpression *Node, name *JSDocFullName, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocTypedefTag(tagName *IdentifierNode, typeExpression *Node, name *JSDocFullName, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; TypeExpression=typeExpression; name=name; Comment=comment]
 - Updaters: `UpdateJSDocTypedefTag`
 - Guards: `IsJSDocTypedefTag` -> `KindJSDocTypedefTag`
 - Child order: `visit(node.TagName)` -> `visit(node.TypeExpression)` -> `visit(node.name)` -> `visitNodeList(node.Comment)`
@@ -2777,7 +2777,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `TypeParameters: *NodeList` (optional), `Parameters: *NodeList`, `Type: *JSDocReturnTagNode` (optional)
 - Constructors:
-  - `NewJSDocSignature(typeParameters *NodeList, parameters *NodeList, typeNode *JSDocReturnTagNode) -> *Node` [heap]
+  - `NewJSDocSignature(typeParameters *NodeList, parameters *NodeList, typeNode *JSDocReturnTagNode) -> *Node` [heap, assigns: TypeParameters=typeParameters; Parameters=parameters; Type=typeNode]
 - Updaters: `UpdateJSDocSignature`
 - Guards: `IsJSDocSignature` -> `KindJSDocSignature`
 - Child order: `visitNodeList(node.TypeParameters)` -> `visitNodeList(node.Parameters)` -> `visit(node.Type)`
@@ -2789,7 +2789,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeNodeBase`
 - Effective fields: `name: *EntityName`
 - Constructors:
-  - `NewJSDocNameReference(name *EntityName) -> *Node` [heap]
+  - `NewJSDocNameReference(name *EntityName) -> *Node` [heap, assigns: name=name]
 - Updaters: `UpdateJSDocNameReference`
 - Guards: `IsJSDocNameReference` -> `KindJSDocNameReference`
 - Child order: `visit(node.name)`
@@ -2801,7 +2801,7 @@ Source: `ast.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `LocalsContainerBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `facts: atomic.Uint32` [from CompositeBase], `fileName: tspath.RootedFilePath`, `parseOptions: SourceFileParseOptions`, `text: string`, `contentMapperInfo: *ContentMapperSourceFileInfo`, `Statements: *NodeList`, `EndOfFileToken: *TokenNode`, `dataMu: sync.Mutex`, `data: map[sourceFileDataKey]any`, `diagnostics: []*Diagnostic`, `jsDiagnostics: []*Diagnostic`, `jsdocDiagnostics: []*Diagnostic`, `LanguageVariant: core.LanguageVariant`, `ScriptKind: core.ScriptKind`, `IsDeclarationFile: bool`, `UsesUriStyleNodeCoreModules: core.Tristate`, `IdentifierCount: int`, `imports: []*LiteralLikeNode`, `ModuleAugmentations: []*ModuleName`, `AmbientModuleNames: []string`, `CommentDirectives: []CommentDirective`, `jsdocCache: map[*Node][]*Node`, `jsdocMu: sync.RWMutex`, `hasLazyJSDoc: bool`, `identifiersOnce: sync.Once`, `identifiers: collections.Set[string]`, `ReparsedClones: []*Node`, `Pragmas: []Pragma`, `ReferencedFiles: []*FileReference`, `TypeReferenceDirectives: []*FileReference`, `LibReferenceDirectives: []*FileReference`, `CheckJsDirective: *CheckJsDirective`, `NodeCount: int`, `TextCount: int`, `CommonJSModuleIndicator: *Node`, `ExternalModuleIndicator: *Node`, `isBound: atomic.Bool`, `bindOnce: sync.Once`, `bindDiagnostics: []*Diagnostic`, `SymbolCount: int`, `PatternAmbientModules: []*PatternAmbientModule`, `GlobalExports: SymbolTable`, `ecmaLineMapMu: sync.RWMutex`, `ecmaLineMap: []core.TextPos`, `Hash: xxh3.Uint128`, `tokenCacheMu: sync.Mutex`, `tokenCache: map[TokenCacheKey]*Node`, `tokenFactory: *NodeFactory`, `declarationMapMu: sync.Mutex`, `declarationMap: map[string][]*Node`, `nameTableOnce: sync.Once`, `nameTable: map[string]int`, `positionMapOnce: sync.Once`, `positionMap: *PositionMap`
 - Constructors:
-  - `NewSourceFile(opts SourceFileParseOptions, text string, statements *NodeList, endOfFileToken *TokenNode) -> *Node` [heap]
+  - `NewSourceFile(opts SourceFileParseOptions, text string, statements *NodeList, endOfFileToken *TokenNode) -> *Node` [heap, assigns: fileName=opts.FileName; parseOptions=opts; text=text; Statements=statements; EndOfFileToken=endOfFileToken]
 - Updaters: `UpdateSourceFile`
 - Guards: `IsSourceFile` -> `KindSourceFile`
 - Child order: `visitNodeList(node.Statements)` -> `visit(node.EndOfFileToken)`
@@ -2813,7 +2813,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`, `LocalsContainerBase`, `BodyBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `Locals: SymbolTable` [from LocalsContainerBase], `NextContainer: *Node` [from LocalsContainerBase], `AsteriskToken: *AsteriskToken` (optional) [from BodyBase], `Body: *NodeBody` (optional) [from BodyBase], `EndFlowNode: *FlowNode` [from BodyBase], `facts: atomic.Uint32` [from CompositeBase], `Keyword: Kind`, `name: *ModuleName`, `Attributes: *TypeLiteralNodeNode` (optional)
 - Constructors:
-  - `NewModuleDeclaration(modifiers *ModifierList, keyword Kind, name *ModuleName, attributes *TypeLiteralNodeNode, body *ModuleBody) -> *Node` [heap]
+  - `NewModuleDeclaration(modifiers *ModifierList, keyword Kind, name *ModuleName, attributes *TypeLiteralNodeNode, body *ModuleBody) -> *Node` [heap, assigns: modifiers=modifiers; Keyword=keyword; name=name; Attributes=attributes; Body=body]
 - Updaters: `UpdateModuleDeclaration`
 - Guards: `IsModuleDeclaration` -> `KindModuleDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.Attributes)` -> `visit(node.Body)`
@@ -2825,7 +2825,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ExportableBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `IsTypeOnly: bool`, `name: *IdentifierNode`, `ModuleReference: *ModuleReference`
 - Constructors:
-  - `NewImportEqualsDeclaration(modifiers *ModifierList, isTypeOnly bool, name *IdentifierNode, moduleReference *ModuleReference) -> *Node` [heap]
+  - `NewImportEqualsDeclaration(modifiers *ModifierList, isTypeOnly bool, name *IdentifierNode, moduleReference *ModuleReference) -> *Node` [heap, assigns: modifiers=modifiers; IsTypeOnly=isTypeOnly; name=name; ModuleReference=moduleReference]
 - Updaters: `UpdateImportEqualsDeclaration`
 - Guards: `IsImportEqualsDeclaration` -> `KindImportEqualsDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.ModuleReference)`
@@ -2837,7 +2837,7 @@ Source: `ast_generated.go`
 - Embeds: `StatementBase`, `DeclarationBase`, `ModifiersBase`, `CompositeBase`
 - Effective fields: `FlowNode: *FlowNode` [from FlowNodeBase], `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `facts: atomic.Uint32` [from CompositeBase], `IsTypeOnly: bool`, `ExportClause: *NamedExportBindings` (optional), `ModuleSpecifier: *Expression` (optional), `Attributes: *ImportAttributesNode` (optional)
 - Constructors:
-  - `NewExportDeclaration(modifiers *ModifierList, isTypeOnly bool, exportClause *NamedExportBindings, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap]
+  - `NewExportDeclaration(modifiers *ModifierList, isTypeOnly bool, exportClause *NamedExportBindings, moduleSpecifier *Expression, attributes *ImportAttributesNode) -> *Node` [heap, assigns: modifiers=modifiers; IsTypeOnly=isTypeOnly; ExportClause=exportClause; ModuleSpecifier=moduleSpecifier; Attributes=attributes]
 - Updaters: `UpdateExportDeclaration`
 - Guards: `IsExportDeclaration` -> `KindExportDeclaration`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.ExportClause)` -> `visit(node.ModuleSpecifier)` -> `visit(node.Attributes)`
@@ -2849,7 +2849,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeWithTypeArgumentsBase`
 - Effective fields: `TypeArguments: *TypeList` (optional) [from NodeWithTypeArgumentsBase], `IsTypeOf: bool`, `Argument: *TypeNode`, `Attributes: *ImportAttributesNode` (optional), `Qualifier: *EntityName` (optional)
 - Constructors:
-  - `NewImportTypeNode(isTypeOf bool, argument *TypeNode, attributes *ImportAttributesNode, qualifier *EntityName, typeArguments *TypeList) -> *Node` [heap]
+  - `NewImportTypeNode(isTypeOf bool, argument *TypeNode, attributes *ImportAttributesNode, qualifier *EntityName, typeArguments *TypeList) -> *Node` [heap, assigns: IsTypeOf=isTypeOf; Argument=argument; Attributes=attributes; Qualifier=qualifier; TypeArguments=typeArguments]
 - Updaters: `UpdateImportTypeNode`
 - Guards: `IsImportTypeNode` -> `KindImportType`
 - Child order: `visit(node.Argument)` -> `visit(node.Attributes)` -> `visit(node.Qualifier)` -> `visitNodeList(node.TypeArguments)`
@@ -2861,7 +2861,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `facts: atomic.Uint32` [from CompositeBase], `PhaseModifier: ImportPhaseModifierSyntaxKind` (optional), `name: *IdentifierNode` (optional), `NamedBindings: *NamedImportBindings` (optional)
 - Constructors:
-  - `NewImportClause(phaseModifier ImportPhaseModifierSyntaxKind, name *IdentifierNode, namedBindings *NamedImportBindings) -> *Node` [heap]
+  - `NewImportClause(phaseModifier ImportPhaseModifierSyntaxKind, name *IdentifierNode, namedBindings *NamedImportBindings) -> *Node` [heap, assigns: PhaseModifier=phaseModifier; name=name; NamedBindings=namedBindings]
 - Updaters: `UpdateImportClause`
 - Guards: `IsImportClause` -> `KindImportClause`
 - Child order: `visit(node.name)` -> `visit(node.NamedBindings)`
@@ -2873,7 +2873,7 @@ Source: `ast_generated.go`
 - Embeds: `NodeBase`, `DeclarationBase`, `ExportableBase`, `CompositeBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `LocalSymbol: *Symbol` [from ExportableBase], `facts: atomic.Uint32` [from CompositeBase], `IsTypeOnly: bool`, `PropertyName: *ModuleExportName` (optional), `name: *IdentifierNode`
 - Constructors:
-  - `NewImportSpecifier(isTypeOnly bool, propertyName *ModuleExportName, name *IdentifierNode) -> *Node` [arena]
+  - `NewImportSpecifier(isTypeOnly bool, propertyName *ModuleExportName, name *IdentifierNode) -> *Node` [arena, assigns: IsTypeOnly=isTypeOnly; PropertyName=propertyName; name=name]
 - Updaters: `UpdateImportSpecifier`
 - Guards: `IsImportSpecifier` -> `KindImportSpecifier`
 - Child order: `visit(node.PropertyName)` -> `visit(node.name)`
@@ -2885,7 +2885,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocCommentBase`
 - Effective fields: `text: []string` [from JSDocCommentBase]
 - Constructors:
-  - `NewJSDocText(text []string) -> *Node` [arena, increments textCount]
+  - `NewJSDocText(text []string) -> *Node` [arena, increments textCount, assigns: text=text]
 - Updaters: none
 - Guards: `IsJSDocText` -> `KindJSDocText`
 - Child order: none
@@ -2897,7 +2897,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocCommentBase`
 - Effective fields: `text: []string` [from JSDocCommentBase], `name: *EntityName` (optional)
 - Constructors:
-  - `NewJSDocLink(name *EntityName, text []string) -> *Node` [heap, increments textCount]
+  - `NewJSDocLink(name *EntityName, text []string) -> *Node` [heap, increments textCount, assigns: name=name; text=text]
 - Updaters: `UpdateJSDocLink`
 - Guards: `IsJSDocLink` -> `KindJSDocLink`
 - Child order: `visit(node.name)`
@@ -2909,7 +2909,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocCommentBase`
 - Effective fields: `text: []string` [from JSDocCommentBase], `name: *EntityName` (optional)
 - Constructors:
-  - `NewJSDocLinkPlain(name *EntityName, text []string) -> *Node` [heap, increments textCount]
+  - `NewJSDocLinkPlain(name *EntityName, text []string) -> *Node` [heap, increments textCount, assigns: name=name; text=text]
 - Updaters: `UpdateJSDocLinkPlain`
 - Guards: `IsJSDocLinkPlain` -> `KindJSDocLinkPlain`
 - Child order: `visit(node.name)`
@@ -2921,7 +2921,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocCommentBase`
 - Effective fields: `text: []string` [from JSDocCommentBase], `name: *EntityName` (optional)
 - Constructors:
-  - `NewJSDocLinkCode(name *EntityName, text []string) -> *Node` [heap, increments textCount]
+  - `NewJSDocLinkCode(name *EntityName, text []string) -> *Node` [heap, increments textCount, assigns: name=name; text=text]
 - Updaters: `UpdateJSDocLinkCode`
 - Guards: `IsJSDocLinkCode` -> `KindJSDocLinkCode`
 - Child order: `visit(node.name)`
@@ -2933,7 +2933,7 @@ Source: `ast_generated.go`
 - Embeds: `TypeSyntaxBase`, `NodeBase`, `DeclarationBase`, `ModifiersBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `modifiers: *ModifierList` (optional) [from ModifiersBase], `name: *IdentifierNode`, `Constraint: *TypeNode` (optional), `Expression: *Expression` (optional), `DefaultType: *TypeNode` (optional)
 - Constructors:
-  - `NewTypeParameterDeclaration(modifiers *ModifierList, name *IdentifierNode, constraint *TypeNode, expression *Expression, defaultType *TypeNode) -> *Node` [arena]
+  - `NewTypeParameterDeclaration(modifiers *ModifierList, name *IdentifierNode, constraint *TypeNode, expression *Expression, defaultType *TypeNode) -> *Node` [arena, assigns: modifiers=modifiers; name=name; Constraint=constraint; Expression=expression; DefaultType=defaultType]
 - Updaters: `UpdateTypeParameterDeclaration`
 - Guards: `IsTypeParameterDeclaration` -> `KindTypeParameter`
 - Child order: `visitModifiers(node.modifiers)` -> `visit(node.name)` -> `visit(node.Constraint)` -> `visit(node.Expression)` -> `visit(node.DefaultType)`
@@ -2945,7 +2945,7 @@ Source: `ast_generated.go`
 - Embeds: `ExpressionBase`
 - Effective fields: `Expression: *Expression`, `ThisArg: *Expression`
 - Constructors:
-  - `NewSyntheticReferenceExpression(expression *Expression, thisArg *Expression) -> *Node` [heap]
+  - `NewSyntheticReferenceExpression(expression *Expression, thisArg *Expression) -> *Node` [heap, assigns: Expression=expression; ThisArg=thisArg]
 - Updaters: `UpdateSyntheticReferenceExpression`
 - Guards: `IsSyntheticReferenceExpression` -> `KindSyntheticReferenceExpression`
 - Child order: `visit(node.Expression)` -> `visit(node.ThisArg)`
@@ -2957,7 +2957,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTypeBase`, `DeclarationBase`
 - Effective fields: `Symbol: *Symbol` [from DeclarationBase], `JSDocPropertyTags: []*Node` (optional), `IsArrayType: bool`
 - Constructors:
-  - `NewJSDocTypeLiteral(jsdocPropertyTags []*Node, isArrayType bool) -> *Node` [heap]
+  - `NewJSDocTypeLiteral(jsdocPropertyTags []*Node, isArrayType bool) -> *Node` [heap, assigns: JSDocPropertyTags=jsdocPropertyTags; IsArrayType=isArrayType]
 - Updaters: `UpdateJSDocTypeLiteral`
 - Guards: `IsJSDocTypeLiteral` -> `KindJSDocTypeLiteral`
 - Child order: `visitNodes(node.JSDocPropertyTags)`
@@ -2969,7 +2969,7 @@ Source: `ast_generated.go`
 - Embeds: `JSDocTagBase`
 - Effective fields: `TagName: *IdentifierNode` [from JSDocTagBase], `Comment: *NodeList` (optional) [from JSDocTagBase], `name: *EntityName`, `IsBracketed: bool`, `TypeExpression: *TypeNode` (optional), `IsNameFirst: bool`
 - Constructors:
-  - `NewJSDocParameterOrPropertyTag(kind Kind, tagName *IdentifierNode, name *EntityName, isBracketed bool, typeExpression *TypeNode, isNameFirst bool, comment *NodeList) -> *Node` [heap]
+  - `NewJSDocParameterOrPropertyTag(kind Kind, tagName *IdentifierNode, name *EntityName, isBracketed bool, typeExpression *TypeNode, isNameFirst bool, comment *NodeList) -> *Node` [heap, assigns: TagName=tagName; name=name; IsBracketed=isBracketed; TypeExpression=typeExpression; IsNameFirst=isNameFirst; Comment=comment]
 - Updaters: `UpdateJSDocParameterOrPropertyTag`
 - Guards: `IsJSDocParameterTag` -> `KindJSDocParameterTag`; `IsJSDocPropertyTag` -> `KindJSDocPropertyTag`
 - Child order: delegated to `forEachChild_JSDocParameterOrPropertyTag`
