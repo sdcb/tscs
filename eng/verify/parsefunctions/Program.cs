@@ -7,7 +7,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
@@ -21,10 +20,6 @@ internal static class Program
     {
         PropertyNameCaseInsensitive = true,
     };
-
-    private static readonly Regex ParserDiagnosticPattern = new(
-        @"TS(?<code>\d+) at UTF-8 bytes (?<pos>-?\d+)\.\.(?<end>-?\d+)",
-        RegexOptions.CultureInvariant);
 
     private static readonly (string Id, string Source, string Target, bool ExpectSuccess, bool ClassMember)[] OracleCases =
     [
@@ -100,7 +95,7 @@ internal static class Program
             int successfulCases = cases.Count(item => item.ExpectSuccess);
             int diagnosticCases = cases.Count - successfulCases;
             await Console.Out.WriteLineAsync(
-                $"PASS parsefunctions ({successfulCases} Go-oracle AST comparisons, {diagnosticCases} Go-oracle first-diagnostic comparisons, context ordering, UTF-8 ranges, and explicit integration boundaries)");
+                $"PASS parsefunctions ({successfulCases} Go-oracle AST comparisons, {diagnosticCases} Go-oracle diagnostic-sequence and recovery comparisons, context ordering, UTF-8 ranges, and explicit integration boundaries)");
             return 0;
         }
         catch (Exception exception)
@@ -290,8 +285,14 @@ internal static class Program
             "this parameter type annotation");
 
         Parser invalidThis = CreateParser("public this: number other");
-        ExpectedDiagnostic diagnostic = CaptureDiagnostic(() => invalidThis.ParseParameterEx(false, true));
-        Require(diagnostic == new ExpectedDiagnostic(1433, 0, 6), $"this modifier diagnostic: {diagnostic}");
+        int diagnosticStart = invalidThis.ParseDiagnostics.Count;
+        Node? invalidThisParameter = invalidThis.ParseParameterEx(false, true);
+        Require(invalidThisParameter is ParameterDeclaration, "this-modifier recovery must still return a parameter");
+        ExpectedDiagnostic[] diagnostics = SnapshotDiagnostics(invalidThis, diagnosticStart);
+        RequireDiagnostics(
+            diagnostics,
+            [new ExpectedDiagnostic(1433, 0, 6)],
+            "this modifier diagnostic");
         Require(invalidThis.Token == Kind.Identifier, "type annotation must be parsed before the this-modifier diagnostic");
         Require(invalidThis.Scanner.TokenText() == "other", $"unexpected token after this-parameter diagnostic: {invalidThis.Scanner.TokenText()}");
     }
@@ -324,10 +325,16 @@ internal static class Program
             "return type parsing must restore disallow-conditional-types context");
 
         Parser badArrow = CreateParser("=> T");
-        ExpectedDiagnostic diagnostic = CaptureDiagnostic(() => badArrow.ParseReturnType(Kind.ColonToken, true));
-        Require(diagnostic == new ExpectedDiagnostic(1005, 0, 2), $"type-context return separator diagnostic: {diagnostic}");
-        Require(badArrow.Token == Kind.EqualsGreaterThanToken,
-            "diagnostic throwing currently interrupts the upstream advance that follows the error report");
+        int diagnosticStart = badArrow.ParseDiagnostics.Count;
+        Node? recoveredType = badArrow.ParseReturnType(Kind.ColonToken, true);
+        RequireDiagnostics(
+            SnapshotDiagnostics(badArrow, diagnosticStart),
+            [new ExpectedDiagnostic(1005, 0, 2)],
+            "type-context return separator diagnostic");
+        Require(recoveredType is TypeReferenceNode { TypeName: Identifier { Text: "T" } },
+            "type-context separator recovery must parse the following return type");
+        Require(badArrow.Token == Kind.EndOfFile,
+            $"diagnostic reporting must advance past the misplaced arrow and consume the type: {badArrow.Token}");
     }
 
     private static void VerifyMissingIntegrationSeams()
@@ -370,23 +377,29 @@ internal static class Program
             if (!item.ExpectSuccess)
             {
                 Require(response.Diagnostics.Length > 0, $"Go oracle has no diagnostic for {item.Id}");
-                OracleDiagnostic first = response.Diagnostics[0];
-                var expected = new ExpectedDiagnostic(first.Code, first.Pos, first.End);
-                ExpectedDiagnostic actual = CaptureDiagnostic(() => ParseCaseForVerification(item));
-                Require(actual == expected,
-                    $"first diagnostic mismatch for {item.Id}: Go={expected}, C#={actual}, source=`{item.Source}`");
-                continue;
+            }
+            else
+            {
+                Require(response.Diagnostics.Length == 0,
+                    $"unexpected Go diagnostics for {item.Id}: "
+                    + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
             }
 
-            Require(response.Diagnostics.Length == 0,
-                $"unexpected Go diagnostics for {item.Id}: "
-                + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
             OracleNode expectedNode = response.Node ?? throw new InvalidDataException($"missing oracle node for {item.Id}");
 
             ParsedCase parsed = ParseCaseForVerification(item);
-            Kind expectedNextToken = item.ClassMember ? Kind.CloseBraceToken : Kind.EndOfFile;
-            Require(parsed.Parser.Token == expectedNextToken,
-                $"C# parser stopped at unexpected token for {item.Id}: expected {expectedNextToken}, received {parsed.Parser.Token}");
+            ExpectedDiagnostic[] expectedDiagnostics = response.Diagnostics
+                .Select(diagnostic => new ExpectedDiagnostic(diagnostic.Code, diagnostic.Pos, diagnostic.End))
+                .ToArray();
+            ExpectedDiagnostic[] actualDiagnostics = SnapshotDiagnostics(parsed.Parser, 0);
+            RequireDiagnostics(actualDiagnostics, expectedDiagnostics, $"diagnostic sequence for {item.Id}");
+            if (item.ExpectSuccess)
+            {
+                Kind expectedNextToken = item.ClassMember ? Kind.CloseBraceToken : Kind.EndOfFile;
+                Require(parsed.Parser.Token == expectedNextToken,
+                    $"C# parser stopped at unexpected token for {item.Id}: expected {expectedNextToken}, received {parsed.Parser.Token}");
+            }
+
             CanonicalNode expectedCanonical = FromOracle(expectedNode);
             expectedCanonical = expectedCanonical with { ParentKind = -1 };
             CanonicalNode actualCanonical = FromActual(parsed.Node);
@@ -607,27 +620,22 @@ internal static class Program
             $"AST mismatch for {caseId} at {path}.{field}: Go={expected}, C#={actual}");
     }
 
-    private static ExpectedDiagnostic CaptureDiagnostic(Action action)
+    private static ExpectedDiagnostic[] SnapshotDiagnostics(Parser parser, int startIndex)
     {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Match match = ParserDiagnosticPattern.Match(exception.Message);
-            if (!match.Success)
-            {
-                throw new InvalidDataException($"NotSupportedException did not contain a parser diagnostic: {exception.Message}");
-            }
+        return parser.ParseDiagnostics
+            .Skip(startIndex)
+            .Select(diagnostic => new ExpectedDiagnostic(diagnostic.Code(), diagnostic.Pos(), diagnostic.End()))
+            .ToArray();
+    }
 
-            return new ExpectedDiagnostic(
-                int.Parse(match.Groups["code"].Value, CultureInfo.InvariantCulture),
-                int.Parse(match.Groups["pos"].Value, CultureInfo.InvariantCulture),
-                int.Parse(match.Groups["end"].Value, CultureInfo.InvariantCulture));
-        }
-
-        throw new InvalidDataException("Expected a parser diagnostic through NotSupportedException.");
+    private static void RequireDiagnostics(
+        ExpectedDiagnostic[] actual,
+        ExpectedDiagnostic[] expected,
+        string label)
+    {
+        Require(
+            actual.SequenceEqual(expected),
+            $"{label} mismatch: Go/expected=[{string.Join(", ", expected)}], C#=[{string.Join(", ", actual)}]");
     }
 
     private static void ExpectNotSupported(Action action, string messageFragment)

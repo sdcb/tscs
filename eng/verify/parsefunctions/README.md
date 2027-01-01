@@ -15,7 +15,7 @@ This verifier references the real `TypeScriptCS.Core` project through `ProjectRe
 The verifier runs two groups of checks. Direct checks cover parser state restoration, token advancement, factory counts, parent links, and explicit `NotSupportedException` failures at production boundaries. Differential checks send 48 declarations through the locked upstream Go parser using a temporary offline module under the system temporary directory, then compare:
 
 - 43 successful declarations across the complete AST subtree: kind, position/end in UTF-8 bytes, node flags, token flags, text, relative parent identity, and child order;
-- 5 invalid declarations: the first Go diagnostic code and byte range must match the parser diagnostic reaching the current error boundary.
+- 5 invalid declarations: every Go parser diagnostic code and byte range, in order, must match the production `Parser.ParseDiagnostics` entries, and the recovered declaration AST must match the complete Go subtree.
 
 No block collaborator remains: function bodies execute the production `ParseBlock` path directly. Parameter initializers are wired to the real production `ParseAssignmentExpressionOrHigher` method through the existing mainline hook. Expression constraints in type parameter lists, destructuring parameters, eager JSDoc parsing, and JavaScript syntax diagnostics reach explicit mainline `NotSupportedException` boundaries rather than returning synthetic ASTs.
 
