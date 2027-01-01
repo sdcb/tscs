@@ -244,17 +244,13 @@ internal sealed partial class Printer
 
     private void EmitDisplayTypeArgument(Node node)
     {
-        if ((short)node.Kind >= (short)Kind.FirstTypeNode && (short)node.Kind <= (short)Kind.LastTypeNode)
-        {
-            throw UnsupportedNode("type syntax", node);
-        }
-
         if (node.Kind == Kind.TypeParameter)
         {
-            throw UnsupportedNode("type parameters", node);
+            EmitTypeParameter((TypeParameterDeclaration)node);
+            return;
         }
 
-        EmitExpression(node, OperatorPrecedence.Lowest);
+        EmitTypeArgument(node);
     }
 
     private void EmitIdentifierReference(Identifier node)
@@ -395,6 +391,81 @@ internal sealed partial class Printer
                 break;
             default:
                 throw new InvalidOperationException("Unexpected MemberName: " + node.KindString());
+        }
+    }
+
+    private void EmitModuleName(Node? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+                EmitBindingIdentifier((Identifier)node);
+                break;
+            case Kind.StringLiteral:
+                EmitStringLiteral((StringLiteral)node);
+                break;
+            default:
+                throw new InvalidOperationException("Unexpected ModuleName: " + node.KindString());
+        }
+    }
+
+    private void EmitModuleExportName(Node? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+                EmitIdentifierName((Identifier)node);
+                break;
+            case Kind.StringLiteral:
+                EmitStringLiteral((StringLiteral)node);
+                break;
+            default:
+                throw new InvalidOperationException("Unexpected ModuleExportName: " + node.KindString());
+        }
+    }
+
+    private void EmitImportAttributeName(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+                EmitIdentifierName((Identifier)node);
+                break;
+            case Kind.StringLiteral:
+                EmitStringLiteral((StringLiteral)node);
+                break;
+            default:
+                throw new InvalidOperationException("Unexpected ImportAttributeName: " + node.KindString());
+        }
+    }
+
+    private void EmitNestedModuleName(Node? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+                EmitIdentifierName((Identifier)node);
+                break;
+            case Kind.StringLiteral:
+                EmitStringLiteral((StringLiteral)node);
+                break;
+            default:
+                throw new InvalidOperationException("Unexpected ModuleName: " + node.KindString());
         }
     }
 

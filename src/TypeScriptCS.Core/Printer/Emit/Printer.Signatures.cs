@@ -17,7 +17,14 @@ internal sealed partial class Printer
             return;
         }
 
-        throw new NotSupportedException("Printer slice does not implement TypeScript type parameters.");
+        ListFormat format = ListFormat.TypeParameters |
+                            (parentNode.Kind == Kind.ArrowFunction ? ListFormat.AllowTrailingComma : ListFormat.None);
+        EmitList(EmitTypeParameterDeclarationNodeForList, parentNode, nodes, format);
+    }
+
+    private void EmitTypeParameterDeclarationNodeForList(Node node)
+    {
+        EmitTypeParameter((TypeParameterDeclaration)node);
     }
 
     private void EmitSignatureTypeArgumentsOrParameters(Node node)
@@ -40,7 +47,9 @@ internal sealed partial class Printer
             return;
         }
 
-        throw new NotSupportedException("Printer slice does not implement TypeScript type annotations: " + node.KindString());
+        WritePunctuation(":");
+        WriteSpace();
+        EmitTypeNodeOutsideExtends(node);
     }
 
     private void EmitInitializer(Node? node, int equalTokenPos, Node contextNode)

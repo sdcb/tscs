@@ -565,7 +565,35 @@ internal sealed partial class Printer
             case Kind.ClassDeclaration:
                 EmitClassDeclaration((ClassDeclaration)node);
                 break;
+            case Kind.InterfaceDeclaration:
+                EmitInterfaceDeclaration((InterfaceDeclaration)node);
+                break;
+            case Kind.TypeAliasDeclaration:
+            case Kind.JSTypeAliasDeclaration:
+                EmitTypeAliasDeclaration((TypeAliasDeclaration)node);
+                break;
+            case Kind.EnumDeclaration:
+                EmitEnumDeclaration((EnumDeclaration)node);
+                break;
             case Kind.MissingDeclaration:
+                break;
+            case Kind.NamespaceExportDeclaration:
+                EmitNamespaceExportDeclaration((NamespaceExportDeclaration)node);
+                break;
+            case Kind.ImportEqualsDeclaration:
+                EmitImportEqualsDeclaration((ImportEqualsDeclaration)node);
+                break;
+            case Kind.ImportDeclaration:
+                EmitImportDeclaration((ImportDeclaration)node);
+                break;
+            case Kind.ExportAssignment:
+                EmitExportAssignment((ExportAssignment)node);
+                break;
+            case Kind.ExportDeclaration:
+                EmitExportDeclaration((ExportDeclaration)node);
+                break;
+            case Kind.ModuleDeclaration:
+                EmitModuleDeclaration((ModuleDeclaration)node);
                 break;
             default:
                 throw UnsupportedNode("statement", node);
@@ -759,12 +787,9 @@ internal sealed partial class Printer
             }
 
             state = EmitDetachedCommentsBeforeStatementList(node, statements);
-            if (node.IsDeclarationFile &&
-                ((node.ReferencedFiles?.Length ?? 0) > 0 ||
-                 (node.TypeReferenceDirectives?.Length ?? 0) > 0 ||
-                 (node.LibReferenceDirectives?.Length ?? 0) > 0))
+            if (node.IsDeclarationFile)
             {
-                throw new NotSupportedException("Printer slice does not implement triple-slash declaration directives.");
+                EmitTripleSlashDirectives(node);
             }
         }
         else

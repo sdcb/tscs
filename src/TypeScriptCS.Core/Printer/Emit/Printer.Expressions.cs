@@ -187,7 +187,12 @@ internal sealed partial class Printer
             return;
         }
 
-        throw new NotSupportedException("Printer slice does not implement TypeScript type arguments.");
+        EmitList(EmitTypeArgument, parentNode, typeArguments, ListFormat.TypeArguments);
+    }
+
+    private void EmitTypeArgument(Node node)
+    {
+        EmitTypeNodeOutsideExtends(node);
     }
 
     private void EmitTemplateLiteral(Node node)
@@ -212,6 +217,46 @@ internal sealed partial class Printer
         EmitTypeArguments(node, node.TypeArguments);
         WriteSpace();
         EmitTemplateLiteral(node.Template!);
+        ExitNode(node, state);
+    }
+
+    private void EmitTypeAssertionExpression(TypeAssertion node)
+    {
+        PrinterState state = EnterNode(node);
+        WritePunctuation("<");
+        EmitTypeNodeOutsideExtends(node.Type!);
+        WritePunctuation(">");
+        EmitExpression(node.Expression!, OperatorPrecedence.Update);
+        ExitNode(node, state);
+    }
+
+    private void EmitAsExpression(AsExpression node)
+    {
+        PrinterState state = EnterNode(node);
+        EmitExpression(node.Expression!, OperatorPrecedence.Relational);
+        WriteSpace();
+        WriteKeyword("as");
+        WriteSpace();
+        EmitTypeNodeOutsideExtends(node.Type!);
+        ExitNode(node, state);
+    }
+
+    private void EmitSatisfiesExpression(SatisfiesExpression node)
+    {
+        PrinterState state = EnterNode(node);
+        EmitExpression(node.Expression!, OperatorPrecedence.Relational);
+        WriteSpace();
+        WriteKeyword("satisfies");
+        WriteSpace();
+        EmitTypeNodeOutsideExtends(node.Type!);
+        ExitNode(node, state);
+    }
+
+    private void EmitNonNullExpression(NonNullExpression node)
+    {
+        PrinterState state = EnterNode(node);
+        EmitExpression(node.Expression!, OperatorPrecedence.Member);
+        WriteOperator("!");
         ExitNode(node, state);
     }
 
@@ -701,6 +746,9 @@ internal sealed partial class Printer
             case Kind.TaggedTemplateExpression:
                 EmitTaggedTemplateExpression((TaggedTemplateExpression)node);
                 break;
+            case Kind.TypeAssertionExpression:
+                EmitTypeAssertionExpression((TypeAssertion)node);
+                break;
             case Kind.ParenthesizedExpression:
                 EmitParenthesizedExpression((ParenthesizedExpression)node);
                 break;
@@ -760,13 +808,18 @@ internal sealed partial class Printer
             case Kind.ExpressionWithTypeArguments:
                 EmitExpressionWithTypeArguments((ExpressionWithTypeArguments)node);
                 break;
+            case Kind.AsExpression:
+                EmitAsExpression((AsExpression)node);
+                break;
+            case Kind.SatisfiesExpression:
+                EmitSatisfiesExpression((SatisfiesExpression)node);
+                break;
+            case Kind.NonNullExpression:
+                EmitNonNullExpression((NonNullExpression)node);
+                break;
             case Kind.JsxElement:
             case Kind.JsxSelfClosingElement:
             case Kind.JsxFragment:
-            case Kind.TypeAssertionExpression:
-            case Kind.AsExpression:
-            case Kind.SatisfiesExpression:
-            case Kind.NonNullExpression:
                 throw UnsupportedNode("expression kind", node);
             case Kind.SyntheticExpression:
                 throw new InvalidOperationException("SyntheticExpression should never be printed.");

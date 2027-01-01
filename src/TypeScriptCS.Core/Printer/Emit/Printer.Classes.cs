@@ -77,6 +77,9 @@ internal sealed partial class Printer
             case Kind.ExpressionWithTypeArguments:
                 EmitExpressionWithTypeArguments((ExpressionWithTypeArguments)node);
                 break;
+            case Kind.TypeReference:
+                EmitTypeReference((TypeReferenceNode)node);
+                break;
             default:
                 throw UnsupportedNode("heritage clause element", node);
         }
@@ -186,8 +189,17 @@ internal sealed partial class Printer
             case Kind.SetAccessor:
                 EmitAccessorDeclaration(Kind.SetKeyword, node);
                 break;
+            case Kind.IndexSignature:
+                EmitIndexSignature((IndexSignatureDeclaration)node);
+                break;
             case Kind.SemicolonClassElement:
                 EmitSemicolonClassElement((SemicolonClassElement)node);
+                break;
+            case Kind.NotEmittedStatement:
+                EmitNotEmittedStatement((NotEmittedStatement)node);
+                break;
+            case Kind.JSTypeAliasDeclaration:
+                EmitTypeAliasDeclaration((TypeAliasDeclaration)node);
                 break;
             default:
                 throw UnsupportedNode("class element", node);

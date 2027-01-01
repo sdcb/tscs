@@ -34,6 +34,7 @@ internal sealed partial class Printer
     private int _containerEnd;
     private int _declarationListContainerEnd;
     private bool _commentsDisabled;
+    private bool _inExtends;
 
     /// <summary>Initializes a printer with the supplied options, callbacks, and emit context.</summary>
     internal Printer(PrinterOptions? options = null, PrintHandlers? handlers = null, EmitContext? emitContext = null)
@@ -395,8 +396,44 @@ internal sealed partial class Printer
             case Kind.Parameter:
                 EmitParameter((ParameterDeclaration)node);
                 break;
+            case Kind.TypeParameter:
+                EmitTypeParameter((TypeParameterDeclaration)node);
+                break;
             case Kind.Decorator:
                 EmitDecorator((Decorator)node);
+                break;
+            case Kind.GetAccessor:
+                EmitAccessorDeclaration(Kind.GetKeyword, node);
+                break;
+            case Kind.SetAccessor:
+                EmitAccessorDeclaration(Kind.SetKeyword, node);
+                break;
+            case Kind.PropertySignature:
+                EmitPropertySignature((PropertySignatureDeclaration)node);
+                break;
+            case Kind.MethodSignature:
+                EmitMethodSignature((MethodSignatureDeclaration)node);
+                break;
+            case Kind.CallSignature:
+                EmitCallSignature((CallSignatureDeclaration)node);
+                break;
+            case Kind.ConstructSignature:
+                EmitConstructSignature((ConstructSignatureDeclaration)node);
+                break;
+            case Kind.IndexSignature:
+                EmitIndexSignature((IndexSignatureDeclaration)node);
+                break;
+            case Kind.PropertyDeclaration:
+                EmitPropertyDeclaration((PropertyDeclaration)node);
+                break;
+            case Kind.MethodDeclaration:
+                EmitMethodDeclaration((MethodDeclaration)node);
+                break;
+            case Kind.ClassStaticBlockDeclaration:
+                EmitClassStaticBlockDeclaration((ClassStaticBlockDeclaration)node);
+                break;
+            case Kind.Constructor:
+                EmitConstructor((ConstructorDeclaration)node);
                 break;
             case Kind.ObjectBindingPattern:
             case Kind.ArrayBindingPattern:
@@ -408,11 +445,77 @@ internal sealed partial class Printer
             case Kind.TemplateSpan:
                 EmitTemplateSpan((TemplateSpan)node);
                 break;
+            case Kind.SemicolonClassElement:
+                EmitSemicolonClassElement((SemicolonClassElement)node);
+                break;
             case Kind.VariableDeclaration:
                 EmitVariableDeclaration((VariableDeclaration)node);
                 break;
             case Kind.VariableDeclarationList:
                 EmitVariableDeclarationList((VariableDeclarationList)node);
+                break;
+            case Kind.ModuleBlock:
+                EmitModuleBlock((ModuleBlock)node);
+                break;
+            case Kind.CaseBlock:
+                EmitCaseBlock((CaseBlock)node);
+                break;
+            case Kind.ImportClause:
+                EmitImportClause((ImportClause)node);
+                break;
+            case Kind.NamespaceImport:
+                EmitNamespaceImport((NamespaceImport)node);
+                break;
+            case Kind.NamedImports:
+                EmitNamedImports((NamedImports)node);
+                break;
+            case Kind.ImportSpecifier:
+                EmitImportSpecifier((ImportSpecifier)node);
+                break;
+            case Kind.NamespaceExport:
+                EmitNamespaceExport((NamespaceExport)node);
+                break;
+            case Kind.NamedExports:
+                EmitNamedExports((NamedExports)node);
+                break;
+            case Kind.ExportSpecifier:
+                EmitExportSpecifier((ExportSpecifier)node);
+                break;
+            case Kind.ImportAttributes:
+                EmitImportAttributes((ImportAttributes)node);
+                break;
+            case Kind.ImportAttribute:
+                EmitImportAttribute((ImportAttribute)node);
+                break;
+            case Kind.ExternalModuleReference:
+                EmitExternalModuleReference((ExternalModuleReference)node);
+                break;
+            case Kind.CaseClause:
+                EmitCaseClause((CaseClause)node);
+                break;
+            case Kind.DefaultClause:
+                EmitDefaultClause((DefaultClause)node);
+                break;
+            case Kind.HeritageClause:
+                EmitHeritageClause((HeritageClause)node);
+                break;
+            case Kind.CatchClause:
+                EmitCatchClause((CatchClause)node);
+                break;
+            case Kind.PropertyAssignment:
+                EmitPropertyAssignment((PropertyAssignment)node);
+                break;
+            case Kind.ShorthandPropertyAssignment:
+                EmitShorthandPropertyAssignment((ShorthandPropertyAssignment)node);
+                break;
+            case Kind.SpreadAssignment:
+                EmitSpreadAssignment((SpreadAssignment)node);
+                break;
+            case Kind.EnumMember:
+                EmitEnumMember((EnumMember)node);
+                break;
+            case Kind.NotEmittedTypeElement:
+                EmitNotEmittedTypeElement((NotEmittedTypeElement)node);
                 break;
             case Kind.SourceFile:
                 EmitSourceFileNode((SourceFile)node);
@@ -420,10 +523,9 @@ internal sealed partial class Printer
             default:
                 if (AstTools.IsTypeNodeKind(node.Kind))
                 {
-                    throw UnsupportedNode("type syntax", node);
+                    EmitTypeNodeOutsideExtends(node);
                 }
-
-                if (IsStatement(node))
+                else if (IsStatement(node))
                 {
                     EmitStatement(node);
                 }

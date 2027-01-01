@@ -28,7 +28,11 @@ func parseInt(value string) int {
 }
 
 func parseSource(text string, scriptKind int) *ast.SourceFile {
-	fileName := tspath.RootedFilePathFromNormalized("/main.ts")
+	return parseSourceNamed(text, scriptKind, "/main.ts")
+}
+
+func parseSourceNamed(text string, scriptKind int, fileNameText string) *ast.SourceFile {
+	fileName := tspath.RootedFilePathFromNormalized(fileNameText)
 	return parser.ParseSourceFile(
 		ast.SourceFileParseOptions{
 			FileName: fileName,
@@ -58,7 +62,7 @@ func findFirst(node *ast.Node, kind ast.Kind) *ast.Node {
 	return nodes[0]
 }
 
-func emitSource(source string, scriptKind, newLine, target int, removeComments, omitSemicolon, neverAscii, preserveLines, terminateUnterminated, onlyJSDoc bool) string {
+func emitSource(fileNameText, source string, scriptKind, newLine, target int, removeComments, omitSemicolon, neverAscii, preserveLines, terminateUnterminated, onlyJSDoc bool) string {
 	options := upprinter.PrinterOptions{
 		NewLine:                       core.NewLineKind(newLine),
 		Target:                        core.ScriptTarget(target),
@@ -70,7 +74,7 @@ func emitSource(source string, scriptKind, newLine, target int, removeComments, 
 		OnlyPrintJSDocStyle:           onlyJSDoc,
 	}
 	printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
-	sourceFile := parseSource(source, scriptKind)
+	sourceFile := parseSourceNamed(source, scriptKind, fileNameText)
 	return printer.Emit(sourceFile.AsNode(), sourceFile)
 }
 
@@ -88,7 +92,12 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
+			fileNameBytes, err := hex.DecodeString(fields[11])
+			if err != nil {
+				panic(err)
+			}
 			emitted := emitSource(
+				string(fileNameBytes),
 				string(sourceBytes),
 				parseInt(fields[1]),
 				parseInt(fields[2]),
@@ -222,6 +231,22 @@ func main() {
 			} else {
 				fmt.Fprintln(out, "0")
 			}
+		case "direct":
+			sourceBytes, err := hex.DecodeString(fields[3])
+			if err != nil {
+				panic(err)
+			}
+			sourceFile := parseSource(string(sourceBytes), int(core.ScriptKindTS))
+			var nodes []*ast.Node
+			collectKind(sourceFile.AsNode(), ast.Kind(parseInt(fields[1])), &nodes)
+			ordinal := parseInt(fields[2])
+			if ordinal < 0 || ordinal >= len(nodes) {
+				panic("direct node ordinal out of range")
+			}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
+			emitted := printer.Emit(nodes[ordinal].AsNode(), sourceFile)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
 		default:
 			panic("unknown oracle command: " + fields[0])
 		}

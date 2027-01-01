@@ -85,6 +85,45 @@ internal static class Program
                 commands.Add($"context {operation} {WireHex(source)}");
             }
 
+            (Kind Kind, int Ordinal, string Source)[] directScenarios =
+            [
+                (Kind.InterfaceDeclaration, 0, "export interface Box<T> extends Base<T> { value: T; }"),
+                (Kind.TypeAliasDeclaration, 0, "type M<T> = { readonly [K in keyof T]-?: T[K] };"),
+                (Kind.MappedType, 0, "type M<T> = { readonly [K in keyof T]-?: T[K] };"),
+                (Kind.TypeLiteral, 0, "type X = { a: string; m(x: number): void };"),
+                (Kind.FunctionType, 0, "type F = (x: string, ...rest: number[]) => Promise<void>;"),
+                (Kind.ConditionalType, 0, "type C<T> = T extends string ? Array<T> : never;"),
+                (Kind.ImportDeclaration, 0, "import d, { a as b, type T } from \"m\" with { type: \"json\" };"),
+                (Kind.ExportDeclaration, 0, "export type { A as B } from \"m\";"),
+                (Kind.ImportSpecifier, 1, "import d, { a as b, type T } from \"m\" with { type: \"json\" };"),
+                (Kind.ExportSpecifier, 0, "export type { A as B } from \"m\";"),
+                (Kind.ImportAttributes, 0, "import d from \"m\" with { type: \"json\" };"),
+                (Kind.EnumDeclaration, 0, "const enum E { A, B = 2 }"),
+                (Kind.EnumMember, 1, "const enum E { A, B = 2 }"),
+                (Kind.PropertySignature, 0, "interface I { readonly x?: string; }"),
+                (Kind.MethodSignature, 0, "interface I { m<T>(x: T): T; }"),
+                (Kind.ClassDeclaration, 0, "class C<T> extends B<T> implements I<T> { x = 1; m(): void {} }"),
+                (Kind.PropertyDeclaration, 0, "class C<T> extends B<T> implements I<T> { x = 1; m(): void {} }"),
+                (Kind.MethodDeclaration, 0, "class C<T> extends B<T> implements I<T> { x = 1; m(): void {} }"),
+                (Kind.TypeParameter, 0, "interface Box<T extends string = \"a\"> {}"),
+                (Kind.Parameter, 0, "function f(x: number, y = 1) {}"),
+                (Kind.HeritageClause, 0, "interface I extends A, B {}"),
+                (Kind.VariableDeclarationList, 0, "var x = 1, y = 2;"),
+                (Kind.QualifiedName, 0, "type Q = A.B.C;"),
+                (Kind.UnionType, 0, "type U = string | number;"),
+                (Kind.TupleType, 0, "type T = [a: string, ...rest: number[]];"),
+                (Kind.CaseClause, 0, "switch (x) { case 1: break; default: y(); }"),
+                (Kind.PropertyAssignment, 0, "({ a: 1 });"),
+                (Kind.CatchClause, 0, "try { f(); } catch (e) { g(e); }"),
+                (Kind.TemplateSpan, 0, "const x = `a${b}c`;"),
+            ];
+            List<string> expectedDirectHex = new(directScenarios.Length);
+            foreach ((Kind kind, int ordinal, string source) in directScenarios)
+            {
+                expectedDirectHex.Add(WireHex(EmitDirectNodeWithTypeScriptCS(kind, ordinal, source)));
+                commands.Add($"direct {(int)kind} {ordinal.ToString(CultureInfo.InvariantCulture)} {WireHex(source)}");
+            }
+
             const string reuseFirst = "/*!\n * header\n */\n\nvar a = 1; // tail\n";
             const string reuseSecond = "// second\nvar b = 2;";
             (string FirstHex, string SecondHex) = EmitReusedPrinterWithTypeScriptCS(reuseFirst, reuseSecond);
@@ -103,7 +142,8 @@ internal static class Program
             }
 
             string[] oracleHex = RunOracle(repositoryRoot, temporaryDirectory, commands);
-            int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length + 1 + uniqueNames.Length;
+            int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length +
+                                   directScenarios.Length + 1 + uniqueNames.Length;
             if (oracleHex.Length != totalComparisons)
             {
                 throw new InvalidOperationException(
@@ -157,7 +197,23 @@ internal static class Program
                 }
             }
 
-            int reuseIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length;
+            for (int index = 0; index < expectedDirectHex.Count; index++)
+            {
+                string actual = oracleHex[expectedHex.Count + handlerSources.Length + contextScenarios.Length + index]
+                    .Trim()
+                    .ToLowerInvariant();
+                if (!string.Equals(expectedDirectHex[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Direct node mismatch for {directScenarios[index].Kind}:\n" +
+                        $"  C# bytes: {expectedDirectHex[index]}\n" +
+                        $"  Go bytes: {actual}\n" +
+                        $"  C# text:  {EscapeForDisplay(EmitDirectNodeWithTypeScriptCS(directScenarios[index].Kind, directScenarios[index].Ordinal, directScenarios[index].Source))}\n" +
+                        $"  Go text:  {EscapeForDisplay(DecodeOracleHex(actual))}");
+                }
+            }
+
+            int reuseIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length + directScenarios.Length;
             string actualReuse = oracleHex[reuseIndex].Trim().ToLowerInvariant();
             if (!string.Equals(expectedReuse, actualReuse, StringComparison.Ordinal))
             {
@@ -179,7 +235,8 @@ internal static class Program
                 $"PASS {cases.Count} real Go printer byte differentials " +
                 $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes) and " +
                 $"{handlerSources.Length} PrintHandlers lifecycle differentials and " +
-                $"{contextScenarios.Length + uniqueNames.Length} EmitContext differentials and 1 printer-reuse differential.");
+                $"{contextScenarios.Length + uniqueNames.Length} EmitContext differentials, " +
+                $"{directScenarios.Length} direct-node differentials, and 1 printer-reuse differential.");
             return 0;
         }
         catch (Exception exception)
@@ -210,7 +267,7 @@ internal static class Program
 
     private static string EmitWithTypeScriptCS(EmitCase emitCase)
     {
-        SourceFile sourceFile = ParseSource(emitCase.Source, emitCase.ScriptKind);
+        SourceFile sourceFile = ParseSource(emitCase.Source, emitCase.ScriptKind, emitCase.FileName);
         PrinterOptions options = new()
         {
             NewLine = emitCase.NewLine,
@@ -226,9 +283,8 @@ internal static class Program
         return printer.Emit(sourceFile, sourceFile);
     }
 
-    private static SourceFile ParseSource(string source, ScriptKind scriptKind)
+    private static SourceFile ParseSource(string source, ScriptKind scriptKind, string fileName = "/main.ts")
     {
-        const string fileName = "/main.ts";
         return ParserClass.ParseSourceFile(
             new SourceFileParseOptions
             {
@@ -326,6 +382,23 @@ internal static class Program
         return printer.Emit(sourceFile, sourceFile);
     }
 
+    private static string EmitDirectNodeWithTypeScriptCS(Kind kind, int ordinal, string source)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TS);
+        List<Node> nodes = [];
+        CollectNodes(sourceFile, kind, nodes);
+        if (ordinal < 0 || ordinal >= nodes.Count)
+        {
+            throw new InvalidOperationException($"Direct node ordinal {ordinal} is out of range for {kind}.");
+        }
+
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext: null);
+        return printer.Emit(nodes[ordinal], sourceFile);
+    }
+
     private static (string FirstHex, string SecondHex) EmitReusedPrinterWithTypeScriptCS(
         string firstSource,
         string secondSource)
@@ -416,7 +489,108 @@ internal static class Program
         cases.Add(new EmitCase("var a = \"unterminated\nvar b = 1;", RemoveComments: true));
         cases.Add(new EmitCase("var a = \"unterminated\nvar b = 1;", RemoveComments: true, TerminateUnterminatedLiterals: true));
         AddCommentCases(cases);
+        AddModuleCases(cases);
+        AddTypeCases(cases);
+        AddDeclarationCases(cases);
         return cases;
+    }
+
+    private static void AddModuleCases(List<EmitCase> cases)
+    {
+        string[] sources =
+        [
+            "import \"side-effect\";",
+            "import x from \"mod\"; import * as ns from \"mod\";",
+            "import x, { a, b as c, \"str\" as d, type T, type U as V } from \"mod\";",
+            "import type { A, B as C } from \"types\"; import type * as NS from \"types\"; import type D from \"types\";",
+            "import type X = require(\"mod\"); import Y = NS.Sub;",
+            "export { a, b as c, \"str\" as d, type T };",
+            "export type { A, B as C } from \"types\"; export * from \"mod\"; export * as ns from \"mod\";",
+            "export type * from \"types\";",
+            "const x = 1; export default x; export = foo; export as namespace MyLib;",
+            "export default class {}; import data from \"data.json\" with { type: \"json\" };",
+            "export { x } from \"mod\" with { type: \"json\" }; import data from \"x\" assert { type: \"json\" };",
+            "module Foo { export var x = 1; } namespace A.B.C { export type X = number; }",
+            "declare module \"pkg\" { export interface X { a: string; } }",
+            "declare global { interface Window { x: number; } }",
+        ];
+        foreach (string source in sources)
+        {
+            AddEmittedCases(cases, source);
+        }
+    }
+
+    private static void AddTypeCases(List<EmitCase> cases)
+    {
+        string[] sources =
+        [
+            "type A = any | unknown | number | bigint | object | boolean | string | symbol | void | undefined | never;",
+            "type B = string | number & boolean;",
+            "type C = (a: string, b?: number, ...rest: any[]) => Promise<void>;",
+            "type D = new (a: string) => Foo;",
+            "type E = readonly string[]; type F = keyof Foo; type G = unique symbol;",
+            "type H = Foo.Bar<A, B>; type I = typeof foo.bar; type J = this;",
+            "type K = A extends B ? C : D;",
+            "type L<T extends U = V> = T; type M<const T, in U, out V> = T;",
+            "type N<T> = T extends Array<infer U extends string> ? U : never;",
+            "type O = [a: string, b?: number, ...rest: boolean[]];",
+            "type P = [string, number?, ...boolean[]];",
+            "type Q = { a: string; b?: number; readonly c: boolean; method(x: number): void; (x: string): number; new (x: number): Foo; get x(): string; set x(v: string); [key: string]: any; };",
+            "type R = { [K in keyof T as `get${Capitalize<K & string>}`]-?: () => T[K] };",
+            "type S = { readonly [K in keyof T]+?: T[K] };",
+            "type TPL = `prefix-${string}-${number}`;",
+            "type LIT = \"a\" | 1 | true | null | -1;",
+            "type PRED = (x: unknown) => x is string; type ASSERTS = (x: unknown) => asserts x is string; type ASSERTS2 = (x: unknown) => asserts x;",
+            "type IMPORT = import(\"mod\").Foo<string>; type IMPORTA = import(\"data\", { with: { type: \"json\" } }).Foo;",
+            "type COND = T extends (infer U extends V) ? U : never;",
+            "type IDX = Foo[\"bar\"]; type QRY = typeof C[K];",
+            "type OPT = (A | B)[]; type FN = ((x: number) => string)[];",
+            "type TEMPLATE = `a${T}b${U}c`;",
+        ];
+        foreach (string source in sources)
+        {
+            AddEmittedCases(cases, source);
+        }
+    }
+
+    private static void AddDeclarationCases(List<EmitCase> cases)
+    {
+        string[] sources =
+        [
+            "interface A<T extends object = {}> extends Base<T>, Other { x: T; readonly y?: string; f(a: T): void; new (x: T): A<T>; [k: string]: unknown; }",
+            "type Alias<T> = T | null;",
+            "enum E { A, B = 2, C = \"x\", \"str\" = 4 }",
+            "const enum CE { X = 1 }",
+            "abstract class A { abstract f(): void; private x: number; public constructor(a: number); method<U>(u: U): U; }",
+            "declare function f<T>(x: T): T;",
+            "declare var v: string; let x: number = 1; let y!: number;",
+            "const y = z as string; const w = z satisfies Foo; const q = z!; const t = <number>z;",
+            "function f<T extends U>(x: T): T { return x; }",
+            "const g = <T,>(x: T): T => x;",
+            "type Parameters<T extends (...args: any) => any> = T extends (...args: infer P) => any ? P : never;",
+            "export class Impl<T> extends Base<T> implements Service<T>, Other { value: T; method(): T { return this.value; } }",
+            "@sealed export class C<T> extends Base<T> implements I<T> { @dec x: number = 1; @dec method(@param a: string): void {} }",
+            "export default function named(a: number): number { return a; } export default async function* gen() { yield 1; }",
+            "export type * as ns from \"types\";",
+            "/* license */\nimport type { Foo as BaseFoo } from \"./foo\";\nimport Default, * as ns from \"./ns\";\nexport type { Foo } from \"./foo\";\nexport interface Service<T extends object = {}> extends BaseFoo {\n  readonly id: string;\n  run(input: T): Promise<T[]>;\n  (x: number): string;\n}\ntype Mapped<T> = { readonly [K in keyof T]-?: T[K] };\nenum Mode { A, B = \"b\" }\n@sealed\nexport class Impl<T> extends Base<T> implements Service<T> {\n  @log id = \"x\";\n  constructor(private value: T) { super(); }\n  run(input: T): Promise<T[]> { return Promise.resolve([input]); }\n}\nexport function make<T>(x: T): T { return x; }\nnamespace Internal { export const version: number = 1; }\nexport default make;\n",
+        ];
+        foreach (string source in sources)
+        {
+            AddEmittedCases(cases, source);
+        }
+
+        const string declarationFile =
+            "/// <reference path=\"other.d.ts\" />\n" +
+            "/// <reference types=\"node\" resolution-mode=\"import\" />\n" +
+            "/// <reference lib=\"es2022\" preserve=\"true\" />\n" +
+            "import type { Foo } from \"./foo\";\n" +
+            "export interface Bar<T> extends Foo { x: T; }\n" +
+            "export declare function f(x: number): string;\n" +
+            "declare namespace N { interface I {} }\n";
+        cases.Add(new EmitCase(declarationFile, RemoveComments: false, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(declarationFile, RemoveComments: true, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(declarationFile, RemoveComments: false, NewLine: NewLineKind.CRLF, FileName: "/main.d.ts"));
+        cases.Add(new EmitCase(declarationFile, RemoveComments: false, OmitTrailingSemicolon: true, FileName: "/main.d.ts"));
     }
 
     private static void AddEmittedCases(List<EmitCase> cases, string source)
@@ -479,7 +653,8 @@ internal static class Program
             BoolBit(emitCase.PreserveSourceNewlines),
             BoolBit(emitCase.TerminateUnterminatedLiterals),
             BoolBit(emitCase.OnlyPrintJSDocStyle),
-            WireHex(emitCase.Source));
+            WireHex(emitCase.Source),
+            WireHex(emitCase.FileName));
     }
 
     private static string? ParseUpstreamArgument(string[] args)
@@ -808,4 +983,5 @@ internal sealed record EmitCase(
     bool NeverAsciiEscape = false,
     bool PreserveSourceNewlines = false,
     bool TerminateUnterminatedLiterals = false,
-    bool OnlyPrintJSDocStyle = false);
+    bool OnlyPrintJSDocStyle = false,
+    string FileName = "/main.ts");
