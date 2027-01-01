@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
-// Apache-2.0 modifications: ported import declarations and import clauses to C# parser partials.
+// Apache-2.0 modifications: ported import declarations, clauses, attributes, and equals references to C# parser partials.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -512,7 +512,7 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses import attributes when present. Attributes belong to a later parser slice.
+    /// Parses import attributes after an import/export module specifier or on a JSDoc import tag.
     /// </summary>
     internal Node? TryParseImportAttributes(bool requireNoPrecedingLineBreak = false)
     {
@@ -520,10 +520,13 @@ internal partial class Parser
             && (!requireNoPrecedingLineBreak || !HasPrecedingLineBreak());
         if (hasWithAttribute || Token == Kind.AssertKeyword && !HasPrecedingLineBreak())
         {
-            throw new NotSupportedException(
-                Token == Kind.AssertKeyword
-                    ? "Import assertion syntax is outside the Parser.Imports slice."
-                    : "Import attributes are outside the Parser.Imports slice.");
+            if (Token == Kind.AssertKeyword)
+            {
+                ParseErrorAtCurrentToken(
+                    DiagnosticMessages.ImportAssertionsHaveBeenReplacedByImportAttributesUseWithInsteadOfAssert);
+            }
+
+            return ParseImportAttributes(Token, skipKeyword: false);
         }
 
         return null;

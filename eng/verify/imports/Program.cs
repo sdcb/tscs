@@ -61,6 +61,20 @@ internal static class Program
         new("asi-eof", "import { alpha } from \"./module\"\n"),
         new("single-quotes-escapes", "import { \"a\\\"b\" as local } from './mod\\'ule';"),
         new("comments-trivia", "import /*a*/ { alpha /*b*/, beta } /*c*/ from /*d*/ \"./module\" /*e*/; // tail\n"),
+        new("import-attributes-default", "import data from \"./data.json\" with { type: \"json\" };"),
+        new("import-attributes-named-multiline", "import { a, b as c } from \"./module\" with {\n  type: \"json\",\n  \"resolution-mode\": \"import\"\n};"),
+        new("import-attributes-empty", "import value from \"./module\" with {};"),
+        new("import-attributes-trailing-comma", "import value from \"./module\" with { type: \"json\", };"),
+        new("import-attributes-side-effect", "import \"./module\" with { type: \"json\" };"),
+        new("import-attributes-type-only", "import type { Shape } from \"./types\" with { \"resolution-mode\": \"import\" };"),
+        new("import-attributes-linebreak", "import value from \"./module\"\nwith { type: \"json\" };"),
+        new("import-attributes-expression-value", "import value from \"./module\" with { type: mode, count: 1 };"),
+        new("import-attributes-utf8", "import data from \"./数据.json\" with { 类型: \"json\", \"完整性\": \"sha384\" };"),
+        new("eager-jsdoc-import", "/** @see other */\nimport value from \"./module\";", EagerJSDoc: true),
+        new("ts-eager-jsdoc-import-attributes", "/**\n * @see other\n * @import { Foo } from \"./types.js\" with { type: \"json\" }\n */\nimport value from \"./module\";", EagerJSDoc: true),
+        new("ts-eager-jsdoc-import-attributes-namespace", "/**\n * @see other\n * @import * as Types from \"./types.js\" with { \"resolution-mode\": \"import\", type: \"json\" }\n */\nimport value from \"./module\";", EagerJSDoc: true),
+        new("ts-eager-jsdoc-import-attributes-default", "/**\n * @see other\n * @import Default from \"./types.js\" with { type: \"json\" }\n */\nimport value from \"./module\";", EagerJSDoc: true),
+        new("ts-eager-jsdoc-import-assert-comment", "/** @import { Foo } from \"./types.js\" assert { type: \"json\" }\n * @see other\n */\nimport value from \"./module\";", EagerJSDoc: true),
         new("export-modifier", "export import value from \"./module\";"),
         new("ambient-modifier", "declare import value from \"./module\";"),
         new("import-equals-require", "import value = require(\"./module\");"),
@@ -70,7 +84,6 @@ internal static class Program
         new("import-equals-simple-entity", "import alias = Namespace;"),
         new("import-equals-await", "import await = require(\"./module\");"),
         new("import-equals-jsdoc", "/** @deprecated */\nimport value = require(\"./module\");"),
-        new("eager-jsdoc-import", "/** @see other */\nimport value from \"./module\";", EagerJSDoc: true),
         new("import-equals-asi", "import value = require(\"./module\")\n"),
         new("import-equals-require-expression", "import value = require(getModule());"),
         new("import-expression-specifier", "import value from getModule();"),
@@ -120,6 +133,12 @@ internal static class Program
         Export("export-equals-jsdoc", "/** @deprecated */\nexport = value;"),
         Export("export-equals-asi-eof", "export = value\n"),
         Export("export-expression-specifier", "export { value } from getModule();"),
+        Export("export-attributes-named", "export { default } from \"./module\" with { type: \"json\" };"),
+        Export("export-attributes-star", "export * as ns from \"./module\" with { type: \"json\" };"),
+        Export("export-attributes-type", "export type { Shape } from \"./types\" with { \"resolution-mode\": \"import\" };"),
+        Export("export-attributes-multiline", "export * from \"./module\" with {\n  type: \"json\",\n  \"resolution-mode\": \"import\",\n};"),
+        Export("export-attributes-empty", "export {} from \"./module\" with {};"),
+        Export("export-attributes-utf8", "export { café } from \"./模块\" with { 类型: \"json\" };"),
         new("js-default", "import value from \"./module.js\";", ScriptKind.JS),
         new("js-export", "export { value };", ScriptKind.JS, ParsedStatementKind.Export),
         new("js-export-default", "export default value;", ScriptKind.JS, ParsedStatementKind.Export),
@@ -133,6 +152,20 @@ internal static class Program
             "js-eager-jsdoc-diagnostic",
             "/** @type {string}\n * @type {number}\n */\nimport value from \"./module.js\";",
             ScriptKind.JS,
+            EagerJSDoc: true),
+        new("js-import-attributes", "import data from \"./data.json\" with { type: \"json\" };", ScriptKind.JS),
+        new("js-export-attributes", "export { value } from \"./module\" with { type: \"json\" };", ScriptKind.JS, ParsedStatementKind.Export),
+        new(
+            "js-jsdoc-import-attributes-side-effect",
+            "/** @import \"./types.js\" with { type: \"json\" } */\nvalue;",
+            ScriptKind.JS,
+            ParsedStatementKind.Expression,
+            EagerJSDoc: true),
+        new(
+            "js-jsdoc-import-attributes-side-effect-multiline",
+            "/**\n * @import \"./types.js\" with { \"resolution-mode\": \"import\", type: \"json\" }\n */\nvalue;",
+            ScriptKind.JS,
+            ParsedStatementKind.Expression,
             EagerJSDoc: true),
     ];
 
@@ -151,6 +184,10 @@ internal static class Program
         new("recovery-import-three-without-commas", "import { alpha beta gamma } from \"./module\";"),
         new("recovery-export-three-without-commas", "export { alpha beta gamma };"),
         new("recovery-multiple-statements-utf8", "/* 前置 */\nimport { alpha beta } from \"./one\";\nexport { gamma delta };\n"),
+        new("recovery-import-assertion", "import value from \"./module\" assert { type: \"json\" };"),
+        new("recovery-export-assertion", "export { value } from \"./module\" assert { type: \"json\" };"),
+        new("recovery-import-attribute-missing-colon", "import value from \"./module\" with { type \"json\" };"),
+        new("recovery-export-attribute-missing-brace", "export { value } from \"./module\" with { type: \"json\";"),
     ];
 
     private static Fixture Export(string name, string source, bool eagerJSDoc = false)
@@ -175,7 +212,7 @@ internal static class Program
             VerifyUnsupportedPaths();
 
             await Console.Out.WriteLineAsync(
-                $"PASS imports/exports: {Fixtures.Length} ASTs, {RecoveryFixtures.Length} diagnostic recovery cases, JavaScript diagnostics, and eager JSDoc nodes/diagnostics matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
+                $"PASS imports/exports: {Fixtures.Length} ASTs, {RecoveryFixtures.Length} diagnostic recovery cases, JavaScript diagnostics, eager JSDoc nodes/diagnostics, import/export attributes, and JSDoc import attributes matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
             return 0;
         }
         catch (Exception exception)
@@ -194,12 +231,19 @@ internal static class Program
             parser.InitializeState(fixture.Source, fixture.ScriptKind);
             parser.NextToken();
 
-            Node statement = fixture.StatementKind == ParsedStatementKind.Export
-                ? parser.ParseExportDeclaration()
-                : parser.ParseImportDeclaration();
-            bool expectedRootKind = fixture.StatementKind == ParsedStatementKind.Export
-                ? statement.Kind is Kind.ExportDeclaration or Kind.NamespaceExportDeclaration or Kind.ExportAssignment
-                : statement.Kind is Kind.ImportDeclaration or Kind.ImportEqualsDeclaration;
+            Node statement = fixture.StatementKind switch
+            {
+                ParsedStatementKind.Export => parser.ParseExportDeclaration(),
+                ParsedStatementKind.Expression => parser.ParseExpressionOrLabeledStatement(),
+                _ => parser.ParseImportDeclaration(),
+            };
+            bool expectedRootKind = fixture.StatementKind switch
+            {
+                ParsedStatementKind.Export =>
+                    statement.Kind is Kind.ExportDeclaration or Kind.NamespaceExportDeclaration or Kind.ExportAssignment,
+                ParsedStatementKind.Expression => statement.Kind == Kind.ExpressionStatement,
+                _ => statement.Kind is Kind.ImportDeclaration or Kind.ImportEqualsDeclaration,
+            };
             Require(expectedRootKind, $"{fixture.Name}: root kind");
             Require(statement.Parent is null, $"{fixture.Name}: standalone root parent");
             Require(parser.Token == Kind.EndOfFile, $"{fixture.Name}: parser must end at EOF");
@@ -708,6 +752,7 @@ internal static class Program
                 "recovery-import-three-without-commas"
                 or "recovery-export-three-without-commas"
                 or "recovery-multiple-statements-utf8"
+                or "recovery-export-attribute-missing-brace"
                     ? 2
                     : 1;
             Require(
@@ -773,32 +818,10 @@ internal static class Program
     private static void VerifyUnsupportedPaths()
     {
         ExpectUnsupported(
-            "import attributes",
-            "import value from \"./module\" with { type: \"json\" };",
-            _ => { },
-            "Import attributes");
-        ExpectUnsupported(
-            "import assertions",
-            "import value from \"./module\" assert { type: \"json\" };",
-            _ => { },
-            "Import assertion");
-        ExpectUnsupported(
             "export type alias outside declarations slice",
             "export type Alias = string;",
             _ => { },
             "Only export declarations",
-            ParsedStatementKind.Export);
-        ExpectUnsupported(
-            "export attributes",
-            "export { value } from \"./module\" with { type: \"json\" };",
-            _ => { },
-            "Import attributes",
-            ParsedStatementKind.Export);
-        ExpectUnsupported(
-            "export assertions",
-            "export * from \"./module\" assert { type: \"json\" };",
-            _ => { },
-            "Import assertion",
             ParsedStatementKind.Export);
     }
 
@@ -884,6 +907,7 @@ internal static class Program
     {
         Import,
         Export,
+        Expression,
     }
 
     private sealed record Fixture(
