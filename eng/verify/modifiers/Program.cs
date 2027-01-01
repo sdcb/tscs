@@ -12,6 +12,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
 using TypeScriptCS.Scanner;
+using TypeScriptCS.TsPath;
 
 namespace ModifiersVerifier;
 
@@ -452,6 +453,116 @@ internal static class Program
         ModifierList decoratorList = parser.NewModifierList(new TextRange(0, 1), [decorator]);
         Require(decoratorList.ModifierFlags == ModifierFlags.Decorator, "NewModifierList decorator flag");
 
+        Node[] emptyNodes = [];
+        int emptyNodeCountBefore = parser.Factory.NodeCount();
+        ModifierList emptyList = parser.NewModifierList(new TextRange(5, 5), emptyNodes);
+        Require(ReferenceEquals(emptyList.Nodes, emptyNodes), "NewModifierList preserves empty-list identity");
+        Require(emptyList.Loc == new TextRange(5, 5), "NewModifierList preserves empty-list range");
+        Require(emptyList.ModifierFlags == ModifierFlags.None, "NewModifierList preserves empty-list flags");
+        Require(parser.Factory.NodeCount() == emptyNodeCountBefore, "NewModifierList empty list does not create nodes");
+
+        var noModifierParser = CreateParser("  value");
+        Kind noModifierToken = noModifierParser.Token;
+        int noModifierPos = noModifierParser.NodePos();
+        NodeFlags noModifierContextFlags = noModifierParser.ContextFlags;
+        int noModifierFactoryCount = noModifierParser.Factory.NodeCount();
+        for (int index = 0; index < 32; index++)
+        {
+            Require(noModifierParser.ParseModifiers() is null, "no-modifier warmup");
+        }
+
+        long noModifierAllocationBefore = GC.GetAllocatedBytesForCurrentThread();
+        ModifierList? noModifierResult = null;
+        for (int index = 0; index < 512; index++)
+        {
+            noModifierResult = noModifierParser.ParseModifiers();
+        }
+
+        long noModifierAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - noModifierAllocationBefore;
+        Require(noModifierResult is null, "ParseModifiers no-modifier result");
+        Require(
+            noModifierAllocatedBytes == 0,
+            $"ParseModifiers no-modifier path allocated {noModifierAllocatedBytes} bytes.");
+        Require(
+            noModifierParser.Token == noModifierToken
+                && noModifierParser.NodePos() == noModifierPos
+                && noModifierParser.ContextFlags == noModifierContextFlags
+                && noModifierParser.Factory.NodeCount() == noModifierFactoryCount,
+            "ParseModifiers no-modifier path preserves parser state and factory count");
+
+        var staticBlockParser = CreateParser("static { }");
+        Kind staticBlockToken = staticBlockParser.Token;
+        int staticBlockPos = staticBlockParser.NodePos();
+        int staticBlockFactoryCount = staticBlockParser.Factory.NodeCount();
+        for (int index = 0; index < 32; index++)
+        {
+            Require(
+                staticBlockParser.ParseModifiersEx(
+                    allowDecorators: false,
+                    permitConstAsModifier: false,
+                    stopOnStartOfClassStaticBlock: true) is null,
+                "static-block lookahead warmup");
+        }
+
+        long staticBlockAllocationBefore = GC.GetAllocatedBytesForCurrentThread();
+        ModifierList? staticBlockResult = null;
+        for (int index = 0; index < 512; index++)
+        {
+            staticBlockResult = staticBlockParser.ParseModifiersEx(
+                allowDecorators: false,
+                permitConstAsModifier: false,
+                stopOnStartOfClassStaticBlock: true);
+        }
+
+        long staticBlockAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - staticBlockAllocationBefore;
+        Require(staticBlockResult is null, "static-block lookahead result");
+        Require(
+            staticBlockAllocatedBytes == 0,
+            $"Modifier lookahead path allocated {staticBlockAllocatedBytes} bytes.");
+        Require(
+            staticBlockParser.Token == staticBlockToken
+                && staticBlockParser.NodePos() == staticBlockPos
+                && staticBlockParser.Factory.NodeCount() == staticBlockFactoryCount,
+            "static-block lookahead preserves token, position, and factory count");
+
+        var contextualParser = CreateParser("set value");
+        for (int index = 0; index < 32; index++)
+        {
+            Require(!contextualParser.ParseContextualModifier(Kind.GetKeyword), "contextual mismatch warmup");
+        }
+
+        long contextualAllocationBefore = GC.GetAllocatedBytesForCurrentThread();
+        bool contextualResult = true;
+        for (int index = 0; index < 512; index++)
+        {
+            contextualResult = contextualParser.ParseContextualModifier(Kind.GetKeyword);
+        }
+
+        long contextualAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - contextualAllocationBefore;
+        Require(!contextualResult, "ParseContextualModifier mismatch result");
+        Require(
+            contextualAllocatedBytes == 0,
+            $"ParseContextualModifier mismatch path allocated {contextualAllocatedBytes} bytes.");
+        Require(
+            contextualParser.Token == Kind.SetKeyword && contextualParser.NodePos() == 0,
+            "ParseContextualModifier mismatch preserves token and position");
+
+        var singleParser = CreateParser("  export class C");
+        int singleNodeCountBefore = singleParser.Factory.NodeCount();
+        ModifierList? singleList = singleParser.ParseModifiers();
+        Node[] singleNodes = singleList?.Nodes
+            ?? throw new InvalidDataException("ParseModifiers returned no single modifier node.");
+        Require(
+            singleNodes.Length == 1
+                && singleNodes[0].Kind == Kind.ExportKeyword
+                && singleNodes[0].Loc == new TextRange(0, 8)
+                && singleNodes[0].Parent is null
+                && singleList!.Loc == new TextRange(0, 8)
+                && singleList.ModifierFlags == ModifierFlags.Export
+                && singleParser.Token == Kind.ClassKeyword
+                && singleParser.Factory.NodeCount() == singleNodeCountBefore + 1,
+            "single modifier fast path preserves range, flags, identity, and factory count");
+
         var parseParser = CreateParser("export default class C");
         int nodeCountBefore = parseParser.Factory.NodeCount();
         ModifierList? parsed = parseParser.ParseModifiers();
@@ -517,6 +628,38 @@ internal static class Program
                 && trailingAtParser.NodePos() == 11
                 && trailingAtParser.Factory.NodeCount() == trailingNodeCountBefore + 3,
             "trailing decorator after leading export modifier");
+
+        var parseOptions = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath("/modifiers.ts"),
+        };
+        SourceFile decoratedSource = Parser.ParseSourceFile(
+            parseOptions,
+            "export @dec class C {}",
+            ScriptKind.TS);
+        ClassDeclaration decoratedClass = decoratedSource.Statements?.Nodes is [ClassDeclaration firstStatement]
+            ? firstStatement
+            : throw new InvalidDataException("Parsed decorated source did not contain a class declaration.");
+        Node[] fullModifierNodes = decoratedClass.Modifiers?.Nodes
+            ?? throw new InvalidDataException("Parsed decorated class did not retain its modifier list.");
+        var fullDecorator = fullModifierNodes.Length == 2 ? fullModifierNodes[1] as Decorator : null;
+        Require(
+            fullModifierNodes.Length == 2
+                && fullModifierNodes[0].Kind == Kind.ExportKeyword
+                && fullDecorator?.Expression is Identifier { Text: "dec" } decoratorIdentifier
+                && ReferenceEquals(fullModifierNodes[0].Parent, decoratedClass)
+                && ReferenceEquals(fullDecorator.Parent, decoratedClass)
+                && ReferenceEquals(decoratorIdentifier.Parent, fullDecorator),
+            "full parse preserves modifier order and exact parent identities");
+
+        SourceFile plainSource = Parser.ParseSourceFile(parseOptions, "class C {}", ScriptKind.TS);
+        ClassDeclaration plainClass = plainSource.Statements?.Nodes is [ClassDeclaration plainStatement]
+            ? plainStatement
+            : throw new InvalidDataException("Parsed plain source did not contain a class declaration.");
+        Require(plainClass.Modifiers is null, "full parse keeps absent modifiers null");
+        Require(
+            ReferenceEquals(plainClass.Parent, plainSource),
+            "full parse preserves enclosing source-file identity");
     }
 
     private static Parser CreateParser(string source)

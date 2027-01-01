@@ -1,0 +1,9 @@
+<!--
+  Apache-2.0 modifications: grants ModifiersVerifier access to the real internal
+  parser solely for this build-scoped verification project reference.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="ModifiersVerifier" />
+  </ItemGroup>
+</Project>

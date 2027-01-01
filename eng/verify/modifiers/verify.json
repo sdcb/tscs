@@ -1,0 +1,18 @@
+{
+  "assemblyName": "ModifiersVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/modifierflags.go",
+    "ast/utilities.go",
+    "core/text.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}

@@ -1,6 +1,7 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated modifier parsing and modifier lookahead helpers to C# for TypeScriptCS.
+// .reference/TypeScript/tsc/internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: translated modifier parsing and modifier lookahead helpers to C# for TypeScriptCS,
+// with allocation-free no-modifier and direct-lookahead paths that preserve Go ordering, rewinds, and identities.
 
 using TypeScriptCS.Ast;
 using AstHelpers = TypeScriptCS.Ast.Ast;
@@ -41,14 +42,20 @@ internal partial class Parser
         // The leading modifiers should only contain export and default when trailing decorators are present,
         // but any other leading modifiers are reported by the checker. Having both leading and trailing
         // decorators is illegal and is likewise reported as a grammar check in the checker.
+        if (!(allowDecorators && Token == Kind.AtToken) && !AstHelpers.IsModifierKind(Token))
+        {
+            return null;
+        }
+
         int pos = NodePos();
-        var list = new List<Node>(16);
+        Node? firstNode = null;
+        List<Node>? additionalNodes = null;
         while (true)
         {
+            Node node;
             if (allowDecorators && Token == Kind.AtToken && !hasTrailingModifier)
             {
-                Node decorator = ParseDecorator();
-                list.Add(decorator);
+                node = ParseDecorator();
                 if (hasLeadingModifier)
                 {
                     hasTrailingDecorator = true;
@@ -70,7 +77,7 @@ internal partial class Parser
                     hasStaticModifier = true;
                 }
 
-                list.Add(modifier);
+                node = modifier;
                 if (hasTrailingDecorator)
                 {
                     hasTrailingModifier = true;
@@ -80,16 +87,33 @@ internal partial class Parser
                     hasLeadingModifier = true;
                 }
             }
+
+            if (firstNode is null)
+            {
+                firstNode = node;
+            }
+            else
+            {
+                if (additionalNodes is null)
+                {
+                    additionalNodes = new List<Node>(8) { firstNode };
+                }
+
+                additionalNodes.Add(node);
+            }
         }
 
-        if (list.Count != 0)
+        if (firstNode is null)
         {
-            return NewModifierList(
-                new TypeScriptCS.Core.TextRange(pos, NodePos()),
-                list.ToArray());
+            return null;
         }
 
-        return null;
+        Node[] nodes = additionalNodes is null
+            ? [firstNode]
+            : additionalNodes.ToArray();
+        return NewModifierList(
+            new TypeScriptCS.Core.TextRange(pos, NodePos()),
+            nodes);
     }
 
     /// <summary>
@@ -100,13 +124,18 @@ internal partial class Parser
         bool permitConstAsModifier,
         bool stopOnStartOfClassStaticBlock)
     {
-        int pos = NodePos();
         Kind kind = Token;
+        if (!AstHelpers.IsModifierKind(kind))
+        {
+            return null;
+        }
+
+        int pos = NodePos();
         if (Token == Kind.ConstKeyword && permitConstAsModifier)
         {
             // Any subsequent modifiers must appear on the same line so that a standalone const
             // declaration does not produce an error.
-            if (!LookAhead(current => current.NextTokenIsOnSameLineAndCanFollowModifier()))
+            if (!LookAheadNextTokenIsOnSameLineAndCanFollowModifier())
             {
                 return null;
             }
@@ -115,7 +144,7 @@ internal partial class Parser
         }
         else if (stopOnStartOfClassStaticBlock
             && Token == Kind.StaticKeyword
-            && LookAhead(current => current.NextTokenIsOpenBrace()))
+            && LookAheadNextTokenIsOpenBrace())
         {
             return null;
         }
@@ -140,8 +169,13 @@ internal partial class Parser
     /// </summary>
     internal bool ParseContextualModifier(Kind kind)
     {
+        if (Token != kind)
+        {
+            return false;
+        }
+
         ParserState state = Mark();
-        if (Token == kind && NextTokenCanFollowModifier())
+        if (NextTokenCanFollowModifier())
         {
             return true;
         }
@@ -155,8 +189,13 @@ internal partial class Parser
     /// </summary>
     internal bool ParseAnyContextualModifier()
     {
+        if (!AstHelpers.IsModifierKind(Token))
+        {
+            return false;
+        }
+
         ParserState state = Mark();
-        if (AstHelpers.IsModifierKind(Token) && NextTokenCanFollowModifier())
+        if (NextTokenCanFollowModifier())
         {
             return true;
         }
@@ -179,12 +218,12 @@ internal partial class Parser
                 NextToken();
                 if (Token == Kind.DefaultKeyword)
                 {
-                    return LookAhead(current => current.NextTokenCanFollowDefaultKeyword());
+                    return LookAheadNextTokenCanFollowDefaultKeyword();
                 }
 
                 if (Token == Kind.TypeKeyword)
                 {
-                    return LookAhead(current => current.NextTokenCanFollowExportModifier());
+                    return LookAheadNextTokenCanFollowExportModifier();
                 }
 
                 return CanFollowExportModifier();
@@ -215,9 +254,9 @@ internal partial class Parser
             case Kind.AtToken:
                 return true;
             case Kind.AbstractKeyword:
-                return LookAhead(current => current.NextTokenIsClassKeywordOnSameLine());
+                return LookAheadNextTokenIsClassKeywordOnSameLine();
             case Kind.AsyncKeyword:
-                return LookAhead(current => current.NextTokenIsFunctionKeywordOnSameLine());
+                return LookAheadNextTokenIsFunctionKeywordOnSameLine();
             default:
                 return false;
         }
@@ -268,6 +307,72 @@ internal partial class Parser
     internal bool NextTokenIsOpenBrace()
     {
         return NextToken() == Kind.OpenBraceToken;
+    }
+
+    /// <summary>
+    /// Runs a same-line modifier lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenIsOnSameLineAndCanFollowModifier()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenIsOnSameLineAndCanFollowModifier();
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs an open-brace lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenIsOpenBrace()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenIsOpenBrace();
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs a default-modifier lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenCanFollowDefaultKeyword()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenCanFollowDefaultKeyword();
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs an export-modifier lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenCanFollowExportModifier()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenCanFollowExportModifier();
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs a same-line class-keyword lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenIsClassKeywordOnSameLine()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenIsClassKeywordOnSameLine();
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Runs a same-line function-keyword lookahead with direct state restoration and no callback delegate.
+    /// </summary>
+    private bool LookAheadNextTokenIsFunctionKeywordOnSameLine()
+    {
+        ParserState state = Mark();
+        bool result = NextTokenIsFunctionKeywordOnSameLine();
+        Rewind(state);
+        return result;
     }
 
     /// <summary>
