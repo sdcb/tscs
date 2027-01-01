@@ -12,10 +12,16 @@ microsoft/TypeScript v7.1.2 parser at commit
 The comparison covers the complete pre-order AST, node kind and depth, UTF-8 byte positions,
 node flags, token flags, decoded literal and identifier text, node/text/identifier counts,
 statements-list bounds, script metadata, parent identity, unique node identity, and diagnostic
-codes, UTF-8 ranges, related information, and ordering. Fixtures include nested objects and arrays,
-comments, Unicode text, numeric and literal forms, multiple top-level expressions, single quotes,
-unquoted keys, missing delimiters and values, trailing commas, elisions, spreads, escaped keywords,
-and scanner diagnostics in JSONC comments and strings.
+codes, UTF-8 ranges, message keys, related information, and ordering. Fixtures include nested
+objects and arrays, comments, Unicode text, numeric and literal forms, multiple top-level
+expressions, single quotes, unquoted keys, missing delimiters and values, trailing commas,
+elisions, spreads, escaped keywords, and scanner diagnostics on both the initial token and later
+tokens in JSONC comments and strings.
+
+Every fixture enters through `Parser.ParseSourceFile(..., ScriptKind.JSON)` and is validated
+through `SourceFile.Diagnostics()`. The verifier checks diagnostic file attachment, related-diagnostic
+file attachment, ordering, and fresh diagnostic identity across separate parses without reading
+parser-private diagnostic storage.
 
 From the repository root:
 
@@ -31,8 +37,7 @@ Pass `--upstream` to select another read-only `tsc/internal` checkout when the p
 
 The verified JSONC boundary covers comments, nested object and array literals, object spread and
 shorthand recovery, literal and keyword expressions, unary, binary, conditional, parenthesized,
-and computed-name expressions, and syntax and validation diagnostics attached after the initial
-token is scanned. First-token scanner failures still pass through the existing pre-dispatch
-`Parser.ScanError` seam. JavaScript-only value forms that need neighboring slices, including
-function/class/arrow expressions, accessor and method bodies, call arguments, decorators, and
-template expressions, fail explicitly instead of synthesizing partial AST nodes.
+and computed-name expressions, and syntax, scanner, and validation diagnostics attached through the
+shared source-file completion path. JavaScript-only value forms that need neighboring slices,
+including function/class/arrow expressions, accessor and method bodies, call arguments, decorators,
+and template expressions, fail explicitly instead of synthesizing partial AST nodes.

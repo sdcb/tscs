@@ -30,6 +30,10 @@ internal static class Program
         new("trivia-only", " \r\n\t"),
         new("comments-only-line", "// only\n"),
         new("comments-only-block", "/* only */"),
+        new("leading-unterminated-comment", "/* unterminated"),
+        new("leading-unterminated-string", "\"unterminated"),
+        new("leading-invalid-character", "\\"),
+        new("leading-escaped-keyword", "tru\\u0065"),
         new("array-empty", "[]"),
         new("object-empty", "{}"),
         new("number-zero", "0"),
@@ -121,10 +125,11 @@ internal static class Program
             }
 
             VerifyStructuredIdentity();
+            VerifyRealSourceFileDiagnostics();
             await Console.Out.WriteLineAsync(
                 $"PASS {Cases.Length} Go-oracle JSON/JSONC comparisons ({validCases} diagnostic-free, "
-                + $"{diagnosticCases} with diagnostics), {comparedNodes} nodes, UTF-8 ranges, flags, parents, "
-                + "counts, comments, and recovery ordering");
+                + $"{diagnosticCases} with diagnostics), {comparedNodes} nodes, UTF-8 ranges, flags, message keys, "
+                + "parents, counts, comments, real SourceFile diagnostics, and recovery ordering");
             return 0;
         }
         catch (Exception exception)
@@ -316,6 +321,7 @@ internal static class Program
             Code = diagnostic.Code(),
             Pos = diagnostic.Pos(),
             End = diagnostic.End(),
+            MessageKey = diagnostic.MessageKey().Value,
             Related = related,
         };
     }
@@ -536,25 +542,61 @@ internal static class Program
             unclosedDiagnostics[0].RelatedInformation() is { Length: 1 }
             && unclosedDiagnostics[0].RelatedInformation()![0].Code() == 1007,
             "Unclosed array did not retain the related bracket diagnostic.");
+    }
 
+    private static void VerifyRealSourceFileDiagnostics()
+    {
         OracleCase missingComma = Cases.First(item => item.Id == "missing-comma-object");
-        var directParser = new Parser();
-        directParser.InitializeState(missingComma.Source, CoreScriptKind.JSON);
-        directParser.NextToken();
-        SourceFile directFile = directParser.ParseJsonText();
-        Diagnostic[] directDiagnostics = directFile.Diagnostics() ?? [];
-        Require(directDiagnostics.Length > 0, "Direct ParseJsonText call lost recorded diagnostics.");
+        SourceFile first = ParseAndCapture(missingComma);
+        SourceFile second = ParseAndCapture(missingComma);
+        Diagnostic[] firstDiagnostics = first.Diagnostics() ?? [];
+        Diagnostic[] secondDiagnostics = second.Diagnostics() ?? [];
+        Require(firstDiagnostics.Length > 0, "Production JSON entry lost its SourceFile diagnostics.");
         Require(
-            directParser.ParseDiagnostics.Count == directDiagnostics.Length,
-            "Parser.ParseDiagnostics count does not match the completed JSON source file.");
-        for (int index = 0; index < directDiagnostics.Length; index++)
+            firstDiagnostics.Length == secondDiagnostics.Length,
+            "Separate production JSON parses produced different diagnostic counts.");
+        Require(
+            !ReferenceEquals(first.Diagnostics(), second.Diagnostics()),
+            "Separate production JSON parses reused the SourceFile diagnostic array.");
+        for (int index = 0; index < firstDiagnostics.Length; index++)
         {
             Require(
-                ReferenceEquals(directParser.ParseDiagnostics[index], directDiagnostics[index]),
-                "Parser.ParseDiagnostics and SourceFile diagnostics do not share diagnostic identity.");
+                ReferenceEquals(firstDiagnostics[index].File(), first),
+                "Production JSON diagnostic is not attached to its SourceFile.");
+            Require(
+                ReferenceEquals(secondDiagnostics[index].File(), second),
+                "Repeated production JSON diagnostic is not attached to its SourceFile.");
+            Require(
+                !ReferenceEquals(firstDiagnostics[index], secondDiagnostics[index]),
+                "Separate production JSON parses reused diagnostic identity.");
+            CompareSeparateParseDiagnostics(firstDiagnostics[index], secondDiagnostics[index]);
         }
 
-        Require(directParser.Token == Kind.EndOfFile, "Direct ParseJsonText call did not finish at EOF.");
+        OracleCase leadingScannerError = Cases.First(item => item.Id == "leading-unterminated-comment");
+        SourceFile scannerFile = ParseAndCapture(leadingScannerError);
+        Diagnostic[] scannerDiagnostics = scannerFile.Diagnostics() ?? [];
+        Require(
+            scannerDiagnostics.Length > 0 && ReferenceEquals(scannerDiagnostics[0].File(), scannerFile),
+            "Production JSON entry did not attach the initial-token scanner diagnostic.");
+    }
+
+    private static void CompareSeparateParseDiagnostics(Diagnostic expected, Diagnostic actual)
+    {
+        Require(expected.Code() == actual.Code(), "Separate JSON parses produced different diagnostic codes.");
+        Require(expected.Pos() == actual.Pos(), "Separate JSON parses produced different diagnostic positions.");
+        Require(expected.End() == actual.End(), "Separate JSON parses produced different diagnostic ends.");
+        Require(
+            expected.MessageKey().Equals(actual.MessageKey()),
+            "Separate JSON parses produced different diagnostic message keys.");
+        Diagnostic[] expectedRelated = expected.RelatedInformation() ?? [];
+        Diagnostic[] actualRelated = actual.RelatedInformation() ?? [];
+        Require(
+            expectedRelated.Length == actualRelated.Length,
+            "Separate JSON parses produced different related diagnostic counts.");
+        for (int index = 0; index < expectedRelated.Length; index++)
+        {
+            CompareSeparateParseDiagnostics(expectedRelated[index], actualRelated[index]);
+        }
     }
 
     private static void Require(bool condition, string message)
@@ -591,6 +633,7 @@ internal static class Program
         public int Code { get; set; }
         public int Pos { get; set; }
         public int End { get; set; }
+        public string MessageKey { get; set; } = string.Empty;
         public List<OracleDiagnostic> Related { get; set; } = [];
     }
 
@@ -682,6 +725,7 @@ internal static class Program
                 Code = diagnostic.Code,
                 Pos = diagnostic.Pos,
                 End = diagnostic.End,
+                MessageKey = diagnostic.MessageKey,
                 Related = diagnostic.Related.Select(ConvertDiagnostic).ToList(),
             };
         }
@@ -704,6 +748,7 @@ internal static class Program
         public int Code { get; set; }
         public int Pos { get; set; }
         public int End { get; set; }
+        public string MessageKey { get; set; } = string.Empty;
         public List<SnapshotDiagnostic> Related { get; set; } = [];
     }
 }

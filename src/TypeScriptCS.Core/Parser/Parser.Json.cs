@@ -26,8 +26,6 @@ internal partial class Parser
         static (_, node) => node,
         static (_, node) => node);
 
-    private readonly List<Diagnostic> _jsonParseDiagnostics = [];
-
     /// <summary>
     /// Parses the non-empty branch of upstream <c>parseJSONText</c>, including the shared literal
     /// expression parser, nested arrays and objects, top-level expression recovery, and EOF token.
@@ -37,8 +35,6 @@ internal partial class Parser
     /// <param name="eof">Receives the parsed end-of-file token.</param>
     internal void ParseNonEmptyJsonText(int pos, out NodeList statements, out Node eof)
     {
-        Scanner.SetOnError(ScanJsonError);
-
         Node? singleExpression = null;
         List<Node>? expressions = null;
         while (Token != Kind.EndOfFile)
@@ -125,40 +121,14 @@ internal partial class Parser
         eof = ParseJsonExpectedToken(Kind.EndOfFile);
     }
 
-    /// <summary>Attaches the JSON syntax and validation diagnostics to the completed source file.</summary>
+    /// <summary>Preserves the JSON completion boundary after the shared source-file diagnostic attachment.</summary>
     /// <param name="result">The completed JSON source file.</param>
     internal void AttachJsonParseDiagnostics(SourceFile result)
     {
-        if (_jsonParseDiagnostics.Count == 0)
+        if (result.Diagnostics() is null && _parseDiagnostics.Count != 0)
         {
-            return;
+            result.SetDiagnostics(AttachFileToDiagnostics(_parseDiagnostics, result));
         }
-
-        foreach (Diagnostic diagnostic in _jsonParseDiagnostics)
-        {
-            AttachJsonDiagnosticFile(diagnostic, result);
-            _parseDiagnostics.Add(diagnostic);
-        }
-
-        result.SetDiagnostics(_parseDiagnostics.ToArray());
-    }
-
-    private static void AttachJsonDiagnosticFile(Diagnostic diagnostic, SourceFile file)
-    {
-        diagnostic.SetFile(file);
-        Diagnostic[]? related = diagnostic.RelatedInformation();
-        if (related is not null)
-        {
-            foreach (Diagnostic item in related)
-            {
-                AttachJsonDiagnosticFile(item, file);
-            }
-        }
-    }
-
-    private void ScanJsonError(Message message, int start, int length, params object?[]? args)
-    {
-        JsonParseErrorAtRange(new TextRange(start, start + length), message, args);
     }
 
     private Diagnostic? JsonParseErrorAt(int pos, int end, Message message, params object?[]? args)
@@ -173,21 +143,12 @@ internal partial class Parser
 
     private Diagnostic? JsonParseErrorAtRange(TypeScriptCS.Core.TextRange loc, Message message, params object?[]? args)
     {
-        // Do not report another error at the same position as the previous syntax error.
-        Diagnostic? result = null;
-        if (_jsonParseDiagnostics.Count == 0 || _jsonParseDiagnostics[^1].Pos() != loc.Pos)
-        {
-            result = AstHelpers.NewDiagnostic(null, loc, message, args);
-            _jsonParseDiagnostics.Add(result);
-        }
-
-        HasParseError = true;
-        return result;
+        return ReportParseErrorAtRange(loc, message, args);
     }
 
     private void AddJsonValidationDiagnostic(SourceFile sourceFile, TextRange loc, Message message)
     {
-        _jsonParseDiagnostics.Add(AstHelpers.NewDiagnostic(sourceFile, loc, message));
+        _parseDiagnostics.Add(AstHelpers.NewDiagnostic(sourceFile, loc, message));
     }
 
     private Kind NextJsonToken()
@@ -210,12 +171,12 @@ internal partial class Parser
     private bool LookAheadJson(Func<Parser, bool> callback)
     {
         ParserState state = Mark();
-        int diagnosticCount = _jsonParseDiagnostics.Count;
+        int diagnosticCount = _parseDiagnostics.Count;
         bool result = callback(this);
         Rewind(state);
-        if (_jsonParseDiagnostics.Count > diagnosticCount)
+        if (_parseDiagnostics.Count > diagnosticCount)
         {
-            _jsonParseDiagnostics.RemoveRange(diagnosticCount, _jsonParseDiagnostics.Count - diagnosticCount);
+            _parseDiagnostics.RemoveRange(diagnosticCount, _parseDiagnostics.Count - diagnosticCount);
         }
 
         return result;

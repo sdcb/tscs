@@ -35,10 +35,11 @@ type oracleNode struct {
 }
 
 type oracleDiagnostic struct {
-	Code    int                `json:"code"`
-	Pos     int                `json:"pos"`
-	End     int                `json:"end"`
-	Related []oracleDiagnostic `json:"related"`
+	Code       int                `json:"code"`
+	Pos        int                `json:"pos"`
+	End        int                `json:"end"`
+	MessageKey string             `json:"messageKey"`
+	Related    []oracleDiagnostic `json:"related"`
 }
 
 type oracleResponse struct {
@@ -163,10 +164,11 @@ func nodeText(node *ast.Node) (string, bool) {
 
 func convertDiagnostic(diagnostic *ast.Diagnostic) oracleDiagnostic {
 	result := oracleDiagnostic{
-		Code:    int(diagnostic.Code()),
-		Pos:     diagnostic.Pos(),
-		End:     diagnostic.End(),
-		Related: []oracleDiagnostic{},
+		Code:       int(diagnostic.Code()),
+		Pos:        diagnostic.Pos(),
+		End:        diagnostic.End(),
+		MessageKey: string(diagnostic.MessageKey()),
+		Related:    []oracleDiagnostic{},
 	}
 	for _, related := range diagnostic.RelatedInformation() {
 		result.Related = append(result.Related, convertDiagnostic(related))
