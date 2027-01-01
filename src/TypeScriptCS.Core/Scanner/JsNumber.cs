@@ -1,6 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: tsc/internal/jsnum/string.go and tsc/internal/jsnum/pseudobigint.go.
-// Apache-2.0 modifications: ported number parsing, canonical number text, and pseudo-BigInt conversion to C#.
+// Apache-2.0 modifications: ported number parsing and pseudo-BigInt conversion to C#, using
+// shortest-roundtrip .NET formatting with ECMAScript Number::toString layout for canonical number text.
 
 using System.Globalization;
 using System.Numerics;
