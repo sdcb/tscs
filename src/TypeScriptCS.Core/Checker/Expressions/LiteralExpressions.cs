@@ -1,0 +1,212 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Upstream files: internal/checker/checker.go (checkExpressionEx,
+// checkExpressionWorker, checkParenthesizedExpression, checkPrefixUnaryExpression,
+// getUnaryResultType, and primitive initialization of numberOrBigIntType).
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: ported the type-only literal-expression slice over the
+// existing checker types and literal caches for TypeScriptCS. Diagnostic, tracing,
+// contextual-inference, and generic-call-instantiation work remains in its owning slices.
+
+using System;
+using TypeScriptCS.Ast;
+using TypeScriptCS.JsNum;
+
+namespace TypeScriptCS.Checker;
+
+internal partial class Checker
+{
+    /// <summary>Union of the number and bigint primitive types.</summary>
+    internal Type? NumberOrBigIntType;
+
+    /// <summary>
+    /// Initializes the composite primitive used by unary operators after the base primitive
+    /// singletons have been created.
+    /// </summary>
+    internal void InitializeExpressionTypes()
+    {
+        if (NumberOrBigIntType is not null)
+        {
+            return;
+        }
+
+        NumberOrBigIntType = GetUnionType(
+        [
+            RequireInitializedType(NumberType, nameof(NumberType)),
+            RequireInitializedType(BigIntType, nameof(BigIntType)),
+        ]);
+    }
+
+    /// <summary>Returns the type of an expression using normal check mode.</summary>
+    internal Type CheckExpression(Node node) => CheckExpressionEx(node, CheckMode.Normal);
+
+    /// <summary>
+    /// Returns the type of a supported literal or unary expression. This slice preserves the
+    /// upstream result types, flags, fresh/regular identities, and evaluation order; diagnostic
+    /// reporting and later checker phases remain in their respective slices.
+    /// </summary>
+    internal Type CheckExpressionEx(Node node, CheckMode checkMode)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (NumberOrBigIntType is null)
+        {
+            InitializeExpressionTypes();
+        }
+
+        RequireExpressionTypesInitialized();
+        return CheckExpressionWorker(node, checkMode);
+    }
+
+    private void RequireExpressionTypesInitialized()
+    {
+        _ = RequireInitializedType(NumberOrBigIntType, nameof(NumberOrBigIntType));
+        _ = RequireInitializedType(NumberType, nameof(NumberType));
+        _ = RequireInitializedType(BigIntType, nameof(BigIntType));
+        _ = RequireInitializedType(StringType, nameof(StringType));
+        _ = RequireInitializedType(NullWideningType, nameof(NullWideningType));
+        _ = RequireInitializedType(BooleanType, nameof(BooleanType));
+        _ = RequireInitializedType(TrueType, nameof(TrueType));
+        _ = RequireInitializedType(FalseType, nameof(FalseType));
+        _ = RequireInitializedType(RegularTrueType, nameof(RegularTrueType));
+        _ = RequireInitializedType(RegularFalseType, nameof(RegularFalseType));
+        _ = RequireInitializedType(SilentNeverType, nameof(SilentNeverType));
+    }
+
+    /// <summary>Dispatches the upstream literal-expression cases implemented by this slice.</summary>
+    private Type CheckExpressionWorker(Node node, CheckMode checkMode)
+    {
+        switch (node.Kind)
+        {
+            case Kind.NullKeyword:
+                return NullWideningType!;
+            case Kind.StringLiteral:
+            case Kind.NoSubstitutionTemplateLiteral:
+                return GetFreshTypeOfLiteralType(GetStringLiteralType(GetLiteralText(node)));
+            case Kind.NumericLiteral:
+                return GetFreshTypeOfLiteralType(GetNumberLiteralType(Number.FromString(GetLiteralText(node))));
+            case Kind.BigIntLiteral:
+                return GetFreshTypeOfLiteralType(ParseBigIntLiteralType(GetLiteralText(node)));
+            case Kind.TrueKeyword:
+                return TrueType!;
+            case Kind.FalseKeyword:
+                return FalseType!;
+            case Kind.ParenthesizedExpression:
+                return CheckParenthesizedExpression(node, checkMode);
+            case Kind.PrefixUnaryExpression:
+                return CheckPrefixUnaryExpression(node);
+            default:
+                throw new NotSupportedException(
+                    $"Expression kind '{node.Kind}' is outside Checker/Expressions literal slice.");
+        }
+    }
+
+    /// <summary>Returns the type of the parenthesized expression using the requested check mode.</summary>
+    private Type CheckParenthesizedExpression(Node node, CheckMode checkMode)
+    {
+        Node expression = NodeCasts.AsParenthesizedExpression(node).Expression
+            ?? throw new InvalidOperationException("Parenthesized expression has no inner expression.");
+        return CheckExpressionEx(expression, checkMode);
+    }
+
+    /// <summary>
+    /// Ports upstream <c>checkPrefixUnaryExpression</c> for literal operands, preserving special
+    /// signed numeric and bigint literal formation and primitive unary result selection.
+    /// </summary>
+    private Type CheckPrefixUnaryExpression(Node node)
+    {
+        PrefixUnaryExpression expression = NodeCasts.AsPrefixUnaryExpression(node);
+        Node operand = expression.Operand
+            ?? throw new InvalidOperationException("Prefix unary expression has no operand.");
+        Type operandType = CheckExpression(operand);
+        if (ReferenceEquals(operandType, SilentNeverType))
+        {
+            return SilentNeverType!;
+        }
+
+        switch (operand.Kind)
+        {
+            case Kind.NumericLiteral:
+            {
+                Number value = Number.FromString(GetLiteralText(operand));
+                switch (expression.Operator)
+                {
+                    case Kind.MinusToken:
+                        return GetFreshTypeOfLiteralType(GetNumberLiteralType(new Number(-value.Value)));
+                    case Kind.PlusToken:
+                        return GetFreshTypeOfLiteralType(GetNumberLiteralType(new Number(+value.Value)));
+                }
+
+                break;
+            }
+            case Kind.BigIntLiteral:
+                if (expression.Operator == Kind.MinusToken)
+                {
+                    PseudoBigInt magnitude = PseudoBigInt.NewPseudoBigInt(
+                        PseudoBigInt.ParsePseudoBigInt(GetLiteralText(operand)),
+                        negative: true);
+                    return GetFreshTypeOfLiteralType(GetBigIntLiteralType(magnitude));
+                }
+
+                break;
+        }
+
+        switch (expression.Operator)
+        {
+            case Kind.PlusToken:
+            case Kind.MinusToken:
+            case Kind.TildeToken:
+                // checkNonNullType and the symbol/bigint-plus diagnostics do not alter these
+                // upstream return types, which are selected solely by getUnaryResultType here.
+                if (expression.Operator == Kind.PlusToken)
+                {
+                    _ = MaybeTypeOfKindConsideringBaseConstraint(operandType, TypeFlags.BigIntLike);
+                    return NumberType!;
+                }
+
+                return GetUnaryResultType(operandType);
+            case Kind.ExclamationToken:
+            {
+                TypeFacts facts = GetTypeFacts(operandType, TypeFacts.Truthy | TypeFacts.Falsy);
+                if (facts == TypeFacts.Truthy)
+                {
+                    return FalseType!;
+                }
+
+                if (facts == TypeFacts.Falsy)
+                {
+                    return TrueType!;
+                }
+
+                return BooleanType!;
+            }
+            default:
+                throw new NotSupportedException(
+                    $"Prefix unary operator '{expression.Operator}' is outside Checker/Expressions literal slice.");
+        }
+    }
+
+    /// <summary>Selects the upstream unary result type for number, bigint, and union operands.</summary>
+    internal Type GetUnaryResultType(Type operandType)
+    {
+        if (MaybeTypeOfKind(operandType, TypeFlags.BigIntLike))
+        {
+            if (IsTypeAssignableToKind(operandType, TypeFlags.AnyOrUnknown) ||
+                MaybeTypeOfKind(operandType, TypeFlags.NumberLike))
+            {
+                return NumberOrBigIntType!;
+            }
+
+            return BigIntType!;
+        }
+
+        return NumberType!;
+    }
+
+    private static string GetLiteralText(Node node) => node switch
+    {
+        StringLiteral literal => literal.Text,
+        NumericLiteral literal => literal.Text,
+        BigIntLiteral literal => literal.Text,
+        NoSubstitutionTemplateLiteral literal => literal.Text,
+        _ => throw new InvalidOperationException($"Node kind '{node.Kind}' has no literal text."),
+    };
+}
