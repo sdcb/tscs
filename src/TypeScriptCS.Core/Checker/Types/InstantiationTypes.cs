@@ -244,14 +244,7 @@ internal partial class Checker
     {
         if ((target.ObjectFlags() & ObjectFlags.Tuple) != 0)
         {
-            TupleType tuple = target.AsTupleType();
-            if ((tuple.CombinedFlags & ElementFlags.NonRequired) == 0)
-            {
-                return CreateTypeReferenceEx(target, typeArguments, ObjectFlags.None);
-            }
-
-            throw new InvalidOperationException(
-                "Normalized tuple instantiation requires tuple element normalization.");
+            return CreateNormalizedTupleType(target, typeArguments);
         }
 
         return CreateTypeReference(target, typeArguments);

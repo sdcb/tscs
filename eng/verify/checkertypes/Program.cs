@@ -1537,6 +1537,751 @@ internal static class Program
             throw new InvalidDataException("Index type instantiation must fail explicitly until index caching exists.");
         }
 
+        void InitializeTupleOracle(Checker checker)
+        {
+            checker.InitializePrimitiveTypes();
+            checker.EmptyGenericType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+            checker.EmptyObjectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+            checker.GlobalArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
+            InitializeArrayTarget(checker, checker.GlobalArrayType!);
+            checker.GlobalReadonlyArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
+            InitializeArrayTarget(checker, checker.GlobalReadonlyArrayType!);
+            checker.AnyArrayType = checker.CreateTypeReference(checker.GlobalArrayType!, [checker.AnyType!]);
+            checker.AnyReadonlyArrayType = checker.CreateTypeReference(checker.GlobalReadonlyArrayType!, [checker.AnyType!]);
+        }
+
+        void InitializeArrayTarget(Checker checker, Type target)
+        {
+            Type arrayParameter = checker.NewTypeParameter(null);
+            Type arrayThis = checker.NewTypeParameter(null);
+            arrayThis.AsTypeParameter().IsThisTypeData = true;
+            arrayThis.AsTypeParameter().Constraint = target;
+            var data = target.AsInterfaceType()!;
+            data.AllTypeParameters = [arrayParameter, arrayThis];
+            data.ThisTypeData = arrayThis;
+            data.Instantiations = new Dictionary<CacheHashKey, Type>();
+            data.DeclaredMembersResolved = true;
+            data.DeclaredMembers = SymbolTable.NewSymbolTable();
+            data.DeclaredIndexInfos = [IndexInfo.NewIndexInfo(checker.NumberType!, arrayParameter, false, null)];
+            data.BaseTypesResolved = true;
+        }
+
+        string TupleMemberKeys(SymbolTable columns)
+        {
+            var keys = new List<string>();
+            foreach (string key in columns.Keys())
+            {
+                keys.Add(key);
+            }
+
+            return string.Join(",", keys);
+        }
+
+        var tupleFactory = new NodeFactory();
+        Node tupleLabelA = tupleFactory.NewNamedTupleMember(
+            null,
+            tupleFactory.NewIdentifier("first"),
+            null,
+            null);
+        Node tupleLabelB = tupleFactory.NewNamedTupleMember(
+            null,
+            tupleFactory.NewIdentifier("second"),
+            null,
+            null);
+        TupleElementInfo[] tupleRequired = [new TupleElementInfo(ElementFlags.Required)];
+        TupleElementInfo[] tupleOptional = [new TupleElementInfo(ElementFlags.Optional)];
+        TupleElementInfo[] tupleRest = [new TupleElementInfo(ElementFlags.Rest)];
+        TupleElementInfo[] tupleVariadic = [new TupleElementInfo(ElementFlags.Variadic)];
+        TupleElementInfo[] tupleNoneFlags = [new TupleElementInfo(ElementFlags.None)];
+        TupleElementInfo[] tupleRequiredOptional = [new TupleElementInfo(ElementFlags.Required | ElementFlags.Optional)];
+        TupleElementInfo[] tupleLabeledA = [new TupleElementInfo(ElementFlags.Required, tupleLabelA)];
+        TupleElementInfo[] tupleLabeledB = [new TupleElementInfo(ElementFlags.Required, tupleLabelB)];
+        TupleElementInfo[] tupleLabeledRequired = [
+            new TupleElementInfo(ElementFlags.Required, tupleLabelA),
+            new TupleElementInfo(ElementFlags.Required),
+        ];
+        TupleElementInfo[] tupleRequiredLabeled = [
+            new TupleElementInfo(ElementFlags.Required),
+            new TupleElementInfo(ElementFlags.Required, tupleLabelA),
+        ];
+        TupleElementInfo[] tupleMixedA = [
+            new TupleElementInfo(ElementFlags.Required),
+            new TupleElementInfo(ElementFlags.Optional),
+            new TupleElementInfo(ElementFlags.Rest),
+        ];
+        TupleElementInfo[] tupleMixedB = [
+            new TupleElementInfo(ElementFlags.Required),
+            new TupleElementInfo(ElementFlags.Optional),
+            new TupleElementInfo(ElementFlags.Rest),
+        ];
+        Emit("tuple.key.sameRequired", Checker.GetTupleKey(tupleRequired, false) == Checker.GetTupleKey(tupleRequired, false));
+        Emit("tuple.key.requiredOptional", Checker.GetTupleKey(tupleRequired, false) != Checker.GetTupleKey(tupleOptional, false));
+        Emit("tuple.key.requiredRest", Checker.GetTupleKey(tupleRequired, false) != Checker.GetTupleKey(tupleRest, false));
+        Emit("tuple.key.requiredVariadic", Checker.GetTupleKey(tupleRequired, false) != Checker.GetTupleKey(tupleVariadic, false));
+        Emit("tuple.key.restVariadic", Checker.GetTupleKey(tupleRest, false) != Checker.GetTupleKey(tupleVariadic, false));
+        Emit("tuple.key.readonly", Checker.GetTupleKey(tupleRequired, false) != Checker.GetTupleKey(tupleRequired, true));
+        Emit("tuple.key.requiredPrecedence", Checker.GetTupleKey(tupleRequired, false) == Checker.GetTupleKey(tupleRequiredOptional, false));
+        Emit("tuple.key.variadicDefault", Checker.GetTupleKey(tupleVariadic, false) == Checker.GetTupleKey(tupleNoneFlags, false));
+        Emit("tuple.key.nilEmpty", Checker.GetTupleKey(null, false) == Checker.GetTupleKey(Array.Empty<TupleElementInfo>(), false));
+        Emit("tuple.key.labelDistinct", Checker.GetTupleKey(tupleRequired, false) != Checker.GetTupleKey(tupleLabeledA, false));
+        Emit("tuple.key.labelSameNode", Checker.GetTupleKey(tupleLabeledA, false) == Checker.GetTupleKey([new TupleElementInfo(ElementFlags.Required, tupleLabelA)], false));
+        Emit("tuple.key.labelDifferentNode", Checker.GetTupleKey(tupleLabeledA, false) != Checker.GetTupleKey(tupleLabeledB, false));
+        Emit("tuple.key.labelOrder", Checker.GetTupleKey(tupleLabeledRequired, false) != Checker.GetTupleKey(tupleRequiredLabeled, false));
+        Emit("tuple.key.labelReadonly", Checker.GetTupleKey(tupleLabeledA, false) != Checker.GetTupleKey(tupleLabeledA, true));
+        Emit("tuple.key.mixedSame", Checker.GetTupleKey(tupleMixedA, false) == Checker.GetTupleKey(tupleMixedB, false));
+
+        var tupleChecker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(tupleChecker);
+        uint tupleTypeBefore = tupleChecker.TypeCount;
+        uint tupleSymbolBefore = tupleChecker.SymbolCount;
+        Type tupleEmptyTarget = tupleChecker.GetTupleTargetType(null, false);
+        TupleType emptyData = tupleEmptyTarget.AsTupleType();
+        Emit("tuple.empty.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.empty.symbolDelta", tupleChecker.SymbolCount - tupleSymbolBefore);
+        Emit("tuple.empty.tupleCount", tupleChecker.TupleTypeCount());
+        Emit("tuple.empty.kind", (byte)tupleEmptyTarget.Kind());
+        Emit("tuple.empty.flags", (uint)tupleEmptyTarget.Flags());
+        Emit("tuple.empty.objectFlags", (uint)tupleEmptyTarget.ObjectFlags());
+        Emit("tuple.empty.symbolNil", tupleEmptyTarget.Symbol() is null);
+        Emit("tuple.empty.minLength", emptyData.MinLength);
+        Emit("tuple.empty.fixedLength", emptyData.FixedLength());
+        Emit("tuple.empty.combinedFlags", (uint)emptyData.CombinedFlags);
+        Emit("tuple.empty.readonly", emptyData.IsReadonly());
+        Emit("tuple.empty.infosNil", emptyData.ElementInfos() is null);
+        Emit("tuple.empty.flagsCount", emptyData.ElementFlags().Length);
+        Emit("tuple.empty.flagsNonNil", emptyData.ElementFlags() is not null);
+        Emit("tuple.empty.allParamCount", emptyData.AllTypeParameters!.Length);
+        Emit("tuple.empty.paramCount", emptyData.TypeParameters()!.Length);
+        Emit("tuple.empty.localCount", emptyData.LocalTypeParameters()!.Length);
+        Emit("tuple.empty.outerCount", emptyData.OuterTypeParameters()!.Length);
+        Emit("tuple.empty.thisIsLast", ReferenceEquals(emptyData.ThisType(), emptyData.AllTypeParameters![0]));
+        Emit("tuple.empty.thisFlag", emptyData.ThisType()!.AsTypeParameter().IsThisType());
+        Emit("tuple.empty.thisConstraint", ReferenceEquals(emptyData.ThisType()!.AsTypeParameter().Constraint, tupleEmptyTarget));
+        Emit("tuple.empty.targetSelf", ReferenceEquals(tupleEmptyTarget.Target(), tupleEmptyTarget));
+        Emit("tuple.empty.targetArgsCount", tupleChecker.GetTypeArguments(tupleEmptyTarget)!.Length);
+        Emit("tuple.empty.instCount", emptyData.Instantiations!.Count);
+        Emit("tuple.empty.instSelf", ReferenceEquals(emptyData.Instantiations[Checker.GetTypeListKey(emptyData.TypeParameters())], tupleEmptyTarget));
+        Emit("tuple.empty.declaredResolved", emptyData.DeclaredMembersResolved);
+        Emit("tuple.empty.memberKeys", TupleMemberKeys(emptyData.DeclaredMembers!));
+        Emit("tuple.empty.memberCount", emptyData.DeclaredMembers!.Len());
+        Emit("tuple.empty.arity", Checker.GetTypeReferenceArity(tupleEmptyTarget));
+        Emit("tuple.empty.startRequired", Checker.GetStartElementCount(emptyData, ElementFlags.Required));
+        Emit("tuple.empty.endFixed", Checker.GetEndElementCount(emptyData, ElementFlags.Fixed));
+        Emit("tuple.empty.totalFixed", Checker.GetTotalFixedElementCount(emptyData));
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type emptyTupleAgain = tupleChecker.GetTupleTargetType(Array.Empty<TupleElementInfo>(), false);
+        Emit("tuple.empty.cachedIdentity", ReferenceEquals(emptyTupleAgain, tupleEmptyTarget));
+        Emit("tuple.empty.cachedDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.empty.cachedKeepsNilInfos", emptyTupleAgain.AsTupleType().ElementInfos() is null);
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type readonlyEmpty = tupleChecker.GetTupleTargetType(null, true);
+        TupleType readonlyEmptyData = readonlyEmpty.AsTupleType();
+        Emit("tuple.emptyReadonly.distinct", !ReferenceEquals(readonlyEmpty, tupleEmptyTarget));
+        Emit("tuple.emptyReadonly.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.emptyReadonly.readonly", readonlyEmptyData.IsReadonly());
+        Emit("tuple.emptyReadonly.combinedFlags", (uint)readonlyEmptyData.CombinedFlags);
+        Symbol readonlyLength = readonlyEmptyData.DeclaredMembers!.Get("length")!;
+        Emit("tuple.emptyReadonly.lengthFlags", (uint)readonlyLength.Flags());
+        Emit("tuple.emptyReadonly.lengthCheckFlags", (uint)readonlyLength.CheckFlags());
+        Emit("tuple.emptyReadonly.lengthTypeZero", ReferenceEquals(tupleChecker.ValueSymbolLinks.Get(readonlyLength).ResolvedType, tupleChecker.ZeroType));
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Emit("tuple.emptyReadonly.cachedIdentity", ReferenceEquals(tupleChecker.GetTupleTargetType(null, true), readonlyEmpty));
+        Emit("tuple.emptyReadonly.cachedDelta", tupleChecker.TypeCount - tupleTypeBefore);
+
+        TupleElementInfo[] layoutInfos = [
+            new TupleElementInfo(ElementFlags.Required),
+            new TupleElementInfo(ElementFlags.Optional),
+            new TupleElementInfo(ElementFlags.Rest),
+        ];
+        tupleTypeBefore = tupleChecker.TypeCount;
+        tupleSymbolBefore = tupleChecker.SymbolCount;
+        Type layoutTarget = tupleChecker.GetTupleTargetType(layoutInfos, false);
+        TupleType layoutData = layoutTarget.AsTupleType();
+        Emit("tuple.layout.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.layout.symbolDelta", tupleChecker.SymbolCount - tupleSymbolBefore);
+        Emit("tuple.layout.kind", (byte)layoutTarget.Kind());
+        Emit("tuple.layout.objectFlags", (uint)layoutTarget.ObjectFlags());
+        Emit("tuple.layout.minLength", layoutData.MinLength);
+        Emit("tuple.layout.fixedLength", layoutData.FixedLength());
+        Emit("tuple.layout.combinedFlags", (uint)layoutData.CombinedFlags);
+        Emit("tuple.layout.infosCount", layoutData.ElementInfos()!.Length);
+        Emit("tuple.layout.flags", string.Join(",", layoutData.ElementFlags().Select(flag => ((uint)flag).ToString(CultureInfo.InvariantCulture))));
+        Emit("tuple.layout.paramCount", layoutData.TypeParameters()!.Length);
+        Emit("tuple.layout.allParamCount", layoutData.AllTypeParameters!.Length);
+        Emit("tuple.layout.thisIsLast", ReferenceEquals(layoutData.ThisType(), layoutData.AllTypeParameters![^1]));
+        Emit("tuple.layout.memberKeys", TupleMemberKeys(layoutData.DeclaredMembers!));
+        Symbol layoutMember0 = layoutData.DeclaredMembers!.Get("0")!;
+        Symbol layoutMember1 = layoutData.DeclaredMembers!.Get("1")!;
+        Symbol layoutLength = layoutData.DeclaredMembers!.Get("length")!;
+        Emit("tuple.layout.member0Flags", (uint)layoutMember0.Flags());
+        Emit("tuple.layout.member0CheckFlags", (uint)layoutMember0.CheckFlags());
+        Emit("tuple.layout.member1Flags", (uint)layoutMember1.Flags());
+        Emit("tuple.layout.member1CheckFlags", (uint)layoutMember1.CheckFlags());
+        Emit("tuple.layout.member2Nil", layoutData.DeclaredMembers!.Get("2") is null);
+        Emit("tuple.layout.member0Type", ReferenceEquals(tupleChecker.ValueSymbolLinks.Get(layoutMember0).ResolvedType, layoutData.TypeParameters()![0]));
+        Emit("tuple.layout.member1Type", ReferenceEquals(tupleChecker.ValueSymbolLinks.Get(layoutMember1).ResolvedType, layoutData.TypeParameters()![1]));
+        Emit("tuple.layout.lengthFlags", (uint)layoutLength.Flags());
+        Emit("tuple.layout.lengthCheckFlags", (uint)layoutLength.CheckFlags());
+        Emit("tuple.layout.lengthTypeNumber", ReferenceEquals(tupleChecker.ValueSymbolLinks.Get(layoutLength).ResolvedType, tupleChecker.NumberType));
+        Emit("tuple.layout.instCount", layoutData.Instantiations!.Count);
+        Emit("tuple.layout.instSelf", ReferenceEquals(layoutData.Instantiations[Checker.GetTypeListKey(layoutData.TypeParameters())], layoutTarget));
+        Emit("tuple.layout.startRequired", Checker.GetStartElementCount(layoutData, ElementFlags.Required));
+        Emit("tuple.layout.endNonRequired", Checker.GetEndElementCount(layoutData, ElementFlags.NonRequired));
+        Emit("tuple.layout.endFixed", Checker.GetEndElementCount(layoutData, ElementFlags.Fixed));
+        Emit("tuple.layout.totalFixed", Checker.GetTotalFixedElementCount(layoutData));
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Emit("tuple.layout.cachedIdentity", ReferenceEquals(tupleChecker.GetTupleTargetType([
+            new TupleElementInfo(ElementFlags.Required),
+            new TupleElementInfo(ElementFlags.Optional),
+            new TupleElementInfo(ElementFlags.Rest),
+        ], false), layoutTarget));
+        Emit("tuple.layout.cachedDelta", tupleChecker.TypeCount - tupleTypeBefore);
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type readonlyLayout = tupleChecker.GetTupleTargetType(layoutInfos, true);
+        TupleType readonlyLayoutData = readonlyLayout.AsTupleType();
+        Emit("tuple.layoutReadonly.distinct", !ReferenceEquals(readonlyLayout, layoutTarget));
+        Emit("tuple.layoutReadonly.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.layoutReadonly.readonly", readonlyLayoutData.IsReadonly());
+        Emit("tuple.layoutReadonly.member0CheckFlags", (uint)readonlyLayoutData.DeclaredMembers!.Get("0")!.CheckFlags());
+        Emit("tuple.layoutReadonly.member1CheckFlags", (uint)readonlyLayoutData.DeclaredMembers!.Get("1")!.CheckFlags());
+        Emit("tuple.layoutReadonly.lengthCheckFlags", (uint)readonlyLayoutData.DeclaredMembers!.Get("length")!.CheckFlags());
+        Emit("tuple.layoutReadonly.member1Optional", (readonlyLayoutData.DeclaredMembers!.Get("1")!.Flags() & SymbolFlags.Optional) != 0);
+        Emit("tuple.layoutReadonly.tupleCount", tupleChecker.TupleTypeCount());
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        tupleSymbolBefore = tupleChecker.SymbolCount;
+        int tupleCountBefore = tupleChecker.TupleTypeCount();
+        Type requiredTuple = tupleChecker.CreateTupleType([tupleChecker.StringType!, tupleChecker.NumberType!]);
+        TupleType requiredTupleTarget = requiredTuple.TargetTupleType()!;
+        Emit("tuple.ref.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.ref.symbolDelta", tupleChecker.SymbolCount - tupleSymbolBefore);
+        Emit("tuple.ref.tupleCountDelta", tupleChecker.TupleTypeCount() - tupleCountBefore);
+        Emit("tuple.ref.kind", (byte)requiredTuple.Kind());
+        Emit("tuple.ref.flags", (uint)requiredTuple.Flags());
+        Emit("tuple.ref.objectFlags", (uint)requiredTuple.ObjectFlags());
+        Emit("tuple.ref.targetKind", (byte)requiredTupleTarget.Kind());
+        Emit("tuple.ref.targetMin", requiredTupleTarget.MinLength);
+        Emit("tuple.ref.targetFixed", requiredTupleTarget.FixedLength());
+        Emit("tuple.ref.targetCombined", (uint)requiredTupleTarget.CombinedFlags);
+        Emit("tuple.ref.targetMemberKeys", TupleMemberKeys(requiredTupleTarget.DeclaredMembers!));
+        Emit("tuple.ref.targetLengthLiteral2", ReferenceEquals(
+            tupleChecker.ValueSymbolLinks.Get(requiredTupleTarget.DeclaredMembers!.Get("length")!).ResolvedType,
+            tupleChecker.GetNumberLiteralType(new Number(2))));
+        Type[]? requiredArguments1 = tupleChecker.GetTypeArguments(requiredTuple);
+        Emit("tuple.ref.argCount", requiredArguments1!.Length);
+        Emit("tuple.ref.arg0", ReferenceEquals(requiredArguments1[0], tupleChecker.StringType));
+        Emit("tuple.ref.arg1", ReferenceEquals(requiredArguments1[1], tupleChecker.NumberType));
+        Emit("tuple.ref.elementArgsSameSlice", ReferenceEquals(tupleChecker.GetElementTypes(requiredTuple), requiredArguments1));
+        Emit("tuple.ref.arity", Checker.GetTypeReferenceArity(requiredTuple));
+        Emit("tuple.ref.isArray", tupleChecker.IsArrayType(requiredTuple));
+        Emit("tuple.ref.isReadonlyArray", tupleChecker.IsReadonlyArrayType(requiredTuple));
+        Emit("tuple.ref.isTuple", Checker.IsTupleType(requiredTuple));
+        Emit("tuple.ref.isMutableTuple", Checker.IsMutableTupleType(requiredTuple));
+        Emit("tuple.ref.isGenericTuple", Checker.IsGenericTupleType(requiredTuple));
+        Emit("tuple.ref.isSingleGeneric", Checker.IsSingleElementGenericTupleType(requiredTuple));
+        Emit("tuple.ref.isArrayOrTuple", tupleChecker.IsArrayOrTupleType(requiredTuple));
+        Emit("tuple.ref.isMutableArrayOrTuple", tupleChecker.IsMutableArrayOrTuple(requiredTuple));
+        Emit("tuple.ref.arrayElementNil", tupleChecker.GetElementTypeOfArrayType(requiredTuple) is null);
+        Emit("tuple.ref.restNil", tupleChecker.GetRestTypeOfTupleType(requiredTuple) is null);
+        Emit("tuple.ref.outOfStartUndefined", ReferenceEquals(
+            tupleChecker.GetTupleElementTypeOutOfStartCount(requiredTuple, new Number(2), null),
+            tupleChecker.UndefinedType));
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type requiredTupleAgain = tupleChecker.CreateTupleType([tupleChecker.StringType!, tupleChecker.NumberType!]);
+        Emit("tuple.ref.cachedIdentity", ReferenceEquals(requiredTupleAgain, requiredTuple));
+        Emit("tuple.ref.cachedDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.ref.cachedArgsIdentity", ReferenceEquals(tupleChecker.GetTypeArguments(requiredTupleAgain), requiredArguments1));
+        Emit("tuple.ref.instCountAfterFirst", requiredTupleTarget.Instantiations!.Count);
+
+        Type tupleParam = tupleChecker.NewTypeParameter(null);
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type requiredTupleWithParam = tupleChecker.CreateTypeReference(requiredTuple.Target()!, [tupleChecker.StringType!, tupleParam]);
+        Emit("tuple.ref.paramDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.ref.paramArg0", ReferenceEquals(tupleChecker.GetTypeArguments(requiredTupleWithParam)![0], tupleChecker.StringType));
+        Emit("tuple.ref.paramArg1", ReferenceEquals(tupleChecker.GetTypeArguments(requiredTupleWithParam)![1], tupleParam));
+        Emit("tuple.ref.instCountAfterParam", requiredTupleTarget.Instantiations!.Count);
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type requiredTupleReversed = tupleChecker.CreateTypeReference(requiredTuple.Target()!, [tupleParam, tupleChecker.StringType!]);
+        Emit("tuple.ref.reversedDistinct", !ReferenceEquals(requiredTupleReversed, requiredTupleWithParam));
+        Emit("tuple.ref.reversedDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.ref.reversedArg0", ReferenceEquals(tupleChecker.GetTypeArguments(requiredTupleReversed)![0], tupleParam));
+        Emit("tuple.ref.reversedArg1", ReferenceEquals(tupleChecker.GetTypeArguments(requiredTupleReversed)![1], tupleChecker.StringType));
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type targetSelfReference = tupleChecker.CreateTypeReference(requiredTuple.Target()!, requiredTupleTarget.TypeParameters());
+        Emit("tuple.ref.targetSelf", ReferenceEquals(targetSelfReference, requiredTuple.Target()));
+        Emit("tuple.ref.targetSelfDelta", tupleChecker.TypeCount - tupleTypeBefore);
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type extraThisTuple = tupleChecker.CreateNormalizedTupleTypeEx(
+            requiredTuple.Target()!,
+            [tupleChecker.StringType!, tupleChecker.NumberType!, tupleParam],
+            ObjectFlags.None);
+        Emit("tuple.ref.extraThisDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.ref.extraThisArgCount", tupleChecker.GetTypeArguments(extraThisTuple)!.Length);
+        Emit("tuple.ref.extraThisThird", ReferenceEquals(tupleChecker.GetTypeArguments(extraThisTuple)![2], tupleParam));
+        Emit("tuple.ref.extraThisElementsCount", tupleChecker.GetElementTypes(extraThisTuple)!.Length);
+        Emit("tuple.ref.extraThisElement1", ReferenceEquals(tupleChecker.GetElementTypes(extraThisTuple)![1], tupleChecker.NumberType));
+
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type restTuple = tupleChecker.CreateTupleTypeEx(
+            [tupleChecker.StringType!, tupleChecker.NumberType!],
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Rest)],
+            false);
+        TupleType restData = restTuple.TargetTupleType()!;
+        Emit("tuple.restRef.delta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.restRef.targetCombined", (uint)restData.CombinedFlags);
+        Emit("tuple.restRef.targetMin", restData.MinLength);
+        Emit("tuple.restRef.targetFixed", restData.FixedLength());
+        Emit("tuple.restRef.memberKeys", TupleMemberKeys(restData.DeclaredMembers!));
+        Emit("tuple.restRef.argsCount", tupleChecker.GetTypeArguments(restTuple)!.Length);
+        Emit("tuple.restRef.restTypeNumber", ReferenceEquals(tupleChecker.GetRestTypeOfTupleType(restTuple), tupleChecker.NumberType));
+        Emit("tuple.restRef.outOfStartPlain", ReferenceEquals(
+            tupleChecker.GetTupleElementTypeOutOfStartCount(restTuple, new Number(1), null),
+            tupleChecker.NumberType));
+        tupleTypeBefore = tupleChecker.TypeCount;
+        Type outOfStartUnion = tupleChecker.GetTupleElementTypeOutOfStartCount(
+            restTuple,
+            new Number(1),
+            tupleChecker.UndefinedType)!;
+        Emit("tuple.restRef.outOfStartUnionDelta", tupleChecker.TypeCount - tupleTypeBefore);
+        Emit("tuple.restRef.outOfStartUnion", ReferenceEquals(
+            outOfStartUnion,
+            tupleChecker.GetUnionType([tupleChecker.NumberType!, tupleChecker.UndefinedType!])));
+
+        Type labeledTargetA = tupleChecker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required, tupleLabelA)],
+            false);
+        Type labeledTargetB = tupleChecker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required, tupleLabelB)],
+            false);
+        Type labeledTargetReadonly = tupleChecker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required, tupleLabelA)],
+            true);
+        Type labeledRefA = tupleChecker.CreateNormalizedTypeReference(labeledTargetA, [tupleChecker.StringType!]);
+        Type labeledRefB = tupleChecker.CreateNormalizedTypeReference(labeledTargetB, [tupleChecker.StringType!]);
+        Type labeledRefReadonly = tupleChecker.CreateNormalizedTypeReference(labeledTargetReadonly, [tupleChecker.StringType!]);
+        Emit("tuple.compare.labelOrder", Sign(tupleChecker.CompareTypes(labeledRefA, labeledRefB)));
+        Emit("tuple.compare.labelReverse", Sign(tupleChecker.CompareTypes(labeledRefB, labeledRefA)));
+        Emit("tuple.compare.readonlyOrder", Sign(tupleChecker.CompareTypes(labeledRefA, labeledRefReadonly)));
+        Emit("tuple.compare.readonlyReverse", Sign(tupleChecker.CompareTypes(labeledRefReadonly, labeledRefA)));
+
+        var crossChecker = new Checker();
+        InitializeTupleOracle(crossChecker);
+        Type[] tenTypes = new Type[10];
+        Array.Fill(tenTypes, crossChecker.StringType!);
+        Type crossUnion10 = crossChecker.NewUnionType(ObjectFlags.None, tenTypes);
+        Emit("tuple.cross.one", Checker.GetCrossProductUnionSize([crossUnion10]));
+        Emit("tuple.cross.five", Checker.GetCrossProductUnionSize([crossUnion10, crossUnion10, crossUnion10, crossUnion10, crossUnion10]));
+        Type[] crossTwenty = new Type[20];
+        Array.Fill(crossTwenty, crossUnion10);
+        Emit("tuple.cross.twenty", Checker.GetCrossProductUnionSize(crossTwenty));
+        Emit("tuple.cross.never", Checker.GetCrossProductUnionSize([crossUnion10, crossChecker.NeverType!]));
+        Emit("tuple.cross.plain", Checker.GetCrossProductUnionSize([crossChecker.StringType!, crossChecker.NumberType!]));
+
+        var normStrict = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normStrict);
+        uint normTypeBefore = normStrict.TypeCount;
+        uint normSymbolBefore = normStrict.SymbolCount;
+        Type optionalTarget = normStrict.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Emit("tuple.normOptional.targetDelta", normStrict.TypeCount - normTypeBefore);
+        Emit("tuple.normOptional.targetSymbolDelta", normStrict.SymbolCount - normSymbolBefore);
+        normTypeBefore = normStrict.TypeCount;
+        Type strictOptional = normStrict.CreateTupleTypeEx(
+            [normStrict.StringType!],
+            [new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Emit("tuple.normOptional.strictDelta", normStrict.TypeCount - normTypeBefore);
+        Emit("tuple.normOptional.targetIdentity", ReferenceEquals(strictOptional.Target(), optionalTarget));
+        Emit("tuple.normOptional.argCount", normStrict.GetTypeArguments(strictOptional)!.Length);
+        Emit("tuple.normOptional.argUnion", ReferenceEquals(
+            normStrict.GetTypeArguments(strictOptional)![0],
+            normStrict.GetUnionType([normStrict.StringType!, normStrict.UndefinedType!])));
+        Emit("tuple.normOptional.argUndefinedFirst", ReferenceEquals(
+            normStrict.GetTypeArguments(strictOptional)![0].Types()![0],
+            normStrict.UndefinedType));
+        normTypeBefore = normStrict.TypeCount;
+        Emit("tuple.normOptional.idempotentIdentity", ReferenceEquals(
+            normStrict.CreateTupleTypeEx(
+                [normStrict.GetTypeArguments(strictOptional)![0]],
+                [new TupleElementInfo(ElementFlags.Optional)],
+                false),
+            strictOptional));
+        Emit("tuple.normOptional.idempotentDelta", normStrict.TypeCount - normTypeBefore);
+        normTypeBefore = normStrict.TypeCount;
+        Emit("tuple.normOptional.normalizedIdentity", ReferenceEquals(
+            normStrict.CreateNormalizedTypeReference(optionalTarget, [normStrict.StringType!]),
+            strictOptional));
+        Emit("tuple.normOptional.normalizedDelta", normStrict.TypeCount - normTypeBefore);
+        normTypeBefore = normStrict.TypeCount;
+        Type strictOptionalNumber = normStrict.CreateTupleTypeEx(
+            [normStrict.NumberType!],
+            [new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Emit("tuple.normOptional.numberDelta", normStrict.TypeCount - normTypeBefore);
+        Emit("tuple.normOptional.numberTarget", ReferenceEquals(strictOptionalNumber.Target(), optionalTarget));
+        Emit("tuple.normOptional.numberArg", ReferenceEquals(
+            normStrict.GetTypeArguments(strictOptionalNumber)![0],
+            normStrict.GetUnionType([normStrict.NumberType!, normStrict.UndefinedType!])));
+
+        var normExact = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = true };
+        InitializeTupleOracle(normExact);
+        normTypeBefore = normExact.TypeCount;
+        Type exactOptional = normExact.CreateTupleTypeEx(
+            [normExact.StringType!],
+            [new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Emit("tuple.normExact.delta", normExact.TypeCount - normTypeBefore);
+        Emit("tuple.normExact.argUnion", ReferenceEquals(
+            normExact.GetTypeArguments(exactOptional)![0],
+            normExact.GetUnionType([normExact.StringType!, normExact.MissingType!])));
+        Emit("tuple.normExact.notUndefined", !ReferenceEquals(
+            normExact.GetTypeArguments(exactOptional)![0],
+            normExact.GetUnionType([normExact.StringType!, normExact.UndefinedType!])));
+
+        var normStrictReorder = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normStrictReorder);
+        normTypeBefore = normStrictReorder.TypeCount;
+        normSymbolBefore = normStrictReorder.SymbolCount;
+        Type strictReorder = normStrictReorder.CreateTupleTypeEx(
+            [normStrictReorder.StringType!, normStrictReorder.NumberType!],
+            [new TupleElementInfo(ElementFlags.Optional), new TupleElementInfo(ElementFlags.Required)],
+            false);
+        TupleType strictReorderTarget = strictReorder.TargetTupleType()!;
+        Emit("tuple.normReorder.strictDelta", normStrictReorder.TypeCount - normTypeBefore);
+        Emit("tuple.normReorder.strictSymbolDelta", normStrictReorder.SymbolCount - normSymbolBefore);
+        Emit("tuple.normReorder.strictTargetDistinct", !ReferenceEquals(
+            strictReorderTarget,
+            normStrictReorder.GetTupleTargetType(
+                [new TupleElementInfo(ElementFlags.Optional), new TupleElementInfo(ElementFlags.Required)],
+                false)));
+        Emit("tuple.normReorder.strictFlags", string.Join(",", strictReorderTarget.ElementFlags().Select(flag => ((uint)flag).ToString(CultureInfo.InvariantCulture))));
+        Emit("tuple.normReorder.strictMin", strictReorderTarget.MinLength);
+        Emit("tuple.normReorder.strictFixed", strictReorderTarget.FixedLength());
+        Emit("tuple.normReorder.strictArg0Undefined", ReferenceEquals(
+            normStrictReorder.GetTypeArguments(strictReorder)![0],
+            normStrictReorder.GetUnionType([normStrictReorder.StringType!, normStrictReorder.UndefinedType!])));
+        Emit("tuple.normReorder.strictArg1", ReferenceEquals(
+            normStrictReorder.GetTypeArguments(strictReorder)![1],
+            normStrictReorder.NumberType));
+
+        var normLoose = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normLoose);
+        normTypeBefore = normLoose.TypeCount;
+        Type looseOptional = normLoose.CreateTupleTypeEx(
+            [normLoose.StringType!],
+            [new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Emit("tuple.normOptional.looseDelta", normLoose.TypeCount - normTypeBefore);
+        Emit("tuple.normOptional.looseArgString", ReferenceEquals(
+            normLoose.GetTypeArguments(looseOptional)![0],
+            normLoose.StringType));
+        Emit("tuple.normOptional.looseTargetFlags", (uint)looseOptional.TargetTupleType()!.CombinedFlags);
+
+        var normLooseReorder = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normLooseReorder);
+        normTypeBefore = normLooseReorder.TypeCount;
+        Type looseReorder = normLooseReorder.CreateTupleTypeEx(
+            [normLooseReorder.StringType!, normLooseReorder.NumberType!],
+            [new TupleElementInfo(ElementFlags.Optional), new TupleElementInfo(ElementFlags.Required)],
+            false);
+        TupleType looseReorderTarget = looseReorder.TargetTupleType()!;
+        Emit("tuple.normReorder.looseDelta", normLooseReorder.TypeCount - normTypeBefore);
+        Emit("tuple.normReorder.looseFlags", string.Join(",", looseReorderTarget.ElementFlags().Select(flag => ((uint)flag).ToString(CultureInfo.InvariantCulture))));
+        Emit("tuple.normReorder.looseArg0", ReferenceEquals(
+            normLooseReorder.GetTypeArguments(looseReorder)![0],
+            normLooseReorder.StringType));
+        Emit("tuple.normReorder.looseArg1", ReferenceEquals(
+            normLooseReorder.GetTypeArguments(looseReorder)![1],
+            normLooseReorder.NumberType));
+
+        var normCollapse = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normCollapse);
+        normTypeBefore = normCollapse.TypeCount;
+        normSymbolBefore = normCollapse.SymbolCount;
+        Type collapsedRest = normCollapse.CreateTupleTypeEx(
+            [normCollapse.StringType!, normCollapse.NumberType!, normCollapse.BooleanType!],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Rest),
+                new TupleElementInfo(ElementFlags.Optional),
+            ],
+            false);
+        TupleType collapsedTarget = collapsedRest.TargetTupleType()!;
+        Emit("tuple.normCollapse.delta", normCollapse.TypeCount - normTypeBefore);
+        Emit("tuple.normCollapse.symbolDelta", normCollapse.SymbolCount - normSymbolBefore);
+        Emit("tuple.normCollapse.combinedFlags", (uint)collapsedTarget.CombinedFlags);
+        Emit("tuple.normCollapse.min", collapsedTarget.MinLength);
+        Emit("tuple.normCollapse.fixed", collapsedTarget.FixedLength());
+        Emit("tuple.normCollapse.memberKeys", TupleMemberKeys(collapsedTarget.DeclaredMembers!));
+        Emit("tuple.normCollapse.argCount", normCollapse.GetTypeArguments(collapsedRest)!.Length);
+        Emit("tuple.normCollapse.arg0", ReferenceEquals(
+            normCollapse.GetTypeArguments(collapsedRest)![0],
+            normCollapse.StringType));
+        Emit("tuple.normCollapse.arg1Union", ReferenceEquals(
+            normCollapse.GetTypeArguments(collapsedRest)![1],
+            normCollapse.GetUnionType([normCollapse.NumberType!, normCollapse.BooleanType!])));
+        Emit("tuple.normCollapse.restType", ReferenceEquals(
+            normCollapse.GetRestTypeOfTupleType(collapsedRest),
+            normCollapse.GetUnionType([normCollapse.NumberType!, normCollapse.BooleanType!])));
+        Emit("tuple.normCollapse.totalFixed", Checker.GetTotalFixedElementCount(collapsedTarget));
+
+        var normRestReq = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normRestReq);
+        normTypeBefore = normRestReq.TypeCount;
+        normSymbolBefore = normRestReq.SymbolCount;
+        Type restThenRequired = normRestReq.CreateTupleTypeEx(
+            [normRestReq.StringType!, normRestReq.NumberType!, normRestReq.BooleanType!],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Rest),
+                new TupleElementInfo(ElementFlags.Required),
+            ],
+            false);
+        TupleType restThenRequiredTarget = restThenRequired.TargetTupleType()!;
+        Emit("tuple.normRestRequired.delta", normRestReq.TypeCount - normTypeBefore);
+        Emit("tuple.normRestRequired.symbolDelta", normRestReq.SymbolCount - normSymbolBefore);
+        Emit("tuple.normRestRequired.combinedFlags", (uint)restThenRequiredTarget.CombinedFlags);
+        Emit("tuple.normRestRequired.min", restThenRequiredTarget.MinLength);
+        Emit("tuple.normRestRequired.fixed", restThenRequiredTarget.FixedLength());
+        Emit("tuple.normRestRequired.memberKeys", TupleMemberKeys(restThenRequiredTarget.DeclaredMembers!));
+        Emit("tuple.normRestRequired.argCount", normRestReq.GetTypeArguments(restThenRequired)!.Length);
+        Emit("tuple.normRestRequired.arg2", ReferenceEquals(
+            normRestReq.GetTypeArguments(restThenRequired)![2],
+            normRestReq.BooleanType));
+        Emit("tuple.normRestRequired.restUnion", ReferenceEquals(
+            normRestReq.GetRestTypeOfTupleType(restThenRequired),
+            normRestReq.GetUnionType([normRestReq.NumberType!, normRestReq.BooleanType!])));
+
+        var normAny = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normAny);
+        normTypeBefore = normAny.TypeCount;
+        normSymbolBefore = normAny.SymbolCount;
+        Type anyRest = normAny.CreateTupleTypeEx(
+            [normAny.AnyType!],
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Emit("tuple.normAny.delta", normAny.TypeCount - normTypeBefore);
+        Emit("tuple.normAny.symbolDelta", normAny.SymbolCount - normSymbolBefore);
+        Emit("tuple.normAny.targetGlobalArray", ReferenceEquals(anyRest.Target(), normAny.GlobalArrayType));
+        Emit("tuple.normAny.isTuple", Checker.IsTupleType(anyRest));
+        Emit("tuple.normAny.isArray", normAny.IsArrayType(anyRest));
+        Emit("tuple.normAny.isReadonlyArray", normAny.IsReadonlyArrayType(anyRest));
+        Emit("tuple.normAny.isMutableArrayOrTuple", normAny.IsMutableArrayOrTuple(anyRest));
+        Emit("tuple.normAny.argAny", ReferenceEquals(
+            normAny.GetTypeArguments(anyRest)![0],
+            normAny.AnyType));
+        Emit("tuple.normAny.arrayElement", ReferenceEquals(
+            normAny.GetElementTypeOfArrayType(anyRest),
+            normAny.AnyType));
+        Emit("tuple.normAny.tupleCount", normAny.TupleTypeCount());
+
+        var normGeneric = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normGeneric);
+        Type genericParam = normGeneric.NewTypeParameter(null);
+        normTypeBefore = normGeneric.TypeCount;
+        normSymbolBefore = normGeneric.SymbolCount;
+        Type genericVariadic = normGeneric.CreateTupleTypeEx(
+            [genericParam],
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        TupleType genericVariadicTarget = genericVariadic.TargetTupleType()!;
+        Emit("tuple.normGeneric.delta", normGeneric.TypeCount - normTypeBefore);
+        Emit("tuple.normGeneric.symbolDelta", normGeneric.SymbolCount - normSymbolBefore);
+        Emit("tuple.normGeneric.isTuple", Checker.IsTupleType(genericVariadic));
+        Emit("tuple.normGeneric.isMutableTuple", Checker.IsMutableTupleType(genericVariadic));
+        Emit("tuple.normGeneric.isGenericTuple", Checker.IsGenericTupleType(genericVariadic));
+        Emit("tuple.normGeneric.isSingleGeneric", Checker.IsSingleElementGenericTupleType(genericVariadic));
+        Emit("tuple.normGeneric.combinedFlags", (uint)genericVariadicTarget.CombinedFlags);
+        Emit("tuple.normGeneric.min", genericVariadicTarget.MinLength);
+        Emit("tuple.normGeneric.fixed", genericVariadicTarget.FixedLength());
+        Emit("tuple.normGeneric.memberKeys", TupleMemberKeys(genericVariadicTarget.DeclaredMembers!));
+        Emit("tuple.normGeneric.arg", ReferenceEquals(
+            normGeneric.GetTypeArguments(genericVariadic)![0],
+            genericParam));
+        Emit("tuple.normGeneric.targetIdentity", ReferenceEquals(
+            genericVariadicTarget,
+            normGeneric.GetTupleTargetType(
+                [new TupleElementInfo(ElementFlags.Variadic)],
+                false)));
+
+        var normSpread = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normSpread);
+        Type innerTuple = normSpread.CreateTupleType([normSpread.StringType!, normSpread.NumberType!]);
+        int spreadTupleCountBefore = normSpread.TupleTypeCount();
+        normTypeBefore = normSpread.TypeCount;
+        normSymbolBefore = normSpread.SymbolCount;
+        Type spreadTuple = normSpread.CreateTupleTypeEx(
+            [normSpread.BooleanType!, innerTuple],
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        TupleType spreadTarget = spreadTuple.TargetTupleType()!;
+        Emit("tuple.normSpread.delta", normSpread.TypeCount - normTypeBefore);
+        Emit("tuple.normSpread.symbolDelta", normSpread.SymbolCount - normSymbolBefore);
+        Emit("tuple.normSpread.tupleCountDelta", normSpread.TupleTypeCount() - spreadTupleCountBefore);
+        Emit("tuple.normSpread.combinedFlags", (uint)spreadTarget.CombinedFlags);
+        Emit("tuple.normSpread.min", spreadTarget.MinLength);
+        Emit("tuple.normSpread.fixed", spreadTarget.FixedLength());
+        Emit("tuple.normSpread.flags", string.Join(",", spreadTarget.ElementFlags().Select(flag => ((uint)flag).ToString(CultureInfo.InvariantCulture))));
+        Emit("tuple.normSpread.memberKeys", TupleMemberKeys(spreadTarget.DeclaredMembers!));
+        Emit("tuple.normSpread.argCount", normSpread.GetTypeArguments(spreadTuple)!.Length);
+        Emit("tuple.normSpread.arg0", ReferenceEquals(
+            normSpread.GetTypeArguments(spreadTuple)![0],
+            normSpread.BooleanType));
+        Emit("tuple.normSpread.arg1", ReferenceEquals(
+            normSpread.GetTypeArguments(spreadTuple)![1],
+            normSpread.StringType));
+        Emit("tuple.normSpread.arg2", ReferenceEquals(
+            normSpread.GetTypeArguments(spreadTuple)![2],
+            normSpread.NumberType));
+        Emit("tuple.normSpread.notGeneric", !Checker.IsGenericTupleType(spreadTuple));
+        Emit("tuple.normSpread.variadicTargetDistinct", !ReferenceEquals(
+            spreadTarget,
+            normSpread.GetTupleTargetType(
+                [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Variadic)],
+                false)));
+
+        var normArray = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normArray);
+        Type arrayString = normArray.CreateTypeReference(
+            normArray.GlobalArrayType!,
+            [normArray.StringType!]);
+        normTypeBefore = normArray.TypeCount;
+        Type normalizedArray = normArray.CreateTupleTypeEx(
+            [arrayString],
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Emit("tuple.normArray.delta", normArray.TypeCount - normTypeBefore);
+        Emit("tuple.normArray.sameIdentity", ReferenceEquals(normalizedArray, arrayString));
+        Emit("tuple.normArray.isArray", normArray.IsArrayType(normalizedArray));
+        Emit("tuple.normArray.isTuple", Checker.IsTupleType(normalizedArray));
+        Emit("tuple.normArray.argString", ReferenceEquals(
+            normArray.GetTypeArguments(normalizedArray)![0],
+            normArray.StringType));
+        Emit("tuple.normArray.tupleCount", normArray.TupleTypeCount());
+
+        var normInvalid = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normInvalid);
+        normTypeBefore = normInvalid.TypeCount;
+        Type normalizedInvalid = normInvalid.CreateTupleTypeEx(
+            [normInvalid.UndefinedType!],
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Emit("tuple.normInvalid.delta", normInvalid.TypeCount - normTypeBefore);
+        Emit("tuple.normInvalid.targetGlobalArray", ReferenceEquals(
+            normalizedInvalid.Target(),
+            normInvalid.GlobalArrayType));
+        Emit("tuple.normInvalid.argError", ReferenceEquals(
+            normInvalid.GetTypeArguments(normalizedInvalid)![0],
+            normInvalid.ErrorType));
+
+        var normDistribute = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normDistribute);
+        Type arrayNumber = normDistribute.CreateTypeReference(
+            normDistribute.GlobalArrayType!,
+            [normDistribute.NumberType!]);
+        Type arrayString2 = normDistribute.CreateTypeReference(
+            normDistribute.GlobalArrayType!,
+            [normDistribute.StringType!]);
+        Type arrayUnion = normDistribute.GetUnionType([arrayString2, arrayNumber]);
+        Emit("tuple.normDistribute.arrayOrder", Sign(normDistribute.CompareTypes(arrayNumber, arrayString2)));
+        normTypeBefore = normDistribute.TypeCount;
+        normSymbolBefore = normDistribute.SymbolCount;
+        int distributeTupleCountBefore = normDistribute.TupleTypeCount();
+        Type distributedArrays = normDistribute.CreateTupleTypeEx(
+            [normDistribute.BooleanType!, arrayUnion],
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Emit("tuple.normDistribute.delta", normDistribute.TypeCount - normTypeBefore);
+        Emit("tuple.normDistribute.symbolDelta", normDistribute.SymbolCount - normSymbolBefore);
+        Emit("tuple.normDistribute.tupleCountDelta", normDistribute.TupleTypeCount() - distributeTupleCountBefore);
+        Emit("tuple.normDistribute.isUnion", distributedArrays.IsUnion());
+        Emit("tuple.normDistribute.memberCount", distributedArrays.Types()!.Length);
+        Type distributedArrayFirst = distributedArrays.Types()![0];
+        Type distributedArraySecond = distributedArrays.Types()![1];
+        TupleType distributedTargetFirst = distributedArrayFirst.TargetTupleType()!;
+        TupleType distributedTargetSecond = distributedArraySecond.TargetTupleType()!;
+        Emit("tuple.normDistribute.sharedTarget", ReferenceEquals(distributedTargetFirst, distributedTargetSecond));
+        Emit("tuple.normDistribute.targetFlags", (uint)distributedTargetFirst.CombinedFlags);
+        Emit("tuple.normDistribute.targetMin", distributedTargetFirst.MinLength);
+        Emit("tuple.normDistribute.targetFixed", distributedTargetFirst.FixedLength());
+        Emit("tuple.normDistribute.firstHead", ReferenceEquals(
+            normDistribute.GetTypeArguments(distributedArrayFirst)![0],
+            normDistribute.BooleanType));
+        Emit("tuple.normDistribute.firstRestNumber", ReferenceEquals(
+            normDistribute.GetTypeArguments(distributedArrayFirst)![1],
+            normDistribute.NumberType));
+        Emit("tuple.normDistribute.secondRestString", ReferenceEquals(
+            normDistribute.GetTypeArguments(distributedArraySecond)![1],
+            normDistribute.StringType));
+        Emit("tuple.normDistribute.firstRestType", ReferenceEquals(
+            normDistribute.GetRestTypeOfTupleType(distributedArrayFirst),
+            normDistribute.NumberType));
+        Emit("tuple.normDistribute.secondRestType", ReferenceEquals(
+            normDistribute.GetRestTypeOfTupleType(distributedArraySecond),
+            normDistribute.StringType));
+        Emit("tuple.normDistribute.memberOrder", Sign(normDistribute.CompareTypes(distributedArrayFirst, distributedArraySecond)));
+
+        var normTypeVars = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(normTypeVars);
+        Type typeVarA = normTypeVars.NewTypeParameter(null);
+        Type typeVarB = normTypeVars.NewTypeParameter(null);
+        Type typeVarUnion = normTypeVars.GetUnionType([typeVarB, typeVarA]);
+        Emit("tuple.normTypeVars.unionOrder", ReferenceEquals(typeVarUnion.Types()![0], typeVarA));
+        normTypeBefore = normTypeVars.TypeCount;
+        normSymbolBefore = normTypeVars.SymbolCount;
+        Type distributedTypeVars = normTypeVars.CreateTupleTypeEx(
+            [typeVarUnion],
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Emit("tuple.normTypeVars.delta", normTypeVars.TypeCount - normTypeBefore);
+        Emit("tuple.normTypeVars.symbolDelta", normTypeVars.SymbolCount - normSymbolBefore);
+        Emit("tuple.normTypeVars.tupleCount", normTypeVars.TupleTypeCount());
+        Emit("tuple.normTypeVars.isUnion", distributedTypeVars.IsUnion());
+        Emit("tuple.normTypeVars.memberCount", distributedTypeVars.Types()!.Length);
+        Type distributedVarFirst = distributedTypeVars.Types()![0];
+        Type distributedVarSecond = distributedTypeVars.Types()![1];
+        TupleType distributedVarTarget = distributedVarFirst.TargetTupleType()!;
+        Emit("tuple.normTypeVars.sharedTarget", ReferenceEquals(distributedVarTarget, distributedVarSecond.TargetTupleType()));
+        Emit("tuple.normTypeVars.targetFlags", (uint)distributedVarTarget.CombinedFlags);
+        Emit("tuple.normTypeVars.firstArgA", ReferenceEquals(
+            normTypeVars.GetTypeArguments(distributedVarFirst)![0],
+            typeVarA));
+        Emit("tuple.normTypeVars.secondArgB", ReferenceEquals(
+            normTypeVars.GetTypeArguments(distributedVarSecond)![0],
+            typeVarB));
+        Emit("tuple.normTypeVars.bothGeneric", Checker.IsGenericTupleType(distributedVarFirst) && Checker.IsGenericTupleType(distributedVarSecond));
+        Emit("tuple.normTypeVars.memberOrder", Sign(normTypeVars.CompareTypes(distributedVarFirst, distributedVarSecond)));
+        Emit("tuple.normTypeVars.reverseOrder", Sign(normTypeVars.CompareTypes(distributedVarSecond, distributedVarFirst)));
+
+        if (!DidPanic(() => _ = crossChecker.CheckCrossProductUnion(
+                [crossUnion10, crossUnion10, crossUnion10, crossUnion10, crossUnion10])))
+        {
+            throw new InvalidDataException("Tuple cross-product limit must fail explicitly.");
+        }
+
+        var unsupportedTuple = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(unsupportedTuple);
+        Type unsupportedParam = unsupportedTuple.NewTypeParameter(null);
+        if (!DidPanic(() => _ = unsupportedTuple.CreateTupleTypeEx(
+                [unsupportedTuple.NumberType!, unsupportedParam, unsupportedTuple.BooleanType!],
+                [
+                    new TupleElementInfo(ElementFlags.Rest),
+                    new TupleElementInfo(ElementFlags.Variadic),
+                    new TupleElementInfo(ElementFlags.Optional),
+                ],
+                false)))
+        {
+            throw new InvalidDataException("Tuple normalization requiring general indexed access must fail explicitly.");
+        }
+
         return lines;
     }
 

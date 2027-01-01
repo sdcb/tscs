@@ -71,6 +71,16 @@ internal sealed class KeyBuilder
 
     internal void WriteInt(int value) => WriteUInt64(unchecked((ulong)value));
 
+    internal void WriteNodeId(NodeId id) => WriteUInt64((ulong)id);
+
+    internal void WriteNode(Node? node)
+    {
+        if (node is not null)
+        {
+            WriteNodeId(AstApi.GetNodeId(node));
+        }
+    }
+
     internal void WriteSymbol(Symbol? symbol)
     {
         ulong id = symbol is null ? 0UL : (ulong)AstApi.GetSymbolId(symbol);
@@ -805,8 +815,66 @@ internal partial class Checker
         }
         else if ((t1.Flags() & TypeFlags.Object) != 0)
         {
-            throw new InvalidOperationException(
-                "Ordering object types requires symbol and mapper comparison support.");
+            if ((t1.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0 ||
+                (t2.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0)
+            {
+                throw new InvalidOperationException(
+                    "Ordering instantiation-expression types requires node comparison support.");
+            }
+
+            int symbolComparison = CompareSymbols(t1.SymbolValue, t2.SymbolValue);
+            if (symbolComparison != 0)
+            {
+                return symbolComparison;
+            }
+
+            bool reference1 = (t1.ObjectFlags() & ObjectFlags.Reference) != 0;
+            bool reference2 = (t2.ObjectFlags() & ObjectFlags.Reference) != 0;
+            if (reference1 && reference2)
+            {
+                TypeReference r1 = t1.AsTypeReference()!;
+                TypeReference r2 = t2.AsTypeReference()!;
+                if ((r1.TargetData!.ObjectFlags() & ObjectFlags.Tuple) != 0 &&
+                    (r2.TargetData!.ObjectFlags() & ObjectFlags.Tuple) != 0)
+                {
+                    int tupleComparison = CompareTupleTypes(
+                        r1.TargetData.AsTupleType(),
+                        r2.TargetData.AsTupleType());
+                    if (tupleComparison != 0)
+                    {
+                        return tupleComparison;
+                    }
+                }
+
+                if (r1.Node is null && r2.Node is null)
+                {
+                    int argumentsComparison = CompareTypeLists(
+                        r1.ResolvedTypeArguments,
+                        r2.ResolvedTypeArguments);
+                    if (argumentsComparison != 0)
+                    {
+                        return argumentsComparison;
+                    }
+                }
+                else
+                {
+                    throw new InvalidOperationException(
+                        "Ordering deferred type references requires node and mapper comparison support.");
+                }
+            }
+            else if (reference1)
+            {
+                return -1;
+            }
+            else if (reference2)
+            {
+                return 1;
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    "Ordering anonymous object types requires symbol and mapper comparison support.");
+            }
         }
         else if ((t1.Flags() & TypeFlags.Union) != 0)
         {

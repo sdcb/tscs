@@ -7,6 +7,7 @@ package checker
 import (
 	"fmt"
 	"math"
+	"strings"
 	"unsafe"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -1447,5 +1448,583 @@ func runMapperInstantiationOracle() []string {
 	emit("generic.substitution", inst.isGenericType(subGenericCheck))
 	emit("generic.substitutionFlags", subGenericCheck.objectFlags&ObjectFlagsIsGenericTypeComputed != 0 && subGenericCheck.objectFlags&ObjectFlagsIsGenericType != 0)
 
+	tupleFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	tupleLabelA := tupleFactory.NewNamedTupleMember(nil, tupleFactory.NewIdentifier("first"), nil, nil)
+	tupleLabelB := tupleFactory.NewNamedTupleMember(nil, tupleFactory.NewIdentifier("second"), nil, nil)
+	tupleRequired := []TupleElementInfo{{flags: ElementFlagsRequired}}
+	tupleOptional := []TupleElementInfo{{flags: ElementFlagsOptional}}
+	tupleRest := []TupleElementInfo{{flags: ElementFlagsRest}}
+	tupleVariadic := []TupleElementInfo{{flags: ElementFlagsVariadic}}
+	tupleNoneFlags := []TupleElementInfo{{flags: ElementFlagsNone}}
+	tupleRequiredOptional := []TupleElementInfo{{flags: ElementFlagsRequired | ElementFlagsOptional}}
+	tupleLabeledA := []TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA}}
+	tupleLabeledB := []TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelB}}
+	tupleLabeledRequired := []TupleElementInfo{
+		{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA},
+		{flags: ElementFlagsRequired},
+	}
+	tupleRequiredLabeled := []TupleElementInfo{
+		{flags: ElementFlagsRequired},
+		{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA},
+	}
+	tupleMixedA := []TupleElementInfo{
+		{flags: ElementFlagsRequired},
+		{flags: ElementFlagsOptional},
+		{flags: ElementFlagsRest},
+	}
+	tupleMixedB := []TupleElementInfo{
+		{flags: ElementFlagsRequired},
+		{flags: ElementFlagsOptional},
+		{flags: ElementFlagsRest},
+	}
+	emit("tuple.key.sameRequired", getTupleKey(tupleRequired, false) == getTupleKey(tupleRequired, false))
+	emit("tuple.key.requiredOptional", getTupleKey(tupleRequired, false) != getTupleKey(tupleOptional, false))
+	emit("tuple.key.requiredRest", getTupleKey(tupleRequired, false) != getTupleKey(tupleRest, false))
+	emit("tuple.key.requiredVariadic", getTupleKey(tupleRequired, false) != getTupleKey(tupleVariadic, false))
+	emit("tuple.key.restVariadic", getTupleKey(tupleRest, false) != getTupleKey(tupleVariadic, false))
+	emit("tuple.key.readonly", getTupleKey(tupleRequired, false) != getTupleKey(tupleRequired, true))
+	emit("tuple.key.requiredPrecedence", getTupleKey(tupleRequired, false) == getTupleKey(tupleRequiredOptional, false))
+	emit("tuple.key.variadicDefault", getTupleKey(tupleVariadic, false) == getTupleKey(tupleNoneFlags, false))
+	emit("tuple.key.nilEmpty", getTupleKey(nil, false) == getTupleKey([]TupleElementInfo{}, false))
+	emit("tuple.key.labelDistinct", getTupleKey(tupleRequired, false) != getTupleKey(tupleLabeledA, false))
+	emit("tuple.key.labelSameNode", getTupleKey(tupleLabeledA, false) == getTupleKey([]TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA}}, false))
+	emit("tuple.key.labelDifferentNode", getTupleKey(tupleLabeledA, false) != getTupleKey(tupleLabeledB, false))
+	emit("tuple.key.labelOrder", getTupleKey(tupleLabeledRequired, false) != getTupleKey(tupleRequiredLabeled, false))
+	emit("tuple.key.labelReadonly", getTupleKey(tupleLabeledA, false) != getTupleKey(tupleLabeledA, true))
+	emit("tuple.key.mixedSame", getTupleKey(tupleMixedA, false) == getTupleKey(tupleMixedB, false))
+
+	tupleChecker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(tupleChecker)
+	tupleTypeBefore := tupleChecker.TypeCount
+	tupleSymbolBefore := tupleChecker.SymbolCount
+	emptyTuple := tupleChecker.getTupleTargetType(nil, false)
+	emptyData := emptyTuple.AsTupleType()
+	emit("tuple.empty.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.empty.symbolDelta", tupleChecker.SymbolCount-tupleSymbolBefore)
+	emit("tuple.empty.tupleCount", len(tupleChecker.tupleTypes))
+	emit("tuple.empty.kind", uint8(emptyTuple.kind))
+	emit("tuple.empty.flags", uint32(emptyTuple.flags))
+	emit("tuple.empty.objectFlags", uint32(emptyTuple.objectFlags))
+	emit("tuple.empty.symbolNil", emptyTuple.Symbol() == nil)
+	emit("tuple.empty.minLength", emptyData.minLength)
+	emit("tuple.empty.fixedLength", emptyData.FixedLength())
+	emit("tuple.empty.combinedFlags", uint32(emptyData.combinedFlags))
+	emit("tuple.empty.readonly", emptyData.IsReadonly())
+	emit("tuple.empty.infosNil", emptyData.ElementInfos() == nil)
+	emit("tuple.empty.flagsCount", len(emptyData.ElementFlags()))
+	emit("tuple.empty.flagsNonNil", emptyData.ElementFlags() != nil)
+	emit("tuple.empty.allParamCount", len(emptyData.allTypeParameters))
+	emit("tuple.empty.paramCount", len(emptyData.TypeParameters()))
+	emit("tuple.empty.localCount", len(emptyData.LocalTypeParameters()))
+	emit("tuple.empty.outerCount", len(emptyData.OuterTypeParameters()))
+	emit("tuple.empty.thisIsLast", emptyData.ThisType() == emptyData.allTypeParameters[0])
+	emit("tuple.empty.thisFlag", emptyData.ThisType().AsTypeParameter().isThisType)
+	emit("tuple.empty.thisConstraint", emptyData.ThisType().AsTypeParameter().constraint == emptyTuple)
+	emit("tuple.empty.targetSelf", emptyTuple.Target() == emptyTuple)
+	emit("tuple.empty.targetArgsCount", len(tupleChecker.getTypeArguments(emptyTuple)))
+	emit("tuple.empty.instCount", len(emptyData.instantiations))
+	emit("tuple.empty.instSelf", emptyData.instantiations[getTypeListKey(emptyData.TypeParameters())] == emptyTuple)
+	emit("tuple.empty.declaredResolved", emptyData.declaredMembersResolved)
+	emit("tuple.empty.memberKeys", oracleTupleMemberKeys(emptyData.declaredMembers))
+	emit("tuple.empty.memberCount", emptyData.declaredMembers.Len())
+	emit("tuple.empty.arity", tupleChecker.getTypeReferenceArity(emptyTuple))
+	emit("tuple.empty.startRequired", getStartElementCount(emptyData, ElementFlagsRequired))
+	emit("tuple.empty.endFixed", getEndElementCount(emptyData, ElementFlagsFixed))
+	emit("tuple.empty.totalFixed", getTotalFixedElementCount(emptyData))
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	emptyTupleAgain := tupleChecker.getTupleTargetType([]TupleElementInfo{}, false)
+	emit("tuple.empty.cachedIdentity", emptyTupleAgain == emptyTuple)
+	emit("tuple.empty.cachedDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.empty.cachedKeepsNilInfos", emptyTupleAgain.AsTupleType().ElementInfos() == nil)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	readonlyEmpty := tupleChecker.getTupleTargetType(nil, true)
+	readonlyEmptyData := readonlyEmpty.AsTupleType()
+	emit("tuple.emptyReadonly.distinct", readonlyEmpty != emptyTuple)
+	emit("tuple.emptyReadonly.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.emptyReadonly.readonly", readonlyEmptyData.IsReadonly())
+	emit("tuple.emptyReadonly.combinedFlags", uint32(readonlyEmptyData.combinedFlags))
+	readonlyLength := readonlyEmptyData.declaredMembers.Get("length")
+	emit("tuple.emptyReadonly.lengthFlags", uint32(readonlyLength.Flags()))
+	emit("tuple.emptyReadonly.lengthCheckFlags", uint32(readonlyLength.CheckFlags()))
+	emit("tuple.emptyReadonly.lengthTypeZero", tupleChecker.valueSymbolLinks.Get(readonlyLength).resolvedType == tupleChecker.zeroType)
+	tupleTypeBefore = tupleChecker.TypeCount
+	emit("tuple.emptyReadonly.cachedIdentity", tupleChecker.getTupleTargetType(nil, true) == readonlyEmpty)
+	emit("tuple.emptyReadonly.cachedDelta", tupleChecker.TypeCount-tupleTypeBefore)
+
+	layoutInfos := []TupleElementInfo{
+		{flags: ElementFlagsRequired},
+		{flags: ElementFlagsOptional},
+		{flags: ElementFlagsRest},
+	}
+	tupleTypeBefore = tupleChecker.TypeCount
+	tupleSymbolBefore = tupleChecker.SymbolCount
+	layoutTarget := tupleChecker.getTupleTargetType(layoutInfos, false)
+	layoutData := layoutTarget.AsTupleType()
+	emit("tuple.layout.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.layout.symbolDelta", tupleChecker.SymbolCount-tupleSymbolBefore)
+	emit("tuple.layout.kind", uint8(layoutTarget.kind))
+	emit("tuple.layout.objectFlags", uint32(layoutTarget.objectFlags))
+	emit("tuple.layout.minLength", layoutData.minLength)
+	emit("tuple.layout.fixedLength", layoutData.FixedLength())
+	emit("tuple.layout.combinedFlags", uint32(layoutData.combinedFlags))
+	emit("tuple.layout.infosCount", len(layoutData.ElementInfos()))
+	layoutFlagStrings := make([]string, len(layoutData.ElementFlags()))
+	for index, flag := range layoutData.ElementFlags() {
+		layoutFlagStrings[index] = fmt.Sprintf("%d", uint32(flag))
+	}
+	emit("tuple.layout.flags", strings.Join(layoutFlagStrings, ","))
+	emit("tuple.layout.paramCount", len(layoutData.TypeParameters()))
+	emit("tuple.layout.allParamCount", len(layoutData.allTypeParameters))
+	emit("tuple.layout.thisIsLast", layoutData.ThisType() == layoutData.allTypeParameters[len(layoutData.allTypeParameters)-1])
+	emit("tuple.layout.memberKeys", oracleTupleMemberKeys(layoutData.declaredMembers))
+	layoutMember0 := layoutData.declaredMembers.Get("0")
+	layoutMember1 := layoutData.declaredMembers.Get("1")
+	layoutLength := layoutData.declaredMembers.Get("length")
+	emit("tuple.layout.member0Flags", uint32(layoutMember0.Flags()))
+	emit("tuple.layout.member0CheckFlags", uint32(layoutMember0.CheckFlags()))
+	emit("tuple.layout.member1Flags", uint32(layoutMember1.Flags()))
+	emit("tuple.layout.member1CheckFlags", uint32(layoutMember1.CheckFlags()))
+	emit("tuple.layout.member2Nil", layoutData.declaredMembers.Get("2") == nil)
+	emit("tuple.layout.member0Type", tupleChecker.valueSymbolLinks.Get(layoutMember0).resolvedType == layoutData.TypeParameters()[0])
+	emit("tuple.layout.member1Type", tupleChecker.valueSymbolLinks.Get(layoutMember1).resolvedType == layoutData.TypeParameters()[1])
+	emit("tuple.layout.lengthFlags", uint32(layoutLength.Flags()))
+	emit("tuple.layout.lengthCheckFlags", uint32(layoutLength.CheckFlags()))
+	emit("tuple.layout.lengthTypeNumber", tupleChecker.valueSymbolLinks.Get(layoutLength).resolvedType == tupleChecker.numberType)
+	emit("tuple.layout.instCount", len(layoutData.instantiations))
+	emit("tuple.layout.instSelf", layoutData.instantiations[getTypeListKey(layoutData.TypeParameters())] == layoutTarget)
+	emit("tuple.layout.startRequired", getStartElementCount(layoutData, ElementFlagsRequired))
+	emit("tuple.layout.endNonRequired", getEndElementCount(layoutData, ElementFlagsNonRequired))
+	emit("tuple.layout.endFixed", getEndElementCount(layoutData, ElementFlagsFixed))
+	emit("tuple.layout.totalFixed", getTotalFixedElementCount(layoutData))
+	tupleTypeBefore = tupleChecker.TypeCount
+	emit("tuple.layout.cachedIdentity", tupleChecker.getTupleTargetType([]TupleElementInfo{
+		{flags: ElementFlagsRequired},
+		{flags: ElementFlagsOptional},
+		{flags: ElementFlagsRest},
+	}, false) == layoutTarget)
+	emit("tuple.layout.cachedDelta", tupleChecker.TypeCount-tupleTypeBefore)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	readonlyLayout := tupleChecker.getTupleTargetType(layoutInfos, true)
+	readonlyLayoutData := readonlyLayout.AsTupleType()
+	emit("tuple.layoutReadonly.distinct", readonlyLayout != layoutTarget)
+	emit("tuple.layoutReadonly.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.layoutReadonly.readonly", readonlyLayoutData.IsReadonly())
+	emit("tuple.layoutReadonly.member0CheckFlags", uint32(readonlyLayoutData.declaredMembers.Get("0").CheckFlags()))
+	emit("tuple.layoutReadonly.member1CheckFlags", uint32(readonlyLayoutData.declaredMembers.Get("1").CheckFlags()))
+	emit("tuple.layoutReadonly.lengthCheckFlags", uint32(readonlyLayoutData.declaredMembers.Get("length").CheckFlags()))
+	emit("tuple.layoutReadonly.member1Optional", readonlyLayoutData.declaredMembers.Get("1").Flags()&ast.SymbolFlagsOptional != 0)
+	emit("tuple.layoutReadonly.tupleCount", len(tupleChecker.tupleTypes))
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	tupleSymbolBefore = tupleChecker.SymbolCount
+	tupleCountBefore := len(tupleChecker.tupleTypes)
+	requiredTuple := tupleChecker.createTupleType([]*Type{tupleChecker.stringType, tupleChecker.numberType})
+	requiredTupleTarget := requiredTuple.TargetTupleType()
+	emit("tuple.ref.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.ref.symbolDelta", tupleChecker.SymbolCount-tupleSymbolBefore)
+	emit("tuple.ref.tupleCountDelta", len(tupleChecker.tupleTypes)-tupleCountBefore)
+	emit("tuple.ref.kind", uint8(requiredTuple.kind))
+	emit("tuple.ref.flags", uint32(requiredTuple.flags))
+	emit("tuple.ref.objectFlags", uint32(requiredTuple.objectFlags))
+	emit("tuple.ref.targetKind", uint8(requiredTupleTarget.kind))
+	emit("tuple.ref.targetMin", requiredTupleTarget.minLength)
+	emit("tuple.ref.targetFixed", requiredTupleTarget.FixedLength())
+	emit("tuple.ref.targetCombined", uint32(requiredTupleTarget.combinedFlags))
+	emit("tuple.ref.targetMemberKeys", oracleTupleMemberKeys(requiredTupleTarget.declaredMembers))
+	emit("tuple.ref.targetLengthLiteral2", tupleChecker.valueSymbolLinks.Get(requiredTupleTarget.declaredMembers.Get("length")).resolvedType == tupleChecker.getNumberLiteralType(jsnum.Number(2)))
+	requiredArguments1 := tupleChecker.getTypeArguments(requiredTuple)
+	emit("tuple.ref.argCount", len(requiredArguments1))
+	emit("tuple.ref.arg0", requiredArguments1[0] == tupleChecker.stringType)
+	emit("tuple.ref.arg1", requiredArguments1[1] == tupleChecker.numberType)
+	emit("tuple.ref.elementArgsSameSlice", &tupleChecker.getElementTypes(requiredTuple)[0] == &requiredArguments1[0])
+	emit("tuple.ref.arity", tupleChecker.getTypeReferenceArity(requiredTuple))
+	emit("tuple.ref.isArray", tupleChecker.isArrayType(requiredTuple))
+	emit("tuple.ref.isReadonlyArray", tupleChecker.isReadonlyArrayType(requiredTuple))
+	emit("tuple.ref.isTuple", isTupleType(requiredTuple))
+	emit("tuple.ref.isMutableTuple", isMutableTupleType(requiredTuple))
+	emit("tuple.ref.isGenericTuple", isGenericTupleType(requiredTuple))
+	emit("tuple.ref.isSingleGeneric", isSingleElementGenericTupleType(requiredTuple))
+	emit("tuple.ref.isArrayOrTuple", tupleChecker.isArrayOrTupleType(requiredTuple))
+	emit("tuple.ref.isMutableArrayOrTuple", tupleChecker.isMutableArrayOrTuple(requiredTuple))
+	emit("tuple.ref.arrayElementNil", tupleChecker.getElementTypeOfArrayType(requiredTuple) == nil)
+	emit("tuple.ref.restNil", tupleChecker.getRestTypeOfTupleType(requiredTuple) == nil)
+	emit("tuple.ref.outOfStartUndefined", tupleChecker.getTupleElementTypeOutOfStartCount(requiredTuple, jsnum.Number(2), nil) == tupleChecker.undefinedType)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	requiredTupleAgain := tupleChecker.createTupleType([]*Type{tupleChecker.stringType, tupleChecker.numberType})
+	emit("tuple.ref.cachedIdentity", requiredTupleAgain == requiredTuple)
+	emit("tuple.ref.cachedDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.ref.cachedArgsIdentity", &tupleChecker.getTypeArguments(requiredTupleAgain)[0] == &requiredArguments1[0])
+	emit("tuple.ref.instCountAfterFirst", len(requiredTupleTarget.instantiations))
+
+	tupleParam := tupleChecker.newTypeParameter(nil)
+	tupleTypeBefore = tupleChecker.TypeCount
+	requiredTupleWithParam := tupleChecker.createTypeReference(requiredTuple.Target(), []*Type{tupleChecker.stringType, tupleParam})
+	emit("tuple.ref.paramDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.ref.paramArg0", tupleChecker.getTypeArguments(requiredTupleWithParam)[0] == tupleChecker.stringType)
+	emit("tuple.ref.paramArg1", tupleChecker.getTypeArguments(requiredTupleWithParam)[1] == tupleParam)
+	emit("tuple.ref.instCountAfterParam", len(requiredTupleTarget.instantiations))
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	requiredTupleReversed := tupleChecker.createTypeReference(requiredTuple.Target(), []*Type{tupleParam, tupleChecker.stringType})
+	emit("tuple.ref.reversedDistinct", requiredTupleReversed != requiredTupleWithParam)
+	emit("tuple.ref.reversedDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.ref.reversedArg0", tupleChecker.getTypeArguments(requiredTupleReversed)[0] == tupleParam)
+	emit("tuple.ref.reversedArg1", tupleChecker.getTypeArguments(requiredTupleReversed)[1] == tupleChecker.stringType)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	targetSelfReference := tupleChecker.createTypeReference(requiredTuple.Target(), requiredTupleTarget.TypeParameters())
+	emit("tuple.ref.targetSelf", targetSelfReference == requiredTuple.Target())
+	emit("tuple.ref.targetSelfDelta", tupleChecker.TypeCount-tupleTypeBefore)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	extraThisTuple := tupleChecker.createNormalizedTupleTypeEx(requiredTuple.Target(), []*Type{tupleChecker.stringType, tupleChecker.numberType, tupleParam}, ObjectFlagsNone)
+	emit("tuple.ref.extraThisDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.ref.extraThisArgCount", len(tupleChecker.getTypeArguments(extraThisTuple)))
+	emit("tuple.ref.extraThisThird", tupleChecker.getTypeArguments(extraThisTuple)[2] == tupleParam)
+	emit("tuple.ref.extraThisElementsCount", len(tupleChecker.getElementTypes(extraThisTuple)))
+	emit("tuple.ref.extraThisElement1", tupleChecker.getElementTypes(extraThisTuple)[1] == tupleChecker.numberType)
+
+	tupleTypeBefore = tupleChecker.TypeCount
+	restTuple := tupleChecker.createTupleTypeEx(
+		[]*Type{tupleChecker.stringType, tupleChecker.numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRest}},
+		false,
+	)
+	restData := restTuple.TargetTupleType()
+	emit("tuple.restRef.delta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.restRef.targetCombined", uint32(restData.combinedFlags))
+	emit("tuple.restRef.targetMin", restData.minLength)
+	emit("tuple.restRef.targetFixed", restData.FixedLength())
+	emit("tuple.restRef.memberKeys", oracleTupleMemberKeys(restData.declaredMembers))
+	emit("tuple.restRef.argsCount", len(tupleChecker.getTypeArguments(restTuple)))
+	emit("tuple.restRef.restTypeNumber", tupleChecker.getRestTypeOfTupleType(restTuple) == tupleChecker.numberType)
+	emit("tuple.restRef.outOfStartPlain", tupleChecker.getTupleElementTypeOutOfStartCount(restTuple, jsnum.Number(1), nil) == tupleChecker.numberType)
+	tupleTypeBefore = tupleChecker.TypeCount
+	outOfStartUnion := tupleChecker.getTupleElementTypeOutOfStartCount(restTuple, jsnum.Number(1), tupleChecker.undefinedType)
+	emit("tuple.restRef.outOfStartUnionDelta", tupleChecker.TypeCount-tupleTypeBefore)
+	emit("tuple.restRef.outOfStartUnion", outOfStartUnion == tupleChecker.getUnionType([]*Type{tupleChecker.numberType, tupleChecker.undefinedType}))
+
+	labeledTargetA := tupleChecker.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA}}, false)
+	labeledTargetB := tupleChecker.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelB}}, false)
+	labeledTargetReadonly := tupleChecker.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: tupleLabelA}}, true)
+	labeledRefA := tupleChecker.createNormalizedTypeReference(labeledTargetA, []*Type{tupleChecker.stringType})
+	labeledRefB := tupleChecker.createNormalizedTypeReference(labeledTargetB, []*Type{tupleChecker.stringType})
+	labeledRefReadonly := tupleChecker.createNormalizedTypeReference(labeledTargetReadonly, []*Type{tupleChecker.stringType})
+	emit("tuple.compare.labelOrder", oracleSign(CompareTypes(labeledRefA, labeledRefB)))
+	emit("tuple.compare.labelReverse", oracleSign(CompareTypes(labeledRefB, labeledRefA)))
+	emit("tuple.compare.readonlyOrder", oracleSign(CompareTypes(labeledRefA, labeledRefReadonly)))
+	emit("tuple.compare.readonlyReverse", oracleSign(CompareTypes(labeledRefReadonly, labeledRefA)))
+
+	crossChecker := &Checker{}
+	initializeTupleOracle(crossChecker)
+	tenTypes := make([]*Type, 10)
+	for index := range tenTypes {
+		tenTypes[index] = crossChecker.stringType
+	}
+	crossUnion10 := crossChecker.newUnionType(ObjectFlagsNone, tenTypes)
+	emit("tuple.cross.one", crossChecker.getCrossProductUnionSize([]*Type{crossUnion10}))
+	emit("tuple.cross.five", crossChecker.getCrossProductUnionSize([]*Type{crossUnion10, crossUnion10, crossUnion10, crossUnion10, crossUnion10}))
+	crossTwenty := make([]*Type, 20)
+	for index := range crossTwenty {
+		crossTwenty[index] = crossUnion10
+	}
+	emit("tuple.cross.twenty", crossChecker.getCrossProductUnionSize(crossTwenty))
+	emit("tuple.cross.never", crossChecker.getCrossProductUnionSize([]*Type{crossUnion10, crossChecker.neverType}))
+	emit("tuple.cross.plain", crossChecker.getCrossProductUnionSize([]*Type{crossChecker.stringType, crossChecker.numberType}))
+
+	normStrict := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normStrict)
+	normTypeBefore := normStrict.TypeCount
+	normSymbolBefore := normStrict.SymbolCount
+	optionalTarget := normStrict.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsOptional}}, false)
+	emit("tuple.normOptional.targetDelta", normStrict.TypeCount-normTypeBefore)
+	emit("tuple.normOptional.targetSymbolDelta", normStrict.SymbolCount-normSymbolBefore)
+	normTypeBefore = normStrict.TypeCount
+	strictOptional := normStrict.createTupleTypeEx([]*Type{normStrict.stringType}, []TupleElementInfo{{flags: ElementFlagsOptional}}, false)
+	emit("tuple.normOptional.strictDelta", normStrict.TypeCount-normTypeBefore)
+	emit("tuple.normOptional.targetIdentity", strictOptional.Target() == optionalTarget)
+	emit("tuple.normOptional.argCount", len(normStrict.getTypeArguments(strictOptional)))
+	emit("tuple.normOptional.argUnion", normStrict.getTypeArguments(strictOptional)[0] == normStrict.getUnionType([]*Type{normStrict.stringType, normStrict.undefinedType}))
+	emit("tuple.normOptional.argUndefinedFirst", normStrict.getTypeArguments(strictOptional)[0].Types()[0] == normStrict.undefinedType)
+	normTypeBefore = normStrict.TypeCount
+	emit("tuple.normOptional.idempotentIdentity", normStrict.createTupleTypeEx([]*Type{normStrict.getTypeArguments(strictOptional)[0]}, []TupleElementInfo{{flags: ElementFlagsOptional}}, false) == strictOptional)
+	emit("tuple.normOptional.idempotentDelta", normStrict.TypeCount-normTypeBefore)
+	normTypeBefore = normStrict.TypeCount
+	emit("tuple.normOptional.normalizedIdentity", normStrict.createNormalizedTypeReference(optionalTarget, []*Type{normStrict.stringType}) == strictOptional)
+	emit("tuple.normOptional.normalizedDelta", normStrict.TypeCount-normTypeBefore)
+	normTypeBefore = normStrict.TypeCount
+	strictOptionalNumber := normStrict.createTupleTypeEx([]*Type{normStrict.numberType}, []TupleElementInfo{{flags: ElementFlagsOptional}}, false)
+	emit("tuple.normOptional.numberDelta", normStrict.TypeCount-normTypeBefore)
+	emit("tuple.normOptional.numberTarget", strictOptionalNumber.Target() == optionalTarget)
+	emit("tuple.normOptional.numberArg", normStrict.getTypeArguments(strictOptionalNumber)[0] == normStrict.getUnionType([]*Type{normStrict.numberType, normStrict.undefinedType}))
+
+	normExact := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: true}
+	initializeTupleOracle(normExact)
+	normTypeBefore = normExact.TypeCount
+	exactOptional := normExact.createTupleTypeEx([]*Type{normExact.stringType}, []TupleElementInfo{{flags: ElementFlagsOptional}}, false)
+	emit("tuple.normExact.delta", normExact.TypeCount-normTypeBefore)
+	emit("tuple.normExact.argUnion", normExact.getTypeArguments(exactOptional)[0] == normExact.getUnionType([]*Type{normExact.stringType, normExact.missingType}))
+	emit("tuple.normExact.notUndefined", normExact.getTypeArguments(exactOptional)[0] != normExact.getUnionType([]*Type{normExact.stringType, normExact.undefinedType}))
+
+	normStrictReorder := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normStrictReorder)
+	normTypeBefore = normStrictReorder.TypeCount
+	normSymbolBefore = normStrictReorder.SymbolCount
+	strictReorder := normStrictReorder.createTupleTypeEx([]*Type{normStrictReorder.stringType, normStrictReorder.numberType}, []TupleElementInfo{{flags: ElementFlagsOptional}, {flags: ElementFlagsRequired}}, false)
+	strictReorderTarget := strictReorder.TargetTupleType()
+	emit("tuple.normReorder.strictDelta", normStrictReorder.TypeCount-normTypeBefore)
+	emit("tuple.normReorder.strictSymbolDelta", normStrictReorder.SymbolCount-normSymbolBefore)
+	emit("tuple.normReorder.strictTargetDistinct", strictReorderTarget.AsType() != normStrictReorder.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsOptional}, {flags: ElementFlagsRequired}}, false))
+	strictReorderFlags := make([]string, len(strictReorderTarget.ElementFlags()))
+	for index, flag := range strictReorderTarget.ElementFlags() {
+		strictReorderFlags[index] = fmt.Sprintf("%d", uint32(flag))
+	}
+	emit("tuple.normReorder.strictFlags", strings.Join(strictReorderFlags, ","))
+	emit("tuple.normReorder.strictMin", strictReorderTarget.minLength)
+	emit("tuple.normReorder.strictFixed", strictReorderTarget.FixedLength())
+	emit("tuple.normReorder.strictArg0Undefined", normStrictReorder.getTypeArguments(strictReorder)[0] == normStrictReorder.getUnionType([]*Type{normStrictReorder.stringType, normStrictReorder.undefinedType}))
+	emit("tuple.normReorder.strictArg1", normStrictReorder.getTypeArguments(strictReorder)[1] == normStrictReorder.numberType)
+
+	normLoose := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normLoose)
+	normTypeBefore = normLoose.TypeCount
+	looseOptional := normLoose.createTupleTypeEx([]*Type{normLoose.stringType}, []TupleElementInfo{{flags: ElementFlagsOptional}}, false)
+	emit("tuple.normOptional.looseDelta", normLoose.TypeCount-normTypeBefore)
+	emit("tuple.normOptional.looseArgString", normLoose.getTypeArguments(looseOptional)[0] == normLoose.stringType)
+	emit("tuple.normOptional.looseTargetFlags", uint32(looseOptional.TargetTupleType().combinedFlags))
+
+	normLooseReorder := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normLooseReorder)
+	normTypeBefore = normLooseReorder.TypeCount
+	looseReorder := normLooseReorder.createTupleTypeEx([]*Type{normLooseReorder.stringType, normLooseReorder.numberType}, []TupleElementInfo{{flags: ElementFlagsOptional}, {flags: ElementFlagsRequired}}, false)
+	looseReorderTarget := looseReorder.TargetTupleType()
+	emit("tuple.normReorder.looseDelta", normLooseReorder.TypeCount-normTypeBefore)
+	looseReorderFlags := make([]string, len(looseReorderTarget.ElementFlags()))
+	for index, flag := range looseReorderTarget.ElementFlags() {
+		looseReorderFlags[index] = fmt.Sprintf("%d", uint32(flag))
+	}
+	emit("tuple.normReorder.looseFlags", strings.Join(looseReorderFlags, ","))
+	emit("tuple.normReorder.looseArg0", normLooseReorder.getTypeArguments(looseReorder)[0] == normLooseReorder.stringType)
+	emit("tuple.normReorder.looseArg1", normLooseReorder.getTypeArguments(looseReorder)[1] == normLooseReorder.numberType)
+
+	normCollapse := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normCollapse)
+	normTypeBefore = normCollapse.TypeCount
+	normSymbolBefore = normCollapse.SymbolCount
+	collapsedRest := normCollapse.createTupleTypeEx([]*Type{normCollapse.stringType, normCollapse.numberType, normCollapse.booleanType}, []TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRest}, {flags: ElementFlagsOptional}}, false)
+	collapsedTarget := collapsedRest.TargetTupleType()
+	emit("tuple.normCollapse.delta", normCollapse.TypeCount-normTypeBefore)
+	emit("tuple.normCollapse.symbolDelta", normCollapse.SymbolCount-normSymbolBefore)
+	emit("tuple.normCollapse.combinedFlags", uint32(collapsedTarget.combinedFlags))
+	emit("tuple.normCollapse.min", collapsedTarget.minLength)
+	emit("tuple.normCollapse.fixed", collapsedTarget.FixedLength())
+	emit("tuple.normCollapse.memberKeys", oracleTupleMemberKeys(collapsedTarget.declaredMembers))
+	emit("tuple.normCollapse.argCount", len(normCollapse.getTypeArguments(collapsedRest)))
+	emit("tuple.normCollapse.arg0", normCollapse.getTypeArguments(collapsedRest)[0] == normCollapse.stringType)
+	emit("tuple.normCollapse.arg1Union", normCollapse.getTypeArguments(collapsedRest)[1] == normCollapse.getUnionType([]*Type{normCollapse.numberType, normCollapse.booleanType}))
+	emit("tuple.normCollapse.restType", normCollapse.getRestTypeOfTupleType(collapsedRest) == normCollapse.getUnionType([]*Type{normCollapse.numberType, normCollapse.booleanType}))
+	emit("tuple.normCollapse.totalFixed", getTotalFixedElementCount(collapsedTarget))
+
+	normRestReq := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normRestReq)
+	normTypeBefore = normRestReq.TypeCount
+	normSymbolBefore = normRestReq.SymbolCount
+	restThenRequired := normRestReq.createTupleTypeEx([]*Type{normRestReq.stringType, normRestReq.numberType, normRestReq.booleanType}, []TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRest}, {flags: ElementFlagsRequired}}, false)
+	restThenRequiredTarget := restThenRequired.TargetTupleType()
+	emit("tuple.normRestRequired.delta", normRestReq.TypeCount-normTypeBefore)
+	emit("tuple.normRestRequired.symbolDelta", normRestReq.SymbolCount-normSymbolBefore)
+	emit("tuple.normRestRequired.combinedFlags", uint32(restThenRequiredTarget.combinedFlags))
+	emit("tuple.normRestRequired.min", restThenRequiredTarget.minLength)
+	emit("tuple.normRestRequired.fixed", restThenRequiredTarget.FixedLength())
+	emit("tuple.normRestRequired.memberKeys", oracleTupleMemberKeys(restThenRequiredTarget.declaredMembers))
+	emit("tuple.normRestRequired.argCount", len(normRestReq.getTypeArguments(restThenRequired)))
+	emit("tuple.normRestRequired.arg2", normRestReq.getTypeArguments(restThenRequired)[2] == normRestReq.booleanType)
+	emit("tuple.normRestRequired.restUnion", normRestReq.getRestTypeOfTupleType(restThenRequired) == normRestReq.getUnionType([]*Type{normRestReq.numberType, normRestReq.booleanType}))
+
+	normAny := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normAny)
+	normTypeBefore = normAny.TypeCount
+	normSymbolBefore = normAny.SymbolCount
+	anyRest := normAny.createTupleTypeEx([]*Type{normAny.anyType}, []TupleElementInfo{{flags: ElementFlagsVariadic}}, false)
+	emit("tuple.normAny.delta", normAny.TypeCount-normTypeBefore)
+	emit("tuple.normAny.symbolDelta", normAny.SymbolCount-normSymbolBefore)
+	emit("tuple.normAny.targetGlobalArray", anyRest.Target() == normAny.globalArrayType)
+	emit("tuple.normAny.isTuple", isTupleType(anyRest))
+	emit("tuple.normAny.isArray", normAny.isArrayType(anyRest))
+	emit("tuple.normAny.isReadonlyArray", normAny.isReadonlyArrayType(anyRest))
+	emit("tuple.normAny.isMutableArrayOrTuple", normAny.isMutableArrayOrTuple(anyRest))
+	emit("tuple.normAny.argAny", normAny.getTypeArguments(anyRest)[0] == normAny.anyType)
+	emit("tuple.normAny.arrayElement", normAny.getElementTypeOfArrayType(anyRest) == normAny.anyType)
+	emit("tuple.normAny.tupleCount", len(normAny.tupleTypes))
+
+	normGeneric := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normGeneric)
+	genericParam := normGeneric.newTypeParameter(nil)
+	normTypeBefore = normGeneric.TypeCount
+	normSymbolBefore = normGeneric.SymbolCount
+	genericVariadic := normGeneric.createTupleTypeEx([]*Type{genericParam}, []TupleElementInfo{{flags: ElementFlagsVariadic}}, false)
+	genericVariadicTarget := genericVariadic.TargetTupleType()
+	emit("tuple.normGeneric.delta", normGeneric.TypeCount-normTypeBefore)
+	emit("tuple.normGeneric.symbolDelta", normGeneric.SymbolCount-normSymbolBefore)
+	emit("tuple.normGeneric.isTuple", isTupleType(genericVariadic))
+	emit("tuple.normGeneric.isMutableTuple", isMutableTupleType(genericVariadic))
+	emit("tuple.normGeneric.isGenericTuple", isGenericTupleType(genericVariadic))
+	emit("tuple.normGeneric.isSingleGeneric", isSingleElementGenericTupleType(genericVariadic))
+	emit("tuple.normGeneric.combinedFlags", uint32(genericVariadicTarget.combinedFlags))
+	emit("tuple.normGeneric.min", genericVariadicTarget.minLength)
+	emit("tuple.normGeneric.fixed", genericVariadicTarget.FixedLength())
+	emit("tuple.normGeneric.memberKeys", oracleTupleMemberKeys(genericVariadicTarget.declaredMembers))
+	emit("tuple.normGeneric.arg", normGeneric.getTypeArguments(genericVariadic)[0] == genericParam)
+	emit("tuple.normGeneric.targetIdentity", genericVariadicTarget.AsType() == normGeneric.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsVariadic}}, false))
+
+	normSpread := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normSpread)
+	innerTuple := normSpread.createTupleType([]*Type{normSpread.stringType, normSpread.numberType})
+	spreadTupleCountBefore := len(normSpread.tupleTypes)
+	normTypeBefore = normSpread.TypeCount
+	normSymbolBefore = normSpread.SymbolCount
+	spreadTuple := normSpread.createTupleTypeEx([]*Type{normSpread.booleanType, innerTuple}, []TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsVariadic}}, false)
+	spreadTarget := spreadTuple.TargetTupleType()
+	emit("tuple.normSpread.delta", normSpread.TypeCount-normTypeBefore)
+	emit("tuple.normSpread.symbolDelta", normSpread.SymbolCount-normSymbolBefore)
+	emit("tuple.normSpread.tupleCountDelta", len(normSpread.tupleTypes)-spreadTupleCountBefore)
+	emit("tuple.normSpread.combinedFlags", uint32(spreadTarget.combinedFlags))
+	emit("tuple.normSpread.min", spreadTarget.minLength)
+	emit("tuple.normSpread.fixed", spreadTarget.FixedLength())
+	spreadFlags := make([]string, len(spreadTarget.ElementFlags()))
+	for index, flag := range spreadTarget.ElementFlags() {
+		spreadFlags[index] = fmt.Sprintf("%d", uint32(flag))
+	}
+	emit("tuple.normSpread.flags", strings.Join(spreadFlags, ","))
+	emit("tuple.normSpread.memberKeys", oracleTupleMemberKeys(spreadTarget.declaredMembers))
+	emit("tuple.normSpread.argCount", len(normSpread.getTypeArguments(spreadTuple)))
+	emit("tuple.normSpread.arg0", normSpread.getTypeArguments(spreadTuple)[0] == normSpread.booleanType)
+	emit("tuple.normSpread.arg1", normSpread.getTypeArguments(spreadTuple)[1] == normSpread.stringType)
+	emit("tuple.normSpread.arg2", normSpread.getTypeArguments(spreadTuple)[2] == normSpread.numberType)
+	emit("tuple.normSpread.notGeneric", !isGenericTupleType(spreadTuple))
+	emit("tuple.normSpread.variadicTargetDistinct", spreadTarget.AsType() != normSpread.getTupleTargetType([]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsVariadic}}, false))
+
+	normArray := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normArray)
+	arrayString := normArray.createTypeReference(normArray.globalArrayType, []*Type{normArray.stringType})
+	normTypeBefore = normArray.TypeCount
+	normalizedArray := normArray.createTupleTypeEx([]*Type{arrayString}, []TupleElementInfo{{flags: ElementFlagsVariadic}}, false)
+	emit("tuple.normArray.delta", normArray.TypeCount-normTypeBefore)
+	emit("tuple.normArray.sameIdentity", normalizedArray == arrayString)
+	emit("tuple.normArray.isArray", normArray.isArrayType(normalizedArray))
+	emit("tuple.normArray.isTuple", isTupleType(normalizedArray))
+	emit("tuple.normArray.argString", normArray.getTypeArguments(normalizedArray)[0] == normArray.stringType)
+	emit("tuple.normArray.tupleCount", len(normArray.tupleTypes))
+
+	normInvalid := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normInvalid)
+	normTypeBefore = normInvalid.TypeCount
+	normalizedInvalid := normInvalid.createTupleTypeEx([]*Type{normInvalid.undefinedType}, []TupleElementInfo{{flags: ElementFlagsVariadic}}, false)
+	emit("tuple.normInvalid.delta", normInvalid.TypeCount-normTypeBefore)
+	emit("tuple.normInvalid.targetGlobalArray", normalizedInvalid.Target() == normInvalid.globalArrayType)
+	emit("tuple.normInvalid.argError", normInvalid.getTypeArguments(normalizedInvalid)[0] == normInvalid.errorType)
+
+	normDistribute := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normDistribute)
+	arrayNumber := normDistribute.createTypeReference(normDistribute.globalArrayType, []*Type{normDistribute.numberType})
+	arrayString2 := normDistribute.createTypeReference(normDistribute.globalArrayType, []*Type{normDistribute.stringType})
+	arrayUnion := normDistribute.getUnionType([]*Type{arrayString2, arrayNumber})
+	emit("tuple.normDistribute.arrayOrder", oracleSign(CompareTypes(arrayNumber, arrayString2)))
+	normTypeBefore = normDistribute.TypeCount
+	normSymbolBefore = normDistribute.SymbolCount
+	distributeTupleCountBefore := len(normDistribute.tupleTypes)
+	distributedArrays := normDistribute.createTupleTypeEx([]*Type{normDistribute.booleanType, arrayUnion}, []TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsVariadic}}, false)
+	emit("tuple.normDistribute.delta", normDistribute.TypeCount-normTypeBefore)
+	emit("tuple.normDistribute.symbolDelta", normDistribute.SymbolCount-normSymbolBefore)
+	emit("tuple.normDistribute.tupleCountDelta", len(normDistribute.tupleTypes)-distributeTupleCountBefore)
+	emit("tuple.normDistribute.isUnion", distributedArrays.IsUnion())
+	emit("tuple.normDistribute.memberCount", len(distributedArrays.Types()))
+	distributedArrayFirst := distributedArrays.Types()[0]
+	distributedArraySecond := distributedArrays.Types()[1]
+	distributedTargetFirst := distributedArrayFirst.TargetTupleType()
+	distributedTargetSecond := distributedArraySecond.TargetTupleType()
+	emit("tuple.normDistribute.sharedTarget", distributedTargetFirst == distributedTargetSecond)
+	emit("tuple.normDistribute.targetFlags", uint32(distributedTargetFirst.combinedFlags))
+	emit("tuple.normDistribute.targetMin", distributedTargetFirst.minLength)
+	emit("tuple.normDistribute.targetFixed", distributedTargetFirst.FixedLength())
+	emit("tuple.normDistribute.firstHead", normDistribute.getTypeArguments(distributedArrayFirst)[0] == normDistribute.booleanType)
+	emit("tuple.normDistribute.firstRestNumber", normDistribute.getTypeArguments(distributedArrayFirst)[1] == normDistribute.numberType)
+	emit("tuple.normDistribute.secondRestString", normDistribute.getTypeArguments(distributedArraySecond)[1] == normDistribute.stringType)
+	emit("tuple.normDistribute.firstRestType", normDistribute.getRestTypeOfTupleType(distributedArrayFirst) == normDistribute.numberType)
+	emit("tuple.normDistribute.secondRestType", normDistribute.getRestTypeOfTupleType(distributedArraySecond) == normDistribute.stringType)
+	emit("tuple.normDistribute.memberOrder", oracleSign(CompareTypes(distributedArrayFirst, distributedArraySecond)))
+
+	normTypeVars := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(normTypeVars)
+	typeVarA := normTypeVars.newTypeParameter(nil)
+	typeVarB := normTypeVars.newTypeParameter(nil)
+	typeVarUnion := normTypeVars.getUnionType([]*Type{typeVarB, typeVarA})
+	emit("tuple.normTypeVars.unionOrder", typeVarUnion.Types()[0] == typeVarA)
+	normTypeBefore = normTypeVars.TypeCount
+	normSymbolBefore = normTypeVars.SymbolCount
+	distributedTypeVars := normTypeVars.createTupleTypeEx([]*Type{typeVarUnion}, []TupleElementInfo{{flags: ElementFlagsVariadic}}, false)
+	emit("tuple.normTypeVars.delta", normTypeVars.TypeCount-normTypeBefore)
+	emit("tuple.normTypeVars.symbolDelta", normTypeVars.SymbolCount-normSymbolBefore)
+	emit("tuple.normTypeVars.tupleCount", len(normTypeVars.tupleTypes))
+	emit("tuple.normTypeVars.isUnion", distributedTypeVars.IsUnion())
+	emit("tuple.normTypeVars.memberCount", len(distributedTypeVars.Types()))
+	distributedVarFirst := distributedTypeVars.Types()[0]
+	distributedVarSecond := distributedTypeVars.Types()[1]
+	distributedVarTarget := distributedVarFirst.TargetTupleType()
+	emit("tuple.normTypeVars.sharedTarget", distributedVarTarget == distributedVarSecond.TargetTupleType())
+	emit("tuple.normTypeVars.targetFlags", uint32(distributedVarTarget.combinedFlags))
+	emit("tuple.normTypeVars.firstArgA", normTypeVars.getTypeArguments(distributedVarFirst)[0] == typeVarA)
+	emit("tuple.normTypeVars.secondArgB", normTypeVars.getTypeArguments(distributedVarSecond)[0] == typeVarB)
+	emit("tuple.normTypeVars.bothGeneric", isGenericTupleType(distributedVarFirst) && isGenericTupleType(distributedVarSecond))
+	emit("tuple.normTypeVars.memberOrder", oracleSign(CompareTypes(distributedVarFirst, distributedVarSecond)))
+	emit("tuple.normTypeVars.reverseOrder", oracleSign(CompareTypes(distributedVarSecond, distributedVarFirst)))
+
 	return lines
+}
+
+func initializeTupleOracle(c *Checker) {
+	initializePrimitiveOracle(c)
+	c.compareSymbols = c.compareSymbolsWorker
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
+	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.emptyGenericType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.emptyObjectType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	initializeArrayTargetOracle(c, c.globalArrayType)
+	c.globalReadonlyArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	initializeArrayTargetOracle(c, c.globalReadonlyArrayType)
+	c.anyArrayType = c.createTypeFromGenericGlobalType(c.globalArrayType, []*Type{c.anyType})
+	c.anyReadonlyArrayType = c.createTypeFromGenericGlobalType(c.globalReadonlyArrayType, []*Type{c.anyType})
+}
+
+func initializeArrayTargetOracle(c *Checker, target *Type) {
+	arrayParameter := c.newTypeParameter(nil)
+	arrayThis := c.newTypeParameter(nil)
+	arrayThis.AsTypeParameter().isThisType = true
+	arrayThis.AsTypeParameter().constraint = target
+	data := target.AsInterfaceType()
+	data.allTypeParameters = []*Type{arrayParameter, arrayThis}
+	data.thisType = arrayThis
+	data.instantiations = make(map[CacheHashKey]*Type)
+	data.declaredMembersResolved = true
+	data.declaredMembers = ast.NewSymbolTable()
+	data.declaredIndexInfos = []*IndexInfo{NewIndexInfo(c.numberType, arrayParameter, false, nil)}
+	data.baseTypesResolved = true
+}
+
+func oracleTupleMemberKeys(table ast.SymbolTable) string {
+	var keys []string
+	for key := range table.Keys() {
+		keys = append(keys, key)
+	}
+	return strings.Join(keys, ",")
 }

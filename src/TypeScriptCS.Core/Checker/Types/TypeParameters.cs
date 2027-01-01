@@ -295,12 +295,6 @@ internal partial class Checker
         return type is null ? null : GetResolvedBaseConstraint(type, stack);
     }
 
-    private static bool IsGenericTupleType(Type type)
-    {
-        TupleType? target = type.IsTupleType() ? type.TargetTupleType() : null;
-        return target is not null && (target.CombinedFlags & ElementFlags.Variadic) != 0;
-    }
-
     /// <summary>Returns the default type for a type parameter, or null when none is resolved.</summary>
     internal Type? GetDefaultFromTypeParameter(Type? type)
     {

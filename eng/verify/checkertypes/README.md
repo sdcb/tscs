@@ -36,6 +36,17 @@ This verifier exercises the checker type contract against the real
   shared `CacheHashKey`, argument-order isolation, object-flag propagation,
   nil-versus-empty argument lists, tuple/interface targets, reference cloning,
   empty-generic erasure, and resolved type-argument access.
+- Synthesized tuple targets and references, including key streams for
+  required/optional/rest/variadic flags, readonly suffixes, labeled node IDs,
+  per-element and `length` symbols, union literal lengths, `thisType`
+  constraints, prepopulated self-instantiation entries, cache identity,
+  element-slice helpers, and rest element extraction.
+- Tuple normalization across strict, loose, and exact-optional modes:
+  optional `undefined`/`missing` unions, optional-before-required promotion,
+  rest-region collapsing, variadic `any`/generic/tuple/array/error branches,
+  cross-product union distribution, shared normalized targets, tuple-reference
+  ordering in `CompareTypes`, and explicit failures for diagnostic limits or
+  unresolved indexed-access/assignability branches.
 - Type-parameter constraints and defaults, constraint chains, union/intersection
   base constraints, circular constraint handling, index and substitution base
   constraints, distributed parameters, this-type predicates, actual type
@@ -91,9 +102,11 @@ extension points on the partial classes:
 - Remaining widening and comparison base-type union branches await mapper and
   declared-enum slices. Enum-like base resolution awaits declared enum symbol
   links.
-- `CompareTypes` object ordering, cross-file node ordering, template-literal
-  union matching, constrained-type-variable reduction, and subtype reduction
-  fail explicitly until their dependency slices are available.
+- `CompareTypes` ordering supports eager type references and synthesized tuple
+  targets, while anonymous/deferred/instantiation-expression object ordering,
+  cross-file node ordering, template-literal union matching, constrained type
+  variable reduction, and subtype reduction fail explicitly until their
+  dependency slices are available.
 - Intersection normalization for object types, empty anonymous objects,
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those
@@ -105,10 +118,12 @@ extension points on the partial classes:
   present. Signature construction remains with the independent
   `Checker/Signatures` slice.
 - Inference mapper contexts, deferred/mapped/anonymous object type
-  instantiation, normalized tuple element instantiation, index/
-  indexed-access/template/string-mapping/conditional instantiation, relation-
-  dependent substitution reduction, and instantiation-depth diagnostics fail
-  explicitly until their dependency slices exist.
+  instantiation, tuple normalization branches that need general indexed-access
+  interning or structured assignability, the 10,000-element tuple diagnostic,
+  and the 100,000-element union cross-product diagnostic fail explicitly until
+  their dependency slices exist. Index, indexed-access, template,
+  string-mapping, conditional instantiation, relation-dependent substitution
+  reduction, and instantiation-depth diagnostics also remain explicit failures.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not
   expected to equal xxh3 output.
