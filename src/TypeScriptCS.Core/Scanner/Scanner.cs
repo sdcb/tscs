@@ -172,6 +172,12 @@ public partial class Scanner
         return TextSlice(_state.TokenStart, _state.Pos);
     }
 
+    /// <summary>Returns the original bytes of the current token between its UTF-8 byte offsets.</summary>
+    public ReadOnlySpan<byte> TokenTextBytes()
+    {
+        return _utf8Text.AsSpan(_state.TokenStart, _state.Pos - _state.TokenStart);
+    }
+
     /// <summary>Returns the parsed value of the current token.</summary>
     public string TokenValue()
     {
@@ -329,8 +335,21 @@ public partial class Scanner
     public void SetText(string text)
     {
         _text = text;
-        _utf8Text = ScannerUTF8.Encode(text);
-        _end = _utf8Text.Length;
+        SetTextBytesCore(ScannerUTF8.Encode(text));
+    }
+
+    /// <summary>Copies raw source bytes and resets token state while preserving scanner configuration.</summary>
+    public void SetTextBytes(ReadOnlySpan<byte> text)
+    {
+        byte[] bytes = text.ToArray();
+        _text = ScannerUTF8.Decode(bytes);
+        SetTextBytesCore(bytes);
+    }
+
+    private void SetTextBytesCore(byte[] bytes)
+    {
+        _utf8Text = bytes;
+        _end = bytes.Length;
         _state = default;
     }
 
