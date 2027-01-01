@@ -24,13 +24,16 @@ internal static class Program
             List<string> expected = BuildExpected();
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
+            int unsupportedBranches = SignatureDeclarationVerifier.VerifyUnsupportedBranches();
 
             Console.WriteLine(
                 $"PASS checker signatures: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover flags, IDs, lazy extras, structured signatures, " +
                 "links, rest/optional helpers, type-argument arity, resolved parameter counts, " +
                 "minimum argument caching, tuple labels, matching arity, composite signatures, " +
-                "cloning, instantiation caching, erasure, base signatures, and type-parameter mapping.");
+                "cloning, instantiation caching, erasure, base signatures, type-parameter mapping, " +
+                "and real parsed/bound signature declarations; " +
+                $"{unsupportedBranches.ToString(CultureInfo.InvariantCulture)} unsupported declaration branches failed explicitly.");
             return 0;
         }
         catch (Exception exception) when (
@@ -611,6 +614,7 @@ internal static class Program
 
         lines.AddRange(BuildParameterHelperExpected());
         lines.AddRange(SignatureInstantiationVerifier.BuildExpected());
+        lines.AddRange(SignatureDeclarationVerifier.BuildExpected());
         return lines;
     }
 

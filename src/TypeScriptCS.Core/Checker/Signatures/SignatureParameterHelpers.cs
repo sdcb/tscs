@@ -60,7 +60,7 @@ internal partial class Checker
 
     /// <summary>
     /// Returns the parameter count, expanding a trailing tuple rest parameter by its fixed tuple length.
-    /// Parameter types must already be present in <see cref="ValueSymbolLinks.ResolvedType"/>.
+    /// Parameter types resolve through the real <see cref="GetTypeOfSymbol"/> contract.
     /// </summary>
     internal int GetParameterCount(Signature signature)
     {
@@ -68,7 +68,7 @@ internal partial class Checker
         int length = parameters?.Length ?? 0;
         if (SignatureHasRestParameter(signature))
         {
-            Type restType = GetResolvedSignatureSymbolType(parameters![length - 1]);
+            Type restType = GetTypeOfSymbol(parameters![length - 1]);
             if (restType.IsTupleType())
             {
                 TupleType target = restType.TargetTupleType()!;
@@ -86,7 +86,7 @@ internal partial class Checker
 
     /// <summary>
     /// Resolves and caches the signature's minimum argument count, honoring JS arity and void flags.
-    /// Parameter types must already be present in <see cref="ValueSymbolLinks.ResolvedType"/>.
+    /// Parameter types resolve through the real <see cref="GetTypeOfParameter"/> contract.
     /// </summary>
     internal int GetMinArgumentCountEx(Signature signature, MinArgumentCountFlags flags)
     {
@@ -98,7 +98,7 @@ internal partial class Checker
             if (SignatureHasRestParameter(signature))
             {
                 Symbol[] parameters = signature.ParametersData!;
-                Type restType = GetResolvedSignatureSymbolType(parameters[parameters.Length - 1]);
+                Type restType = GetTypeOfSymbol(parameters[parameters.Length - 1]);
                 if (restType.IsTupleType())
                 {
                     TupleType target = restType.TargetTupleType()!;
@@ -167,14 +167,14 @@ internal partial class Checker
 
     /// <summary>
     /// Returns whether the trailing rest parameter remains variadic after tuple expansion rules.
-    /// Parameter types must already be present in <see cref="ValueSymbolLinks.ResolvedType"/>.
+    /// Parameter types resolve through the real <see cref="GetTypeOfSymbol"/> contract.
     /// </summary>
     internal bool HasEffectiveRestParameter(Signature signature)
     {
         if (SignatureHasRestParameter(signature))
         {
             Symbol[] parameters = signature.ParametersData!;
-            Type restType = GetResolvedSignatureSymbolType(parameters[parameters.Length - 1]);
+            Type restType = GetTypeOfSymbol(parameters[parameters.Length - 1]);
             return !restType.IsTupleType() ||
                 (restType.TargetTupleType()!.CombinedFlags & ElementFlags.Variable) != 0;
         }
@@ -193,7 +193,7 @@ internal partial class Checker
         }
 
         Symbol restParameter = parameters[parameterCount];
-        Type restType = GetResolvedSignatureSymbolType(restParameter);
+        Type restType = GetTypeOfSymbol(restParameter);
         if (restType.IsTupleType())
         {
             int index = pos - parameterCount;
@@ -223,7 +223,7 @@ internal partial class Checker
         if (SignatureHasRestParameter(signature))
         {
             Symbol restParameter = parameters[parameterCount];
-            Type restType = GetResolvedSignatureSymbolType(restParameter);
+            Type restType = GetTypeOfSymbol(restParameter);
             if (restType.IsTupleType())
             {
                 TupleElementInfo[]? elementInfos = restType.TargetTupleType()!.ElementInfosData;
@@ -402,23 +402,20 @@ internal partial class Checker
         return !HasEffectiveRestParameter(signature) && GetParameterCount(signature) < targetParameterCount;
     }
 
-    /// <summary>Returns a symbol type that the caller has already resolved into its real value links.</summary>
-    private Type GetResolvedSignatureSymbolType(Symbol symbol)
+    /// <summary>Returns a parameter symbol's type with syntactic optionality applied as upstream.</summary>
+    internal Type GetTypeOfParameter(Symbol symbol)
     {
-        ValueSymbolLinks? links = ValueSymbolLinks.TryGet(symbol);
-        Type? resolvedType = links?.ResolvedType;
-        if (resolvedType is null)
-        {
-            throw new NotSupportedException(
-                "Signature parameter type resolution requires a populated ValueSymbolLinks.ResolvedType.");
-        }
-
-        return resolvedType;
+        Node? declaration = symbol.ValueDeclaration();
+        return AddOptionalityEx(
+            GetTypeOfSymbol(symbol),
+            false,
+            declaration is not null &&
+                (NodeAccessors.Initializer(declaration) is not null || IsOptionalDeclaration(declaration)));
     }
 
     /// <summary>
     /// Reads parameter types only at positions reached by getMinArgumentCountEx. Fixed parameters use
-    /// their resolved symbol types; tuple rest positions use the resolved required tuple prefix.
+    /// their real parameter symbol types; tuple rest positions use the resolved required tuple prefix.
     /// </summary>
     private Type GetTypeAtPositionForMinArgumentCount(Signature signature, int pos)
     {
@@ -426,12 +423,12 @@ internal partial class Checker
         int parameterCount = parameters.Length - (SignatureHasRestParameter(signature) ? 1 : 0);
         if (pos < parameterCount)
         {
-            return GetResolvedSignatureSymbolType(parameters[pos]);
+            return GetTypeOfParameter(parameters[pos]);
         }
 
         if (SignatureHasRestParameter(signature))
         {
-            Type restType = GetResolvedSignatureSymbolType(parameters[parameterCount]);
+            Type restType = GetTypeOfSymbol(parameters[parameterCount]);
             int index = pos - parameterCount;
             if (restType.IsTupleType())
             {

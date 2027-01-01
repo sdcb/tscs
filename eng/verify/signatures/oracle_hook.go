@@ -13,8 +13,11 @@ import (
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
+	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 func tscsSigDidPanic(work func()) (panicked bool) {
@@ -451,6 +454,7 @@ func RunTSCSSignatureOracle() []string {
 
 	tscsSigEmitParameterOracle(emit, factory, makeSymbol)
 	tscsSigEmitInstantiationOracle(emit, factory, makeSymbol)
+	tscsSigEmitDeclarationOracle(emit)
 
 	return lines
 }
@@ -1666,4 +1670,437 @@ func tscsSigSameSignatureSlice(left, right []*Signature) bool {
 		return (left == nil) == (right == nil)
 	}
 	return &left[0] == &right[0]
+}
+
+func tscsSigInitializeDeclarationPrimitives(c *Checker) {
+	c.stringLiteralTypes = make(map[string]*Type)
+	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
+	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
+	c.enumLiteralTypes = make(map[EnumLiteralKey]*Type)
+	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
+	c.unionTypes = make(map[CacheHashKey]*Type)
+	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
+	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+
+	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
+	c.wildcardType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.blockedStringType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.errorType = c.newIntrinsicType(TypeFlagsAny, "error")
+	c.unresolvedType = c.newIntrinsicType(TypeFlagsAny, "unresolved")
+	c.nonInferrableAnyType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsContainsWideningType)
+	c.intrinsicMarkerType = c.newIntrinsicType(TypeFlagsAny, "intrinsic")
+	c.unknownType = c.newIntrinsicType(TypeFlagsUnknown, "unknown")
+	c.undefinedType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.undefinedWideningType = c.createWideningType(c.undefinedType)
+	c.missingType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.undefinedOrMissingType = c.undefinedType
+	if c.exactOptionalPropertyTypes {
+		c.undefinedOrMissingType = c.missingType
+	}
+	c.optionalType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.nullType = c.newIntrinsicType(TypeFlagsNull, "null")
+	c.nullWideningType = c.createWideningType(c.nullType)
+	c.stringType = c.newIntrinsicType(TypeFlagsString, "string")
+	c.numberType = c.newIntrinsicType(TypeFlagsNumber, "number")
+	c.bigintType = c.newIntrinsicType(TypeFlagsBigInt, "bigint")
+	c.regularFalseType = c.newLiteralType(TypeFlagsBooleanLiteral, false, nil)
+	c.falseType = c.newLiteralType(TypeFlagsBooleanLiteral, false, c.regularFalseType)
+	c.regularFalseType.AsLiteralType().freshType = c.falseType
+	c.falseType.AsLiteralType().freshType = c.falseType
+	c.regularTrueType = c.newLiteralType(TypeFlagsBooleanLiteral, true, nil)
+	c.trueType = c.newLiteralType(TypeFlagsBooleanLiteral, true, c.regularTrueType)
+	c.regularTrueType.AsLiteralType().freshType = c.trueType
+	c.trueType.AsLiteralType().freshType = c.trueType
+	c.booleanType = c.getUnionType([]*Type{c.regularFalseType, c.regularTrueType})
+	c.esSymbolType = c.newIntrinsicType(TypeFlagsESSymbol, "symbol")
+	c.voidType = c.newIntrinsicType(TypeFlagsVoid, "void")
+	c.neverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.silentNeverType = c.newIntrinsicTypeEx(TypeFlagsNever, "never", ObjectFlagsNonInferrableType)
+	c.implicitNeverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.unreachableNeverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.nonPrimitiveType = c.newIntrinsicType(TypeFlagsNonPrimitive, "object")
+	c.uniqueLiteralType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.emptyStringType = c.getStringLiteralType("")
+	c.zeroType = c.getNumberLiteralType(0)
+	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+}
+
+func tscsSigNewDeclarationChecker() *Checker {
+	c := &Checker{
+		strictNullChecks:          true,
+		exactOptionalPropertyTypes: false,
+	}
+	tscsSigInitializeDeclarationPrimitives(c)
+	c.initializeClosures()
+	c.compilerOptions = &core.CompilerOptions{}
+	c.globals = ast.NewSymbolTable()
+	c.resolveName = c.createNameResolver().Resolve
+	return c
+}
+
+func tscsSigParseDeclaration(source string, scriptKind core.ScriptKind) *ast.SourceFile {
+	virtualPath := "/oracle/signature.ts"
+	if scriptKind == core.ScriptKindJS {
+		virtualPath = "/oracle/signature.js"
+	}
+	fileName := tspath.RootedFilePathFromNormalized(virtualPath)
+	return parser.ParseSourceFile(ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}, source, scriptKind)
+}
+
+func tscsSigParseAndBindDeclaration(source string, scriptKind core.ScriptKind) *ast.SourceFile {
+	file := tscsSigParseDeclaration(source, scriptKind)
+	binder.BindSourceFile(file)
+	return file
+}
+
+func tscsSigFindDeclarationNode(root *ast.Node, kind ast.Kind) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == kind {
+			found = node
+			return true
+		}
+		return node.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
+	if found == nil {
+		panic(fmt.Sprintf("parsed fixture has no node of kind %v", kind))
+	}
+	return found
+}
+
+func tscsSigDeclarationSymbol(node *ast.Node) *ast.Symbol {
+	symbol := node.Symbol()
+	if symbol == nil {
+		panic(fmt.Sprintf("node %v has no bound symbol", node.Kind))
+	}
+	return symbol
+}
+
+func tscsSigDeclarationSymbolNames(symbols []*ast.Symbol) string {
+	if symbols == nil {
+		return "<nil>"
+	}
+	names := make([]string, len(symbols))
+	for index, symbol := range symbols {
+		names[index] = symbol.Name()
+	}
+	return strings.Join(names, ",")
+}
+
+func tscsSigLenOrNil[T any](values []T) int {
+	if values == nil {
+		return -1
+	}
+	return len(values)
+}
+
+func tscsSigEmitDeclarationOracle(emit func(string, any)) {
+	// Ordinary generic function with optional, literal, and rest parameters.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("declare function f<T extends string>(a: string, b?: 42, ...rest: T): boolean;", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionDeclaration)
+		before := checker.SignatureCount
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.function.sigDelta", checker.SignatureCount-before)
+		emit("decl.function.flags", uint32(signature.flags))
+		emit("decl.function.hasRest", signature.flags&SignatureFlagsHasRestParameter != 0)
+		emit("decl.function.hasLiteral", signature.flags&SignatureFlagsHasLiteralTypes != 0)
+		emit("decl.function.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.function.abstract", signature.flags&SignatureFlagsAbstract != 0)
+		emit("decl.function.untypedJS", signature.flags&SignatureFlagsIsUntypedSignatureInJSFile != 0)
+		typeParameters := signature.TypeParameters()
+		emit("decl.function.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		typeParameterNode := tscsSigFindDeclarationNode(file.AsNode(), ast.KindTypeParameter)
+		typeParameterSymbol := tscsSigDeclarationSymbol(typeParameterNode)
+		declaredTypeParameter := checker.getDeclaredTypeOfTypeParameter(typeParameterSymbol)
+		emit("decl.function.typeParamSameDeclared", len(typeParameters) > 0 && typeParameters[0] == declaredTypeParameter)
+		emit("decl.function.typeParamSameSymbol", len(typeParameters) > 0 && typeParameters[0].Symbol() == typeParameterSymbol)
+		emit("decl.function.paramsLen", len(signature.parameters))
+		emit("decl.function.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.function.thisNil", signature.ThisParameter() == nil)
+		emit("decl.function.minArg", int(signature.minArgumentCount))
+		emit("decl.function.returnNil", signature.resolvedReturnType == nil)
+		emit("decl.function.predicateNil", signature.getResolvedTypePredicate(checker) == nil)
+		emit("decl.function.declarationSame", signature.declaration == declaration)
+		emit("decl.function.targetNil", signature.target == nil)
+		emit("decl.function.mapperNil", signature.mapper == nil)
+		cached := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.function.cachedSame", cached == signature)
+		emit("decl.function.cachedCount", checker.SignatureCount-before)
+		emit("decl.function.linksSame", checker.signatureLinks.Get(declaration).resolvedSignature == signature)
+		paramAType := checker.getTypeOfParameter(signature.parameters[0])
+		paramASymbolType := checker.getTypeOfSymbol(signature.parameters[0])
+		emit("decl.function.paramAString", paramAType.flags&TypeFlagsString != 0)
+		emit("decl.function.paramASameSymbol", paramAType == paramASymbolType)
+		paramBType := checker.getTypeOfParameter(signature.parameters[1])
+		emit("decl.function.paramBOptionalUnion", paramBType.flags&TypeFlagsUnion != 0)
+		restType := checker.getTypeOfParameter(signature.parameters[2])
+		emit("decl.function.restIsTypeParam", len(typeParameters) > 0 && restType == typeParameters[0])
+		returnNode := declaration.Type()
+		emit("decl.function.returnBooleanAnnotation", returnNode != nil && checker.getTypeFromTypeNode(returnNode) == checker.booleanType)
+		emit("decl.function.runtimeMinArg", checker.getMinArgumentCount(signature))
+		emit("decl.function.resolvedMin", int(signature.resolvedMinArgumentCount))
+	}
+
+	// Optional/default ordering and required tail parameters.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("function g(a: number, b = 1, c?: string, d: boolean): void {}", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionDeclaration)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.defaults.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.defaults.minArg", int(signature.minArgumentCount))
+		emit("decl.defaults.flags", uint32(signature.flags))
+		emit("decl.defaults.returnNil", signature.resolvedReturnType == nil)
+		paramD := checker.getTypeOfParameter(signature.parameters[3])
+		emit("decl.defaults.paramDBoolean", paramD.flags&TypeFlagsBoolean != 0)
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.defaults.returnVoidAnnotation", returnType == checker.voidType)
+	}
+
+	// Explicit this parameter on an ordinary function.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("function withThis(this: string, a: number): boolean { return true; }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionDeclaration)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		thisParameter := signature.ThisParameter()
+		emit("decl.withThis.thisPresent", thisParameter != nil)
+		thisName := ""
+		if thisParameter != nil {
+			thisName = thisParameter.Name()
+		}
+		emit("decl.withThis.thisName", thisName)
+		emit("decl.withThis.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.withThis.minArg", int(signature.minArgumentCount))
+		thisType := checker.getTypeOfParameter(signature.ThisParameter())
+		emit("decl.withThis.thisString", thisType.flags&TypeFlagsString != 0)
+	}
+
+	// Generic arrow with defaulted parameter and explicit return annotation.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("const arrow = <T,>(a: T, b: string = \"x\"): number => 1;", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindArrowFunction)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		typeParameters := signature.TypeParameters()
+		emit("decl.arrow.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		emit("decl.arrow.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.arrow.minArg", int(signature.minArgumentCount))
+		emit("decl.arrow.thisNil", signature.ThisParameter() == nil)
+		paramA := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.arrow.paramATypeParam", len(typeParameters) > 0 && paramA == typeParameters[0])
+		paramB := checker.getTypeOfParameter(signature.parameters[1])
+		emit("decl.arrow.paramBOptionalUnion", paramB.flags&TypeFlagsUnion != 0)
+		paramBSymbol := checker.getTypeOfSymbol(signature.parameters[1])
+		emit("decl.arrow.paramBString", paramBSymbol.flags&TypeFlagsString != 0)
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.arrow.returnNumberAnnotation", returnType == checker.numberType)
+	}
+
+	// Class method using a class-local type parameter and optional parameter.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class C<T> { m(a: T, b?: string): void {} }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindMethodDeclaration)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.method.typeParamsNil", signature.TypeParameters() == nil)
+		emit("decl.method.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.method.minArg", int(signature.minArgumentCount))
+		emit("decl.method.thisNil", signature.ThisParameter() == nil)
+		typeParameterNode := tscsSigFindDeclarationNode(file.AsNode(), ast.KindTypeParameter)
+		classTypeParameter := checker.getDeclaredTypeOfTypeParameter(tscsSigDeclarationSymbol(typeParameterNode))
+		paramA := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.method.paramAClassTypeParam", paramA == classTypeParameter)
+		paramB := checker.getTypeOfParameter(signature.parameters[1])
+		emit("decl.method.paramBOptionalUnion", paramB.flags&TypeFlagsUnion != 0)
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.method.returnVoidAnnotation", returnType == checker.voidType)
+	}
+
+	// Generic and abstract constructors.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class Box<T> { constructor(value: T, count?: number) {} }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindConstructor)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.ctor.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.ctor.abstract", signature.flags&SignatureFlagsAbstract != 0)
+		typeParameters := signature.TypeParameters()
+		emit("decl.ctor.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		typeParameterNode := tscsSigFindDeclarationNode(file.AsNode(), ast.KindTypeParameter)
+		classTypeParameter := checker.getDeclaredTypeOfTypeParameter(tscsSigDeclarationSymbol(typeParameterNode))
+		emit("decl.ctor.typeParamSameClass", len(typeParameters) > 0 && typeParameters[0] == classTypeParameter)
+		emit("decl.ctor.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.ctor.minArg", int(signature.minArgumentCount))
+		emit("decl.ctor.thisNil", signature.ThisParameter() == nil)
+		paramValue := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.ctor.paramValueClassTypeParam", paramValue == classTypeParameter)
+		emit("decl.ctor.returnNil", signature.resolvedReturnType == nil)
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("abstract class A<T> { constructor(value: T) {} }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindConstructor)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.abstractCtor.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.abstractCtor.abstract", signature.flags&SignatureFlagsAbstract != 0)
+		emit("decl.abstractCtor.typeParamsLen", tscsSigLenOrNil(signature.TypeParameters()))
+		emit("decl.abstractCtor.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.abstractCtor.minArg", int(signature.minArgumentCount))
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class Plain { constructor() {} }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindConstructor)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		typeParameters := signature.TypeParameters()
+		emit("decl.plainCtor.typeParamsNil", typeParameters == nil)
+		emit("decl.plainCtor.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		emit("decl.plainCtor.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.plainCtor.abstract", signature.flags&SignatureFlagsAbstract != 0)
+		emit("decl.plainCtor.paramsNil", signature.parameters == nil)
+		emit("decl.plainCtor.minArg", int(signature.minArgumentCount))
+	}
+
+	// Call, construct, function, and constructor type nodes.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("interface I { <T>(x: T): T; }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindCallSignature)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		typeParameters := signature.TypeParameters()
+		emit("decl.callSig.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		emit("decl.callSig.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.callSig.minArg", int(signature.minArgumentCount))
+		emit("decl.callSig.construct", signature.flags&SignatureFlagsConstruct != 0)
+		paramX := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.callSig.paramXTypeParam", len(typeParameters) > 0 && paramX == typeParameters[0])
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.callSig.returnTypeParam", len(typeParameters) > 0 && returnType == typeParameters[0])
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("type Ctor = new <T>(x: T) => T;", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindConstructorType)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		typeParameters := signature.TypeParameters()
+		emit("decl.ctorType.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.ctorType.abstract", signature.flags&SignatureFlagsAbstract != 0)
+		emit("decl.ctorType.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		emit("decl.ctorType.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		paramX := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.ctorType.paramXTypeParam", len(typeParameters) > 0 && paramX == typeParameters[0])
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.ctorType.returnTypeParam", len(typeParameters) > 0 && returnType == typeParameters[0])
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("type Fn = <T>(x: T, y?: number) => T;", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionType)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		typeParameters := signature.TypeParameters()
+		emit("decl.funcType.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.funcType.typeParamsLen", tscsSigLenOrNil(typeParameters))
+		emit("decl.funcType.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.funcType.minArg", int(signature.minArgumentCount))
+		paramX := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.funcType.paramXTypeParam", len(typeParameters) > 0 && paramX == typeParameters[0])
+		paramY := checker.getTypeOfParameter(signature.parameters[1])
+		emit("decl.funcType.paramYOptionalUnion", paramY.flags&TypeFlagsUnion != 0)
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("interface J { new (x: string): number; }", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindConstructSignature)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.constructSig.construct", signature.flags&SignatureFlagsConstruct != 0)
+		emit("decl.constructSig.typeParamsNil", signature.TypeParameters() == nil)
+		emit("decl.constructSig.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		paramX := checker.getTypeOfParameter(signature.parameters[0])
+		emit("decl.constructSig.paramXString", paramX.flags&TypeFlagsString != 0)
+		returnType := checker.getTypeFromTypeNode(declaration.Type())
+		emit("decl.constructSig.returnNumber", returnType == checker.numberType)
+	}
+
+	// Accessor this-parameter discovery and propagation to the paired accessor.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class Acc { get value(this: Acc): number { return 1; } set value(this: Acc, v: number) {} }", core.ScriptKindTS)
+		getter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindGetAccessor)
+		setter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindSetAccessor)
+		getterSignature := checker.getSignatureFromDeclaration(getter)
+		setterSignature := checker.getSignatureFromDeclaration(setter)
+		getterThisName := ""
+		if getterSignature.ThisParameter() != nil {
+			getterThisName = getterSignature.ThisParameter().Name()
+		}
+		emit("decl.accessor.getThisName", getterThisName)
+		emit("decl.accessor.getParamsNil", getterSignature.parameters == nil)
+		emit("decl.accessor.getMinArg", int(getterSignature.minArgumentCount))
+		setterThisName := ""
+		if setterSignature.ThisParameter() != nil {
+			setterThisName = setterSignature.ThisParameter().Name()
+		}
+		emit("decl.accessor.setThisName", setterThisName)
+		emit("decl.accessor.setParamsNames", tscsSigDeclarationSymbolNames(setterSignature.parameters))
+		emit("decl.accessor.setMinArg", int(setterSignature.minArgumentCount))
+		emit("decl.accessor.distinctThisSymbols", getterSignature.ThisParameter() != setterSignature.ThisParameter())
+		valueType := checker.getTypeOfParameter(setterSignature.parameters[0])
+		emit("decl.accessor.setParamNumber", valueType.flags&TypeFlagsNumber != 0)
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class Acc2 { get value(this: Acc2): number { return 1; } set value(v: number) {} }", core.ScriptKindTS)
+		getter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindGetAccessor)
+		setter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindSetAccessor)
+		getterSignature := checker.getSignatureFromDeclaration(getter)
+		setterSignature := checker.getSignatureFromDeclaration(setter)
+		emit("decl.accessorSetterFallback.getHasThis", getterSignature.ThisParameter() != nil)
+		emit("decl.accessorSetterFallback.setHasThis", setterSignature.ThisParameter() != nil)
+		emit("decl.accessorSetterFallback.sameThis", setterSignature.ThisParameter() == getterSignature.ThisParameter())
+		emit("decl.accessorSetterFallback.setParamsNames", tscsSigDeclarationSymbolNames(setterSignature.parameters))
+		emit("decl.accessorSetterFallback.setMinArg", int(setterSignature.minArgumentCount))
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("class Acc3 { get value(): number { return 1; } set value(this: Acc3, v: number) {} }", core.ScriptKindTS)
+		getter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindGetAccessor)
+		setter := tscsSigFindDeclarationNode(file.AsNode(), ast.KindSetAccessor)
+		getterSignature := checker.getSignatureFromDeclaration(getter)
+		setterSignature := checker.getSignatureFromDeclaration(setter)
+		emit("decl.accessorGetterFallback.getHasThis", getterSignature.ThisParameter() != nil)
+		emit("decl.accessorGetterFallback.setHasThis", setterSignature.ThisParameter() != nil)
+		emit("decl.accessorGetterFallback.sameThis", getterSignature.ThisParameter() == setterSignature.ThisParameter())
+		emit("decl.accessorGetterFallback.getParamsNil", getterSignature.parameters == nil)
+		emit("decl.accessorGetterFallback.setParamsNames", tscsSigDeclarationSymbolNames(setterSignature.parameters))
+	}
+
+	// Immediately invoked functions make untyped trailing parameters optional.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("(function (a, b) {})(\"x\");", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionExpression)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.iife.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.iife.minArg", int(signature.minArgumentCount))
+		emit("decl.iife.untypedJS", signature.flags&SignatureFlagsIsUntypedSignatureInJSFile != 0)
+	}
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("((a, b) => 0)(1);", core.ScriptKindJS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindArrowFunction)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.jsIife.paramsNames", tscsSigDeclarationSymbolNames(signature.parameters))
+		emit("decl.jsIife.minArg", int(signature.minArgumentCount))
+		emit("decl.jsIife.untypedJS", signature.flags&SignatureFlagsIsUntypedSignatureInJSFile != 0)
+	}
 }

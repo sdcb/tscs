@@ -17,7 +17,13 @@ syntactic arity checks, composite signature traversal, and dot-dot-dot token
 detection. It also covers signature cloning and union metadata replacement,
 generic type-parameter mapper preparation, signature instantiation caching,
 erasure and base-signature construction, instantiated symbol identity and flags,
-and syntactic this-less declaration checks.
+and syntactic this-less declaration checks. Real `ParseSourceFile` and Binder
+fixtures cover ordinary functions, methods, arrows, constructors, call and
+construct signatures, function and constructor types, explicit `this`
+parameters, accessor this-parameter propagation, rest/optional/default ordering,
+IIFE trailing optionality, and parameter/return annotations resolved through
+TypeNodes. Four intentionally unsupported declaration branches are also checked
+for explicit `NotSupportedException` failures.
 
 The Go oracle is built with a temporary `-overlay` file that adds
 `oracle_hook.go` to the upstream `checker` package only in the Go build's
@@ -50,11 +56,10 @@ slices and are intentionally not replaced with local stand-ins:
   instantiated type-parameter constraint/default resolution still wait for the
   symbol-type and type-parameter slices; declaration-backed constraints are not
   guessed locally.
-- Parameter helpers read already-resolved types from the real
-  `ValueSymbolLinks.ResolvedType` store. Lazy `getTypeOfSymbol` and
-  `getTypeOfParameter` resolution, including optionality insertion, waits for
-  the symbol/declaration type resolver slice; an unresolved parameter throws
-  `NotSupportedException` instead of guessing a type.
+- Signature parameter helpers now resolve through the real `getTypeOfSymbol`
+  and `getTypeOfParameter` contracts, including optionality insertion and
+  TypeNodes annotations. Contextual typing for unannotated parameters remains
+  owned by the Symbols slice and fails explicitly there when unsupported.
 - Arbitrary non-prefix rest positions, `getRestTypeAtPosition`,
   `getRestOrAnyTypeAtPosition`, `getEffectiveRestType`, `getNonArrayRestType`,
   and effective tuple slicing wait for indexed-access and array/tuple factory
@@ -63,6 +68,14 @@ slices and are intentionally not replaced with local stand-ins:
 - `compareSignaturesRelated`, `instantiateSignatureInContextOf`, and
   `combineUnionOrIntersectionMemberSignatures` wait for inference-context,
   effective-rest, `newSymbolEx`, and array-creation slices.
-- `getSignatureFromDeclaration` waits for contextual typing, name resolution,
-  declaration-to-type helpers, and AST symbol attachment.
+- `getSignatureFromDeclaration` consumes real bound AST symbols and TypeNodes
+  type-parameter identities. Untyped JavaScript contextual signatures,
+  property-flavored parameter `resolveName` (such as parameter properties),
+  late-bindable computed names, and JSDoc full-signature type lookup fail
+  explicitly. Constructors reuse the bound containing class declarations'
+  local type-parameter identities; general `getMergedSymbol` and
+  `getDeclaredTypeOfClassOrInterface` construction remain in the Symbols/Types
+  slices. `getReturnTypeOfSignature`, return-body inference, and type-predicate
+  resolution are still deferred, so signatures keep `resolvedReturnType` and
+  `resolvedTypePredicate` null exactly as upstream initially constructs them.
 - `newCallSignature` waits for a checker-owned AST `NodeFactory`.

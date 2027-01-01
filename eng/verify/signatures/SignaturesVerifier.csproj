@@ -16,6 +16,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="SignatureInstantiationVerifier.cs" />
+    <Compile Include="SignatureDeclarationVerifier.cs" />
     <None Include="oracle_hook.go" CopyToOutputDirectory="PreserveNewest" />
     <None Include="oracle/main.go" Link="oracle/main.go" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
