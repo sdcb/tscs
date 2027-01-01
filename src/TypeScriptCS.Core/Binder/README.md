@@ -55,6 +55,11 @@ The current slice covers:
   const-enum-only module state, and ambient string/pattern module or augmentation
   branches. Object and array destructuring assignment flow preserves assignment-pattern
   traversal order and emits target-flow mutations.
+- Optional-chain, logical-assignment, IIFE, switch/case, try/catch/finally, JSX attribute,
+  and JavaScript/CommonJS binding paths, including `GetAssignmentDeclarationKind`,
+  `module.exports`/`exports` assignments, `require` aliases, deferred expando properties
+  on functions and const initializers, dynamic late-bound assignments, and class-member
+  `this` property assignments. TS and JS checks follow the upstream classification order.
 
 ## Core contract
 
@@ -64,20 +69,10 @@ state and diagnostics storage, `Ast.NewDiagnostic`, and `TypeScriptCS.Core.Arena
 Upstream `Node.Expression`/optional-chain/parenthesis helpers now come from
 `Ast/ExpressionUtilities.cs`; Binder keeps no parallel copies of those helpers.
 
-Remaining binder coverage still needs:
-
-- Shared AST utilities still used by the remaining binder: `IsNullishCoalesce` and
-  `IsPrologueDirective`/`FindUseStrictPrologue`.
-- Core `Scanner.GetErrorRangeForNode`/`DeclarationNameToString` promotion and the eager-JSDoc
-  origin lookup for reparsed `satisfies` expressions. Declaration-name, modifier, and ordinary
-  declaration diagnostic-range translations and the scope/symbol-table helpers currently live
-  in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
-- Binding slices not yet ported: JavaScript/CommonJS/expando and this-property assignment
-  binding, try/catch/finally, switch/case control flow, optional-chain and immediately
-  invoked function flow, JSX attributes, and JSDoc type-alias deferral.
-
-Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
-incorrect symbol or flow graph.
+The binder no longer throws `NotSupportedException` for JS/TS/TSX syntax dispatch.
+Declaration names, modifier checks, diagnostic ranges, and scope/symbol-table helpers live
+in `DeclarationHelpers.cs` and `ScopeBinding.cs`. Remaining validation is driven by the
+real `bind-corpus` differential rather than synthetic unsupported-branch placeholders.
 The included verifier references the real `TypeScriptCS.Core` project through the narrow
 `InternalsVisibleTo("BinderVerifier")` in `AssemblyInfo.cs` and compares this slice with
 the pinned upstream Go binder implementation.

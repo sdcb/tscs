@@ -85,6 +85,12 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   side builds equivalent production `NodeFactory` AST nodes with TSX source metadata and
   compares declaration slots, object-literal attribute symbols, member tables, identifier
   flow slots, duplicate diagnostics, and repeated-bind stability.
+- TypeScript expando-assignment and JavaScript CommonJS/expando files covering function
+  and const-arrow exports, static and dynamic keyed assignments, non-expando ignored
+  targets, `require` aliases, `exports`/`module.exports` declarations, object and class
+  initializers, constructor `this` property declarations, and CommonJS module/exports
+  locals. The Go oracle parses the real JS source with `ScriptKindJS` and compares all
+  declaration slots, symbol tables, assignment flags, diagnostics, and flow graphs.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

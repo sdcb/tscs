@@ -1598,6 +1598,16 @@ func boundDeclarationNameText(name *ast.Node) string {
 	if name.Kind == ast.KindComputedPropertyName {
 		return "computed:" + boundDeclarationNameText(name.Expression())
 	}
+	if name.Kind == ast.KindElementAccessExpression {
+		access := name.AsElementAccessExpression()
+		return "element:" + boundDeclarationNameText(access.Expression) + ":" +
+			boundDeclarationNameText(access.ArgumentExpression)
+	}
+	if name.Kind == ast.KindPropertyAccessExpression {
+		access := name.AsPropertyAccessExpression()
+		return "property:" + boundDeclarationNameText(access.Expression) + ":" +
+			boundDeclarationNameText(access.Name())
+	}
 	return binderHex(name.Text())
 }
 
@@ -1628,6 +1638,10 @@ func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceF
 
 func writeBoundTsxFile(w io.Writer, label, text string) {
 	writeBoundFileWithScriptKind(w, label, text, ast.SourceFileParseOptions{}, core.ScriptKindTSX)
+}
+
+func writeBoundJsFile(w io.Writer, label, text string) {
+	writeBoundFileWithScriptKind(w, label, text, ast.SourceFileParseOptions{}, core.ScriptKindJS)
 }
 
 func writeBoundFileWithScriptKind(
@@ -2248,5 +2262,38 @@ func writeBoundFiles(w io.Writer) {
 		w,
 		"jsx-duplicate-attributes",
 		"const duplicate = <Panel title=\"a\" title=\"b\" xml:lang=\"en\" xml:lang=\"fr\" flag flag />;",
+	)
+	writeBoundFile(
+		w,
+		"ts-expando-assignments",
+		"function declared() {}\n"+
+			"declared.manual = 1;\n"+
+			"declared[\"named\"] = 2;\n"+
+			"const key = \"dynamic\";\n"+
+			"declared[key] = 3;\n"+
+			"const arrow = () => 4;\n"+
+			"arrow.marker = 5;\n"+
+			"const object = {};\n"+
+			"object.ignored = 6;\n"+
+			"let mutable = function () {};\n"+
+			"mutable.ignored = 7;",
+	)
+	writeBoundJsFile(
+		w,
+		"javascript-commonjs-expando",
+		"exports.answer = 1;\n"+
+			"module.exports = exports.answer;\n"+
+			"function attach() {}\n"+
+			"attach.meta = 2;\n"+
+			"const helper = () => 3;\n"+
+			"helper.extra = 4;\n"+
+			"const obj = {};\n"+
+			"obj.later = 5;\n"+
+			"class Box {\n"+
+			"  constructor() {\n"+
+			"    this.value = 1;\n"+
+			"  }\n"+
+			"}\n"+
+			"const requested = require(\"pkg\");",
 	)
 }

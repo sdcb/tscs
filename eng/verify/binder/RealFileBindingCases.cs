@@ -715,6 +715,26 @@ internal static partial class Program
             return file;
         }
 
+        private SourceFile BuildJavaScriptFile(string text)
+        {
+            var file = new FlowFixtureParser(_factory, text).ParseSourceFile();
+            MarkJavaScriptFile(file.AsNode());
+            file.ScriptKind = ScriptKind.JS;
+            file.LanguageVariant = LanguageVariant.Standard;
+            file.CommonJSModuleIndicator = file.Statements?.Nodes?.FirstOrDefault();
+            return file;
+        }
+
+        private static void MarkJavaScriptFile(Node node)
+        {
+            node.Flags |= NodeFlags.JavaScriptFile;
+            node.ForEachChild(child =>
+            {
+                MarkJavaScriptFile(child);
+                return false;
+            });
+        }
+
         private static string BoundFlowText(FlowNode? flow)
         {
             return flow is null ? "-" : ((uint)flow.Flags).ToString(CultureInfo.InvariantCulture);
@@ -766,6 +786,22 @@ internal static partial class Program
             if (name.Kind == Kind.ComputedPropertyName)
             {
                 return "computed:" + BoundDeclarationNameText(((ComputedPropertyName)name).Expression);
+            }
+
+            if (name.Kind == Kind.ElementAccessExpression)
+            {
+                var access = (ElementAccessExpression)name;
+                return "element:" +
+                    BoundDeclarationNameText(access.Expression) + ":" +
+                    BoundDeclarationNameText(access.ArgumentExpression);
+            }
+
+            if (name.Kind == Kind.PropertyAccessExpression)
+            {
+                var access = (PropertyAccessExpression)name;
+                return "property:" +
+                    BoundDeclarationNameText(access.Expression) + ":" +
+                    BoundDeclarationNameText(access.Name);
             }
 
             return BinderHex(NodeAccessors.Text(name));
@@ -1417,6 +1453,38 @@ internal static partial class Program
             const string jsxErrorText =
                 "const duplicate = <Panel title=\"a\" title=\"b\" xml:lang=\"en\" xml:lang=\"fr\" flag flag />;";
             WriteBoundFile("jsx-duplicate-attributes", BuildTsxFile(jsxErrorText), jsxErrorText);
+            const string expandoText =
+                "function declared() {}\n" +
+                "declared.manual = 1;\n" +
+                "declared[\"named\"] = 2;\n" +
+                "const key = \"dynamic\";\n" +
+                "declared[key] = 3;\n" +
+                "const arrow = () => 4;\n" +
+                "arrow.marker = 5;\n" +
+                "const object = {};\n" +
+                "object.ignored = 6;\n" +
+                "let mutable = function () {};\n" +
+                "mutable.ignored = 7;";
+            WriteBoundFile("ts-expando-assignments", BuildControlFlowFile(expandoText), expandoText);
+            const string javascriptText =
+                "exports.answer = 1;\n" +
+                "module.exports = exports.answer;\n" +
+                "function attach() {}\n" +
+                "attach.meta = 2;\n" +
+                "const helper = () => 3;\n" +
+                "helper.extra = 4;\n" +
+                "const obj = {};\n" +
+                "obj.later = 5;\n" +
+                "class Box {\n" +
+                "  constructor() {\n" +
+                "    this.value = 1;\n" +
+                "  }\n" +
+                "}\n" +
+                "const requested = require(\"pkg\");";
+            WriteBoundFile(
+                "javascript-commonjs-expando",
+                BuildJavaScriptFile(javascriptText),
+                javascriptText);
         }
     }
 
@@ -3492,7 +3560,7 @@ internal static partial class Program
             SkipTrivia();
             var start = _cursor;
             var modifiers = ParseExportModifier();
-            if (PeekKeyword("namespace") || PeekKeyword("module"))
+            if (PeekKeyword("namespace") || (PeekKeyword("module") && !Peek("module.")))
             {
                 return ParseNamespaceDeclaration();
             }
