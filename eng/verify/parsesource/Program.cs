@@ -341,6 +341,8 @@ internal static class Program
         Fixture("export-default-abstract-class", "export default abstract class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js"),
         Fixture("jsdoc-see", "/** @see x */\n;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-attributes", "import data from \"mod\" with { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("import-assertions", "import data from \"mod\" assert { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("combined-ts-module-scenario", """
             import defaultExport, { named as alias, type T } from "mod";
             export interface Shape extends Base {
@@ -390,11 +392,11 @@ internal static class Program
             """, CoreScriptKind.TS, "/oracle/expressions.ts"),
         Fixture("combined-js-jsdoc-scenario", """
             // @ts-check
-            /** @see legacy */
+            /** @deprecated */
             function legacy(value) {
-                /** docs */
+                /** @type {number} */
                 const count = value;
-                if (count) {
+                if (count > 1) {
                     return count;
                 }
                 return 0;
@@ -547,6 +549,7 @@ internal static class Program
         VerifyClassesModulesAndExports(checks);
         VerifyCombinedScenarios(checks);
         VerifyJSDocIntegration(checks);
+        VerifyImportAttributes(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
@@ -1787,24 +1790,6 @@ internal static class Program
             () => Parser.ParseIsolatedEntityName("name"),
             "ParseIsolatedEntityName explicitly rejects unavailable entity-name slice");
 
-        var importAttributesFixture = Fixture(
-            "import-attributes",
-            "import data from \"mod\" with { type: \"json\" };",
-            CoreScriptKind.TS,
-            "/oracle/input.ts");
-        checks.Throws<NotSupportedException>(
-            () => ParseFixture(importAttributesFixture),
-            "import attributes remain explicitly unsupported in Parser.Imports.TryParseImportAttributes");
-
-        var importAssertionsFixture = Fixture(
-            "import-assertions",
-            "import data from \"mod\" assert { type: \"json\" };",
-            CoreScriptKind.TS,
-            "/oracle/input.ts");
-        checks.Throws<NotSupportedException>(
-            () => ParseFixture(importAssertionsFixture),
-            "import assertions remain explicitly unsupported in Parser.Imports.TryParseImportAttributes");
-
         SourceFile defaultJson = Parser.ParseSourceFile(
             CreateOptions(OracleFixtures[18]),
             OracleFixtures[18].Text,
@@ -1899,7 +1884,7 @@ internal static class Program
         checks.True((legacy.Flags & NodeFlags.HasJSDoc) != 0, "combined JS legacy JSDoc flag");
         Node[]? legacyDocs = jsJSDocFile.ResolveJSDoc(legacy);
         checks.True(legacyDocs is { Length: 1 }, "combined JS legacy JSDoc count");
-        checks.Equal(Kind.JSDocSeeTag, ((JSDoc)legacyDocs![0]).Tags!.Nodes![0].Kind, "combined JS legacy JSDoc see tag");
+        checks.Equal(Kind.JSDocDeprecatedTag, ((JSDoc)legacyDocs![0]).Tags!.Nodes![0].Kind, "combined JS legacy JSDoc deprecated tag");
         var legacyBody = (Block)legacy.Body!;
         checks.Equal(3, legacyBody.Statements!.Nodes!.Length, "combined JS legacy body statement count");
         var countStatement = (VariableStatement)legacyBody.Statements.Nodes[0];
@@ -1996,6 +1981,45 @@ internal static class Program
         checks.True(seeDoc.Tags?.Nodes is { Length: 1 }, "TypeScript see JSDoc tag count");
         checks.Equal(Kind.JSDocSeeTag, seeDoc.Tags!.Nodes![0].Kind, "TypeScript see JSDoc tag kind");
         checks.Same(tsStatement, tsDocs[0].Parent, "TypeScript see JSDoc parent");
+    }
+
+    private static void VerifyImportAttributes(Checks checks)
+    {
+        SourceFile attributesFile = ParseNamed("import-attributes");
+        checks.Equal(1, attributesFile.Statements!.Nodes!.Length, "import attributes statement count");
+        var attributesImport = (ImportDeclaration)attributesFile.Statements.Nodes[0];
+        checks.Equal(Kind.ImportDeclaration, attributesImport.Kind, "import attributes declaration kind");
+        checks.Equal("mod", ((StringLiteral)attributesImport.ModuleSpecifier!).Text, "import attributes module specifier");
+        checks.True(attributesImport.Attributes is not null, "import attributes node present");
+        var attributes = (ImportAttributes)attributesImport.Attributes!;
+        checks.Equal(Kind.WithKeyword, attributes.Token, "import attributes keyword token");
+        checks.Equal(1, attributes.Attributes!.Nodes!.Length, "import attributes entry count");
+        var attribute = (ImportAttribute)attributes.Attributes.Nodes[0];
+        checks.Equal("type", ((Identifier)attribute.Name!).Text, "import attributes entry name");
+        checks.Equal("json", ((StringLiteral)attribute.Value!).Text, "import attributes entry value");
+        checks.True(attributesFile.Diagnostics() is null or { Length: 0 }, "valid import attributes have no parse diagnostics");
+        CheckTree(attributesFile, checks, "import-attributes");
+
+        SourceFile assertionsFile = ParseNamed("import-assertions");
+        checks.Equal(1, assertionsFile.Statements!.Nodes!.Length, "import assertions statement count");
+        var assertionsImport = (ImportDeclaration)assertionsFile.Statements.Nodes[0];
+        checks.Equal(Kind.ImportDeclaration, assertionsImport.Kind, "import assertions declaration kind");
+        checks.Equal("mod", ((StringLiteral)assertionsImport.ModuleSpecifier!).Text, "import assertions module specifier");
+        checks.True(assertionsImport.Attributes is not null, "import assertions node present");
+        var assertions = (ImportAttributes)assertionsImport.Attributes!;
+        checks.Equal(Kind.AssertKeyword, assertions.Token, "import assertions keyword token");
+        checks.Equal(1, assertions.Attributes!.Nodes!.Length, "import assertions entry count");
+        var assertion = (ImportAttribute)assertions.Attributes.Nodes[0];
+        checks.Equal("type", ((Identifier)assertion.Name!).Text, "import assertions entry name");
+        checks.Equal("json", ((StringLiteral)assertion.Value!).Text, "import assertions entry value");
+        Diagnostic[]? assertionDiagnostics = assertionsFile.Diagnostics();
+        checks.True(assertionDiagnostics is { Length: > 0 }, "import assertions record replacement diagnostic");
+        foreach (Diagnostic diagnostic in assertionDiagnostics!)
+        {
+            checks.Same(assertionsFile, diagnostic.File(), "import assertions diagnostic attaches source file");
+        }
+
+        CheckTree(assertionsFile, checks, "import-assertions");
     }
 
     private static async Task RunOracleChecksAsync(
