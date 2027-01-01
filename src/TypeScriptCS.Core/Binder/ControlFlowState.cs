@@ -27,8 +27,8 @@ internal sealed partial class Binder
 
     /// <summary>Runs an action with conditional branch targets installed, then restores the previous targets.</summary>
     internal void DoWithConditionalBranches(
-        Func<Binder, Node, bool> action,
-        Node value,
+        Func<Binder, Node?, bool> action,
+        Node? value,
         FlowNode? trueTarget,
         FlowNode? falseTarget)
     {

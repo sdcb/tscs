@@ -1751,6 +1751,7 @@ func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceF
 		})
 	}
 	visitDeclarations(fileNode)
+	writeBoundFlowGraphs(w, label, fileNode)
 
 	for _, diagnostic := range file.BindDiagnostics() {
 		args := "-"
@@ -1765,6 +1766,81 @@ func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceF
 			diagnostic.Pos(),
 			diagnostic.End(),
 			args,
+		)
+	}
+}
+
+func writeBoundFlowGraphs(w io.Writer, label string, fileNode *ast.Node) {
+	ids := map[*ast.FlowNode]int{}
+	var roots []*ast.FlowNode
+	var addRoot func(*ast.FlowNode)
+	addRoot = func(flow *ast.FlowNode) {
+		if flow == nil {
+			return
+		}
+		if _, ok := ids[flow]; ok {
+			return
+		}
+		ids[flow] = len(roots)
+		roots = append(roots, flow)
+	}
+	var visitRoots func(*ast.Node)
+	visitRoots = func(node *ast.Node) {
+		if node == nil {
+			return
+		}
+		if data := node.FlowNodeData(); data != nil {
+			addRoot(data.FlowNode)
+		}
+		if body := node.BodyData(); body != nil {
+			addRoot(body.EndFlowNode)
+		}
+		if clause := node.CaseOrDefaultClauseData(); clause != nil {
+			addRoot(clause.FallthroughFlowNode)
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			visitRoots(child)
+			return false
+		})
+	}
+	visitRoots(fileNode)
+	for index := 0; index < len(roots); index++ {
+		flow := roots[index]
+		addRoot(flow.Antecedent)
+		for list := flow.Antecedents; list != nil; list = list.Next {
+			addRoot(list.Flow)
+		}
+	}
+	for id, flow := range roots {
+		nodeKind := -1
+		if flow.Node != nil {
+			nodeKind = int(flow.Node.Kind)
+		}
+		antecedentID := -1
+		if flow.Antecedent != nil {
+			antecedentID = ids[flow.Antecedent]
+		}
+		var listParts []string
+		for list := flow.Antecedents; list != nil; list = list.Next {
+			if list.Flow == nil {
+				listParts = append(listParts, "nil")
+			} else {
+				listParts = append(listParts, fmt.Sprintf("%d", ids[list.Flow]))
+			}
+		}
+		listText := "-"
+		if len(listParts) != 0 {
+			listText = strings.Join(listParts, ",")
+		}
+		fmt.Fprintf(
+			w,
+			"bound-flow\t%s\t%d\tflags=%d\tnode=%d\tante=%d\tlist=%s\n",
+			label,
+			id,
+			uint32(flow.Flags),
+			nodeKind,
+			antecedentID,
+			listText,
 		)
 	}
 }
@@ -1811,5 +1887,74 @@ func writeBoundFiles(w io.Writer) {
 		"namespace-export",
 		"export {};\nexport as namespace Foo;",
 		ast.SourceFileParseOptions{FileName: tspath.ToRootedFilePath("/input.d.ts", "/")},
+	)
+	writeBoundFile(
+		w,
+		"if-else-flow",
+		"function choose(flag) {\n"+
+			"  var r = 0;\n"+
+			"  if (flag) {\n"+
+			"    r = 1;\n"+
+			"  } else {\n"+
+			"    r = 2;\n"+
+			"  }\n"+
+			"  return r;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"loops-flow",
+		"function control(limit) {\n"+
+			"  var total = 0;\n"+
+			"  if (limit > 0) {\n"+
+			"    for (let i = 0; i < limit; i++) {\n"+
+			"      total = total + i;\n"+
+			"      if (i === 1) {\n"+
+			"        continue;\n"+
+			"      }\n"+
+			"      if (total > 3) {\n"+
+			"        break;\n"+
+			"      }\n"+
+			"    }\n"+
+			"  } else {\n"+
+			"    while (total < 2) {\n"+
+			"      total++;\n"+
+			"    }\n"+
+			"  }\n"+
+			"  do {\n"+
+			"    total--;\n"+
+			"  } while (total > 0);\n"+
+			"  return total;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"for-of-flow",
+		"function iterate(items) {\n"+
+			"  for (const item of items) {\n"+
+			"    continue;\n"+
+			"  }\n"+
+			"  return items;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"logical-labeled-flow",
+		"function expressions(flag, other) {\n"+
+			"  var value = flag ? 1 : 2;\n"+
+			"  if (flag && other) {\n"+
+			"    value = 3;\n"+
+			"  }\n"+
+			"  outer: while (value > 0) {\n"+
+			"    value--;\n"+
+			"    if (value === 1) {\n"+
+			"      continue outer;\n"+
+			"    }\n"+
+			"    if (value === 2) {\n"+
+			"      break outer;\n"+
+			"    }\n"+
+			"  }\n"+
+			"  return value;\n"+
+			"}",
 	)
 }

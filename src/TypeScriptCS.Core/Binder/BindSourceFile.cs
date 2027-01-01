@@ -485,6 +485,35 @@ internal sealed partial class Binder
 
         switch (node.Kind)
         {
+            case Kind.WhileStatement:
+                BindWhileStatement(node);
+                break;
+
+            case Kind.DoStatement:
+                BindDoStatement(node);
+                break;
+
+            case Kind.ForStatement:
+                BindForStatement(node);
+                break;
+
+            case Kind.ForInStatement:
+            case Kind.ForOfStatement:
+                BindForInOrForOfStatement(node);
+                break;
+
+            case Kind.IfStatement:
+                BindIfStatement(node);
+                break;
+
+            case Kind.LabeledStatement:
+                BindLabeledStatement(node);
+                break;
+
+            case Kind.ConditionalExpression:
+                BindConditionalExpressionFlow(node);
+                break;
+
             case Kind.ReturnStatement:
                 BindReturnStatement(node);
                 break;
@@ -588,19 +617,11 @@ internal sealed partial class Binder
                 BindEachChild(node);
                 break;
 
-            case Kind.WhileStatement:
-            case Kind.DoStatement:
-            case Kind.ForStatement:
-            case Kind.ForInStatement:
-            case Kind.ForOfStatement:
-            case Kind.IfStatement:
             case Kind.TryStatement:
             case Kind.SwitchStatement:
             case Kind.CaseBlock:
             case Kind.CaseClause:
             case Kind.DefaultClause:
-            case Kind.LabeledStatement:
-            case Kind.ConditionalExpression:
                 throw new NotSupportedException($"Flow binding for {node.Kind} is not yet ported.");
 
             default:
@@ -1012,10 +1033,32 @@ internal sealed partial class Binder
         var expression = (BinaryExpression)node;
         var operatorKind = expression.OperatorToken!.Kind;
         if (AstTools.IsLogicalOrCoalescingBinaryOperator(operatorKind) ||
-            AstTools.IsLogicalOrCoalescingAssignmentOperator(operatorKind) ||
-            AstTools.IsAssignmentOperator(operatorKind))
+            AstTools.IsLogicalOrCoalescingAssignmentOperator(operatorKind))
         {
-            throw new NotSupportedException("Logical and assignment binary flow binding is not yet ported.");
+            if (IsTopLevelLogicalExpression(node))
+            {
+                var postExpressionLabel = CreateBranchLabel();
+                var saveCurrentFlow = CurrentFlow;
+                var saveHasFlowEffects = HasFlowEffects;
+                HasFlowEffects = false;
+                BindLogicalLikeExpression(node, postExpressionLabel, postExpressionLabel);
+                if (HasFlowEffects)
+                {
+                    CurrentFlow = FinishFlowLabel(postExpressionLabel);
+                }
+                else
+                {
+                    CurrentFlow = saveCurrentFlow;
+                }
+
+                HasFlowEffects = HasFlowEffects || saveHasFlowEffects;
+            }
+            else
+            {
+                BindLogicalLikeExpression(node, CurrentTrueTarget!, CurrentFalseTarget!);
+            }
+
+            return;
         }
 
         Bind(expression.Left);
@@ -1030,6 +1073,19 @@ internal sealed partial class Binder
         if (operatorKind == Kind.CommaToken)
         {
             MaybeBindExpressionFlowIfCall(expression.Right);
+        }
+
+        if (AstTools.IsAssignmentOperator(operatorKind) && !IsAssignmentTarget(node))
+        {
+            BindAssignmentTargetFlow(expression.Left!);
+            if (operatorKind == Kind.EqualsToken && expression.Left!.Kind == Kind.ElementAccessExpression)
+            {
+                var elementAccess = (ElementAccessExpression)expression.Left;
+                if (IsNarrowableOperand(elementAccess.Expression))
+                {
+                    CurrentFlow = CreateFlowMutation(FlowFlags.ArrayMutation, CurrentFlow!, node);
+                }
+            }
         }
     }
 

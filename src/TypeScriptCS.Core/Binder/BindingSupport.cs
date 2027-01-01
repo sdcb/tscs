@@ -131,6 +131,78 @@ internal sealed partial class Binder
         return text == "push" || text == "unshift";
     }
 
+    internal static bool IsAssignmentTarget(Node node)
+    {
+        return GetAssignmentTarget(node) is not null;
+    }
+
+    internal static Node? GetAssignmentTarget(Node node)
+    {
+        while (true)
+        {
+            var parent = node.Parent;
+            if (parent is null)
+            {
+                throw new InvalidOperationException("nil parent in getAssignmentTarget");
+            }
+
+            switch (parent.Kind)
+            {
+                case Kind.BinaryExpression:
+                    var binary = (BinaryExpression)parent;
+                    return binary.OperatorToken is not null &&
+                        AstTools.IsAssignmentOperator(binary.OperatorToken.Kind) &&
+                        ReferenceEquals(binary.Left, node)
+                            ? parent
+                            : null;
+
+                case Kind.PrefixUnaryExpression:
+                    var prefix = (PrefixUnaryExpression)parent;
+                    return prefix.Operator is Kind.PlusPlusToken or Kind.MinusMinusToken ? parent : null;
+
+                case Kind.PostfixUnaryExpression:
+                    var postfix = (PostfixUnaryExpression)parent;
+                    return postfix.Operator is Kind.PlusPlusToken or Kind.MinusMinusToken ? parent : null;
+
+                case Kind.ForInStatement:
+                case Kind.ForOfStatement:
+                    return ReferenceEquals(((ForInOrOfStatement)parent).Initializer, node) ? parent : null;
+
+                case Kind.ParenthesizedExpression:
+                case Kind.ArrayLiteralExpression:
+                case Kind.SpreadElement:
+                case Kind.NonNullExpression:
+                    node = parent;
+                    break;
+
+                case Kind.SpreadAssignment:
+                    node = parent.Parent!;
+                    break;
+
+                case Kind.ShorthandPropertyAssignment:
+                    if (!ReferenceEquals(((ShorthandPropertyAssignment)parent).Name, node))
+                    {
+                        return null;
+                    }
+
+                    node = parent.Parent!;
+                    break;
+
+                case Kind.PropertyAssignment:
+                    if (ReferenceEquals(((PropertyAssignment)parent).Name, node))
+                    {
+                        return null;
+                    }
+
+                    node = parent.Parent!;
+                    break;
+
+                default:
+                    return null;
+            }
+        }
+    }
+
     internal static bool IsPotentiallyExecutableNode(Node node)
     {
         if ((short)Kind.FirstStatement <= (short)node.Kind && (short)node.Kind <= (short)Kind.LastStatement)

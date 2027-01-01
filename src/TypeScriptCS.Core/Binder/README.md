@@ -32,6 +32,9 @@ The current slice covers:
   alias symbols, export specifiers/star/namespace aliases, `export default`/`export =`
   properties or expression aliases, and declaration-file `export as namespace` symbols in
   `SourceFile.GlobalExports`.
+- Function-body control flow: `if`/`else`, `while`, `do`, `for`, `for-in`/`for-of`,
+  labeled statements, break/continue targets, return/throw termination, conditional and
+  logical expressions, fold/goto flow graphs, loop back-edges, and post-branch joins.
 
 ## Core contract
 
@@ -51,8 +54,8 @@ Remaining binder coverage still needs:
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
 - Binding slices not yet ported: JavaScript/CommonJS/expando deferred binding, classes,
-  properties/methods/accessors, module/namespace declarations, loop/if/try/switch/labeled
-  control flow, conditional/logical/optional-chain flow, and JSDoc type-alias deferral.
+  properties/methods/accessors, module/namespace declarations, try/catch/finally,
+  switch/case control flow, optional-chain flow, and JSDoc type-alias deferral.
 
 Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
 incorrect symbol or flow graph.

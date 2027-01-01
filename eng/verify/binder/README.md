@@ -49,6 +49,11 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   `export as namespace` with `GlobalExports`. Go parses the real source files; every
   declaration node's symbol, local symbol, flow slot, parent placement, and table entry is
   compared in preorder.
+- Real function-body control-flow files for `if`/`else`, `while`, `do`, `for`,
+  `for-of`, labeled `break`/`continue`, return termination, assignment/update mutations,
+  conditional expressions, and `&&` conditions. Every reachable flow node is serialized
+  with deterministic IDs, flags, AST node kind, single antecedent, and ordered antecedent
+  list so joins, back-edges, deduplication, and unreachable branches compare against Go.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

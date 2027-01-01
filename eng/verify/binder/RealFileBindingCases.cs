@@ -702,6 +702,11 @@ internal static partial class Program
             return file;
         }
 
+        private SourceFile BuildControlFlowFile(string text)
+        {
+            return new FlowFixtureParser(_factory, text).ParseSourceFile();
+        }
+
         private static string BoundFlowText(FlowNode? flow)
         {
             return flow is null ? "-" : ((uint)flow.Flags).ToString(CultureInfo.InvariantCulture);
@@ -890,6 +895,7 @@ internal static partial class Program
             }
 
             WriteBoundDeclarations(label, file);
+            WriteBoundFlowGraphs(label, file);
 
             if (file.BindDiagnostics() is { } diagnostics)
             {
@@ -940,6 +946,66 @@ internal static partial class Program
             Visit(file.AsNode());
         }
 
+        private void WriteBoundFlowGraphs(string label, SourceFile file)
+        {
+            var ids = new Dictionary<FlowNode, int>(ReferenceEqualityComparer.Instance);
+            var roots = new List<FlowNode>();
+            void AddRoot(FlowNode? flow)
+            {
+                if (flow is null || ids.ContainsKey(flow))
+                {
+                    return;
+                }
+
+                ids.Add(flow, roots.Count);
+                roots.Add(flow);
+            }
+
+            void VisitRoots(Node node)
+            {
+                AddRoot(NodeAccessors.FlowNodeData(node)?.FlowNode);
+                AddRoot(NodeAccessors.BodyData(node)?.EndFlowNode);
+                AddRoot(NodeAccessors.CaseOrDefaultClauseData(node)?.FallthroughFlowNode);
+                node.ForEachChild(child =>
+                {
+                    VisitRoots(child);
+                    return false;
+                });
+            }
+
+            VisitRoots(file.AsNode());
+            for (var index = 0; index < roots.Count; index++)
+            {
+                var flow = roots[index];
+                AddRoot(flow.Antecedent);
+                for (var list = flow.Antecedents; list is not null; list = list.Next)
+                {
+                    AddRoot(list.Flow);
+                }
+            }
+
+            for (var id = 0; id < roots.Count; id++)
+            {
+                var flow = roots[id];
+                var nodeKind = flow.Node is null ? -1 : (int)flow.Node.Kind;
+                var antecedentId = flow.Antecedent is null ? -1 : ids[flow.Antecedent];
+                var listParts = new List<string>();
+                for (var list = flow.Antecedents; list is not null; list = list.Next)
+                {
+                    listParts.Add(list.Flow is null ? "nil" : ids[list.Flow].ToString(CultureInfo.InvariantCulture));
+                }
+
+                Line(
+                    "bound-flow",
+                    label,
+                    id,
+                    "flags=" + ((uint)flow.Flags).ToString(CultureInfo.InvariantCulture),
+                    "node=" + nodeKind,
+                    "ante=" + antecedentId,
+                    "list=" + (listParts.Count == 0 ? "-" : string.Join(',', listParts)));
+            }
+        }
+
         private void WriteBoundFiles()
         {
             var globalText = "var x = 1;\nlet y = x;\nfunction f() {}\nfunction f(a) { return a; }";
@@ -981,6 +1047,679 @@ internal static partial class Program
                 "namespace-export",
                 BuildNamespaceExportFile(),
                 "export {};\nexport as namespace Foo;");
+            const string ifElseText =
+                "function choose(flag) {\n" +
+                "  var r = 0;\n" +
+                "  if (flag) {\n" +
+                "    r = 1;\n" +
+                "  } else {\n" +
+                "    r = 2;\n" +
+                "  }\n" +
+                "  return r;\n" +
+                "}";
+            WriteBoundFile("if-else-flow", BuildControlFlowFile(ifElseText), ifElseText);
+            const string loopsText =
+                "function control(limit) {\n" +
+                "  var total = 0;\n" +
+                "  if (limit > 0) {\n" +
+                "    for (let i = 0; i < limit; i++) {\n" +
+                "      total = total + i;\n" +
+                "      if (i === 1) {\n" +
+                "        continue;\n" +
+                "      }\n" +
+                "      if (total > 3) {\n" +
+                "        break;\n" +
+                "      }\n" +
+                "    }\n" +
+                "  } else {\n" +
+                "    while (total < 2) {\n" +
+                "      total++;\n" +
+                "    }\n" +
+                "  }\n" +
+                "  do {\n" +
+                "    total--;\n" +
+                "  } while (total > 0);\n" +
+                "  return total;\n" +
+                "}";
+            WriteBoundFile("loops-flow", BuildControlFlowFile(loopsText), loopsText);
+            const string forOfText =
+                "function iterate(items) {\n" +
+                "  for (const item of items) {\n" +
+                "    continue;\n" +
+                "  }\n" +
+                "  return items;\n" +
+                "}";
+            WriteBoundFile("for-of-flow", BuildControlFlowFile(forOfText), forOfText);
+            const string logicalLabeledText =
+                "function expressions(flag, other) {\n" +
+                "  var value = flag ? 1 : 2;\n" +
+                "  if (flag && other) {\n" +
+                "    value = 3;\n" +
+                "  }\n" +
+                "  outer: while (value > 0) {\n" +
+                "    value--;\n" +
+                "    if (value === 1) {\n" +
+                "      continue outer;\n" +
+                "    }\n" +
+                "    if (value === 2) {\n" +
+                "      break outer;\n" +
+                "    }\n" +
+                "  }\n" +
+                "  return value;\n" +
+                "}";
+            WriteBoundFile(
+                "logical-labeled-flow",
+                BuildControlFlowFile(logicalLabeledText),
+                logicalLabeledText);
+        }
+    }
+
+    private sealed class FlowFixtureParser
+    {
+        private readonly NodeFactory _factory;
+        private readonly string _text;
+        private int _cursor;
+
+        internal FlowFixtureParser(NodeFactory factory, string text)
+        {
+            _factory = factory;
+            _text = text;
+        }
+
+        private static void SetLocation(Node node, int pos, int end)
+        {
+            node.Loc = new TextRange(pos, end);
+        }
+
+        internal SourceFile ParseSourceFile()
+        {
+            var statements = new List<Node>();
+            SkipTrivia();
+            while (_cursor < _text.Length)
+            {
+                statements.Add(ParseStatement());
+                SkipTrivia();
+            }
+
+            var eof = _factory.NewToken(Kind.EndOfFile);
+            SetLocation(eof, _text.Length, _text.Length);
+            var list = _factory.NewNodeList(statements.ToArray());
+            list.Loc = new TextRange(0, _text.Length);
+            var file = _factory.NewSourceFile(default, _text, list, eof).AsSourceFile();
+            file.Loc = new TextRange(0, _text.Length);
+            foreach (var statement in statements)
+            {
+                statement.Parent = file.AsNode();
+            }
+
+            eof.Parent = file.AsNode();
+            return file;
+        }
+
+        private void SkipTrivia()
+        {
+            while (_cursor < _text.Length && char.IsWhiteSpace(_text[_cursor]))
+            {
+                _cursor++;
+            }
+        }
+
+        private bool Peek(string token)
+        {
+            SkipTrivia();
+            return _text.AsSpan(_cursor).StartsWith(token, StringComparison.Ordinal);
+        }
+
+        private bool PeekKeyword(string keyword)
+        {
+            SkipTrivia();
+            if (!_text.AsSpan(_cursor).StartsWith(keyword, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var end = _cursor + keyword.Length;
+            return end == _text.Length || (!char.IsLetterOrDigit(_text[end]) && _text[end] != '_' && _text[end] != '$');
+        }
+
+        private bool TryConsume(string token)
+        {
+            if (!Peek(token))
+            {
+                return false;
+            }
+
+            _cursor += token.Length;
+            return true;
+        }
+
+        private void Expect(string token)
+        {
+            if (!TryConsume(token))
+            {
+                throw new InvalidOperationException(
+                    $"Expected '{token}' at UTF-8 byte {Encoding.UTF8.GetByteCount(_text[.._cursor])}.");
+            }
+        }
+
+        private Node ParseIdentifier()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (start >= _text.Length || (!char.IsLetter(_text[start]) && _text[start] != '_' && _text[start] != '$'))
+            {
+                throw new InvalidOperationException("Expected identifier in flow fixture.");
+            }
+
+            _cursor++;
+            while (_cursor < _text.Length &&
+                (char.IsLetterOrDigit(_text[_cursor]) || _text[_cursor] == '_' || _text[_cursor] == '$'))
+            {
+                _cursor++;
+            }
+
+            var identifier = _factory.NewIdentifier(_text[start.._cursor]);
+            SetLocation(identifier, start, _cursor);
+            return identifier;
+        }
+
+        private Node ParseNumber()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            while (_cursor < _text.Length && char.IsDigit(_text[_cursor]))
+            {
+                _cursor++;
+            }
+
+            if (start == _cursor)
+            {
+                throw new InvalidOperationException("Expected numeric literal in flow fixture.");
+            }
+
+            var literal = _factory.NewNumericLiteral(_text[start.._cursor], TokenFlags.None);
+            SetLocation(literal, start, _cursor);
+            return literal;
+        }
+
+        private Node ParsePrimary()
+        {
+            SkipTrivia();
+            if (TryConsume("++"))
+            {
+                var operand = ParsePrimary();
+                var prefix = _factory.NewPrefixUnaryExpression(Kind.PlusPlusToken, operand);
+                SetLocation(prefix, operand.Pos() - 2, operand.End());
+                operand.Parent = prefix;
+                return prefix;
+            }
+
+            if (TryConsume("--"))
+            {
+                var operand = ParsePrimary();
+                var prefix = _factory.NewPrefixUnaryExpression(Kind.MinusMinusToken, operand);
+                SetLocation(prefix, operand.Pos() - 2, operand.End());
+                operand.Parent = prefix;
+                return prefix;
+            }
+
+            return _cursor < _text.Length && char.IsDigit(_text[_cursor])
+                ? ParseNumber()
+                : ParseIdentifier();
+        }
+
+        private Node ParseExpression(int minPrecedence = 0)
+        {
+            var left = ParsePrimary();
+            while (true)
+            {
+                SkipTrivia();
+                if (minPrecedence <= 1 && Peek("?"))
+                {
+                    var questionStart = _cursor;
+                    Expect("?");
+                    var questionToken = _factory.NewToken(Kind.QuestionToken);
+                    SetLocation(questionToken, questionStart, _cursor);
+                    var whenTrue = ParseExpression();
+                    var colonStart = _cursor;
+                    Expect(":");
+                    var colonToken = _factory.NewToken(Kind.ColonToken);
+                    SetLocation(colonToken, colonStart, _cursor);
+                    var whenFalse = ParseExpression(1);
+                    var conditional = _factory.NewConditionalExpression(
+                        left,
+                        questionToken,
+                        whenTrue,
+                        colonToken,
+                        whenFalse);
+                    SetLocation(conditional, left.Pos(), whenFalse.End());
+                    left.Parent = conditional;
+                    questionToken.Parent = conditional;
+                    whenTrue.Parent = conditional;
+                    colonToken.Parent = conditional;
+                    whenFalse.Parent = conditional;
+                    left = conditional;
+                    continue;
+                }
+
+                if (TryConsume("++"))
+                {
+                    var postfix = _factory.NewPostfixUnaryExpression(left, Kind.PlusPlusToken);
+                    SetLocation(postfix, left.Pos(), _cursor);
+                    left.Parent = postfix;
+                    left = postfix;
+                    continue;
+                }
+
+                if (TryConsume("--"))
+                {
+                    var postfix = _factory.NewPostfixUnaryExpression(left, Kind.MinusMinusToken);
+                    SetLocation(postfix, left.Pos(), _cursor);
+                    left.Parent = postfix;
+                    left = postfix;
+                    continue;
+                }
+
+                Kind operatorKind;
+                string operatorText;
+                int precedence;
+                bool rightAssociative;
+                if (Peek("==="))
+                {
+                    operatorKind = Kind.EqualsEqualsEqualsToken;
+                    operatorText = "===";
+                    precedence = 4;
+                    rightAssociative = false;
+                }
+                else if (Peek("<") || Peek(">"))
+                {
+                    operatorText = Peek("<") ? "<" : ">";
+                    operatorKind = operatorText == "<" ? Kind.LessThanToken : Kind.GreaterThanToken;
+                    precedence = 4;
+                    rightAssociative = false;
+                }
+                else if (Peek("+"))
+                {
+                    operatorKind = Kind.PlusToken;
+                    operatorText = "+";
+                    precedence = 5;
+                    rightAssociative = false;
+                }
+                else if (Peek("&&"))
+                {
+                    operatorKind = Kind.AmpersandAmpersandToken;
+                    operatorText = "&&";
+                    precedence = 3;
+                    rightAssociative = false;
+                }
+                else if (Peek("||"))
+                {
+                    operatorKind = Kind.BarBarToken;
+                    operatorText = "||";
+                    precedence = 2;
+                    rightAssociative = false;
+                }
+                else if (Peek("="))
+                {
+                    operatorKind = Kind.EqualsToken;
+                    operatorText = "=";
+                    precedence = 1;
+                    rightAssociative = true;
+                }
+                else
+                {
+                    break;
+                }
+
+                if (precedence < minPrecedence)
+                {
+                    break;
+                }
+
+                var operatorStart = _cursor;
+                _cursor += operatorText.Length;
+                var operatorToken = _factory.NewToken(operatorKind);
+                SetLocation(operatorToken, operatorStart, _cursor);
+                var right = ParseExpression(rightAssociative ? precedence : precedence + 1);
+                var binary = _factory.NewBinaryExpression(null, left, null, operatorToken, right);
+                SetLocation(binary, left.Pos(), right.End());
+                left.Parent = binary;
+                operatorToken.Parent = binary;
+                right.Parent = binary;
+                left = binary;
+            }
+
+            return left;
+        }
+
+        private Node ParseVariableDeclarationList(out NodeFlags flags)
+        {
+            SkipTrivia();
+            var start = _cursor;
+            string keyword;
+            if (PeekKeyword("let"))
+            {
+                keyword = "let";
+                flags = NodeFlags.Let;
+            }
+            else if (PeekKeyword("const"))
+            {
+                keyword = "const";
+                flags = NodeFlags.Const;
+            }
+            else if (PeekKeyword("var"))
+            {
+                keyword = "var";
+                flags = NodeFlags.None;
+            }
+            else
+            {
+                throw new InvalidOperationException("Expected variable declaration keyword in flow fixture.");
+            }
+
+            Expect(keyword);
+            var name = ParseIdentifier();
+            Node? initializer = null;
+            if (TryConsume("="))
+            {
+                initializer = ParseExpression();
+            }
+
+            var declaration = _factory.NewVariableDeclaration(name, null, null, initializer);
+            SetLocation(declaration, name.Pos(), initializer?.End() ?? name.End());
+            name.Parent = declaration;
+            if (initializer is not null)
+            {
+                initializer.Parent = declaration;
+            }
+
+            var declarations = _factory.NewNodeList([declaration]);
+            declarations.Loc = new TextRange(name.Pos(), initializer?.End() ?? name.End());
+            var list = _factory.NewVariableDeclarationList(declarations, flags);
+            SetLocation(list, start, initializer?.End() ?? name.End());
+            declaration.Parent = list;
+            return list;
+        }
+
+        private Node ParseBlock()
+        {
+            var open = _cursor;
+            Expect("{");
+            var statements = new List<Node>();
+            while (!Peek("}"))
+            {
+                statements.Add(ParseStatement());
+            }
+
+            var close = _cursor;
+            Expect("}");
+            var list = _factory.NewNodeList(statements.Count == 0 ? null : statements.ToArray());
+            list.Loc = new TextRange(open + 1, close);
+            var block = _factory.NewBlock(list, false);
+            SetLocation(block, open, close + 1);
+            foreach (var statement in statements)
+            {
+                statement.Parent = block;
+            }
+
+            return block;
+        }
+
+        private Node ParseFunction()
+        {
+            var start = _cursor;
+            Expect("function");
+            var name = ParseIdentifier();
+            Expect("(");
+            var parameters = new List<Node>();
+            if (!Peek(")"))
+            {
+                while (true)
+                {
+                    var parameterName = ParseIdentifier();
+                    var parameter = _factory.NewParameterDeclaration(null, null, parameterName, null, null, null);
+                    SetLocation(parameter, parameterName.Pos(), parameterName.End());
+                    parameterName.Parent = parameter;
+                    parameters.Add(parameter);
+                    if (!TryConsume(","))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            Expect(")");
+            var body = ParseBlock();
+            var parameterList = _factory.NewNodeList(parameters.Count == 0 ? null : parameters.ToArray());
+            parameterList.Loc = new TextRange(name.End(), name.End());
+            var function = _factory.NewFunctionDeclaration(
+                null,
+                null,
+                name,
+                null,
+                parameterList,
+                null,
+                null,
+                body);
+            SetLocation(function, start, body.End());
+            name.Parent = function;
+            foreach (var parameter in parameters)
+            {
+                parameter.Parent = function;
+            }
+
+            body.Parent = function;
+            return function;
+        }
+
+        private Node ParseStatement()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (PeekKeyword("function"))
+            {
+                return ParseFunction();
+            }
+
+            if (PeekKeyword("var") || PeekKeyword("let") || PeekKeyword("const"))
+            {
+                var list = ParseVariableDeclarationList(out _);
+                Expect(";");
+                var statement = _factory.NewVariableStatement(null, list);
+                SetLocation(statement, start, _cursor);
+                list.Parent = statement;
+                return statement;
+            }
+
+            if (PeekKeyword("if"))
+            {
+                Expect("if");
+                Expect("(");
+                var expression = ParseExpression();
+                Expect(")");
+                var thenStatement = ParseStatement();
+                Node? elseStatement = null;
+                if (PeekKeyword("else"))
+                {
+                    Expect("else");
+                    elseStatement = ParseStatement();
+                }
+
+                var statement = _factory.NewIfStatement(expression, thenStatement, elseStatement);
+                SetLocation(statement, start, (elseStatement ?? thenStatement).End());
+                expression.Parent = statement;
+                thenStatement.Parent = statement;
+                if (elseStatement is not null)
+                {
+                    elseStatement.Parent = statement;
+                }
+
+                return statement;
+            }
+
+            if (PeekKeyword("while"))
+            {
+                Expect("while");
+                Expect("(");
+                var expression = ParseExpression();
+                Expect(")");
+                var body = ParseStatement();
+                var statement = _factory.NewWhileStatement(expression, body);
+                SetLocation(statement, start, body.End());
+                expression.Parent = statement;
+                body.Parent = statement;
+                return statement;
+            }
+
+            if (PeekKeyword("do"))
+            {
+                Expect("do");
+                var body = ParseStatement();
+                Expect("while");
+                Expect("(");
+                var expression = ParseExpression();
+                Expect(")");
+                Expect(";");
+                var statement = _factory.NewDoStatement(body, expression);
+                SetLocation(statement, start, _cursor);
+                body.Parent = statement;
+                expression.Parent = statement;
+                return statement;
+            }
+
+            if (PeekKeyword("for"))
+            {
+                Expect("for");
+                Expect("(");
+                Node? initializer = null;
+                if (PeekKeyword("var") || PeekKeyword("let") || PeekKeyword("const"))
+                {
+                    initializer = ParseVariableDeclarationList(out _);
+                    if (TryConsume("of") || TryConsume("in"))
+                    {
+                        var isOf = _text.AsSpan(_cursor - 2, 2).SequenceEqual("of");
+                        var expression = ParseExpression();
+                        Expect(")");
+                        var body = ParseStatement();
+                        var statement = _factory.NewForInOrOfStatement(
+                            isOf ? Kind.ForOfStatement : Kind.ForInStatement,
+                            null,
+                            initializer,
+                            expression,
+                            body);
+                        SetLocation(statement, start, body.End());
+                        initializer.Parent = statement;
+                        expression.Parent = statement;
+                        body.Parent = statement;
+                        return statement;
+                    }
+                }
+                else if (!Peek(";"))
+                {
+                    initializer = ParseExpression();
+                }
+
+                Expect(";");
+                Node? condition = Peek(";") ? null : ParseExpression();
+                Expect(";");
+                Node? incrementor = Peek(")") ? null : ParseExpression();
+                Expect(")");
+                var loopBody = ParseStatement();
+                var loop = _factory.NewForStatement(initializer, condition, incrementor, loopBody);
+                SetLocation(loop, start, loopBody.End());
+                if (initializer is not null)
+                {
+                    initializer.Parent = loop;
+                }
+
+                if (condition is not null)
+                {
+                    condition.Parent = loop;
+                }
+
+                if (incrementor is not null)
+                {
+                    incrementor.Parent = loop;
+                }
+
+                loopBody.Parent = loop;
+                return loop;
+            }
+
+            if (PeekKeyword("return"))
+            {
+                Expect("return");
+                var expression = Peek(";") ? null : ParseExpression();
+                Expect(";");
+                var statement = _factory.NewReturnStatement(expression);
+                SetLocation(statement, start, _cursor);
+                if (expression is not null)
+                {
+                    expression.Parent = statement;
+                }
+
+                return statement;
+            }
+
+            if (PeekKeyword("break"))
+            {
+                Expect("break");
+                var label = Peek(";") ? null : ParseIdentifier();
+                Expect(";");
+                var statement = _factory.NewBreakStatement(label);
+                SetLocation(statement, start, _cursor);
+                if (label is not null)
+                {
+                    label.Parent = statement;
+                }
+
+                return statement;
+            }
+
+            if (PeekKeyword("continue"))
+            {
+                Expect("continue");
+                var label = Peek(";") ? null : ParseIdentifier();
+                Expect(";");
+                var statement = _factory.NewContinueStatement(label);
+                SetLocation(statement, start, _cursor);
+                if (label is not null)
+                {
+                    label.Parent = statement;
+                }
+
+                return statement;
+            }
+
+            if (_cursor < _text.Length &&
+                (char.IsLetter(_text[_cursor]) || _text[_cursor] == '_' || _text[_cursor] == '$'))
+            {
+                var savedCursor = _cursor;
+                var label = ParseIdentifier();
+                if (TryConsume(":"))
+                {
+                    var statement = ParseStatement();
+                    var labeled = _factory.NewLabeledStatement(label, statement);
+                    SetLocation(labeled, start, statement.End());
+                    label.Parent = labeled;
+                    statement.Parent = labeled;
+                    return labeled;
+                }
+
+                _cursor = savedCursor;
+            }
+
+            if (Peek("{"))
+            {
+                return ParseBlock();
+            }
+
+            var expressionStatementExpression = ParseExpression();
+            Expect(";");
+            var expressionStatement = _factory.NewExpressionStatement(expressionStatementExpression);
+            SetLocation(expressionStatement, expressionStatementExpression.Pos(), _cursor);
+            expressionStatementExpression.Parent = expressionStatement;
+            return expressionStatement;
         }
     }
 }
