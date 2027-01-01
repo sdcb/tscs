@@ -61,6 +61,14 @@ internal static class Program
         "const {\"café\": café};",
         "const [ /* lead */ a, /* omitted */ , b,];",
         "let {a: x}; var [y, z];",
+        "const [a = 1, ...rest] = 0;",
+        "const [a = b in c] = 0;",
+        "const [{x}, [y = 2]] = 0;",
+        "const {a: x = 1, b = 2} = 0;",
+        "const {x = left in right} = 0;",
+        "const {a: [b, {c}], d: {e = 1}} = 0;",
+        "let target = source;",
+        "const [café] = \"😀\";",
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -157,11 +165,28 @@ internal static class Program
                 && objectParser.ParsePropertyNameHook is null,
             "default object path must not install external delegates");
 
-        Parser missingInitializer = NewInitializedParser("[a = 1]");
-        ExpectNotSupported(() => missingInitializer.ParseIdentifierOrPattern(), "ParseAssignmentExpressionOrHigher");
+        Parser initializerParser = NewInitializedParser("[a = 1]");
+        var initializerPattern = (BindingPattern)initializerParser.ParseIdentifierOrPattern();
+        var initializerElement = (BindingElement)initializerPattern.Elements!.Nodes![0];
+        Require(initializerPattern.Kind == Kind.ArrayBindingPattern, "default initializer array pattern kind");
+        Require(initializerElement.Name is Identifier { Text: "a" }, "default initializer array binding name");
+        Require(initializerElement.Initializer is NumericLiteral { Text: "1" }, "default array initializer value");
+        Require(initializerParser.Token == Kind.EndOfFile, "default array initializer token position");
+        Require(
+            initializerParser.ParseAssignmentExpressionOrHigherHook is null,
+            "default array initializer must use the real assignment-expression entry");
 
-        Parser missingObjectInitializer = NewInitializedParser("{a = 1}");
-        ExpectNotSupported(() => missingObjectInitializer.ParseIdentifierOrPattern(), "ParseAssignmentExpressionOrHigher");
+        Parser objectInitializerParser = NewInitializedParser("{a = 1}");
+        var objectInitializerPattern = (BindingPattern)objectInitializerParser.ParseIdentifierOrPattern();
+        var objectInitializerElement = (BindingElement)objectInitializerPattern.Elements!.Nodes![0];
+        Require(objectInitializerPattern.Kind == Kind.ObjectBindingPattern, "default initializer object pattern kind");
+        Require(objectInitializerElement.PropertyName is null, "default initializer shorthand property name");
+        Require(objectInitializerElement.Name is Identifier { Text: "a" }, "default initializer object binding name");
+        Require(objectInitializerElement.Initializer is NumericLiteral { Text: "1" }, "default object initializer value");
+        Require(objectInitializerParser.Token == Kind.EndOfFile, "default object initializer token position");
+        Require(
+            objectInitializerParser.ParseAssignmentExpressionOrHigherHook is null,
+            "default object initializer must use the real assignment-expression entry");
 
         Parser computedProperty = NewInitializedParser("{[key]: value}");
         ExpectNotSupported(() => computedProperty.ParseIdentifierOrPattern(), "ParsePropertyName");

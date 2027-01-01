@@ -13,17 +13,19 @@ cover empty patterns, nested patterns, array elisions, rest elements, default
 initializers, shorthand and renamed object bindings, literal and computed
 property names, comments, Unicode text, and `in` expressions in defaults.
 
-The default production path uses the real `ParseDelimitedListCore` parser,
-resolves array and object binding patterns without installing hooks, and
-parses literal, identifier, keyword, and private property names directly.
-Assignment expressions, computed-property expressions, type annotations, and
-initializers remain behind their separately owned hooks. The verifier keeps
-the full Go differential cases with small valid-input expression and
-property-name collaborators, and also runs a separate set of Go differential
-cases through the default production path without any external delegates. It
-checks context clearing and restoration, child identity, parent links, and
-compatibility with `ParseVariableDeclarationWorker`,
-`ParseIdentifierOrPattern`, and for-statement declaration lists.
+The default production path uses the real `ParseDelimitedListCore` parser and
+real assignment-expression entry, resolves array and object binding patterns
+without installing hooks, and parses literal, identifier, keyword, and
+private property names directly. Default initializers in array and object
+bindings therefore run through the production expression path. The verifier
+keeps all full Go differential cases with explicit expression and property
+partners, and also runs a separate set of Go differential cases through the
+default production path without any external delegates, including default
+initializers. Computed-property expressions and type annotations remain
+behind their separately owned hooks. The checks cover context clearing and
+restoration, child identity, parent links, and compatibility with
+`ParseVariableDeclarationWorker`, `ParseIdentifierOrPattern`, and for-statement
+declaration lists.
 
 `ParseArrayBindingPatternHook`, `ParseObjectBindingPatternHook`, and
 `ParsePropertyNameHook` remain optional overrides for adjacent parser
