@@ -47,7 +47,7 @@ adds the oracle without modifying any file in the upstream tree. Go runs with
 `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, `GOPROXY=off`, `GOSUMDB=off`, and
 `GOFLAGS=-mod=readonly`. Set `TSCS_GO1274` to an explicit Go 1.27.4 executable if needed.
 
-The comparison covers 43 valid syntax cases with exact AST trees, UTF-8 byte
+The comparison covers 45 valid syntax cases with exact AST trees, UTF-8 byte
 offsets, node/modifier/token flags, list positions, parent identity, scanner
 state, parser context, identifier/node/text counts, and tree counts. Cases include
 empty classes, semicolon elements, fields, definite-assignment and optional
@@ -59,7 +59,8 @@ and initialized parameters, return type predicates, literal, private, and comput
 property/method/accessor names, contextual keyword names, ASI field separators,
 static async generator methods, combined member modifiers, `await` class names,
 class expressions with `implements` disambiguation, JSDoc flag attachment, and
-non-ASCII UTF-8 source.
+non-ASCII UTF-8 source, plus property and method decorators including the
+production `Decorator` expression node.
 
 Six diagnostic-recovery cases parse through completion and compare the complete
 production `Parser.ParseDiagnostics` sequence against Go in source order: every
@@ -67,8 +68,7 @@ diagnostic code, UTF-8 start/end range, recovered AST, scanner/parser state, nod
 counters, and final token. They include missing braces, missing property separators,
 an invalid call after a type annotation, initializer recovery, and a two-diagnostic
 case that verifies ordered accumulation and recovery. No exception-based diagnostic
-assertions remain. One boundary case confirms that valid upstream decorator syntax
-requiring an unavailable production branch fails explicitly in C#.
+or unsupported-feature assertions remain.
 
 Build and run from the repository root:
 
@@ -78,5 +78,5 @@ dotnet build eng/verify/parseclasses/ParseClassesVerifier.csproj -c Release -m:1
 dotnet eng/verify/parseclasses/bin/Release/net11.0/ParseClassesVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-Remaining neighboring-slice work is decorator parsing through the shared modifier
-slice.
+Decorator syntax is parsed by the shared modifier and decorator slices and compared
+field-for-field with Go like every other valid case.

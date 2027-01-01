@@ -319,6 +319,9 @@ func snapNode(node *ast.Node) *oracleNode {
 		result.Statements = snapNodeList(data.Statements)
 		multiLine := data.MultiLine
 		result.MultiLine = &multiLine
+	case ast.KindDecorator:
+		data := node.AsDecorator()
+		result.Expression = snapNode(data.Expression)
 	case ast.KindReturnStatement:
 		data := node.AsReturnStatement()
 		result.Expression = snapNode(data.Expression)

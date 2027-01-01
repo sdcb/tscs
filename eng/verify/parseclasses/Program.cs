@@ -28,7 +28,6 @@ internal static class Program
     {
         Valid,
         Diagnostic,
-        Unsupported,
     }
 
     private sealed class TestCase
@@ -38,7 +37,6 @@ internal static class Program
         public CaseMode Mode { get; init; }
         public bool Expression { get; init; }
         public Kind? RootKind { get; init; }
-        public string? ExpectedMessageFragment { get; init; }
         public int MinimumDiagnostics { get; init; } = 1;
     }
 
@@ -143,10 +141,9 @@ internal static class Program
             VerifyResults(cases, oracle);
             int validCount = cases.Count(testCase => testCase.Mode == CaseMode.Valid);
             int diagnosticCount = cases.Count(testCase => testCase.Mode == CaseMode.Diagnostic);
-            int unsupportedCount = cases.Count(testCase => testCase.Mode == CaseMode.Unsupported);
             await Console.Out.WriteLineAsync(
                 $"PASS Parser.Classes: {validCount} clean Go-oracle AST/state comparisons (UTF-8 offsets, flags, parent identity), "
-                + $"{diagnosticCount} full diagnostic-sequence/recovery parses, and explicit neighboring-slice boundary cases: {unsupportedCount}.");
+                + $"{diagnosticCount} full diagnostic-sequence/recovery parses.");
             return 0;
         }
         catch (Exception exception)
@@ -258,6 +255,8 @@ internal static class Program
             Valid("class-return-type-predicate", "class C { isString(x: unknown): x is string; }"),
             Valid("class-index-signature", "class C { [key: string]: T; }"),
             Valid("class-constructor-parameters", "class C { constructor(x: T); }"),
+            Valid("class-decorator-property", "class C { @dec x: T; }"),
+            Valid("class-decorator-method", "class C { @dec m(): void; }"),
 
             DiagnosticCase("diagnostic-missing-open-brace", "class C extends Base"),
             DiagnosticCase("diagnostic-typed-property-separator", "class C { x: number y: string; }"),
@@ -265,8 +264,6 @@ internal static class Program
             DiagnosticCase("diagnostic-missing-close-brace", "class C { x: number"),
             DiagnosticCase("diagnostic-initializer-separator", "class C { x = 1 y = 2 }"),
             DiagnosticCase("diagnostic-multiple-missing-separators", "class C { x: number y: string z = 1 }", minimumDiagnostics: 2),
-
-            Unsupported("unsupported-decorator", "class C { @dec x: T; }", "Decorator expressions"),
         ];
     }
 
@@ -279,18 +276,6 @@ internal static class Program
             Mode = CaseMode.Valid,
             Expression = expression,
             RootKind = rootKind ?? Kind.ClassDeclaration,
-        };
-    }
-
-    private static TestCase Unsupported(string name, string source, string messageFragment)
-    {
-        return new TestCase
-        {
-            Name = name,
-            Source = source,
-            Mode = CaseMode.Unsupported,
-            RootKind = Kind.ClassDeclaration,
-            ExpectedMessageFragment = messageFragment,
         };
     }
 
@@ -481,9 +466,6 @@ internal static class Program
                 case CaseMode.Diagnostic:
                     VerifyDiagnostic(testCase, expected, actual);
                     break;
-                case CaseMode.Unsupported:
-                    VerifyUnsupported(testCase, expected, actual);
-                    break;
             }
         }
     }
@@ -552,23 +534,6 @@ internal static class Program
         }
     }
 
-    private static void VerifyUnsupported(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
-    {
-        Require(
-            actual.Status == "unsupported",
-            $"{testCase.Name}: expected explicit unsupported boundary, got {actual.Status}: {actual.Message}");
-        Require(expected.Diagnostics.Count == 0, $"{testCase.Name}: Go reported diagnostics for an unsupported boundary input.");
-        Require(
-            testCase.RootKind is not null
-                && expected.Node is not null
-                && expected.Node.Kind == (int)(short)testCase.RootKind.Value,
-            $"{testCase.Name}: Go root kind mismatch.");
-        Require(
-            testCase.ExpectedMessageFragment is not null
-                && actual.Message.Contains(testCase.ExpectedMessageFragment, StringComparison.Ordinal),
-            $"{testCase.Name}: unsupported message '{actual.Message}' lacks '{testCase.ExpectedMessageFragment}'.");
-    }
-
     private static CSharpResult RunCSharpCase(TestCase testCase)
     {
         try
@@ -628,10 +593,6 @@ internal static class Program
                     ParentsValid = true,
                 },
             };
-        }
-        catch (NotSupportedException exception)
-        {
-            return new CSharpResult { Status = "unsupported", Message = exception.Message };
         }
         catch (Exception exception)
         {
@@ -794,6 +755,9 @@ internal static class Program
             case Block block:
                 result.Statements = CreateListSnapshot(block.Statements);
                 result.MultiLine = block.MultiLine;
+                break;
+            case Decorator decorator:
+                result.Expression = CreateNodeSnapshot(decorator.Expression);
                 break;
             case ReturnStatement returnStatement:
                 result.Expression = CreateNodeSnapshot(returnStatement.Expression);
