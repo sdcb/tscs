@@ -18,8 +18,6 @@ namespace TypeDeclsVerifier;
 
 internal static class Program
 {
-    private const string UnsupportedTypesMarker = "TSCS-UNSUPPORTED-PARSER-TYPES";
-
     private static readonly Regex DiagnosticExceptionPattern = new(
         @"^Parser diagnostics are not integrated yet \(TS(\d+) at UTF-8 bytes (\d+)\.\.(\d+)\):",
         RegexOptions.CultureInvariant);
@@ -35,17 +33,13 @@ internal static class Program
     {
         Valid,
         Diagnostic,
-        Unsupported,
-        Blocked,
     }
 
     private sealed record Fixture(
         string Name,
         string Source,
         CaseMode Mode = CaseMode.Valid,
-        ScriptKind ScriptKind = ScriptKind.TS,
-        Kind? ExpectedGoKind = null,
-        int? ExpectedGoDiagnosticCode = null);
+        ScriptKind ScriptKind = ScriptKind.TS);
 
     private sealed record Options(string InternalDirectory, string OracleSourcePath);
 
@@ -193,13 +187,16 @@ internal static class Program
         new("interface-extends-qualified", "interface I extends A.B {}"),
         new("interface-extends-multiple-simple", "interface I extends A, B.C {}"),
         new("interface-extends-deep-simple", "interface I extends A.B.C {}"),
-        new("interface-extends-qualified-generic", "interface I extends A.B<C, D.E> {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
-        new("interface-extends-multiple", "interface I extends A, B.C<D> {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
-        new("interface-extends-deep", "interface I extends A.B.C<D.E> {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
-        new("interface-extends-generic-comma", "interface I extends A<B>, C {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
-        new("interface-extends-generic-newline", "interface I extends A<B>\n{}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
+        new("interface-extends-qualified-generic", "interface I extends A.B<C, D.E> {}"),
+        new("interface-extends-multiple", "interface I extends A, B.C<D> {}"),
+        new("interface-extends-deep", "interface I extends A.B.C<D.E> {}"),
+        new("interface-extends-generic-comma", "interface I extends A<B>, C {}"),
+        new("interface-extends-generic-newline", "interface I extends A<B>\n{}"),
+        new("interface-extends-nested-generics", "interface I extends Outer<Inner<string>, A.B<C>> {}"),
+        new("interface-extends-call-args", "interface I extends Factory.Create<Result>(input, 1) {}"),
+        new("interface-extends-optional-call", "interface I extends target?.() {}"),
         new("interface-export-default", "export default interface I {}"),
-        new("interface-utf8", "/* 前置 */ interface Café extends 模块.基类<类型> {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
+        new("interface-utf8", "/* 前置 */ interface Café extends 模块.基类<类型> {}"),
         new("interface-utf8-simple", "/* 前置 */ interface Café extends 模块.基类 {}"),
         new("interface-jsdoc-deprecated", "/** @deprecated */ interface I {}"),
         new("interface-newline-body", "interface I extends A\n{}"),
@@ -224,12 +221,7 @@ internal static class Program
         new("diagnostic-interface-unclosed-empty", "interface I {", CaseMode.Diagnostic),
         new("diagnostic-alias-missing-semicolon", "type A = number interface I {}", CaseMode.Diagnostic),
         new("diagnostic-interface-update-extends", "interface I extends A++ {}", CaseMode.Diagnostic),
-        new(
-            "diagnostic-interface-typeargs-dot-extends",
-            "interface I extends A<B>.C {}",
-            CaseMode.Blocked,
-            ExpectedGoKind: Kind.InterfaceDeclaration,
-            ExpectedGoDiagnosticCode: 1477),
+        new("diagnostic-interface-typeargs-dot-extends", "interface I extends A<B>.C {}", CaseMode.Diagnostic),
         new("diagnostic-generic-alias-missing-type", "type A<T> = ;", CaseMode.Diagnostic),
         new("diagnostic-interface-member-missing-type", "interface I { x: }", CaseMode.Diagnostic),
         new("diagnostic-js-alias", "type A = number;", CaseMode.Diagnostic, ScriptKind.JS),
@@ -237,10 +229,10 @@ internal static class Program
         new("diagnostic-js-interface-extends", "interface I extends A {}", CaseMode.Diagnostic, ScriptKind.JS),
         new("interface-parenthesized-extends", "interface I extends (A) {}"),
         new("interface-optional-extends", "interface I extends A?.B {}"),
-        new("interface-call-extends", "interface I extends A() {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
+        new("interface-call-extends", "interface I extends A() {}"),
         new("interface-index-extends", "interface I extends A[\"x\"] {}"),
         new("interface-implements", "interface I extends A implements B {}"),
-        new("unsupported-interface-typeargs-call", "interface I extends A<B>() {}", CaseMode.Unsupported, ExpectedGoKind: Kind.InterfaceDeclaration),
+        new("interface-typeargs-call", "interface I extends A<B>() {}"),
     ];
 
     public static async Task<int> Main(string[] args)
@@ -255,13 +247,10 @@ internal static class Program
 
             int validCount = Fixtures.Count(fixture => fixture.Mode == CaseMode.Valid);
             int diagnosticCount = Fixtures.Count(fixture => fixture.Mode == CaseMode.Diagnostic);
-            int unsupportedCount = Fixtures.Count(fixture => fixture.Mode == CaseMode.Unsupported);
-            int blockedCount = Fixtures.Count(fixture => fixture.Mode == CaseMode.Blocked);
             await Console.Out.WriteLineAsync(
                 "PASS type declarations: "
                 + $"{validCount} Go-oracle AST/state comparisons (ASCII and UTF-8 byte offsets, modifiers, JSDoc flags, type parameters, type literals, interface members, heritage clauses, parent identity), "
-                + $"{diagnosticCount} first-diagnostic comparisons, {unsupportedCount} explicit adjacent-slice boundaries, "
-                + $"{blockedCount} tracked Primary diagnostic gap, "
+                + $"{diagnosticCount} first-diagnostic comparisons, "
                 + "and direct production parser entry checks.");
             return 0;
         }
@@ -371,21 +360,6 @@ internal static class Program
                     ParentsValid = true,
                 },
             };
-        }
-        catch (NotSupportedException exception)
-            when (exception.Message.Contains(UnsupportedTypesMarker, StringComparison.Ordinal))
-        {
-            return new CSharpResult { Status = "unsupported", Message = exception.Message };
-        }
-        catch (NotSupportedException exception)
-            when (exception.Message.Contains("Speculative type-argument parsing requires", StringComparison.Ordinal))
-        {
-            return new CSharpResult { Status = "unsupported", Message = exception.Message };
-        }
-        catch (NotSupportedException exception)
-            when (exception.Message.Contains("Call expression parsing requires", StringComparison.Ordinal))
-        {
-            return new CSharpResult { Status = "unsupported", Message = exception.Message };
         }
         catch (NotSupportedException exception)
         {
@@ -959,31 +933,6 @@ internal static class Program
                         + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}; {actual.Message}");
                     break;
 
-                case CaseMode.Unsupported:
-                    Require(actual.Status == "unsupported", $"{fixture.Name}: expected unsupported status, got {actual.Status}: {actual.Message}");
-                    Require(oracle.Diagnostics.Count == 0, $"{fixture.Name}: Go reported {oracle.Diagnostics.Count} diagnostics for unsupported case");
-                    Require(
-                        oracle.Node is not null
-                        && fixture.ExpectedGoKind is not null
-                        && oracle.Node.Kind == (int)(short)fixture.ExpectedGoKind.Value,
-                        $"{fixture.Name}: Go root kind mismatch, expected {fixture.ExpectedGoKind}, got {oracle.Node?.Kind}");
-                    break;
-
-                case CaseMode.Blocked:
-                    Require(actual.Status == "unsupported", $"{fixture.Name}: expected Primary boundary, got {actual.Status}: {actual.Message}");
-                    Require(
-                        actual.Message.Contains("Speculative type-argument parsing requires", StringComparison.Ordinal),
-                        $"{fixture.Name}: expected Primary type-argument gap, got: {actual.Message}");
-                    Require(
-                        oracle.Node is not null
-                        && fixture.ExpectedGoKind is not null
-                        && oracle.Node.Kind == (int)(short)fixture.ExpectedGoKind.Value,
-                        $"{fixture.Name}: Go root kind mismatch, expected {fixture.ExpectedGoKind}, got {oracle.Node?.Kind}");
-                    Require(
-                        oracle.Diagnostics.Count != 0
-                        && oracle.Diagnostics[0].Code == fixture.ExpectedGoDiagnosticCode,
-                        $"{fixture.Name}: Go did not retain TS{fixture.ExpectedGoDiagnosticCode} at the Primary boundary");
-                    break;
             }
         }
     }
@@ -991,12 +940,14 @@ internal static class Program
     private static void VerifyProductionHeritagePath()
     {
         var parser = new Parser();
-        parser.InitializeState("A.B", ScriptKind.TS);
+        parser.InitializeState("A.B<C>", ScriptKind.TS);
         parser.NextToken();
         Node node = parser.ParseTypeHeritageClauseElement();
         Require(parser.Token == Kind.EndOfFile, "production heritage EOF");
         Require(node.Kind == Kind.TypeReference, "production heritage converts to type reference");
-        Require(node is TypeReferenceNode { TypeName: QualifiedName }, "production heritage qualified name");
+        Require(
+            node is TypeReferenceNode { TypeName: QualifiedName, TypeArguments.Nodes: [TypeReferenceNode] },
+            "production heritage preserves qualified name and generic type argument");
     }
 
     private static void RequireJsonEqual<T>(T? expected, T? actual, string label)

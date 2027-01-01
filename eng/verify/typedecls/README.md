@@ -9,15 +9,13 @@ The C# slice uses the production `Parser.Types` implementations of `ParseTypePar
 and the production `ParseLeftHandSideExpressionOrHigher` entry for heritage clauses. Coverage includes type-alias
 and interface declarations, declaration modifiers and JSDoc flags, generic declarations and
 constraints/defaults, object type literals, interface properties, methods, call/construct/index
-signatures, accessors, qualified heritage references, JavaScript declaration diagnostics, and
-UTF-8 byte offsets.
+signatures, accessors, qualified and generic heritage references, call/optional/index heritage
+expressions, JavaScript declaration diagnostics, and UTF-8 byte offsets.
 
 The verifier uses the unique `TypeDeclsVerifier` assembly identity and checks production parser
-paths directly. Cases that reach explicit boundaries in other parser slices remain recorded:
-generic heritage type arguments and call heritage expressions are currently bounded by
-`Parser.Primary.TryParseTypeArgumentsInExpression` and `ParseCallExpressionRest`. The upstream
-`TS1477` diagnostic for `A<B>.C` is tracked explicitly as a Primary diagnostic gap so it is not
-silently dropped from coverage.
+paths directly. Every valid fixture is compared with the real Go AST and parser state, including
+speculative node counts; diagnostic fixtures compare the first Go parser or JavaScript diagnostic
+code and UTF-8 byte span, including `TS1477` for `A<B>.C`.
 
 From the repository root:
 
@@ -32,6 +30,6 @@ dotnet eng/verify/typedecls/bin/Release/net11.0/TypeDeclsVerifier.dll --upstream
 The verifier creates a temporary Go overlay, runs the upstream parser test package with
 `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`, and removes the temporary overlay directory
 after reading the oracle output. It compares AST fields, parser state, node and identifier counts,
-parent identity, first parser/JavaScript diagnostic spans, explicit adjacent-slice boundaries,
-and the tracked Primary diagnostic gap. The dedicated `TypeDeclsVerifier` internals grant lives
+parent identity, first parser/JavaScript diagnostic spans, and direct production parser entry
+checks. The dedicated `TypeDeclsVerifier` internals grant lives
 in `Parser/TypeDeclsVerificationAccess.cs`.
