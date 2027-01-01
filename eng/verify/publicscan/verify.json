@@ -1,0 +1,18 @@
+{
+  "assemblyName": "PublicScanVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "scanner",
+  "upstreamFiles": [
+    "scanner/scanner.go",
+    "scanner/utilities.go",
+    "ast/kind_generated.go",
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/options_generated.go",
+    "diagnostics/diagnostics.go",
+    "diagnostics/diagnostics_generated.go"
+  ],
+  "needsRepo": true,
+  "needsGo": false,
+  "supportsAot": true
+}
