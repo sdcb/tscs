@@ -2,7 +2,11 @@
 // tsc/internal/vfs/walkdir.go.
 // Apache-2.0 modifications: translated WalkDir and its directory-entry and
 // file-information wrappers to C#, retaining traversal order, visited-path
-// identity, symlink handling, and SkipDir/SkipAll normalization.
+// identity, symlink handling, and SkipDir/SkipAll normalization using the
+// shared TypeScriptCS.TsPath path operations and comparisons.
+
+using TypeScriptCS.TsPath;
+using TsPathApi = TypeScriptCS.TsPath.TsPath;
 
 namespace TypeScriptCS.Vfs;
 
@@ -32,11 +36,11 @@ public static class Vfs
         }
 
         CaseSensitivity caseSensitivity = fileSystem.CaseSensitivity();
-        (RootedDirectoryPath rootPrefix, _) = rootPath.RootAndRelativePath();
+        (RootedDirectoryPath rootPrefix, _) = TsPathApi.RootedFilePathFromPath(rootPath).RootAndRelativePath();
 
         bool SameRoot(RootedPath path)
         {
-            (RootedDirectoryPath pathRoot, _) = path.RootAndRelativePath();
+            (RootedDirectoryPath pathRoot, _) = TsPathApi.RootedFilePathFromPath(path).RootAndRelativePath();
             return caseSensitivity.ComparePaths(pathRoot.AsPath(), rootPrefix.AsPath()) == 0;
         }
 
@@ -74,7 +78,7 @@ public static class Vfs
                 return null;
             }
 
-            RootedDirectoryPath directory = RootedDirectoryPath.FromPath(path);
+            RootedDirectoryPath directory = TsPathApi.RootedDirectoryPathFromPath(path);
             Entries entries = fileSystem.GetAccessibleEntries(directory);
             var directories = new HashSet<string>(StringComparer.Ordinal);
             if (entries.Directories is not null)
@@ -96,7 +100,8 @@ public static class Vfs
                 names.AddRange(entries.Files);
             }
 
-            names.Sort(static (left, right) => PathUtilities.CompareStringsCaseSensitive(left, right));
+            Func<string, string, int> compareNames = CaseSensitivity.CaseSensitive.GetComparer();
+            names.Sort((left, right) => compareNames(left, right));
 
             foreach (string name in names)
             {
@@ -121,13 +126,13 @@ public static class Vfs
                     isSymlink = entries.Symlinks.Contains(name);
                     if (!isSymlink && mode.IsDir())
                     {
-                        childRealpath = RootedDirectoryPath.FromPath(realpath).ResolveDirectory(name).AsPath();
+                        childRealpath = TsPathApi.RootedDirectoryPathFromPath(realpath).ResolveDirectory(name).AsPath();
                     }
                 }
                 else
                 {
                     childRealpath = fileSystem.Realpath(childPath);
-                    RootedDirectoryPath realDirectory = RootedDirectoryPath.FromPath(realpath);
+                    RootedDirectoryPath realDirectory = TsPathApi.RootedDirectoryPathFromPath(realpath);
                     RootedPath expectedRealpath = realDirectory.ResolveFile(name).AsPath();
                     if (mode.IsDir())
                     {
@@ -184,8 +189,8 @@ public static class Vfs
         if (rootPath != rootPrefix.AsPath())
         {
             RootedDirectoryPath parent = rootPath.Directory();
-            RootedPath expectedRealpath = RootedDirectoryPath
-                .FromPath(fileSystem.Realpath(parent.AsPath()))
+            RootedPath expectedRealpath = TsPathApi
+                .RootedDirectoryPathFromPath(fileSystem.Realpath(parent.AsPath()))
                 .ResolveDirectory(rootPath.BaseName())
                 .AsPath();
             if (!Equivalent(rootRealpath, expectedRealpath))

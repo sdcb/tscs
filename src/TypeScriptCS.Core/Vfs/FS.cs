@@ -1,7 +1,10 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/vfs/vfs.go.
 // Apache-2.0 modifications: translated the Go filesystem contract, entries,
-// directory entry, file information, and walk callback types to C#.
+// directory entry, file information, and walk callback types to C# using the
+// shared TypeScriptCS.TsPath rooted path and case-sensitivity contracts.
+
+using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Vfs;
 

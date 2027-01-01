@@ -2,9 +2,11 @@
 // tsc/internal/vfs/vfs.go, walkdir.go, vfs_test.go, and walkdir_test.go,
 // plus Go standard-library io/fs FileMode and sentinel error behavior.
 // Apache-2.0 modifications: standalone executable verifier for the real
-// TypeScriptCS.Core Vfs slice, using an in-memory FS test double.
+// TypeScriptCS.Core Vfs slice and real TsPath dependency, using an in-memory
+// FS test double.
 
 using System.Text;
+using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
 using VfsFileInfo = TypeScriptCS.Vfs.FileInfo;
 using VfsFileMode = TypeScriptCS.Vfs.FileMode;
@@ -110,41 +112,41 @@ internal static class Program
     private static void CaseSensitivityAndPaths()
     {
         Check(CaseSensitivity.CaseInsensitive.IsCaseInsensitive(), "zero sensitivity is insensitive");
-        Check((byte)CaseSensitivity.CaseInsensitive == 0, "case-insensitive numeric value");
-        Check((byte)CaseSensitivity.CaseSensitive == 1, "case-sensitive numeric value");
+        Check(CaseSensitivity.CaseInsensitive.Value == 0, "case-insensitive numeric value");
+        Check(CaseSensitivity.CaseSensitive.Value == 1, "case-sensitive numeric value");
         Check(CaseSensitivity.CaseSensitive.IsCaseSensitive(), "case-sensitive predicate");
-        Check(CaseSensitivity.CaseInsensitive.String() == "false", "insensitive string");
-        Check(CaseSensitivity.CaseSensitive.String() == "true", "sensitive string");
-        Check(((CaseSensitivity)2).String() == "unknown", "unknown string");
+        Check(CaseSensitivity.CaseInsensitive.ToString() == "false", "insensitive string");
+        Check(CaseSensitivity.CaseSensitive.ToString() == "true", "sensitive string");
+        Check(new CaseSensitivity(2).ToString() == "unknown", "unknown string");
 
-        Check(CaseSensitivity.CaseSensitive.ComparePaths((RootedPath)"/root/A", (RootedPath)"/root/a") < 0, "sensitive compare");
-        Check(CaseSensitivity.CaseInsensitive.ComparePaths((RootedPath)"/root/A", (RootedPath)"/root/a") == 0, "insensitive compare");
-        Check(CaseSensitivity.CaseSensitive.ComparePaths((RootedPath)"C:/root", (RootedPath)"c:/root") == 0, "roots compare insensitively");
-        Check(CaseSensitivity.CaseInsensitive.ComparePaths(default, (RootedPath)"/x") == -1, "empty path sorts first");
-        Check(CaseSensitivity.CaseInsensitive.ComparePaths((RootedPath)"/", (RootedPath)"C:/") != 0, "different roots differ");
+        Check(CaseSensitivity.CaseSensitive.ComparePaths(new RootedPath("/root/A"), new RootedPath("/root/a")) < 0, "sensitive compare");
+        Check(CaseSensitivity.CaseInsensitive.ComparePaths(new RootedPath("/root/A"), new RootedPath("/root/a")) == 0, "insensitive compare");
+        Check(CaseSensitivity.CaseSensitive.ComparePaths(new RootedPath("C:/root"), new RootedPath("c:/root")) == 0, "roots compare insensitively");
+        Check(CaseSensitivity.CaseInsensitive.ComparePaths(default, new RootedPath("/x")) == -1, "empty path sorts first");
+        Check(CaseSensitivity.CaseInsensitive.ComparePaths(new RootedPath("/"), new RootedPath("C:/")) != 0, "different roots differ");
 
         const string dynamicRoot = "^/~ts-uri~/scheme/authority";
-        Check(CaseSensitivity.CaseInsensitive.ComparePaths((RootedPath)dynamicRoot, (RootedPath)(dynamicRoot + "/")) == 0, "dynamic root canonical slash");
-        Check(CaseSensitivity.CaseInsensitive.PathKey((RootedPath)dynamicRoot) ==
-              CaseSensitivity.CaseSensitive.PathKey((RootedPath)(dynamicRoot + "/")), "dynamic path key is case-sensitive canonical");
+        Check(CaseSensitivity.CaseInsensitive.ComparePaths(new RootedPath(dynamicRoot), new RootedPath(dynamicRoot + "/")) == 0, "dynamic root canonical slash");
+        Check(CaseSensitivity.CaseInsensitive.PathKey(new RootedPath(dynamicRoot)) ==
+              CaseSensitivity.CaseSensitive.PathKey(new RootedPath(dynamicRoot + "/")), "dynamic path key is case-sensitive canonical");
 
-        PathKey insensitiveKey = CaseSensitivity.CaseInsensitive.PathKey((RootedPath)"/Root/File.TS");
-        Check(insensitiveKey == CaseSensitivity.CaseInsensitive.PathKey((RootedPath)"/root/file.ts"), "insensitive keys match");
-        Check(insensitiveKey.GetHashCode() == CaseSensitivity.CaseInsensitive.PathKey((RootedPath)"/root/file.ts").GetHashCode(), "equal keys share hash");
-        Check(CaseSensitivity.CaseSensitive.PathKey((RootedPath)"/Root/File.TS") !=
-              CaseSensitivity.CaseSensitive.PathKey((RootedPath)"/root/file.ts"), "sensitive keys preserve case");
+        PathKey insensitiveKey = CaseSensitivity.CaseInsensitive.PathKey(new RootedPath("/Root/File.TS"));
+        Check(insensitiveKey == CaseSensitivity.CaseInsensitive.PathKey(new RootedPath("/root/file.ts")), "insensitive keys match");
+        Check(insensitiveKey.GetHashCode() == CaseSensitivity.CaseInsensitive.PathKey(new RootedPath("/root/file.ts")).GetHashCode(), "equal keys share hash");
+        Check(CaseSensitivity.CaseSensitive.PathKey(new RootedPath("/Root/File.TS")) !=
+              CaseSensitivity.CaseSensitive.PathKey(new RootedPath("/root/file.ts")), "sensitive keys preserve case");
         Check(CaseSensitivity.CaseInsensitive.Canonicalize("A\u0130B\u00C9") == "a\u0130b\u00E9", "Unicode filename lowering");
 
-        RootedPath posix = "/root/a.ts";
-        (RootedDirectoryPath prefix, string relative) = posix.RootAndRelativePath();
+        RootedPath posix = new("/root/a.ts");
+        (RootedDirectoryPath prefix, string relative) = new RootedFilePath(posix.AsString()).RootAndRelativePath();
         Check(prefix.AsString() == "/", "POSIX root prefix");
         Check(relative == "root/a.ts", "POSIX relative suffix");
         Check(posix.Directory().AsString() == "/root", "POSIX directory");
         Check(posix.BaseName() == "a.ts", "POSIX base name");
-        Check(((RootedPath)"C:/root/a.ts").RootAndRelativePath().Root.AsString() == "C:/", "DOS root prefix");
-        Check(((RootedPath)"/").BaseName() == string.Empty, "root has no base name");
+        Check(new RootedFilePath("C:/root/a.ts").RootAndRelativePath().Root.AsString() == "C:/", "DOS root prefix");
+        Check(new RootedPath("/").BaseName() == string.Empty, "root has no base name");
 
-        RootedDirectoryPath root = "/root";
+        RootedDirectoryPath root = new("/root");
         Check(root.ResolveFile("a.ts").AsString() == "/root/a.ts", "resolve relative file");
         Check(root.ResolveDirectory("dir").AsString() == "/root/dir", "resolve relative directory");
         Check(root.ResolveFile("C:/foreign.ts").AsString() == "C:/foreign.ts", "rooted file replaces directory");
@@ -181,8 +183,8 @@ internal static class Program
         fileSystem.AddFile("/root/dir/b.ts");
         fileSystem.AddFile("/root/link/hidden.ts");
         fileSystem.AddFile("/target/hidden.ts");
-        fileSystem.Realpaths["/root/link"] = "/target";
-        fileSystem.Realpaths["/root/link/hidden.ts"] = "/target/hidden.ts";
+        fileSystem.Realpaths["/root/link"] = new RootedPath("/target");
+        fileSystem.Realpaths["/root/link/hidden.ts"] = new RootedPath("/target/hidden.ts");
         fileSystem.EntriesOverride = path =>
         {
             Entries entries = fileSystem.BaseEntries(path);
@@ -198,7 +200,7 @@ internal static class Program
         var paths = new List<string>();
         var names = new List<string>();
         var modes = new List<VfsFileMode>();
-        Exception? error = Vfs.WalkDir(fileSystem, "/root", (path, entry, err) =>
+        Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/root"), (path, entry, err) =>
         {
             Check(err is null, "valid tree callback error is nil");
             Check(entry is not null, "valid tree callback entry is non-null");
@@ -234,10 +236,10 @@ internal static class Program
         var fileSystem = new MemoryFileSystem { SymlinkMetadataAvailable = false };
         fileSystem.AddFile("/root/link/hidden.ts");
         fileSystem.AddFile("/target/hidden.ts");
-        fileSystem.Realpaths["/root/link"] = "/target";
+        fileSystem.Realpaths["/root/link"] = new RootedPath("/target");
 
         var paths = new List<string>();
-        Exception? error = Vfs.WalkDir(fileSystem, "/root/link", (path, entry, err) =>
+        Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/root/link"), (path, entry, err) =>
         {
             Check(err is null, "root symlink callback has no error");
             Check(entry!.Type() == VfsFileMode.Symlink, "root symlink entry type");
@@ -254,12 +256,12 @@ internal static class Program
         var fileSystem = new MemoryFileSystem { SymlinkMetadataAvailable = false };
         fileSystem.AddFile("/target/file.ts");
         fileSystem.StatOverride = path => path.AsString() == "/root/link.ts"
-            ? fileSystem.BaseStat("/target/file.ts")
+            ? fileSystem.BaseStat(new RootedPath("/target/file.ts"))
             : fileSystem.BaseStat(path);
-        fileSystem.Realpaths["/root/link.ts"] = "/target/file.ts";
+        fileSystem.Realpaths["/root/link.ts"] = new RootedPath("/target/file.ts");
 
         int calls = 0;
-        Exception? error = Vfs.WalkDir(fileSystem, "/root/link.ts", (path, entry, err) =>
+        Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/root/link.ts"), (path, entry, err) =>
         {
             calls++;
             Check(err is null && entry is not null, "root file symlink is reported");
@@ -282,7 +284,7 @@ internal static class Program
         directoryFs.AddFile("/root/a/hidden.ts");
         directoryFs.AddFile("/root/b.ts");
         var paths = new List<string>();
-        Exception? error = Vfs.WalkDir(directoryFs, "/root", (path, _, err) =>
+        Exception? error = Vfs.WalkDir(directoryFs, new RootedPath("/root"), (path, _, err) =>
         {
             Check(err is null, "SkipDir callback error is nil");
             paths.Add(path.AsString());
@@ -295,7 +297,7 @@ internal static class Program
         allFs.AddFile("/root/a.ts");
         allFs.AddFile("/root/b.ts");
         paths.Clear();
-        error = Vfs.WalkDir(allFs, "/root", (path, _, _) =>
+        error = Vfs.WalkDir(allFs, new RootedPath("/root"), (path, _, _) =>
         {
             paths.Add(path.AsString());
             return path.AsString() == "/root/a.ts" ? Errors.SkipAll : null;
@@ -303,18 +305,18 @@ internal static class Program
         Check(error is null, "SkipAll is consumed");
         Check(paths.SequenceEqual(["/root", "/root/a.ts"]), "SkipAll stops remaining traversal");
 
-        error = Vfs.WalkDir(allFs, "/root", (_, _, _) => new VfsError("wrapped", Errors.SkipAll));
+        error = Vfs.WalkDir(allFs, new RootedPath("/root"), (_, _, _) => new VfsError("wrapped", Errors.SkipAll));
         Check(error is null, "wrapped SkipAll is consumed");
 
         var rootFileFs = new MemoryFileSystem();
         rootFileFs.AddFile("/root.ts");
-        error = Vfs.WalkDir(rootFileFs, "/root.ts", (_, _, _) => Errors.SkipDir);
+        error = Vfs.WalkDir(rootFileFs, new RootedPath("/root.ts"), (_, _, _) => Errors.SkipDir);
         Check(error is null, "SkipDir for root file is consumed");
 
         var rootDirFs = new MemoryFileSystem();
         rootDirFs.AddFile("/root/a.ts");
         paths.Clear();
-        error = Vfs.WalkDir(rootDirFs, "/root", (path, _, _) =>
+        error = Vfs.WalkDir(rootDirFs, new RootedPath("/root"), (path, _, _) =>
         {
             paths.Add(path.AsString());
             return Errors.SkipDir;
@@ -322,7 +324,7 @@ internal static class Program
         Check(error is null && paths.SequenceEqual(["/root"]), "SkipDir for root directory consumes the walk");
 
         paths.Clear();
-        error = Vfs.WalkDir(rootDirFs, "/root", (path, _, _) =>
+        error = Vfs.WalkDir(rootDirFs, new RootedPath("/root"), (path, _, _) =>
         {
             paths.Add(path.AsString());
             return path.AsString() == "/root/a.ts" ? Errors.SkipDir : null;
@@ -334,7 +336,7 @@ internal static class Program
         var errorFs = new MemoryFileSystem();
         errorFs.AddFile("/root/a/hidden.ts");
         errorFs.AddFile("/root/b.ts");
-        error = Vfs.WalkDir(errorFs, "/root", (path, _, err) =>
+        error = Vfs.WalkDir(errorFs, new RootedPath("/root"), (path, _, err) =>
         {
             Check(err is null, "ordinary error callback receives no ambient error");
             paths.Add(path.AsString());
@@ -350,7 +352,7 @@ internal static class Program
         foreach (Exception sentinel in new[] { Errors.SkipDir, Errors.SkipAll, new VfsError("wrapped", Errors.SkipAll) })
         {
             int calls = 0;
-            Exception? error = Vfs.WalkDir(fileSystem, "/missing", (path, entry, err) =>
+            Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/missing"), (path, entry, err) =>
             {
                 calls++;
                 Check(path.AsString() == "/missing", "missing root path");
@@ -362,14 +364,14 @@ internal static class Program
         }
 
         var failure = new InvalidOperationException("probe failure");
-        Exception? propagated = Vfs.WalkDir(fileSystem, "/missing", (_, _, err) =>
+        Exception? propagated = Vfs.WalkDir(fileSystem, new RootedPath("/missing"), (_, _, err) =>
         {
             Check(ReferenceEquals(err, Errors.ErrNotExist), "callback can replace missing root error");
             return failure;
         });
         Check(ReferenceEquals(propagated, failure), "normal callback error is propagated by identity");
 
-        Exception? returnedMissing = Vfs.WalkDir(fileSystem, "/missing", (_, _, err) => err);
+        Exception? returnedMissing = Vfs.WalkDir(fileSystem, new RootedPath("/missing"), (_, _, err) => err);
         Check(ReferenceEquals(returnedMissing, Errors.ErrNotExist), "returning ErrNotExist propagates it");
     }
 
@@ -377,7 +379,7 @@ internal static class Program
     {
         var plainFs = new MemoryFileSystem();
         plainFs.AddFile("/root/dir/file.ts");
-        Exception? error = Vfs.WalkDir(plainFs, "/root", (_, _, err) => err);
+        Exception? error = Vfs.WalkDir(plainFs, new RootedPath("/root"), (_, _, err) => err);
         Check(error is null, "metadata walk succeeds");
         Check(plainFs.RealpathCalls.SequenceEqual(["/root", "/"]), "symlink metadata avoids nested Realpath calls");
 
@@ -385,7 +387,7 @@ internal static class Program
         linkFs.AddFile("/root/link/hidden.ts");
         linkFs.SymlinkPaths.Add("/root/link");
         var paths = new List<string>();
-        error = Vfs.WalkDir(linkFs, "/root", (path, entry, err) =>
+        error = Vfs.WalkDir(linkFs, new RootedPath("/root"), (path, entry, err) =>
         {
             Check(err is null, "metadata symlink callback has no error");
             paths.Add(path.AsString());
@@ -406,7 +408,7 @@ internal static class Program
         var fileSystem = new MemoryFileSystem();
         fileSystem.AddFile("/root/a.ts", "abc");
         VfsFileInfo? rootInfo = null;
-        Exception? error = Vfs.WalkDir(fileSystem, "/root", (path, entry, err) =>
+        Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/root"), (path, entry, err) =>
         {
             Check(err is null, "Info callback has no error");
             (VfsFileInfo? info, Exception? infoError) = entry!.Info();
@@ -433,7 +435,7 @@ internal static class Program
             ? missingInfoFs.BaseStat(path)
             : null;
         bool checkedMissing = false;
-        error = Vfs.WalkDir(missingInfoFs, "/root", (path, entry, err) =>
+        error = Vfs.WalkDir(missingInfoFs, new RootedPath("/root"), (path, entry, err) =>
         {
             Check(err is null, "missing child Info walk callback error");
             if (path.AsString() == "/root/dir")
@@ -457,7 +459,7 @@ internal static class Program
         fileSystem.AddFile("/root/\U00010000.ts");
 
         var paths = new List<string>();
-        Exception? error = Vfs.WalkDir(fileSystem, "/root", (path, _, err) =>
+        Exception? error = Vfs.WalkDir(fileSystem, new RootedPath("/root"), (path, _, err) =>
         {
             Check(err is null, "UTF-8 ordering callback error");
             paths.Add(path.AsString());
@@ -502,7 +504,7 @@ internal sealed class MemoryFileSystem : FS
 {
     private readonly Dictionary<string, DateTimeOffset> _modifiedTimes = new(StringComparer.Ordinal);
 
-    public CaseSensitivity Sensitivity { get; set; } = TypeScriptCS.Vfs.CaseSensitivity.CaseSensitive;
+    public CaseSensitivity Sensitivity { get; set; } = TypeScriptCS.TsPath.CaseSensitivity.CaseSensitive;
 
     public Dictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
 
@@ -548,7 +550,7 @@ internal sealed class MemoryFileSystem : FS
 
     public MemoryFileSystem AddDirectory(string path)
     {
-        RootedDirectoryPath current = path;
+        RootedDirectoryPath current = new(path);
         while (current.AsString().Length > 0)
         {
             if (!Directories.Add(current.AsString()))
