@@ -14,11 +14,14 @@ directory planning from `internal/tsoptions/wildcarddirectories.go`.
 
 - `ProjectLoader.GetParsedCommandLineOfConfigFile` and
   `GetParsedCommandLineOfConfigFilePath` read a config file and return either
-  `null` plus the read diagnostic, or a `ParsedProjectCommandLine`.
+  `null` plus the read diagnostic, or a `ParsedProjectCommandLine`. Their full
+  overloads accept upstream-shaped `existingOptions` and wrapped
+  `existingOptionsRaw` values.
 - `ProjectLoader.ParseJsonSourceFileConfigFileContent` loads an already parsed
   `TsConfigSourceFile`, preserving source parse diagnostics separately from the
-  project-loading diagnostics.
-- `ProjectLoader.ParseJsonConfigFileContent` loads a normalized raw JSON object.
+  project-loading diagnostics, and accepts existing command-line options.
+- `ProjectLoader.ParseJsonConfigFileContent` loads a normalized raw JSON object;
+  its full overload applies existing command-line compiler options.
 
 The worker delegates raw JSONC conversion, option conversion, inherited compiler
 options, `extends` resolution, and `${configDir}` materialization to
@@ -35,6 +38,12 @@ and wildcard watch directories.
 - Inherited `include`, `exclude`, and `files` specs keep their defining config's
   location while compiler options keep upstream override and explicit-null
   semantics.
+- Existing command-line options override non-default config fields in upstream
+  generated field order. Explicit nulls in `existingOptionsRaw.compilerOptions`
+  reset fields to their upstream defaults, and `ConfigFilePath` is restored to
+  the loaded config path after the merge. The merge accepts either the shared
+  ordered map or the command-line option ordered map as the raw compiler-options
+  payload.
 - Project references preserve absent versus explicit-empty arrays, original path
   spelling, circular intent, empty/network/type diagnostics, and `tsconfig.json`
   resolution.
@@ -47,10 +56,9 @@ and wildcard watch directories.
 
 ## Slice boundary
 
-The entry points currently have no pre-existing command-line compiler-options
-parameter. Upstream `existingOptions` / `existingOptionsRaw` overlays require the
-generated `mergeCompilerOptionFields` table from
-`internal/tsoptions/options_generated.go`, which is not exposed by the current
-`TsOptions` option slice. Package-style `extends` resolution likewise depends on
-the unported module resolver. Content mappers, output-name helpers,
-`PossiblyMatchesFileName`, and `ParsedBuildCommandLine` are outside this slice.
+`CompilerOptionsMerge.g.cs` is generated from the pinned
+`mergeCompilerOptionFields` table in
+`.reference/TypeScript/tsc/internal/tsoptions/options_generated.go`. Package-style
+`extends` resolution still depends on the unported module resolver. Content
+mappers, output-name helpers, `PossiblyMatchesFileName`, and
+`ParsedBuildCommandLine` are outside this slice.

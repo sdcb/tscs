@@ -68,8 +68,26 @@ type orderedValue struct {
 }
 
 type corpusArgument struct {
-	Label string
-	Root  string
+	Label           string
+	Root            string
+	Config          string
+	ExistingOptions bool
+	CommandLine     []string
+	RawNullOptions  []string
+}
+
+type caseManifest struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	Cases         []manifestCase `json:"cases"`
+}
+
+type manifestCase struct {
+	Label           string   `json:"label"`
+	Root            string   `json:"root"`
+	Config          string   `json:"config"`
+	ExistingOptions bool     `json:"existingOptions"`
+	CommandLine     []string `json:"commandLine"`
+	RawNullOptions  []string `json:"rawNullOptions"`
 }
 
 type options struct {
@@ -163,7 +181,21 @@ func parseOptions(args []string) (options, error) {
 			if !ok || !validLabel(label) || root == "" {
 				return result, fmt.Errorf("invalid --corpus value %q; expected label=root", args[index])
 			}
-			result.corpora = append(result.corpora, corpusArgument{Label: label, Root: root})
+			result.corpora = append(result.corpora, corpusArgument{
+				Label:  label,
+				Root:   root,
+				Config: "tsconfig.json",
+			})
+		case "--case-manifest":
+			if index+1 >= len(args) {
+				return result, fmt.Errorf("missing value for --case-manifest")
+			}
+			index++
+			manifestCorpora, err := loadCaseManifest(args[index])
+			if err != nil {
+				return result, err
+			}
+			result.corpora = append(result.corpora, manifestCorpora...)
 		case "--report-dir":
 			if index+1 >= len(args) {
 				return result, fmt.Errorf("missing value for --report-dir")
@@ -198,8 +230,57 @@ func parseOptions(args []string) (options, error) {
 	if len(result.corpora) == 0 {
 		return result, fmt.Errorf("at least one --corpus label=root is required")
 	}
+	seenLabels := make(map[string]struct{}, len(result.corpora))
+	for _, corpus := range result.corpora {
+		if _, exists := seenLabels[corpus.Label]; exists {
+			return result, fmt.Errorf("duplicate corpus label %q", corpus.Label)
+		}
+		seenLabels[corpus.Label] = struct{}{}
+	}
 	if result.reportDir == "" {
 		result.reportDir = filepath.Join("artifacts", "reports")
+	}
+	return result, nil
+}
+
+func loadCaseManifest(path string) ([]corpusArgument, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read case manifest: %w", err)
+	}
+	var manifest caseManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("decode case manifest: %w", err)
+	}
+	if manifest.SchemaVersion != 1 {
+		return nil, fmt.Errorf("unsupported case manifest schemaVersion %d", manifest.SchemaVersion)
+	}
+	manifestDir := filepath.Dir(path)
+	result := make([]corpusArgument, 0, len(manifest.Cases))
+	for _, item := range manifest.Cases {
+		if !validLabel(item.Label) || item.Root == "" {
+			return nil, fmt.Errorf("invalid manifest case label=%q root=%q", item.Label, item.Root)
+		}
+		root := item.Root
+		if !filepath.IsAbs(root) {
+			root = filepath.Join(manifestDir, root)
+		}
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
+		config := item.Config
+		if config == "" {
+			config = "tsconfig.json"
+		}
+		result = append(result, corpusArgument{
+			Label:           item.Label,
+			Root:            root,
+			Config:          config,
+			ExistingOptions: item.ExistingOptions,
+			CommandLine:     item.CommandLine,
+			RawNullOptions:  item.RawNullOptions,
+		})
 	}
 	return result, nil
 }
@@ -227,7 +308,20 @@ func compareCorpus(opts options, corpus corpusArgument) corpusSummary {
 		CSharpSnapshot: corpus.Label + ".csharp.json",
 		Differences:    []difference{},
 	}
-	probeArgs := []string{"--root", corpus.Root, "--config", "tsconfig.json"}
+	config := corpus.Config
+	if config == "" {
+		config = "tsconfig.json"
+	}
+	probeArgs := []string{"--root", corpus.Root, "--config", config}
+	if corpus.ExistingOptions || len(corpus.CommandLine) != 0 || len(corpus.RawNullOptions) != 0 {
+		probeArgs = append(probeArgs, "--existing-options")
+		for _, argument := range corpus.CommandLine {
+			probeArgs = append(probeArgs, "--command-line", argument)
+		}
+		for _, option := range corpus.RawNullOptions {
+			probeArgs = append(probeArgs, "--raw-null-option", option)
+		}
+	}
 	goOutput, goStderr, goExit := runProbe(opts.goProbe, nil, probeArgs, opts.timeout)
 	csharpArgs := append(append([]string{}, opts.csharpArgs...), probeArgs...)
 	csharpOutput, csharpStderr, csharpExit := runProbe(opts.csharpProbe, csharpArgs, nil, opts.timeout)

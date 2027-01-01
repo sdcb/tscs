@@ -11,6 +11,7 @@ param(
     [int]$MaxDiffs = 20,
     [int]$TimeoutSeconds = 120,
     [switch]$SkipManifestCheck,
+    [switch]$SkipControlled,
     [switch]$SkipBuild
 )
 
@@ -181,6 +182,10 @@ else {
 foreach ($label in $selectedLabels) {
     [void]$runArguments.Add('--corpus')
     [void]$runArguments.Add("$label=$($roots[$label])")
+}
+if ($Corpus -eq 'all' -and -not $SkipControlled) {
+    [void]$runArguments.Add('--case-manifest')
+    [void]$runArguments.Add((Join-Path $projectCorpusRoot 'controlled-cases.json'))
 }
 [void]$runArguments.Add('--report-dir')
 [void]$runArguments.Add($reportRoot)

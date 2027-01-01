@@ -1,0 +1,9 @@
+{
+  "extends": "./base/tsconfig.base.json",
+  "compilerOptions": {
+    "strict": false,
+    "target": "es2020",
+    "declarationDir": null
+  },
+  "files": ["main.ts"]
+}

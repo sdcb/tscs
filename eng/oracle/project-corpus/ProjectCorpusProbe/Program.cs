@@ -8,6 +8,7 @@ using System.Text.Json;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
+using TypeScriptCS.TsOptions;
 using TypeScriptCS.TsOptions.Config;
 using TypeScriptCS.TsOptions.Projects;
 using TypeScriptCS.TsPath;
@@ -19,20 +20,59 @@ namespace TypeScriptCS.ProjectCorpusProbe;
 
 internal static class Program
 {
+    private sealed record ProbeArguments(
+        string Root,
+        string Config,
+        bool ExistingOptions,
+        string[] CommandLine,
+        string[] RawNullOptions);
+
     private static int Main(string[] args)
     {
         try
         {
-            (string rootArgument, string configArgument) = ParseArguments(args);
-            string normalizedRoot = TsPathUtil.NormalizeSlashes(rootArgument).TrimEnd('/');
+            ProbeArguments probeArguments = ParseArguments(args);
+            string normalizedRoot = TsPathUtil.NormalizeSlashes(probeArguments.Root).TrimEnd('/');
             RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(normalizedRoot);
-            RootedFilePath configFileName = rootDirectory.ResolveFile(configArgument);
+            RootedFilePath configFileName = rootDirectory.ResolveFile(probeArguments.Config);
             string root = rootDirectory.AsString().TrimEnd('/');
 
             FS fs = OsVfs.FS();
             var host = new DefaultParseConfigHost(fs);
+            CompilerOptions? existingOptions = null;
+            OrderedMap<string, object?>? existingOptionsRaw = null;
+            if (probeArguments.ExistingOptions)
+            {
+                ParsedCommandLine commandLine = CommandLineParser.ParseCommandLine(
+                    probeArguments.CommandLine,
+                    fs,
+                    rootDirectory);
+                existingOptions = commandLine.CompilerOptions;
+                var compilerOptionsRaw = new OrderedMap<string, object?>();
+                if (commandLine.Raw is not null)
+                {
+                    foreach (KeyValuePair<string, object?> entry in commandLine.Raw.Entries)
+                    {
+                        compilerOptionsRaw.Set(entry.Key, entry.Value);
+                    }
+                }
+
+                foreach (string key in probeArguments.RawNullOptions)
+                {
+                    compilerOptionsRaw.Set(key, null);
+                }
+
+                existingOptionsRaw = new OrderedMap<string, object?>();
+                existingOptionsRaw.Set("compilerOptions", compilerOptionsRaw);
+            }
+
             (ParsedProjectCommandLine? parsed, Diagnostic[] entryErrors) =
-                ProjectLoader.GetParsedCommandLineOfConfigFile(configFileName, host);
+                ProjectLoader.GetParsedCommandLineOfConfigFile(
+                    configFileName,
+                    existingOptions,
+                    existingOptionsRaw,
+                    host,
+                    null);
 
             using Stream stdout = Console.OpenStandardOutput();
             using (var writer = new Utf8JsonWriter(stdout, new JsonWriterOptions
@@ -55,10 +95,13 @@ internal static class Program
         }
     }
 
-    private static (string Root, string Config) ParseArguments(string[] args)
+    private static ProbeArguments ParseArguments(string[] args)
     {
         string? root = null;
         string? config = null;
+        bool existingOptions = false;
+        var commandLine = new List<string>();
+        var rawNullOptions = new List<string>();
         for (int index = 0; index < args.Length; index++)
         {
             switch (args[index])
@@ -69,13 +112,27 @@ internal static class Program
                 case "--config" when index + 1 < args.Length && config is null:
                     config = args[++index];
                     break;
+                case "--existing-options":
+                    existingOptions = true;
+                    break;
+                case "--command-line" when index + 1 < args.Length:
+                    commandLine.Add(args[++index]);
+                    break;
+                case "--raw-null-option" when index + 1 < args.Length:
+                    rawNullOptions.Add(args[++index]);
+                    break;
                 default:
-                    throw new ArgumentException("Usage: ProjectCorpusProbe --root <directory> --config <project-relative-config>");
+                    throw new ArgumentException(
+                        "Usage: ProjectCorpusProbe --root <directory> --config <project-relative-config> [--existing-options] [--command-line <arg>]... [--raw-null-option <name>]...");
             }
         }
 
-        return (root ?? throw new ArgumentException("Missing --root."),
-            config ?? throw new ArgumentException("Missing --config."));
+        return new ProbeArguments(
+            root ?? throw new ArgumentException("Missing --root."),
+            config ?? throw new ArgumentException("Missing --config."),
+            existingOptions,
+            commandLine.ToArray(),
+            rawNullOptions.ToArray());
     }
 
     private static void WriteSnapshot(

@@ -1,0 +1,12 @@
+{
+  "description": "中文",
+  "include": ["src/**/*"],
+  "references": [
+    { "path": "lib" },
+    { "path": "tools/project.json", "circular": true },
+    { "path": "" },
+    { "path": 42 },
+    { "path": "//server/share/project" },
+    { "path": "cycle", "circular": "yes" }
+  ]
+}

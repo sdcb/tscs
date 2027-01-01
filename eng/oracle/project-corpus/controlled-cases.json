@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "label": "controlled-references",
+      "root": "controlled-cases/references",
+      "config": "tsconfig.json"
+    },
+    {
+      "label": "controlled-inheritance",
+      "root": "controlled-cases/inheritance",
+      "config": "tsconfig.json"
+    },
+    {
+      "label": "controlled-diagnostics",
+      "root": "controlled-cases/diagnostics",
+      "config": "tsconfig.json"
+    },
+    {
+      "label": "controlled-existing-options",
+      "root": "controlled-cases/existing-options",
+      "config": "tsconfig.json",
+      "existingOptions": true,
+      "commandLine": [
+        "--strict", "false",
+        "--target", "es2020",
+        "--module", "commonjs",
+        "--jsx", "react-jsx",
+        "--outDir", "cli-dist",
+        "--declarationDir", "cli-types",
+        "--sourceMap",
+        "--lib", "es2022,dom",
+        "--types", "node"
+      ]
+    },
+    {
+      "label": "controlled-existing-null-overrides",
+      "root": "controlled-cases/existing-null-overrides",
+      "config": "tsconfig.json",
+      "existingOptions": true,
+      "commandLine": [
+        "--strict", "false",
+        "--outDir", "cli-dist",
+        "--declarationDir", "cli-types",
+        "--sourceMap", "false",
+        "--customConditions", "null",
+        "--rootDirs", "null"
+      ],
+      "rawNullOptions": ["strict", "outDir", "declarationDir", "sourceMap"]
+    }
+  ]
+}

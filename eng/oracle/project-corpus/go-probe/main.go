@@ -130,6 +130,14 @@ type projectSnapshot struct {
 	Raw                           any                        `json:"raw"`
 }
 
+type probeArguments struct {
+	Root            string
+	Config          string
+	ExistingOptions bool
+	CommandLine     []string
+	RawNullOptions  []string
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "project-corpus-go-probe:", err)
@@ -138,17 +146,32 @@ func main() {
 }
 
 func run() error {
-	rootArg, configArg, err := parseArguments(os.Args[1:])
+	args, err := parseArguments(os.Args[1:])
 	if err != nil {
 		return err
 	}
-	rootText := strings.TrimRight(tspath.NormalizeSlashes(rootArg), "/")
+	rootText := strings.TrimRight(tspath.NormalizeSlashes(args.Root), "/")
 	rootDir := tspath.RootedDirectoryPathFromAbsolute(rootText)
-	configFileName := rootDir.ResolveFile(configArg)
+	configFileName := rootDir.ResolveFile(args.Config)
 	root := strings.TrimRight(rootDir.AsString(), "/")
 	fs := osvfs.FS()
 	host := tsoptions.NewDefaultParseConfigHost(fs)
-	parsed, entryErrors := tsoptions.GetParsedCommandLineOfConfigFile(configFileName, nil, nil, host, nil)
+	var existingOptions *core.CompilerOptions
+	var existingOptionsRaw *collections.OrderedMap[string, any]
+	if args.ExistingOptions {
+		commandLine := tsoptions.ParseCommandLine(args.CommandLine, fs, rootDir)
+		existingOptions = commandLine.CompilerOptions()
+		raw, ok := commandLine.Raw.(*collections.OrderedMap[string, any])
+		if !ok || raw == nil {
+			raw = collections.NewOrderedMapWithSizeHint[string, any](0)
+		}
+		for _, key := range args.RawNullOptions {
+			raw.Set(key, nil)
+		}
+		existingOptionsRaw = collections.NewOrderedMapWithSizeHint[string, any](1)
+		existingOptionsRaw.Set("compilerOptions", raw)
+	}
+	parsed, entryErrors := tsoptions.GetParsedCommandLineOfConfigFile(configFileName, existingOptions, existingOptionsRaw, host, nil)
 
 	result := projectSnapshot{
 		SchemaVersion:          1,
@@ -221,30 +244,44 @@ func run() error {
 	return nil
 }
 
-func parseArguments(args []string) (string, string, error) {
-	var root, config string
+func parseArguments(args []string) (probeArguments, error) {
+	result := probeArguments{}
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--root":
-			if index+1 >= len(args) || root != "" {
-				return "", "", fmt.Errorf("missing or duplicate --root")
+			if index+1 >= len(args) || result.Root != "" {
+				return probeArguments{}, fmt.Errorf("missing or duplicate --root")
 			}
 			index++
-			root = args[index]
+			result.Root = args[index]
 		case "--config":
-			if index+1 >= len(args) || config != "" {
-				return "", "", fmt.Errorf("missing or duplicate --config")
+			if index+1 >= len(args) || result.Config != "" {
+				return probeArguments{}, fmt.Errorf("missing or duplicate --config")
 			}
 			index++
-			config = args[index]
+			result.Config = args[index]
+		case "--existing-options":
+			result.ExistingOptions = true
+		case "--command-line":
+			if index+1 >= len(args) {
+				return probeArguments{}, fmt.Errorf("missing value for --command-line")
+			}
+			index++
+			result.CommandLine = append(result.CommandLine, args[index])
+		case "--raw-null-option":
+			if index+1 >= len(args) {
+				return probeArguments{}, fmt.Errorf("missing value for --raw-null-option")
+			}
+			index++
+			result.RawNullOptions = append(result.RawNullOptions, args[index])
 		default:
-			return "", "", fmt.Errorf("unknown argument %q", args[index])
+			return probeArguments{}, fmt.Errorf("unknown argument %q", args[index])
 		}
 	}
-	if root == "" || config == "" {
-		return "", "", fmt.Errorf("usage: go-probe --root <directory> --config <project-relative-config>")
+	if result.Root == "" || result.Config == "" {
+		return probeArguments{}, fmt.Errorf("usage: go-probe --root <directory> --config <project-relative-config> [--existing-options] [--command-line <arg>]... [--raw-null-option <name>]...")
 	}
-	return root, config, nil
+	return result, nil
 }
 
 func collectCompilerOptions(options *core.CompilerOptions, root string) *compilerOptionsRecord {

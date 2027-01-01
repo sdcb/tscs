@@ -9,7 +9,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
+using TypeScriptCS.TsOptions;
 using TypeScriptCS.TsOptions.Config;
 using TypeScriptCS.TsOptions.Projects;
 using TypeScriptCS.TsPath;
@@ -24,6 +26,9 @@ internal sealed record OracleRequest(
     string Mode,
     string Config,
     string RawConfig,
+    bool ExistingOptions,
+    string[] CommandLine,
+    string[] RawNullOptions,
     string Root,
     string NormalizeRoot);
 
@@ -55,7 +60,18 @@ internal sealed record OracleSnapshot(
     int Strict,
     int AllowJs,
     int Target,
+    int Module,
+    int ModuleResolution,
+    int Jsx,
+    int StrictNullChecks,
+    int NoEmit,
+    int SourceMap,
     string OutDir,
+    string DeclarationDir,
+    string[]? RootDirs,
+    string[]? Lib,
+    string[]? Types,
+    string TsBuildInfoFile,
     string PathsBasePath,
     string ConfigFilePath,
     bool CompileOnSave);
@@ -65,7 +81,10 @@ internal sealed record DifferentialCase(
     string Mode,
     string Config,
     Dictionary<string, string> Files,
-    string RawConfig = "");
+    string RawConfig = "",
+    bool ExistingOptions = false,
+    string[]? CommandLine = null,
+    string[]? RawNullOptions = null);
 
 internal static class Program
 {
@@ -109,6 +128,9 @@ internal static class Program
                         item.Mode,
                         item.Config,
                         item.RawConfig,
+                        item.ExistingOptions,
+                        item.CommandLine ?? [],
+                        item.RawNullOptions ?? [],
                         projectRoot,
                         normalizeRoot);
                     csharpSnapshots.Add(RunCSharp(request));
@@ -379,6 +401,116 @@ internal static class Program
                     ["tsconfig.json"] = "{\n  \"compilerOptions\": { strict: true },\n  \"files\": []\n}",
                     ["a.ts"] = "export {};",
                 }),
+            new DifferentialCase(
+                "existing-cli-overrides-inherited-config",
+                "file",
+                "packages/app/tsconfig.json",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["base/tsconfig.base.json"] = """
+                        {
+                          "compilerOptions": {
+                            "strict": true,
+                            "target": "es2022",
+                            "outDir": "${configDir}/dist",
+                            "declarationDir": "types",
+                            "module": "esnext",
+                            "jsx": "react",
+                            "sourceMap": false,
+                            "lib": ["es2020"],
+                            "types": ["old"]
+                          },
+                          "include": ["shared/**/*"]
+                        }
+                        """,
+                    ["packages/app/tsconfig.json"] = """
+                        {
+                          "extends": "../../base/tsconfig.base",
+                          "files": ["main.ts"]
+                        }
+                        """,
+                    ["base/shared/a.ts"] = "export {};",
+                    ["packages/app/main.ts"] = "export {};",
+                },
+                ExistingOptions: true,
+                CommandLine:
+                [
+                    "--strict", "false",
+                    "--target", "es2020",
+                    "--outDir", "cli-dist",
+                    "--declarationDir", "cli-types",
+                    "--module", "commonjs",
+                    "--jsx", "react-jsx",
+                    "--sourceMap",
+                    "--strictNullChecks", "true",
+                    "--lib", "es2022,dom",
+                    "--types", "node",
+                ]),
+            new DifferentialCase(
+                "existing-cli-explicit-null-resets",
+                "file",
+                "tsconfig.json",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["tsconfig.json"] = """
+                        {
+                          "compilerOptions": {
+                            "strict": true,
+                            "target": "es2022",
+                            "module": "esnext",
+                            "outDir": "${configDir}/dist",
+                            "declarationDir": "types",
+                            "jsx": "react-jsx",
+                            "sourceMap": true,
+                            "lib": ["es2020"],
+                            "types": ["node"],
+                            "customConditions": ["from-config"],
+                            "rootDirs": ["${configDir}/src", "generated"]
+                          },
+                          "files": ["main.ts"]
+                        }
+                        """,
+                    ["main.ts"] = "export {};",
+                },
+                ExistingOptions: true,
+                CommandLine:
+                [
+                    "--strict", "false",
+                    "--outDir", "cli-dist",
+                    "--declarationDir", "cli-types",
+                    "--sourceMap", "false",
+                    "--customConditions", "null",
+                    "--rootDirs", "null",
+                ],
+                RawNullOptions: ["strict", "outDir", "declarationDir", "sourceMap"]),
+            new DifferentialCase(
+                "existing-cli-raw-api",
+                "raw",
+                "tsconfig.json",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["main.ts"] = "export {};",
+                },
+                """
+                {
+                  "compilerOptions": {
+                    "strict": false,
+                    "target": "es2022",
+                    "module": "esnext",
+                    "outDir": "dist"
+                  },
+                  "files": ["main.ts"]
+                }
+                """,
+                ExistingOptions: true,
+                CommandLine:
+                [
+                    "--strict", "true",
+                    "--target", "es2020",
+                    "--module", "commonjs",
+                    "--outDir", "cli-dist",
+                    "--strictNullChecks", "true",
+                ]),
             MissingCase("missing-config", "tsconfig.json"),
             FileCase("empty-project-no-inputs", "{}", Files()),
         ];
@@ -433,12 +565,44 @@ internal static class Program
         var host = new DefaultParseConfigHost(fs);
         RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root);
         RootedFilePath configFileName = rootDirectory.ResolveFile(request.Config);
+        CompilerOptions? existingOptions = null;
+        OrderedMap<string, object?>? existingOptionsRaw = null;
+        if (request.ExistingOptions)
+        {
+            ParsedCommandLine commandLine = CommandLineParser.ParseCommandLine(
+                request.CommandLine,
+                fs,
+                rootDirectory);
+            existingOptions = commandLine.CompilerOptions;
+            var compilerOptionsRaw = new OrderedMap<string, object?>();
+            if (commandLine.Raw is not null)
+            {
+                foreach (KeyValuePair<string, object?> entry in commandLine.Raw.Entries)
+                {
+                    compilerOptionsRaw.Set(entry.Key, entry.Value);
+                }
+            }
+
+            foreach (string key in request.RawNullOptions)
+            {
+                compilerOptionsRaw.Set(key, null);
+            }
+
+            existingOptionsRaw = new OrderedMap<string, object?>();
+            existingOptionsRaw.Set("compilerOptions", compilerOptionsRaw);
+        }
+
         ParsedProjectCommandLine? parsed;
         Diagnostic[] entryErrors;
         switch (request.Mode)
         {
             case "file" or "missing":
-                (parsed, entryErrors) = ProjectLoader.GetParsedCommandLineOfConfigFile(configFileName, host);
+                (parsed, entryErrors) = ProjectLoader.GetParsedCommandLineOfConfigFile(
+                    configFileName,
+                    existingOptions,
+                    existingOptionsRaw,
+                    host,
+                    null);
                 break;
             case "source":
                 if (!fs.ReadFile(configFileName, out string text))
@@ -453,7 +617,11 @@ internal static class Program
                 parsed = ProjectLoader.ParseJsonSourceFileConfigFileContent(
                     source,
                     host,
-                    configFileName.Directory());
+                    configFileName.Directory(),
+                    existingOptions,
+                    existingOptionsRaw,
+                    null,
+                    null);
                 entryErrors = [];
                 break;
             case "raw":
@@ -470,7 +638,10 @@ internal static class Program
                     raw,
                     host,
                     configFileName.Directory(),
-                    configFileName);
+                    existingOptions,
+                    configFileName,
+                    null,
+                    null);
                 entryErrors = [];
                 break;
             default:
@@ -502,6 +673,17 @@ internal static class Program
             0,
             0,
             0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            string.Empty,
+            string.Empty,
+            null,
+            null,
+            null,
             string.Empty,
             string.Empty,
             string.Empty,
@@ -528,7 +710,18 @@ internal static class Program
             Strict = (int)parsed.CompilerOptions().Strict,
             AllowJs = (int)parsed.CompilerOptions().AllowJs,
             Target = (int)parsed.CompilerOptions().Target,
+            Module = (int)parsed.CompilerOptions().Module,
+            ModuleResolution = (int)parsed.CompilerOptions().ModuleResolution,
+            Jsx = (int)parsed.CompilerOptions().Jsx,
+            StrictNullChecks = (int)parsed.CompilerOptions().StrictNullChecks,
+            NoEmit = (int)parsed.CompilerOptions().NoEmit,
+            SourceMap = (int)parsed.CompilerOptions().SourceMap,
             OutDir = Normalize(parsed.CompilerOptions().OutDir.AsString(), root),
+            DeclarationDir = Normalize(parsed.CompilerOptions().DeclarationDir.AsString(), root),
+            RootDirs = parsed.CompilerOptions().RootDirs?.Select(path => Normalize(path.AsString(), root)).ToArray(),
+            Lib = parsed.CompilerOptions().Lib?.ToArray(),
+            Types = parsed.CompilerOptions().Types?.ToArray(),
+            TsBuildInfoFile = Normalize(parsed.CompilerOptions().TsBuildInfoFile.AsString(), root),
             PathsBasePath = Normalize(parsed.CompilerOptions().PathsBasePath.AsString(), root),
             ConfigFilePath = Normalize(parsed.CompilerOptions().ConfigFilePath.AsString(), root),
             CompileOnSave = parsed.CompileOnSave,
@@ -727,9 +920,52 @@ internal static class Program
     private static void RunDirectChecks(string temporaryDirectory)
     {
         CheckRawApiLiteralFiles(temporaryDirectory);
+        CheckExistingOptionsOptionOrderedMapRaw(temporaryDirectory);
         CheckReloadAndWildcardDirectories(temporaryDirectory);
         CheckExtendedConfigCache(temporaryDirectory);
         CheckReferenceResolutionHelpers();
+    }
+
+    private static void CheckExistingOptionsOptionOrderedMapRaw(string temporaryDirectory)
+    {
+        string root = CreateFixture(
+            Path.Combine(temporaryDirectory, "direct-existing-options"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{\"compilerOptions\":{\"strict\":true},\"files\":[\"main.ts\"]}",
+                ["main.ts"] = "export {};",
+            });
+        RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(root);
+        RootedFilePath configFileName = rootDirectory.ResolveFile("tsconfig.json");
+        var fs = OsVfs.FS();
+        var host = new DefaultParseConfigHost(fs);
+        ParsedCommandLine commandLine = CommandLineParser.ParseCommandLine(
+            ["--strict", "false"],
+            fs,
+            rootDirectory);
+        var rawCompilerOptions = new OptionOrderedMap<string, object?>();
+        if (commandLine.Raw is not null)
+        {
+            foreach (KeyValuePair<string, object?> entry in commandLine.Raw.Entries)
+            {
+                rawCompilerOptions.Set(entry.Key, entry.Value);
+            }
+        }
+
+        rawCompilerOptions.Set("strict", null);
+        var wrapped = new OrderedMap<string, object?>();
+        wrapped.Set("compilerOptions", rawCompilerOptions);
+        (ParsedProjectCommandLine? parsed, Diagnostic[] errors) =
+            ProjectLoader.GetParsedCommandLineOfConfigFile(
+                configFileName,
+                commandLine.CompilerOptions,
+                wrapped,
+                host,
+                null);
+        Check(parsed is not null && errors.Length == 0, "Option-ordered raw map load must succeed.");
+        Check(
+            parsed is not null && parsed.CompilerOptions().Strict == Tristate.TSUnknown,
+            "Explicit null in an option-ordered raw compiler-options map must reset strict.");
     }
 
     private static void CheckRawApiLiteralFiles(string temporaryDirectory)

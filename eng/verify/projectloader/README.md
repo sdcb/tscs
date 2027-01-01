@@ -12,9 +12,11 @@ The differential covers config-file, source-file, raw-JSON, missing-file, and
 inherited projects; literal and wildcard file ordering; compiler options after
 inheritance; project references and resolved reference paths; inherited source
 files; and diagnostic file identity, code, arguments, order, and UTF-8 byte
-ranges. Direct checks cover cache reuse, reloads against changed files, raw-API
-literal-file behavior, wildcard watch directories, and reference-resolution
-helpers.
+ranges. It also parses real command-line flags through both production parsers
+and checks existing-option overrides of inherited values, explicit raw-null
+resets, and raw-JSON API overlays. Direct checks cover cache reuse, reloads
+against changed files, raw-API literal-file behavior, wildcard watch
+directories, and reference-resolution helpers.
 
 The verifier writes its Go module under the system temporary directory, executes
 it offline with Go 1.27.4, and removes temporary inputs on completion. Run it

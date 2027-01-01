@@ -12,18 +12,23 @@ import (
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/collections"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/tsoptions"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
 )
 
 type oracleRequest struct {
-	ID        string `json:"id"`
-	Mode      string `json:"mode"`
-	Config    string `json:"config"`
-	RawConfig string `json:"rawConfig"`
-	Root      string `json:"root"`
-	NormalizeRoot string `json:"normalizeRoot"`
+	ID              string   `json:"id"`
+	Mode            string   `json:"mode"`
+	Config          string   `json:"config"`
+	RawConfig       string   `json:"rawConfig"`
+	ExistingOptions bool     `json:"existingOptions"`
+	CommandLine     []string `json:"commandLine"`
+	RawNullOptions  []string `json:"rawNullOptions"`
+	Root            string   `json:"root"`
+	NormalizeRoot   string   `json:"normalizeRoot"`
 }
 
 type oracleDiagnostic struct {
@@ -56,7 +61,18 @@ type oracleSnapshot struct {
 	Strict                        int                `json:"strict"`
 	AllowJs                       int                `json:"allowJs"`
 	Target                        int                `json:"target"`
+	Module                        int                `json:"module"`
+	ModuleResolution              int                `json:"moduleResolution"`
+	Jsx                           int                `json:"jsx"`
+	StrictNullChecks              int                `json:"strictNullChecks"`
+	NoEmit                        int                `json:"noEmit"`
+	SourceMap                     int                `json:"sourceMap"`
 	OutDir                        string             `json:"outDir"`
+	DeclarationDir                string             `json:"declarationDir"`
+	RootDirs                      []string           `json:"rootDirs"`
+	Lib                           []string           `json:"lib"`
+	Types                         []string           `json:"types"`
+	TsBuildInfoFile               string             `json:"tsBuildInfoFile"`
 	PathsBasePath                 string             `json:"pathsBasePath"`
 	ConfigFilePath                string             `json:"configFilePath"`
 	CompileOnSave                 bool               `json:"compileOnSave"`
@@ -85,24 +101,39 @@ func run(request oracleRequest) oracleSnapshot {
 	fs := osvfs.FS()
 	host := tsoptions.NewDefaultParseConfigHost(fs)
 	path := fs.CaseSensitivity().PathKey(tspath.RootedPath(configFileName))
+	var existingOptions *core.CompilerOptions
+	var existingOptionsRaw *collections.OrderedMap[string, any]
+	if request.ExistingOptions {
+		commandLine := tsoptions.ParseCommandLine(request.CommandLine, fs, rootDir)
+		existingOptions = commandLine.CompilerOptions()
+		raw, ok := commandLine.Raw.(*collections.OrderedMap[string, any])
+		if !ok || raw == nil {
+			raw = collections.NewOrderedMapWithSizeHint[string, any](0)
+		}
+		for _, key := range request.RawNullOptions {
+			raw.Set(key, nil)
+		}
+		existingOptionsRaw = collections.NewOrderedMapWithSizeHint[string, any](1)
+		existingOptionsRaw.Set("compilerOptions", raw)
+	}
 	var parsed *tsoptions.ParsedCommandLine
 	var errors []*ast.Diagnostic
 	switch request.Mode {
 	case "file", "missing":
-		parsed, errors = tsoptions.GetParsedCommandLineOfConfigFilePath(configFileName, path, nil, nil, host, nil)
+		parsed, errors = tsoptions.GetParsedCommandLineOfConfigFilePath(configFileName, path, existingOptions, existingOptionsRaw, host, nil)
 	case "source":
 		text, ok := fs.ReadFile(configFileName)
 		if !ok {
 			fatal("read source fixture: %s", configFileName.AsString())
 		}
 		source := tsoptions.NewTsconfigSourceFileFromFilePath(configFileName, path, text)
-		parsed = tsoptions.ParseJsonSourceFileConfigFileContent(source, host, configFileName.Directory(), nil, nil, nil, nil)
+		parsed = tsoptions.ParseJsonSourceFileConfigFileContent(source, host, configFileName.Directory(), existingOptions, existingOptionsRaw, nil, nil)
 	case "raw":
 		raw, parseErrors := tsoptions.ParseConfigFileTextToJson(configFileName, path, request.RawConfig)
 		if len(parseErrors) != 0 {
 			fatal("parse raw fixture: %v", parseErrors[0])
 		}
-		parsed = tsoptions.ParseJsonConfigFileContent(raw, host, configFileName.Directory(), nil, configFileName, nil, nil)
+		parsed = tsoptions.ParseJsonConfigFileContent(raw, host, configFileName.Directory(), existingOptions, configFileName, nil, nil)
 	default:
 		fatal("unsupported mode %q", request.Mode)
 	}
@@ -141,7 +172,18 @@ func snapshot(id string, parsed *tsoptions.ParsedCommandLine, errors []*ast.Diag
 	result.Strict = int(options.Strict)
 	result.AllowJs = int(options.AllowJs)
 	result.Target = int(options.Target)
+	result.Module = int(options.Module)
+	result.ModuleResolution = int(options.ModuleResolution)
+	result.Jsx = int(options.Jsx)
+	result.StrictNullChecks = int(options.StrictNullChecks)
+	result.NoEmit = int(options.NoEmit)
+	result.SourceMap = int(options.SourceMap)
 	result.OutDir = normalize(options.OutDir.AsString(), root)
+	result.DeclarationDir = normalize(options.DeclarationDir.AsString(), root)
+	result.RootDirs = rootedDirectoryPaths(options.RootDirs, root)
+	result.Lib = options.Lib
+	result.Types = options.Types
+	result.TsBuildInfoFile = normalize(options.TsBuildInfoFile.AsString(), root)
 	result.PathsBasePath = normalize(options.PathsBasePath.AsString(), root)
 	result.ConfigFilePath = normalize(options.ConfigFilePath.AsString(), root)
 	result.CompileOnSave = parsed.CompileOnSave != nil && *parsed.CompileOnSave
@@ -185,6 +227,17 @@ func nonNilDiagnostics(values []*ast.Diagnostic, root string) []oracleDiagnostic
 }
 
 func paths(values []tspath.RootedFilePath, root string) []string {
+	if values == nil {
+		return nil
+	}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		result = append(result, normalize(value.AsString(), root))
+	}
+	return result
+}
+
+func rootedDirectoryPaths(values []tspath.RootedDirectoryPath, root string) []string {
 	if values == nil {
 		return nil
 	}

@@ -5,6 +5,8 @@
     "../go.mod",
     "../go.sum",
     "ast/diagnostic.go",
+    "tsoptions/commandlineparser.go",
+    "tsoptions/options_generated.go",
     "tsoptions/parsedcommandline.go",
     "tsoptions/parsinghelpers.go",
     "tsoptions/tsconfigparsing.go",

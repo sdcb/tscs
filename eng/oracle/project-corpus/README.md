@@ -25,6 +25,12 @@ stand in for the loader. The Go probe calls
 - `locked-corpus/project-lock.json`: pinned v7.1.2 identity, `tsconfig.json`
   hashes, and source-manifest references for the fixed Vue (125 source files) and
   Hono (157 source files) corpora.
+- `controlled-cases.json` and `controlled-cases/`: checked-in real file trees
+  for non-empty project references, `extends` inheritance, located JSONC/spec
+  diagnostics, existing command-line option overrides, and explicit raw-null
+  resets. The probes invoke the real C# and Go command-line parsers before
+  passing `existingOptions` and the wrapped raw command-line map to the project
+  entries.
 - `verify-locked-corpus.ps1`: standalone input-lock verifier. It validates the
   existing portable source manifests and both locked `tsconfig.json` hashes.
 - `run-project-corpus.ps1`: offline builder and runner using Release builds,
@@ -55,9 +61,11 @@ pwsh eng/oracle/project-corpus/run-project-corpus.ps1 `
 Select one corpus with `-Corpus vue` or `-Corpus hono`. Reports default to the
 ignored `artifacts/reports/` directory and can be redirected with
 `-ReportDir`. Use `-SkipBuild` to reuse verified binaries, or
-`-SkipManifestCheck` only for exploratory copies. The build verifies the pinned
-upstream tree, resolves `internal/tsoptions` to that explicit upstream root,
-forces offline Go settings, and never modifies the upstream checkout.
+`-SkipManifestCheck` only for exploratory copies. `-Corpus all` also runs the
+checked-in controlled cases; pass `-SkipControlled` to restrict it to locked Vue
+and Hono. The build verifies the pinned upstream tree, resolves
+`internal/tsoptions` to that explicit upstream root, forces offline Go settings,
+and never modifies the upstream checkout.
 
 ## Compared snapshot
 
@@ -85,22 +93,22 @@ checks every object key sequence, array element order, scalar, and length.
 ## Current observed result and explicit gaps
 
 On the locked Vue and Hono trees, both probes return 125 and 157 root files
-respectively with zero snapshot differences (`PROJECT_CORPUS_OK` for both).
-Copying the locked Vue inputs to a different temporary root produces
-byte-identical Go and C# snapshots, confirming root-path portability and
-repeatable diagnostics/options/order serialization.
+respectively with zero snapshot differences (`PROJECT_CORPUS_OK` for both). The
+five controlled cases also report zero differences: non-empty references and
+reference diagnostics, inherited options/files plus configDir paths, five
+located diagnostics with UTF-8 byte ranges, existing CLI overrides over an
+extended config, and explicit raw-null resets. Copying the locked Vue inputs to
+a different temporary root produces byte-identical Go and C# snapshots,
+confirming root-path portability and repeatable serialization.
 
 The following limits are explicit rather than masked:
 
-- Both locked configs have no `projectReferences`, `extends`, content mappers,
-  or diagnostics. Their absent/null and empty-list identities are compared, but
-  non-empty reference ordering, inheritance, and located diagnostic cases are
-  not exercised by these two real configs.
+- Both locked Vue and Hono configs themselves have no `projectReferences`,
+  `extends`, content mappers, or diagnostics. The controlled checked-in cases
+  fill the reference, inheritance, and diagnostic coverage without modifying
+  those locked trees.
 - The compiler-option snapshot is a fixed projection rather than all generated
   option fields. It covers every option present in the locked configs, key
-  defaults, and the full ordered raw config.
-- The C# entry currently has no `existingOptions` / `existingOptionsRaw`
-  overlay; both probes pass nil existing options. Existing-command-line overlay
-  behavior therefore remains an unverified loader gap.
+  defaults, existing-option cases, and the full ordered raw config.
 - Package-style `extends` resolution and content-mapper processing remain
   unported in the shared project-loading slice and are outside this corpus.

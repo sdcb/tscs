@@ -1,0 +1,10 @@
+{
+  // 中文 comment shifts following UTF-8 byte offsets.
+  "include": ["src/**", "**/../*.ts", "//server/share/*"],
+  "exclude": ["generated/*/../x"],
+  "files": ["main.ts", "//server/share/a.ts"],
+  "references": [
+    { "path": "//server/share/project" },
+    { "path": "ok" }
+  ]
+}

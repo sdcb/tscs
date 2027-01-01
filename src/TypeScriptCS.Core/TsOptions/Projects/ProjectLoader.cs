@@ -31,9 +31,32 @@ internal static class ProjectLoader
             ExtendedConfigCache? extendedConfigCache = null)
     {
         ArgumentNullException.ThrowIfNull(host);
+        return GetParsedCommandLineOfConfigFile(
+            configFileName,
+            existingOptions: null,
+            existingOptionsRaw: null,
+            host,
+            extendedConfigCache);
+    }
+
+    /// <summary>
+    /// Reads, parses, and expands one tsconfig file, merging command-line compiler
+    /// options and explicit raw resets over the effective configuration.
+    /// </summary>
+    internal static (ParsedProjectCommandLine? CommandLine, Diagnostic[] Errors)
+        GetParsedCommandLineOfConfigFile(
+            RootedFilePath configFileName,
+            CompilerOptions? existingOptions,
+            OrderedMap<string, object?>? existingOptionsRaw,
+            ParseConfigHost host,
+            ExtendedConfigCache? extendedConfigCache)
+    {
+        ArgumentNullException.ThrowIfNull(host);
         return GetParsedCommandLineOfConfigFilePath(
             configFileName,
             host.FS().CaseSensitivity().PathKey(configFileName.AsPath()),
+            existingOptions,
+            existingOptionsRaw,
             host,
             extendedConfigCache);
     }
@@ -45,6 +68,28 @@ internal static class ProjectLoader
             PathKey path,
             ParseConfigHost host,
             ExtendedConfigCache? extendedConfigCache = null)
+    {
+        return GetParsedCommandLineOfConfigFilePath(
+            configFileName,
+            path,
+            existingOptions: null,
+            existingOptionsRaw: null,
+            host,
+            extendedConfigCache);
+    }
+
+    /// <summary>
+    /// Reads and parses a config using the caller's canonical config path key and
+    /// applies existing command-line options before expanding project files.
+    /// </summary>
+    internal static (ParsedProjectCommandLine? CommandLine, Diagnostic[] Errors)
+        GetParsedCommandLineOfConfigFilePath(
+            RootedFilePath configFileName,
+            PathKey path,
+            CompilerOptions? existingOptions,
+            OrderedMap<string, object?>? existingOptionsRaw,
+            ParseConfigHost host,
+            ExtendedConfigCache? extendedConfigCache)
     {
         ArgumentNullException.ThrowIfNull(host);
         FS fs = host.FS();
@@ -66,6 +111,8 @@ internal static class ProjectLoader
             sourceFile,
             host,
             configFileName.Directory(),
+            existingOptions,
+            existingOptionsRaw,
             resolutionStack: null,
             extendedConfigCache: extendedConfigCache);
         return (parsed, []);
@@ -79,12 +126,37 @@ internal static class ProjectLoader
         PathKey[]? resolutionStack = null,
         ExtendedConfigCache? extendedConfigCache = null)
     {
+        return ParseJsonSourceFileConfigFileContent(
+            sourceFile,
+            host,
+            basePath,
+            existingOptions: null,
+            existingOptionsRaw: null,
+            resolutionStack,
+            extendedConfigCache);
+    }
+
+    /// <summary>
+    /// Parses an already-created tsconfig source file with optional existing
+    /// command-line options and raw explicit-null overrides.
+    /// </summary>
+    internal static ParsedProjectCommandLine ParseJsonSourceFileConfigFileContent(
+        TsConfigSourceFile sourceFile,
+        ParseConfigHost host,
+        RootedDirectoryPath basePath,
+        CompilerOptions? existingOptions,
+        OrderedMap<string, object?>? existingOptionsRaw,
+        PathKey[]? resolutionStack,
+        ExtendedConfigCache? extendedConfigCache)
+    {
         ArgumentNullException.ThrowIfNull(sourceFile);
         return ParseJsonConfigFileContentWorker(
             null,
             sourceFile,
             host,
             basePath,
+            existingOptions,
+            existingOptionsRaw,
             sourceFile.SourceFile.FileName,
             resolutionStack,
             extendedConfigCache);
@@ -99,11 +171,33 @@ internal static class ProjectLoader
         PathKey[]? resolutionStack = null,
         ExtendedConfigCache? extendedConfigCache = null)
     {
+        return ParseJsonConfigFileContent(
+            json,
+            host,
+            basePath,
+            existingOptions: null,
+            configFileName,
+            resolutionStack,
+            extendedConfigCache);
+    }
+
+    /// <summary>Parses raw JSON with existing command-line compiler-option overrides.</summary>
+    internal static ParsedProjectCommandLine ParseJsonConfigFileContent(
+        object? json,
+        ParseConfigHost host,
+        RootedDirectoryPath basePath,
+        CompilerOptions? existingOptions,
+        RootedFilePath configFileName,
+        PathKey[]? resolutionStack,
+        ExtendedConfigCache? extendedConfigCache)
+    {
         return ParseJsonConfigFileContentWorker(
             json,
             null,
             host,
             basePath,
+            existingOptions,
+            existingOptionsRaw: null,
             configFileName,
             resolutionStack,
             extendedConfigCache);
@@ -114,6 +208,8 @@ internal static class ProjectLoader
         TsConfigSourceFile? sourceFile,
         ParseConfigHost host,
         RootedDirectoryPath basePath,
+        CompilerOptions? existingOptions,
+        OrderedMap<string, object?>? existingOptionsRaw,
         RootedFilePath configFileName,
         PathKey[]? resolutionStack,
         ExtendedConfigCache? extendedConfigCache)
@@ -138,6 +234,18 @@ internal static class ProjectLoader
                 configFileName,
                 resolutionStack,
                 extendedConfigCache);
+
+        if (existingOptions is not null)
+        {
+            CompilerOptionsMerge.Merge(
+                parsedConfig.CompilerOptions,
+                existingOptions,
+                existingOptionsRaw);
+            if (configFileName.Value.Length != 0)
+            {
+                parsedConfig.CompilerOptions.ConfigFilePath = configFileName;
+            }
+        }
 
         var errors = new List<Diagnostic>(parsedConfig.Errors);
         ConfigFileSpecs configFileSpecs = ConfigFileSpecs.CreateFromParsedConfig(
