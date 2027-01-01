@@ -1,0 +1,530 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
+// types.go, utilities.go, and mapper.go.
+// Apache-2.0 modifications: offline oracle hook compiled into a temporary
+// overlay of the pinned Go checker package to exercise the production object
+// member resolution and property/index query paths.
+
+package checker
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
+)
+
+func oracleObjectBool(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
+func oracleObjectNames(symbols []*ast.Symbol) string {
+	if symbols == nil {
+		return "<null>"
+	}
+	names := make([]string, len(symbols))
+	for index, symbol := range symbols {
+		names[index] = symbol.Name()
+	}
+	return strings.Join(names, ",")
+}
+
+func oracleObjectContainsName(symbols []*ast.Symbol, name string) bool {
+	for _, symbol := range symbols {
+		if symbol.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
+func oracleObjectDescribeType(t *Type) string {
+	parts := []string{fmt.Sprintf("%d", uint32(t.flags))}
+	if t.flags&TypeFlagsUnionOrIntersection != 0 {
+		types := t.Types()
+		parts = append(parts, fmt.Sprintf("%d", len(types)))
+		for _, constituent := range types {
+			parts = append(parts, fmt.Sprintf("%d", uint32(constituent.flags)))
+		}
+	}
+	return strings.Join(parts, ":")
+}
+
+func oracleObjectDescribeReadonly(infos []*IndexInfo) string {
+	if infos == nil {
+		return "<null>"
+	}
+	parts := make([]string, len(infos))
+	for index, info := range infos {
+		if info.isReadonly {
+			parts[index] = "1"
+		} else {
+			parts[index] = "0"
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func oracleObjectDescribeIndexValues(infos []*IndexInfo) string {
+	if infos == nil {
+		return "<null>"
+	}
+	parts := make([]string, len(infos))
+	for index, info := range infos {
+		parts[index] = oracleObjectDescribeType(info.valueType)
+	}
+	return strings.Join(parts, "|")
+}
+
+func initializeObjectPrimitiveOracle(c *Checker) {
+	c.stringLiteralTypes = make(map[string]*Type)
+	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
+	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
+	c.enumLiteralTypes = make(map[EnumLiteralKey]*Type)
+	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
+	c.unionTypes = make(map[CacheHashKey]*Type)
+	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
+	c.intersectionTypes = make(map[CacheHashKey]*Type)
+
+	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
+	c.wildcardType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.blockedStringType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.errorType = c.newIntrinsicType(TypeFlagsAny, "error")
+	c.unresolvedType = c.newIntrinsicType(TypeFlagsAny, "unresolved")
+	c.nonInferrableAnyType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsContainsWideningType)
+	c.intrinsicMarkerType = c.newIntrinsicType(TypeFlagsAny, "intrinsic")
+	c.unknownType = c.newIntrinsicType(TypeFlagsUnknown, "unknown")
+	c.undefinedType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.undefinedWideningType = c.createWideningType(c.undefinedType)
+	c.missingType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.undefinedOrMissingType = c.undefinedType
+	if c.exactOptionalPropertyTypes {
+		c.undefinedOrMissingType = c.missingType
+	}
+	c.optionalType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.nullType = c.newIntrinsicType(TypeFlagsNull, "null")
+	c.nullWideningType = c.createWideningType(c.nullType)
+	c.stringType = c.newIntrinsicType(TypeFlagsString, "string")
+	c.numberType = c.newIntrinsicType(TypeFlagsNumber, "number")
+	c.bigintType = c.newIntrinsicType(TypeFlagsBigInt, "bigint")
+	c.regularFalseType = c.newLiteralType(TypeFlagsBooleanLiteral, false, nil)
+	c.falseType = c.newLiteralType(TypeFlagsBooleanLiteral, false, c.regularFalseType)
+	c.regularFalseType.AsLiteralType().freshType = c.falseType
+	c.falseType.AsLiteralType().freshType = c.falseType
+	c.regularTrueType = c.newLiteralType(TypeFlagsBooleanLiteral, true, nil)
+	c.trueType = c.newLiteralType(TypeFlagsBooleanLiteral, true, c.regularTrueType)
+	c.regularTrueType.AsLiteralType().freshType = c.trueType
+	c.trueType.AsLiteralType().freshType = c.trueType
+	c.booleanType = c.getUnionType([]*Type{c.regularFalseType, c.regularTrueType})
+	c.esSymbolType = c.newIntrinsicType(TypeFlagsESSymbol, "symbol")
+	c.voidType = c.newIntrinsicType(TypeFlagsVoid, "void")
+	c.neverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.silentNeverType = c.newIntrinsicTypeEx(TypeFlagsNever, "never", ObjectFlagsNonInferrableType)
+	c.implicitNeverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.unreachableNeverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.nonPrimitiveType = c.newIntrinsicType(TypeFlagsNonPrimitive, "object")
+	c.uniqueLiteralType = c.newIntrinsicType(TypeFlagsNever, "never")
+	c.emptyStringType = c.getStringLiteralType("")
+	c.zeroType = c.getNumberLiteralType(0)
+	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+}
+
+func newObjectOracleChecker(strictNullChecks bool) *Checker {
+	c := &Checker{
+		strictNullChecks:           strictNullChecks,
+		exactOptionalPropertyTypes: false,
+	}
+	initializeObjectPrimitiveOracle(c)
+	c.initializeClosures()
+	c.compareSymbols = c.compareSymbolsWorker
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
+	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.memberLayoutCache = make(map[CacheHashKey]*MemberLayout)
+
+	empty := c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.setStructuredTypeMembers(empty, nil, nil, nil, nil)
+	c.emptyObjectType = empty
+
+	c.globalObjectType = oracleNewResolvedObject(c,
+		oracleMakeProperty(c, "toString", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone))
+	c.globalFunctionType = oracleNewResolvedObject(c,
+		oracleMakeProperty(c, "apply", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone))
+	c.globalCallableFunctionType = oracleNewResolvedObject(c,
+		oracleMakeProperty(c, "call", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone))
+	c.globalNewableFunctionType = oracleNewResolvedObject(c,
+		oracleMakeProperty(c, "construct", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone))
+	c.globalStringType = oracleNewResolvedObject(c)
+	c.globalNumberType = oracleNewResolvedObject(c)
+	c.globalBooleanType = oracleNewResolvedObject(c)
+	globalBigIntType := oracleNewResolvedObject(c)
+	globalESSymbolType := oracleNewResolvedObject(c)
+	c.getGlobalBigIntType = func() *Type { return globalBigIntType }
+	c.getGlobalESSymbolType = func() *Type { return globalESSymbolType }
+	c.anyBaseTypeIndexInfo = NewIndexInfo(c.unknownType, c.anyType, false, nil)
+	return c
+}
+
+func oracleNewResolvedObject(c *Checker, properties ...*ast.Symbol) *Type {
+	t := c.newObjectType(ObjectFlagsAnonymous, nil)
+	var members ast.SymbolTable
+	if len(properties) != 0 {
+		members = oracleMakeTable(c, properties...)
+	}
+	c.setStructuredTypeMembers(t, members, nil, nil, nil)
+	return t
+}
+
+func oracleMakeAnonymous(c *Checker, name string, properties ...*ast.Symbol) *Type {
+	symbol := c.newSymbol(ast.SymbolFlagsTypeLiteral, name)
+	oracleSetMembers(symbol, oracleMakeTable(c, properties...))
+	return c.newObjectType(ObjectFlagsAnonymous, symbol)
+}
+
+func oracleMakeInterface(
+	c *Checker,
+	name string,
+	allTypeParameters []*Type,
+	declaredProperties []*ast.Symbol,
+	baseTypes []*Type,
+	indexInfos []*IndexInfo,
+	preResolved bool,
+) *Type {
+	symbol := c.newSymbol(ast.SymbolFlagsInterface, name)
+	members := oracleMakeTable(c, declaredProperties...)
+	oracleSetMembers(symbol, members)
+	t := c.newObjectType(ObjectFlagsInterface, symbol)
+	data := t.AsInterfaceType()
+	if len(allTypeParameters) != 0 {
+		data.allTypeParameters = allTypeParameters
+		data.thisType = allTypeParameters[len(allTypeParameters)-1]
+	}
+	data.baseTypesResolved = len(baseTypes) != 0
+	if len(baseTypes) != 0 {
+		data.resolvedBaseTypes = baseTypes
+	}
+	data.instantiations = make(map[CacheHashKey]*Type)
+	if preResolved {
+		data.declaredMembersResolved = true
+		data.declaredMembers = members
+		data.declaredIndexInfos = indexInfos
+	}
+	return t
+}
+
+func oracleMakeResolvedInterface(c *Checker, name string, properties []*ast.Symbol, indexInfos []*IndexInfo) *Type {
+	t := oracleMakeInterface(c, name, nil, properties, nil, indexInfos, true)
+	c.setStructuredTypeMembers(t, t.AsInterfaceType().declaredMembers, nil, nil, indexInfos)
+	return t
+}
+
+func oracleMakeProperty(c *Checker, name string, t *Type, flags ast.SymbolFlags, checkFlags ast.CheckFlags) *ast.Symbol {
+	symbol := c.newSymbolEx(flags, name, checkFlags)
+	c.valueSymbolLinks.Get(symbol).resolvedType = t
+	return symbol
+}
+
+func oracleMakeTable(c *Checker, symbols ...*ast.Symbol) ast.SymbolTable {
+	table := ast.NewSymbolTableWithCapacity(len(symbols))
+	for _, symbol := range symbols {
+		table.Set(symbol.Name(), symbol)
+	}
+	return table
+}
+
+func oracleSetMembers(symbol *ast.Symbol, members ast.SymbolTable) {
+	symbol.SetMembers(members, &ast.SymbolExtraArena{})
+}
+
+// RunTSCObjectOracle emits deterministic observations for comparison with the
+// C# Checker/ObjectTypes slice.
+func RunTSCObjectOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := newObjectOracleChecker(false)
+	empty := c.emptyObjectType
+	globalObject := c.globalObjectType
+	globalFunction := c.globalFunctionType
+	globalCallable := c.globalCallableFunctionType
+	globalNewable := c.globalNewableFunctionType
+	globalToString := globalObject.AsStructuredType().getMember("toString")
+	globalApply := globalFunction.AsStructuredType().getMember("apply")
+	globalCall := globalCallable.AsStructuredType().getMember("call")
+	globalConstruct := globalNewable.AsStructuredType().getMember("construct")
+
+	emptyStructured := c.resolveStructuredTypeMembers(empty)
+	emit("storage.empty.hasNoProperties", oracleObjectBool(!emptyStructured.hasProperties()))
+	emit("storage.empty.membersNil", oracleObjectBool(emptyStructured.getMembers() == nil))
+	emit("storage.empty.lazyNil", oracleObjectBool(emptyStructured.getLazyState() == nil))
+
+	alpha := oracleMakeProperty(c, "alpha", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	beta := oracleMakeProperty(c, "beta", c.stringType, ast.SymbolFlagsProperty|ast.SymbolFlagsOptional, ast.CheckFlagsReadonly)
+	zeta := oracleMakeProperty(c, "zeta", c.booleanType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	kindOnly := oracleMakeProperty(c, "kindOnly", c.stringType, ast.SymbolFlagsTypeAlias, ast.CheckFlagsNone)
+	hidden := oracleMakeProperty(c, "\xFecustom", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	literalSymbol := c.newSymbol(ast.SymbolFlagsTypeLiteral, "ObjectLiteral")
+	literalMembers := oracleMakeTable(c, hidden, zeta, alpha, beta, kindOnly)
+	oracleSetMembers(literalSymbol, literalMembers)
+	literalDeclaration := ast.NewNodeFactory(ast.NodeFactoryHooks{}).NewTypeLiteralNode(nil)
+	literalSymbol.SetDeclarations([]*ast.Node{literalDeclaration})
+
+	aliasValueTarget := c.newSymbol(ast.SymbolFlagsProperty, "aliasValueTarget")
+	aliasTypeTarget := c.newSymbol(ast.SymbolFlagsInterface, "aliasTypeTarget")
+	valueAlias := c.newSymbol(ast.SymbolFlagsAlias, "valueAlias")
+	c.aliasSymbolLinks.Get(valueAlias).aliasTarget = aliasValueTarget
+	typeAlias := c.newSymbol(ast.SymbolFlagsAlias, "typeAlias")
+	c.aliasSymbolLinks.Get(typeAlias).aliasTarget = aliasTypeTarget
+	typeOnlyAlias := c.newSymbol(ast.SymbolFlagsAlias, "typeOnlyAlias")
+	typeOnlyLinks := c.aliasSymbolLinks.Get(typeOnlyAlias)
+	typeOnlyLinks.aliasTarget = aliasValueTarget
+	typeOnlyLinks.typeOnlyDeclaration = literalDeclaration
+	emit("alias.valueIsValue", oracleObjectBool(c.symbolIsValue(valueAlias)))
+	emit("alias.typeNotValue", oracleObjectBool(!c.symbolIsValue(typeAlias)))
+	emit("alias.typeOnlyExcluded", oracleObjectBool(!c.symbolIsValueEx(typeOnlyAlias, false)))
+	emit("alias.typeOnlyIncluded", oracleObjectBool(c.symbolIsValueEx(typeOnlyAlias, true)))
+	literal := c.newObjectType(ObjectFlagsAnonymous, literalSymbol)
+	emit("literal.before.unresolved", oracleObjectBool(literal.objectFlags&ObjectFlagsMembersResolved == 0))
+	literalProperties := c.getPropertiesOfType(literal)
+	emit("literal.membersResolved", oracleObjectBool(literal.objectFlags&ObjectFlagsMembersResolved != 0))
+	emit("literal.names", oracleObjectNames(literalProperties))
+	emit("literal.count", len(literalProperties))
+	emit("literal.repeatIdentity", oracleObjectBool(&literalProperties[0] == &c.getPropertiesOfType(literal)[0]))
+	emit("literal.getMemberBeta", oracleObjectBool(literal.AsStructuredType().getMember("beta") == beta))
+	emit("literal.getPropertyAlpha", oracleObjectBool(c.getPropertyOfType(literal, "alpha") == alpha))
+	emit("literal.hiddenNotValue", oracleObjectBool(c.getPropertyOfType(literal, "kindOnly") == nil))
+	emit("literal.reservedExcluded", oracleObjectBool(!oracleObjectContainsName(literalProperties, "\xFecustom")))
+	emit("literal.membersTableIdentity", oracleObjectBool(literal.AsStructuredType().getMembers() == literalSymbol.Members()))
+	emit("literal.memberCacheIdentity", oracleObjectBool(c.membersAndExportsLinks.Get(literalSymbol)[MembersOrExportsResolutionKindResolvedMembers] == literalMembers))
+	emit("literal.propertyCount", c.getPropertyCountOfType(literal))
+	emit("literal.alphaType", oracleObjectBool(c.getTypeOfPropertyOfType(literal, "alpha") == c.numberType))
+	emit("literal.betaType", oracleObjectBool(c.getTypeOfPropertyOfType(literal, "beta") == c.stringType))
+	emit("literal.betaOptional", oracleObjectBool(beta.Flags()&ast.SymbolFlagsOptional != 0))
+	emit("literal.betaReadonly", oracleObjectBool(beta.CheckFlags()&ast.CheckFlagsReadonly != 0))
+	emit("augment.missingNull", oracleObjectBool(c.getPropertyOfType(literal, "missing") == nil))
+	emit("augment.objectToString", oracleObjectBool(c.getPropertyOfType(literal, "toString") == globalToString))
+	emit("augment.skipMissing", oracleObjectBool(c.getPropertyOfTypeEx(literal, "missing", true, false) == nil))
+	emit("augment.skipToString", oracleObjectBool(c.getPropertyOfTypeEx(literal, "toString", true, false) == nil))
+
+	callSignature := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.stringType, nil, 0)
+	callable := c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.setStructuredTypeMembers(callable, nil, []*Signature{callSignature}, nil, nil)
+	callSignatures := c.getSignaturesOfType(callable, SignatureKindCall)
+	emit("signature.call.identity", oracleObjectBool(len(callSignatures) == 1 && callSignatures[0] == callSignature))
+	emit("signature.call.constructEmpty", oracleObjectBool(len(c.getSignaturesOfType(callable, SignatureKindConstruct)) == 0))
+	emit("augment.callable.call", oracleObjectBool(c.getPropertyOfType(callable, "call") == globalCall))
+	emit("augment.callable.applyNull", oracleObjectBool(c.getPropertyOfType(callable, "apply") == nil))
+	emit("augment.callable.constructNull", oracleObjectBool(c.getPropertyOfType(callable, "construct") == nil))
+
+	constructSignature := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.stringType, nil, 0)
+	newable := c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.setStructuredTypeMembers(newable, nil, nil, []*Signature{constructSignature}, nil)
+	constructSignatures := c.getSignaturesOfType(newable, SignatureKindConstruct)
+	emit("signature.construct.identity", oracleObjectBool(len(constructSignatures) == 1 && constructSignatures[0] == constructSignature))
+	emit("signature.construct.callEmpty", oracleObjectBool(len(c.getSignaturesOfType(newable, SignatureKindCall)) == 0))
+	emit("augment.newable.construct", oracleObjectBool(c.getPropertyOfType(newable, "construct") == globalConstruct))
+	emit("augment.newable.callNull", oracleObjectBool(c.getPropertyOfType(newable, "call") == nil))
+
+	anyFunction := c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.setStructuredTypeMembers(anyFunction, nil, []*Signature{callSignature}, nil, nil)
+	c.anyFunctionType = anyFunction
+	emit("augment.anyFunction.apply", oracleObjectBool(c.getPropertyOfType(anyFunction, "apply") == globalApply))
+	emit("augment.anyFunction.callNull", oracleObjectBool(c.getPropertyOfType(anyFunction, "call") == nil))
+
+	baseParameter := c.newTypeParameter(nil)
+	baseThis := c.newTypeParameter(nil)
+	baseThis.AsTypeParameter().isThisType = true
+	baseProperty := oracleMakeProperty(c, "base", baseParameter, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	baseFixed := oracleMakeProperty(c, "fixedBase", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	genericBase := oracleMakeInterface(c, "GenericBase", []*Type{baseParameter, baseThis}, []*ast.Symbol{baseProperty, baseFixed}, nil, nil, false)
+	baseThis.AsTypeParameter().constraint = genericBase
+	baseDeclaredCall := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, baseParameter, nil, 0)
+	baseDeclaredIndex := NewIndexInfo(c.numberType, baseParameter, false, nil)
+	genericBaseData := genericBase.AsInterfaceType()
+	genericBaseData.declaredMembersResolved = true
+	genericBaseData.declaredMembers = genericBase.symbol.Members()
+	genericBaseData.declaredCallSignatures = []*Signature{baseDeclaredCall}
+	genericBaseData.declaredIndexInfos = []*IndexInfo{baseDeclaredIndex}
+	baseNumberRef := c.createTypeReference(genericBase, []*Type{c.numberType})
+
+	childParameter := c.newTypeParameter(nil)
+	childThis := c.newTypeParameter(nil)
+	childThis.AsTypeParameter().isThisType = true
+	childOwn := oracleMakeProperty(c, "own", childParameter, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	childFixed := oracleMakeProperty(c, "fixed", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	childOrigin := oracleMakeInterface(c, "GenericChild", []*Type{childParameter, childThis}, []*ast.Symbol{childOwn, childFixed}, []*Type{baseNumberRef}, nil, false)
+	childThis.AsTypeParameter().constraint = childOrigin
+	childRef := c.createTypeReference(childOrigin, []*Type{c.stringType})
+	childStructured := c.resolveStructuredTypeMembers(childRef)
+	emit("generic.beforeMaterialize.propertiesNil", oracleObjectBool(childStructured.properties == nil))
+	emit("generic.beforeMaterialize.lazyPresent", oracleObjectBool(childStructured.getLazyState() != nil))
+	lazyOwn := childStructured.getMember("own")
+	lazyBase := childStructured.getMember("base")
+	emit("generic.lazyOwn.instantiated", oracleObjectBool(lazyOwn != nil && lazyOwn.CheckFlags()&ast.CheckFlagsInstantiated != 0 && c.valueSymbolLinks.Get(lazyOwn).target == childOwn))
+	emit("generic.lazyBase.instantiated", oracleObjectBool(lazyBase != nil && lazyBase.CheckFlags()&ast.CheckFlagsInstantiated != 0 && c.valueSymbolLinks.Get(lazyBase).target == baseProperty))
+	emit("generic.lazyOwn.cachedSlot", oracleObjectBool(childStructured.properties[0] == lazyOwn))
+	childProperties := c.getPropertiesOfType(childRef)
+	emit("generic.names", oracleObjectNames(childProperties))
+	emit("generic.count", len(childProperties))
+	emit("generic.repeatIdentity", oracleObjectBool(&childProperties[0] == &c.getPropertiesOfType(childRef)[0]))
+	emit("generic.ownSameLazy", oracleObjectBool(childProperties[0] == lazyOwn))
+	emit("generic.fixedOriginalIdentity", oracleObjectBool(childProperties[1] == childFixed))
+	emit("generic.baseSameLazy", oracleObjectBool(childProperties[2] == lazyBase))
+	emit("generic.fixedBaseOriginal", oracleObjectBool(childProperties[3] == baseFixed))
+	emit("generic.getMemberOwn", oracleObjectBool(childStructured.getMember("own") == lazyOwn))
+	emit("generic.lookupOwn", oracleObjectBool(c.getPropertyOfType(childRef, "own") == lazyOwn))
+	emit("generic.lookupFixed", oracleObjectBool(c.getPropertyOfType(childRef, "fixed") == childFixed))
+	emit("generic.lookupBase", oracleObjectBool(c.getPropertyOfType(childRef, "base") == lazyBase))
+	emit("generic.lookupMissing", oracleObjectBool(c.getPropertyOfType(childRef, "missing") == nil))
+	layoutProperties := c.getLayoutPropertiesOfType(childRef)
+	emit("generic.layout.names", oracleObjectNames(layoutProperties))
+	emit("generic.layout.cachedIdentity", oracleObjectBool(&layoutProperties[0] == &c.getLayoutPropertiesOfType(childRef)[0]))
+	emit("generic.layout.ownOriginal", oracleObjectBool(layoutProperties[0] == childOwn))
+	emit("generic.layout.materializedDifferent", oracleObjectBool(layoutProperties[0] != lazyOwn))
+	emit("generic.layout.baseOriginal", oracleObjectBool(layoutProperties[2] == baseProperty))
+	emit("generic.propertyCount", c.getPropertyCountOfType(childRef))
+	emit("generic.args.child", len(c.getTypeArguments(childRef)))
+	emit("generic.args.baseBeforeResolution", len(c.getTypeArguments(baseNumberRef)))
+	lazyBaseTypes := childStructured.getLazyState().baseTypes
+	emit("generic.baseThis.argCount", len(c.getTypeArguments(lazyBaseTypes[0])))
+	emit("generic.baseThis.thisArg", oracleObjectBool(c.getTypeArguments(lazyBaseTypes[0])[1] == childRef))
+	baseProperties := c.getPropertiesOfType(baseNumberRef)
+	emit("generic.base.names", oracleObjectNames(baseProperties))
+	emit("generic.base.fixedOriginal", oracleObjectBool(baseProperties[1] == baseFixed))
+	emit("generic.base.argsAfterResolution", len(c.getTypeArguments(baseNumberRef)))
+	baseCalls := c.getSignaturesOfType(baseNumberRef, SignatureKindCall)
+	emit("generic.base.callCount", oracleObjectBool(len(baseCalls) == 1))
+	emit("generic.base.callInstantiated", oracleObjectBool(len(baseCalls) == 1 && baseCalls[0] != baseDeclaredCall && baseCalls[0].target == baseDeclaredCall))
+	emit("generic.base.callMappedReturn", oracleObjectBool(len(baseCalls) == 1 && baseCalls[0].mapper != nil && getMappedType(baseParameter, baseCalls[0].mapper) == c.numberType))
+	emit("generic.base.constructEmpty", oracleObjectBool(len(c.getSignaturesOfType(baseNumberRef, SignatureKindConstruct)) == 0))
+	baseIndexInfos := c.getIndexInfosOfType(baseNumberRef)
+	emit("generic.base.indexCount", oracleObjectBool(len(baseIndexInfos) == 1))
+	emit("generic.base.indexMappedValue", oracleObjectBool(len(baseIndexInfos) == 1 && baseIndexInfos[0].valueType == c.numberType))
+
+	aOnly := oracleMakeProperty(c, "aOnly", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	aCommon := oracleMakeProperty(c, "common", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsReadonly)
+	aOptional := oracleMakeProperty(c, "optional", c.stringType, ast.SymbolFlagsProperty|ast.SymbolFlagsOptional, ast.CheckFlagsNone)
+	unionLeft := oracleMakeAnonymous(c, "UnionLeft", aOnly, aCommon, aOptional)
+
+	bOnly := oracleMakeProperty(c, "bOnly", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	bCommon := oracleMakeProperty(c, "common", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsReadonly)
+	bOptional := oracleMakeProperty(c, "optional", c.getUnionType([]*Type{c.stringType, c.numberType}), ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	unionRight := oracleMakeAnonymous(c, "UnionRight", bOnly, bCommon, bOptional)
+
+	union := c.newUnionType(ObjectFlagsNone, []*Type{unionLeft, unionRight})
+	unionProperties := c.getPropertiesOfType(union)
+	unionCommon := unionProperties[0]
+	unionOptional := unionProperties[1]
+	emit("union.names", oracleObjectNames(unionProperties))
+	emit("union.count", len(unionProperties))
+	emit("union.propertyCount", c.getPropertyCountOfType(union))
+	emit("union.repeatIdentity", oracleObjectBool(&unionProperties[0] == &c.getPropertiesOfType(union)[0]))
+	emit("union.common.repeat", oracleObjectBool(c.getPropertyOfType(union, "common") == unionCommon))
+	emit("union.common.synthetic", oracleObjectBool(unionCommon.CheckFlags()&ast.CheckFlagsSyntheticProperty != 0))
+	emit("union.common.readonly", oracleObjectBool(unionCommon.CheckFlags()&ast.CheckFlagsReadonly != 0))
+	emit("union.common.public", oracleObjectBool(unionCommon.CheckFlags()&ast.CheckFlagsContainsPublic != 0))
+	emit("union.common.notOptional", oracleObjectBool(unionCommon.Flags()&ast.SymbolFlagsOptional == 0))
+	emit("union.common.type", oracleObjectDescribeType(c.GetTypeOfSymbol(unionCommon)))
+	emit("union.optional.optional", oracleObjectBool(unionOptional.Flags()&ast.SymbolFlagsOptional != 0))
+	emit("union.optional.notReadonly", oracleObjectBool(unionOptional.CheckFlags()&ast.CheckFlagsReadonly == 0))
+	emit("union.optional.type", oracleObjectDescribeType(c.GetTypeOfSymbol(unionOptional)))
+	emit("union.aOnlyNull", oracleObjectBool(c.getPropertyOfType(union, "aOnly") == nil))
+	emit("union.toString", oracleObjectBool(c.getPropertyOfType(union, "toString") == globalToString))
+	emit("union.skipToString", oracleObjectBool(c.getPropertyOfTypeEx(union, "toString", true, false) == nil))
+
+	intersection := c.newIntersectionType(ObjectFlagsNone, []*Type{unionLeft, unionRight})
+	intersectionProperties := c.getPropertiesOfType(intersection)
+	intersectionCommon := intersectionProperties[1]
+	intersectionOptional := intersectionProperties[2]
+	emit("intersection.names", oracleObjectNames(intersectionProperties))
+	emit("intersection.count", len(intersectionProperties))
+	emit("intersection.propertyCount", c.getPropertyCountOfType(intersection))
+	emit("intersection.repeatIdentity", oracleObjectBool(&intersectionProperties[0] == &c.getPropertiesOfType(intersection)[0]))
+	emit("intersection.common.repeat", oracleObjectBool(c.getPropertyOfType(intersection, "common") == intersectionCommon))
+	emit("intersection.common.synthetic", oracleObjectBool(intersectionCommon.CheckFlags()&ast.CheckFlagsSyntheticProperty != 0))
+	emit("intersection.common.readonly", oracleObjectBool(intersectionCommon.CheckFlags()&ast.CheckFlagsReadonly != 0))
+	emit("intersection.optional.notOptional", oracleObjectBool(intersectionOptional.Flags()&ast.SymbolFlagsOptional == 0))
+	emit("intersection.optional.type", oracleObjectDescribeType(c.GetTypeOfSymbol(intersectionOptional)))
+	emit("intersection.aOnlyOriginal", oracleObjectBool(intersectionProperties[0] == aOnly))
+	emit("intersection.bOnlyOriginal", oracleObjectBool(intersectionProperties[3] == bOnly))
+	emit("intersection.toString", oracleObjectBool(c.getPropertyOfType(intersection, "toString") == globalToString))
+
+	indexAString := NewIndexInfo(c.stringType, c.stringType, true, nil)
+	indexANumber := NewIndexInfo(c.numberType, c.numberType, false, nil)
+	indexASymbol := NewIndexInfo(c.esSymbolType, c.booleanType, true, nil)
+	indexedA := oracleMakeResolvedInterface(c, "IndexedA",
+		[]*ast.Symbol{oracleMakeProperty(c, "x", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)},
+		[]*IndexInfo{indexAString, indexANumber, indexASymbol})
+
+	indexBString := NewIndexInfo(c.stringType, c.numberType, true, nil)
+	indexBNumber := NewIndexInfo(c.numberType, c.stringType, false, nil)
+	indexBSymbol := NewIndexInfo(c.esSymbolType, c.bigintType, true, nil)
+	indexedB := oracleMakeResolvedInterface(c, "IndexedB",
+		[]*ast.Symbol{oracleMakeProperty(c, "x", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)},
+		[]*IndexInfo{indexBString, indexBNumber, indexBSymbol})
+
+	indexesA := c.getIndexInfosOfType(indexedA)
+	emit("index.a.count", len(indexesA))
+	emit("index.a.stringIdentity", oracleObjectBool(indexesA[0] == indexAString))
+	emit("index.a.numberIdentity", oracleObjectBool(indexesA[1] == indexANumber))
+	emit("index.a.symbolIdentity", oracleObjectBool(indexesA[2] == indexASymbol))
+	emit("index.a.exactNumber", oracleObjectBool(c.getIndexInfoOfType(indexedA, c.numberType) == indexANumber))
+	emit("index.a.valueType", oracleObjectBool(c.getIndexTypeOfType(indexedA, c.stringType) == c.stringType))
+	emit("index.a.valueDefault", oracleObjectBool(c.getIndexTypeOfTypeEx(indexedA, c.booleanType, c.undefinedType) == c.undefinedType))
+	emit("index.a.applicableHello", oracleObjectBool(c.getApplicableIndexInfoForName(indexedA, "hello") == indexAString))
+	emit("index.a.applicableZero", oracleObjectBool(c.getApplicableIndexInfoForName(indexedA, "0") == indexANumber))
+	emit("index.a.applicableLeadingZero", oracleObjectBool(c.getApplicableIndexInfoForName(indexedA, "01") == indexAString))
+	emit("index.a.applicableLateBound", oracleObjectBool(c.getApplicableIndexInfoForName(indexedA, "\xFE@key") == indexASymbol))
+	emit("index.a.applicableNumericLiteral", oracleObjectBool(c.getApplicableIndexInfo(indexedA, c.getStringLiteralType("0")) == indexANumber))
+	emit("index.a.applicableNumber", oracleObjectBool(c.getApplicableIndexInfo(indexedA, c.numberType) == indexANumber))
+
+	anyIndex := NewIndexInfo(c.anyType, c.numberType, false, nil)
+	unknownIndex := NewIndexInfo(c.unknownType, c.stringType, true, nil)
+	combinedApplicable := c.findApplicableIndexInfo([]*IndexInfo{anyIndex, unknownIndex}, c.booleanType)
+	emit("index.multiple.exists", oracleObjectBool(combinedApplicable != nil))
+	emit("index.multiple.unknownKey", oracleObjectBool(combinedApplicable != nil && combinedApplicable.keyType == c.unknownType))
+	emit("index.multiple.neverValue", oracleObjectBool(combinedApplicable != nil && combinedApplicable.valueType == c.neverType))
+	emit("index.multiple.mutable", oracleObjectBool(combinedApplicable != nil && !combinedApplicable.isReadonly))
+
+	indexUnion := c.newUnionType(ObjectFlagsNone, []*Type{indexedA, indexedB})
+	unionIndexes := c.getIndexInfosOfType(indexUnion)
+	emit("index.union.count", len(unionIndexes))
+	emit("index.union.readonly", oracleObjectDescribeReadonly(unionIndexes))
+	emit("index.union.values", oracleObjectDescribeIndexValues(unionIndexes))
+
+	indexIntersection := c.newIntersectionType(ObjectFlagsNone, []*Type{indexedA, indexedB})
+	intersectionIndexes := c.getIndexInfosOfType(indexIntersection)
+	emit("index.intersection.count", len(intersectionIndexes))
+	emit("index.intersection.readonly", oracleObjectDescribeReadonly(intersectionIndexes))
+	emit("index.intersection.values", oracleObjectDescribeIndexValues(intersectionIndexes))
+	emit("index.nonStructuredNil", oracleObjectBool(c.getIndexInfosOfStructuredType(c.stringType) == nil))
+
+	emit("apparent.string", oracleObjectBool(c.getApparentType(c.stringType) == c.globalStringType))
+	emit("apparent.number", oracleObjectBool(c.getApparentType(c.numberType) == c.globalNumberType))
+	emit("apparent.boolean", oracleObjectBool(c.getApparentType(c.booleanType) == c.globalBooleanType))
+	emit("apparent.bigint", oracleObjectBool(c.getApparentType(c.bigintType) == c.getGlobalBigIntType()))
+	emit("apparent.essymbol", oracleObjectBool(c.getApparentType(c.esSymbolType) == c.getGlobalESSymbolType()))
+	emit("apparent.nonPrimitive", oracleObjectBool(c.getApparentType(c.nonPrimitiveType) == empty))
+	emit("apparent.object", oracleObjectBool(c.getApparentType(literal) == literal))
+	emit("apparent.looseUnknown", oracleObjectBool(c.getApparentType(c.unknownType) == empty))
+	constrainedParameter := c.newTypeParameter(nil)
+	constrainedParameter.AsTypeParameter().constraint = c.stringType
+	emit("apparent.constrainedParameter", oracleObjectBool(c.getApparentType(constrainedParameter) == c.globalStringType))
+
+	strictChecker := newObjectOracleChecker(true)
+	emit("apparent.strictUnknown", oracleObjectBool(strictChecker.getApparentType(strictChecker.unknownType) == strictChecker.unknownType))
+	emit("apparent.strictString", oracleObjectBool(strictChecker.getApparentType(strictChecker.stringType) == strictChecker.globalStringType))
+
+	return lines
+}

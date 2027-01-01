@@ -1,0 +1,22 @@
+{
+  "assemblyName": "CheckObjectVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/symbol.go",
+    "ast/symbolflags.go",
+    "ast/utilities.go",
+    "checker/checker.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "checker/mapper.go",
+    "jsnum/jsnum.go",
+    "jsnum/string.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

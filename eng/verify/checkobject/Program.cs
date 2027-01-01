@@ -1,0 +1,989 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
+// types.go, utilities.go, and mapper.go.
+// Apache-2.0 modifications: offline differential verifier for object member
+// storage, lazy reference layouts, inherited and instantiated members, union
+// and intersection properties, index signatures, apparent types, and global
+// Object/Function member augmentation.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Checker;
+using Type = TypeScriptCS.Checker.Type;
+
+namespace CheckObjectVerifier;
+
+internal static class Program
+{
+    private static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            string upstreamInternal = ResolveUpstreamInternal(args);
+            List<string> expected = BuildExpected();
+            List<string> actual = await RunGoOracleAsync(upstreamInternal);
+            Compare(expected, actual);
+
+            Console.WriteLine(
+                $"PASS check object: {expected.Count} differential observations cover ordered members, " +
+                "lazy generic references, inherited and instantiated symbols, union/intersection properties, " +
+                "index selection and merging, apparent types, signatures, and Object/Function augmentation.");
+            return 0;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidDataException
+            or IOException
+            or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+    }
+
+    private static List<string> BuildExpected()
+    {
+        var lines = new List<string>();
+        void Emit(string key, object? value)
+        {
+            string text = value switch
+            {
+                bool boolean => boolean
+                    ? "true"
+                    : throw new InvalidDataException($"C# observation '{key}' was expected to be true."),
+                IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                _ => value?.ToString() ?? "null",
+            };
+            lines.Add(key + "\t" + text);
+        }
+
+        Checker checker = NewOracleChecker(strictNullChecks: false);
+        Type emptyObject = checker.EmptyObjectType!;
+        Type globalObject = checker.GlobalObjectType!;
+        Type globalFunction = checker.GlobalFunctionType!;
+        Type globalCallable = checker.GlobalCallableFunctionType!;
+        Type globalNewable = checker.GlobalNewableFunctionType!;
+        Symbol globalToString = globalObject.AsStructuredType()!.GetMember("toString")!;
+        Symbol globalApply = globalFunction.AsStructuredType()!.GetMember("apply")!;
+        Symbol globalCall = globalCallable.AsStructuredType()!.GetMember("call")!;
+        Symbol globalConstruct = globalNewable.AsStructuredType()!.GetMember("construct")!;
+
+        StructuredType emptyStructured = checker.ResolveStructuredTypeMembers(emptyObject);
+        Emit("storage.empty.hasNoProperties", !emptyStructured.HasProperties());
+        Emit("storage.empty.membersNil", emptyStructured.GetMembers() is null);
+        Emit("storage.empty.lazyNil", emptyStructured.GetLazyState() is null);
+
+        Symbol alpha = MakeProperty(checker, "alpha", checker.NumberType!, SymbolFlags.Property, CheckFlags.None);
+        Symbol beta = MakeProperty(
+            checker,
+            "beta",
+            checker.StringType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.Readonly);
+        Symbol zeta = MakeProperty(checker, "zeta", checker.BooleanType!, SymbolFlags.Property, CheckFlags.None);
+        Symbol kindOnly = MakeProperty(checker, "kindOnly", checker.StringType!, SymbolFlags.TypeAlias, CheckFlags.None);
+        Symbol hidden = MakeProperty(
+            checker,
+            "\u00FEcustom",
+            checker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol literalSymbol = checker.NewSymbol(SymbolFlags.TypeLiteral, "ObjectLiteral");
+        SymbolTable literalMembers = MakeTable(checker, hidden, zeta, alpha, beta, kindOnly);
+        SetMembers(literalSymbol, literalMembers);
+        Node literalDeclaration = new NodeFactory().NewTypeLiteralNode(null);
+        literalSymbol.SetDeclarations([literalDeclaration]);
+
+        Symbol aliasValueTarget = checker.NewSymbol(SymbolFlags.Property, "aliasValueTarget");
+        Symbol aliasTypeTarget = checker.NewSymbol(SymbolFlags.Interface, "aliasTypeTarget");
+        Symbol valueAlias = checker.NewSymbol(SymbolFlags.Alias, "valueAlias");
+        checker.AliasSymbolLinks.Get(valueAlias).AliasTarget = aliasValueTarget;
+        Symbol typeAlias = checker.NewSymbol(SymbolFlags.Alias, "typeAlias");
+        checker.AliasSymbolLinks.Get(typeAlias).AliasTarget = aliasTypeTarget;
+        Symbol typeOnlyAlias = checker.NewSymbol(SymbolFlags.Alias, "typeOnlyAlias");
+        AliasSymbolLinks typeOnlyLinks = checker.AliasSymbolLinks.Get(typeOnlyAlias);
+        typeOnlyLinks.AliasTarget = aliasValueTarget;
+        typeOnlyLinks.TypeOnlyDeclaration = literalDeclaration;
+        Emit("alias.valueIsValue", checker.SymbolIsValue(valueAlias));
+        Emit("alias.typeNotValue", !checker.SymbolIsValue(typeAlias));
+        Emit("alias.typeOnlyExcluded", !checker.SymbolIsValueEx(typeOnlyAlias, includeTypeOnlyMembers: false));
+        Emit("alias.typeOnlyIncluded", checker.SymbolIsValueEx(typeOnlyAlias, includeTypeOnlyMembers: true));
+        Type literal = checker.NewObjectType(ObjectFlags.Anonymous, literalSymbol);
+        Emit("literal.before.unresolved", (literal.ObjectFlags() & ObjectFlags.MembersResolved) == 0);
+        Symbol[]? literalProperties = checker.GetPropertiesOfType(literal);
+        Emit("literal.membersResolved", (literal.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+        Emit("literal.names", Names(literalProperties));
+        Emit("literal.count", literalProperties?.Length ?? 0);
+        Emit("literal.repeatIdentity", ReferenceEquals(literalProperties, checker.GetPropertiesOfType(literal)));
+        Emit("literal.getMemberBeta", ReferenceEquals(
+            literal.AsStructuredType()!.GetMember("beta"),
+            beta));
+        Emit("literal.getPropertyAlpha", ReferenceEquals(
+            checker.GetPropertyOfType(literal, "alpha"),
+            alpha));
+        Emit("literal.hiddenNotValue", checker.GetPropertyOfType(literal, "kindOnly") is null);
+        Emit("literal.reservedExcluded", !ContainsName(literalProperties, "\u00FEcustom"));
+        Emit("literal.membersTableIdentity", ReferenceEquals(
+            literal.AsStructuredType()!.GetMembers(),
+            literalSymbol.Members()));
+        Emit("literal.memberCacheIdentity", ReferenceEquals(
+            checker.MembersAndExportsLinks.Get(literalSymbol)[MembersOrExportsResolutionKind.ResolvedMembers],
+            literalMembers));
+        Emit("literal.propertyCount", checker.GetPropertyCountOfType(literal));
+        Emit("literal.alphaType", ReferenceEquals(
+            checker.GetTypeOfPropertyOfType(literal, "alpha"),
+            checker.NumberType));
+        Emit("literal.betaType", ReferenceEquals(
+            checker.GetTypeOfPropertyOfType(literal, "beta"),
+            checker.StringType));
+        Emit("literal.betaOptional", (beta.Flags() & SymbolFlags.Optional) != 0);
+        Emit("literal.betaReadonly", (beta.CheckFlags() & CheckFlags.Readonly) != 0);
+        Emit("augment.missingNull", checker.GetPropertyOfType(literal, "missing") is null);
+        Emit("augment.objectToString", ReferenceEquals(
+            checker.GetPropertyOfType(literal, "toString"),
+            globalToString));
+        Emit("augment.skipMissing", checker.GetPropertyOfTypeEx(
+            literal,
+            "missing",
+            skipObjectFunctionPropertyAugment: true,
+            includeTypeOnlyMembers: false) is null);
+        Emit("augment.skipToString", checker.GetPropertyOfTypeEx(
+            literal,
+            "toString",
+            skipObjectFunctionPropertyAugment: true,
+            includeTypeOnlyMembers: false) is null);
+
+        Signature callSignature = checker.NewSignature(
+            SignatureFlags.None,
+            declaration: null,
+            typeParameters: null,
+            thisParameter: null,
+            parameters: null,
+            resolvedReturnType: checker.StringType,
+            resolvedTypePredicate: null,
+            minArgumentCount: 0);
+        Type callable = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(callable, null, [callSignature], null, null);
+        Emit("signature.call.identity", ReferenceEquals(
+            checker.GetSignaturesOfType(callable, SignatureKind.Call)?[0],
+            callSignature));
+        Emit("signature.call.constructEmpty", (checker.GetSignaturesOfType(callable, SignatureKind.Construct)?.Length ?? 0) == 0);
+        Emit("augment.callable.call", ReferenceEquals(
+            checker.GetPropertyOfType(callable, "call"),
+            globalCall));
+        Emit("augment.callable.applyNull", checker.GetPropertyOfType(callable, "apply") is null);
+        Emit("augment.callable.constructNull", checker.GetPropertyOfType(callable, "construct") is null);
+
+        Signature constructSignature = checker.NewSignature(
+            SignatureFlags.None,
+            declaration: null,
+            typeParameters: null,
+            thisParameter: null,
+            parameters: null,
+            resolvedReturnType: checker.StringType,
+            resolvedTypePredicate: null,
+            minArgumentCount: 0);
+        Type newable = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(newable, null, null, [constructSignature], null);
+        Emit("signature.construct.identity", ReferenceEquals(
+            checker.GetSignaturesOfType(newable, SignatureKind.Construct)?[0],
+            constructSignature));
+        Emit("signature.construct.callEmpty", (checker.GetSignaturesOfType(newable, SignatureKind.Call)?.Length ?? 0) == 0);
+        Emit("augment.newable.construct", ReferenceEquals(
+            checker.GetPropertyOfType(newable, "construct"),
+            globalConstruct));
+        Emit("augment.newable.callNull", checker.GetPropertyOfType(newable, "call") is null);
+
+        Type anyFunction = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(anyFunction, null, [callSignature], null, null);
+        checker.AnyFunctionType = anyFunction;
+        Emit("augment.anyFunction.apply", ReferenceEquals(
+            checker.GetPropertyOfType(anyFunction, "apply"),
+            globalApply));
+        Emit("augment.anyFunction.callNull", checker.GetPropertyOfType(anyFunction, "call") is null);
+
+        Type baseParameter = checker.NewTypeParameter(null);
+        Type baseThis = checker.NewTypeParameter(null);
+        baseThis.AsTypeParameter().IsThisTypeData = true;
+        Symbol baseProperty = MakeProperty(
+            checker,
+            "base",
+            baseParameter,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol baseFixed = MakeProperty(
+            checker,
+            "fixedBase",
+            checker.NumberType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Type genericBase = MakeInterface(
+            checker,
+            "GenericBase",
+            [baseParameter, baseThis],
+            [baseProperty, baseFixed],
+            [],
+            null,
+            preResolved: false);
+        baseThis.AsTypeParameter().Constraint = genericBase;
+        Signature baseDeclaredCall = checker.NewSignature(
+            SignatureFlags.None,
+            declaration: null,
+            typeParameters: null,
+            thisParameter: null,
+            parameters: null,
+            resolvedReturnType: baseParameter,
+            resolvedTypePredicate: null,
+            minArgumentCount: 0);
+        IndexInfo baseDeclaredIndex = IndexInfo.NewIndexInfo(
+            checker.NumberType!,
+            baseParameter,
+            isReadonly: false,
+            declaration: null);
+        InterfaceType genericBaseData = genericBase.AsInterfaceType()!;
+        genericBaseData.DeclaredMembersResolved = true;
+        genericBaseData.DeclaredMembers = genericBase.SymbolValue!.Members();
+        genericBaseData.DeclaredCallSignatures = [baseDeclaredCall];
+        genericBaseData.DeclaredIndexInfos = [baseDeclaredIndex];
+        Type baseNumberRef = checker.CreateTypeReference(genericBase, [checker.NumberType!]);
+
+        Type childParameter = checker.NewTypeParameter(null);
+        Type childThis = checker.NewTypeParameter(null);
+        childThis.AsTypeParameter().IsThisTypeData = true;
+        Symbol childOwn = MakeProperty(
+            checker,
+            "own",
+            childParameter,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol childFixed = MakeProperty(
+            checker,
+            "fixed",
+            checker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Type childOrigin = MakeInterface(
+            checker,
+            "GenericChild",
+            [childParameter, childThis],
+            [childOwn, childFixed],
+            [baseNumberRef],
+            null,
+            preResolved: false);
+        childThis.AsTypeParameter().Constraint = childOrigin;
+        Type childRef = checker.CreateTypeReference(childOrigin, [checker.StringType!]);
+        StructuredType childStructured = checker.ResolveStructuredTypeMembers(childRef);
+        Emit("generic.beforeMaterialize.propertiesNil", childStructured.PropertiesData is null);
+        Emit("generic.beforeMaterialize.lazyPresent", childStructured.GetLazyState() is not null);
+        Symbol? lazyOwn = childStructured.GetMember("own");
+        Symbol? lazyBase = childStructured.GetMember("base");
+        Emit("generic.lazyOwn.instantiated", lazyOwn is not null &&
+            (lazyOwn.CheckFlags() & CheckFlags.Instantiated) != 0 &&
+            ReferenceEquals(checker.ValueSymbolLinks.Get(lazyOwn).Target, childOwn));
+        Emit("generic.lazyBase.instantiated", lazyBase is not null &&
+            (lazyBase.CheckFlags() & CheckFlags.Instantiated) != 0 &&
+            ReferenceEquals(checker.ValueSymbolLinks.Get(lazyBase).Target, baseProperty));
+        Emit("generic.lazyOwn.cachedSlot", ReferenceEquals(
+            childStructured.PropertiesData?[0],
+            lazyOwn));
+        Symbol[]? childProperties = checker.GetPropertiesOfType(childRef);
+        Emit("generic.names", Names(childProperties));
+        Emit("generic.count", childProperties?.Length ?? 0);
+        Emit("generic.repeatIdentity", ReferenceEquals(childProperties, checker.GetPropertiesOfType(childRef)));
+        Emit("generic.ownSameLazy", ReferenceEquals(childProperties?[0], lazyOwn));
+        Emit("generic.fixedOriginalIdentity", ReferenceEquals(childProperties?[1], childFixed));
+        Emit("generic.baseSameLazy", ReferenceEquals(childProperties?[2], lazyBase));
+        Emit("generic.fixedBaseOriginal", ReferenceEquals(childProperties?[3], baseFixed));
+        Emit("generic.getMemberOwn", ReferenceEquals(childStructured.GetMember("own"), lazyOwn));
+        Emit("generic.lookupOwn", ReferenceEquals(checker.GetPropertyOfType(childRef, "own"), lazyOwn));
+        Emit("generic.lookupFixed", ReferenceEquals(checker.GetPropertyOfType(childRef, "fixed"), childFixed));
+        Emit("generic.lookupBase", ReferenceEquals(checker.GetPropertyOfType(childRef, "base"), lazyBase));
+        Emit("generic.lookupMissing", checker.GetPropertyOfType(childRef, "missing") is null);
+        Symbol[]? layoutProperties = checker.GetLayoutPropertiesOfType(childRef);
+        Emit("generic.layout.names", Names(layoutProperties));
+        Emit("generic.layout.cachedIdentity", ReferenceEquals(
+            layoutProperties,
+            checker.GetLayoutPropertiesOfType(childRef)));
+        Emit("generic.layout.ownOriginal", ReferenceEquals(layoutProperties?[0], childOwn));
+        Emit("generic.layout.materializedDifferent", !ReferenceEquals(layoutProperties?[0], lazyOwn));
+        Emit("generic.layout.baseOriginal", ReferenceEquals(layoutProperties?[2], baseProperty));
+        Emit("generic.propertyCount", checker.GetPropertyCountOfType(childRef));
+        Emit("generic.args.child", checker.GetTypeArguments(childRef)?.Length ?? 0);
+        Emit("generic.args.baseBeforeResolution", checker.GetTypeArguments(baseNumberRef)?.Length ?? 0);
+        Type[]? lazyBaseTypes = childStructured.GetLazyState()?.BaseTypes;
+        Emit("generic.baseThis.argCount", checker.GetTypeArguments(lazyBaseTypes![0])?.Length ?? 0);
+        Emit("generic.baseThis.thisArg", ReferenceEquals(
+            checker.GetTypeArguments(lazyBaseTypes[0])?[1],
+            childRef));
+        Symbol[]? baseProperties = checker.GetPropertiesOfType(baseNumberRef);
+        Emit("generic.base.names", Names(baseProperties));
+        Emit("generic.base.fixedOriginal", ReferenceEquals(baseProperties?[1], baseFixed));
+        Emit("generic.base.argsAfterResolution", checker.GetTypeArguments(baseNumberRef)?.Length ?? 0);
+        Signature[]? baseCalls = checker.GetSignaturesOfType(baseNumberRef, SignatureKind.Call);
+        Emit("generic.base.callCount", (baseCalls?.Length ?? 0) == 1);
+        Emit("generic.base.callInstantiated", baseCalls is not null &&
+            !ReferenceEquals(baseCalls[0], baseDeclaredCall) &&
+            ReferenceEquals(baseCalls[0].Target(), baseDeclaredCall));
+        Emit("generic.base.callMappedReturn", baseCalls?[0].Mapper is { } baseCallMapper &&
+            ReferenceEquals(Checker.GetMappedType(baseParameter, baseCallMapper), checker.NumberType));
+        Emit("generic.base.constructEmpty",
+            (checker.GetSignaturesOfType(baseNumberRef, SignatureKind.Construct)?.Length ?? 0) == 0);
+        IndexInfo[]? baseIndexInfos = checker.GetIndexInfosOfType(baseNumberRef);
+        Emit("generic.base.indexCount", (baseIndexInfos?.Length ?? 0) == 1);
+        Emit("generic.base.indexMappedValue", baseIndexInfos is not null &&
+            ReferenceEquals(baseIndexInfos[0].ValueTypeData, checker.NumberType));
+
+        Symbol aOnly = MakeProperty(checker, "aOnly", checker.NumberType!, SymbolFlags.Property, CheckFlags.None);
+        Symbol aCommon = MakeProperty(
+            checker,
+            "common",
+            checker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.Readonly);
+        Symbol aOptional = MakeProperty(
+            checker,
+            "optional",
+            checker.StringType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.None);
+        Type unionLeft = MakeAnonymous(checker, "UnionLeft", aOnly, aCommon, aOptional);
+
+        Symbol bOnly = MakeProperty(checker, "bOnly", checker.NumberType!, SymbolFlags.Property, CheckFlags.None);
+        Symbol bCommon = MakeProperty(
+            checker,
+            "common",
+            checker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.Readonly);
+        Symbol bOptional = MakeProperty(
+            checker,
+            "optional",
+            checker.GetUnionType([checker.StringType!, checker.NumberType!]),
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Type unionRight = MakeAnonymous(checker, "UnionRight", bOnly, bCommon, bOptional);
+
+        Type union = checker.NewUnionType(ObjectFlags.None, [unionLeft, unionRight]);
+        Symbol[]? unionProperties = checker.GetPropertiesOfType(union);
+        Symbol unionCommon = unionProperties![0];
+        Symbol unionOptional = unionProperties[1];
+        Emit("union.names", Names(unionProperties));
+        Emit("union.count", unionProperties.Length);
+        Emit("union.propertyCount", checker.GetPropertyCountOfType(union));
+        Emit("union.repeatIdentity", ReferenceEquals(unionProperties, checker.GetPropertiesOfType(union)));
+        Emit("union.common.repeat", ReferenceEquals(
+            checker.GetPropertyOfType(union, "common"),
+            unionCommon));
+        Emit("union.common.synthetic", (unionCommon.CheckFlags() & CheckFlags.SyntheticProperty) != 0);
+        Emit("union.common.readonly", (unionCommon.CheckFlags() & CheckFlags.Readonly) != 0);
+        Emit("union.common.public", (unionCommon.CheckFlags() & CheckFlags.ContainsPublic) != 0);
+        Emit("union.common.notOptional", (unionCommon.Flags() & SymbolFlags.Optional) == 0);
+        Emit("union.common.type", DescribeType(checker.GetTypeOfSymbol(unionCommon)));
+        Emit("union.optional.optional", (unionOptional.Flags() & SymbolFlags.Optional) != 0);
+        Emit("union.optional.notReadonly", (unionOptional.CheckFlags() & CheckFlags.Readonly) == 0);
+        Emit("union.optional.type", DescribeType(checker.GetTypeOfSymbol(unionOptional)));
+        Emit("union.aOnlyNull", checker.GetPropertyOfType(union, "aOnly") is null);
+        Emit("union.toString", ReferenceEquals(
+            checker.GetPropertyOfType(union, "toString"),
+            globalToString));
+        Emit("union.skipToString", checker.GetPropertyOfTypeEx(
+            union,
+            "toString",
+            skipObjectFunctionPropertyAugment: true,
+            includeTypeOnlyMembers: false) is null);
+
+        Type intersection = checker.NewIntersectionType(ObjectFlags.None, [unionLeft, unionRight]);
+        Symbol[]? intersectionProperties = checker.GetPropertiesOfType(intersection);
+        Symbol intersectionCommon = intersectionProperties![1];
+        Symbol intersectionOptional = intersectionProperties[2];
+        Emit("intersection.names", Names(intersectionProperties));
+        Emit("intersection.count", intersectionProperties.Length);
+        Emit("intersection.propertyCount", checker.GetPropertyCountOfType(intersection));
+        Emit("intersection.repeatIdentity", ReferenceEquals(
+            intersectionProperties,
+            checker.GetPropertiesOfType(intersection)));
+        Emit("intersection.common.repeat", ReferenceEquals(
+            checker.GetPropertyOfType(intersection, "common"),
+            intersectionCommon));
+        Emit("intersection.common.synthetic", (intersectionCommon.CheckFlags() & CheckFlags.SyntheticProperty) != 0);
+        Emit("intersection.common.readonly", (intersectionCommon.CheckFlags() & CheckFlags.Readonly) != 0);
+        Emit("intersection.optional.notOptional", (intersectionOptional.Flags() & SymbolFlags.Optional) == 0);
+        Emit("intersection.optional.type", DescribeType(checker.GetTypeOfSymbol(intersectionOptional)));
+        Emit("intersection.aOnlyOriginal", ReferenceEquals(intersectionProperties[0], aOnly));
+        Emit("intersection.bOnlyOriginal", ReferenceEquals(intersectionProperties[3], bOnly));
+        Emit("intersection.toString", ReferenceEquals(
+            checker.GetPropertyOfType(intersection, "toString"),
+            globalToString));
+
+        IndexInfo indexAString = IndexInfo.NewIndexInfo(
+            checker.StringType!,
+            checker.StringType!,
+            isReadonly: true,
+            declaration: null);
+        IndexInfo indexANumber = IndexInfo.NewIndexInfo(
+            checker.NumberType!,
+            checker.NumberType!,
+            isReadonly: false,
+            declaration: null);
+        IndexInfo indexASymbol = IndexInfo.NewIndexInfo(
+            checker.ESSymbolType!,
+            checker.BooleanType!,
+            isReadonly: true,
+            declaration: null);
+        Type indexedA = MakeResolvedInterface(
+            checker,
+            "IndexedA",
+            [MakeProperty(checker, "x", checker.NumberType!, SymbolFlags.Property, CheckFlags.None)],
+            [indexAString, indexANumber, indexASymbol]);
+
+        IndexInfo indexBString = IndexInfo.NewIndexInfo(
+            checker.StringType!,
+            checker.NumberType!,
+            isReadonly: true,
+            declaration: null);
+        IndexInfo indexBNumber = IndexInfo.NewIndexInfo(
+            checker.NumberType!,
+            checker.StringType!,
+            isReadonly: false,
+            declaration: null);
+        IndexInfo indexBSymbol = IndexInfo.NewIndexInfo(
+            checker.ESSymbolType!,
+            checker.BigIntType!,
+            isReadonly: true,
+            declaration: null);
+        Type indexedB = MakeResolvedInterface(
+            checker,
+            "IndexedB",
+            [MakeProperty(checker, "x", checker.NumberType!, SymbolFlags.Property, CheckFlags.None)],
+            [indexBString, indexBNumber, indexBSymbol]);
+
+        IndexInfo[]? indexesA = checker.GetIndexInfosOfType(indexedA);
+        Emit("index.a.count", indexesA?.Length ?? 0);
+        Emit("index.a.stringIdentity", ReferenceEquals(indexesA?[0], indexAString));
+        Emit("index.a.numberIdentity", ReferenceEquals(indexesA?[1], indexANumber));
+        Emit("index.a.symbolIdentity", ReferenceEquals(indexesA?[2], indexASymbol));
+        Emit("index.a.exactNumber", ReferenceEquals(
+            checker.GetIndexInfoOfType(indexedA, checker.NumberType!),
+            indexANumber));
+        Emit("index.a.valueType", ReferenceEquals(
+            checker.GetIndexTypeOfType(indexedA, checker.StringType!),
+            checker.StringType));
+        Emit("index.a.valueDefault", ReferenceEquals(
+            checker.GetIndexTypeOfTypeEx(indexedA, checker.BooleanType!, checker.UndefinedType!),
+            checker.UndefinedType));
+        Emit("index.a.applicableHello", ReferenceEquals(
+            checker.GetApplicableIndexInfoForName(indexedA, "hello"),
+            indexAString));
+        Emit("index.a.applicableZero", ReferenceEquals(
+            checker.GetApplicableIndexInfoForName(indexedA, "0"),
+            indexANumber));
+        Emit("index.a.applicableLeadingZero", ReferenceEquals(
+            checker.GetApplicableIndexInfoForName(indexedA, "01"),
+            indexAString));
+        Emit("index.a.applicableLateBound", ReferenceEquals(
+            checker.GetApplicableIndexInfoForName(indexedA, "\u00FE@key"),
+            indexASymbol));
+        Emit("index.a.applicableNumericLiteral", ReferenceEquals(
+            checker.GetApplicableIndexInfo(indexedA, checker.GetStringLiteralType("0")),
+            indexANumber));
+        Emit("index.a.applicableNumber", ReferenceEquals(
+            checker.GetApplicableIndexInfo(indexedA, checker.NumberType!),
+            indexANumber));
+
+        IndexInfo anyIndex = IndexInfo.NewIndexInfo(
+            checker.AnyType!,
+            checker.NumberType!,
+            isReadonly: false,
+            declaration: null);
+        IndexInfo unknownIndex = IndexInfo.NewIndexInfo(
+            checker.UnknownType!,
+            checker.StringType!,
+            isReadonly: true,
+            declaration: null);
+        IndexInfo? combinedApplicable = checker.FindApplicableIndexInfo(
+            [anyIndex, unknownIndex],
+            checker.BooleanType!);
+        Emit("index.multiple.exists", combinedApplicable is not null);
+        Emit("index.multiple.unknownKey", ReferenceEquals(
+            combinedApplicable?.KeyTypeData,
+            checker.UnknownType));
+        Emit("index.multiple.neverValue", ReferenceEquals(
+            combinedApplicable?.ValueTypeData,
+            checker.NeverType));
+        Emit("index.multiple.mutable", combinedApplicable is not null && !combinedApplicable.IsReadonlyData);
+
+        Type indexUnion = checker.NewUnionType(ObjectFlags.None, [indexedA, indexedB]);
+        IndexInfo[]? unionIndexes = checker.GetIndexInfosOfType(indexUnion);
+        Emit("index.union.count", unionIndexes?.Length ?? 0);
+        Emit("index.union.readonly", DescribeReadonly(unionIndexes));
+        Emit("index.union.values", DescribeIndexValues(unionIndexes));
+
+        Type indexIntersection = checker.NewIntersectionType(ObjectFlags.None, [indexedA, indexedB]);
+        IndexInfo[]? intersectionIndexes = checker.GetIndexInfosOfType(indexIntersection);
+        Emit("index.intersection.count", intersectionIndexes?.Length ?? 0);
+        Emit("index.intersection.readonly", DescribeReadonly(intersectionIndexes));
+        Emit("index.intersection.values", DescribeIndexValues(intersectionIndexes));
+        Emit("index.nonStructuredNil", checker.GetIndexInfosOfStructuredType(checker.StringType!) is null);
+
+        Emit("apparent.string", ReferenceEquals(
+            checker.GetApparentType(checker.StringType!),
+            checker.GlobalStringType));
+        Emit("apparent.number", ReferenceEquals(
+            checker.GetApparentType(checker.NumberType!),
+            checker.GlobalNumberType));
+        Emit("apparent.boolean", ReferenceEquals(
+            checker.GetApparentType(checker.BooleanType!),
+            checker.GlobalBooleanType));
+        Emit("apparent.bigint", ReferenceEquals(
+            checker.GetApparentType(checker.BigIntType!),
+            checker.GlobalBigIntType));
+        Emit("apparent.essymbol", ReferenceEquals(
+            checker.GetApparentType(checker.ESSymbolType!),
+            checker.GlobalESSymbolType));
+        Emit("apparent.nonPrimitive", ReferenceEquals(
+            checker.GetApparentType(checker.NonPrimitiveType!),
+            emptyObject));
+        Emit("apparent.object", ReferenceEquals(
+            checker.GetApparentType(literal),
+            literal));
+        Emit("apparent.looseUnknown", ReferenceEquals(
+            checker.GetApparentType(checker.UnknownType!),
+            emptyObject));
+        Type constrainedParameter = checker.NewTypeParameter(null);
+        constrainedParameter.AsTypeParameter().Constraint = checker.StringType;
+        Emit("apparent.constrainedParameter", ReferenceEquals(
+            checker.GetApparentType(constrainedParameter),
+            checker.GlobalStringType));
+
+        Checker strictChecker = NewOracleChecker(strictNullChecks: true);
+        Emit("apparent.strictUnknown", ReferenceEquals(
+            strictChecker.GetApparentType(strictChecker.UnknownType!),
+            strictChecker.UnknownType));
+        Emit("apparent.strictString", ReferenceEquals(
+            strictChecker.GetApparentType(strictChecker.StringType!),
+            strictChecker.GlobalStringType));
+
+        return lines;
+    }
+
+    private static Checker NewOracleChecker(bool strictNullChecks)
+    {
+        var checker = new Checker { StrictNullChecks = strictNullChecks };
+        checker.InitializePrimitiveTypes();
+        Type empty = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(empty, null, null, null, null);
+        checker.EmptyObjectType = empty;
+
+        Type globalObject = NewResolvedObject(
+            checker,
+            MakeProperty(checker, "toString", checker.StringType!, SymbolFlags.Property, CheckFlags.None));
+        Type globalFunction = NewResolvedObject(
+            checker,
+            MakeProperty(checker, "apply", checker.StringType!, SymbolFlags.Property, CheckFlags.None));
+        Type globalCallable = NewResolvedObject(
+            checker,
+            MakeProperty(checker, "call", checker.StringType!, SymbolFlags.Property, CheckFlags.None));
+        Type globalNewable = NewResolvedObject(
+            checker,
+            MakeProperty(checker, "construct", checker.StringType!, SymbolFlags.Property, CheckFlags.None));
+        checker.GlobalObjectType = globalObject;
+        checker.GlobalFunctionType = globalFunction;
+        checker.GlobalCallableFunctionType = globalCallable;
+        checker.GlobalNewableFunctionType = globalNewable;
+        checker.GlobalStringType = NewResolvedObject(checker);
+        checker.GlobalNumberType = NewResolvedObject(checker);
+        checker.GlobalBigIntType = NewResolvedObject(checker);
+        checker.GlobalBooleanType = NewResolvedObject(checker);
+        checker.GlobalESSymbolType = NewResolvedObject(checker);
+        checker.AnyBaseTypeIndexInfo = IndexInfo.NewIndexInfo(
+            checker.UnknownType!,
+            checker.AnyType!,
+            isReadonly: false,
+            declaration: null);
+        return checker;
+    }
+
+    private static Type NewResolvedObject(Checker checker, params Symbol[] properties)
+    {
+        Type type = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        SymbolTable? members = properties.Length == 0 ? null : MakeTable(checker, properties);
+        checker.SetStructuredTypeMembers(type, members, null, null, null);
+        return type;
+    }
+
+    private static Type MakeAnonymous(Checker checker, string name, params Symbol[] properties)
+    {
+        Symbol symbol = checker.NewSymbol(SymbolFlags.TypeLiteral, name);
+        SetMembers(symbol, MakeTable(checker, properties));
+        return checker.NewObjectType(ObjectFlags.Anonymous, symbol);
+    }
+
+    private static Type MakeInterface(
+        Checker checker,
+        string name,
+        Type[] allTypeParameters,
+        Symbol[] declaredProperties,
+        Type[] baseTypes,
+        IndexInfo[]? indexInfos,
+        bool preResolved)
+    {
+        Symbol symbol = checker.NewSymbol(SymbolFlags.Interface, name);
+        SymbolTable members = MakeTable(checker, declaredProperties);
+        SetMembers(symbol, members);
+        Type type = checker.NewObjectType(ObjectFlags.Interface, symbol);
+        InterfaceType data = type.AsInterfaceType()!;
+        data.AllTypeParameters = allTypeParameters.Length == 0 ? null : allTypeParameters;
+        data.OuterTypeParameterCount = 0;
+        data.ThisTypeData = allTypeParameters.Length == 0 ? null : allTypeParameters[^1];
+        data.BaseTypesResolved = baseTypes.Length != 0;
+        data.ResolvedBaseTypes = baseTypes.Length == 0 ? null : baseTypes;
+        data.Instantiations = new Dictionary<CacheHashKey, Type>();
+        if (preResolved)
+        {
+            data.DeclaredMembersResolved = true;
+            data.DeclaredMembers = members;
+            data.DeclaredIndexInfos = indexInfos;
+        }
+
+        return type;
+    }
+
+    private static Type MakeResolvedInterface(
+        Checker checker,
+        string name,
+        Symbol[] properties,
+        IndexInfo[] indexInfos)
+    {
+        Type type = MakeInterface(
+            checker,
+            name,
+            [],
+            properties,
+            [],
+            indexInfos,
+            preResolved: true);
+        checker.SetStructuredTypeMembers(
+            type,
+            type.AsInterfaceType()!.DeclaredMembers,
+            null,
+            null,
+            indexInfos);
+        return type;
+    }
+
+    private static Symbol MakeProperty(
+        Checker checker,
+        string name,
+        Type type,
+        SymbolFlags flags,
+        CheckFlags checkFlags)
+    {
+        Symbol symbol = checker.NewSymbolEx(flags, name, checkFlags);
+        checker.ValueSymbolLinks.Get(symbol).ResolvedType = type;
+        return symbol;
+    }
+
+    private static SymbolTable MakeTable(Checker checker, params Symbol[] symbols)
+    {
+        SymbolTable table = SymbolTable.NewSymbolTableWithCapacity(symbols.Length);
+        for (int index = 0; index < symbols.Length; index++)
+        {
+            Symbol symbol = symbols[index];
+            table.Set(symbol.Name(), symbol);
+        }
+
+        return table;
+    }
+
+    private static void SetMembers(Symbol symbol, SymbolTable members)
+    {
+        symbol.SetMembers(members, new SymbolExtraArena());
+    }
+
+    private static string Names(Symbol[]? symbols)
+    {
+        if (symbols is null)
+        {
+            return "<null>";
+        }
+
+        var builder = new StringBuilder();
+        for (int index = 0; index < symbols.Length; index++)
+        {
+            if (index != 0)
+            {
+                builder.Append(',');
+            }
+
+            builder.Append(symbols[index].Name());
+        }
+
+        return builder.ToString();
+    }
+
+    private static bool ContainsName(Symbol[]? symbols, string name)
+    {
+        if (symbols is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < symbols.Length; index++)
+        {
+            if (symbols[index].Name() == name)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string DescribeType(Type type)
+    {
+        var builder = new StringBuilder();
+        builder.Append(((uint)type.Flags()).ToString(CultureInfo.InvariantCulture));
+        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            builder.Append(':').Append(types.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < types.Length; index++)
+            {
+                builder.Append(':').Append(((uint)types[index].Flags()).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static string DescribeReadonly(IndexInfo[]? infos)
+    {
+        if (infos is null)
+        {
+            return "<null>";
+        }
+
+        var builder = new StringBuilder();
+        for (int index = 0; index < infos.Length; index++)
+        {
+            if (index != 0)
+            {
+                builder.Append(',');
+            }
+
+            builder.Append(infos[index].IsReadonlyData ? "1" : "0");
+        }
+
+        return builder.ToString();
+    }
+
+    private static string DescribeIndexValues(IndexInfo[]? infos)
+    {
+        if (infos is null)
+        {
+            return "<null>";
+        }
+
+        var builder = new StringBuilder();
+        for (int index = 0; index < infos.Length; index++)
+        {
+            if (index != 0)
+            {
+                builder.Append('|');
+            }
+
+            builder.Append(DescribeType(infos[index].ValueTypeData!));
+        }
+
+        return builder.ToString();
+    }
+
+    private static string ResolveUpstreamInternal(string[] args)
+    {
+        string? explicitPath = null;
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index] == "--upstream" && index + 1 < args.Length)
+            {
+                explicitPath = args[++index];
+            }
+            else
+            {
+                throw new ArgumentException("Usage: --upstream <tsc/internal>");
+            }
+        }
+
+        IEnumerable<string> candidates = explicitPath is not null
+            ? [explicitPath]
+            : [
+                Path.Combine(Environment.CurrentDirectory, "..", "upstream", "tsc", "internal"),
+                Path.Combine(Environment.CurrentDirectory, ".reference", "TypeScript", "tsc", "internal"),
+            ];
+        foreach (string candidate in candidates)
+        {
+            string fullPath = Path.GetFullPath(candidate);
+            if (File.Exists(Path.Combine(fullPath, "checker", "types.go")) &&
+                File.Exists(Path.Combine(fullPath, "checker", "checker.go")) &&
+                File.Exists(Path.Combine(fullPath, "checker", "utilities.go")))
+            {
+                return fullPath;
+            }
+        }
+
+        throw new DirectoryNotFoundException(
+            "Upstream internal directory not found. Pass --upstream <tsc/internal>; " +
+            "for example --upstream .reference/TypeScript/tsc/internal.");
+    }
+
+    private static async Task<List<string>> RunGoOracleAsync(string upstreamInternal)
+    {
+        string upstreamRoot = Directory.GetParent(upstreamInternal)?.FullName
+            ?? throw new InvalidDataException("Upstream internal directory has no parent.");
+        string goSumPath = Path.Combine(upstreamRoot, "go.sum");
+        string hookPath = Path.Combine(AppContext.BaseDirectory, "oracle_hook.go");
+        if (!File.Exists(goSumPath))
+        {
+            throw new FileNotFoundException("Upstream go.sum was not found.", goSumPath);
+        }
+
+        if (!File.Exists(hookPath))
+        {
+            throw new FileNotFoundException("Oracle hook source was not found.", hookPath);
+        }
+
+        string tempDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "tscs-checkobject-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(tempDirectory);
+        try
+        {
+            string overlayDirectory = Path.Combine(tempDirectory, "overlay");
+            Directory.CreateDirectory(overlayDirectory);
+            string tempHookPath = Path.Combine(overlayDirectory, "oracle_hook.go");
+            File.Copy(hookPath, tempHookPath);
+            File.Copy(goSumPath, Path.Combine(tempDirectory, "go.sum"));
+            await File.WriteAllTextAsync(
+                Path.Combine(tempDirectory, "go.mod"),
+                BuildGoModule(upstreamRoot),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            await File.WriteAllTextAsync(
+                Path.Combine(tempDirectory, "main.go"),
+                BuildOracleMain(),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            string virtualPath = Path.Combine(upstreamInternal, "checker", "zz_tscs_object_oracle.go")
+                .Replace('\\', '/');
+            string backingPath = tempHookPath.Replace('\\', '/');
+            await File.WriteAllTextAsync(
+                Path.Combine(tempDirectory, "overlay.json"),
+                "{\"Replace\":{\"" + EscapeJson(virtualPath) + "\":\"" + EscapeJson(backingPath) + "\"}}",
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            string output = await RunProcessAsync(
+                "go",
+                ["run", "-mod=mod", "-overlay", "overlay.json", "."],
+                tempDirectory,
+                new Dictionary<string, string>
+                {
+                    ["GOTOOLCHAIN"] = "go1.27.4",
+                    ["GOWORK"] = "off",
+                    ["GOPROXY"] = "off",
+                });
+            return output.Replace("\r\n", "\n", StringComparison.Ordinal)
+                .TrimEnd('\n')
+                .Split('\n')
+                .ToList();
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    private static string BuildGoModule(string upstreamRoot) =>
+        "module github.com/microsoft/TypeScript/tsc/checkobjectoracle\n\n" +
+        "go 1.27\n\n" +
+        "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n" +
+        $"replace github.com/microsoft/TypeScript/tsc => {upstreamRoot.Replace('\\', '/')}\n";
+
+    private static string BuildOracleMain() =>
+        "package main\n\n" +
+        "import (\n" +
+        "\t\"bufio\"\n" +
+        "\t\"fmt\"\n" +
+        "\t\"os\"\n\n" +
+        "\t\"github.com/microsoft/TypeScript/tsc/internal/checker\"\n" +
+        ")\n\n" +
+        "func main() {\n" +
+        "\tw := bufio.NewWriter(os.Stdout)\n" +
+        "\tfor _, line := range checker.RunTSCObjectOracle() {\n" +
+        "\t\tfmt.Fprintln(w, line)\n" +
+        "\t}\n" +
+        "\tif err := w.Flush(); err != nil {\n" +
+        "\t\tpanic(err)\n" +
+        "\t}\n" +
+        "}\n";
+
+    private static void Compare(IReadOnlyList<string> expected, IReadOnlyList<string> actual)
+    {
+        int count = Math.Max(expected.Count, actual.Count);
+        for (int index = 0; index < count; index++)
+        {
+            string? expectedLine = index < expected.Count ? expected[index] : null;
+            string? actualLine = index < actual.Count ? actual[index] : null;
+            if (!string.Equals(expectedLine, actualLine, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"Go oracle mismatch at line {index + 1}.\nC#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+            }
+        }
+    }
+
+    private static string EscapeJson(string value) => value
+        .Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("\"", "\\\"", StringComparison.Ordinal);
+
+    private static async Task<string> RunProcessAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        var startInfo = new ProcessStartInfo(fileName)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        foreach ((string key, string value) in environment)
+        {
+            startInfo.Environment[key] = value;
+        }
+
+        using Process process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start " + fileName);
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"{fileName} exited with {process.ExitCode.ToString(CultureInfo.InvariantCulture)}: {stderr}");
+        }
+
+        return stdout;
+    }
+}
