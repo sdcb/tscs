@@ -1,0 +1,27 @@
+{
+  "assemblyName": "PrimaryRealVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "core/core.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "parser/parser.go",
+    "tspath/path.go"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}

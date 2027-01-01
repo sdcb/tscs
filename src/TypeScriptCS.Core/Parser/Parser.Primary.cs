@@ -1,12 +1,17 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
+// internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: direct primary/assignment integration, real JavaScript syntax
+// checks, and CommonJS module-indicator detection for TypeScriptCS.
 
+using System.Runtime.CompilerServices;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using CoreLanguageVariant = TypeScriptCS.Core.LanguageVariant;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
+
+[assembly: InternalsVisibleTo("PrimaryRealVerifier")]
 
 namespace TypeScriptCS.Parser;
 
@@ -54,7 +59,7 @@ internal partial class Parser
         _primaryBinaryDependencies ??= new BinaryExpressionParseDependencies(
             static parser => parser.ParseUnaryExpressionOrHigher(),
             static parser => parser.ParseType(),
-            static (parser, node) => parser.CheckPrimarySliceJSSyntax(node),
+            static (parser, node) => parser.CheckJSSyntax(node),
             static (parser, node) => parser.CheckPrimaryCommonJSModuleIndicator(node));
 
     /// <summary>
@@ -74,7 +79,7 @@ internal partial class Parser
             static parser => parser.IsStartOfExpression(),
             static parser => parser.IsStartOfStatement(),
             static parser => parser.ParseTypeParameters(),
-            static (parser, flags, allowAmbiguity) => parser.ParsePrimaryParametersWorker(flags, allowAmbiguity),
+            static (parser, flags, allowAmbiguity) => parser.ParseParametersWorker(flags, allowAmbiguity),
             static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
             static (parser, flags, diagnosticMessage) => parser.ParseFunctionBlock(flags, diagnosticMessage),
             static parser => parser.ParseModifiersForArrowFunction(),
@@ -84,21 +89,7 @@ internal partial class Parser
             {
                 _ = parser.WithJSDoc(node, info);
             },
-            static (parser, node) => parser.CheckPrimarySliceJSSyntax(node));
-
-    /// <summary>
-    /// Delegates parameter-list parsing to the mainline type slice while allowing speculative
-    /// parenthesized-expression parsing to fall back when an object or array literal follows an opening parenthesis.
-    /// </summary>
-    private NodeList? ParsePrimaryParametersWorker(ParseFlags flags, bool allowAmbiguity)
-    {
-        if (!allowAmbiguity && (Token == Kind.OpenBraceToken || Token == Kind.OpenBracketToken))
-        {
-            return null;
-        }
-
-        return ParseParametersWorker(flags, allowAmbiguity);
-    }
+            static (parser, node) => parser.CheckJSSyntax(node));
 
     /// <summary>
     /// Ensures the template/type/variable hooks resolve to the real parser methods unless explicitly overridden.
@@ -107,7 +98,7 @@ internal partial class Parser
     {
         ParseTypeHook ??= () => ParseType();
         ParseExpressionAllowInHook ??= () => ParseExpressionAllowInWithPrimaryDependencies();
-        CheckJSSyntaxHook ??= CheckPrimarySliceJSSyntax;
+        CheckJSSyntaxHook ??= CheckJSSyntax;
         ParseAssignmentExpressionOrHigherHook ??= () => ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
         if (ReferenceEquals(JsxDependencies, JsxParseDependencies.Default))
         {
@@ -121,12 +112,7 @@ internal partial class Parser
     internal Node ParseExpressionWithPrimaryDependencies()
     {
         EnsurePrimaryIntegrationHooks();
-        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
-        {
-            return ParseExpressionStartingWithTypeAssertion();
-        }
-
-        return RejectUnintegratedDestructuringArrow(ParseExpression(PrimaryAssignmentDependencies));
+        return ParseExpression(PrimaryAssignmentDependencies);
     }
 
     /// <summary>
@@ -135,15 +121,7 @@ internal partial class Parser
     internal Node ParseExpressionAllowInWithPrimaryDependencies()
     {
         EnsurePrimaryIntegrationHooks();
-        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
-        {
-            return DoInContext(
-                NodeFlags.DisallowInContext,
-                false,
-                static parser => parser.ParseExpressionWithPrimaryDependencies());
-        }
-
-        return RejectUnintegratedDestructuringArrow(ParseExpressionAllowIn(PrimaryAssignmentDependencies));
+        return ParseExpressionAllowIn(PrimaryAssignmentDependencies);
     }
 
     /// <summary>
@@ -152,85 +130,7 @@ internal partial class Parser
     internal Node ParseAssignmentExpressionOrHigherWithPrimaryDependencies()
     {
         EnsurePrimaryIntegrationHooks();
-        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
-        {
-            return ParseAssignmentExpressionStartingWithTypeAssertion();
-        }
-
-        return RejectUnintegratedDestructuringArrow(
-            ParseAssignmentExpressionOrHigher(PrimaryAssignmentDependencies));
-    }
-
-    /// <summary>
-    /// Fails explicitly when speculative arrow parsing fell back to a parenthesized expression
-    /// because the mainline parameter slice does not yet accept destructuring parameters.
-    /// </summary>
-    private Node RejectUnintegratedDestructuringArrow(Node expression)
-    {
-        if (Token == Kind.EqualsGreaterThanToken)
-        {
-            throw new NotSupportedException(
-                "Destructuring arrow function parameter parsing is not integrated through the mainline parameter slice.");
-        }
-
-        return expression;
-    }
-
-    /// <summary>
-    /// Parses a comma expression beginning with a TypeScript type assertion while avoiding generic-arrow lookahead.
-    /// </summary>
-    private Node ParseExpressionStartingWithTypeAssertion()
-    {
-        NodeFlags saveContextFlags = ContextFlags;
-        ContextFlags &= ~NodeFlags.DecoratorContext;
-        int pos = NodePos();
-        Node expression = ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
-        while (true)
-        {
-            Node? operatorToken = ParseOptionalToken(Kind.CommaToken);
-            if (operatorToken is null)
-            {
-                break;
-            }
-
-            expression = MakeBinaryExpression(
-                expression,
-                operatorToken,
-                ParseAssignmentExpressionOrHigherWithPrimaryDependencies(),
-                pos,
-                PrimaryBinaryDependencies.CheckCommonJSModuleIndicator);
-        }
-
-        ContextFlags = saveContextFlags;
-        return expression;
-    }
-
-    /// <summary>
-    /// Parses the assignment/conditional remainder after an initial type-assertion binary operand.
-    /// </summary>
-    private Node ParseAssignmentExpressionStartingWithTypeAssertion()
-    {
-        int pos = NodePos();
-        Node expression = ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest, PrimaryBinaryDependencies);
-        if (AstHelpers.IsLeftHandSideExpressionKind(expression.Kind)
-            && AstHelpers.IsAssignmentOperator(ReScanGreaterThanToken()))
-        {
-            return MakeBinaryExpression(
-                expression,
-                ParseTokenNode(),
-                ParseAssignmentExpressionOrHigherWithPrimaryDependencies(),
-                pos,
-                PrimaryBinaryDependencies.CheckCommonJSModuleIndicator);
-        }
-
-        Node result = ParseConditionalExpressionRest(expression, pos, true, PrimaryAssignmentDependencies);
-        if (Token == Kind.EqualsGreaterThanToken)
-        {
-            throw new NotSupportedException(
-                "Generic arrow function parsing is not integrated through the primary type-assertion fallback.");
-        }
-
-        return result;
+        return ParseAssignmentExpressionOrHigher(PrimaryAssignmentDependencies);
     }
 
     /// <summary>
@@ -572,7 +472,7 @@ internal partial class Parser
                 body),
             pos);
         _ = WithJSDoc(result, jsdoc);
-        _ = CheckPrimarySliceJSSyntax(result);
+        _ = CheckJSSyntax(result);
         return result;
     }
 
@@ -779,7 +679,7 @@ internal partial class Parser
                 if (Token == Kind.ExclamationToken && !HasPrecedingLineBreak())
                 {
                     NextToken();
-                    expression = CheckPrimarySliceJSSyntax(
+                    expression = CheckJSSyntax(
                         FinishNode(Factory.NewNonNullExpression(expression, NodeFlags.None), pos));
                     continue;
                 }
@@ -952,7 +852,7 @@ internal partial class Parser
                         argumentList,
                         isOptionalChain ? NodeFlags.OptionalChain : NodeFlags.None),
                     pos);
-                expression = CheckPrimarySliceJSSyntax(expression);
+                expression = CheckJSSyntax(expression);
                 expression = CheckPrimaryCommonJSModuleIndicator(expression);
                 UnparseExpressionWithTypeArguments(inner, typeArguments, expression);
                 continue;
@@ -1013,7 +913,7 @@ internal partial class Parser
         }
 
         Node result = FinishNode(Factory.NewNewExpression(expression, typeArguments, argumentList), pos);
-        _ = CheckPrimarySliceJSSyntax(result);
+        _ = CheckJSSyntax(result);
         UnparseExpressionWithTypeArguments(expression, typeArguments, result);
         return result;
     }
@@ -1216,92 +1116,42 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Applies checkJSSyntax rules for nodes created by the integrated expression parser.
-    /// </summary>
-    private Node CheckPrimarySliceJSSyntax(Node node)
-    {
-        return CheckJSSyntax(node);
-    }
-
-    /// <summary>
-    /// Checks for non-matching optional-chain/module-indicator state in JavaScript files.
+    /// Records the first CommonJS construct in a JavaScript file, matching upstream
+    /// <c>checkCommonJSModuleIndicator</c>.
     /// </summary>
     private Node CheckPrimaryCommonJSModuleIndicator(Node node)
     {
-        if (CommonJSModuleIndicator is not null
-            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
+        if (CommonJSModuleIndicator is null
+            && (node.Flags & NodeFlags.JavaScriptFile) != 0
+            && IsPrimaryCommonJSModuleIndicator(node))
         {
-            return node;
-        }
-
-        throw new NotSupportedException(
-            "CheckCommonJSModuleIndicator is not integrated yet for JavaScript files.");
-    }
-
-    /// <summary>
-    /// Reports one JavaScript-only syntax diagnostic with leading trivia skipped.
-    /// </summary>
-    private void ReportPrimaryJSError(
-        TypeScriptCS.Core.TextRange loc,
-        Message message,
-        params object?[] args)
-    {
-        JSErrorAtRange(loc, message, args);
-    }
-
-    /// <summary>
-    /// Checks whether a node list contains at least one non-reparsed node.
-    /// </summary>
-    private static bool HasNonReparsedNode(NodeList? list)
-    {
-        if (list?.Nodes is not null)
-        {
-            foreach (Node item in list.Nodes)
+            if ((node.Flags & NodeFlags.JSDoc) == 0)
             {
-                if ((item.Flags & NodeFlags.Reparsed) == 0)
-                {
-                    return true;
-                }
+                CommonJSModuleIndicator = node;
+            }
+            else
+            {
+                JSDocHasCommonJSConstruct = true;
             }
         }
 
-        return false;
+        return node;
     }
 
     /// <summary>
-    /// Reports TypeScript-only type arguments used in a JavaScript expression.
+    /// Determines whether a node is a CommonJS module indicator, matching upstream
+    /// <c>isCommonJSModuleIndicator</c>.
     /// </summary>
-    private void CheckPrimaryJSTypeArguments(NodeList? typeArguments)
+    private static bool IsPrimaryCommonJSModuleIndicator(Node node)
     {
-        if (HasNonReparsedNode(typeArguments))
+        switch (AstHelpers.GetAssignmentDeclarationKind(node))
         {
-            ReportPrimaryJSError(
-                typeArguments!.Loc,
-                DiagnosticMessages.TypeArgumentsCanOnlyBeUsedInTypeScriptFiles);
-        }
-    }
-
-    /// <summary>
-    /// Reports TypeScript-only modifiers on an expression in a JavaScript file.
-    /// </summary>
-    private void CheckPrimaryJSModifiers(ModifierList? modifiers)
-    {
-        if (modifiers?.Nodes is null)
-        {
-            return;
+            case JSDeclarationKind.ModuleExports:
+            case JSDeclarationKind.ExportsProperty:
+            case JSDeclarationKind.ObjectDefinePropertyExports:
+                return true;
         }
 
-        foreach (Node modifier in modifiers.Nodes)
-        {
-            if ((modifier.Flags & NodeFlags.Reparsed) == 0
-                && modifier.Kind != Kind.Decorator
-                && (AstHelpers.ModifierToFlag(modifier.Kind) & ModifierFlags.JavaScript) == 0)
-            {
-                ReportPrimaryJSError(
-                    modifier.Loc,
-                    DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
-                    ScannerClass.TokenToString(modifier.Kind));
-            }
-        }
+        return AstHelpers.IsRequireCall(node, false /*requireStringLiteralLikeArgument*/);
     }
 }
