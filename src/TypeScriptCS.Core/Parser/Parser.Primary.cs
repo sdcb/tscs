@@ -3,6 +3,7 @@
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 using CoreLanguageVariant = TypeScriptCS.Core.LanguageVariant;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
@@ -11,12 +12,168 @@ namespace TypeScriptCS.Parser;
 
 internal partial class Parser
 {
+    private BinaryExpressionParseDependencies? _primaryBinaryDependencies;
+    private AssignmentExpressionParseDependencies? _primaryAssignmentDependencies;
+
+    /// <summary>
+    /// Gets the binary-expression dependencies wired to the real primary/unary parser and adjacent parser slices.
+    /// </summary>
+    private BinaryExpressionParseDependencies PrimaryBinaryDependencies =>
+        _primaryBinaryDependencies ??= new BinaryExpressionParseDependencies(
+            static parser => parser.ParseUnaryExpressionOrHigher(),
+            static parser => parser.ParseType(),
+            static (parser, node) => parser.CheckPrimarySliceJSSyntax(node),
+            static (parser, node) => parser.CheckPrimaryCommonJSModuleIndicator(node));
+
+    /// <summary>
+    /// Gets the assignment-expression dependencies wired to the real mainline parser slices.
+    /// </summary>
+    private AssignmentExpressionParseDependencies PrimaryAssignmentDependencies =>
+        _primaryAssignmentDependencies ??= new AssignmentExpressionParseDependencies(
+            static (parser, precedence) => parser.ParseBinaryExpressionOrHigher(precedence, parser.PrimaryBinaryDependencies),
+            static (parser, left, operatorToken, right, pos) => parser.MakeBinaryExpression(
+                left,
+                operatorToken,
+                right,
+                pos,
+                parser.PrimaryBinaryDependencies.CheckCommonJSModuleIndicator),
+            static parser => parser.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine(),
+            static parser => parser.NextTokenIsIdentifier(),
+            static parser => parser.IsStartOfExpression(),
+            static parser => parser.IsStartOfStatement(),
+            static parser => parser.ParseTypeParameters(),
+            static (parser, flags, allowAmbiguity) => parser.ParseParametersWorker(flags, allowAmbiguity),
+            static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
+            static (parser, flags, diagnosticMessage) => parser.ParseFunctionBlock(flags, diagnosticMessage),
+            static parser => parser.ParseModifiersForArrowFunction(),
+            static parser => parser.CreateMissingList(),
+            static list => IsMissingNodeList(list),
+            static (parser, node, info) =>
+            {
+                _ = parser.WithJSDoc(node, info);
+            },
+            static (parser, node) => parser.CheckPrimarySliceJSSyntax(node));
+
+    /// <summary>
+    /// Ensures the template/type/variable hooks resolve to the real parser methods unless explicitly overridden.
+    /// </summary>
+    private void EnsurePrimaryIntegrationHooks()
+    {
+        ParseTypeHook ??= () => ParseType();
+        ParseExpressionAllowInHook ??= () => ParseExpressionAllowInWithPrimaryDependencies();
+        CheckJSSyntaxHook ??= CheckPrimarySliceJSSyntax;
+        ParseAssignmentExpressionOrHigherHook ??= () => ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
+    }
+
+    /// <summary>
+    /// Parses a comma-separated expression using the mainline assignment parser and primary dependencies.
+    /// </summary>
+    internal Node ParseExpressionWithPrimaryDependencies()
+    {
+        EnsurePrimaryIntegrationHooks();
+        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
+        {
+            return ParseExpressionStartingWithTypeAssertion();
+        }
+
+        return ParseExpression(PrimaryAssignmentDependencies);
+    }
+
+    /// <summary>
+    /// Parses an expression while allowing the in operator using the mainline assignment parser.
+    /// </summary>
+    internal Node ParseExpressionAllowInWithPrimaryDependencies()
+    {
+        EnsurePrimaryIntegrationHooks();
+        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
+        {
+            return DoInContext(
+                NodeFlags.DisallowInContext,
+                false,
+                static parser => parser.ParseExpressionWithPrimaryDependencies());
+        }
+
+        return ParseExpressionAllowIn(PrimaryAssignmentDependencies);
+    }
+
+    /// <summary>
+    /// Parses an assignment expression using the mainline assignment parser and primary dependencies.
+    /// </summary>
+    internal Node ParseAssignmentExpressionOrHigherWithPrimaryDependencies()
+    {
+        EnsurePrimaryIntegrationHooks();
+        if (Token == Kind.LessThanToken && LanguageVariant != CoreLanguageVariant.JSX)
+        {
+            return ParseAssignmentExpressionStartingWithTypeAssertion();
+        }
+
+        return ParseAssignmentExpressionOrHigher(PrimaryAssignmentDependencies);
+    }
+
+    /// <summary>
+    /// Parses a comma expression beginning with a TypeScript type assertion while avoiding generic-arrow lookahead.
+    /// </summary>
+    private Node ParseExpressionStartingWithTypeAssertion()
+    {
+        NodeFlags saveContextFlags = ContextFlags;
+        ContextFlags &= ~NodeFlags.DecoratorContext;
+        int pos = NodePos();
+        Node expression = ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
+        while (true)
+        {
+            Node? operatorToken = ParseOptionalToken(Kind.CommaToken);
+            if (operatorToken is null)
+            {
+                break;
+            }
+
+            expression = MakeBinaryExpression(
+                expression,
+                operatorToken,
+                ParseAssignmentExpressionOrHigherWithPrimaryDependencies(),
+                pos,
+                PrimaryBinaryDependencies.CheckCommonJSModuleIndicator);
+        }
+
+        ContextFlags = saveContextFlags;
+        return expression;
+    }
+
+    /// <summary>
+    /// Parses the assignment/conditional remainder after an initial type-assertion binary operand.
+    /// </summary>
+    private Node ParseAssignmentExpressionStartingWithTypeAssertion()
+    {
+        int pos = NodePos();
+        Node expression = ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest, PrimaryBinaryDependencies);
+        if (AstHelpers.IsLeftHandSideExpressionKind(expression.Kind)
+            && AstHelpers.IsAssignmentOperator(ReScanGreaterThanToken()))
+        {
+            return MakeBinaryExpression(
+                expression,
+                ParseTokenNode(),
+                ParseAssignmentExpressionOrHigherWithPrimaryDependencies(),
+                pos,
+                PrimaryBinaryDependencies.CheckCommonJSModuleIndicator);
+        }
+
+        Node result = ParseConditionalExpressionRest(expression, pos, true, PrimaryAssignmentDependencies);
+        if (Token == Kind.EqualsGreaterThanToken)
+        {
+            throw new NotSupportedException(
+                "Generic arrow function parsing is not integrated through the primary type-assertion fallback.");
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// Parses a primary expression in the same branch order as the upstream parser.
     /// Syntax that depends on unintegrated parser slices fails explicitly.
     /// </summary>
     internal Node ParsePrimaryExpression()
     {
+        EnsurePrimaryIntegrationHooks();
         switch (Token)
         {
             case Kind.NoSubstitutionTemplateLiteral:
@@ -39,11 +196,10 @@ internal partial class Parser
             case Kind.OpenParenToken:
                 return ParseParenthesizedExpression();
             case Kind.OpenBracketToken:
-                throw new NotSupportedException(
-                    "Array literal parsing requires ParseDelimitedList and ParseArgumentOrArrayLiteralElement, which are not integrated yet.");
+                return ParseArrayLiteralExpression();
             case Kind.OpenBraceToken:
                 throw new NotSupportedException(
-                    "Object literal parsing requires ParseDelimitedList and ParseObjectLiteralElement, which are not integrated yet.");
+                    "Object literal parsing requires ParseObjectLiteralElement and related declaration helpers, which are not integrated yet.");
             case Kind.AsyncKeyword:
                 // Async arrow functions are parsed earlier in ParseAssignmentExpressionOrHigher.
                 // `async [no LineTerminator here] function` starts an async function expression; otherwise it is an identifier.
@@ -74,8 +230,7 @@ internal partial class Parser
 
                 break;
             case Kind.TemplateHead:
-                throw new NotSupportedException(
-                    "Template expression parsing requires ParseTemplateExpression, which is not integrated yet.");
+                return ParseTemplateExpression(false);
             case Kind.PrivateIdentifier:
                 return ParsePrivateIdentifier();
         }
@@ -85,22 +240,16 @@ internal partial class Parser
 
     /// <summary>
     /// Parses a parenthesized expression, preserving the upstream JSDoc decision point around FinishNode.
-    /// Supported inner expressions are those handled by the primary/unary slice.
     /// </summary>
     internal Node ParseParenthesizedExpression()
     {
         int pos = NodePos();
         JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
         ParseExpected(Kind.OpenParenToken);
-        Node expression = ParsePrimarySliceExpressionAllowIn();
+        Node expression = ParseExpressionAllowInWithPrimaryDependencies();
         ParseExpected(Kind.CloseParenToken);
         Node result = FinishNode(Factory.NewParenthesizedExpression(expression), pos);
-        if (jsdoc != JSDocScannerInfo.None)
-        {
-            throw new NotSupportedException(
-                "Attaching JSDoc trivia to a parenthesized expression requires WithJSDoc, which is not integrated yet.");
-        }
-
+        _ = WithJSDoc(result, jsdoc);
         return result;
     }
 
@@ -115,8 +264,11 @@ internal partial class Parser
             Node updateExpression = ParseUpdateExpression();
             if (Token == Kind.AsteriskAsteriskToken)
             {
-                throw new NotSupportedException(
-                    "Exponentiation expression parsing requires ParseBinaryExpressionRest, which is not integrated yet.");
+                return ParseBinaryExpressionRest(
+                    AstHelpers.GetBinaryOperatorPrecedence(Token),
+                    updateExpression,
+                    pos,
+                    PrimaryBinaryDependencies);
             }
 
             return updateExpression;
@@ -273,12 +425,19 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Fails explicitly until type parsing is integrated for type assertions.
+    /// Parses a TypeScript type assertion of the form <c>&lt;Type&gt;UnaryExpression</c>.
     /// </summary>
     internal Node ParseTypeAssertion()
     {
-        throw new NotSupportedException(
-            "Type assertion parsing requires ParseType from the type-parser slice, which is not integrated yet.");
+        System.Diagnostics.Debug.Assert(
+            LanguageVariant != CoreLanguageVariant.JSX,
+            "Type assertions should never be parsed in JSX; they should be parsed as comparisons or JSX elements/fragments.");
+        int pos = NodePos();
+        ParseExpected(Kind.LessThanToken);
+        Node typeNode = ParseType();
+        ParseExpected(Kind.GreaterThanToken);
+        Node expression = ParseSimpleUnaryExpression();
+        return FinishNode(Factory.NewTypeAssertion(typeNode, expression), pos);
     }
 
     /// <summary>
@@ -376,8 +535,25 @@ internal partial class Parser
         Node expression = ParseKeywordExpression();
         if (Token == Kind.LessThanToken)
         {
-            throw new NotSupportedException(
-                "Parsing type arguments on 'super' requires TryParseTypeArgumentsInExpression and ParseType, which are not integrated yet.");
+            int startPos = NodePos();
+            NodeList? typeArguments = TryParseTypeArgumentsInExpression();
+            if (typeArguments is not null)
+            {
+                if (IsTemplateStartOfTaggedTemplate())
+                {
+                    // A template after `super<...>` recovers as a tagged template whose tag is a `super.` access.
+                    ParseErrorAtCurrentToken(DiagnosticMessages.XSuperMustBeFollowedByAnArgumentListOrMemberAccess);
+                    Node name = CreateMissingIdentifierAt(startPos);
+                    Node access = FinishNodeWithEnd(
+                        Factory.NewPropertyAccessExpression(expression, null, name, NodeFlags.None),
+                        pos,
+                        startPos);
+                    return ParseTaggedTemplateRest(pos, access, null, typeArguments);
+                }
+
+                ParseErrorAt(startPos, NodePos(), DiagnosticMessages.XSuperMayNotUseTypeArguments);
+                expression = FinishNode(Factory.NewExpressionWithTypeArguments(expression, typeArguments), pos);
+            }
         }
 
         if (Token == Kind.OpenParenToken || Token == Kind.DotToken || Token == Kind.OpenBracketToken)
@@ -443,8 +619,23 @@ internal partial class Parser
 
             if (IsTemplateStartOfTaggedTemplate())
             {
-                throw new NotSupportedException(
-                    "Tagged template parsing requires ParseTaggedTemplateRest and ParseTemplateExpression, which are not integrated yet.");
+                EnsurePrimaryIntegrationHooks();
+                // Absorb type arguments into the TemplateExpression when preceded by ExpressionWithTypeArguments.
+                if (questionDotToken is null && expression is ExpressionWithTypeArguments original)
+                {
+                    expression = ParseTaggedTemplateRest(
+                        pos,
+                        original.Expression!,
+                        questionDotToken,
+                        original.TypeArguments);
+                    UnparseExpressionWithTypeArguments(original.Expression, original.TypeArguments, expression);
+                }
+                else
+                {
+                    expression = ParseTaggedTemplateRest(pos, expression, questionDotToken, null);
+                }
+
+                continue;
             }
 
             if (questionDotToken is null)
@@ -570,7 +761,7 @@ internal partial class Parser
         }
         else
         {
-            argumentExpression = ParsePrimarySliceExpressionAllowIn();
+            argumentExpression = ParseExpressionAllowInWithPrimaryDependencies();
         }
 
         ParseExpected(Kind.CloseBracketToken);
@@ -599,8 +790,9 @@ internal partial class Parser
                 typeArguments = TryParseTypeArgumentsInExpression();
                 if (IsTemplateStartOfTaggedTemplate())
                 {
-                    throw new NotSupportedException(
-                        "Optional tagged template parsing requires ParseTaggedTemplateRest and ParseTemplateExpression, which are not integrated yet.");
+                    EnsurePrimaryIntegrationHooks();
+                    expression = ParseTaggedTemplateRest(pos, expression, questionDotToken, typeArguments);
+                    continue;
                 }
             }
 
@@ -613,14 +805,31 @@ internal partial class Parser
                     expression = expressionWithTypeArguments.Expression!;
                 }
 
-                throw new NotSupportedException(
-                    "Call expression parsing requires ParseArgumentList and ParseDelimitedList, which are not integrated yet.");
+                Node inner = expression;
+                NodeList argumentList = ParseArgumentList();
+                bool isOptionalChain = questionDotToken is not null || TryReparseOptionalChain(expression);
+                expression = FinishNode(
+                    Factory.NewCallExpression(
+                        expression,
+                        questionDotToken,
+                        typeArguments,
+                        argumentList,
+                        isOptionalChain ? NodeFlags.OptionalChain : NodeFlags.None),
+                    pos);
+                expression = CheckPrimarySliceJSSyntax(expression);
+                expression = CheckPrimaryCommonJSModuleIndicator(expression);
+                UnparseExpressionWithTypeArguments(inner, typeArguments, expression);
+                continue;
             }
 
             if (questionDotToken is not null)
             {
                 // We parsed `?.` but failed to parse a following member, element, template, or call.
                 ParseErrorAtCurrentToken(DiagnosticMessages.IdentifierExpected);
+                Node name = CreateMissingIdentifier();
+                expression = FinishNode(
+                    Factory.NewPropertyAccessExpression(expression, questionDotToken, name, NodeFlags.OptionalChain),
+                    pos);
             }
 
             break;
@@ -661,88 +870,109 @@ internal partial class Parser
                 GetTextOfNodeFromSourceText(expression));
         }
 
+        NodeList? argumentList = null;
         if (Token == Kind.OpenParenToken)
         {
-            throw new NotSupportedException(
-                "New-expression arguments require ParseArgumentList and ParseDelimitedList, which are not integrated yet.");
+            argumentList = ParseArgumentList();
         }
 
-        Node result = FinishNode(Factory.NewNewExpression(expression, typeArguments, null), pos);
-        return CheckPrimarySliceJSSyntax(result);
+        Node result = FinishNode(Factory.NewNewExpression(expression, typeArguments, argumentList), pos);
+        _ = CheckPrimarySliceJSSyntax(result);
+        UnparseExpressionWithTypeArguments(expression, typeArguments, result);
+        return result;
     }
 
     /// <summary>
-    /// Parses simple inner expressions until binary, conditional, assignment, and comma expression support is integrated.
+    /// Parses an array literal using the real list and assignment-expression slices.
     /// </summary>
-    private Node ParsePrimarySliceExpressionAllowIn()
+    internal Node ParseArrayLiteralExpression()
     {
-        Node expression = ParseUnaryExpressionOrHigher();
-        if (IsExpressionContinuationToken(Token))
-        {
-            throw new NotSupportedException(
-                $"Expression continuation token '{Token}' requires ParseExpressionAllowIn from the binary-expression parser, which is not integrated yet.");
-        }
-
-        return expression;
+        EnsurePrimaryIntegrationHooks();
+        int pos = NodePos();
+        int openBracketPosition = Scanner.TokenStart();
+        bool openBracketParsed = ParseExpected(Kind.OpenBracketToken);
+        bool multiLine = HasPrecedingLineBreak();
+        NodeList? elements = ParseDelimitedList(
+            ParsingContext.ArrayLiteralMembers,
+            static parser => parser.ParseArgumentOrArrayLiteralElement());
+        ParseExpectedMatchingBrackets(
+            Kind.OpenBracketToken,
+            Kind.CloseBracketToken,
+            openBracketParsed,
+            openBracketPosition);
+        return FinishNode(Factory.NewArrayLiteralExpression(elements, multiLine), pos);
     }
 
     /// <summary>
-    /// Identifies tokens that continue an expression after a unary expression has been parsed.
+    /// Parses an argument list using the real delimited-list and assignment-expression slices.
     /// </summary>
-    private static bool IsExpressionContinuationToken(Kind token)
+    internal NodeList ParseArgumentList()
     {
-        switch (token)
+        EnsurePrimaryIntegrationHooks();
+        ParseExpected(Kind.OpenParenToken);
+        NodeList result = ParseDelimitedList(
+                ParsingContext.ArgumentExpressions,
+                static parser => parser.ParseArgumentExpression())
+            ?? throw new InvalidOperationException("ParseArgumentList did not produce a node list.");
+        ParseExpected(Kind.CloseParenToken);
+        return result;
+    }
+
+    /// <summary>
+    /// Parses one argument expression with disallow-in and decorator contexts cleared.
+    /// </summary>
+    internal Node ParseArgumentExpression()
+    {
+        return DoInContext(
+            NodeFlags.DisallowInContext | NodeFlags.DecoratorContext,
+            false,
+            static parser => parser.ParseArgumentOrArrayLiteralElement());
+    }
+
+    /// <summary>
+    /// Parses a spread element, omitted expression, or assignment expression in an argument or array position.
+    /// </summary>
+    internal Node ParseArgumentOrArrayLiteralElement()
+    {
+        switch (Token)
         {
+            case Kind.DotDotDotToken:
+                return ParseSpreadElement();
             case Kind.CommaToken:
-            case Kind.QuestionToken:
-            case Kind.EqualsGreaterThanToken:
-            case Kind.EqualsEqualsToken:
-            case Kind.ExclamationEqualsToken:
-            case Kind.EqualsEqualsEqualsToken:
-            case Kind.ExclamationEqualsEqualsToken:
-            case Kind.LessThanToken:
-            case Kind.LessThanEqualsToken:
-            case Kind.GreaterThanToken:
-            case Kind.GreaterThanEqualsToken:
-            case Kind.PlusToken:
-            case Kind.MinusToken:
-            case Kind.AsteriskToken:
-            case Kind.AsteriskAsteriskToken:
-            case Kind.SlashToken:
-            case Kind.PercentToken:
-            case Kind.LessThanLessThanToken:
-            case Kind.GreaterThanGreaterThanToken:
-            case Kind.GreaterThanGreaterThanGreaterThanToken:
-            case Kind.AmpersandToken:
-            case Kind.BarToken:
-            case Kind.CaretToken:
-            case Kind.AmpersandAmpersandToken:
-            case Kind.BarBarToken:
-            case Kind.QuestionQuestionToken:
-            case Kind.InKeyword:
-            case Kind.InstanceOfKeyword:
-            case Kind.AsKeyword:
-            case Kind.SatisfiesKeyword:
-            case Kind.EqualsToken:
-            case Kind.PlusEqualsToken:
-            case Kind.MinusEqualsToken:
-            case Kind.AsteriskEqualsToken:
-            case Kind.AsteriskAsteriskEqualsToken:
-            case Kind.SlashEqualsToken:
-            case Kind.PercentEqualsToken:
-            case Kind.LessThanLessThanEqualsToken:
-            case Kind.GreaterThanGreaterThanEqualsToken:
-            case Kind.GreaterThanGreaterThanGreaterThanEqualsToken:
-            case Kind.AmpersandEqualsToken:
-            case Kind.BarEqualsToken:
-            case Kind.BarBarEqualsToken:
-            case Kind.AmpersandAmpersandEqualsToken:
-            case Kind.QuestionQuestionEqualsToken:
-            case Kind.CaretEqualsToken:
-                return true;
+                return FinishNode(Factory.NewOmittedExpression(), NodePos());
             default:
-                return false;
+                return ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
         }
+    }
+
+    /// <summary>
+    /// Parses a spread element and its assignment-expression operand.
+    /// </summary>
+    internal Node ParseSpreadElement()
+    {
+        int pos = NodePos();
+        ParseExpected(Kind.DotDotDotToken);
+        Node expression = ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
+        return FinishNode(Factory.NewSpreadElement(expression), pos);
+    }
+
+    /// <summary>
+    /// Reports an expected closing delimiter at the current token position.
+    /// </summary>
+    private void ParseExpectedMatchingBrackets(
+        Kind openKind,
+        Kind closeKind,
+        bool openParsed,
+        int openPosition)
+    {
+        if (Token == closeKind)
+        {
+            NextToken();
+            return;
+        }
+
+        // Current diagnostics fail explicitly before related-information recovery can be attached.
+        _ = ParseExpected(closeKind);
     }
 
     /// <summary>
@@ -795,7 +1025,7 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Reserves the upstream type-argument entry point and fails explicitly until type parsing is integrated.
+    /// Speculatively parses type arguments in expression position using the real type and list slices.
     /// </summary>
     internal NodeList? TryParseTypeArgumentsInExpression()
     {
@@ -806,12 +1036,51 @@ internal partial class Parser
             return null;
         }
 
-        throw new NotSupportedException(
-            "Speculative type-argument parsing requires ParseDelimitedList, ParseType, and ReScanGreaterThanToken handling, which are not integrated yet.");
+        EnsurePrimaryIntegrationHooks();
+        ParserState state = Mark();
+        if (ReScanLessThanToken() == Kind.LessThanToken)
+        {
+            NextToken();
+            NodeList? typeArguments = ParseDelimitedList(
+                ParsingContext.TypeArguments,
+                static parser => parser.ParseType());
+            if (ReScanGreaterThanToken() == Kind.GreaterThanToken)
+            {
+                NextToken();
+                if (CanFollowTypeArgumentsInExpression())
+                {
+                    return typeArguments;
+                }
+            }
+        }
+
+        Rewind(state);
+        return null;
     }
 
     /// <summary>
-    /// Applies the relevant checkJSSyntax rules for nodes created by the primary/unary slice.
+    /// Determines whether the current token is allowed after a speculative type-argument list in an expression.
+    /// </summary>
+    private bool CanFollowTypeArgumentsInExpression()
+    {
+        switch (Token)
+        {
+            case Kind.OpenParenToken:
+            case Kind.NoSubstitutionTemplateLiteral:
+            case Kind.TemplateHead:
+                return true;
+            case Kind.LessThanToken:
+            case Kind.GreaterThanToken:
+            case Kind.PlusToken:
+            case Kind.MinusToken:
+                return false;
+        }
+
+        return HasPrecedingLineBreak() || IsBinaryOperator() || !IsStartOfExpression();
+    }
+
+    /// <summary>
+    /// Applies checkJSSyntax rules for nodes created by the integrated expression parser.
     /// </summary>
     private Node CheckPrimarySliceJSSyntax(Node node)
     {
@@ -821,13 +1090,174 @@ internal partial class Parser
             return node;
         }
 
-        if (node.Kind == Kind.NonNullExpression)
+        switch (node.Kind)
         {
-            ParseErrorAtRange(
-                new TypeScriptCS.Core.TextRange(ScannerClass.SkipTrivia(SourceText, node.Pos()), node.End()),
-                DiagnosticMessages.NonNullAssertionsCanOnlyBeUsedInTypeScriptFiles);
+            case Kind.Parameter:
+                var parameter = (ParameterDeclaration)node;
+                if (parameter.QuestionToken is not null
+                    && (parameter.QuestionToken.Flags & NodeFlags.Reparsed) == 0
+                    && parameter.QuestionToken.Kind == Kind.QuestionToken)
+                {
+                    ReportPrimaryJSError(
+                        parameter.QuestionToken.Loc,
+                        DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
+                        "?");
+                }
+
+                if (parameter.Type is not null && (parameter.Type.Flags & NodeFlags.Reparsed) == 0)
+                {
+                    ReportPrimaryJSError(
+                        parameter.Type.Loc,
+                        DiagnosticMessages.TypeAnnotationsCanOnlyBeUsedInTypeScriptFiles);
+                }
+
+                if (parameter.Modifiers?.Nodes is { Length: > 0 })
+                {
+                    ReportPrimaryJSError(
+                        parameter.Modifiers.Loc,
+                        DiagnosticMessages.ParameterModifiersCanOnlyBeUsedInTypeScriptFiles);
+                }
+
+                break;
+            case Kind.ArrowFunction:
+                var arrow = (ArrowFunction)node;
+                if (arrow.Body is null)
+                {
+                    ReportPrimaryJSError(
+                        arrow.Loc,
+                        DiagnosticMessages.SignatureDeclarationsCanOnlyBeUsedInTypeScriptFiles);
+                }
+
+                if (arrow.Type is not null && (arrow.Type.Flags & NodeFlags.Reparsed) == 0)
+                {
+                    ReportPrimaryJSError(
+                        arrow.Type.Loc,
+                        DiagnosticMessages.TypeAnnotationsCanOnlyBeUsedInTypeScriptFiles);
+                }
+
+                if (HasNonReparsedNode(arrow.TypeParameters))
+                {
+                    ReportPrimaryJSError(
+                        arrow.TypeParameters!.Loc,
+                        DiagnosticMessages.TypeParameterDeclarationsCanOnlyBeUsedInTypeScriptFiles);
+                }
+
+                CheckPrimaryJSModifiers(arrow.Modifiers);
+                break;
+            case Kind.NonNullExpression:
+                ReportPrimaryJSError(
+                    node.Loc,
+                    DiagnosticMessages.NonNullAssertionsCanOnlyBeUsedInTypeScriptFiles);
+                break;
+            case Kind.AsExpression:
+                ReportPrimaryJSError(
+                    ((AsExpression)node).Type?.Loc ?? node.Loc,
+                    DiagnosticMessages.TypeAssertionExpressionsCanOnlyBeUsedInTypeScriptFiles);
+                break;
+            case Kind.SatisfiesExpression:
+                ReportPrimaryJSError(
+                    ((SatisfiesExpression)node).Type?.Loc ?? node.Loc,
+                    DiagnosticMessages.TypeSatisfactionExpressionsCanOnlyBeUsedInTypeScriptFiles);
+                break;
+            case Kind.CallExpression:
+                CheckPrimaryJSTypeArguments(((CallExpression)node).TypeArguments);
+                break;
+            case Kind.NewExpression:
+                CheckPrimaryJSTypeArguments(((NewExpression)node).TypeArguments);
+                break;
+            case Kind.ExpressionWithTypeArguments:
+                CheckPrimaryJSTypeArguments(((ExpressionWithTypeArguments)node).TypeArguments);
+                break;
+            case Kind.TaggedTemplateExpression:
+                CheckPrimaryJSTypeArguments(((TaggedTemplateExpression)node).TypeArguments);
+                break;
         }
 
         return node;
+    }
+
+    /// <summary>
+    /// Checks for non-matching optional-chain/module-indicator state in JavaScript files.
+    /// </summary>
+    private Node CheckPrimaryCommonJSModuleIndicator(Node node)
+    {
+        if (CommonJSModuleIndicator is not null
+            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
+        {
+            return node;
+        }
+
+        throw new NotSupportedException(
+            "CheckCommonJSModuleIndicator is not integrated yet for JavaScript files.");
+    }
+
+    /// <summary>
+    /// Reports one JavaScript-only syntax diagnostic with leading trivia skipped.
+    /// </summary>
+    private void ReportPrimaryJSError(
+        TypeScriptCS.Core.TextRange loc,
+        Message message,
+        params object?[] args)
+    {
+        ParseErrorAtRange(
+            new TypeScriptCS.Core.TextRange(ScannerClass.SkipTrivia(SourceText, loc.Pos), loc.End),
+            message,
+            args);
+    }
+
+    /// <summary>
+    /// Checks whether a node list contains at least one non-reparsed node.
+    /// </summary>
+    private static bool HasNonReparsedNode(NodeList? list)
+    {
+        if (list?.Nodes is not null)
+        {
+            foreach (Node item in list.Nodes)
+            {
+                if ((item.Flags & NodeFlags.Reparsed) == 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Reports TypeScript-only type arguments used in a JavaScript expression.
+    /// </summary>
+    private void CheckPrimaryJSTypeArguments(NodeList? typeArguments)
+    {
+        if (HasNonReparsedNode(typeArguments))
+        {
+            ReportPrimaryJSError(
+                typeArguments!.Loc,
+                DiagnosticMessages.TypeArgumentsCanOnlyBeUsedInTypeScriptFiles);
+        }
+    }
+
+    /// <summary>
+    /// Reports TypeScript-only modifiers on an expression in a JavaScript file.
+    /// </summary>
+    private void CheckPrimaryJSModifiers(ModifierList? modifiers)
+    {
+        if (modifiers?.Nodes is null)
+        {
+            return;
+        }
+
+        foreach (Node modifier in modifiers.Nodes)
+        {
+            if ((modifier.Flags & NodeFlags.Reparsed) == 0
+                && modifier.Kind != Kind.Decorator
+                && (AstHelpers.ModifierToFlag(modifier.Kind) & ModifierFlags.JavaScript) == 0)
+            {
+                ReportPrimaryJSError(
+                    modifier.Loc,
+                    DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
+                    ScannerClass.TokenToString(modifier.Kind));
+            }
+        }
     }
 }

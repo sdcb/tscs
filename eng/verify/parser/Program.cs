@@ -105,6 +105,7 @@ internal static class Program
         "false;",
         "alpha;",
         "async;",
+        "/** doc */ (alpha);",
         "café;",
         "\"hi\";",
         "\"😀\";",
@@ -115,10 +116,25 @@ internal static class Program
         "(import.meta);",
         "(import.source);",
         "(import.defer);",
+        "(import('x'));",
+        "(import<T>('x'));",
         "(a);",
         "((a));",
         "(a.b);",
         "(a!);",
+        "(alpha + beta);",
+        "((alpha + beta) * gamma);",
+        "(alpha = beta);",
+        "(alpha ? beta : gamma);",
+        "(alpha, beta);",
+        "(alpha) => alpha;",
+        "((alpha) => alpha);",
+        "(alpha, beta) => alpha;",
+        "(alpha = beta) => alpha;",
+        "(alpha: T) => alpha;",
+        "(alpha): T => alpha;",
+        "(alpha): alpha is T => alpha;",
+        "async (alpha) => alpha;",
         "+alpha;",
         "-alpha;",
         "~alpha;",
@@ -131,6 +147,22 @@ internal static class Program
         "void alpha;",
         "void delete alpha;",
         "await alpha;",
+        "alpha + beta * gamma;",
+        "alpha ** beta ** gamma;",
+        "alpha ** -beta;",
+        "alpha = beta = gamma;",
+        "alpha += beta * gamma;",
+        "alpha ? beta : gamma;",
+        "alpha, beta, gamma;",
+        "alpha < beta;",
+        "alpha < beta > gamma;",
+        "alpha as T;",
+        "alpha satisfies T;",
+        "<T>alpha;",
+        "<T>alpha + beta;",
+        "<T>alpha as U;",
+        "(<T>alpha);",
+        "(<T>alpha + beta);",
         "++alpha;",
         "--alpha.member;",
         "++(alpha);",
@@ -151,16 +183,49 @@ internal static class Program
         "alpha?.[beta];",
         "(alpha).beta;",
         "(alpha)++;",
+        "alpha++ ** beta;",
         "delete alpha[beta];",
+        "alpha[+beta + gamma];",
         "typeof new Foo;",
         "void new.target;",
         "new Foo;",
         "new Foo.bar;",
         "new new Foo;",
+        "new Foo();",
+        "new Foo(beta, gamma);",
+        "new Foo<T>();",
         "new.target;",
         "(new.target);",
         "new Foo!;",
         "new Foo!.bar;",
+        "super();",
+        "super(alpha);",
+        "alpha();",
+        "alpha(beta);",
+        "alpha(beta, gamma);",
+        "alpha(beta = gamma);",
+        "alpha(...beta);",
+        "alpha?.(beta);",
+        "alpha.beta(gamma);",
+        "alpha?.beta(gamma);",
+        "alpha?.beta?.(gamma);",
+        "alpha<T>(beta);",
+        "alpha<T, U>(beta);",
+        "`a${b}`;",
+        "`a${b + c}d${e = f}`;",
+        "`a${<T>b}`;",
+        "tag`plain`;",
+        "tag`a${b}c`;",
+        "tag<T>`a${b}`;",
+        "tag?.`a`;",
+        "[alpha, beta];",
+        "[];",
+        "[alpha, , ...beta];",
+        "[alpha + beta, gamma()];",
+        "[<T>alpha];",
+        "café + 名;",
+        "<T>café;",
+        "`é${café}`;",
         "café.名;",
     ];
 
@@ -646,7 +711,7 @@ internal static class Program
         int expressionCount = 0;
         while (parser.Token != Kind.EndOfFile)
         {
-            Node expression = parser.ParseUnaryExpressionOrHigher();
+            Node expression = parser.ParseExpressionAllowInWithPrimaryDependencies();
             AppendOracleNodes(expression, actual);
             Require(
                 parser.Token == Kind.SemicolonToken,
@@ -838,13 +903,32 @@ internal static class Program
         var importSourceCallParser = new Parser();
         importSourceCallParser.InitializeState("import.source('x')", ScriptKind.TS);
         importSourceCallParser.NextToken();
-        RequireNotSupported(
-            () => { _ = importSourceCallParser.ParseLeftHandSideExpressionOrHigher(); },
-            "ParseArgumentList",
-            "import.source call argument list");
+        Node importSourceCall = importSourceCallParser.ParseLeftHandSideExpressionOrHigher();
+        Require(
+            importSourceCall is CallExpression
+            {
+                Expression: MetaProperty
+                {
+                    KeywordToken: Kind.ImportKeyword,
+                    Name: Identifier { Text: "source" }
+                },
+                Arguments.Nodes: [StringLiteral { Text: "x" }]
+            }
+                && importSourceCallParser.Token == Kind.EndOfFile,
+            "import.source call with parsed argument list");
         Require(
             (importSourceCallParser.SourceFlags & NodeFlags.PossiblyContainsDynamicImport) != 0,
             "import.source call must set PossiblyContainsDynamicImport before argument parsing");
+
+        var jsdocParenthesizedParser = new Parser();
+        jsdocParenthesizedParser.InitializeState("/** doc */ (a)", ScriptKind.TS);
+        jsdocParenthesizedParser.NextToken();
+        Node jsdocParenthesized = jsdocParenthesizedParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(
+            jsdocParenthesized.Kind == Kind.ParenthesizedExpression
+                && (jsdocParenthesized.Flags & NodeFlags.HasJSDoc) != 0
+                && (jsdocParenthesized.Flags & NodeFlags.PossiblyContainsDeprecatedTag) == 0,
+            "parenthesized expression lazy JSDoc metadata");
 
         var newMetaParser = new Parser();
         newMetaParser.InitializeState("new.target", ScriptKind.TS);
@@ -910,39 +994,29 @@ internal static class Program
 
         (ScriptKind Kind, string Source, string Expected, string Context)[] unsupportedCases =
         [
-            (ScriptKind.TS, "[]", "Array literal", "array literal"),
             (ScriptKind.TS, "{}", "Object literal", "object literal"),
             (ScriptKind.TS, "function f() {}", "Function expression", "function expression"),
             (ScriptKind.TS, "class C {}", "Class expression", "class expression"),
             (ScriptKind.TS, "@dec x", "Decorated expression", "decorated expression"),
             (ScriptKind.TS, "async function f() {}", "Async function expression", "async function expression"),
-            (ScriptKind.TS, "`a${b}`", "Template expression", "template expression"),
-            (ScriptKind.TS, "<T>x", "Type assertion", "type assertion"),
             (ScriptKind.TSX, "<div />", "JSX", "JSX element"),
             (ScriptKind.TSX, "<T>x", "JSX", "JSX from less-than unary"),
-            (ScriptKind.TS, "(a + b)", "ParseExpressionAllowIn", "binary expression in parentheses"),
-            (ScriptKind.TS, "a ** b", "ParseBinaryExpressionRest", "binary exponentiation"),
-            (ScriptKind.TS, "a(b)", "ParseArgumentList", "call argument list"),
-            (ScriptKind.TS, "a?.(b)", "ParseArgumentList", "optional call argument list"),
-            (ScriptKind.TS, "new Foo()", "ParseArgumentList", "new-expression argument list"),
             (ScriptKind.TS, "new Foo?.bar", "TS1209", "new optional-chain diagnostic"),
-            (ScriptKind.TS, "a<T>(b)", "Speculative type-argument", "type arguments in member expression"),
-            (ScriptKind.TS, "a < b", "Speculative type-argument", "type-argument speculation in TypeScript"),
-            (ScriptKind.TS, "super<T>()", "type arguments on 'super'", "super type arguments"),
-            (ScriptKind.TS, "super()", "ParseArgumentList", "super argument list"),
-            (ScriptKind.TS, "a[+b + c]", "ParseExpressionAllowIn", "binary expression in element access"),
-            (ScriptKind.TS, "a.b(c)", "ParseArgumentList", "call after property access"),
-            (ScriptKind.TS, "import('x')", "ParseArgumentList", "dynamic import arguments"),
-            (ScriptKind.TS, "import<T>('x')", "Speculative type-argument", "dynamic import type arguments"),
+            (ScriptKind.TS, "super<T>()", "TS2754", "super type arguments"),
             (ScriptKind.TS, "import.sour\\u0063e", "TS1260", "escaped import phase meta-property"),
             (ScriptKind.JS, "a!", "TS8013", "non-null assertion in JavaScript"),
+            (ScriptKind.JS, "a + b", "CheckCommonJSModuleIndicator", "JavaScript binary expression without CommonJS integration"),
             (ScriptKind.TS, "a?.#p", "TS18030", "optional chain with private identifier"),
             (ScriptKind.TS, "a?.", "TS1003", "question-dot without continuation"),
             (ScriptKind.TS, "a[]", "TS1011", "empty element access"),
+            (ScriptKind.TS, "alpha(,beta)", "TS1135", "omitted call argument"),
             (ScriptKind.TS, "a.\nb c", "TS1003", "property name line-break ambiguity"),
             (ScriptKind.TS, "(a", "TS1005", "missing closing parenthesis"),
             (ScriptKind.TS, string.Empty, "TS1109", "missing primary expression"),
-            (ScriptKind.TS, "/** doc */ (a)", "WithJSDoc", "JSDoc on parenthesized expression"),
+            (ScriptKind.TS, "(alpha) => { alpha; }", "ParseBlock", "arrow block body"),
+            (ScriptKind.TS, "<T>(alpha) => alpha", "Generic arrow function", "generic arrow type parameters"),
+            (ScriptKind.TS, "alpha = <T>beta", "TS1005", "type assertion in recursive assignment"),
+            (ScriptKind.TS, "(alpha) => <T>alpha", "TS1005", "type assertion in arrow body"),
         ];
         foreach ((ScriptKind kind, string source, string expected, string context) in unsupportedCases)
         {
@@ -950,7 +1024,7 @@ internal static class Program
             parser.InitializeState(source, kind);
             parser.NextToken();
             RequireNotSupported(
-                () => { _ = parser.ParseUnaryExpressionOrHigher(); },
+                () => { _ = parser.ParseExpressionAllowInWithPrimaryDependencies(); },
                 expected,
                 context);
         }
@@ -1005,6 +1079,21 @@ internal static class Program
                 text = templateLiteral.Text;
                 tokenFlags = (int)templateLiteral.TokenFlags;
                 templateFlags = (int)templateLiteral.TemplateFlags;
+                break;
+            case TemplateHead templateHead:
+                text = templateHead.Text;
+                tokenFlags = (int)templateHead.TokenFlags;
+                templateFlags = (int)templateHead.TemplateFlags;
+                break;
+            case TemplateMiddle templateMiddle:
+                text = templateMiddle.Text;
+                tokenFlags = (int)templateMiddle.TokenFlags;
+                templateFlags = (int)templateMiddle.TemplateFlags;
+                break;
+            case TemplateTail templateTail:
+                text = templateTail.Text;
+                tokenFlags = (int)templateTail.TokenFlags;
+                templateFlags = (int)templateTail.TemplateFlags;
                 break;
         }
 
