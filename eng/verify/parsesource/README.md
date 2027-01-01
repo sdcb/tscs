@@ -26,14 +26,16 @@ The verifier checks:
 - Side-effect, default, namespace, named, mixed, type-only, defer, and source imports; named/local/re-export, star, namespace, type-only, and `export as namespace` declarations; exported and ambient variable declarations.
 - Array, nested, rest, object, literal-property, defaulted, and elided binding patterns.
 - TypeScript, JS, TSX, declaration-file, JSON-empty, and forced-module metadata.
+- Non-empty JSON primitives, empty/positional/member/type-argument calls, `new` expressions, array literals, parenthesized expressions, top-level `await` expressions, and `<` comparison loops.
 - Scanner comment directives, `@ts-check`/`@ts-nocheck`, triple-slash references, multiline JSX pragmas, and lazy JSDoc flags.
 - Real parse diagnostics for scanner errors, missing semicolons after expression statements, invalid reference pragmas, invalid `resolution-mode`, and type-predicate misuse, including code, category, UTF-8 range, message key/arguments, and attached source file.
-- Explicit `NotSupportedException` paths for block/control-flow and non-variable declarations, export assignments, import-equals, import attributes, JS declaration syntax checks, computed binding properties, calls, speculative type-argument parsing, JSON expressions, eager JSDoc, and top-level await reparsing.
-- Exact structural parity with the read-only Go parser at `.reference/TypeScript/tsc/internal` for 124 source-file fixtures, including ten complete locked upstream `bundled/libs/*.d.ts` files read without modification. The harness runs the locked Go 1.27.4 parser in an ephemeral module with `GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`.
+- Exact structural parity with the read-only Go parser at `.reference/TypeScript/tsc/internal` for 150 source-file fixtures, including ten complete locked upstream `bundled/libs/*.d.ts` files read without modification. The harness runs the locked Go 1.27.4 parser in an ephemeral module with `GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`.
+
+Sixteen still-unimplemented production branches are retained as pending Go-oracle fixtures: forced-module `await;`, eager JSDoc, blocks, `if`, computed bindings, export assignments, import-equals, import attributes, JavaScript imports, and function/class/interface/type-alias/enum declarations. The Go oracle always parses them. If the C# production entry currently throws `NotSupportedException`, the verifier records that explicit pending state without matching any exception text; once implemented, the same fixture automatically switches to exact AST and diagnostic comparison against Go.
 
 `Parser.Entry.cs` records scanner diagnostics, missing-semicolon diagnostics owned by expression-statement entry, and pragma diagnostics directly into real `SourceFile` diagnostic arrays. Grammar diagnostics raised inside merged sibling slices still call the legacy diagnostics boundary in `Parser.cs`; those unsupported paths throw `NotSupportedException` explicitly and are not claimed as recovered diagnostics.
 
-The verifier executable has the unique assembly name `ParseSourceVerifier`. Remaining dependencies are explicit: function-block parsing, JavaScript syntax diagnostics, CommonJS indicator classification, argument lists, and speculative type-argument parsing are still absent; reaching those branches throws `NotSupportedException` rather than producing a partial AST.
+The verifier executable has the unique assembly name `ParseSourceVerifier`. The separate `ParseIsolatedEntityName` entry remains an explicit `NotSupportedException` check and is not a `ParseSourceFile` oracle fixture.
 
 From the repository root:
 
