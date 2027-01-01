@@ -18,12 +18,12 @@ with `[assembly: InternalsVisibleTo("BindCorpusProbe")]`.
   `parser.ParseSourceFile`, `binder.BindSourceFile`, and `Node.ForEachChild`.
 - `BindCorpusProbe/Program.cs`: persistent real-file probe calling mainline
   `Parser.ParseSourceFile` and `Binder.BindSourceFile`.
-- `diff-binder/`: per-file coordinator, snapshot comparator, failure
-  classifier, JSON Lines report writer, and aggregate summary writer.
+- `diff-binder/`: per-file coordinator, snapshot graph validator, comparator,
+  failure classifier, JSON Lines report writer, and aggregate summary writer.
 - `run-bind-corpus.ps1`: lock-checked Release builder and runner using the
   shared `eng/oracle/parse-corpus` manifests and manifest verifier.
-- `BASELINE.md`: reproducible 282-file baseline, observed failure classes, and
-  the next binder slice to implement.
+- `BASELINE.md`: reproducible strict 282-file baseline, coverage audit,
+  single-file controls, and the current comparison boundary.
 
 All source and documentation comments are in English. Modified files carry an
 Apache-2.0 modifications notice. Build outputs and reports remain under ignored
@@ -89,27 +89,69 @@ probe builds with `-c Release -m:1 -nr:false --disable-build-servers`.
 ## Probe protocol and compared snapshot
 
 Each request is one UTF-8 line `<id>\t<base64-utf8-path>`. Each response is one
-JSON line beginning with `id` and `ok`. Successful responses contain
-`scriptKind`, `symbolCount`, `globalExports`, `nodes`, `tables`, `symbols`, and
-`bindDiagnostics`. Failed responses carry `stage`, `errorKind`, `errorType`,
-and `message`.
+JSON line carrying `schemaVersion` (currently `3`), `id`, and `ok`. The
+coordinator rejects unknown fields, trailing JSON, a schema-version mismatch,
+missing required arrays, `isBound=false`, or a snapshot that fails graph
+validation as an explicit protocol failure. Failed responses carry `stage`,
+`errorKind`, `errorType`, and `message`.
 
 The snapshot preserves the identity of every discovered AST node by preorder
-ordinal. Node records compare depth, child index, kind/name, UTF-8 `pos`/`end`,
-flags, binding slot presence, source symbol link, local symbol link, locals
-table link, and next container link.
+ordinal. Nodes referenced outside the AST preorder receive deterministic IDs in
+`externalNodes`; every node descriptor carries both a stable `nodeId` and, for
+collected nodes, `nodeOrdinal`. Node records compare depth, child index,
+kind/name, UTF-8 `pos`/`end`, flags, declaration/exportable/locals slot
+presence, source symbol link, local symbol link, locals table link, next
+container link plus full descriptor, and the `FlowNode`, `EndFlowNode`,
+`ReturnFlowNode`, and `FallthroughFlowNode` slots.
 
-Symbol tables compare identity, owner kind/ordinal/symbol, entry order, entry
-key, and entry symbol link. This covers global exports, node locals, module
-exports, and symbol members/exports. Symbols compare IDs, flags, check flags,
-names, declaration list presence/count/order/descriptors, value declaration,
-parent, members/exports tables, and export symbol links.
+Module state compares `externalModuleIndicator`, `commonJSModuleIndicator`,
+module augmentation descriptors and text, pattern ambient module text, UTF-8
+star offset and symbol, source-level symbol/locals links, and `globalExports`.
+
+Symbol tables compare identity, owner kind/ordinal/symbol, global-exports flag,
+entry order, entry key, and entry symbol link. They also compare complete
+inverse owner lists: `nodeOwners`, `memberOwners`, and `exportOwners`, so a
+locals or module-exports reference is checked from both sides. Graph
+validation requires these inverse lists to be canonical and every table to be
+reachable. Symbols compare IDs, flags, check flags, names, declaration list
+presence/count/order/descriptors, value declaration, parent, members/exports
+tables, and export symbol links. Validation also requires a node symbol to
+list that node in its declarations, a value declaration to be in its symbol's
+declarations, and a local symbol's `exportSymbol` to equal the node's symbol.
+
+Flow records compare identity, 32-bit flags, associated node descriptor,
+single antecedent, ordered antecedent list, switch-clause statement/start/end,
+and reduce-label target/antecedents. Synthetic switch-clause and reduce-label
+nodes are preserved through the external-node identity table.
 
 Bind diagnostics compare count and order, code, UTF-8 range, category, source,
-message key, rendered message, message arguments, message chains, and related
-information. Dynamic private-identifier runtime suffixes are normalized to
-first-occurrence stable IDs in both probes so the comparison remains
-deterministic across process restarts.
+message key, rendered message, `messageText`, file node descriptor,
+`reportsUnnecessary`, `reportsDeprecated`, `skippedOnNoEmit`, repopulation
+info (`kind`, `moduleReference`, `mode`, `packageName`), message arguments,
+message chains, and related information recursively. Dynamic private-identifier
+runtime suffixes are normalized to first-occurrence stable IDs in both probes
+so the comparison remains deterministic across process restarts.
+
+## Known comparison boundary
+
+The snapshot and coordinator validate the published single-file Binder graph,
+while deliberately leaving these items outside this comparison:
+
+- `FlowList` cell sharing and linked-list cell identity; only the ordered flow
+  IDs in each antecedent list are compared.
+- Parser-owned AST detail such as `Node.Parent`, source text, imports, ambient
+  module name strings, pragmas, and parse diagnostics, which belong to the
+  separate parser corpus harness.
+- `SymbolData` alias sharing and cached checker symbol IDs; Binder does not
+  share symbol data or assign checker IDs, and checker state is out of scope.
+- Transient Binder instance state after `BindSourceFile` returns, which is not
+  published on the source file or its symbols and nodes.
+- Cross-file/program symbol merging and module resolution; this harness invokes
+  single-file `BindSourceFile` only.
+- Exhaustive script-kind coverage. The locked manifest contains 282 `.ts`
+  files; supplemental single-file probes exercise `.js` CommonJS and `.tsx`
+  JSX, while `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.d.ts`, and JSON are not
+  exhaustively covered by the locked baseline.
 
 ## Outcomes and classifications
 
@@ -123,8 +165,10 @@ Mismatch records retain the first difference, up to `--max-field-diffs`
 additional differences, all distinct `failureClasses`, and a truncation flag.
 Classes separate top-level metadata, node structure/kind/range/flags/slots and
 links, table ownership/entries, symbol identity/flags/names/declarations/parent
-and table links, and diagnostic fields/chains. Aggregate `mismatchFields` and
-`failureClasses` counts include differences beyond the retained per-file cap.
+and table links, module indicators/augmentations/pattern modules, flow slots and
+flow-graph payloads, and diagnostic fields/chains. Aggregate `mismatchFields`
+and `failureClasses` counts include differences beyond the retained per-file
+cap.
 
 Probe crashes, timeouts, malformed responses, start failures, unsupported
 binding paths, and ordinary exceptions are isolated per file. The affected
