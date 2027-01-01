@@ -6,119 +6,79 @@
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
+using ParserClass = TypeScriptCS.Parser.Parser;
 
 namespace TypeScriptCS.TsOptions.Config;
 
 /// <summary>
-/// Syntax shape needed by the tsconfig conversion functions. Positions are UTF-8
-/// byte ranges; <see cref="Loc"/> starts at leading trivia, matching AST node
-/// locations, while <see cref="TokenStart"/> is the first non-trivia byte.
-/// </summary>
-internal enum ConfigJsonNodeKind
-{
-    Object,
-    Array,
-    Identifier,
-    String,
-    Number,
-    Boolean,
-    Null,
-    PrefixMinusNumber,
-    Unsupported,
-}
-
-/// <summary>Stores one parsed property assignment or recovery element.</summary>
-internal sealed class ConfigJsonProperty
-{
-    /// <summary>Gets or sets whether this element is a normal property assignment.</summary>
-    internal bool IsPropertyAssignment { get; set; }
-
-    /// <summary>Gets the complete element range, including leading trivia.</summary>
-    internal TextRange Loc { get; set; }
-
-    /// <summary>Gets or sets the property-name node, or null for a recovery element.</summary>
-    internal ConfigJsonNode? Name { get; set; }
-
-    /// <summary>Gets or sets the initializer node, or null for shorthand/recovery elements.</summary>
-    internal ConfigJsonNode? Initializer { get; set; }
-
-    /// <summary>Gets or sets the optional <c>?</c> token range.</summary>
-    internal TextRange? QuestionTokenLoc { get; set; }
-}
-
-/// <summary>Represents the JSONC syntax subset consumed by tsconfig option conversion.</summary>
-internal sealed class ConfigJsonNode
-{
-    /// <summary>Gets or sets the node category.</summary>
-    internal ConfigJsonNodeKind Kind { get; set; }
-
-    /// <summary>Gets or sets the node range beginning at leading trivia.</summary>
-    internal TextRange Loc { get; set; }
-
-    /// <summary>Gets or sets the first token's UTF-8 byte offset.</summary>
-    internal int TokenStart { get; set; }
-
-    /// <summary>Gets or sets the decoded string or scanner-normalized literal text.</summary>
-    internal string Text { get; set; } = string.Empty;
-
-    /// <summary>Gets or sets whether a string literal used single quotes.</summary>
-    internal bool IsSingleQuoted { get; set; }
-
-    /// <summary>Gets or sets whether a property name was a computed name.</summary>
-    internal bool IsComputedName { get; set; }
-
-    /// <summary>Gets or sets object properties in source order.</summary>
-    internal ConfigJsonProperty[] Properties { get; set; } = [];
-
-    /// <summary>Gets or sets array elements in source order.</summary>
-    internal ConfigJsonNode[] Elements { get; set; } = [];
-
-    /// <summary>Gets or sets the operand of a negative numeric literal.</summary>
-    internal ConfigJsonNode? Operand { get; set; }
-}
-
-/// <summary>
-/// Holds one parsed tsconfig source. The synthetic empty statement list preserves
-/// the upstream SourceFile identity used by diagnostics while the config syntax
-/// tree remains owned by this parser slice.
+/// Wraps one real parsed JSON source file plus inherited configuration paths.
+/// The parser owns all syntax nodes, recovery, and UTF-8 byte locations.
 /// </summary>
 internal sealed class TsConfigSourceFile
 {
     private RootedFilePath[]? _extendedSourceFiles;
 
-    internal TsConfigSourceFile(
-        RootedFilePath fileName,
-        PathKey path,
-        string sourceText,
-        ConfigJsonNode? rootExpression,
-        Diagnostic[] parseDiagnostics)
+    internal TsConfigSourceFile(SourceFile sourceFile)
     {
-        var factory = new NodeFactory();
-        SourceFile sourceFile = factory.NewSourceFile(
-                new SourceFileParseOptions { FileName = fileName, PathKey = path },
-                sourceText,
-                factory.NewNodeList([]),
-                factory.NewToken(Kind.EndOfFile))
-            .AsSourceFile();
-        if (parseDiagnostics.Length != 0)
-        {
-            sourceFile.SetDiagnostics(parseDiagnostics);
-        }
-
         SourceFile = sourceFile;
-        RootExpression = rootExpression;
     }
 
-    /// <summary>Gets the underlying source-file identity and text.</summary>
+    /// <summary>Gets the underlying real source-file node, text, statements, and diagnostics.</summary>
     internal SourceFile SourceFile { get; }
 
     /// <summary>Gets the first top-level expression, or null for an empty config.</summary>
-    internal ConfigJsonNode? RootExpression { get; }
+    internal Node? RootExpression
+    {
+        get
+        {
+            Node[]? statements = SourceFile.Statements?.Nodes;
+            return statements is { Length: > 0 } && statements[0] is ExpressionStatement statement
+                ? statement.Expression
+                : null;
+        }
+    }
 
     /// <summary>Gets or sets config files inherited through <c>extends</c>.</summary>
     internal RootedFilePath[]? ExtendedSourceFiles
     {
         get => _extendedSourceFiles;
         set => _extendedSourceFiles = value;
+    }
+
+    /// <summary>Parses config text through the production JSON source-file parser.</summary>
+    internal static TsConfigSourceFile FromFilePath(
+        RootedFilePath fileName,
+        PathKey path,
+        string sourceText)
+    {
+        SourceFile sourceFile = ParserClass.ParseSourceFile(
+            new SourceFileParseOptions { FileName = fileName, PathKey = path },
+            sourceText,
+            ScriptKind.JSON);
+        return new TsConfigSourceFile(sourceFile);
+    }
+
+    /// <summary>
+    /// Creates the empty source-file shape used by upstream readJsonConfigFile when no text
+    /// was read, then assigns the read diagnostic slice to that source-file identity.
+    /// </summary>
+    internal static TsConfigSourceFile CreateEmpty(
+        RootedFilePath fileName,
+        PathKey path,
+        Diagnostic[] diagnostics)
+    {
+        var factory = new NodeFactory();
+        SourceFile sourceFile = factory.NewSourceFile(
+                new SourceFileParseOptions { FileName = fileName, PathKey = path },
+                string.Empty,
+                factory.NewNodeList([]),
+                factory.NewToken(Kind.EndOfFile))
+            .AsSourceFile();
+        if (diagnostics.Length > 0)
+        {
+            sourceFile.SetDiagnostics(diagnostics);
+        }
+
+        return new TsConfigSourceFile(sourceFile);
     }
 }

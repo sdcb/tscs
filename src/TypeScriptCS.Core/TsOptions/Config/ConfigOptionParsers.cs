@@ -282,14 +282,14 @@ internal static class ConfigOptionParsers
         var compilerParser = new CompilerOptionsParser(compilerOptions, basePath);
         TypeAcquisition typeAcquisition = GetDefaultTypeAcquisition(configFileName);
         RootedFilePath[]? extendedConfigPaths = null;
-        var rootCompilerOptions = new List<ConfigJsonNode>();
+        var rootCompilerOptions = new List<Node>();
         var errors = new List<Diagnostic>();
         SourceFile astSourceFile = sourceFile.SourceFile;
 
         (object? Value, Diagnostic[] Errors) OnPropertySet(
             string keyText,
             object? value,
-            ConfigJsonProperty propertyAssignment,
+            PropertyAssignment propertyAssignment,
             CommandLineOption? parentOption,
             CommandLineOption? option)
         {
@@ -354,7 +354,7 @@ internal static class ConfigOptionParsers
                      option is not null &&
                      option.Name.Length != 0 &&
                      value is null &&
-                     propertyAssignment.Initializer?.Kind == ConfigJsonNodeKind.Null)
+                     propertyAssignment.Initializer?.Kind == Kind.NullKeyword)
             {
                 compilerParser.RecordExplicitNull(option.Name);
             }
@@ -403,12 +403,12 @@ internal static class ConfigOptionParsers
             rootCompilerOptions.Count != 0 &&
             !jsonObject.Has("compilerOptions"))
         {
-            ConfigJsonNode firstRootOption = rootCompilerOptions[0];
+            Node firstRootOption = rootCompilerOptions[0];
             errors.Add(ConfigOptionConversion.CreateDiagnosticForNodeInSourceFile(
                 astSourceFile,
                 firstRootOption,
                 DiagnosticMessages.X0ShouldBeSetInsideTheCompilerOptionsObjectOfTheConfigJsonFile,
-                firstRootOption.Text));
+                ConfigSyntax.GetTextOfPropertyName(firstRootOption)));
         }
 
         return (
@@ -605,7 +605,7 @@ internal static class ConfigOptionParsers
         string unknownOption,
         Message unknownOptionDiagnostic,
         string unknownOptionErrorText,
-        ConfigJsonNode? node,
+        Node? node,
         SourceFile? sourceFile,
         Message? unknownDidYouMeanDiagnostic,
         CommandLineOptionNameMap? optionsNameMap)

@@ -21,8 +21,8 @@ internal static class ConfigExtends
         RootedDirectoryPath basePath,
         RootedFilePath configFileName,
         SourceFile? sourceFile,
-        ConfigJsonProperty? propertyAssignment,
-        ConfigJsonNode? valueExpression,
+        PropertyAssignment? propertyAssignment,
+        Node? valueExpression,
         out Diagnostic[] errors)
     {
         RootedFilePath[]? extendedConfigPathArray = null;
@@ -56,12 +56,14 @@ internal static class ConfigExtends
         if (ConfigOptionConversion.IsListValue(value))
         {
             object?[] values = ConfigOptionConversion.AsObjectArray(value);
+            Node[]? expressionElements = valueExpression?.Kind == Kind.ArrayLiteralExpression
+                ? NodeAccessors.Elements(valueExpression)
+                : null;
             for (int index = 0; index < values.Length; index++)
             {
                 object? fileName = values[index];
-                ConfigJsonNode? expression = valueExpression?.Kind == ConfigJsonNodeKind.Array &&
-                    index < valueExpression.Elements.Length
-                    ? valueExpression.Elements[index]
+                Node? expression = expressionElements is not null && index < expressionElements.Length
+                    ? expressionElements[index]
                     : null;
                 if (fileName is string fileNameText)
                 {
@@ -117,7 +119,7 @@ internal static class ConfigExtends
         FS fs,
         RootedDirectoryPath basePath,
         SourceFile? sourceFile,
-        ConfigJsonNode? valueExpression,
+        Node? valueExpression,
         out Diagnostic[] errors)
     {
         extendedConfig = TsPathUtil.NormalizeSlashes(extendedConfig);

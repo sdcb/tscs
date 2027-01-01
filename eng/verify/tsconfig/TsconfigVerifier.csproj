@@ -7,7 +7,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <AssemblyName>TypeScriptCS.OptionsVerifier</AssemblyName>
+    <AssemblyName>TsconfigVerifier</AssemblyName>
     <RootNamespace>TypeScriptCS.TsconfigVerifier</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -16,5 +16,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+    <None Include="oracle/main.go" Link="oracle.go" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -24,7 +24,7 @@ internal static class TsConfigParser
         PathKey path,
         string jsonText)
     {
-        TsConfigSourceFile jsonSourceFile = ConfigJsonParser.Parse(fileName, path, jsonText);
+        TsConfigSourceFile jsonSourceFile = TsConfigSourceFile.FromFilePath(fileName, path, jsonText);
         object? config = ConfigOptionConversion.ConvertConfigFileToObject(
             jsonSourceFile,
             null,
@@ -44,7 +44,7 @@ internal static class TsConfigParser
         PathKey configPath,
         string configSourceText)
     {
-        return ConfigJsonParser.Parse(configFileName, configPath, configSourceText);
+        return TsConfigSourceFile.FromFilePath(configFileName, configPath, configSourceText);
     }
 
     internal static TsConfigSourceFile ReadJsonConfigFile(
@@ -57,13 +57,13 @@ internal static class TsConfigParser
         if (!read)
         {
             errors = [AstFactory.NewCompilerDiagnostic(DiagnosticMessages.CannotReadFile0, fileName.AsString())];
-            return new TsConfigSourceFile(fileName, path, string.Empty, null, errors);
+            return TsConfigSourceFile.CreateEmpty(fileName, path, errors);
         }
 
         errors = [];
         return text.Length != 0
-            ? ConfigJsonParser.Parse(fileName, path, text)
-            : new TsConfigSourceFile(fileName, path, string.Empty, null, []);
+            ? TsConfigSourceFile.FromFilePath(fileName, path, text)
+            : TsConfigSourceFile.CreateEmpty(fileName, path, []);
     }
 
     /// <summary>Reads, parses, and merges one extended configuration into its cache entry.</summary>

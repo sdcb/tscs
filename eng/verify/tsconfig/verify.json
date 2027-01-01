@@ -1,5 +1,16 @@
 {
-  "needsUpstream": false,
-  "needsGo": false,
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/parseoptions.go",
+    "core/options_generated.go",
+    "parser/parser.go",
+    "tsoptions/tsconfigparsing.go",
+    "vfs/vfstest/vfstest.go"
+  ],
+  "needsGo": true,
   "supportsAot": false
 }

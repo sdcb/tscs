@@ -21,7 +21,7 @@ namespace TypeScriptCS.TsOptions.Config;
 internal delegate (object? Value, Diagnostic[] Errors) JsonPropertySetCallback(
     string keyText,
     object? value,
-    ConfigJsonProperty propertyAssignment,
+    PropertyAssignment propertyAssignment,
     CommandLineOption? parentOption,
     CommandLineOption? option);
 
@@ -57,8 +57,8 @@ internal static partial class ConfigOptionConversion
         out Diagnostic[] errors)
     {
         SourceFile astSourceFile = sourceFile.SourceFile;
-        ConfigJsonNode? rootExpression = sourceFile.RootExpression;
-        if (rootExpression is not null && rootExpression.Kind != ConfigJsonNodeKind.Object)
+        Node? rootExpression = sourceFile.RootExpression;
+        if (rootExpression is not null && rootExpression.Kind != Kind.ObjectLiteralExpression)
         {
             string baseFileName = astSourceFile.FileName.BaseName() == "jsconfig.json"
                 ? "jsconfig.json"
@@ -68,10 +68,10 @@ internal static partial class ConfigOptionConversion
                 rootExpression,
                 DiagnosticMessages.TheRootValueOfA0FileMustBeAnObject,
                 baseFileName);
-            if (rootExpression.Kind == ConfigJsonNodeKind.Array)
+            if (rootExpression is ArrayLiteralExpression arrayLiteral)
             {
-                ConfigJsonNode? firstObject = rootExpression.Elements.FirstOrDefault(
-                    static element => element.Kind == ConfigJsonNodeKind.Object);
+                Node? firstObject = arrayLiteral.Elements?.Nodes?.FirstOrDefault(
+                    static element => AstFactory.IsObjectLiteralExpression(element));
                 if (firstObject is not null)
                 {
                     object? recovered = ConvertToJson(
@@ -95,7 +95,7 @@ internal static partial class ConfigOptionConversion
 
     internal static object? ConvertToJson(
         SourceFile sourceFile,
-        ConfigJsonNode? rootExpression,
+        Node? rootExpression,
         bool returnValue,
         JsonConversionNotifier? jsonConversionNotifier,
         out Diagnostic[] errors)
@@ -118,7 +118,7 @@ internal static partial class ConfigOptionConversion
 
     internal static object? ConvertPropertyValueToJson(
         SourceFile sourceFile,
-        ConfigJsonNode valueExpression,
+        Node valueExpression,
         CommandLineOption? option,
         bool returnValue,
         JsonConversionNotifier? jsonConversionNotifier,
@@ -126,14 +126,19 @@ internal static partial class ConfigOptionConversion
     {
         switch (valueExpression.Kind)
         {
-            case ConfigJsonNodeKind.Boolean:
+            case Kind.TrueKeyword:
                 errors = [];
-                return valueExpression.Text == "true";
-            case ConfigJsonNodeKind.Null:
+                return true;
+            case Kind.FalseKeyword:
+                errors = [];
+                return false;
+            case Kind.NullKeyword:
                 errors = [];
                 return null;
-            case ConfigJsonNodeKind.String:
-                if (valueExpression.IsSingleQuoted)
+            case Kind.StringLiteral:
+            {
+                StringLiteral stringLiteral = NodeCasts.AsStringLiteral(valueExpression);
+                if ((stringLiteral.TokenFlags & TokenFlags.SingleQuote) != 0)
                 {
                     errors = [AstFactory.NewDiagnostic(
                         sourceFile,
@@ -145,54 +150,64 @@ internal static partial class ConfigOptionConversion
                     errors = [];
                 }
 
-                return valueExpression.Text;
-            case ConfigJsonNodeKind.Number:
+                return stringLiteral.Text;
+            }
+            case Kind.NumericLiteral:
                 errors = [];
-                return JsNumber.FromString(valueExpression.Text).Value;
-            case ConfigJsonNodeKind.PrefixMinusNumber:
+                return JsNumber.FromString(NodeCasts.AsNumericLiteral(valueExpression).Text).Value;
+            case Kind.PrefixUnaryExpression:
+            {
+                PrefixUnaryExpression prefix = NodeCasts.AsPrefixUnaryExpression(valueExpression);
+                if (prefix.Operator != Kind.MinusToken || prefix.Operand?.Kind != Kind.NumericLiteral)
+                {
+                    break;
+                }
+
                 errors = [];
-                return -JsNumber.FromString(valueExpression.Operand!.Text).Value;
-            case ConfigJsonNodeKind.Object:
+                return -JsNumber.FromString(NodeCasts.AsNumericLiteral(prefix.Operand).Text).Value;
+            }
+            case Kind.ObjectLiteralExpression:
                 return ConvertObjectLiteralExpressionToJson(
                     sourceFile,
                     returnValue,
-                    valueExpression,
+                    NodeCasts.AsObjectLiteralExpression(valueExpression),
                     option,
                     jsonConversionNotifier,
                     out errors);
-            case ConfigJsonNodeKind.Array:
+            case Kind.ArrayLiteralExpression:
                 return ConvertArrayLiteralExpressionToJson(
                     sourceFile,
-                    valueExpression.Elements,
+                    NodeCasts.AsArrayLiteralExpression(valueExpression).Elements?.Nodes,
                     option,
                     returnValue,
                     out errors);
-            default:
-                errors = option is not null
-                    ? [AstFactory.NewDiagnostic(
-                        sourceFile,
-                        valueExpression.Loc,
-                        DiagnosticMessages.CompilerOption0RequiresAValueOfType1,
-                        option.Name,
-                        CommandLineParser.GetCompilerOptionValueTypeString(option))]
-                    : [AstFactory.NewDiagnostic(
-                        sourceFile,
-                        valueExpression.Loc,
-                        DiagnosticMessages.PropertyValueCanOnlyBeStringLiteralNumericLiteralTrueFalseNullObjectLiteralOrArrayLiteral)];
-                return null;
         }
+
+        errors = option is not null
+            ? [AstFactory.NewDiagnostic(
+                sourceFile,
+                valueExpression.Loc,
+                DiagnosticMessages.CompilerOption0RequiresAValueOfType1,
+                option.Name,
+                CommandLineParser.GetCompilerOptionValueTypeString(option))]
+            : [AstFactory.NewDiagnostic(
+                sourceFile,
+                valueExpression.Loc,
+                DiagnosticMessages.PropertyValueCanOnlyBeStringLiteralNumericLiteralTrueFalseNullObjectLiteralOrArrayLiteral)];
+        return null;
     }
 
     internal static object? ConvertArrayLiteralExpressionToJson(
         SourceFile sourceFile,
-        ConfigJsonNode[] elements,
+        Node[]? elements,
         CommandLineOption? elementOption,
         bool returnValue,
         out Diagnostic[] errors)
     {
+        elements ??= [];
         if (!returnValue)
         {
-            foreach (ConfigJsonNode element in elements)
+            foreach (Node element in elements)
             {
                 _ = ConvertPropertyValueToJson(sourceFile, element, elementOption, returnValue, null, out _);
             }
@@ -209,7 +224,7 @@ internal static partial class ConfigOptionConversion
 
         var value = new List<object?>(elements.Length);
         var diagnostics = new List<Diagnostic>();
-        foreach (ConfigJsonNode element in elements)
+        foreach (Node element in elements)
         {
             object? convertedValue = ConvertPropertyValueToJson(
                 sourceFile,
@@ -232,73 +247,83 @@ internal static partial class ConfigOptionConversion
     internal static OrderedMap<string, object?>? ConvertObjectLiteralExpressionToJson(
         SourceFile sourceFile,
         bool returnValue,
-        ConfigJsonNode node,
+        ObjectLiteralExpression node,
         CommandLineOption? objectOption,
         JsonConversionNotifier? jsonConversionNotifier,
         out Diagnostic[] errors)
     {
         OrderedMap<string, object?>? result = returnValue ? new OrderedMap<string, object?>() : null;
         var diagnostics = new List<Diagnostic>();
-        foreach (ConfigJsonProperty element in node.Properties)
+        Node[]? properties = node.Properties?.Nodes;
+        if (properties is not null)
         {
-            if (!element.IsPropertyAssignment)
+            foreach (Node element in properties)
             {
-                diagnostics.Add(AstFactory.NewDiagnostic(
-                    sourceFile,
-                    element.Loc,
-                    DiagnosticMessages.PropertyAssignmentExpected));
-                continue;
-            }
-
-            if (element.QuestionTokenLoc is TextRange questionTokenLoc)
-            {
-                diagnostics.Add(AstFactory.NewDiagnostic(
-                    sourceFile,
-                    questionTokenLoc,
-                    DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
-                    "?"));
-            }
-
-            string textOfKey = element.Name is not null && !element.Name.IsComputedName
-                ? element.Name.Text
-                : string.Empty;
-            string keyText = textOfKey;
-            CommandLineOption? option = null;
-            if (keyText.Length != 0 && objectOption?.ElementOptions is not null)
-            {
-                option = objectOption.ElementOptions.Get(keyText);
-                if (option is not null && option.Name != keyText)
+                if (element.Kind != Kind.PropertyAssignment)
                 {
-                    option = null;
+                    diagnostics.Add(AstFactory.NewDiagnostic(
+                        sourceFile,
+                        element.Loc,
+                        DiagnosticMessages.PropertyAssignmentExpected));
+                    continue;
                 }
-            }
 
-            Diagnostic[] valueErrors = [];
-            object? value = null;
-            if (element.Initializer is not null)
-            {
-                value = ConvertPropertyValueToJson(
-                    sourceFile,
-                    element.Initializer,
-                    option,
-                    returnValue,
-                    jsonConversionNotifier,
-                    out valueErrors);
-                diagnostics.AddRange(valueErrors);
-            }
-
-            if (keyText.Length != 0)
-            {
-                result?.Set(keyText, value);
-                if (jsonConversionNotifier is not null)
+                PropertyAssignment propertyAssignment = NodeCasts.AsPropertyAssignment(element);
+                Node? questionToken = NodeAccessors.QuestionToken(element);
+                if (questionToken is not null)
                 {
-                    (_, Diagnostic[] callbackErrors) = jsonConversionNotifier.OnPropertySet(
-                        keyText,
-                        value,
-                        element,
-                        objectOption,
-                        option);
-                    diagnostics.AddRange(callbackErrors);
+                    diagnostics.Add(AstFactory.NewDiagnostic(
+                        sourceFile,
+                        questionToken.Loc,
+                        DiagnosticMessages.The0ModifierCanOnlyBeUsedInTypeScriptFiles,
+                        "?"));
+                }
+
+                string textOfKey = string.Empty;
+                Node? name = propertyAssignment.Name;
+                if (name is not null && !ConfigSyntax.IsComputedNonLiteralName(name))
+                {
+                    (textOfKey, _) = ConfigSyntax.TryGetTextOfPropertyName(name);
+                }
+
+                string keyText = textOfKey;
+                CommandLineOption? option = null;
+                if (keyText.Length != 0 && objectOption?.ElementOptions is not null)
+                {
+                    option = objectOption.ElementOptions.Get(keyText);
+                    if (option is not null && option.Name != keyText)
+                    {
+                        option = null;
+                    }
+                }
+
+                Diagnostic[] valueErrors = [];
+                object? value = null;
+                if (propertyAssignment.Initializer is not null)
+                {
+                    value = ConvertPropertyValueToJson(
+                        sourceFile,
+                        propertyAssignment.Initializer,
+                        option,
+                        returnValue,
+                        jsonConversionNotifier,
+                        out valueErrors);
+                    diagnostics.AddRange(valueErrors);
+                }
+
+                if (keyText.Length != 0)
+                {
+                    result?.Set(keyText, value);
+                    if (jsonConversionNotifier is not null)
+                    {
+                        (_, Diagnostic[] callbackErrors) = jsonConversionNotifier.OnPropertySet(
+                            keyText,
+                            value,
+                            propertyAssignment,
+                            objectOption,
+                            option);
+                        diagnostics.AddRange(callbackErrors);
+                    }
                 }
             }
         }
@@ -313,13 +338,13 @@ internal static partial class ConfigOptionConversion
         object? value,
         RootedDirectoryPath basePath,
         SourceFile? sourceFile,
-        ConfigJsonProperty? propertyAssignment,
-        ConfigJsonNode? valueExpression,
+        PropertyAssignment? propertyAssignment,
+        Node? valueExpression,
         out Diagnostic[] errors)
     {
         if (opt.IsCommandLineOnly)
         {
-            ConfigJsonNode? nodeValue = propertyAssignment?.Name;
+            Node? nodeValue = propertyAssignment?.Name;
             if (sourceFile is null && nodeValue is null)
             {
                 errors = [AstFactory.NewCompilerDiagnostic(
@@ -420,8 +445,8 @@ internal static partial class ConfigOptionConversion
         object? values,
         RootedDirectoryPath basePath,
         SourceFile? sourceFile,
-        ConfigJsonProperty? propertyAssignment,
-        ConfigJsonNode? valueExpression,
+        PropertyAssignment? propertyAssignment,
+        Node? valueExpression,
         out Diagnostic[] errors)
     {
         var diagnostics = new List<Diagnostic>();
@@ -435,9 +460,11 @@ internal static partial class ConfigOptionConversion
         var mappedValues = new object?[array.Length];
         for (int index = 0; index < array.Length; index++)
         {
-            ConfigJsonNode? expression = valueExpression?.Kind == ConfigJsonNodeKind.Array &&
-                index < valueExpression.Elements.Length
-                ? valueExpression.Elements[index]
+            Node[]? expressionElements = valueExpression?.Kind == Kind.ArrayLiteralExpression
+                ? NodeAccessors.Elements(valueExpression)
+                : null;
+            Node? expression = expressionElements is not null && index < expressionElements.Length
+                ? expressionElements[index]
                 : null;
             mappedValues[index] = ConvertJsonOption(
                 option.Elements()!,
@@ -493,7 +520,7 @@ internal static partial class ConfigOptionConversion
         CommandLineOption opt,
         object? value,
         SourceFile? sourceFile,
-        ConfigJsonNode? valueExpression,
+        Node? valueExpression,
         out Diagnostic[] errors)
     {
         if (value is null)
@@ -595,7 +622,7 @@ internal static partial class ConfigOptionConversion
 
     internal static Diagnostic CreateDiagnosticForNodeInSourceFile(
         SourceFile sourceFile,
-        ConfigJsonNode node,
+        Node node,
         Message message,
         params object?[] args)
     {
@@ -605,7 +632,7 @@ internal static partial class ConfigOptionConversion
 
     internal static Diagnostic CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic(
         SourceFile? sourceFile,
-        ConfigJsonNode? node,
+        Node? node,
         Message message,
         params object?[] args)
     {
@@ -655,7 +682,7 @@ internal static partial class ConfigOptionConversion
     private static Diagnostic[] RelocateDiagnostics(
         Diagnostic[] diagnostics,
         SourceFile? sourceFile,
-        ConfigJsonNode? node)
+        Node? node)
     {
         if (diagnostics.Length == 0 || sourceFile is null || node is null)
         {

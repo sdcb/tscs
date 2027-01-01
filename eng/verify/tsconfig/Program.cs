@@ -19,7 +19,7 @@ internal static class Program
     private static readonly List<string> Failures = [];
     private static int _testsRun;
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         Run("raw JSONC values, comments, trailing commas, and ordering", TestRawJsonc);
         Run("JSONC syntax diagnostics and UTF-8 byte offsets", TestSyntaxDiagnostics);
@@ -36,9 +36,20 @@ internal static class Program
         Run("null enum values are accepted", TestNullEnums);
         Run("raw API normalization and typed slices", TestRawApiNormalization);
 
+        int oracleCases = 0;
+        try
+        {
+            oracleCases = GoOracle.Verify(args);
+        }
+        catch (Exception exception)
+        {
+            Failures.Add("Go oracle differential: unexpected " + exception.GetType().Name + ": " + exception.Message);
+        }
+
         if (Failures.Count == 0)
         {
             Console.WriteLine($"tsconfig verification passed: {_testsRun} groups, 0 failures.");
+            Console.WriteLine($"PASS Go oracle differential: {oracleCases} cases matched.");
             return 0;
         }
 
@@ -132,6 +143,20 @@ internal static class Program
 
     private static void TestSourceDiagnostics()
     {
+        const string nodeText = "{ \"compilerOptions\": { \"strict\": true } }";
+        TsConfigSourceFile syntax = TsConfigParser.NewTsconfigSourceFileFromFilePath(
+            File("/project/tsconfig.json"),
+            PathKey("/project/tsconfig.json"),
+            nodeText);
+        Check(syntax.SourceFile.Statements?.Nodes?[0] is ExpressionStatement, "real parser expression statement");
+        Check(syntax.RootExpression is ObjectLiteralExpression, "real parser object-literal root");
+        Check(
+            syntax.RootExpression is ObjectLiteralExpression root &&
+            root.Properties?.Nodes?[0] is PropertyAssignment property &&
+            property.Name is StringLiteral &&
+            property.Initializer is ObjectLiteralExpression,
+            "real parser property-assignment nodes");
+
         const string text = "{ compilerOptions: { strict: true } }";
         TsConfigSourceFile source = TsConfigParser.NewTsconfigSourceFileFromFilePath(
             File("/project/tsconfig.json"),
