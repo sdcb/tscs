@@ -1,0 +1,7 @@
+{
+  "assemblyName": "ParseCliVerifier",
+  "needsUpstream": false,
+  "needsRepo": true,
+  "needsGo": false,
+  "supportsAot": true
+}
