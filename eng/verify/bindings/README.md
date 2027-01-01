@@ -23,9 +23,13 @@ computed property names connect to the mainline expression-aware computed
 property helper through the optional `ParsePropertyNameHook`. A separate set
 of Go differential cases runs through the default production path without any
 external delegates, including default initializers. The verifier does not
-assert legacy not-implemented exceptions; parsed AST nodes are compared with
-the locked upstream Go parser. The checks cover context clearing and
-restoration, child identity, parent links, and compatibility with
+assert legacy not-implemented exceptions; parsed AST nodes and ordered
+production diagnostics are compared with the locked upstream Go parser. Ten
+malformed-input cases compare diagnostic codes and UTF-8 byte ranges for missing
+commas, binding names, and closing delimiters, including nested same-offset
+deduplication and recovery into following binding elements and statements. The
+checks cover context clearing and restoration, child identity, parent links,
+and compatibility with
 `ParseVariableDeclarationWorker`, `ParseIdentifierOrPattern`, and for-statement
 declaration lists.
 
