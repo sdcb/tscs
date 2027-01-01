@@ -42,6 +42,7 @@ func TestParserListsOracle(t *testing.T) {
 	emitTerminatorMasks(&output)
 	emitStateCases(&output)
 	emitDiagnosticCases(t, &output)
+	emitRecoveryCases(&output)
 	emitListCases(t, &output)
 
 	if err := os.WriteFile(outputPath, []byte(output.String()), 0o600); err != nil {
@@ -264,11 +265,13 @@ func emitDiagnosticCases(t *testing.T, output *strings.Builder) {
 		message := base64.StdEncoding.EncodeToString([]byte(diagnostic.String()))
 		fmt.Fprintf(
 			output,
-			"D\t%d\t%d\t%d\t%d\t%s\n",
+			"D\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n",
 			index,
 			int(context),
 			int(token),
 			int(diagnostic.Code()),
+			diagnostic.Pos(),
+			diagnostic.End(),
 			message,
 		)
 		index++
@@ -281,6 +284,50 @@ func emitDiagnosticCases(t *testing.T, output *strings.Builder) {
 	emit(PCVariableDeclarations, ast.KindVarKeyword)
 	emit(PCParameters, ast.KindClassKeyword)
 	emit(PCImportOrExportSpecifiers, ast.KindFromKeyword)
+}
+
+func emitRecoveryCases(output *strings.Builder) {
+	missingOpen := oracleNewParser("a]", 0)
+	missingList := missingOpen.parseBracketedList(
+		PCArgumentExpressions,
+		func(p *Parser) *ast.Node { return p.parseIdentifier() },
+		ast.KindOpenBracketToken,
+		ast.KindCloseBracketToken,
+	)
+	fmt.Fprintf(
+		output,
+		"M\t%d\t%d\t%d\t%s\n",
+		int(missingOpen.token),
+		oracleBit(missingList != nil && missingList.Nodes != nil),
+		len(missingList.Nodes),
+		oracleDiagnosticFacts(missingOpen.diagnostics),
+	)
+
+	abort := oracleNewParser(")", 0)
+	abort.parsingContexts |= 1 << PCArgumentExpressions
+	aborted := abort.abortParsingListOrMoveToNextToken(PCArgumentExpressions)
+	fmt.Fprintf(
+		output,
+		"B\t%d\t%d\t%d\t%d\t%s\n",
+		int(abort.token),
+		oracleBit(aborted),
+		int(abort.parsingContexts),
+		len(abort.diagnostics),
+		oracleDiagnosticFacts(abort.diagnostics),
+	)
+}
+
+func oracleDiagnosticFacts(diagnostics []*ast.Diagnostic) string {
+	if len(diagnostics) == 0 {
+		return "-"
+	}
+
+	parts := make([]string, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		message := base64.StdEncoding.EncodeToString([]byte(diagnostic.String()))
+		parts = append(parts, fmt.Sprintf("%d:%d:%d:%s", diagnostic.Code(), diagnostic.Pos(), diagnostic.End(), message))
+	}
+	return strings.Join(parts, ",")
 }
 
 func emitListCases(t *testing.T, output *strings.Builder) {
@@ -303,6 +350,7 @@ func emitListCases(t *testing.T, output *strings.Builder) {
 		{"args", "f(/*😀*/a, /*é*/b,)"},
 		{"args", "f(true, null, 'x', 123, 4n)"},
 		{"args", "f(α, β,)"},
+		{"args", "f(a b)"},
 		{"array", "[]"},
 		{"array", "[a]"},
 		{"array", "[a, b, c]"},
@@ -312,6 +360,8 @@ func emitListCases(t *testing.T, output *strings.Builder) {
 		{"array", "[, ,]"},
 		{"array", "[/*😀*/a , /*é*/b ]"},
 		{"array", "[true, null, 'x', 123, 4n]"},
+		{"array", "[a b c"},
+		{"var", "var a b;"},
 	}
 
 	for index, testCase := range cases {
@@ -319,7 +369,15 @@ func emitListCases(t *testing.T, output *strings.Builder) {
 		list := oracleExtractList(t, sourceFile, testCase.label)
 		fact := oracleListFact(list)
 		encodedSource := base64.StdEncoding.EncodeToString([]byte(testCase.source))
-		fmt.Fprintf(output, "L\t%d\t%s\t%s\t%s\n", index, testCase.label, encodedSource, fact)
+		fmt.Fprintf(
+			output,
+			"L\t%d\t%s\t%s\t%s\t%s\n",
+			index,
+			testCase.label,
+			encodedSource,
+			fact,
+			oracleDiagnosticFacts(sourceFile.Diagnostics()),
+		)
 	}
 }
 

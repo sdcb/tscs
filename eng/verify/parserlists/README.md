@@ -22,17 +22,18 @@ The C# side compares against the Go output for:
 - `IsListTerminator` for all 26 parsing contexts and all 65,536 signed 16-bit `Kind` values.
 - Parser state decisions across 65 real scanner/lookahead states, including declaration modifiers,
   `using` and `await using`, import/export forms, heritage clauses, and type/class member scans.
-- `ParsingContextErrors` code and formatted English message for every parsing context plus the
-  keyword/default/from special cases.
+- `ParsingContextErrors` code, UTF-8 byte range, and formatted English message for every parsing
+  context plus the keyword/default/from special cases.
 - Real upstream `ParseSourceFile` list facts for source elements, variable declarations, argument
   expressions, and array literal members: ranges, trailing-comma bits, nil versus non-null nodes,
   element counts, kinds, UTF-8 byte offsets, and node flags. Cases include empty lists, elisions,
-  comments, non-ASCII source, literals, initializers, and trailing commas. Variable-declaration
+  comments, non-ASCII source, literals, initializers, trailing commas, and malformed lists whose
+  diagnostics must preserve Go code, range, message, order, and recovery. Variable-declaration
   cases enter through the real `ParseVariableDeclarationList` and the default hook fallback.
 - Synthetic engine invariants for missing-context failure, recovery boundary decisions, null list
   callback restoration, nested context restoration, missing-list sentinel identity, `ReparseList`
-  propagation and ordering, callback indices after reparsing, injected-hook precedence, and explicit
-  diagnostic failure.
+  propagation and ordering, callback indices after reparsing, injected-hook precedence, and
+  diagnostic recording without consuming tokens that belong to an active list terminator.
 
 Build the real main project and verify from the repository root:
 
@@ -44,14 +45,13 @@ dotnet eng/verify/parserlists/bin/Release/net11.0/ParserListsVerifier.dll --upst
 
 Pass `--oracle <path>` if the process is launched from a directory other than the repository root.
 
-The shared `Parser.ParseErrorAtRange` entry in the current mainline intentionally throws
-`NotSupportedException` until diagnostic storage is integrated. The verifier therefore checks the
-exact diagnostic code/message and verifies that error paths fail explicitly rather than claiming
-recovery. Post-diagnostic continuation inside `AbortParsingListOrMoveToNextToken` and the missing
-comma recovery branches are implemented in source order but cannot execute past that shared boundary
-until diagnostics are integrated. The verifier's simple element callbacks also intentionally cover
-only identifiers, literals, keyword expressions, omissions, and simple initializers; spread parsing
-belongs to the expression-parser slice.
+`Parser.ParseErrorAtRange` records fileless diagnostics through the shared parser error recorder
+using UTF-8 byte ranges and the upstream duplicate-position guard. The verifier compares the
+recorded diagnostics against Go for all parsing-context errors, missing-opening-token recovery,
+active-terminator abort recovery, and malformed list inputs. It also checks that recording a
+diagnostic does not advance a terminator token or leak parsing contexts. The verifier's simple
+element callbacks intentionally cover only identifiers, literals, keyword expressions, omissions,
+and simple initializers; spread parsing belongs to the expression-parser slice.
 
 `eng/verify/variables` still contains its pre-integration negative assertion expecting the default
 `ParseDelimitedList` seam to throw `ParseDelimitedList is not integrated yet`. That verifier is outside

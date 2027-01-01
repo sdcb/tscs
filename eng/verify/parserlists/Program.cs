@@ -24,14 +24,15 @@ internal static class Program
         {
             (string upstreamDirectory, string oracleSourcePath) = ParseArguments(args);
             string oracleOutput = await RunUpstreamOracleAsync(upstreamDirectory, oracleSourcePath);
-            (int elementMaskCount, int terminatorMaskCount, int stateCount, int diagnosticCount, int listCount) =
+            (int elementMaskCount, int terminatorMaskCount, int stateCount, int diagnosticCount, int recoveryCount, int listCount) =
                 VerifyOracleOutput(oracleOutput);
             VerifySyntheticInvariants();
 
             Console.Out.WriteLine(
                 $"PASS parser lists: {elementMaskCount} element masks x 65536 Kinds, "
                 + $"{terminatorMaskCount} terminator masks x 65536 Kinds, {stateCount} lookahead states, "
-                + $"{diagnosticCount} diagnostic contexts, {listCount} upstream list facts, "
+                + $"{diagnosticCount} diagnostic contexts, {recoveryCount} recovery diagnostics, "
+                + $"{listCount} upstream list facts, "
                 + "9 engine/recovery-boundary invariants");
             return 0;
         }
@@ -239,7 +240,7 @@ internal static class Program
         return "go";
     }
 
-    private static (int ElementMasks, int TerminatorMasks, int States, int Diagnostics, int Lists) VerifyOracleOutput(
+    private static (int ElementMasks, int TerminatorMasks, int States, int Diagnostics, int Recovery, int Lists) VerifyOracleOutput(
         string oracleOutput)
     {
         var elementMasks = new string?[ContextCount, 2];
@@ -247,6 +248,8 @@ internal static class Program
         var stateIndices = new HashSet<int>();
         var diagnosticIndices = new HashSet<int>();
         var listIndices = new HashSet<int>();
+        bool sawMissingOpenRecovery = false;
+        bool sawAbortRecovery = false;
 
         foreach (string line in oracleOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -285,7 +288,7 @@ internal static class Program
 
                     break;
                 case "D":
-                    Require(parts.Length == 6, $"Malformed diagnostic oracle line: {line}");
+                    Require(parts.Length == 8, $"Malformed diagnostic oracle line: {line}");
                     {
                         int index = ParseInt(parts[1], line);
                         Require(diagnosticIndices.Add(index), $"Duplicate diagnostic oracle index {index}.");
@@ -293,8 +296,20 @@ internal static class Program
                     }
 
                     break;
+                case "M":
+                    Require(parts.Length == 5, $"Malformed missing-open recovery oracle line: {line}");
+                    Require(!sawMissingOpenRecovery, "Duplicate missing-open recovery oracle case.");
+                    VerifyMissingOpenRecoveryCase(parts, line);
+                    sawMissingOpenRecovery = true;
+                    break;
+                case "B":
+                    Require(parts.Length == 6, $"Malformed abort recovery oracle line: {line}");
+                    Require(!sawAbortRecovery, "Duplicate abort recovery oracle case.");
+                    VerifyAbortRecoveryCase(parts, line);
+                    sawAbortRecovery = true;
+                    break;
                 case "L":
-                    Require(parts.Length == 5, $"Malformed list oracle line: {line}");
+                    Require(parts.Length == 6, $"Malformed list oracle line: {line}");
                     {
                         int index = ParseInt(parts[1], line);
                         Require(listIndices.Add(index), $"Duplicate list oracle index {index}.");
@@ -330,8 +345,16 @@ internal static class Program
 
         Require(stateIndices.Count > 0, "Go oracle emitted no state cases.");
         Require(diagnosticIndices.Count >= ContextCount, "Go oracle emitted too few diagnostic cases.");
+        Require(sawMissingOpenRecovery, "Go oracle emitted no missing-open recovery case.");
+        Require(sawAbortRecovery, "Go oracle emitted no abort recovery case.");
         Require(listIndices.Count > 0, "Go oracle emitted no list cases.");
-        return (elementMaskCount, terminatorMaskCount, stateIndices.Count, diagnosticIndices.Count, listIndices.Count);
+        return (
+            elementMaskCount,
+            terminatorMaskCount,
+            stateIndices.Count,
+            diagnosticIndices.Count,
+            sawMissingOpenRecovery && sawAbortRecovery ? 2 : 0,
+            listIndices.Count);
     }
 
     private static void VerifyElementMask(ParsingContext context, bool inErrorRecovery, string expectedHex)
@@ -435,22 +458,73 @@ internal static class Program
         int context = ParseInt(parts[2], line);
         int tokenValue = ParseInt(parts[3], line);
         int expectedCode = ParseInt(parts[4], line);
-        string expectedMessage = DecodeBase64(parts[5], line);
+        int expectedPos = ParseInt(parts[5], line);
+        int expectedEnd = ParseInt(parts[6], line);
+        string expectedMessage = DecodeBase64(parts[7], line);
         Parser parser = NewParserState("x", 0);
         parser.Token = unchecked((Kind)(short)tokenValue);
+        Kind tokenBefore = parser.Token;
 
-        try
-        {
-            parser.ParsingContextErrors((ParsingContext)context);
-            throw new InvalidDataException($"Diagnostic context {context} did not reach the shared parser diagnostic boundary.");
-        }
-        catch (NotSupportedException exception)
-        {
-            string expectedPrefix = $"(TS{expectedCode} at UTF-8 bytes 0..1): {expectedMessage}";
-            Require(
-                exception.Message.Contains(expectedPrefix, StringComparison.Ordinal),
-                $"Diagnostic mismatch for context {context}: expected '{expectedPrefix}', actual '{exception.Message}'.");
-        }
+        parser.ParsingContextErrors((ParsingContext)context);
+        Require(parser.Token == tokenBefore, $"Diagnostic context {context} unexpectedly advanced the token.");
+        Require(parser.HasParseError, $"Diagnostic context {context} did not mark the parser as having a parse error.");
+        Diagnostic diagnostic = RequireSingleDiagnostic(parser, $"diagnostic context {context}");
+        Require(diagnostic.File() is null, $"Diagnostic context {context} unexpectedly attached a source file.");
+        Require(diagnostic.Code() == expectedCode, $"Diagnostic code mismatch for context {context}: Go={expectedCode}, C#={diagnostic.Code()}.");
+        Require(
+            diagnostic.Pos() == expectedPos && diagnostic.End() == expectedEnd,
+            $"Diagnostic range mismatch for context {context}: Go={expectedPos}..{expectedEnd}, C#={diagnostic.Pos()}..{diagnostic.End()}.");
+        Require(
+            string.Equals(diagnostic.ToString(), expectedMessage, StringComparison.Ordinal),
+            $"Diagnostic message mismatch for context {context}: Go='{expectedMessage}', C#='{diagnostic}'.");
+    }
+
+    private static void VerifyMissingOpenRecoveryCase(string[] parts, string line)
+    {
+        Kind expectedToken = unchecked((Kind)(short)ParseInt(parts[1], line));
+        bool expectedNodesNonNull = ParseInt(parts[2], line) != 0;
+        int expectedCount = ParseInt(parts[3], line);
+        string expectedDiagnostics = parts[4];
+
+        Parser parser = NewParserState("a]", 0);
+        NodeList? list = parser.ParseBracketedList(
+            ParsingContext.ArgumentExpressions,
+            current => current.ParseIdentifier(),
+            Kind.OpenBracketToken,
+            Kind.CloseBracketToken);
+        Require(list is not null, "Missing opening token did not return a missing list.");
+        Require(Parser.IsMissingNodeList(list), "Missing opening token did not return the missing-list sentinel.");
+        Require(parser.Token == expectedToken, $"Missing opening token recovery token mismatch: Go={expectedToken}, C#={parser.Token}.");
+        Require(
+            (list!.Nodes is not null) == expectedNodesNonNull && (list.Nodes?.Length ?? 0) == expectedCount,
+            $"Missing opening token list mismatch: Go nodesNonNull={expectedNodesNonNull}, count={expectedCount}; "
+                + $"C# nodesNonNull={list.Nodes is not null}, count={list.Nodes?.Length ?? 0}.");
+        Require(parser.ParsingContexts == ParsingContexts.None, "Missing opening token leaked parsing contexts.");
+        Require(parser.HasParseError, "Missing opening token did not mark a parse error.");
+        RequireDiagnosticFacts(expectedDiagnostics, parser.ParseDiagnostics, "missing opening token recovery");
+    }
+
+    private static void VerifyAbortRecoveryCase(string[] parts, string line)
+    {
+        Kind expectedToken = unchecked((Kind)(short)ParseInt(parts[1], line));
+        bool expectedAborted = ParseInt(parts[2], line) != 0;
+        int expectedContexts = ParseInt(parts[3], line);
+        int expectedDiagnosticCount = ParseInt(parts[4], line);
+        string expectedDiagnostics = parts[5];
+
+        Parser parser = NewParserState(")", 0);
+        parser.ParsingContexts = ParsingContexts.ArgumentExpressions;
+        bool aborted = parser.AbortParsingListOrMoveToNextToken(ParsingContext.ArgumentExpressions);
+        Require(aborted == expectedAborted, $"List abort result mismatch: Go={expectedAborted}, C#={aborted}.");
+        Require(parser.Token == expectedToken, $"List abort recovery token mismatch: Go={expectedToken}, C#={parser.Token}.");
+        Require(
+            (int)parser.ParsingContexts == expectedContexts,
+            $"List abort recovery contexts mismatch: Go={expectedContexts}, C#={(int)parser.ParsingContexts}.");
+        Require(
+            parser.ParseDiagnostics.Count == expectedDiagnosticCount,
+            $"List abort diagnostic count mismatch: Go={expectedDiagnosticCount}, C#={parser.ParseDiagnostics.Count}.");
+        Require(parser.HasParseError, "List abort did not mark a parse error.");
+        RequireDiagnosticFacts(expectedDiagnostics, parser.ParseDiagnostics, "list abort recovery");
     }
 
     private static void VerifyListCase(string[] parts, string line)
@@ -458,6 +532,7 @@ internal static class Program
         string label = parts[2];
         string source = DecodeBase64(parts[3], line);
         string expectedFact = parts[4];
+        string expectedDiagnostics = parts[5];
         NodeList? list;
         Parser parser;
 
@@ -502,6 +577,7 @@ internal static class Program
 
         Require(list is not null, $"List parser returned null for list case {parts[1]}.");
         Require(parser.ParsingContexts == ParsingContexts.None, $"Parsing contexts leaked after list case {parts[1]}.");
+        RequireDiagnosticFacts(expectedDiagnostics, parser.ParseDiagnostics, $"list case {parts[1]} ({label})");
         string actualFact = FormatListFact(list);
         Require(
             actualFact == expectedFact,
@@ -606,7 +682,7 @@ internal static class Program
         VerifyReparseListPropagation();
         VerifyMissingListSentinel();
         VerifyParseDelimitedListHookPrecedence();
-        VerifySharedDiagnosticBoundaryFailsExplicitly();
+        VerifySharedDiagnosticBoundaryRecordsError();
     }
 
     private static void VerifyMissingContextGuard()
@@ -796,36 +872,34 @@ internal static class Program
         Require(!ReferenceEquals(missing, missingAgain), "CreateMissingList must return distinct NodeList objects.");
 
         Parser mismatched = NewParserState("a]", 0);
-        try
-        {
-            mismatched.ParseBracketedList(
-                ParsingContext.ArgumentExpressions,
-                current => current.ParseIdentifier(),
-                Kind.OpenBracketToken,
-                Kind.CloseBracketToken);
-            throw new InvalidDataException("Missing opening token did not reach the shared diagnostic boundary.");
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(exception.Message.Contains("TS1005", StringComparison.Ordinal), "Missing opening token did not report TS1005.");
-        }
+        NodeList? recovered = mismatched.ParseBracketedList(
+            ParsingContext.ArgumentExpressions,
+            current => current.ParseIdentifier(),
+            Kind.OpenBracketToken,
+            Kind.CloseBracketToken);
+        Require(recovered is not null && Parser.IsMissingNodeList(recovered), "Missing opening token did not return a missing list.");
+        Require(mismatched.Token == Kind.Identifier, "Missing opening token unexpectedly advanced the token.");
+        Require(mismatched.ParsingContexts == ParsingContexts.None, "Missing opening token leaked parsing contexts.");
+        Diagnostic missingOpenDiagnostic = RequireSingleDiagnostic(mismatched, "missing opening token");
+        Require(missingOpenDiagnostic.Code() == 1005, "Missing opening token did not report TS1005.");
+        Require(
+            missingOpenDiagnostic.Pos() == 0 && missingOpenDiagnostic.End() == 1,
+            $"Missing opening token diagnostic range mismatch: {missingOpenDiagnostic.Pos()}..{missingOpenDiagnostic.End()}.");
+        Require(missingOpenDiagnostic.ToString() == "'[' expected.", $"Missing opening token diagnostic message mismatch: {missingOpenDiagnostic}.");
     }
 
-    private static void VerifySharedDiagnosticBoundaryFailsExplicitly()
+    private static void VerifySharedDiagnosticBoundaryRecordsError()
     {
         Parser parser = NewParserState(")", 0);
         parser.ParsingContexts = ParsingContexts.ArgumentExpressions;
-        try
-        {
-            parser.AbortParsingListOrMoveToNextToken(ParsingContext.ArgumentExpressions);
-            throw new InvalidDataException("AbortParsingListOrMoveToNextToken bypassed the shared diagnostic boundary.");
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(exception.Message.Contains("TS1135", StringComparison.Ordinal), "List abort did not report TS1135.");
-        }
-
+        bool aborted = parser.AbortParsingListOrMoveToNextToken(ParsingContext.ArgumentExpressions);
+        Require(aborted, "List abort did not stop at the active list terminator.");
         Require(parser.Token == Kind.CloseParenToken, "Shared diagnostic boundary unexpectedly advanced the token.");
+        Require(parser.ParsingContexts == ParsingContexts.ArgumentExpressions, "List abort changed the active parsing contexts.");
+        Diagnostic abortDiagnostic = RequireSingleDiagnostic(parser, "list abort");
+        Require(abortDiagnostic.Code() == 1135, "List abort did not report TS1135.");
+        Require(abortDiagnostic.Pos() == 0 && abortDiagnostic.End() == 1, "List abort diagnostic range mismatch.");
+        Require(abortDiagnostic.ToString() == "Argument expression expected.", $"List abort diagnostic message mismatch: {abortDiagnostic}.");
     }
 
     private static void VerifyParseDelimitedListHookPrecedence()
@@ -900,6 +974,45 @@ internal static class Program
     private static string JsonEscape(string text)
     {
         return text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    private static Diagnostic RequireSingleDiagnostic(Parser parser, string label)
+    {
+        Require(
+            parser.ParseDiagnostics.Count == 1,
+            $"{label}: expected one diagnostic, actual count is {parser.ParseDiagnostics.Count}.");
+        return parser.ParseDiagnostics[0];
+    }
+
+    private static void RequireDiagnosticFacts(
+        string expected,
+        IReadOnlyList<Diagnostic> actual,
+        string label)
+    {
+        if (expected == "-")
+        {
+            expected = string.Empty;
+        }
+
+        string actualFacts = FormatDiagnosticFacts(actual);
+        Require(
+            string.Equals(actualFacts, expected, StringComparison.Ordinal),
+            $"{label}: diagnostic mismatch; Go={expected}, C#={actualFacts} "
+                + $"[{string.Join(" | ", actual.Select(diagnostic => $"TS{diagnostic.Code()}@{diagnostic.Pos()}..{diagnostic.End()}: {diagnostic}"))}].");
+    }
+
+    private static string FormatDiagnosticFacts(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        return string.Join(
+            ",",
+            diagnostics.Select(diagnostic =>
+                Invariant(diagnostic.Code())
+                + ":"
+                + Invariant(diagnostic.Pos())
+                + ":"
+                + Invariant(diagnostic.End())
+                + ":"
+                + Convert.ToBase64String(Encoding.UTF8.GetBytes(diagnostic.ToString()))));
     }
 
     private static void Require(bool condition, string message)
