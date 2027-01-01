@@ -2,6 +2,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: standalone verifier for the migrated SourceFile slice.
 
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -16,13 +18,15 @@ namespace SourceFileVerify;
 
 internal static class Program
 {
-    private static int Main()
+    private static async Task<int> Main(string[] args)
     {
         try
         {
             var checks = new Checks();
+            List<ExternalModuleFixture> externalModuleFixtures = BuildExternalModuleFixtures();
             VerifyParseOptions(checks);
             VerifyExternalModuleOptions(checks);
+            VerifyBinderContract(checks);
             VerifyFactoryAndCast(checks);
             VerifyTraversal(checks);
             VerifyCopyUpdateAndClone(checks);
@@ -35,6 +39,8 @@ internal static class Program
             VerifyDiagnosticStorage(checks);
             VerifyContentMapper(checks);
             VerifyParserDiagnosticContract(checks);
+            VerifyExternalModuleIndicators(checks, externalModuleFixtures);
+            await VerifyExternalModuleGoOracleAsync(checks, args, externalModuleFixtures);
             VerifySupportingTypes(checks);
             Console.WriteLine($"PASS {checks.Count} SourceFile checks");
             return 0;
@@ -793,6 +799,604 @@ internal static class Program
             "past-end token range rejected");
     }
 
+    private static void VerifyBinderContract(Checks checks)
+    {
+        var factory = new NodeFactory();
+        NodeList statements = factory.NewNodeList([]);
+        Node endOfFile = factory.NewToken(Kind.EndOfFile);
+        var source = (SourceFile)factory.NewSourceFile(default, "bind", statements, endOfFile);
+        Symbol symbol = Symbol.NewSymbol();
+        SymbolTable locals = SymbolTable.NewSymbolTable();
+        SymbolTable globalExports = SymbolTable.NewSymbolTable();
+        Node nextContainer = factory.NewIdentifier("next");
+        var patternModule = new PatternAmbientModule
+        {
+            Pattern = new Pattern { Text = "pkg/*", StarIndex = 4 },
+            Symbol = symbol,
+        };
+        Diagnostic bindDiagnostic = Ast.NewDiagnostic(
+            source,
+            new TextRange(1, 2),
+            DiagnosticMessages.IdentifierExpected);
+        source.Symbol = symbol;
+        source.Locals = locals;
+        source.NextContainer = nextContainer;
+        source.PatternAmbientModules = [patternModule];
+        source.GlobalExports = globalExports;
+        source.SymbolCount = 5;
+        source.SetBindDiagnostics([bindDiagnostic]);
+        source.Flags = NodeFlags.Synthesized;
+        source.Loc = new TextRange(1, 9);
+
+        IDeclarationBase declarationBase = source;
+        ILocalsContainerBase localsBase = source;
+        checks.True(ReferenceEquals(symbol, declarationBase.Symbol), "SourceFile generated Symbol slot");
+        checks.True(ReferenceEquals(locals, localsBase.Locals), "SourceFile generated Locals slot");
+        checks.True(ReferenceEquals(nextContainer, localsBase.NextContainer), "SourceFile NextContainer slot");
+        checks.True(ReferenceEquals(symbol, source.PatternAmbientModules![0].Symbol), "pattern ambient module symbol");
+        checks.Equal("pkg/*", source.PatternAmbientModules[0].Pattern.Text, "pattern ambient module pattern");
+        checks.Equal(4, source.PatternAmbientModules[0].Pattern.StarIndex, "pattern ambient module UTF-8 star index");
+        checks.True(source.PatternAmbientModules[0].Pattern.Matches("pkg/file.ts"), "pattern ambient module matches");
+        checks.True(ReferenceEquals(globalExports, source.GlobalExports), "SourceFile GlobalExports slot");
+        checks.Equal(5, source.SymbolCount, "SourceFile SymbolCount");
+        checks.True(ReferenceEquals(bindDiagnostic, source.BindDiagnostics()![0]), "SourceFile BindDiagnostics storage");
+
+        int sourceBindCalls = 0;
+        int cloneBindCalls = 0;
+        source.BindOnce(() => sourceBindCalls++);
+        checks.Equal(1, sourceBindCalls, "source binds once");
+        checks.True(source.IsBound(), "source marked bound");
+
+        var cloned = source.Clone(factory).AsSourceFile();
+        checks.True(!ReferenceEquals(source, cloned), "binder clone allocates new SourceFile");
+        checks.True(cloned.Symbol is null && cloned.Locals is null, "SourceFile Clone excludes generated binder slots");
+        checks.True(cloned.NextContainer is null, "SourceFile Clone excludes NextContainer");
+        checks.True(cloned.PatternAmbientModules is null, "SourceFile Clone excludes PatternAmbientModules");
+        checks.True(cloned.GlobalExports is null, "SourceFile Clone excludes GlobalExports");
+        checks.Equal(0, cloned.SymbolCount, "SourceFile Clone excludes SymbolCount");
+        checks.True(cloned.BindDiagnostics() is null, "SourceFile Clone excludes BindDiagnostics");
+        checks.True(!cloned.IsBound(), "SourceFile Clone starts unbound");
+        checks.Equal(NodeFlags.Synthesized, cloned.Flags, "SourceFile Clone preserves Flags");
+        checks.Equal(new TextRange(1, 9), cloned.Loc, "SourceFile Clone preserves Loc");
+        cloned.BindOnce(() => cloneBindCalls++);
+        checks.Equal(1, cloneBindCalls, "clone has its own bind-once state");
+        checks.True(cloned.IsBound(), "clone becomes bound independently");
+
+        Node updatedNode = factory.UpdateSourceFile(source, factory.NewNodeList([]), endOfFile);
+        var updated = updatedNode.AsSourceFile();
+        checks.True(!ReferenceEquals(source, updated), "binder update allocates new SourceFile");
+        checks.True(updated.Symbol is null && updated.Locals is null, "SourceFile update excludes generated binder slots");
+        checks.True(updated.PatternAmbientModules is null && updated.GlobalExports is null, "SourceFile update excludes binder tables");
+        checks.Equal(0, updated.SymbolCount, "SourceFile update excludes SymbolCount");
+        checks.True(updated.BindDiagnostics() is null && !updated.IsBound(), "SourceFile update excludes bind state");
+        checks.True(source.IsBound() && ReferenceEquals(globalExports, source.GlobalExports), "source binder state remains intact");
+    }
+
+    private static List<ExternalModuleFixture> BuildExternalModuleFixtures()
+    {
+        var factory = new NodeFactory();
+        var fixtures = new List<ExternalModuleFixture>();
+
+        ExternalModuleFixture Add(
+            string name,
+            Node[] statements,
+            ScriptKind scriptKind = ScriptKind.TS,
+            bool isDeclaration = false,
+            NodeFlags flags = NodeFlags.None,
+            params (Node Node, string Label)[] labels)
+        {
+            NodeList list = factory.NewNodeList(statements);
+            Node endOfFile = factory.NewToken(Kind.EndOfFile);
+            string path = "/project/" + name + ".ts";
+            var options = new SourceFileParseOptions
+            {
+                FileName = new RootedFilePath(path),
+                PathKey = new PathKey(path),
+            };
+            var file = (SourceFile)factory.NewSourceFile(options, string.Empty, list, endOfFile);
+            file.ScriptKind = scriptKind;
+            file.IsDeclarationFile = isDeclaration;
+            file.Flags = flags;
+            var labelMap = new Dictionary<Node, string>();
+            foreach ((Node node, string label) in labels)
+            {
+                labelMap.Add(node, label);
+            }
+            var fixture = new ExternalModuleFixture(name, file, labelMap);
+            fixtures.Add(fixture);
+            return fixture;
+        }
+
+        Node Expr(Node expression) => factory.NewExpressionStatement(expression);
+        Node ImportDeclaration() => factory.NewImportDeclaration(null, null, null, null);
+        Node ExportDeclaration() => factory.NewExportDeclaration(null, false, null, null, null);
+        Node ExportAssignment() => factory.NewExportAssignment(null, false, null, factory.NewIdentifier("value"));
+        Node ImportEquals(bool external)
+        {
+            Node reference = external
+                ? factory.NewExternalModuleReference(factory.NewStringLiteral("pkg", TokenFlags.None))
+                : factory.NewIdentifier("pkg");
+            return factory.NewImportEqualsDeclaration(null, false, factory.NewIdentifier("alias"), reference);
+        }
+        Node Meta(Kind keyword, string name)
+        {
+            return factory.NewMetaProperty(keyword, factory.NewIdentifier(name));
+        }
+        Node JsxOpening() => factory.NewJsxOpeningElement(factory.NewIdentifier("div"), null, null);
+        Node JsxSelfClosing() => factory.NewJsxSelfClosingElement(factory.NewIdentifier("div"), null, null);
+
+        Node importDecl = ImportDeclaration();
+        Add("empty", []);
+        Add("json-import", [importDecl], ScriptKind.JSON, false, NodeFlags.None, (importDecl, "import-decl"));
+        Add("json-force", [], ScriptKind.JSON);
+
+        Node declImport = ImportDeclaration();
+        Add("decl-import", [declImport], ScriptKind.TS, true, NodeFlags.None, (declImport, "import-decl"));
+        Node declOpening = JsxOpening();
+        Add("decl-jsx", [Expr(declOpening)], ScriptKind.TS, true, NodeFlags.None, (declOpening, "jsx-opening"));
+        Add("declaration-force", [], ScriptKind.TS, true);
+
+        Node importDeclaration = ImportDeclaration();
+        Add("import-decl", [importDeclaration], ScriptKind.TS, false, NodeFlags.None, (importDeclaration, "import-decl"));
+        Node exportDeclaration = ExportDeclaration();
+        Add("export-decl", [exportDeclaration], ScriptKind.TS, false, NodeFlags.None, (exportDeclaration, "export-decl"));
+        Node exportAssignment = ExportAssignment();
+        Add("export-assignment", [exportAssignment], ScriptKind.TS, false, NodeFlags.None, (exportAssignment, "export-assignment"));
+        Node externalImportEquals = ImportEquals(external: true);
+        Add("import-equals-external", [externalImportEquals], ScriptKind.TS, false, NodeFlags.None, (externalImportEquals, "import-equals"));
+        Node internalImportEquals = ImportEquals(external: false);
+        Add("import-equals-internal", [internalImportEquals]);
+
+        var exportModifiers = new ModifierList
+        {
+            Nodes = [factory.NewToken(Kind.ExportKeyword)],
+            ModifierFlags = ModifierFlags.Export,
+        };
+        Node exportedStatement = factory.NewVariableStatement(exportModifiers, null);
+        Add("export-modifier", [exportedStatement], ScriptKind.TS, false, NodeFlags.None, (exportedStatement, "export-modifier"));
+        Add("non-export-stmt", [factory.NewVariableStatement(null, null)]);
+
+        Node meta = Meta(Kind.ImportKeyword, "meta");
+        Add("import-meta-flag", [Expr(meta)], ScriptKind.TS, false, NodeFlags.PossiblyContainsImportMeta, (meta, "meta"));
+        Node metaNoFlag = Meta(Kind.ImportKeyword, "meta");
+        Add("import-meta-no-flag", [Expr(metaNoFlag)], ScriptKind.TS, false, NodeFlags.None, (metaNoFlag, "meta"));
+        Node nestedMeta = Meta(Kind.ImportKeyword, "meta");
+        Node binary = factory.NewBinaryExpression(
+            null,
+            factory.NewIdentifier("left"),
+            null,
+            factory.NewToken(Kind.PlusToken),
+            nestedMeta);
+        Add("import-meta-nested", [Expr(binary)], ScriptKind.TS, false, NodeFlags.PossiblyContainsImportMeta, (nestedMeta, "meta"));
+        Add(
+            "import-meta-other",
+            [Expr(Meta(Kind.ImportKeyword, "other")), Expr(Meta(Kind.NewKeyword, "meta"))],
+            ScriptKind.TS,
+            false,
+            NodeFlags.PossiblyContainsImportMeta);
+
+        Node jsxOpening = JsxOpening();
+        Add("jsx-opening", [Expr(jsxOpening)], ScriptKind.TS, false, NodeFlags.None, (jsxOpening, "jsx-opening"));
+        Node jsxSelfClosing = JsxSelfClosing();
+        Add("jsx-self-closing", [Expr(jsxSelfClosing)], ScriptKind.TS, false, NodeFlags.None, (jsxSelfClosing, "jsx-self-closing"));
+        Node jsxFragment = factory.NewJsxFragment(null, null, null);
+        Add("jsx-fragment", [Expr(jsxFragment)], ScriptKind.TS, false, NodeFlags.None, (jsxFragment, "jsx-fragment"));
+
+        Node nestedOpening = JsxOpening();
+        Node nestedSelfClosing = JsxSelfClosing();
+        Node jsxElement = factory.NewJsxElement(nestedOpening, factory.NewNodeList([nestedSelfClosing]), null);
+        Add(
+            "jsx-nested",
+            [Expr(jsxElement)],
+            ScriptKind.TS,
+            false,
+            NodeFlags.None,
+            (nestedOpening, "jsx-opening"),
+            (nestedSelfClosing, "jsx-self-closing"));
+
+        Node childOnlySelfClosing = JsxSelfClosing();
+        Node jsxElementWithoutOpening = factory.NewJsxElement(null, factory.NewNodeList([childOnlySelfClosing]), null);
+        Add(
+            "jsx-nested-self",
+            [Expr(jsxElementWithoutOpening)],
+            ScriptKind.TS,
+            false,
+            NodeFlags.None,
+            (childOnlySelfClosing, "jsx-self-closing"));
+        Add("jsx-text-only", [Expr(factory.NewJsxText("text", false))]);
+
+        Node priorityMeta = Meta(Kind.ImportKeyword, "meta");
+        Node priorityExport = ExportDeclaration();
+        Add(
+            "priority-meta-export",
+            [Expr(priorityMeta), priorityExport],
+            ScriptKind.TS,
+            false,
+            NodeFlags.PossiblyContainsImportMeta,
+            (priorityMeta, "meta"),
+            (priorityExport, "export-decl"));
+
+        return fixtures;
+    }
+
+    private static void VerifyExternalModuleIndicators(
+        Checks checks,
+        List<ExternalModuleFixture> fixtures)
+    {
+        var factory = new NodeFactory();
+        Node exportStatement = FindExternalModuleFixture(fixtures, "export-modifier").File.Statements!.Nodes![0];
+        checks.True(Ast.HasSyntacticModifier(exportStatement, ModifierFlags.Export), "HasSyntacticModifier Export");
+        checks.True(!Ast.HasSyntacticModifier(exportStatement, ModifierFlags.Default), "HasSyntacticModifier nonmatching flag");
+        Node plainStatement = FindExternalModuleFixture(fixtures, "non-export-stmt").File.Statements!.Nodes![0];
+        checks.True(!Ast.HasSyntacticModifier(plainStatement, ModifierFlags.Export), "HasSyntacticModifier no modifiers");
+
+        Node meta = factory.NewMetaProperty(Kind.ImportKeyword, factory.NewIdentifier("meta"));
+        checks.True(Ast.IsImportMeta(meta), "IsImportMeta true");
+        checks.True(!Ast.IsImportMeta(factory.NewMetaProperty(Kind.ImportKeyword, factory.NewIdentifier("other"))), "IsImportMeta wrong name");
+        checks.True(!Ast.IsImportMeta(factory.NewMetaProperty(Kind.NewKeyword, factory.NewIdentifier("meta"))), "IsImportMeta wrong keyword");
+        checks.True(!Ast.IsImportMeta(factory.NewIdentifier("meta")), "IsImportMeta wrong kind");
+
+        Node opening = factory.NewJsxOpeningElement(factory.NewIdentifier("div"), null, null);
+        Node selfClosing = factory.NewJsxSelfClosingElement(factory.NewIdentifier("div"), null, null);
+        Node fragment = factory.NewJsxFragment(null, null, null);
+        checks.True(Ast.IsJsxOpeningLikeElement(opening), "IsJsxOpeningLikeElement opening");
+        checks.True(Ast.IsJsxOpeningLikeElement(selfClosing), "IsJsxOpeningLikeElement self-closing");
+        checks.True(!Ast.IsJsxOpeningLikeElement(fragment), "IsJsxOpeningLikeElement excludes fragment");
+        checks.True(!Ast.IsJsxOpeningLikeElement(meta), "IsJsxOpeningLikeElement excludes non-JSX");
+
+        void Expect(string name, bool jsx, bool force, string expected)
+        {
+            ExternalModuleFixture fixture = FindExternalModuleFixture(fixtures, name);
+            Ast.SetExternalModuleIndicator(
+                fixture.File,
+                new ExternalModuleIndicatorOptions { JSX = jsx, Force = force });
+            checks.Equal(
+                expected,
+                fixture.IndicatorLabel(fixture.File.ExternalModuleIndicator),
+                $"{name} JSX={jsx} Force={force}");
+        }
+
+        Expect("empty", false, false, "nil");
+        Expect("empty", false, true, "self");
+        Expect("json-import", true, true, "nil");
+        Expect("json-force", false, true, "nil");
+        Expect("decl-import", false, false, "import-decl");
+        Expect("decl-import", true, true, "import-decl");
+        Expect("decl-jsx", true, true, "nil");
+        Expect("declaration-force", false, true, "nil");
+        Expect("import-decl", true, true, "import-decl");
+        Expect("export-decl", false, false, "export-decl");
+        Expect("export-assignment", false, false, "export-assignment");
+        Expect("import-equals-external", false, false, "import-equals");
+        Expect("import-equals-internal", false, true, "self");
+        Expect("export-modifier", false, false, "export-modifier");
+        Expect("non-export-stmt", false, false, "nil");
+        Expect("import-meta-flag", false, false, "meta");
+        Expect("import-meta-no-flag", false, false, "nil");
+        Expect("import-meta-no-flag", false, true, "self");
+        Expect("import-meta-nested", false, false, "meta");
+        Expect("import-meta-other", false, true, "self");
+        Expect("jsx-opening", true, false, "jsx-opening");
+        Expect("jsx-opening", false, true, "self");
+        Expect("jsx-self-closing", true, false, "jsx-self-closing");
+        Expect("jsx-fragment", true, false, "jsx-fragment");
+        Expect("jsx-nested", true, false, "jsx-opening");
+        Expect("jsx-nested-self", true, false, "jsx-self-closing");
+        Expect("jsx-text-only", true, true, "self");
+        Expect("priority-meta-export", false, false, "export-decl");
+    }
+
+    private static async Task VerifyExternalModuleGoOracleAsync(
+        Checks checks,
+        string[] args,
+        List<ExternalModuleFixture> fixtures)
+    {
+        string upstreamInternal = ResolveUpstreamInternal(args);
+        string parseOptionsPath = Path.Combine(upstreamInternal, "ast", "parseoptions.go");
+        string parseOptionsSource = await File.ReadAllTextAsync(parseOptionsPath);
+        string[] functionNames =
+        [
+            "SetExternalModuleIndicator",
+            "getExternalModuleIndicator",
+            "isFileProbablyExternalModule",
+            "isAnExternalModuleIndicatorNode",
+            "getImportMetaIfNecessary",
+            "findChildNode",
+            "isFileModuleFromUsingJSXTag",
+            "walkTreeForJSXTags",
+        ];
+        var functions = new StringBuilder();
+        foreach (string functionName in functionNames)
+        {
+            functions.AppendLine(ExtractGoFunction(parseOptionsSource, functionName));
+            functions.AppendLine();
+        }
+
+        string templatePath = Path.Combine(AppContext.BaseDirectory, "oracle.go");
+        string template = await File.ReadAllTextAsync(templatePath);
+        const string marker = "// __UPSTREAM_FUNCTIONS__";
+        if (!template.Contains(marker, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("The Go oracle template is missing its upstream-function marker.");
+        }
+        string oracleSource = template.Replace(marker, functions.ToString(), StringComparison.Ordinal);
+
+        string temporaryDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "tscs-sourcefile-go-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        string coreDirectory = Path.Combine(temporaryDirectory, "core");
+        string goTempDirectory = Path.Combine(temporaryDirectory, "gotmp");
+        Directory.CreateDirectory(coreDirectory);
+        Directory.CreateDirectory(goTempDirectory);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(temporaryDirectory, "go.mod"),
+                "module oracle\n\ngo 1.20\n",
+                new UTF8Encoding(false));
+            await File.WriteAllTextAsync(
+                Path.Combine(coreDirectory, "core.go"),
+                "package core\n\ntype ScriptKind int\n\nconst (\n\tScriptKindTS ScriptKind = 3\n\tScriptKindJSON ScriptKind = 6\n)\n",
+                new UTF8Encoding(false));
+            await File.WriteAllTextAsync(
+                Path.Combine(temporaryDirectory, "main.go"),
+                oracleSource,
+                new UTF8Encoding(false));
+
+            (int exitCode, string standardOutput, string standardError) = await RunGoAsync(
+                temporaryDirectory,
+                goTempDirectory);
+            if (exitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Go external-module oracle failed with exit code {exitCode}:{Environment.NewLine}{standardError}");
+            }
+
+            string[] lines = standardOutput.Split(
+                '\n',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            int expectedLines = fixtures.Count * 4;
+            if (lines.Length != expectedLines)
+            {
+                throw new InvalidDataException(
+                    $"Go oracle returned {lines.Length} lines; expected {expectedLines}.");
+            }
+
+            int compared = 0;
+            foreach (string line in lines)
+            {
+                string[] parts = line.Split('|');
+                if (parts.Length != 4)
+                {
+                    throw new InvalidDataException($"Malformed Go oracle line: {line}");
+                }
+
+                ExternalModuleFixture fixture = FindExternalModuleFixture(fixtures, parts[0]);
+                bool jsx = bool.Parse(parts[1]);
+                bool force = bool.Parse(parts[2]);
+                Ast.SetExternalModuleIndicator(
+                    fixture.File,
+                    new ExternalModuleIndicatorOptions { JSX = jsx, Force = force });
+                checks.Equal(
+                    parts[3],
+                    fixture.IndicatorLabel(fixture.File.ExternalModuleIndicator),
+                    $"Go oracle {fixture.Name} JSX={jsx} Force={force}");
+                compared++;
+            }
+
+            if (compared != expectedLines)
+            {
+                throw new InvalidDataException("Go oracle comparison count mismatch.");
+            }
+        }
+        finally
+        {
+            Directory.Delete(temporaryDirectory, recursive: true);
+        }
+    }
+
+    private static ExternalModuleFixture FindExternalModuleFixture(
+        List<ExternalModuleFixture> fixtures,
+        string name)
+    {
+        foreach (ExternalModuleFixture fixture in fixtures)
+        {
+            if (fixture.Name == name)
+            {
+                return fixture;
+            }
+        }
+
+        throw new KeyNotFoundException($"External-module fixture '{name}' was not found.");
+    }
+
+    private static string ResolveUpstreamInternal(string[] args)
+    {
+        string? explicitPath = null;
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index] == "--upstream" && index + 1 < args.Length)
+            {
+                explicitPath = args[++index];
+            }
+            else
+            {
+                throw new ArgumentException(
+                    $"Unknown argument '{args[index]}'. Usage: --upstream <tsc/internal>");
+            }
+        }
+
+        IEnumerable<string> candidates = explicitPath is not null
+            ? [explicitPath]
+            : [
+                Path.Combine(Directory.GetCurrentDirectory(), "..", "upstream", "tsc", "internal"),
+                Path.Combine(Directory.GetCurrentDirectory(), ".reference", "TypeScript", "tsc", "internal"),
+            ];
+        foreach (string candidate in candidates)
+        {
+            string fullPath = Path.GetFullPath(candidate);
+            if (File.Exists(Path.Combine(fullPath, "ast", "parseoptions.go")))
+            {
+                return fullPath;
+            }
+        }
+
+        throw new DirectoryNotFoundException(
+            "Upstream internal directory was not found. Pass --upstream <tsc/internal>; " +
+            "for example --upstream ../upstream/tsc/internal or --upstream .reference/TypeScript/tsc/internal.");
+    }
+
+    private static string ExtractGoFunction(string source, string functionName)
+    {
+        string marker = "func " + functionName + "(";
+        int searchIndex = 0;
+        while (true)
+        {
+            int start = source.IndexOf(marker, searchIndex, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                throw new InvalidDataException($"Upstream function '{functionName}' was not found.");
+            }
+
+            if (start == 0 || source[start - 1] == '\n')
+            {
+                int openBrace = source.IndexOf('{', start + marker.Length);
+                if (openBrace < 0)
+                {
+                    throw new InvalidDataException($"Upstream function '{functionName}' has no body.");
+                }
+
+                int end = FindClosingBrace(source, openBrace);
+                return source[start..(end + 1)];
+            }
+
+            searchIndex = start + marker.Length;
+        }
+    }
+
+    private static int FindClosingBrace(string source, int openBrace)
+    {
+        int depth = 0;
+        for (int index = openBrace; index < source.Length; index++)
+        {
+            char current = source[index];
+            if (current == '/' && index + 1 < source.Length)
+            {
+                if (source[index + 1] == '/')
+                {
+                    index += 2;
+                    while (index < source.Length && source[index] != '\n')
+                    {
+                        index++;
+                    }
+
+                    continue;
+                }
+
+                if (source[index + 1] == '*')
+                {
+                    int commentEnd = source.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                    if (commentEnd < 0)
+                    {
+                        throw new InvalidDataException("Unterminated Go block comment.");
+                    }
+
+                    index = commentEnd + 1;
+                    continue;
+                }
+            }
+
+            if (current is '\'' or '"' or '\u0060')
+            {
+                char quote = current;
+                index++;
+                while (index < source.Length)
+                {
+                    if (quote != '\u0060' && source[index] == '\\')
+                    {
+                        index += 2;
+                        continue;
+                    }
+
+                    if (source[index] == quote)
+                    {
+                        break;
+                    }
+
+                    index++;
+                }
+
+                if (index >= source.Length)
+                {
+                    throw new InvalidDataException("Unterminated Go literal while extracting a function.");
+                }
+
+                continue;
+            }
+
+            if (current == '{')
+            {
+                depth++;
+            }
+            else if (current == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return index;
+                }
+            }
+        }
+
+        throw new InvalidDataException("Unterminated Go function body.");
+    }
+
+    private static async Task<(int ExitCode, string StandardOutput, string StandardError)> RunGoAsync(
+        string workingDirectory,
+        string goTempDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "go",
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("run");
+        startInfo.ArgumentList.Add(".");
+        startInfo.Environment["GO111MODULE"] = "on";
+        startInfo.Environment["GOCACHE"] = Path.Combine(workingDirectory, "gocache");
+        startInfo.Environment["GOFLAGS"] = string.Empty;
+        startInfo.Environment["GOMODCACHE"] = Path.Combine(workingDirectory, "gomodcache");
+        startInfo.Environment["GOPROXY"] = "off";
+        startInfo.Environment["GOSUMDB"] = "off";
+        startInfo.Environment["GOTMPDIR"] = goTempDirectory;
+        startInfo.Environment["GOTOOLCHAIN"] = "local";
+        startInfo.Environment["GOWORK"] = "off";
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start the Go oracle process.");
+        }
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("The Go external-module oracle did not finish within 60 seconds.");
+        }
+
+        return (process.ExitCode, await stdoutTask, await stderrTask);
+    }
+
     private static void VerifySupportingTypes(Checks checks)
     {
         var factory = new NodeFactory();
@@ -1304,6 +1908,40 @@ internal static class Program
         }
 
         throw new InvalidOperationException($"Value '{value}' was not found.");
+    }
+
+    private sealed class ExternalModuleFixture
+    {
+        internal ExternalModuleFixture(
+            string name,
+            SourceFile file,
+            Dictionary<Node, string> labels)
+        {
+            Name = name;
+            File = file;
+            Labels = labels;
+        }
+
+        internal string Name { get; }
+
+        internal SourceFile File { get; }
+
+        private Dictionary<Node, string> Labels { get; }
+
+        internal string IndicatorLabel(Node? indicator)
+        {
+            if (indicator is null)
+            {
+                return "nil";
+            }
+
+            if (ReferenceEquals(indicator, File))
+            {
+                return "self";
+            }
+
+            return Labels.TryGetValue(indicator, out string? label) ? label : "unknown";
+        }
     }
 
     private sealed class Checks
