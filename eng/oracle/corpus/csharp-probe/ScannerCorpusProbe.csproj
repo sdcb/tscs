@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>ScannerCorpusProbe</AssemblyName>
+    <RootNamespace>TypeScriptCS.Oracle.Corpus</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
