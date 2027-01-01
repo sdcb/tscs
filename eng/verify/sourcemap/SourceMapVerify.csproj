@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="GeneratorVerificationAccess.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/SourceMap/*.cs" Link="SourceMap/%(Filename)%(Extension)" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" Condition="Exists('../../../src/TypeScriptCS.Core/Text.cs')" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Core/UTF16Offset.cs" Link="Core/UTF16Offset.cs" Condition="Exists('../../../src/TypeScriptCS.Core/Core/UTF16Offset.cs')" />
+  </ItemGroup>
+</Project>
