@@ -20,6 +20,9 @@ The current slice covers:
 - `DeclareSymbol`/`DeclareSymbolEx`, `AddDeclarationToSymbol`, `GetDeclarationName`,
   `GetDisplayName`, declaration name resolution, replaceable-method merging, conflict flag
   diagnostics, related-information ordering, and binder-local declaration diagnostic ranges.
+- Module/class/source-file member routing, dual local/export symbols, aliases, anonymous
+  declarations, block-scoped binding, const/regular enum flags, function-type wrapper
+  symbols, and type-parameter binding in ordinary and conditional-infer scopes.
 
 ## Core contract
 
@@ -32,12 +35,13 @@ Upstream `Node.Expression`/optional-chain/parenthesis helpers now come from
 The full `bind`/`bindContainer` path still needs these Core APIs:
 
 - `SourceFile.GlobalExports` for global symbol publication.
-- Shared AST utilities still used by the remaining binder: `GetLocals(Node)`,
+- Shared AST utilities still used by the remaining binder:
   `IsObjectLiteralOrClassExpressionMethodOrAccessor`, `GetImmediatelyInvokedFunctionExpression`,
   `IsNullishCoalesce`, and `IsPrologueDirective`/`FindUseStrictPrologue`.
 - Core `Scanner.GetErrorRangeForNode`/`DeclarationNameToString` promotion and the eager-JSDoc
   origin lookup for reparsed `satisfies` expressions. Declaration-name, modifier, and ordinary
-  declaration diagnostic-range translations currently live in `DeclarationHelpers.cs`.
+  declaration diagnostic-range translations and the scope/symbol-table helpers currently live
+  in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
 
 No stand-in storage or partial `bind` implementation is provided for those missing APIs.
 The included verifier references the real `TypeScriptCS.Core` project through the narrow

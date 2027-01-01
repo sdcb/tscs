@@ -128,6 +128,7 @@ func RunOracle(w io.Writer) {
 	writeSymbolHelpers(w, f)
 	writeAdditionalHelpers(w, f, trees)
 	writeDeclareSymbol(w, f, trees)
+	writeScopeBinding(w, f)
 }
 
 func writePrivateIdentifierName(w io.Writer) {
@@ -1299,6 +1300,254 @@ func writeDeclareSymbol(w io.Writer, f *ast.NodeFactory, t oracleTrees) {
 			missingNode.Symbol() == missingSymbol,
 			b.symbolCount,
 			table.Len(),
+		)
+	}
+}
+
+func writeScopeBinding(w io.Writer, f *ast.NodeFactory) {
+	id := func(name string) *ast.Node { return f.NewIdentifier(name) }
+	mods := func(kind ast.Kind) *ast.ModifierList {
+		return f.NewModifierList([]*ast.Node{f.NewToken(kind)})
+	}
+	newFile := func(text string) *ast.SourceFile {
+		return f.NewSourceFile(ast.SourceFileParseOptions{}, text, nil, f.NewToken(ast.KindEndOfFile)).AsSourceFile()
+	}
+
+	{
+		block := f.NewBlock(nil, false)
+		first := ast.GetLocals(block)
+		second := ast.GetLocals(block)
+		fmt.Fprintf(w, "locals\tsame=%t\tlen=%d\tnonNil=%t\n", first == second, first.Len(), first != nil)
+	}
+
+	{
+		b := newOracleBinder()
+		file := newFile("x")
+		b.file = file
+		node := f.NewVariableDeclaration(id("x"), nil, nil, nil)
+		node.Parent = file.AsNode()
+		symbol := b.declareSourceFileMember(node, ast.SymbolFlagsFunctionScopedVariable, ast.SymbolFlagsFunctionScopedVariableExcludes)
+		fmt.Fprintf(
+			w,
+			"sourcefile-global\tlocals=%t\tparentNil=%t\tslot=%t\texportsNil=%t\tcount=%d\n",
+			symbol == file.Locals.Get("x"),
+			symbol.Parent() == nil,
+			node.Symbol() == symbol,
+			file.Symbol == nil || file.Symbol.Exports() == nil,
+			b.symbolCount,
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		file := newFile("export function f() {}")
+		b.file = file
+		file.ExternalModuleIndicator = file.AsNode()
+		file.Symbol = b.newSymbol(ast.SymbolFlagsValueModule, "\"mod\"")
+		b.container = file.AsNode()
+		node := f.NewFunctionDeclaration(
+			mods(ast.KindExportKeyword),
+			nil,
+			id("f"),
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+		)
+		node.Parent = file.AsNode()
+		local := b.declareSourceFileMember(node, ast.SymbolFlagsFunction, ast.SymbolFlagsFunctionExcludes)
+		exported := local.ExportSymbol()
+		fmt.Fprintf(
+			w,
+			"sourcefile-external\tlocalFlags=%d\tlocalParentNil=%t\texportFlags=%d\texportParent=%t\tnodeSymbolExport=%t\tnodeLocal=%t\tlocals=%t\texports=%t\tcount=%d\n",
+			uint32(local.Flags()),
+			local.Parent() == nil,
+			uint32(exported.Flags()),
+			exported.Parent() == file.Symbol,
+			node.Symbol() == exported,
+			node.LocalSymbol() == local,
+			file.Locals.Get("f") == local,
+			file.Symbol.Exports().Get("f") == exported,
+			b.symbolCount,
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		classNode := f.NewClassDeclaration(nil, id("C"), nil, nil, nil).AsClassDeclaration()
+		classNode.Symbol = b.newSymbol(ast.SymbolFlagsClass, "C")
+		b.container = classNode.AsNode()
+		staticMethod := f.NewMethodDeclaration(
+			mods(ast.KindStaticKeyword),
+			nil,
+			id("s"),
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+		)
+		instanceProperty := f.NewPropertyDeclaration(nil, id("p"), nil, nil, nil)
+		staticSymbol := b.declareSymbolAndAddToSymbolTable(staticMethod, ast.SymbolFlagsMethod, ast.SymbolFlagsMethodExcludes)
+		instanceSymbol := b.declareSymbolAndAddToSymbolTable(instanceProperty, ast.SymbolFlagsProperty, ast.SymbolFlagsPropertyExcludes)
+		var exportKeys, memberKeys []string
+		for key := range classNode.Symbol.Exports().All() {
+			exportKeys = append(exportKeys, key)
+		}
+		for key := range classNode.Symbol.Members().All() {
+			memberKeys = append(memberKeys, key)
+		}
+		fmt.Fprintf(
+			w,
+			"class-members\texports=%s\tmembers=%s\tstaticParent=%t\tinstanceParent=%t\tstaticSlot=%t\tinstanceSlot=%t\tcount=%d\n",
+			strings.Join(exportKeys, ","),
+			strings.Join(memberKeys, ","),
+			staticSymbol.Parent() == classNode.Symbol,
+			instanceSymbol.Parent() == classNode.Symbol,
+			staticMethod.Symbol() == staticSymbol,
+			instanceProperty.Symbol() == instanceSymbol,
+			b.symbolCount,
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		moduleNode := f.NewModuleDeclaration(nil, ast.KindModuleKeyword, id("M"), nil, nil)
+		moduleSymbol := b.newSymbol(ast.SymbolFlagsValueModule, "M")
+		moduleNode.AsModuleDeclaration().Symbol = moduleSymbol
+		b.container = moduleNode
+		exportSpecifier := f.NewExportSpecifier(false, nil, id("x"))
+		importEquals := f.NewImportEqualsDeclaration(nil, false, id("y"), nil)
+		exportSpecifier.Parent = moduleNode
+		importEquals.Parent = moduleNode
+		exported := b.declareModuleMember(exportSpecifier, ast.SymbolFlagsAlias, ast.SymbolFlagsAliasExcludes)
+		local := b.declareModuleMember(importEquals, ast.SymbolFlagsAlias, ast.SymbolFlagsAliasExcludes)
+		fmt.Fprintf(
+			w,
+			"module-aliases\texports=%t\tlocals=%t\texportParent=%t\tlocalParentNil=%t\texportDeclLen=%d\tlocalDeclLen=%d\n",
+			moduleSymbol.Exports().Get("x") == exported,
+			moduleNode.AsModuleDeclaration().Locals.Get("y") == local,
+			exported.Parent() == moduleSymbol,
+			local.Parent() == nil,
+			len(exported.Declarations()),
+			len(local.Declarations()),
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		file := newFile("class x {} class y {} class z {}")
+		b.file = file
+		file.ExternalModuleIndicator = file.AsNode()
+		file.Flags |= ast.NodeFlagsExportContext
+		file.Symbol = b.newSymbol(ast.SymbolFlagsValueModule, "mod")
+		b.container = file.AsNode()
+		b.blockScopeContainer = file.AsNode()
+		externalNode := f.NewClassDeclaration(nil, id("x"), nil, nil, nil)
+		externalNode.Parent = file.AsNode()
+		b.bindBlockScopedDeclaration(externalNode, ast.SymbolFlagsClass, ast.SymbolFlagsClassExcludes)
+		externalExport := externalNode.Symbol()
+		externalLocal := externalNode.LocalSymbol()
+
+		b.seenCommonJSModuleIndicator = true
+		commonJsNode := f.NewClassDeclaration(nil, id("y"), nil, nil, nil)
+		commonJsNode.Parent = file.AsNode()
+		b.bindBlockScopedDeclaration(commonJsNode, ast.SymbolFlagsClass, ast.SymbolFlagsClassExcludes)
+		commonJsExport := commonJsNode.Symbol()
+
+		blockBinder := newOracleBinder()
+		block := f.NewBlock(nil, false)
+		blockBinder.blockScopeContainer = block
+		blockNode := f.NewClassDeclaration(nil, id("z"), nil, nil, nil)
+		blockBinder.bindBlockScopedDeclaration(blockNode, ast.SymbolFlagsClass, ast.SymbolFlagsClassExcludes)
+		blockSymbol := blockNode.Symbol()
+		fmt.Fprintf(
+			w,
+			"block-scoped\texternalLocal=%t\texternalExport=%t\tcommonJsExport=%t\tblockLocals=%t\tdistinctBinders=%t\n",
+			file.Locals.Get("x") == externalLocal,
+			file.Symbol.Exports().Get("x") == externalExport,
+			file.Symbol.Exports().Get("y") == commonJsExport,
+			ast.GetLocals(block).Get("z") == blockSymbol,
+			blockBinder != b,
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		block := f.NewBlock(nil, false)
+		b.blockScopeContainer = block
+		constEnum := f.NewEnumDeclaration(mods(ast.KindConstKeyword), id("C"), nil)
+		regularEnum := f.NewEnumDeclaration(nil, id("E"), nil)
+		b.bindEnumDeclaration(constEnum)
+		b.bindEnumDeclaration(regularEnum)
+		constSymbol := constEnum.Symbol()
+		regularSymbol := regularEnum.Symbol()
+		locals := ast.GetLocals(block)
+		fmt.Fprintf(
+			w,
+			"enum-binding\tconstFlags=%d\tregularFlags=%d\tconstTable=%t\tregularTable=%t\tlen=%d\n",
+			uint32(constSymbol.Flags()),
+			uint32(regularSymbol.Flags()),
+			locals.Get("C") == constSymbol,
+			locals.Get("E") == regularSymbol,
+			locals.Len(),
+		)
+	}
+
+	{
+		b := newOracleBinder()
+		node := f.NewFunctionTypeNode(nil, nil, nil)
+		b.bindFunctionOrConstructorType(node)
+		typeLiteral := node.Symbol()
+		signature := typeLiteral.Members().Get(ast.InternalSymbolNameCall)
+		fmt.Fprintf(
+			w,
+			"function-type-symbol\tcount=%d\ttypeFlags=%d\tmember=%t\tsignatureFlags=%d\tsignatureName=%s\n",
+			b.symbolCount,
+			uint32(typeLiteral.Flags()),
+			signature != nil && signature.Name() == ast.InternalSymbolNameCall,
+			uint32(signature.Flags()),
+			binderHex(signature.Name()),
+		)
+	}
+
+	{
+		callBinder := newOracleBinder()
+		callContainer := f.NewCallSignatureDeclaration(nil, nil, nil)
+		callBinder.container = callContainer
+		ordinaryParam := f.NewTypeParameterDeclaration(nil, id("T"), nil, nil, nil)
+		ordinaryParam.Parent = callContainer
+		callBinder.bindTypeParameter(ordinaryParam)
+		ordinarySymbol := ordinaryParam.Symbol()
+
+		conditionalBinder := newOracleBinder()
+		inferParam := f.NewTypeParameterDeclaration(nil, id("U"), nil, nil, nil)
+		inferNode := f.NewInferTypeNode(inferParam)
+		inferParam.Parent = inferNode
+		conditional := f.NewConditionalTypeNode(nil, inferNode, nil, nil)
+		inferNode.Parent = conditional
+		conditional.AsConditionalTypeNode().ExtendsType = inferNode
+		conditionalBinder.container = conditional
+		conditionalBinder.bindTypeParameter(inferParam)
+		inferSymbol := inferParam.Symbol()
+
+		anonymousBinder := newOracleBinder()
+		anonymousParam := f.NewTypeParameterDeclaration(nil, id("V"), nil, nil, nil)
+		anonymousInfer := f.NewInferTypeNode(anonymousParam)
+		anonymousParam.Parent = anonymousInfer
+		anonymousBinder.bindTypeParameter(anonymousParam)
+		anonymousSymbol := anonymousParam.Symbol()
+		fmt.Fprintf(
+			w,
+			"type-parameter\tordinary=%t\tordinaryParentNil=%t\tinfer=%t\tinferParentNil=%t\tanonymousFlags=%d\tanonymousSlot=%t\n",
+			ast.GetLocals(callContainer).Get("T") == ordinarySymbol,
+			ordinarySymbol.Parent() == nil,
+			ast.GetLocals(conditional).Get("U") == inferSymbol,
+			inferSymbol.Parent() == nil,
+			uint32(anonymousSymbol.Flags()),
+			anonymousParam.Symbol() == anonymousSymbol,
 		)
 	}
 }

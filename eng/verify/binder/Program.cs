@@ -225,6 +225,7 @@ internal static class Program
             WriteSymbolHelpers();
             WriteAdditionalHelpers();
             WriteDeclareSymbol();
+            WriteScopeBinding();
             return _output.ToString();
         }
 
@@ -1573,6 +1574,263 @@ internal static class Program
                     "missingSlot=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(missingNode)!.Symbol, missingSymbol)),
                     "count=" + binder.SymbolCount,
                     "tableLen=" + table.Len());
+            }
+        }
+
+        private void WriteScopeBinding()
+        {
+            Node Id(string name) => _factory.NewIdentifier(name);
+
+            ModifierList Mods(Kind kind) => _factory.NewModifierList([_factory.NewToken(kind)]);
+
+            SourceFile NewFile(string text)
+            {
+                return _factory.NewSourceFile(default, text, null, _factory.NewToken(Kind.EndOfFile)).AsSourceFile();
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var block = _factory.NewBlock(null, false);
+                var first = Binder.GetLocals(block);
+                var second = Binder.GetLocals(block);
+                Line(
+                    "locals",
+                    "same=" + FormatValue(ReferenceEquals(first, second)),
+                    "len=" + first.Len(),
+                    "nonNil=" + FormatValue(first is not null));
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var file = NewFile("x");
+                binder.File = file;
+                var node = _factory.NewVariableDeclaration(Id("x"), null, null, null);
+                node.Parent = file.AsNode();
+                var symbol = binder.DeclareSourceFileMember(
+                    node,
+                    SymbolFlags.FunctionScopedVariable,
+                    SymbolFlags.FunctionScopedVariableExcludes);
+                Line(
+                    "sourcefile-global",
+                    "locals=" + FormatValue(ReferenceEquals(symbol, file.Locals!.Get("x"))),
+                    "parentNil=" + FormatValue(symbol.Parent() is null),
+                    "slot=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(node)!.Symbol, symbol)),
+                    "exportsNil=" + FormatValue(file.Symbol is null || file.Symbol.Exports() is null),
+                    "count=" + binder.SymbolCount);
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var file = NewFile("export function f() {}");
+                binder.File = file;
+                file.ExternalModuleIndicator = file.AsNode();
+                file.Symbol = binder.NewSymbol(SymbolFlags.ValueModule, "\"mod\"");
+                binder.Container = file.AsNode();
+                var node = _factory.NewFunctionDeclaration(
+                    Mods(Kind.ExportKeyword),
+                    null,
+                    Id("f"),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+                node.Parent = file.AsNode();
+                var local = binder.DeclareSourceFileMember(node, SymbolFlags.Function, SymbolFlags.FunctionExcludes);
+                var exported = local.ExportSymbol()!;
+                Line(
+                    "sourcefile-external",
+                    "localFlags=" + (uint)local.Flags(),
+                    "localParentNil=" + FormatValue(local.Parent() is null),
+                    "exportFlags=" + (uint)exported.Flags(),
+                    "exportParent=" + FormatValue(ReferenceEquals(exported.Parent(), file.Symbol)),
+                    "nodeSymbolExport=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(node)!.Symbol, exported)),
+                    "nodeLocal=" + FormatValue(ReferenceEquals(NodeAccessors.ExportableData(node)!.LocalSymbol, local)),
+                    "locals=" + FormatValue(ReferenceEquals(file.Locals!.Get("f"), local)),
+                    "exports=" + FormatValue(ReferenceEquals(file.Symbol.Exports()!.Get("f"), exported)),
+                    "count=" + binder.SymbolCount);
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var classNode = NodeCasts.AsClassDeclaration(
+                    _factory.NewClassDeclaration(null, Id("C"), null, null, null));
+                classNode.Symbol = binder.NewSymbol(SymbolFlags.Class, "C");
+                binder.Container = classNode.AsNode();
+                var staticMethod = _factory.NewMethodDeclaration(
+                    Mods(Kind.StaticKeyword),
+                    null,
+                    Id("s"),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+                var instanceProperty = _factory.NewPropertyDeclaration(null, Id("p"), null, null, null);
+                var staticSymbol = binder.DeclareSymbolAndAddToSymbolTable(
+                    staticMethod,
+                    SymbolFlags.Method,
+                    SymbolFlags.MethodExcludes);
+                var instanceSymbol = binder.DeclareSymbolAndAddToSymbolTable(
+                    instanceProperty,
+                    SymbolFlags.Property,
+                    SymbolFlags.PropertyExcludes);
+                Line(
+                    "class-members",
+                    "exports=" + string.Join(',', classNode.Symbol.Exports()!.Keys()),
+                    "members=" + string.Join(',', classNode.Symbol.Members()!.Keys()),
+                    "staticParent=" + FormatValue(ReferenceEquals(staticSymbol.Parent(), classNode.Symbol)),
+                    "instanceParent=" + FormatValue(ReferenceEquals(instanceSymbol.Parent(), classNode.Symbol)),
+                    "staticSlot=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(staticMethod)!.Symbol, staticSymbol)),
+                    "instanceSlot=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(instanceProperty)!.Symbol, instanceSymbol)),
+                    "count=" + binder.SymbolCount);
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var moduleNode = _factory.NewModuleDeclaration(null, Kind.ModuleKeyword, Id("M"), null, null);
+                var moduleDeclaration = NodeCasts.AsModuleDeclaration(moduleNode);
+                var moduleSymbol = binder.NewSymbol(SymbolFlags.ValueModule, "M");
+                moduleDeclaration.Symbol = moduleSymbol;
+                binder.Container = moduleNode;
+                var exportSpecifier = _factory.NewExportSpecifier(false, null, Id("x"));
+                var importEquals = _factory.NewImportEqualsDeclaration(null, false, Id("y"), null);
+                exportSpecifier.Parent = moduleNode;
+                importEquals.Parent = moduleNode;
+                var exported = binder.DeclareModuleMember(
+                    exportSpecifier,
+                    SymbolFlags.Alias,
+                    SymbolFlags.AliasExcludes);
+                var local = binder.DeclareModuleMember(
+                    importEquals,
+                    SymbolFlags.Alias,
+                    SymbolFlags.AliasExcludes);
+                Line(
+                    "module-aliases",
+                    "exports=" + FormatValue(ReferenceEquals(moduleSymbol.Exports()!.Get("x"), exported)),
+                    "locals=" + FormatValue(ReferenceEquals(moduleDeclaration.Locals!.Get("y"), local)),
+                    "exportParent=" + FormatValue(ReferenceEquals(exported.Parent(), moduleSymbol)),
+                    "localParentNil=" + FormatValue(local.Parent() is null),
+                    "exportDeclLen=" + exported.Declarations()!.Length,
+                    "localDeclLen=" + local.Declarations()!.Length);
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var file = NewFile("class x {} class y {} class z {}");
+                binder.File = file;
+                file.ExternalModuleIndicator = file.AsNode();
+                file.Flags |= NodeFlags.ExportContext;
+                file.Symbol = binder.NewSymbol(SymbolFlags.ValueModule, "mod");
+                binder.Container = file.AsNode();
+                binder.BlockScopeContainer = file.AsNode();
+                var externalNode = _factory.NewClassDeclaration(null, Id("x"), null, null, null);
+                externalNode.Parent = file.AsNode();
+                binder.BindBlockScopedDeclaration(
+                    externalNode,
+                    SymbolFlags.Class,
+                    SymbolFlags.ClassExcludes);
+                var externalExport = NodeAccessors.DeclarationData(externalNode)!.Symbol!;
+                var externalLocal = NodeAccessors.ExportableData(externalNode)!.LocalSymbol!;
+
+                binder.SeenCommonJSModuleIndicator = true;
+                var commonJsNode = _factory.NewClassDeclaration(null, Id("y"), null, null, null);
+                commonJsNode.Parent = file.AsNode();
+                binder.BindBlockScopedDeclaration(
+                    commonJsNode,
+                    SymbolFlags.Class,
+                    SymbolFlags.ClassExcludes);
+                var commonJsExport = NodeAccessors.DeclarationData(commonJsNode)!.Symbol!;
+
+                var blockBinder = NewOracleBinder();
+                var block = _factory.NewBlock(null, false);
+                blockBinder.BlockScopeContainer = block;
+                var blockNode = _factory.NewClassDeclaration(null, Id("z"), null, null, null);
+                blockBinder.BindBlockScopedDeclaration(
+                    blockNode,
+                    SymbolFlags.Class,
+                    SymbolFlags.ClassExcludes);
+                var blockSymbol = NodeAccessors.DeclarationData(blockNode)!.Symbol!;
+                Line(
+                    "block-scoped",
+                    "externalLocal=" + FormatValue(ReferenceEquals(file.Locals!.Get("x"), externalLocal)),
+                    "externalExport=" + FormatValue(ReferenceEquals(file.Symbol.Exports()!.Get("x"), externalExport)),
+                    "commonJsExport=" + FormatValue(ReferenceEquals(file.Symbol.Exports()!.Get("y"), commonJsExport)),
+                    "blockLocals=" + FormatValue(ReferenceEquals(Binder.GetLocals(block).Get("z"), blockSymbol)),
+                    "distinctBinders=" + FormatValue(!ReferenceEquals(blockBinder, binder)));
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var block = _factory.NewBlock(null, false);
+                binder.BlockScopeContainer = block;
+                var constEnum = _factory.NewEnumDeclaration(Mods(Kind.ConstKeyword), Id("C"), null);
+                var regularEnum = _factory.NewEnumDeclaration(null, Id("E"), null);
+                binder.BindEnumDeclaration(constEnum);
+                binder.BindEnumDeclaration(regularEnum);
+                var constSymbol = NodeAccessors.DeclarationData(constEnum)!.Symbol!;
+                var regularSymbol = NodeAccessors.DeclarationData(regularEnum)!.Symbol!;
+                var locals = Binder.GetLocals(block);
+                Line(
+                    "enum-binding",
+                    "constFlags=" + (uint)constSymbol.Flags(),
+                    "regularFlags=" + (uint)regularSymbol.Flags(),
+                    "constTable=" + FormatValue(ReferenceEquals(locals.Get("C"), constSymbol)),
+                    "regularTable=" + FormatValue(ReferenceEquals(locals.Get("E"), regularSymbol)),
+                    "len=" + locals.Len());
+            }
+
+            {
+                var binder = NewOracleBinder();
+                var node = _factory.NewFunctionTypeNode(null, null, null);
+                binder.BindFunctionOrConstructorType(node);
+                var typeLiteral = NodeAccessors.DeclarationData(node)!.Symbol!;
+                var signature = typeLiteral.Members()!.Get(AstTools.InternalSymbolNameCall) ??
+                    throw new InvalidOperationException("Function type signature member was not created.");
+                Line(
+                    "function-type-symbol",
+                    "count=" + binder.SymbolCount,
+                    "typeFlags=" + (uint)typeLiteral.Flags(),
+                    "member=" + FormatValue(signature.Name() == AstTools.InternalSymbolNameCall),
+                    "signatureFlags=" + (uint)signature.Flags(),
+                    "signatureName=" + BinderHex(signature.Name()));
+            }
+
+            {
+                var callBinder = NewOracleBinder();
+                var callContainer = _factory.NewCallSignatureDeclaration(null, null, null);
+                callBinder.Container = callContainer;
+                var ordinaryParam = _factory.NewTypeParameterDeclaration(null, Id("T"), null, null, null);
+                ordinaryParam.Parent = callContainer;
+                callBinder.BindTypeParameter(ordinaryParam);
+                var ordinarySymbol = NodeAccessors.DeclarationData(ordinaryParam)!.Symbol!;
+
+                var conditionalBinder = NewOracleBinder();
+                var inferParam = _factory.NewTypeParameterDeclaration(null, Id("U"), null, null, null);
+                var inferNode = _factory.NewInferTypeNode(inferParam);
+                inferParam.Parent = inferNode;
+                var conditional = _factory.NewConditionalTypeNode(null, inferNode, null, null);
+                inferNode.Parent = conditional;
+                NodeCasts.AsConditionalTypeNode(conditional).ExtendsType = inferNode;
+                conditionalBinder.Container = conditional;
+                conditionalBinder.BindTypeParameter(inferParam);
+                var inferSymbol = NodeAccessors.DeclarationData(inferParam)!.Symbol!;
+
+                var anonymousBinder = NewOracleBinder();
+                var anonymousParam = _factory.NewTypeParameterDeclaration(null, Id("V"), null, null, null);
+                var anonymousInfer = _factory.NewInferTypeNode(anonymousParam);
+                anonymousParam.Parent = anonymousInfer;
+                anonymousBinder.BindTypeParameter(anonymousParam);
+                var anonymousSymbol = NodeAccessors.DeclarationData(anonymousParam)!.Symbol!;
+                Line(
+                    "type-parameter",
+                    "ordinary=" + FormatValue(ReferenceEquals(Binder.GetLocals(callContainer).Get("T"), ordinarySymbol)),
+                    "ordinaryParentNil=" + FormatValue(ordinarySymbol.Parent() is null),
+                    "infer=" + FormatValue(ReferenceEquals(Binder.GetLocals(conditional).Get("U"), inferSymbol)),
+                    "inferParentNil=" + FormatValue(inferSymbol.Parent() is null),
+                    "anonymousFlags=" + (uint)anonymousSymbol.Flags(),
+                    "anonymousSlot=" + FormatValue(ReferenceEquals(NodeAccessors.DeclarationData(anonymousParam)!.Symbol, anonymousSymbol)));
             }
         }
     }

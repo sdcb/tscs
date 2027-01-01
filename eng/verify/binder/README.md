@@ -31,6 +31,10 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   and unnamed declaration forms; `declareSymbol` allocation/merge, replaceable-by-method
   rules, variable/assignment merge exemptions, conflict diagnostics and related-info
   ordering, default-export and enum conflicts, computed names, and missing names.
+- Locals-table allocation, global/external/CommonJS/block/module/class member routing,
+  dual local/export symbol identity, alias placement, static versus instance tables,
+  anonymous declarations, enum flags, function-type wrapper symbols, and type-parameter
+  declarations in call-signature, conditional-infer, and anonymous scopes.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses
