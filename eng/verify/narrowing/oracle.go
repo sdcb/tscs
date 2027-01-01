@@ -115,6 +115,16 @@ func initializeNarrowingOracle(c *Checker) {
 		c.getStringLiteralType("symbol"),
 		c.getStringLiteralType("undefined"),
 	})
+	// Match Checker.InitializeExpressionTypes allocation order.
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.templateConstraintType = c.getUnionType([]*Type{
+		c.stringType,
+		c.numberType,
+		c.booleanType,
+		c.bigintType,
+		c.nullType,
+		c.undefinedType,
+	})
 	c.unknownSymbol = ast.NewSymbol()
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }

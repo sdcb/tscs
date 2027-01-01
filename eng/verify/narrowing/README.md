@@ -10,6 +10,10 @@ dedicated `InternalsVisibleTo("NarrowingVerifier")` grant beside
 `Parser.ParseSourceFile` path, populates production `SymbolNodeLinks`, and
 compares the C# narrowing slice against the pinned upstream Go implementation
 through a temporary `-overlay` hook. Nothing is written under the upstream tree.
+The Go oracle initializes the same primitive and expression types in the same
+order as `Checker.InitializePrimitiveTypes` and `Checker.InitializeExpressionTypes`,
+including `NumberOrBigIntType`, `TypeOfType`, `TemplateLiteralTypes`, and
+`TemplateConstraintType`, so 32-bit type identities and allocation counts align.
 
 The strict and loose matrices cover:
 
