@@ -222,6 +222,25 @@ internal sealed class EmitContext
         SetSourceMapRange(to, SourceMapRange(from));
     }
 
+    internal (TextRange Range, bool HasValue) TokenSourceMapRange(Node node, Kind kind)
+    {
+        if (_emitNodes.TryGetValue(node, out EmitNode? emitNode) &&
+            emitNode.TokenSourceMapRanges is not null &&
+            emitNode.TokenSourceMapRanges.TryGetValue(kind, out TextRange loc))
+        {
+            return (loc, true);
+        }
+
+        return (default, false);
+    }
+
+    internal void SetTokenSourceMapRange(Node node, Kind kind, TextRange loc)
+    {
+        EmitNode emitNode = GetOrCreateEmitNode(node);
+        emitNode.TokenSourceMapRanges ??= new Dictionary<Kind, TextRange>();
+        emitNode.TokenSourceMapRanges[kind] = loc;
+    }
+
     internal void AssignCommentAndSourceMapRanges(Node to, Node from)
     {
         EmitNode emitNode = GetOrCreateEmitNode(to);
@@ -389,6 +408,8 @@ internal sealed class EmitContext
 
         internal TextRange SourceMapRange { get; set; }
 
+        internal Dictionary<Kind, TextRange>? TokenSourceMapRanges { get; set; }
+
         internal SynthesizedComment[]? LeadingComments { get; set; }
 
         internal SynthesizedComment[]? TrailingComments { get; set; }
@@ -399,6 +420,9 @@ internal sealed class EmitContext
             EmitFlags = source.EmitFlags;
             CommentRange = source.CommentRange;
             SourceMapRange = source.SourceMapRange;
+            TokenSourceMapRanges = source.TokenSourceMapRanges is null
+                ? null
+                : new Dictionary<Kind, TextRange>(source.TokenSourceMapRanges);
         }
     }
 }

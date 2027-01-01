@@ -12,19 +12,21 @@ internal sealed partial class Printer
     private sealed class PrinterState
     {
         internal CommentState? CommentState { get; set; }
+
+        internal SourceMapState? SourceMapState { get; set; }
     }
 
     private PrinterState EnterNode(Node node)
     {
         Handlers.OnBeforeEmitNode?.Invoke(node);
-        return new PrinterState
-        {
-            CommentState = EmitCommentsBeforeNode(node),
-        };
+        CommentState? commentState = EmitCommentsBeforeNode(node);
+        SourceMapState? sourceMapState = EmitSourceMapsBeforeNode(node);
+        return new PrinterState { CommentState = commentState, SourceMapState = sourceMapState };
     }
 
     private void ExitNode(Node node, PrinterState previousState)
     {
+        EmitSourceMapsAfterNode(node, previousState.SourceMapState);
         EmitCommentsAfterNode(node, previousState.CommentState);
         Handlers.OnAfterEmitNode?.Invoke(node);
     }
@@ -35,11 +37,15 @@ internal sealed partial class Printer
         CommentState? commentState = (flags & TokenEmitFlags.NoComments) == 0
             ? EmitCommentsBeforeNode(node)
             : null;
-        return new PrinterState { CommentState = commentState };
+        SourceMapState? sourceMapState = (flags & TokenEmitFlags.NoSourceMaps) == 0
+            ? EmitSourceMapsBeforeNode(node)
+            : null;
+        return new PrinterState { CommentState = commentState, SourceMapState = sourceMapState };
     }
 
     private void ExitTokenNode(Node node, PrinterState previousState)
     {
+        EmitSourceMapsAfterNode(node, previousState.SourceMapState);
         EmitCommentsAfterNode(node, previousState.CommentState);
         Handlers.OnAfterEmitToken?.Invoke(node);
     }
@@ -47,11 +53,13 @@ internal sealed partial class Printer
     private PrinterState EnterToken(Kind token, int pos, Node contextNode, TokenEmitFlags flags, out int updatedPos)
     {
         CommentState? commentState = EmitCommentsBeforeToken(token, pos, contextNode, flags, out updatedPos);
-        return new PrinterState { CommentState = commentState };
+        SourceMapState? sourceMapState = EmitSourceMapsBeforeToken(token, updatedPos, contextNode, flags);
+        return new PrinterState { CommentState = commentState, SourceMapState = sourceMapState };
     }
 
     private void ExitToken(Kind token, int pos, Node contextNode, PrinterState previousState)
     {
+        EmitSourceMapsAfterToken(token, pos, contextNode, previousState.SourceMapState);
         EmitCommentsAfterToken(token, pos, contextNode, previousState.CommentState);
     }
 }

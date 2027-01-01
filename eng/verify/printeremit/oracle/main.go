@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
 	upprinter "github.com/microsoft/TypeScript/tsc/internal/printer"
+	"github.com/microsoft/TypeScript/tsc/internal/sourcemap"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
@@ -71,6 +72,80 @@ func findFirst(node *ast.Node, kind ast.Kind) *ast.Node {
 		panic("node kind not found")
 	}
 	return nodes[0]
+}
+
+func findFirstNamed(node *ast.Node, kind ast.Kind, name string) *ast.Node {
+	var nodes []*ast.Node
+	collectKind(node, kind, &nodes)
+	for _, candidate := range nodes {
+		if candidate.Text() == name {
+			return candidate
+		}
+	}
+	panic("named node not found")
+}
+
+type mappedSource struct {
+	fileName tspath.RootedFilePath
+	text     string
+	lineMap  []core.TextPos
+}
+
+func (s *mappedSource) Text() string                 { return s.text }
+func (s *mappedSource) FileName() tspath.RootedFilePath { return s.fileName }
+func (s *mappedSource) ECMALineMap() []core.TextPos  { return s.lineMap }
+
+func hexString(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return hex.EncodeToString([]byte(value))
+}
+
+func hexStrings(values []string) string {
+	if len(values) == 0 {
+		return "-"
+	}
+	encoded := make([]string, len(values))
+	for index, value := range values {
+		encoded[index] = hexString(value)
+	}
+	return strings.Join(encoded, ",")
+}
+
+func encodeSourceContents(values []*string) string {
+	if values == nil {
+		return "nil"
+	}
+	encoded := make([]string, len(values))
+	for index, value := range values {
+		if value == nil {
+			encoded[index] = "null"
+		} else {
+			encoded[index] = hexString(*value)
+		}
+	}
+	return strings.Join(encoded, ",")
+}
+
+func encodeRawSourceMap(value *sourcemap.RawSourceMap) string {
+	return strings.Join([]string{
+	    strconv.Itoa(value.Version),
+	    hexString(value.File),
+	    hexString(value.SourceRoot),
+	    hexStrings(value.Sources),
+	    hexStrings(value.Names),
+	    hexString(value.Mappings),
+	    encodeSourceContents(value.SourcesContent),
+	}, "|")
+}
+
+func encodeSourceMapResult(text string, sourceMap *sourcemap.RawSourceMap) string {
+	output := hexString(text)
+	if text == "" {
+		output = ""
+	}
+	return output + "|" + encodeRawSourceMap(sourceMap)
 }
 
 func emitSource(fileNameText, source string, scriptKind, newLine, target int, removeComments, omitSemicolon, neverAscii, preserveLines, terminateUnterminated, onlyJSDoc bool) string {
@@ -322,6 +397,172 @@ func main() {
 			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
 			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
 			fmt.Fprintln(out, hex.EncodeToString([]byte(printer.Emit(sourceFile.AsNode(), sourceFile))))
+		case "sourcemap":
+			newLine := core.NewLineKind(parseInt(fields[2]))
+			sourceFile := parseSourceNamed(
+				decodeHex(fields[10]),
+				parseInt(fields[1]),
+				decodeHex(fields[9]),
+			)
+			generator := sourcemap.NewGenerator(
+				decodeHex(fields[6]),
+				decodeHex(fields[7]),
+				tspath.RootedDirectoryPathFromNormalized(decodeHex(fields[8])),
+				tspath.CaseSensitive,
+			)
+			writer := upprinter.NewTextWriter(newLine.GetNewLineCharacter(), 0)
+			options := upprinter.PrinterOptions{
+				NewLine:                     newLine,
+				RemoveComments:              fields[3] == "1",
+				InlineSources:               fields[4] == "1",
+				OmitBraceSourceMapPositions: fields[5] == "1",
+				PreserveSourceNewlines:      fields[11] == "1",
+				OmitTrailingSemicolon:       fields[12] == "1",
+			}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
+			printer.Write(sourceFile.AsNode(), sourceFile, writer, generator)
+			fmt.Fprintln(out, encodeSourceMapResult(writer.String(), generator.RawSourceMap()))
+		case "sourcemapctx":
+			mode := fields[1]
+			source := decodeHex(fields[2])
+			scriptKind := core.ScriptKindTS
+			fileName := "/project/src/main.ts"
+			if mode == "mapped" {
+				fileName = "/project/src/input.ts"
+			} else if mode == "json" {
+				scriptKind = core.ScriptKindJSON
+				fileName = "/project/src/data.json"
+			}
+			sourceFile := parseSourceNamed(source, int(scriptKind), fileName)
+			emitContext := upprinter.NewEmitContext()
+			handlers := upprinter.PrintHandlers{}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			node := sourceFile.AsNode()
+			switch mode {
+			case "ranges":
+				variableStatement := findFirst(sourceFile.AsNode(), ast.KindVariableStatement)
+				binary := findFirst(sourceFile.AsNode(), ast.KindBinaryExpression)
+				functionDeclaration := findFirst(sourceFile.AsNode(), ast.KindFunctionDeclaration)
+				returnStatement := findFirst(sourceFile.AsNode(), ast.KindReturnStatement)
+				var blocks []*ast.Node
+				collectKind(sourceFile.AsNode(), ast.KindBlock, &blocks)
+				emitContext.AssignSourceMapRange(binary, variableStatement)
+				emitContext.SetSourceMapRange(
+					variableStatement,
+					core.NewTextRange(binary.Pos(), variableStatement.End()),
+				)
+				emitContext.AddEmitFlags(
+					functionDeclaration,
+					upprinter.EFNoLeadingSourceMap|upprinter.EFNoTrailingSourceMap,
+				)
+				for _, block := range blocks {
+					emitContext.SetTokenSourceMapRange(
+						block,
+						ast.KindOpenBraceToken,
+						core.NewTextRange(returnStatement.Pos(), returnStatement.Pos()),
+					)
+					emitContext.SetTokenSourceMapRange(
+						block,
+						ast.KindCloseBraceToken,
+						core.NewTextRange(returnStatement.End(), returnStatement.End()),
+					)
+				}
+			case "nested":
+				block := findFirst(sourceFile.AsNode(), ast.KindBlock)
+				emitContext.AddEmitFlags(block, upprinter.EFNoNestedSourceMaps)
+			case "tokenflags":
+				var blocks []*ast.Node
+				collectKind(sourceFile.AsNode(), ast.KindBlock, &blocks)
+				for _, block := range blocks {
+					emitContext.AddEmitFlags(
+						block,
+						upprinter.EFNoTokenLeadingSourceMaps|upprinter.EFNoTokenTrailingSourceMaps,
+					)
+				}
+			case "mapped":
+				prefix := "// original header é😀\n"
+				mappedText := prefix + source
+				mapped := &mappedSource{
+					fileName: tspath.RootedFilePathFromNormalized("/project/orig/original.ts"),
+					text:     mappedText,
+					lineMap:  []core.TextPos(core.ComputeECMALineStarts(mappedText)),
+				}
+				beta := findFirstNamed(sourceFile.AsNode(), ast.KindIdentifier, "beta")
+				prefixLength := len(prefix)
+				handlers.MapSourcePosition = func(
+					source sourcemap.Source,
+					pos int,
+				) (sourcemap.Source, int, bool) {
+					if source.FileName() != sourceFile.FileName() {
+						return source, pos, true
+					}
+					if pos >= beta.Pos() && pos < beta.End() {
+						return nil, 0, false
+					}
+					return mapped, pos + prefixLength, true
+				}
+			case "assigned":
+				original := findFirst(sourceFile.AsNode(), ast.KindIdentifier)
+				cloned := original.Clone(emitContext.Factory)
+				cloned.Loc = core.NewTextRange(-1, -1)
+				emitContext.AssignCommentAndSourceMapRanges(cloned, original)
+				node = cloned
+			case "tokenclone":
+				block := findFirst(sourceFile.AsNode(), ast.KindBlock)
+				returnStatement := findFirst(sourceFile.AsNode(), ast.KindReturnStatement)
+				emitContext.SetTokenSourceMapRange(
+					block,
+					ast.KindCloseBraceToken,
+					core.NewTextRange(returnStatement.End(), returnStatement.End()),
+				)
+				cloned := block.Clone(emitContext.Factory)
+				cloned.Loc = core.NewTextRange(-1, -1)
+				emitContext.AssignSourceMapRange(cloned, block)
+				node = cloned
+			case "adjustedsame":
+				handlers.MapSourcePosition = func(
+					source sourcemap.Source,
+					pos int,
+				) (sourcemap.Source, int, bool) {
+					return source, pos + 1, true
+				}
+			case "alternating":
+				prefix := "mapped:"
+				mappedText := prefix + source
+				mapped := &mappedSource{
+					fileName: tspath.RootedFilePathFromNormalized("/project/orig/alternate.ts"),
+					text:     mappedText,
+					lineMap:  []core.TextPos(core.ComputeECMALineStarts(mappedText)),
+				}
+				prefixLength := len(prefix)
+				handlers.MapSourcePosition = func(
+					source sourcemap.Source,
+					pos int,
+				) (sourcemap.Source, int, bool) {
+					if source.FileName() != sourceFile.FileName() {
+						return source, pos, true
+					}
+					if pos%2 == 0 {
+						return mapped, pos + prefixLength, true
+					}
+					return source, pos, true
+				}
+			case "direct":
+				node = findFirst(sourceFile.AsNode(), ast.KindVariableStatement)
+			case "json":
+			default:
+				panic("unknown sourcemapctx mode: " + mode)
+			}
+			generator := sourcemap.NewGenerator(
+				"/out.js",
+				"",
+				tspath.RootedDirectoryPathFromNormalized("/project"),
+				tspath.CaseSensitive,
+			)
+			writer := upprinter.NewTextWriter(options.NewLine.GetNewLineCharacter(), 0)
+			printer := upprinter.NewPrinter(options, handlers, emitContext)
+			printer.Write(node, sourceFile, writer, generator)
+			fmt.Fprintln(out, encodeSourceMapResult(writer.String(), generator.RawSourceMap()))
 		default:
 			panic("unknown oracle command: " + fields[0])
 		}

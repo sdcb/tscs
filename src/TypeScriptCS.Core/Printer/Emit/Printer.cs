@@ -338,6 +338,8 @@ internal sealed partial class Printer
             {
                 _uniqueHelperNames = new Dictionary<string, Node>(StringComparer.Ordinal);
             }
+
+            SetSourceMapSource(GetSourceMapSource(sourceFile));
         }
     }
 
@@ -346,17 +348,21 @@ internal sealed partial class Printer
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(writer);
-        if (sourceMapGenerator is not null)
-        {
-            throw new NotSupportedException("Printer slice does not implement source-map emission.");
-        }
 
         SourceFile? savedCurrentSourceFile = _currentSourceFile;
         EmitTextWriter? savedWriter = _writer;
         Dictionary<string, Node>? savedUniqueHelperNames = _uniqueHelperNames;
         bool savedSourceMapsDisabled = _sourceMapsDisabled;
+        Generator? savedSourceMapGenerator = _sourceMapGenerator;
+        ISourceMapSource? savedSourceMapSource = _sourceMapSource;
+        SourceIndex savedSourceMapSourceIndex = _sourceMapSourceIndex;
+        LineCharacterCache? savedSourceMapLineCharCache = _sourceMapLineCharCache;
 
         _sourceMapsDisabled = sourceMapGenerator is null;
+        _sourceMapGenerator = sourceMapGenerator;
+        _sourceMapSource = null;
+        _sourceMapSourceIndex = new SourceIndex(-1);
+        _sourceMapLineCharCache = null;
         SetSourceFile(sourceFile);
         if (Options.OmitTrailingSemicolon)
         {
@@ -557,6 +563,10 @@ internal sealed partial class Printer
         _writer = savedWriter;
         _uniqueHelperNames = savedUniqueHelperNames;
         _sourceMapsDisabled = savedSourceMapsDisabled;
+        _sourceMapGenerator = savedSourceMapGenerator;
+        _sourceMapSource = savedSourceMapSource;
+        _sourceMapSourceIndex = savedSourceMapSourceIndex;
+        _sourceMapLineCharCache = savedSourceMapLineCharCache;
     }
 
     private static bool IsStatement(Node node)

@@ -27,15 +27,28 @@ No-ASI chains. Transform-side comment behavior is checked by mapping a
 synthesized cloned node to its original `CommentRange`; an unmapped synthesized
 node is also checked to ensure no source comments or positions are invented.
 
+Source-map coverage drives a real `SourceMap.Generator` through
+`Printer.Write`, comparing the emitted text and every raw source-map field
+against the Go printer. Cases cover UTF-8 byte offsets converted to UTF-16
+source-map columns (including astral characters and lone-surrogate WTF-8
+bytes), generated line/column tracking, comment mappings, brace token ranges,
+node source-map ranges and suppression flags, inline sources, source roots,
+CRLF output, `OmitBraceSourceMapPositions`, `PreserveSourceNewlines`,
+`OmitTrailingSemicolon`, duplicate and direct-node maps, JSON source skipping,
+and transformed cloned nodes that inherit ranges and comment ranges from their
+originals. `PrintHandlers.MapSourcePosition` is verified for same-source
+shifts, generated-only mappings (`ok=false`), mapped original sources, and
+alternating original/mapped source registration.
+
 This is direct syntax printing. The printer preserves TypeScript syntax from
 the supplied AST; it does not perform type erasure, downlevel transforms, or
 other emit-stage lowering.
 
 Unsupported nodes fail explicitly rather than falling back to approximate
 output. Remaining gaps are JSX, JSDoc comment AST emission, generated
-name/helper substitution, transformation-only nodes, and source-map generation
-(a non-null source-map generator is rejected). JSDoc type wrappers are printed
-when reached as type nodes. The fixtures use `ScriptKind.TS` because the current
+name/helper substitution, and transformation-only nodes. Printer source-map
+name emission remains TODO upstream. JSDoc type wrappers are printed when
+reached as type nodes. The fixtures use `ScriptKind.TS` because the current
 TypeScriptCS parser slice rejects the `ScriptKind.JS` CommonJS
 module-indicator path; plain JavaScript fixtures still exercise the shared AST
 printing paths.

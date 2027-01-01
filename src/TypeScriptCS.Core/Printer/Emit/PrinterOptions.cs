@@ -42,6 +42,8 @@ internal sealed class PrintHandlers
 {
     internal Func<string, bool>? HasGlobalName { get; set; }
 
+    internal Func<ISourceMapSource, int, (ISourceMapSource? Source, int Position, bool Ok)>? MapSourcePosition { get; set; }
+
     internal Action<Ast.Node?>? OnBeforeEmitNode { get; set; }
 
     internal Action<Ast.Node?>? OnAfterEmitNode { get; set; }

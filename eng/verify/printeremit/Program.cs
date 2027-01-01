@@ -11,6 +11,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Printer.Writer;
+using TypeScriptCS.SourceMap;
 using TypeScriptCS.TsPath;
 using ParserClass = TypeScriptCS.Parser.Parser;
 
@@ -255,10 +256,70 @@ internal static class Program
                 commands.Add($"unique {WireHex(uniqueSource)} {WireHex(name)}");
             }
 
+            List<SourceMapCase> sourceMapCases =
+            [
+                new("const alpha = beta + gamma;\n"),
+                new("#!/usr/bin/env node\n/* café 😀 */\n// lead\nconst s = \"😀\"; // trail\nfunction f(x: number) {\n    return x + 1;\n}\n"),
+                new("interface I { x: string }\ntype T = { [K in keyof I]?: I[K] };\nconst value: T = { x: \"a\" } as T;\n"),
+                new("/* one */\nvar a = 1; // two\nvar b = [\n  1,\n  2\n];\n", RemoveComments: true),
+                new("const alpha = beta + gamma;\n", InlineSources: true),
+                new("const alpha = beta + gamma;\nfunction f() { return 1; }\n", OmitBraceSourceMapPositions: true),
+                new("const alpha = beta + gamma;\n", OutFile: "/dist/out.js", SourceRoot: "/src", BaseDir: "/project", FileName: "/project/src/main.ts"),
+                new("const alpha = beta + gamma;\n", NewLine: NewLineKind.CRLF, FileName: "/project/src/nested/main.ts"),
+                new("/* first\r\n second */\r\nconst x = \"😀\"; // tail\r\n", NewLine: NewLineKind.CRLF),
+                new("const alpha = beta + gamma;\n", InlineSources: true, OutFile: "/out.js", SourceRoot: "/root", BaseDir: "/project/src", FileName: "/project/src/a.ts"),
+                new("const value = \"😀\" + beta;\n"),
+                new("var a = 1;\n\n\nvar b = 2;\n", PreserveSourceNewlines: true),
+                new("const alpha = beta + gamma;", OmitTrailingSemicolon: true),
+            ];
+            sourceMapCases.Add(new SourceMapCase(
+                "var s = \"" + new string('\uD800', 1) + "\" + beta;\n"));
+            sourceMapCases.Add(new SourceMapCase(""));
+            sourceMapCases.Add(new SourceMapCase("#!only"));
+            sourceMapCases.Add(new SourceMapCase("/* only comment */\n"));
+            sourceMapCases.Add(new SourceMapCase(
+                "/* header */\nimport { value } from \"./dep\";\nexport interface Box<T> { value: T; }\nexport class Impl<T> implements Box<T> { constructor(public value: T) {} run(x: T): T { return x; } }\n",
+                InlineSources: true,
+                FileName: "/project/src/full.ts"));
+            sourceMapCases.Add(new SourceMapCase(
+                "/// <reference path=\"a.d.ts\" />\n/*! license */\n\nexport interface X { a: string; }\n",
+                FileName: "/project/src/main.d.ts"));
+            sourceMapCases.Add(new SourceMapCase(
+                "/*! license */\n\nvar x = 1; // tail\n",
+                RemoveComments: true,
+                InlineSources: true));
+            List<string> expectedSourceMaps = new(sourceMapCases.Count);
+            foreach (SourceMapCase sourceMapCase in sourceMapCases)
+            {
+                expectedSourceMaps.Add(EmitSourceMapWithTypeScriptCS(sourceMapCase));
+                commands.Add(BuildSourceMapCommand(sourceMapCase));
+            }
+
+            (string Mode, string Source)[] sourceMapContextCases =
+            [
+                ("ranges", "const alpha = beta + gamma;\nfunction f(x: number) { return x + 1; }\n{ const y = 2; }\n"),
+                ("nested", "const alpha = beta + gamma;\nfunction f(x: number) { return x + 1; }\n{ const y = 2; }\n"),
+                ("tokenflags", "const alpha = beta + gamma;\nfunction f(x: number) { return x + 1; }\n{ const y = 2; }\n"),
+                ("mapped", "const alpha = beta + gamma; // tail\n"),
+                ("assigned", "const /*c*/ alpha = beta + gamma;\n"),
+                ("tokenclone", "function f(x: number) { return x + 1; }\n"),
+                ("adjustedsame", "const alpha = beta + gamma;\n\nfunction f() { return 1; }"),
+                ("alternating", "const alpha = beta + gamma;\n"),
+                ("direct", "const alpha = beta + gamma;\n"),
+                ("json", "{\"alpha\": [1, 2]}\n"),
+            ];
+            List<string> expectedSourceMapContexts = new(sourceMapContextCases.Length);
+            foreach ((string mode, string source) in sourceMapContextCases)
+            {
+                expectedSourceMapContexts.Add(EmitSourceMapSceneWithTypeScriptCS(mode, source));
+                commands.Add($"sourcemapctx {mode} {WireHex(source)}");
+            }
+
             string[] oracleHex = RunOracle(repositoryRoot, temporaryDirectory, commands);
             int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length +
                                    directScenarios.Length + noAsiScenarios.Count + 2 + tripleSlashCases.Length +
-                                   noAsiChainSources.Length + 1 + uniqueNames.Length;
+                                   noAsiChainSources.Length + 1 + uniqueNames.Length + sourceMapCases.Count +
+                                   sourceMapContextCases.Length;
             if (oracleHex.Length != totalComparisons)
             {
                 throw new InvalidOperationException(
@@ -400,6 +461,35 @@ internal static class Program
                 }
             }
 
+            int sourceMapIndex = reuseIndex + 1 + expectedUnique.Count;
+            for (int index = 0; index < expectedSourceMaps.Count; index++)
+            {
+                string actual = oracleHex[sourceMapIndex + index].Trim();
+                if (!string.Equals(expectedSourceMaps[index], actual, StringComparison.Ordinal))
+                {
+                    SourceMapCase failedCase = sourceMapCases[index];
+                    throw new InvalidOperationException(
+                        $"Source-map mismatch at case {index + 1}:\n" +
+                        $"  source: {EscapeForDisplay(failedCase.Source)}\n" +
+                        $"  C#:     {expectedSourceMaps[index]}\n" +
+                        $"  Go:     {actual}\n" +
+                        $"  C# text: {EscapeForDisplay(EmitSourceMapOutputWithTypeScriptCS(failedCase))}");
+                }
+            }
+
+            int sourceMapContextIndex = sourceMapIndex + expectedSourceMaps.Count;
+            for (int index = 0; index < expectedSourceMapContexts.Count; index++)
+            {
+                string actual = oracleHex[sourceMapContextIndex + index].Trim();
+                if (!string.Equals(expectedSourceMapContexts[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Source-map context mismatch for {sourceMapContextCases[index].Mode}:\n" +
+                        $"  C#: {expectedSourceMapContexts[index]}\n" +
+                        $"  Go: {actual}");
+                }
+            }
+
             Console.WriteLine(
                 $"PASS {cases.Count} real Go printer byte differentials " +
                 $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes) and " +
@@ -409,7 +499,8 @@ internal static class Program
                 $"{noAsiScenarios.Count} synthetic-comment differentials, " +
                 $"{noAsiChainSources.Length} synthetic-comment chain differentials, " +
                 $"{tripleSlashCases.Length} triple-slash differentials, 2 comment-range differentials, " +
-                $"and 1 printer-reuse differential.");
+                $"1 printer-reuse differential, {sourceMapCases.Count} source-map differentials, " +
+                $"and {sourceMapContextCases.Length} mapped/transform source-map differentials.");
             return 0;
         }
         catch (Exception exception)
@@ -454,6 +545,251 @@ internal static class Program
         };
         Printer printer = new(options, new PrintHandlers(), emitContext: null);
         return printer.Emit(sourceFile, sourceFile);
+    }
+
+    private static string BuildSourceMapCommand(SourceMapCase sourceMapCase)
+    {
+        return string.Join(
+            ' ',
+            "sourcemap",
+            ((int)sourceMapCase.ScriptKind).ToString(CultureInfo.InvariantCulture),
+            ((int)sourceMapCase.NewLine).ToString(CultureInfo.InvariantCulture),
+            BoolBit(sourceMapCase.RemoveComments),
+            BoolBit(sourceMapCase.InlineSources),
+            BoolBit(sourceMapCase.OmitBraceSourceMapPositions),
+            WireHex(sourceMapCase.OutFile),
+            WireHex(sourceMapCase.SourceRoot),
+            WireHex(sourceMapCase.BaseDir),
+            WireHex(sourceMapCase.FileName),
+            WireHex(sourceMapCase.Source),
+            BoolBit(sourceMapCase.PreserveSourceNewlines),
+            BoolBit(sourceMapCase.OmitTrailingSemicolon));
+    }
+
+    private static string EmitSourceMapOutputWithTypeScriptCS(SourceMapCase sourceMapCase)
+    {
+        return EmitSourceMapPartsWithTypeScriptCS(sourceMapCase).Text;
+    }
+
+    private static string EmitSourceMapWithTypeScriptCS(SourceMapCase sourceMapCase)
+    {
+        (string text, RawSourceMap map) = EmitSourceMapPartsWithTypeScriptCS(sourceMapCase);
+        return CanonicalSourceMapResult(text, map);
+    }
+
+    private static (string Text, RawSourceMap Map) EmitSourceMapPartsWithTypeScriptCS(SourceMapCase sourceMapCase)
+    {
+        SourceFile sourceFile = ParseSource(sourceMapCase.Source, sourceMapCase.ScriptKind, sourceMapCase.FileName);
+        Generator generator = Generator.NewGenerator(
+            sourceMapCase.OutFile,
+            sourceMapCase.SourceRoot,
+            new RootedDirectoryPath(sourceMapCase.BaseDir),
+            CaseSensitivity.CaseSensitive);
+        EmitTextWriter writer = TypeScriptCS.Printer.Writer.TextWriter.NewTextWriter(
+            EmitUtilities.GetNewLineCharacter(sourceMapCase.NewLine),
+            indentSize: 0);
+        Printer printer = new(
+            new PrinterOptions
+            {
+                NewLine = sourceMapCase.NewLine,
+                RemoveComments = sourceMapCase.RemoveComments,
+                InlineSources = sourceMapCase.InlineSources,
+                OmitBraceSourceMapPositions = sourceMapCase.OmitBraceSourceMapPositions,
+                PreserveSourceNewlines = sourceMapCase.PreserveSourceNewlines,
+                OmitTrailingSemicolon = sourceMapCase.OmitTrailingSemicolon,
+            },
+            new PrintHandlers(),
+            emitContext: null);
+        printer.Write(sourceFile, sourceFile, writer, generator);
+        string text = writer.ToString() ?? string.Empty;
+        return (text, generator.RawSourceMap());
+    }
+
+    private static string EmitSourceMapSceneWithTypeScriptCS(string mode, string source)
+    {
+        string fileName = mode switch
+        {
+            "mapped" => "/project/src/input.ts",
+            "json" => "/project/src/data.json",
+            _ => "/project/src/main.ts",
+        };
+        SourceFile sourceFile = ParseSource(
+            source,
+            mode == "json" ? ScriptKind.JSON : ScriptKind.TS,
+            fileName);
+        EmitContext emitContext = new();
+        PrintHandlers handlers = new();
+        PrinterOptions options = new() { NewLine = NewLineKind.LF };
+        Node node = sourceFile;
+        switch (mode)
+        {
+            case "ranges":
+            {
+                Node variableStatement = FindFirstNode(sourceFile, Kind.VariableStatement);
+                Node binary = FindFirstNode(sourceFile, Kind.BinaryExpression);
+                Node functionDeclaration = FindFirstNode(sourceFile, Kind.FunctionDeclaration);
+                Node returnStatement = FindFirstNode(sourceFile, Kind.ReturnStatement);
+                List<Node> blocks = [];
+                CollectNodes(sourceFile, Kind.Block, blocks);
+                emitContext.AssignSourceMapRange(binary, variableStatement);
+                emitContext.SetSourceMapRange(
+                    variableStatement,
+                    new TextRange(binary.Pos(), variableStatement.End()));
+                emitContext.AddEmitFlags(
+                    functionDeclaration,
+                    EmitFlags.NoLeadingSourceMap | EmitFlags.NoTrailingSourceMap);
+                foreach (Node block in blocks)
+                {
+                    emitContext.SetTokenSourceMapRange(
+                        block,
+                        Kind.OpenBraceToken,
+                        new TextRange(returnStatement.Pos(), returnStatement.Pos()));
+                    emitContext.SetTokenSourceMapRange(
+                        block,
+                        Kind.CloseBraceToken,
+                        new TextRange(returnStatement.End(), returnStatement.End()));
+                }
+                break;
+            }
+            case "nested":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.Block), EmitFlags.NoNestedSourceMaps);
+                break;
+            case "tokenflags":
+            {
+                List<Node> blocks = [];
+                CollectNodes(sourceFile, Kind.Block, blocks);
+                foreach (Node block in blocks)
+                {
+                    emitContext.AddEmitFlags(
+                        block,
+                        EmitFlags.NoTokenLeadingSourceMaps | EmitFlags.NoTokenTrailingSourceMaps);
+                }
+                break;
+            }
+            case "mapped":
+            {
+                const string prefix = "// original header é😀\n";
+                string mappedText = prefix + source;
+                MappedSource mapped = new(
+                    new RootedFilePath("/project/orig/original.ts"),
+                    mappedText,
+                    ECMALineStarts.ComputeECMALineStarts(mappedText));
+                Node beta = FindFirstNamedNode(sourceFile, Kind.Identifier, "beta");
+                int prefixLength = EncodeJSStringBytes(prefix).Length;
+                handlers.MapSourcePosition = (sourceValue, position) =>
+                {
+                    if (!sourceValue.FileName.Equals(sourceFile.FileName))
+                    {
+                        return (sourceValue, position, true);
+                    }
+
+                    if (position >= beta.Pos() && position < beta.End())
+                    {
+                        return (null, 0, false);
+                    }
+
+                    return (mapped, position + prefixLength, true);
+                };
+                break;
+            }
+            case "assigned":
+            {
+                Node original = FindFirstNode(sourceFile, Kind.Identifier);
+                Node cloned = original.Clone(emitContext.Factory)!;
+                cloned.Loc = new TextRange(-1, -1);
+                emitContext.AssignCommentAndSourceMapRanges(cloned, original);
+                node = cloned;
+                break;
+            }
+            case "tokenclone":
+            {
+                Node block = FindFirstNode(sourceFile, Kind.Block);
+                Node returnStatement = FindFirstNode(sourceFile, Kind.ReturnStatement);
+                emitContext.SetTokenSourceMapRange(
+                    block,
+                    Kind.CloseBraceToken,
+                    new TextRange(returnStatement.End(), returnStatement.End()));
+                Node cloned = block.Clone(emitContext.Factory)!;
+                cloned.Loc = new TextRange(-1, -1);
+                emitContext.AssignSourceMapRange(cloned, block);
+                node = cloned;
+                break;
+            }
+            case "adjustedsame":
+                handlers.MapSourcePosition = (sourceValue, position) => (sourceValue, position + 1, true);
+                break;
+            case "alternating":
+            {
+                const string prefix = "mapped:";
+                string mappedText = prefix + source;
+                MappedSource mapped = new(
+                    new RootedFilePath("/project/orig/alternate.ts"),
+                    mappedText,
+                    ECMALineStarts.ComputeECMALineStarts(mappedText));
+                int prefixLength = EncodeJSStringBytes(prefix).Length;
+                handlers.MapSourcePosition = (sourceValue, position) =>
+                {
+                    if (!sourceValue.FileName.Equals(sourceFile.FileName))
+                    {
+                        return (sourceValue, position, true);
+                    }
+
+                    return position % 2 == 0
+                        ? (mapped, position + prefixLength, true)
+                        : (sourceValue, position, true);
+                };
+                break;
+            }
+            case "direct":
+                node = FindFirstNode(sourceFile, Kind.VariableStatement);
+                break;
+            case "json":
+                break;
+            default:
+                throw new InvalidOperationException("Unknown source-map scene: " + mode);
+        }
+
+        Generator generator = Generator.NewGenerator(
+            "/out.js",
+            string.Empty,
+            new RootedDirectoryPath("/project"),
+            CaseSensitivity.CaseSensitive);
+        EmitTextWriter writer = TypeScriptCS.Printer.Writer.TextWriter.NewTextWriter(
+            EmitUtilities.GetNewLineCharacter(options.NewLine),
+            indentSize: 0);
+        Printer printer = new(options, handlers, emitContext);
+        printer.Write(node, sourceFile, writer, generator);
+        return CanonicalSourceMapResult(writer.ToString() ?? string.Empty, generator.RawSourceMap());
+    }
+
+    private static string CanonicalSourceMapResult(string text, RawSourceMap map)
+    {
+        string output = text.Length == 0 ? string.Empty : OutputHex(text);
+        string sourceContents = map.SourcesContent is null
+            ? "nil"
+            : string.Join(
+                ',',
+                map.SourcesContent.Select(value => value is null ? "null" : HexOrDash(value)));
+        string encodedMap = string.Join(
+            '|',
+            map.Version.ToString(CultureInfo.InvariantCulture),
+            HexOrDash(map.File),
+            HexOrDash(map.SourceRoot),
+            EncodeHexStrings(map.Sources),
+            EncodeHexStrings(map.Names),
+            HexOrDash(map.Mappings),
+            sourceContents);
+        return output + "|" + encodedMap;
+    }
+
+    private static string HexOrDash(string value)
+    {
+        return value.Length == 0 ? "-" : OutputHex(value);
+    }
+
+    private static string EncodeHexStrings(IReadOnlyList<string> values)
+    {
+        return values.Count == 0 ? "-" : string.Join(',', values.Select(HexOrDash));
     }
 
     private static SourceFile ParseSource(string source, ScriptKind scriptKind, string fileName = "/main.ts")
@@ -666,6 +1002,21 @@ internal static class Program
         return nodes[0];
     }
 
+    private static Node FindFirstNamedNode(Node root, Kind kind, string name)
+    {
+        List<Node> nodes = [];
+        CollectNodes(root, kind, nodes);
+        foreach (Node node in nodes)
+        {
+            if (NodeAccessors.Text(node) == name)
+            {
+                return node;
+            }
+        }
+
+        throw new InvalidOperationException($"Named node {name} was not found.");
+    }
+
     private static void CollectNodes(Node node, Kind kind, List<Node> result)
     {
         if (node.Kind == kind)
@@ -678,6 +1029,24 @@ internal static class Program
             CollectNodes(child, kind, result);
             return false;
         });
+    }
+
+    private sealed class MappedSource : ISourceMapSource
+    {
+        private readonly ECMALineStarts _lineMap;
+
+        internal MappedSource(RootedFilePath fileName, string text, ECMALineStarts lineMap)
+        {
+            FileName = fileName;
+            Text = text;
+            _lineMap = lineMap;
+        }
+
+        public string Text { get; }
+
+        public RootedFilePath FileName { get; }
+
+        public ECMALineStarts ECMALineMap() => _lineMap;
     }
 
     private static IReadOnlyList<EmitCase> BuildCases()
@@ -1303,3 +1672,17 @@ internal sealed record EmitCase(
     bool TerminateUnterminatedLiterals = false,
     bool OnlyPrintJSDocStyle = false,
     string FileName = "/main.ts");
+
+internal sealed record SourceMapCase(
+    string Source,
+    ScriptKind ScriptKind = ScriptKind.TS,
+    NewLineKind NewLine = NewLineKind.LF,
+    bool RemoveComments = false,
+    bool InlineSources = false,
+    bool OmitBraceSourceMapPositions = false,
+    bool PreserveSourceNewlines = false,
+    bool OmitTrailingSemicolon = false,
+    string OutFile = "/out.js",
+    string SourceRoot = "",
+    string BaseDir = "/project",
+    string FileName = "/project/src/main.ts");

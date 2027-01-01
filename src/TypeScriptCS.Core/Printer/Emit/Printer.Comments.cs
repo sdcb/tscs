@@ -677,7 +677,9 @@ internal sealed partial class Printer
 
     private void EmitComment(CommentRange comment)
     {
+        EmitPos(comment.Pos);
         WriteCommentRange(comment);
+        EmitPos(comment.End);
     }
 
     private bool IsTripleSlashComment(CommentRange comment)
