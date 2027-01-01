@@ -48,6 +48,21 @@ public sealed class Message
     /// <summary>Gets whether the diagnostic reports deprecated code.</summary>
     public bool ReportsDeprecated { get; }
 
+    /// <summary>Formats this message using its English template and Go-style argument conversion.</summary>
+    /// <param name="args">The diagnostic arguments.</param>
+    public string Format(params object?[]? args)
+    {
+        return DiagnosticMessages.Format(Text, DiagnosticMessages.StringifyArgs(args));
+    }
+
+    /// <summary>Localizes this message using its English template and Go-style argument conversion.</summary>
+    /// <param name="locale">The locale identifier. Null, empty, and English select the English template.</param>
+    /// <param name="args">The diagnostic arguments.</param>
+    public string Localize(string? locale, params object?[]? args)
+    {
+        return DiagnosticMessages.Localize(locale, this, default, DiagnosticMessages.StringifyArgs(args));
+    }
+
     /// <summary>Returns the English diagnostic template.</summary>
     public override string ToString() => Text;
 }
