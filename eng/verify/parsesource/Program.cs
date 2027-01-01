@@ -26,6 +26,11 @@ internal static class Program
         "lib.es2023.d.ts",
         "lib.webworker.iterable.d.ts",
         "lib.esnext.full.d.ts",
+        "lib.es2023.collection.d.ts",
+        "lib.es2017.arraybuffer.d.ts",
+        "lib.es2019.symbol.d.ts",
+        "lib.es2024.regexp.d.ts",
+        "lib.es2026.error.d.ts",
     ];
 
     private static readonly OracleFixture[] OracleFixtures =
@@ -154,6 +159,21 @@ internal static class Program
         Fixture("parenthesized-expression", "(1 + 2) * 3;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("type-arguments-call", "identity<string>(value);", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("new-expression", "new Foo();", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-declaration", "function f() {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-return-add", "function add(a: number, b: number): number { return a + b; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-export", "export function f() {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-declare", "declare function f(): void;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-nested", "function outer() { function inner() {} return inner; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("arrow-block-variable", "const f = (x: number): number => { return x + 1; };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("arrow-block-expression", "() => {};", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("arrow-block-export", "export const f = (): void => { return; };", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("interface-declaration", "interface I {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("interface-export", "export interface Base { x: number; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("interface-declare", "declare interface I { readonly x: string }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("type-alias-declaration", "type T = number;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("type-alias-export", "export type Name = string | number;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("type-alias-declare", "declare type Id = string;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("declaration-asi", "declare function f(): void\ndeclare function g(): void", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static readonly OracleFixture[] PendingOracleFixtures =
@@ -169,11 +189,12 @@ internal static class Program
         Fixture("import-equals", "import x = require(\"mod\");", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("import-attributes", "import data from \"mod\" with { type: \"json\" };", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("js-import", "import x from \"mod\";", CoreScriptKind.JS, "/oracle/input.js"),
-        Fixture("function-declaration", "function f() {}", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("class-declaration", "class C {}", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("interface-declaration", "interface I {}", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("type-alias-declaration", "type T = number;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("enum-declaration", "enum E {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-missing-name", "function () {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("type-alias-missing-type", "type T = ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("function-missing-body", "function f()", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("interface-missing-brace", "interface I", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -271,8 +292,15 @@ internal static class Program
         VerifyProductionStatements(checks);
         VerifyImportsExportsAndLoops(checks);
         VerifyExpandedMainlineExpressions(checks);
+        VerifyDeclarationsAndArrowBodies(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
+    }
+
+    private static SourceFile ParseNamed(string name)
+    {
+        OracleFixture fixture = OracleFixtures.First(candidate => candidate.Name == name);
+        return ParseFixture(fixture);
     }
 
     private static void VerifyEmptyFile(Checks checks)
@@ -931,6 +959,122 @@ internal static class Program
         checks.Equal(1, predicateDiagnostics.Length, "type predicate diagnostic count");
         checks.Equal(1228, predicateDiagnostics[0].Code(), "type predicate diagnostic code");
         checks.Equal(new TextRange(0, 3), predicateDiagnostics[0].Loc(), "type predicate diagnostic range");
+    }
+
+    private static void VerifyDeclarationsAndArrowBodies(Checks checks)
+    {
+        SourceFile function = ParseNamed("function-declaration");
+        var declaration = (FunctionDeclaration)function.Statements!.Nodes![0];
+        checks.Equal(1, function.Statements.Nodes.Length, "function declaration statement count");
+        checks.Equal(Kind.FunctionDeclaration, declaration.Kind, "function declaration kind");
+        checks.Equal("f", ((Identifier)declaration.Name!).Text, "function declaration name");
+        checks.Equal(Kind.Block, declaration.Body!.Kind, "function declaration body kind");
+        checks.Equal(new TextRange(0, 15), declaration.Loc, "function declaration range");
+        checks.Null(declaration.Modifiers, "plain function declaration has no modifiers");
+        checks.Same(declaration, declaration.Name!.Parent, "function name parent");
+        checks.Same(declaration, declaration.Body.Parent, "function body parent");
+        CheckTree(function, checks, "function-declaration");
+
+        SourceFile returningFunction = ParseNamed("function-return-add");
+        var addDeclaration = (FunctionDeclaration)returningFunction.Statements!.Nodes![0];
+        checks.Equal(2, addDeclaration.Parameters!.Nodes!.Length, "typed function parameter count");
+        checks.Equal(Kind.NumberKeyword, addDeclaration.Type!.Kind, "typed function return type kind");
+        var addBody = (Block)addDeclaration.Body!;
+        var addReturn = (ReturnStatement)addBody.Statements!.Nodes![0];
+        checks.Equal(Kind.BinaryExpression, addReturn.Expression!.Kind, "function body return expression kind");
+        CheckTree(returningFunction, checks, "function-return-add");
+
+        SourceFile exportedFunction = ParseNamed("function-export");
+        var exportDeclaration = (FunctionDeclaration)exportedFunction.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, exportDeclaration.Modifiers!.Nodes![0].Kind, "export function modifier");
+        checks.True(
+            exportedFunction.ExternalModuleIndicator is not null
+            || (exportDeclaration.Flags & NodeFlags.ExportContext) != 0,
+            "export function marks module or export context");
+        CheckTree(exportedFunction, checks, "function-export");
+
+        SourceFile ambientFunction = ParseNamed("function-declare");
+        var declareDeclaration = (FunctionDeclaration)ambientFunction.Statements!.Nodes![0];
+        checks.True((declareDeclaration.Flags & NodeFlags.Ambient) != 0, "declare function ambient flag");
+        checks.True(
+            (declareDeclaration.Modifiers!.Nodes![0].Flags & NodeFlags.Ambient) != 0,
+            "declare function modifier ambient flag");
+        checks.Null(declareDeclaration.Body, "declare function has no body");
+        CheckTree(ambientFunction, checks, "function-declare");
+
+        SourceFile nestedFunction = ParseNamed("function-nested");
+        var outerBody = (Block)((FunctionDeclaration)nestedFunction.Statements!.Nodes![0]).Body!;
+        checks.Equal(Kind.FunctionDeclaration, outerBody.Statements!.Nodes![0].Kind, "nested function declaration kind");
+        checks.Equal(Kind.ReturnStatement, outerBody.Statements.Nodes![1].Kind, "nested function return kind");
+        CheckTree(nestedFunction, checks, "function-nested");
+
+        SourceFile arrowVariable = ParseNamed("arrow-block-variable");
+        var arrowStatement = (VariableStatement)arrowVariable.Statements!.Nodes![0];
+        var arrowDeclaration = (VariableDeclaration)((VariableDeclarationList)arrowStatement.DeclarationList!).Declarations!.Nodes![0];
+        var arrow = (ArrowFunction)arrowDeclaration.Initializer!;
+        checks.Equal(Kind.ArrowFunction, arrow.Kind, "arrow block initializer kind");
+        checks.Equal(Kind.Block, arrow.Body!.Kind, "arrow block body kind");
+        var arrowBody = (Block)arrow.Body;
+        checks.Equal(1, arrowBody.Statements!.Nodes!.Length, "arrow block statement count");
+        checks.Equal(Kind.ReturnStatement, arrowBody.Statements.Nodes[0].Kind, "arrow block return kind");
+        checkArrowNoDirectThrow(arrow, arrowVariable, "arrow-block-variable");
+
+        SourceFile arrowExpression = ParseNamed("arrow-block-expression");
+        var expressionStatement = (ExpressionStatement)arrowExpression.Statements!.Nodes![0];
+        var expressionArrow = (ArrowFunction)expressionStatement.Expression!;
+        checks.Equal(Kind.Block, expressionArrow.Body!.Kind, "arrow expression block body kind");
+        checks.Null(((Block)expressionArrow.Body).Statements!.Nodes, "empty arrow block statements nil slice");
+        checkArrowNoDirectThrow(expressionArrow, arrowExpression, "arrow-block-expression");
+
+        SourceFile exportedArrow = ParseNamed("arrow-block-export");
+        var exportedArrowStatement = (VariableStatement)exportedArrow.Statements!.Nodes![0];
+        var exportedArrowDeclaration = (VariableDeclaration)((VariableDeclarationList)exportedArrowStatement.DeclarationList!).Declarations!.Nodes![0];
+        checks.Equal(Kind.Block, ((ArrowFunction)exportedArrowDeclaration.Initializer!).Body!.Kind, "exported arrow block body kind");
+        CheckTree(exportedArrow, checks, "arrow-block-export");
+
+        SourceFile interfaceFile = ParseNamed("interface-declaration");
+        var interfaceDeclaration = (InterfaceDeclaration)interfaceFile.Statements!.Nodes![0];
+        checks.Equal(Kind.InterfaceDeclaration, interfaceDeclaration.Kind, "interface declaration kind");
+        checks.Equal("I", ((Identifier)interfaceDeclaration.Name!).Text, "interface declaration name");
+        checks.Null(interfaceDeclaration.Members!.Nodes, "empty interface member nil slice");
+        checks.Null(interfaceDeclaration.Modifiers, "plain interface has no modifiers");
+        CheckTree(interfaceFile, checks, "interface-declaration");
+
+        SourceFile exportInterface = ParseNamed("interface-export");
+        var exportedInterface = (InterfaceDeclaration)exportInterface.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, exportedInterface.Modifiers!.Nodes![0].Kind, "export interface modifier");
+        checks.Equal(1, exportedInterface.Members!.Nodes!.Length, "export interface member count");
+        CheckTree(exportInterface, checks, "interface-export");
+
+        SourceFile ambientInterface = ParseNamed("interface-declare");
+        var declareInterface = (InterfaceDeclaration)ambientInterface.Statements!.Nodes![0];
+        checks.True((declareInterface.Flags & NodeFlags.Ambient) != 0, "declare interface ambient flag");
+        CheckTree(ambientInterface, checks, "interface-declare");
+
+        SourceFile aliasFile = ParseNamed("type-alias-declaration");
+        var alias = (TypeAliasDeclaration)aliasFile.Statements!.Nodes![0];
+        checks.Equal(Kind.TypeAliasDeclaration, alias.Kind, "type alias declaration kind");
+        checks.Equal("T", ((Identifier)alias.Name!).Text, "type alias declaration name");
+        checks.Equal(Kind.NumberKeyword, alias.Type!.Kind, "type alias type kind");
+        checks.Null(alias.Modifiers, "plain type alias has no modifiers");
+        CheckTree(aliasFile, checks, "type-alias-declaration");
+
+        SourceFile exportAlias = ParseNamed("type-alias-export");
+        var exportedAlias = (TypeAliasDeclaration)exportAlias.Statements!.Nodes![0];
+        checks.Equal(Kind.ExportKeyword, exportedAlias.Modifiers!.Nodes![0].Kind, "export type alias modifier");
+        checks.Equal(Kind.UnionType, exportedAlias.Type!.Kind, "export type alias union type");
+        CheckTree(exportAlias, checks, "type-alias-export");
+
+        SourceFile ambientAlias = ParseNamed("type-alias-declare");
+        var declareAlias = (TypeAliasDeclaration)ambientAlias.Statements!.Nodes![0];
+        checks.True((declareAlias.Flags & NodeFlags.Ambient) != 0, "declare type alias ambient flag");
+        CheckTree(ambientAlias, checks, "type-alias-declare");
+
+        void checkArrowNoDirectThrow(ArrowFunction arrowNode, SourceFile file, string label)
+        {
+            checks.Equal(Kind.Block, arrowNode.Body!.Kind, label + " body parsed without delegate fallback");
+            CheckTree(file, checks, label);
+        }
     }
 
     private static void VerifyExplicitUnsupportedPaths(Checks checks)

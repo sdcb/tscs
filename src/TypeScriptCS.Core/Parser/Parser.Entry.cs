@@ -18,12 +18,10 @@ namespace TypeScriptCS.Parser;
 internal partial class Parser
 {
     private static readonly string[] ViableKeywordSuggestions = ScannerClass.GetViableKeywordSuggestions();
-    private BinaryExpressionParseDependencies? _productionBinaryDependencies;
-    private AssignmentExpressionParseDependencies? _productionExpressionDependencies;
 
     /// <summary>
-    /// Wires the remaining missing-list hook and the shared property-name method into one
-    /// production parser instance.
+    /// Wires the shared production hooks into one parser instance. Expression dependencies come
+    /// from the integrated primary/assignment parser instead of a duplicate entry bridge.
     /// </summary>
     private void InitializeEntryParserHooks()
     {
@@ -31,87 +29,16 @@ internal partial class Parser
         ParsePropertyNameHook = ParsePropertyName;
         ParseTypeHook = ParseType;
         ParseAssignmentExpressionOrHigherHook = () =>
-            ParseAssignmentExpressionOrHigher(GetProductionExpressionDependencies());
+            ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
         ParseExpressionDelegate = static parser =>
-            parser.ParseExpression(parser.GetProductionExpressionDependencies());
+            parser.ParseExpressionWithPrimaryDependencies();
         WithJSDocDelegate = static (parser, node, info) =>
         {
             _ = parser.WithJSDoc(node, info);
         };
         LoopDependencies = new LoopStatementParseDependencies(
             static parser => parser.ParseStatement(),
-            GetProductionExpressionDependencies());
-    }
-
-    private BinaryExpressionParseDependencies GetProductionBinaryDependencies()
-    {
-        return _productionBinaryDependencies ??= new BinaryExpressionParseDependencies(
-            static parser => parser.ParseUnaryExpressionOrHigher(),
-            static parser => parser.ParseType(),
-            static (parser, node) => CheckProductionJSSyntax(parser, node),
-            static (parser, node) => CheckProductionCommonJSModuleIndicator(parser, node));
-    }
-
-    private AssignmentExpressionParseDependencies GetProductionExpressionDependencies()
-    {
-        return _productionExpressionDependencies ??= new AssignmentExpressionParseDependencies(
-            static (parser, precedence) => parser.ParseBinaryExpressionOrHigher(
-                precedence,
-                parser.GetProductionBinaryDependencies()),
-            static (parser, left, operatorToken, right, pos) => parser.MakeBinaryExpression(
-                left,
-                operatorToken,
-                right,
-                pos,
-                CheckProductionCommonJSModuleIndicator),
-            static parser => parser.NextTokenIsIdentifierOrKeywordOnSameLine()
-                || ((parser.Token == Kind.NumericLiteral
-                        || parser.Token == Kind.BigIntLiteral
-                        || parser.Token == Kind.StringLiteral)
-                    && !parser.HasPrecedingLineBreak()),
-            static parser => parser.NextTokenIsIdentifier(),
-            static parser => parser.IsStartOfExpression(),
-            static parser => parser.IsStartOfStatement(),
-            static parser => parser.ParseTypeParameters(),
-            static (parser, flags, allowAmbiguity) =>
-                parser.ParseParametersWorker(flags, allowAmbiguity),
-            static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
-            static (parser, flags, diagnosticMessage) =>
-                throw new NotSupportedException(
-                    "ParseFunctionBlock is not integrated in Parser.Entry for loop-contained arrow functions " +
-                    $"at UTF-8 byte {parser.NodePos()}."),
-            static parser => parser.ParseModifiersForArrowFunction(),
-            static parser => parser.CreateMissingList(),
-            static list => IsMissingNodeList(list),
-            static (parser, node, info) =>
-            {
-                _ = parser.WithJSDoc(node, info);
-            },
-            static (parser, node) => CheckProductionJSSyntax(parser, node));
-    }
-
-    private static Node CheckProductionJSSyntax(Parser parser, Node node)
-    {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        throw new NotSupportedException(
-            $"CheckJSSyntax is not integrated in Parser.Entry for expressions at UTF-8 byte {parser.NodePos()}.");
-    }
-
-    private static Node CheckProductionCommonJSModuleIndicator(Parser parser, Node node)
-    {
-        if (parser.CommonJSModuleIndicator is not null
-            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
-        {
-            return node;
-        }
-
-        throw new NotSupportedException(
-            $"CheckCommonJSModuleIndicator is not integrated in Parser.Entry at UTF-8 byte {parser.NodePos()}.");
+            PrimaryAssignmentDependencies);
     }
 
     /// <summary>
@@ -125,7 +52,7 @@ internal partial class Parser
             case Kind.SemicolonToken:
                 return ParseEmptyStatement();
             case Kind.OpenBraceToken:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseBlock(false /*ignoreMissingOpenBrace*/, null);
             case Kind.VarKeyword:
                 return ParseVariableStatement(NodePos(), GetJSDocScannerInfo(), null /*modifiers*/);
             case Kind.LetKeyword:
@@ -150,11 +77,11 @@ internal partial class Parser
 
                 break;
             case Kind.FunctionKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseFunctionDeclaration(NodePos(), GetJSDocScannerInfo(), null /*modifiers*/);
             case Kind.ClassKeyword:
                 throw StatementBranchNotIntegrated(Token);
             case Kind.IfKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseIfStatement();
             case Kind.DoKeyword:
                 return ParseDoStatement();
             case Kind.WhileKeyword:
@@ -162,23 +89,23 @@ internal partial class Parser
             case Kind.ForKeyword:
                 return ParseForOrForInOrForOfStatement();
             case Kind.ContinueKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseContinueStatement();
             case Kind.BreakKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseBreakStatement();
             case Kind.ReturnKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseReturnStatement();
             case Kind.WithKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseWithStatement();
             case Kind.SwitchKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseSwitchStatement();
             case Kind.ThrowKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseThrowStatement();
             case Kind.TryKeyword:
             case Kind.CatchKeyword:
             case Kind.FinallyKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseTryStatement();
             case Kind.DebuggerKeyword:
-                throw StatementBranchNotIntegrated(Token);
+                return ParseDebuggerStatement();
             case Kind.AtToken:
                 return ParseDeclaration();
             case Kind.AsyncKeyword:
@@ -272,14 +199,17 @@ internal partial class Parser
 
                 break;
             case Kind.FunctionKeyword:
+                return ParseFunctionDeclaration(pos, jsdoc, modifiers);
             case Kind.ClassKeyword:
-            case Kind.InterfaceKeyword:
-            case Kind.TypeKeyword:
             case Kind.EnumKeyword:
             case Kind.GlobalKeyword:
             case Kind.ModuleKeyword:
             case Kind.NamespaceKeyword:
                 throw StatementBranchNotIntegrated(Token);
+            case Kind.InterfaceKeyword:
+                return ParseInterfaceDeclaration(pos, jsdoc, modifiers);
+            case Kind.TypeKeyword:
+                return ParseTypeAliasDeclaration(pos, jsdoc, modifiers);
             case Kind.ImportKeyword:
                 return ParseImportDeclarationOrImportEqualsDeclaration(pos, jsdoc, modifiers);
             case Kind.ExportKeyword:
@@ -342,7 +272,7 @@ internal partial class Parser
         int pos = NodePos();
         JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
         bool hasParen = Token == Kind.OpenParenToken;
-        Node expression = ParseExpression(GetProductionExpressionDependencies());
+        Node expression = ParseExpressionWithPrimaryDependencies();
 
         if (expression.Kind == Kind.Identifier && ParseOptional(Kind.ColonToken))
         {
