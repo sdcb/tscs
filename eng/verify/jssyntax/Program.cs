@@ -122,6 +122,24 @@ internal static class Program
         new("source-export-plain", "export { A };", ScriptKind.JS, []),
         new("source-as-expression", "x as T;", ScriptKind.JS, [8016]),
         new("source-satisfies-expression", "x satisfies T;", ScriptKind.JS, [8037]),
+        new("source-js-variable-type", "var b: boolean = true;", ScriptKind.JS, [8010],
+            FullEntry: true, ExpectedParseCodes: []),
+        new("source-js-declare-variable", "declare var v;", ScriptKind.JS, [8009],
+            FullEntry: true, ExpectedParseCodes: []),
+        new("source-js-variable-function-type", "var v: () => number;", ScriptKind.JS, [8010],
+            FullEntry: true, ExpectedParseCodes: []),
+        new("source-js-variable-and-function-types",
+            "var a = \"a\";\nvar b: boolean = true;\nfunction foo(): string { }\nvar var = \"c\";\n",
+            ScriptKind.JS, [8010, 8010], FullEntry: true, ExpectedParseCodes: [1389, 1134, 1134]),
+        new("source-js-interface-declare-variable",
+            "// @ts-check\ninterface I { a: number; b: number; }\ninterface J { b: number; c: number; }\ndeclare const ij: I | J;\nij.\n",
+            ScriptKind.JS, [8006, 8006, 8010, 8009], FullEntry: true, ExpectedParseCodes: [1003]),
+        new("source-js-arrow-default", "export default () => { return 1; };", ScriptKind.JS, [],
+            FullEntry: true, ExpectedParseCodes: []),
+        new("source-js-arrow-types", "export default (x: number): string => x;", ScriptKind.JS, [8010, 8010],
+            FullEntry: true, ExpectedParseCodes: []),
+        new("source-ts-variable-type", "var v: () => number;", ScriptKind.TS, [],
+            FullEntry: true, ExpectedParseCodes: []),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -145,8 +163,9 @@ internal static class Program
             VerifyAttachmentIdentity();
 
             await Console.Out.WriteLineAsync(
-                $"PASS jssyntax ({DirectCaseNames.Length} direct Go-oracle cases, {SourceCases.Length} full-source Go-oracle cases, "
-                + "all switch branches, decorator/modifier ordering, Reparsed guards, UTF-8 trivia ranges, related diagnostics, and file attachment)");
+                $"PASS jssyntax ({DirectCaseNames.Length} direct Go-oracle cases, {SourceCases.Length} source Go-oracle cases, "
+                + "all switch branches, decorator/modifier ordering, Reparsed guards, UTF-8 trivia ranges, related diagnostics, "
+                + "variable/arrow integration, parse diagnostics, node flags, and file attachment)");
             return 0;
         }
         catch (Exception exception)
@@ -319,8 +338,21 @@ internal static class Program
             int[] oracleCodes = oracleResults[index].Diagnostics?.Select(static diagnostic => diagnostic.Code).ToArray() ?? [];
             Require(oracleCodes.SequenceEqual(item.ExpectedCodes),
                 $"{item.Name}: oracle codes [{string.Join(',', oracleCodes)}] did not match expected [{string.Join(',', item.ExpectedCodes)}].");
-            DiagnosticSnapshot[]? actual = RunSourceCase(item);
-            CompareDiagnosticLists(item.Name, actual, oracleResults[index].Diagnostics);
+            if (item.FullEntry)
+            {
+                int[] oracleParseCodes = oracleResults[index].ParseDiagnostics?.Select(static diagnostic => diagnostic.Code).ToArray() ?? [];
+                int[] expectedParseCodes = item.ExpectedParseCodes ?? [];
+                Require(oracleParseCodes.SequenceEqual(expectedParseCodes),
+                    $"{item.Name}: oracle parse codes [{string.Join(',', oracleParseCodes)}] did not match expected [{string.Join(',', expectedParseCodes)}].");
+            }
+
+            SourceSnapshot actual = RunSourceCase(item);
+            CompareDiagnosticLists(item.Name, actual.JSDiagnostics, oracleResults[index].Diagnostics);
+            if (item.FullEntry)
+            {
+                CompareDiagnosticLists(item.Name + ".parseDiagnostics", actual.ParseDiagnostics, oracleResults[index].ParseDiagnostics);
+                CompareNodeLists(item.Name, actual.Nodes, oracleResults[index].Nodes);
+            }
         }
     }
 
@@ -452,8 +484,18 @@ internal static class Program
         return snapshot;
     }
 
-    private static DiagnosticSnapshot[]? RunSourceCase(SourceCase item)
+    private static SourceSnapshot RunSourceCase(SourceCase item)
     {
+        if (item.FullEntry)
+        {
+            SourceFile fullSourceFile = Parser.ParseSourceFile(default, item.Source, item.ScriptKind);
+            DiagnosticSnapshot[]? jsDiagnostics = SnapshotDiagnostics(fullSourceFile.JSDiagnostics());
+            DiagnosticSnapshot[]? parseDiagnostics = SnapshotDiagnostics(fullSourceFile.Diagnostics());
+            VerifyFileAssociation(jsDiagnostics);
+            VerifyFileAssociation(parseDiagnostics);
+            return new SourceSnapshot(jsDiagnostics, parseDiagnostics, SnapshotNodes(fullSourceFile));
+        }
+
         Parser parser = NewParser(item.Source, item.ScriptKind);
         if (item.Name.StartsWith("source-import", StringComparison.Ordinal)
             || item.Name.StartsWith("source-export", StringComparison.Ordinal))
@@ -483,7 +525,50 @@ internal static class Program
         SourceFile file = FinishSourceFileThroughWorker(parser, item.Source);
         DiagnosticSnapshot[]? snapshot = SnapshotDiagnostics(file.JSDiagnostics());
         VerifyFileAssociation(snapshot);
-        return snapshot;
+        return new SourceSnapshot(snapshot, null, null);
+    }
+
+    private static NodeSnapshot[] SnapshotNodes(Node root)
+    {
+        var nodes = new List<NodeSnapshot>(64);
+        void Collect(Node node)
+        {
+            nodes.Add(new NodeSnapshot
+            {
+                Kind = (int)node.Kind,
+                Pos = node.Pos(),
+                End = node.End(),
+                Flags = unchecked((uint)node.Flags),
+            });
+            node.ForEachChild(child =>
+            {
+                Collect(child);
+                return false;
+            });
+        }
+
+        Collect(root);
+        return nodes.ToArray();
+    }
+
+    private static void CompareNodeLists(string name, NodeSnapshot[]? actual, NodeSnapshot[]? expected)
+    {
+        if (actual is null || expected is null)
+        {
+            Require(actual is null && expected is null,
+                $"{name}: node snapshot null mismatch. C#={Format(actual)} Go={Format(expected)}");
+            return;
+        }
+
+        Require(actual.Length == expected.Length,
+            $"{name}: node count mismatch. C#={actual.Length} Go={expected.Length}");
+        for (int index = 0; index < actual.Length; index++)
+        {
+            NodeSnapshot a = actual[index];
+            NodeSnapshot e = expected[index];
+            Require(a.Kind == e.Kind && a.Pos == e.Pos && a.End == e.End && a.Flags == e.Flags,
+                $"{name}: node[{index}] mismatch. C#={Format(a)} Go={Format(e)}");
+        }
     }
 
     private static void VerifyAttachmentIdentity()
@@ -1300,7 +1385,18 @@ internal static class Program
 
     private readonly record struct Options(string InternalDirectory, string OracleSourcePath);
 
-    private sealed record SourceCase(string Name, string Source, ScriptKind ScriptKind, int[] ExpectedCodes);
+    private sealed record SourceCase(
+        string Name,
+        string Source,
+        ScriptKind ScriptKind,
+        int[] ExpectedCodes,
+        bool FullEntry = false,
+        int[]? ExpectedParseCodes = null);
+
+    private sealed record SourceSnapshot(
+        DiagnosticSnapshot[]? JSDiagnostics,
+        DiagnosticSnapshot[]? ParseDiagnostics,
+        NodeSnapshot[]? Nodes);
 
     private sealed class OracleInput
     {
@@ -1330,6 +1426,21 @@ internal static class Program
         public string Name { get; set; } = string.Empty;
 
         public DiagnosticSnapshot[]? Diagnostics { get; set; }
+
+        public DiagnosticSnapshot[]? ParseDiagnostics { get; set; }
+
+        public NodeSnapshot[]? Nodes { get; set; }
+    }
+
+    private sealed class NodeSnapshot
+    {
+        public int Kind { get; set; }
+
+        public int Pos { get; set; }
+
+        public int End { get; set; }
+
+        public uint Flags { get; set; }
     }
 
     private sealed class DiagnosticSnapshot

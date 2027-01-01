@@ -1,6 +1,6 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, with direct mainline entry points, explicit callback overloads for unintegrated slices, and an exact verifier access grant.
+// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, routed arrow JavaScript syntax diagnostics through the shared CheckJSSyntax implementation, with direct mainline entry points, explicit callback overloads for unintegrated slices, and an exact verifier access grant.
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -1194,15 +1194,12 @@ internal partial class Parser
             : dependencies.MakeBinaryExpression(this, left, operatorToken, right, pos);
     }
 
-    private static Node CheckAssignmentJSSyntax(Node node)
+    /// <summary>
+    /// Delegates the post-arrow JavaScript syntax check to the shared parser implementation.
+    /// </summary>
+    private Node CheckAssignmentJSSyntax(Node node)
     {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        throw new NotSupportedException("CheckJSSyntax is not integrated yet for JavaScript files.");
+        return CheckJSSyntax(node);
     }
 
     private static bool ModifierListHasAsync(ModifierList? modifiers)

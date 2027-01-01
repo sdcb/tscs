@@ -43,8 +43,17 @@ type oracleDiagnostic struct {
 }
 
 type oracleResult struct {
-	Name        string             `json:"name"`
-	Diagnostics []oracleDiagnostic `json:"diagnostics"`
+	Name             string             `json:"name"`
+	Diagnostics      []oracleDiagnostic `json:"diagnostics"`
+	ParseDiagnostics []oracleDiagnostic `json:"parseDiagnostics"`
+	Nodes            []oracleNode       `json:"nodes"`
+}
+
+type oracleNode struct {
+	Kind  int    `json:"kind"`
+	Pos   int    `json:"pos"`
+	End   int    `json:"end"`
+	Flags uint32 `json:"flags"`
 }
 
 type oracleOutput struct {
@@ -124,7 +133,31 @@ func runOracleSourceCase(t *testing.T, item oracleSourceCase) oracleResult {
 		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
 	}
 	source := ParseSourceFile(opts, item.Source, kind)
-	return oracleResult{Name: item.Name, Diagnostics: snapshotOracleDiagnostics(source.JSDiagnostics())}
+	return oracleResult{
+		Name:             item.Name,
+		Diagnostics:      snapshotOracleDiagnostics(source.JSDiagnostics()),
+		ParseDiagnostics: snapshotOracleDiagnostics(source.Diagnostics()),
+		Nodes:            snapshotOracleNodes(source.AsNode()),
+	}
+}
+
+func snapshotOracleNodes(root *ast.Node) []oracleNode {
+	nodes := make([]oracleNode, 0, 64)
+	var visit func(*ast.Node)
+	visit = func(node *ast.Node) {
+		nodes = append(nodes, oracleNode{
+			Kind:  int(node.Kind),
+			Pos:   node.Pos(),
+			End:   node.End(),
+			Flags: uint32(node.Flags),
+		})
+		node.ForEachChild(func(child *ast.Node) bool {
+			visit(child)
+			return false
+		})
+	}
+	visit(root)
+	return nodes
 }
 
 func oracleSourceFile(p *Parser, source string) *ast.SourceFile {

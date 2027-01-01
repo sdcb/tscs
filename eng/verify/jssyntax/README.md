@@ -1,7 +1,8 @@
 # JavaScript syntax verifier
 
 Apache-2.0 modifications: independently verifies `Parser/Parser.JSSyntax.cs`
-against the locked Microsoft TypeScript v7.1.2 Go parser.
+and its variable and arrow-function call sites against the locked Microsoft
+TypeScript v7.1.2 Go parser.
 
 The verifier uses an in-package `go test` overlay so the read-only upstream
 implementation of `checkJSSyntax`, `checkJSDecoratorSyntax`, and
@@ -16,9 +17,12 @@ related information, and nil-versus-empty diagnostic slices.
 The direct cases cover every `checkJSSyntax` branch, illegal and legal decorator
 placement, all non-JavaScript modifiers, reparsed child nodes, JavaScript and
 non-JavaScript file flags, and UTF-8 trivia trimming. A second set parses
-JavaScript imports, exports, `as`, and `satisfies` through the real C# parser
-entry points and compares the attached diagnostics with the full upstream
-`ParseSourceFile` result.
+JavaScript imports, exports, `as`, and `satisfies` through the C# parser entry
+points. Full-entry cases call the real `Parser.ParseSourceFile` for variable
+statements, typed variable declarations, declaration modifiers, JavaScript
+recovery, and direct arrow expressions, then compare JS diagnostics, parse
+diagnostics, and every node's kind, UTF-8 byte range, and flags with the full
+upstream `ParseSourceFile` result.
 
 Run only this verifier from the repository root:
 

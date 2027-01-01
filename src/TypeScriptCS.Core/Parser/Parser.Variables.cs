@@ -1,13 +1,12 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/parser/parser.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated variable declarations and routed the default type-annotation
-// path through the mainline ParseType implementation while preserving explicit hook overrides.
+// Apache-2.0 modifications: translated variable declarations, routed the default type-annotation
+// path through the mainline ParseType implementation while preserving explicit hook overrides,
+// and routed post-JSDoc variable JavaScript diagnostics through the shared CheckJSSyntax path.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
-using CoreTextRange = TypeScriptCS.Core.TextRange;
-using ScannerClass = TypeScriptCS.Scanner.Scanner;
 
 namespace TypeScriptCS.Parser;
 
@@ -367,25 +366,10 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Applies the JavaScript syntax check that can be evaluated for variable declarations in this slice.
+    /// Applies the shared JavaScript syntax check after JSDoc attachment for variables.
     /// </summary>
     private void CheckVariableJSSyntax(Node node)
     {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return;
-        }
-
-        if (node.Kind == Kind.VariableDeclaration
-            && node is VariableDeclaration variableDeclaration
-            && variableDeclaration.Type is Node typeNode
-            && (typeNode.Flags & NodeFlags.Reparsed) == 0)
-        {
-            int pos = ScannerClass.SkipTrivia(SourceText, typeNode.Loc.Pos);
-            ParseErrorAtRange(
-                new CoreTextRange(pos, typeNode.Loc.End),
-                DiagnosticMessages.TypeAnnotationsCanOnlyBeUsedInTypeScriptFiles);
-        }
+        _ = CheckJSSyntax(node);
     }
 }
