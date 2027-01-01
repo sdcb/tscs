@@ -286,6 +286,13 @@ internal static class Program
             baseFlags,
             verbosity));
         Emit("truncation.verbosityTruncated", verbosity.Truncated);
+        c.CompilerOptions!.NoErrorTruncation = Tristate.TSTrue;
+        Emit("truncation.compilerOptionsNoTruncation", c.TypeToStringEx(
+            largeUnion,
+            null,
+            baseFlags,
+            null));
+        c.CompilerOptions.NoErrorTruncation = Tristate.TSUnknown;
 
         // Parsed-source pipeline observation using the identical canonical union
         // represented by the Go oracle's parse.union case.
@@ -304,6 +311,7 @@ internal static class Program
         {
             StrictNullChecks = true,
             ExactOptionalPropertyTypes = false,
+            CompilerOptions = new CompilerOptions(),
         };
         checker.InitializePrimitiveTypes();
         checker.EmptyGenericType = checker.NewObjectType(ObjectFlags.Anonymous, null);

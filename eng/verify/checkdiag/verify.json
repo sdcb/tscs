@@ -1,0 +1,29 @@
+{
+  "assemblyName": "CheckDiagVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/nodebuilder.go",
+    "checker/nodebuilderimpl.go",
+    "checker/printer.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "parser/utilities.go",
+    "printer/printer.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

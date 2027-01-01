@@ -58,11 +58,12 @@ The following upstream branches are intentionally not approximated and throw
 - Synthetic type parameters without symbols or marker-type tracking. Plain
   symbol-backed type parameters and `this` type parameters are supported.
 
-The full checker `CompilerOptions` owner is not present in this worktree.
-`CompilerNoErrorTruncation` defaults to `Tristate.TSUnknown`, matching default
-options, and can be set explicitly; the `TypeFormatFlags.NoTruncation` path is
-independent of it. When shared options are attached, this field should be
-routed to `CompilerOptions.NoErrorTruncation`.
+`TypeToStringEx` reads the checker-wide `CompilerOptions.NoErrorTruncation`
+binding owned by `Checker/Program`, treating a null option set on standalone
+test checkers as `Tristate.TSUnknown`. The `TypeFormatFlags.NoTruncation` path is
+independent of it. `SerializationLevel` is the single upstream recursion state
+shared with `Checker/Diagnostics` so nested diagnostic suppression observes
+type display calls.
 
 Go slices `result[:maxLength-3]` by UTF-8 bytes even if that splits a scalar.
 `System.String` cannot hold the resulting malformed byte sequence, so a split

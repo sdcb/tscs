@@ -248,6 +248,14 @@ func RunTSCCheckFormatOracle() []string {
 		verbosity,
 	))
 	emit("truncation.verbosityTruncated", verbosity.Truncated)
+	c.compilerOptions.NoErrorTruncation = core.TSTrue
+	emit("truncation.compilerOptionsNoTruncation", c.TypeToStringEx(
+		largeUnion,
+		nil,
+		baseFlags,
+		nil,
+	))
+	c.compilerOptions.NoErrorTruncation = core.TSUnknown
 	emit("parse.union", c.TypeToString(c.getUnionType([]*Type{
 		c.stringType,
 		c.getStringLiteralType("x"),

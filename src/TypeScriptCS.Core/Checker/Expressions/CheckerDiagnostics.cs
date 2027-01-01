@@ -1,12 +1,12 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream file: internal/checker/checker.go (diagnostics storage, addDiagnostic,
-// addSuggestionDiagnostic, error, and addErrorOrSuggestion).
+// Upstream file: internal/checker/checker.go (truthiness, arithmetic operand,
+// reference/assignment checks, and current-node state). Shared diagnostic storage,
+// factories, and reporting live in Checker/Diagnostics.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: provides expression-slice diagnostic storage and node-based
-// diagnostic construction over the existing AST diagnostic collection and UTF-8 error ranges.
+// Apache-2.0 modifications: expression diagnostics report through the single shared
+// Checker/Diagnostics state and Checker/TypeDisplay formatter.
 
 using System;
-using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
@@ -24,61 +24,8 @@ internal partial class Checker
         Sometimes = Always | Never,
     }
 
-    /// <summary>Stores checker diagnostics reported by the expression slice.</summary>
-    internal DiagnosticsCollection Diagnostics = new();
-
-    /// <summary>Stores checker suggestion diagnostics reported by the expression slice.</summary>
-    internal DiagnosticsCollection SuggestionDiagnostics = new();
-
     /// <summary>Node currently being checked, matching upstream checker state.</summary>
     internal Node? CurrentNode;
-
-    /// <summary>Adds an error diagnostic and returns its canonical collection instance.</summary>
-    internal Diagnostic Error(Node location, Message message, params object?[] args)
-    {
-        return AddDiagnostic(NewDiagnosticForNode(location, message, args));
-    }
-
-    /// <summary>Adds a checker diagnostic and returns its canonical instance.</summary>
-    internal Diagnostic AddDiagnostic(Diagnostic diagnostic) => Diagnostics.Add(diagnostic);
-
-    /// <summary>Adds a suggestion diagnostic and returns its canonical instance.</summary>
-    internal Diagnostic AddSuggestionDiagnostic(Diagnostic diagnostic) =>
-        SuggestionDiagnostics.Add(diagnostic);
-
-    /// <summary>Creates a node diagnostic using the upstream trimmed UTF-8 error range.</summary>
-    internal static Diagnostic NewDiagnosticForNode(
-        Node location,
-        Message message,
-        params object?[]? args)
-    {
-        ArgumentNullException.ThrowIfNull(location);
-        SourceFile? file = AstHelpers.GetSourceFileOfNode(location);
-        if (file is not null)
-        {
-            return AstHelpers.NewDiagnostic(
-                file,
-                TypeScriptCS.Binder.Binder.GetErrorRangeForNode(file, location),
-                message,
-                args);
-        }
-
-        return AstHelpers.NewDiagnostic(null, location.Loc, message, args);
-    }
-
-    /// <summary>Adds an error or suggestion diagnostic without altering the upstream category rules.</summary>
-    internal void AddErrorOrSuggestion(bool isError, Diagnostic diagnostic)
-    {
-        if (isError)
-        {
-            _ = AddDiagnostic(diagnostic);
-            return;
-        }
-
-        Diagnostic suggestion = diagnostic.Clone();
-        suggestion.SetCategory(Category.Suggestion);
-        _ = AddSuggestionDiagnostic(suggestion);
-    }
 
     /// <summary>Reports the upstream syntax-based truthiness errors and returns the operand type.</summary>
     internal Type CheckTruthinessOfType(Type type, Node node)
@@ -216,37 +163,4 @@ internal partial class Checker
         }
     }
 
-    /// <summary>Formats supported primitive types for diagnostic arguments without a full NodeBuilder.</summary>
-    internal string DescribeTypeForDiagnostic(Type type)
-    {
-        if ((type.Flags() & TypeFlags.Union) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            var builder = new StringBuilder();
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (index != 0)
-                {
-                    builder.Append(" | ");
-                }
-
-                builder.Append(DescribeTypeForDiagnostic(types[index]));
-            }
-
-            return builder.ToString();
-        }
-
-        if ((type.Flags() & TypeFlags.Intrinsic) != 0)
-        {
-            return type.AsIntrinsicType().IntrinsicName();
-        }
-
-        if ((type.Flags() & TypeFlags.Literal) != 0)
-        {
-            return ValueToString(type.AsLiteralType().ValueData);
-        }
-
-        throw new NotSupportedException(
-            $"Diagnostic type formatting for kind '{type.Kind()}' requires the full checker printer.");
-    }
 }

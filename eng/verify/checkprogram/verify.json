@@ -1,0 +1,19 @@
+{
+  "assemblyName": "CheckProgramVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/types.go",
+    "compiler/checkerpool.go",
+    "compiler/program.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

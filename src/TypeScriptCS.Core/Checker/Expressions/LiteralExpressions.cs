@@ -251,7 +251,7 @@ internal partial class Checker
                             operand,
                             DiagnosticMessages.Operator0CannotBeAppliedToType1,
                             TypeScriptCS.Scanner.Scanner.TokenToString(expression.Operator),
-                            DescribeTypeForDiagnostic(GetBaseTypeOfLiteralTypeExpression(operandType)));
+                            TypeToString(GetBaseTypeOfLiteralTypeExpression(operandType)));
                     }
 
                     return NumberType!;

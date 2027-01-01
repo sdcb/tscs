@@ -7,8 +7,10 @@
 // Apache-2.0 modifications: ports the basic typeToString pipeline for
 // primitive, literal, union, intersection, array, and tuple types. It retains
 // upstream serialization-depth protection, UTF-8 byte limits, flag mapping,
-// writer configuration, and printer comment policy. Object, symbol, and alias
-// serialization dependencies outside this slice fail explicitly.
+// writer configuration, and printer comment policy. SerializationLevel is
+// shared with Checker/Diagnostics and CompilerOptions with Checker/Program.
+// Object, symbol, and alias serialization dependencies outside this slice fail
+// explicitly.
 
 using System;
 using System.Text;
@@ -24,18 +26,10 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    private const int MaxSerializationLevel = 2;
     private const int DefaultMaximumTruncationLength = 160;
     private const int NoTruncationMaximumTruncationLength = 1_000_000;
 
-    private int _typeDisplaySerializationLevel;
     private TypeDisplayNodeBuilder? _typeDisplayNodeBuilder;
-
-    /// <summary>
-    /// Mirrors the checker-side NoErrorTruncation option for callers that have
-    /// not attached a full CompilerOptions instance to this checker slice.
-    /// </summary>
-    internal Tristate CompilerNoErrorTruncation = Tristate.TSUnknown;
 
     /// <summary>Returns the basic display string for a checker type.</summary>
     internal string TypeToString(Type? type) =>
@@ -52,7 +46,7 @@ internal partial class Checker
         TypeFormatFlags flags,
         VerbosityContext? vc)
     {
-        if (_typeDisplaySerializationLevel >= MaxSerializationLevel)
+        if (SerializationLevel >= MaxSerializationLevel)
         {
             return "?";
         }
@@ -60,7 +54,8 @@ internal partial class Checker
         string newLine = (flags & TypeFormatFlags.MultilineObjectLiterals) != 0 ? "\n" : string.Empty;
         EmitTextWriter writer = WriterImpl.NewTextWriter(newLine, 0);
         bool noTruncation =
-            ((vc is null || vc.MaxTruncationLength == 0) && CompilerNoErrorTruncation == Tristate.TSTrue) ||
+            ((vc is null || vc.MaxTruncationLength == 0) &&
+             CompilerOptions?.NoErrorTruncation == Tristate.TSTrue) ||
             (flags & TypeFormatFlags.NoTruncation) != 0;
         NodeBuilderFlags combinedFlags =
             (NodeBuilderFlags)((uint)flags & (uint)TypeFormatFlags.NodeBuilderFlagsMask) |
@@ -71,7 +66,7 @@ internal partial class Checker
         }
 
         TypeDisplayNodeBuilder nodeBuilder = GetTypeDisplayNodeBuilder();
-        _typeDisplaySerializationLevel++;
+        SerializationLevel++;
         Node? typeNode;
         try
         {
@@ -79,7 +74,7 @@ internal partial class Checker
         }
         finally
         {
-            _typeDisplaySerializationLevel--;
+            SerializationLevel--;
         }
 
         if (typeNode is null)

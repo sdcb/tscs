@@ -887,7 +887,7 @@ internal partial class Checker
         return false;
     }
 
-    private static bool IsConstAssertion(Node node)
+    internal static bool IsConstAssertion(Node node)
     {
         if (node.Kind is not (Kind.AsExpression or Kind.TypeAssertionExpression))
         {

@@ -51,9 +51,10 @@ directory and removed after each run.
   object/mapped/template/conditional/indexed types need the future shared
   symbol-chain, accessibility, member, signature, and specialized node-builder
   slices. They throw explicit `NotSupportedException`s here.
-- The checker-wide `CompilerOptions` binding is not yet available in this
-  worktree; `CompilerNoErrorTruncation` defaults to upstream `TSUnknown`,
-  while `TypeFormatFlags.NoTruncation` is fully exercised.
+- `TypeToStringEx` consumes the shared checker-wide `CompilerOptions` binding;
+  a standalone test checker with no attached options behaves as `TSUnknown`.
+  Both `CompilerOptions.NoErrorTruncation` and `TypeFormatFlags.NoTruncation`
+  are exercised.
 - Go's byte truncation may split a non-ASCII UTF-8 scalar and return malformed
   bytes. The C# string API cannot represent that result, so the verifier tests
   ASCII/default/node-builder cuts and reports the invalid-scalar case as an
