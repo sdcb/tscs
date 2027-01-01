@@ -1,0 +1,20 @@
+{
+  "assemblyName": "PackageJsonVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "tsc",
+  "upstreamFiles": [
+    "packagejson/cache.go",
+    "packagejson/cache_test.go",
+    "packagejson/expected.go",
+    "packagejson/expected_test.go",
+    "packagejson/exportsorimports.go",
+    "packagejson/exportsorimports_test.go",
+    "packagejson/jsonvalue.go",
+    "packagejson/jsonvalue_test.go",
+    "packagejson/packagejson.go",
+    "packagejson/packagejson_test.go",
+    "packagejson/validated.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}

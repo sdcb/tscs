@@ -1,0 +1,32 @@
+{
+  "name": "packagejson-fixture",
+  "version": "1.2.3",
+  "type": "module",
+  "typesVersions": {
+    ">=7.0.0": {
+      "*": ["types/*"],
+      "internal": ["types/internal/*"]
+    }
+  },
+  "imports": {
+    "#fixture": {
+      "types": "./types/fixture.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./index.js"
+    },
+    "./sub": "./sub.js"
+  },
+  "typescript": {
+    "contentMapper": {
+      "extensions": [".astro"],
+      "compilerOptions": ["strict"],
+      "dynamicConfig": true,
+      "outputExtensions": { ".astro": ".js" }
+    }
+  }
+}
