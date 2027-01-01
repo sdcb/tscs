@@ -1798,6 +1798,16 @@ func writeBoundFlowGraphs(w io.Writer, label string, fileNode *ast.Node) {
 		if clause := node.CaseOrDefaultClauseData(); clause != nil {
 			addRoot(clause.FallthroughFlowNode)
 		}
+		switch node.Kind {
+		case ast.KindConstructor:
+			addRoot(node.AsConstructorDeclaration().ReturnFlowNode)
+		case ast.KindFunctionDeclaration:
+			addRoot(node.AsFunctionDeclaration().ReturnFlowNode)
+		case ast.KindFunctionExpression:
+			addRoot(node.AsFunctionExpression().ReturnFlowNode)
+		case ast.KindClassStaticBlockDeclaration:
+			addRoot(node.AsClassStaticBlockDeclaration().ReturnFlowNode)
+		}
 		node.ForEachChild(func(child *ast.Node) bool {
 			visitRoots(child)
 			return false
@@ -1955,6 +1965,92 @@ func writeBoundFiles(w io.Writer) {
 			"    }\n"+
 			"  }\n"+
 			"  return value;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"class-members-flow",
+		"class Box {\n"+
+			"  value = 0;\n"+
+			"  #secret = 1;\n"+
+			"  static count = 0;\n"+
+			"  static #shared = 2;\n"+
+			"  optional?;\n"+
+			"  accessor auto = 3;\n"+
+			"  constructor(public name: any) {\n"+
+			"    this.value = 1;\n"+
+			"  }\n"+
+			"  get current() {\n"+
+			"    return this.value;\n"+
+			"  }\n"+
+			"  set current(next) {\n"+
+			"    this.value = next;\n"+
+			"  }\n"+
+			"  method(arg) {\n"+
+			"    return arg;\n"+
+			"  }\n"+
+			"  #privateMethod() {\n"+
+			"    return this.#secret;\n"+
+			"  }\n"+
+			"  static create() {\n"+
+			"    return new Box();\n"+
+			"  }\n"+
+			"  static {\n"+
+			"    var initialized = 1;\n"+
+			"    initialized = initialized + 1;\n"+
+			"    Box.count++;\n"+
+			"    this.count++;\n"+
+			"  }\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"class-expressions-flow",
+		"const Anonymous = class {\n"+
+			"  value = 1;\n"+
+			"  method(arg) {\n"+
+			"    return arg;\n"+
+			"  }\n"+
+			"};\n"+
+			"const Named = class Inner {\n"+
+			"  #secret = 2;\n"+
+			"  constructor(public name: any) {}\n"+
+			"  get current() {\n"+
+			"    return this.#secret;\n"+
+			"  }\n"+
+			"  static #shared = 3;\n"+
+			"  static create() {\n"+
+			"    return new Inner();\n"+
+			"  }\n"+
+			"};",
+	)
+	writeBoundFile(
+		w,
+		"class-local-scope-flow",
+		"function make() {\n"+
+			"  class Local {\n"+
+			"    value = 1;\n"+
+			"    method(arg) {\n"+
+			"      return arg;\n"+
+			"    }\n"+
+			"  }\n"+
+			"  var instance = new Local();\n"+
+			"  return instance;\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"class-conflicts",
+		"class Conflict {\n"+
+			"  static prototype = 1;\n"+
+			"  #same = 1;\n"+
+			"  #same = 2;\n"+
+			"  get value() {\n"+
+			"    return 1;\n"+
+			"  }\n"+
+			"  get value() {\n"+
+			"    return 2;\n"+
+			"  }\n"+
 			"}",
 	)
 }

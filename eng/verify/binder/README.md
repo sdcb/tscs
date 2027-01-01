@@ -54,6 +54,15 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   conditional expressions, and `&&` conditions. Every reachable flow node is serialized
   with deterministic IDs, flags, AST node kind, single antecedent, and ordered antecedent
   list so joins, back-edges, deduplication, and unreachable branches compare against Go.
+- A real class member file containing instance and static properties, private fields and
+  methods, optional and auto-accessor properties, constructor parameter properties,
+  merged get/set accessors, ordinary methods, and a `static {}` block. Symbol count,
+  locals, container chains, declaration slots, class exports/members, private symbol
+  names, constructor/method/accessor scopes, `this` tracking, and reachable flow graphs
+  compare with Go.
+- Anonymous and named class expressions, local classes inside function-block scopes,
+  class-expression member flow slots, duplicate private members, duplicate accessors,
+  and explicit static `prototype` conflict diagnostics compare against Go's binder.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

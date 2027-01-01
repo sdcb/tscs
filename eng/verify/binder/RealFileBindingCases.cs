@@ -966,6 +966,21 @@ internal static partial class Program
                 AddRoot(NodeAccessors.FlowNodeData(node)?.FlowNode);
                 AddRoot(NodeAccessors.BodyData(node)?.EndFlowNode);
                 AddRoot(NodeAccessors.CaseOrDefaultClauseData(node)?.FallthroughFlowNode);
+                switch (node.Kind)
+                {
+                    case Kind.Constructor:
+                        AddRoot(((ConstructorDeclaration)node).ReturnFlowNode);
+                        break;
+                    case Kind.FunctionDeclaration:
+                        AddRoot(((FunctionDeclaration)node).ReturnFlowNode);
+                        break;
+                    case Kind.FunctionExpression:
+                        AddRoot(((FunctionExpression)node).ReturnFlowNode);
+                        break;
+                    case Kind.ClassStaticBlockDeclaration:
+                        AddRoot(((ClassStaticBlockDeclaration)node).ReturnFlowNode);
+                        break;
+                }
                 node.ForEachChild(child =>
                 {
                     VisitRoots(child);
@@ -1111,6 +1126,93 @@ internal static partial class Program
                 "logical-labeled-flow",
                 BuildControlFlowFile(logicalLabeledText),
                 logicalLabeledText);
+            const string classText =
+                "class Box {\n" +
+                "  value = 0;\n" +
+                "  #secret = 1;\n" +
+                "  static count = 0;\n" +
+                "  static #shared = 2;\n" +
+                "  optional?;\n" +
+                "  accessor auto = 3;\n" +
+                "  constructor(public name: any) {\n" +
+                "    this.value = 1;\n" +
+                "  }\n" +
+                "  get current() {\n" +
+                "    return this.value;\n" +
+                "  }\n" +
+                "  set current(next) {\n" +
+                "    this.value = next;\n" +
+                "  }\n" +
+                "  method(arg) {\n" +
+                "    return arg;\n" +
+                "  }\n" +
+                "  #privateMethod() {\n" +
+                "    return this.#secret;\n" +
+                "  }\n" +
+                "  static create() {\n" +
+                "    return new Box();\n" +
+                "  }\n" +
+                "  static {\n" +
+                "    var initialized = 1;\n" +
+                "    initialized = initialized + 1;\n" +
+                "    Box.count++;\n" +
+                "    this.count++;\n" +
+                "  }\n" +
+                "}";
+            WriteBoundFile("class-members-flow", BuildControlFlowFile(classText), classText);
+            const string classExpressionsText =
+                "const Anonymous = class {\n" +
+                "  value = 1;\n" +
+                "  method(arg) {\n" +
+                "    return arg;\n" +
+                "  }\n" +
+                "};\n" +
+                "const Named = class Inner {\n" +
+                "  #secret = 2;\n" +
+                "  constructor(public name: any) {}\n" +
+                "  get current() {\n" +
+                "    return this.#secret;\n" +
+                "  }\n" +
+                "  static #shared = 3;\n" +
+                "  static create() {\n" +
+                "    return new Inner();\n" +
+                "  }\n" +
+                "};";
+            WriteBoundFile(
+                "class-expressions-flow",
+                BuildControlFlowFile(classExpressionsText),
+                classExpressionsText);
+            const string classLocalScopeText =
+                "function make() {\n" +
+                "  class Local {\n" +
+                "    value = 1;\n" +
+                "    method(arg) {\n" +
+                "      return arg;\n" +
+                "    }\n" +
+                "  }\n" +
+                "  var instance = new Local();\n" +
+                "  return instance;\n" +
+                "}";
+            WriteBoundFile(
+                "class-local-scope-flow",
+                BuildControlFlowFile(classLocalScopeText),
+                classLocalScopeText);
+            const string classConflictsText =
+                "class Conflict {\n" +
+                "  static prototype = 1;\n" +
+                "  #same = 1;\n" +
+                "  #same = 2;\n" +
+                "  get value() {\n" +
+                "    return 1;\n" +
+                "  }\n" +
+                "  get value() {\n" +
+                "    return 2;\n" +
+                "  }\n" +
+                "}";
+            WriteBoundFile(
+                "class-conflicts",
+                BuildControlFlowFile(classConflictsText),
+                classConflictsText);
         }
     }
 
@@ -1263,6 +1365,53 @@ internal static partial class Program
                 return prefix;
             }
 
+            if (PeekKeyword("this"))
+            {
+                var start = _cursor;
+                Expect("this");
+                var keyword = _factory.NewKeywordExpression(Kind.ThisKeyword);
+                SetLocation(keyword, start, _cursor);
+                return keyword;
+            }
+
+            if (PeekKeyword("class"))
+            {
+                return ParseClassExpression();
+            }
+
+            if (PeekKeyword("new"))
+            {
+                var start = _cursor;
+                Expect("new");
+                var expression = ParsePrimary();
+                Expect("(");
+                var arguments = new List<Node>();
+                if (!Peek(")"))
+                {
+                    while (true)
+                    {
+                        arguments.Add(ParseExpression());
+                        if (!TryConsume(","))
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                Expect(")");
+                var argumentList = _factory.NewNodeList(arguments.Count == 0 ? null : arguments.ToArray());
+                argumentList.Loc = new TextRange(expression.End(), _cursor);
+                var expressionNode = _factory.NewNewExpression(expression, null, argumentList);
+                SetLocation(expressionNode, start, _cursor);
+                expression.Parent = expressionNode;
+                foreach (var argument in arguments)
+                {
+                    argument.Parent = expressionNode;
+                }
+
+                return expressionNode;
+            }
+
             return _cursor < _text.Length && char.IsDigit(_text[_cursor])
                 ? ParseNumber()
                 : ParseIdentifier();
@@ -1274,6 +1423,17 @@ internal static partial class Program
             while (true)
             {
                 SkipTrivia();
+                if (TryConsume("."))
+                {
+                    var member = ParseMemberName();
+                    var access = _factory.NewPropertyAccessExpression(left, null, member, NodeFlags.None);
+                    SetLocation(access, left.Pos(), member.End());
+                    left.Parent = access;
+                    member.Parent = access;
+                    left = access;
+                    continue;
+                }
+
                 if (minPrecedence <= 1 && Peek("?"))
                 {
                     var questionStart = _cursor;
@@ -1465,6 +1625,374 @@ internal static partial class Program
             return block;
         }
 
+        private Node ParseMemberName()
+        {
+            SkipTrivia();
+            if (_cursor < _text.Length && _text[_cursor] == '#')
+            {
+                var start = _cursor;
+                _cursor++;
+                while (_cursor < _text.Length &&
+                    (char.IsLetterOrDigit(_text[_cursor]) || _text[_cursor] == '_' || _text[_cursor] == '$'))
+                {
+                    _cursor++;
+                }
+
+                var privateIdentifier = _factory.NewPrivateIdentifier(_text[start.._cursor]);
+                SetLocation(privateIdentifier, start, _cursor);
+                return privateIdentifier;
+            }
+
+            return ParseIdentifier();
+        }
+
+        private ModifierList? ParseModifiers()
+        {
+            var start = _cursor;
+            var nodes = new List<Node>();
+            while (true)
+            {
+                Kind tokenKind;
+                string text;
+                if (PeekKeyword("static"))
+                {
+                    tokenKind = Kind.StaticKeyword;
+                    text = "static";
+                }
+                else if (PeekKeyword("accessor"))
+                {
+                    tokenKind = Kind.AccessorKeyword;
+                    text = "accessor";
+                }
+                else if (PeekKeyword("public"))
+                {
+                    tokenKind = Kind.PublicKeyword;
+                    text = "public";
+                }
+                else
+                {
+                    break;
+                }
+
+                var tokenStart = _cursor;
+                Expect(text);
+                var token = _factory.NewToken(tokenKind);
+                SetLocation(token, tokenStart, _cursor);
+                nodes.Add(token);
+            }
+
+            if (nodes.Count == 0)
+            {
+                return null;
+            }
+
+            var modifiers = _factory.NewModifierList(nodes.ToArray());
+            modifiers.Loc = new TextRange(start, _cursor);
+            return modifiers;
+        }
+
+        private Node ParseType()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (!PeekKeyword("any"))
+            {
+                throw new InvalidOperationException("Only 'any' type is supported in flow class fixture.");
+            }
+
+            Expect("any");
+            var type = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            SetLocation(type, start, _cursor);
+            return type;
+        }
+
+        private NodeList ParseParameters()
+        {
+            var open = _cursor;
+            Expect("(");
+            var parameters = new List<Node>();
+            while (!Peek(")"))
+            {
+                var parameterStart = _cursor;
+                var modifiers = ParseModifiers();
+                var name = ParseIdentifier();
+                Node? question = null;
+                if (TryConsume("?"))
+                {
+                    question = _factory.NewToken(Kind.QuestionToken);
+                    SetLocation(question, _cursor - 1, _cursor);
+                    question.Parent = null;
+                }
+
+                Node? type = null;
+                if (TryConsume(":"))
+                {
+                    type = ParseType();
+                }
+
+                Node? initializer = null;
+                if (TryConsume("="))
+                {
+                    initializer = ParseExpression();
+                }
+
+                var parameter = _factory.NewParameterDeclaration(
+                    modifiers,
+                    null,
+                    name,
+                    question,
+                    type,
+                    initializer);
+                SetLocation(parameter, parameterStart, _cursor);
+                name.Parent = parameter;
+                if (question is not null)
+                {
+                    question.Parent = parameter;
+                }
+
+                if (type is not null)
+                {
+                    type.Parent = parameter;
+                }
+
+                if (initializer is not null)
+                {
+                    initializer.Parent = parameter;
+                }
+
+                if (modifiers is not null)
+                {
+                    foreach (var token in modifiers.Nodes ?? [])
+                    {
+                        token.Parent = parameter;
+                    }
+                }
+
+                parameters.Add(parameter);
+                if (!TryConsume(","))
+                {
+                    break;
+                }
+            }
+
+            var close = _cursor;
+            Expect(")");
+            var list = _factory.NewNodeList(parameters.Count == 0 ? null : parameters.ToArray());
+            list.Loc = new TextRange(open + 1, close);
+            return list;
+        }
+
+        private Node ParseClassElement()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (PeekKeyword("static"))
+            {
+                var savedCursor = _cursor;
+                Expect("static");
+                if (Peek("{"))
+                {
+                    var body = ParseBlock();
+                    var staticBlock = _factory.NewClassStaticBlockDeclaration(null, body);
+                    SetLocation(staticBlock, start, body.End());
+                    body.Parent = staticBlock;
+                    return staticBlock;
+                }
+
+                _cursor = savedCursor;
+            }
+
+            var modifiers = ParseModifiers();
+            if (PeekKeyword("get") || PeekKeyword("set"))
+            {
+                var isGet = PeekKeyword("get");
+                Expect(isGet ? "get" : "set");
+                var name = ParseMemberName();
+                var parameters = ParseParameters();
+                var body = ParseBlock();
+                var accessor = isGet
+                    ? _factory.NewGetAccessorDeclaration(modifiers, name, null, parameters, null, null, body)
+                    : _factory.NewSetAccessorDeclaration(modifiers, name, null, parameters, null, null, body);
+                SetLocation(accessor, start, body.End());
+                name.Parent = accessor;
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = accessor;
+                }
+
+                body.Parent = accessor;
+                if (modifiers is not null)
+                {
+                    foreach (var token in modifiers.Nodes ?? [])
+                    {
+                        token.Parent = accessor;
+                    }
+                }
+
+                return accessor;
+            }
+
+            if (PeekKeyword("constructor"))
+            {
+                Expect("constructor");
+                var parameters = ParseParameters();
+                var body = ParseBlock();
+                var constructor = _factory.NewConstructorDeclaration(modifiers, null, parameters, null, null, body);
+                SetLocation(constructor, start, body.End());
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = constructor;
+                }
+
+                body.Parent = constructor;
+                if (modifiers is not null)
+                {
+                    foreach (var token in modifiers.Nodes ?? [])
+                    {
+                        token.Parent = constructor;
+                    }
+                }
+
+                return constructor;
+            }
+
+            var memberName = ParseMemberName();
+            if (Peek("("))
+            {
+                var parameters = ParseParameters();
+                var body = ParseBlock();
+                var method = _factory.NewMethodDeclaration(
+                    modifiers,
+                    null,
+                    memberName,
+                    null,
+                    null,
+                    parameters,
+                    null,
+                    null,
+                    body);
+                SetLocation(method, start, body.End());
+                memberName.Parent = method;
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = method;
+                }
+
+                body.Parent = method;
+                if (modifiers is not null)
+                {
+                    foreach (var token in modifiers.Nodes ?? [])
+                    {
+                        token.Parent = method;
+                    }
+                }
+
+                return method;
+            }
+
+            Node? postfixToken = null;
+            if (TryConsume("?"))
+            {
+                postfixToken = _factory.NewToken(Kind.QuestionToken);
+                SetLocation(postfixToken, _cursor - 1, _cursor);
+            }
+
+            Node? type = null;
+            if (TryConsume(":"))
+            {
+                type = ParseType();
+            }
+
+            Node? initializer = null;
+            if (TryConsume("="))
+            {
+                initializer = ParseExpression();
+            }
+
+            Expect(";");
+            var property = _factory.NewPropertyDeclaration(
+                modifiers,
+                memberName,
+                postfixToken,
+                type,
+                initializer);
+            SetLocation(property, start, _cursor);
+            memberName.Parent = property;
+            if (postfixToken is not null)
+            {
+                postfixToken.Parent = property;
+            }
+
+            if (type is not null)
+            {
+                type.Parent = property;
+            }
+
+            if (initializer is not null)
+            {
+                initializer.Parent = property;
+            }
+
+            if (modifiers is not null)
+            {
+                foreach (var token in modifiers.Nodes ?? [])
+                {
+                    token.Parent = property;
+                }
+            }
+
+            return property;
+        }
+
+        private Node ParseClassDeclaration()
+        {
+            return ParseClassDeclarationOrExpression(Kind.ClassDeclaration);
+        }
+
+        private Node ParseClassExpression()
+        {
+            return ParseClassDeclarationOrExpression(Kind.ClassExpression);
+        }
+
+        private Node ParseClassDeclarationOrExpression(Kind kind)
+        {
+            var start = _cursor;
+            Expect("class");
+            Node? name = null;
+            if (kind == Kind.ClassDeclaration || !Peek("{"))
+            {
+                name = ParseIdentifier();
+            }
+
+            var open = _cursor;
+            Expect("{");
+            var members = new List<Node>();
+            while (!Peek("}"))
+            {
+                members.Add(ParseClassElement());
+            }
+
+            var close = _cursor;
+            Expect("}");
+            var memberList = _factory.NewNodeList(members.Count == 0 ? null : members.ToArray());
+            memberList.Loc = new TextRange(open + 1, close);
+            var declaration = kind == Kind.ClassDeclaration
+                ? _factory.NewClassDeclaration(null, name, null, null, memberList)
+                : _factory.NewClassExpression(null, name, null, null, memberList);
+            SetLocation(declaration, start, close + 1);
+            if (name is not null)
+            {
+                name.Parent = declaration;
+            }
+
+            foreach (var member in members)
+            {
+                member.Parent = declaration;
+            }
+
+            return declaration;
+        }
+
         private Node ParseFunction()
         {
             var start = _cursor;
@@ -1516,6 +2044,11 @@ internal static partial class Program
         {
             SkipTrivia();
             var start = _cursor;
+            if (PeekKeyword("class"))
+            {
+                return ParseClassDeclaration();
+            }
+
             if (PeekKeyword("function"))
             {
                 return ParseFunction();

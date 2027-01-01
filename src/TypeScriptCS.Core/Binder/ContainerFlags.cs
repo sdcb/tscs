@@ -140,7 +140,7 @@ internal sealed partial class Binder
         }
     }
 
-    private static bool IsObjectLiteralOrClassExpressionMethodOrAccessor(Node node)
+    internal static bool IsObjectLiteralOrClassExpressionMethodOrAccessor(Node node)
     {
         return (node.Kind == Kind.MethodDeclaration || node.Kind == Kind.GetAccessor || node.Kind == Kind.SetAccessor) &&
             node.Parent is not null &&

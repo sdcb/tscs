@@ -37,6 +37,12 @@ internal sealed partial class Binder
             parent.Kind == Kind.Constructor;
     }
 
+    internal static bool IsAutoAccessorPropertyDeclaration(Node node)
+    {
+        return node.Kind == Kind.PropertyDeclaration &&
+            HasSyntacticModifier(node, ModifierFlags.Accessor);
+    }
+
     internal static bool IsIdentifierName(Node node)
     {
         var parent = node.Parent;

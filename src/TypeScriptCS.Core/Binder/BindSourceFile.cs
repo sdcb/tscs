@@ -193,6 +193,38 @@ internal sealed partial class Binder
                 DeclareSymbolAndAddToSymbolTable(node, SymbolFlags.Constructor, SymbolFlags.None);
                 break;
 
+            case Kind.PropertyDeclaration:
+            case Kind.PropertySignature:
+                BindPropertyWorker(node);
+                break;
+
+            case Kind.MethodDeclaration:
+            case Kind.MethodSignature:
+                BindPropertyOrMethodOrAccessor(
+                    node,
+                    SymbolFlags.Method | GetOptionalSymbolFlagForNode(node),
+                    IsObjectLiteralMethod(node) ? SymbolFlags.Value : SymbolFlags.MethodExcludes);
+                break;
+
+            case Kind.GetAccessor:
+                BindPropertyOrMethodOrAccessor(
+                    node,
+                    SymbolFlags.GetAccessor,
+                    SymbolFlags.GetAccessorExcludes);
+                break;
+
+            case Kind.SetAccessor:
+                BindPropertyOrMethodOrAccessor(
+                    node,
+                    SymbolFlags.SetAccessor,
+                    SymbolFlags.SetAccessorExcludes);
+                break;
+
+            case Kind.ClassExpression:
+            case Kind.ClassDeclaration:
+                BindClassLikeDeclaration(node);
+                break;
+
             case Kind.FunctionType:
             case Kind.ConstructorType:
                 BindFunctionOrConstructorType(node);
@@ -254,19 +286,11 @@ internal sealed partial class Binder
                 BindSourceFileIfExternalModule();
                 break;
 
-            case Kind.PropertyDeclaration:
-            case Kind.PropertySignature:
             case Kind.PropertyAssignment:
             case Kind.ShorthandPropertyAssignment:
             case Kind.EnumMember:
-            case Kind.MethodDeclaration:
-            case Kind.MethodSignature:
-            case Kind.GetAccessor:
-            case Kind.SetAccessor:
             case Kind.FunctionExpression:
             case Kind.ArrowFunction:
-            case Kind.ClassExpression:
-            case Kind.ClassDeclaration:
             case Kind.ModuleDeclaration:
             case Kind.JSTypeAliasDeclaration:
             case Kind.JsxAttributes:

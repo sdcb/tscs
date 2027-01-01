@@ -35,6 +35,14 @@ The current slice covers:
 - Function-body control flow: `if`/`else`, `while`, `do`, `for`, `for-in`/`for-of`,
   labeled statements, break/continue targets, return/throw termination, conditional and
   logical expressions, fold/goto flow graphs, loop back-edges, and post-branch joins.
+- Class-like declarations, properties, methods, get/set accessors, constructors,
+  auto-accessor properties, optional members, private `#name` symbols, computed anonymous
+  members, constructor parameter properties, and `prototype` symbol creation or conflict
+  reporting. Static members bind into class exports, instance members into class members,
+  and class methods/accessors publish the current flow slot. Class static blocks and class
+  member bodies bind through real container scopes, locals, return targets, and flow graphs;
+  anonymous and named class expressions bind without leaking a class-expression name into
+  the enclosing declaration table.
 
 ## Core contract
 
@@ -46,16 +54,16 @@ Upstream `Node.Expression`/optional-chain/parenthesis helpers now come from
 
 Remaining binder coverage still needs:
 
-- Shared AST utilities still used by the remaining binder:
-  `IsObjectLiteralOrClassExpressionMethodOrAccessor`, `IsNullishCoalesce`, and
+- Shared AST utilities still used by the remaining binder: `IsNullishCoalesce` and
   `IsPrologueDirective`/`FindUseStrictPrologue`.
 - Core `Scanner.GetErrorRangeForNode`/`DeclarationNameToString` promotion and the eager-JSDoc
   origin lookup for reparsed `satisfies` expressions. Declaration-name, modifier, and ordinary
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
-- Binding slices not yet ported: JavaScript/CommonJS/expando deferred binding, classes,
-  properties/methods/accessors, module/namespace declarations, try/catch/finally,
-  switch/case control flow, optional-chain flow, and JSDoc type-alias deferral.
+- Binding slices not yet ported: JavaScript/CommonJS/expando and this-property assignment
+  binding, object-literal property assignments, module/namespace declarations,
+  try/catch/finally, switch/case control flow, optional-chain flow, and JSDoc type-alias
+  deferral.
 
 Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
 incorrect symbol or flow graph.
