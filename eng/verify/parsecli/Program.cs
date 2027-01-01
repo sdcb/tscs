@@ -136,7 +136,7 @@ internal static class Program
             "  4  parser slice is not supported for this input",
             "The TypeScript compiler is not implemented in this preview build.",
             "Lexical scanning is available only through --scan <file>.",
-            "Parsing, type checking, emit, project loading, and watch mode are unavailable.",
+            "Type checking, emit, project references, and watch mode are unavailable.",
             "The --parse preview produces syntax trees only; it does not type-check or emit code.",
         ];
         foreach (string fragment in requiredHelpFragments)

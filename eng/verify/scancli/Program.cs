@@ -109,7 +109,7 @@ internal static class Program
             "  2  invalid or unsupported invocation",
             "The TypeScript compiler is not implemented in this preview build.",
             "Lexical scanning is available only through --scan <file>.",
-            "Parsing, type checking, emit, project loading, and watch mode are unavailable.",
+            "Type checking, emit, project references, and watch mode are unavailable.",
         ];
         foreach (string fragment in requiredHelpFragments)
         {

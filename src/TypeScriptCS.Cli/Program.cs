@@ -53,8 +53,13 @@ internal static class Program
             return RunParseCommand(args);
         }
 
+        if (args.Length > 0 && (args[0] == "--listFilesOnly" || args[0] == "-p"))
+        {
+            return ListFilesCommand.Run(args);
+        }
+
         Console.Error.WriteLine("tscs: this preview does not implement compiling TypeScript.");
-        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', and 'tscs --parse <file>' are supported; all other invocations fail closed.");
+        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', and 'tscs --listFilesOnly -p <config-file>' are supported; all other invocations fail closed.");
         return UnsupportedInvocationExitCode;
     }
 
@@ -336,6 +341,7 @@ internal static class Program
         Console.Out.WriteLine("  tscs --version");
         Console.Out.WriteLine("  tscs --scan <file>");
         Console.Out.WriteLine("  tscs --parse <file>");
+        Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Lexical preview:");
         Console.Out.WriteLine("  --scan <file>  Tokenize one UTF-8 source file and write NDJSON to stdout.");
@@ -352,17 +358,28 @@ internal static class Program
         Console.Out.WriteLine("                 also contains scriptKind. Diagnostics follow in emission order.");
         Console.Out.WriteLine("                 Offsets are half-open UTF-8 byte offsets and flags is the unsigned uint value.");
         Console.Out.WriteLine();
+        Console.Out.WriteLine("Project file listing:");
+        Console.Out.WriteLine("  --listFilesOnly -p <config-file>");
+        Console.Out.WriteLine("                 Load one tsconfig through the source-loading program graph and write each");
+        Console.Out.WriteLine("                 loaded file path, one per line, in Go CLI order: bundled libraries first,");
+        Console.Out.WriteLine("                 then source dependencies and roots. Configuration and syntax diagnostics");
+        Console.Out.WriteLine("                 are written to stdout before the file list.");
+        Console.Out.WriteLine("                 This reports the source-loading stage only; it does not type-check or emit.");
+        Console.Out.WriteLine("                 Unsupported graph features fail explicitly and never report success.");
+        Console.Out.WriteLine();
         Console.Out.WriteLine("Exit codes:");
         Console.Out.WriteLine("  0  success");
-        Console.Out.WriteLine("  1  input or output error");
-        Console.Out.WriteLine("  2  invalid or unsupported invocation");
+        Console.Out.WriteLine("  1  input or output error, or --listFilesOnly completed with diagnostics");
+        Console.Out.WriteLine("  2  invalid or unsupported invocation, or project configuration read error");
         Console.Out.WriteLine("  3  parsing completed with error diagnostics");
         Console.Out.WriteLine("  4  parser slice is not supported for this input");
+        Console.Out.WriteLine("  5  --listFilesOnly source-loading feature is not supported");
         Console.Out.WriteLine();
         Console.Out.WriteLine("The TypeScript compiler is not implemented in this preview build.");
         Console.Out.WriteLine("Lexical scanning is available only through --scan <file>.");
-        Console.Out.WriteLine("Full compiler support is unavailable. Parsing, type checking, emit, project loading, and watch mode are unavailable.");
+        Console.Out.WriteLine("Full compiler support is unavailable. Type checking, emit, project references, and watch mode are unavailable.");
         Console.Out.WriteLine("The --parse preview produces syntax trees only; it does not type-check or emit code.");
+        Console.Out.WriteLine("The --listFilesOnly preview reports source loading only; it does not type-check or emit code.");
         Console.Out.WriteLine("Compilation invocations remain unsupported and exit with code 2.");
     }
 }

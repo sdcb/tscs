@@ -1,0 +1,23 @@
+{
+  "assemblyName": "ListFilesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "../cmd/tsc/main.go",
+    "../cmd/tsc/sys.go",
+    "bundled/libs/lib.es2022.full.d.ts",
+    "compiler/program.go",
+    "execute/tsc.go",
+    "execute/tsc/emit.go",
+    "diagnosticwriter/diagnosticwriter.go"
+  ],
+  "upstreamDirectories": [
+    ".",
+    "../cmd/tsc"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "supportsAot": true
+}
