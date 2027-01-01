@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>TypeScriptCS.Comments.Verify</AssemblyName>
+    <RootNamespace>TypeScriptCS.Comments.Verify</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CoreRoot>../../../src/TypeScriptCS.Core</CoreRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(CoreRoot)/**/*.cs"
+             Exclude="$(CoreRoot)/Bundled/**;$(CoreRoot)/bin/**;$(CoreRoot)/obj/**"
+             Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../../../scan/src/TypeScriptCS.Core/Scanner/*.cs"
+             Condition="!Exists('$(CoreRoot)/Scanner/Scanner.cs')"
+             Link="Scanner/%(Filename)%(Extension)" />
+    <Compile Include="../../../../scan/src/TypeScriptCS.Core/Ast/Comments.cs"
+             Condition="!Exists('$(CoreRoot)/Ast/Comments.cs')"
+             Link="Ast/Comments.cs" />
+    <Compile Include="../../../../strings/src/TypeScriptCS.Core/StringUtil/*.cs"
+             Condition="!Exists('$(CoreRoot)/StringUtil/Util.cs')"
+             Link="StringUtil/%(Filename)%(Extension)" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+
+</Project>
