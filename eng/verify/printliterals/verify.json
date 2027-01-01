@@ -1,0 +1,17 @@
+{
+  "assemblyName": "PrintLiteralsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "printer/utilities.go",
+    "printer/printer.go",
+    "printer/emitcontext.go",
+    "printer/emitflags.go",
+    "parser/parser.go",
+    "scanner/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
