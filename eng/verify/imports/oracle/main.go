@@ -52,6 +52,8 @@ type response struct {
 	Statements       []*snapshot          `json:"statements"`
 	ParseDiagnostics []diagnosticSnapshot `json:"parseDiagnostics"`
 	JSDiagnostics    []diagnosticSnapshot `json:"jsDiagnostics"`
+	JsDocs           []*snapshot          `json:"jsDocs"`
+	JSDocDiagnostics []diagnosticSnapshot `json:"jsDocDiagnostics"`
 }
 
 func main() {
@@ -93,6 +95,7 @@ func run(item request) response {
 		Statements:       make([]*snapshot, 0, len(source.Statements.Nodes)),
 		ParseDiagnostics: snapshotDiagnostics(source.Diagnostics()),
 		JSDiagnostics:    snapshotDiagnostics(source.JSDiagnostics()),
+		JSDocDiagnostics: snapshotDiagnostics(source.JSDocDiagnostics()),
 	}
 	for _, diagnostic := range source.Diagnostics() {
 		result.DiagnosticCodes = append(result.DiagnosticCodes, int(diagnostic.Code()))
@@ -101,7 +104,14 @@ func run(item request) response {
 		result.Statements = append(result.Statements, capture(statement))
 	}
 	if len(source.Statements.Nodes) != 0 {
-		result.Statement = capture(source.Statements.Nodes[0])
+		first := source.Statements.Nodes[0]
+		result.Statement = capture(first)
+		if jsdocs := first.EagerJSDoc(source); jsdocs != nil {
+			result.JsDocs = make([]*snapshot, 0, len(jsdocs))
+			for _, doc := range jsdocs {
+				result.JsDocs = append(result.JsDocs, capture(doc))
+			}
+		}
 	}
 	return result
 }
@@ -135,7 +145,7 @@ func capture(node *ast.Node) *snapshot {
 		result.TokenFlags = int(literal.TokenFlags)
 	}
 	switch node.Kind {
-	case ast.KindIdentifier:
+	case ast.KindIdentifier, ast.KindJSDocText, ast.KindJSDocLink, ast.KindJSDocLinkCode, ast.KindJSDocLinkPlain:
 		text := node.Text()
 		result.Text = &text
 	case ast.KindImportClause:

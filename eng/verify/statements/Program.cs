@@ -9,6 +9,7 @@ using System.Text.Json;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
+using TypeScriptCS.TsPath;
 
 namespace StatementsVerifier;
 
@@ -41,6 +42,7 @@ internal static class Program
         S(StatementEntry.Return, "return\tvalue;"),
         S(StatementEntry.Return, "/** docs */ return value;"),
         S(StatementEntry.Return, "/** @deprecated */ return;"),
+        S(StatementEntry.Return, "/** @see Other */ return;", eagerJSDoc: true),
         S(StatementEntry.With, "with (x) y;"),
         S(StatementEntry.With, "with (a && b) y = 1;"),
         S(StatementEntry.Switch, "switch (x) {}"),
@@ -104,7 +106,7 @@ internal static class Program
             Console.Out.WriteLine(
                 $"PASS statements: {Sources.Length} direct-method Go-oracle AST comparisons ({verifiedNodeCount} nodes), "
                 + $"{DiagnosticSources.Length} Go-oracle diagnostic-sequence and recovered-AST comparisons, "
-                + "and return/block/context/method integration checks");
+                + "and return/block/context/method/eager JSDoc integration checks");
             return 0;
         }
         catch (Exception exception)
@@ -114,9 +116,9 @@ internal static class Program
         }
     }
 
-    private static StatementFixture S(StatementEntry entry, string source)
+    private static StatementFixture S(StatementEntry entry, string source, bool eagerJSDoc = false)
     {
-        return new StatementFixture(entry, source);
+        return new StatementFixture(entry, source, eagerJSDoc);
     }
 
     private static DiagnosticFixture D(StatementEntry entry, string source)
@@ -320,7 +322,19 @@ internal static class Program
                 + $" {throwMissingSemicolon}");
 
         Parser eagerJsDoc = NewInitializedParser("/** @see Other */ return;");
-        ExpectNotSupported(eagerJsDoc.ParseReturnStatement, "Eager JSDoc parsing");
+        var eagerReturn = (ReturnStatement)eagerJsDoc.ParseReturnStatement();
+        Require(eagerJsDoc.Token == Kind.EndOfFile, "eager JSDoc return must end at EOF");
+        Require(eagerReturn.Kind == Kind.ReturnStatement, "eager JSDoc return kind");
+        Require(eagerReturn.Parent is null, "direct eager JSDoc return parent");
+        Require(
+            (eagerReturn.Flags & NodeFlags.HasJSDoc) != 0,
+            "eager JSDoc return must carry HasJSDoc");
+        Require(
+            (eagerReturn.Flags & NodeFlags.PossiblyContainsDeprecatedTag) == 0,
+            "eager @see JSDoc return must not carry a deprecated flag");
+        Require(eagerJsDoc.JSDocInfoCount == 1, "eager JSDoc return must record one JSDoc attachment entry");
+        Require(eagerJsDoc.ParseDiagnostics.Count == 0, "eager JSDoc return must not record parse diagnostics");
+        Require(eagerJsDoc.JSDocDiagnostics.Count == 0, "eager JSDoc return must not record JSDoc diagnostics");
     }
 
     private static Node ParseByEntry(Parser parser, StatementEntry entry)
@@ -390,10 +404,72 @@ internal static class Program
                     $"AST node {index} differs for `{source}`:{Environment.NewLine}Go={expected[index]}{Environment.NewLine}C#={actual[index]}");
             }
 
+            if (fixture.EagerJSDoc)
+            {
+                VerifyEagerJSDocOracle(response, sourceIndex, source);
+            }
+
             totalNodes += actual.Count;
         }
 
         return totalNodes;
+    }
+
+    private static void VerifyEagerJSDocOracle(OracleResponse response, int sourceIndex, string source)
+    {
+        var parseOptions = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath("/oracle/input.ts"),
+            PathKey = new PathKey("/oracle/input.ts"),
+        };
+        SourceFile file = Parser.ParseSourceFile(parseOptions, source, ScriptKind.TS);
+        Require((file.Diagnostics()?.Length ?? 0) == 0, $"eager JSDoc source `{source}` produced C# parse diagnostics");
+        Node[] statements = file.Statements?.Nodes ?? [];
+        Require(statements.Length == 1, $"eager JSDoc source `{source}` must produce one statement");
+        Node statement = statements[0];
+        Require(
+            (statement.Flags & NodeFlags.HasJSDoc) != 0,
+            $"eager JSDoc source `{source}` statement must carry HasJSDoc");
+        Node[]? docs = file.ResolveJSDoc(statement);
+        Require(docs is not null && docs.Length > 0, $"eager JSDoc source `{source}` must cache JSDoc nodes");
+        Node[] resolvedDocs = docs!;
+        Require(
+            ReferenceEquals(resolvedDocs, file.ResolveJSDoc(statement)),
+            $"eager JSDoc source `{source}` must preserve JSDoc cache identity");
+
+        var actualDocs = new List<OracleNode>();
+        foreach (Node doc in resolvedDocs)
+        {
+            Require(
+                ReferenceEquals(doc.Parent, statement),
+                $"eager JSDoc source `{source}` JSDoc root must point to its statement");
+            WalkActual(doc, actualDocs);
+        }
+
+        OracleNode[] expectedDocs = response.JsDocs[sourceIndex];
+        Require(
+            actualDocs.Count == expectedDocs.Length,
+            $"eager JSDoc node count mismatch for `{source}`: Go={expectedDocs.Length}, C#={actualDocs.Count}");
+        for (int index = 0; index < expectedDocs.Length; index++)
+        {
+            Require(
+                expectedDocs[index] == actualDocs[index],
+                $"eager JSDoc node {index} differs for `{source}`:{Environment.NewLine}Go={expectedDocs[index]}{Environment.NewLine}C#={actualDocs[index]}");
+        }
+
+        OracleDiagnostic[] actualDiagnostics = (file.JSDocDiagnostics() ?? [])
+            .Select(diagnostic => new OracleDiagnostic(
+                diagnostic.Pos(),
+                diagnostic.End(),
+                diagnostic.Code(),
+                diagnostic.ToString()))
+            .ToArray();
+        OracleDiagnostic[] expectedDiagnostics = response.JsDocDiagnostics[sourceIndex];
+        Require(
+            actualDiagnostics.SequenceEqual(expectedDiagnostics),
+            $"eager JSDoc diagnostics mismatch for `{source}`:{Environment.NewLine}"
+                + $"Go={FormatDiagnostics(expectedDiagnostics)}{Environment.NewLine}"
+                + $"C#={FormatDiagnostics(actualDiagnostics)}");
     }
 
     private static void VerifyDiagnosticParity(OracleResponse response, int diagnosticOffset)
@@ -564,6 +640,18 @@ internal static class Program
                 rawText = templateLiteral.RawText;
                 tokenFlags = (int)templateLiteral.TokenFlags;
                 templateFlags = (int)templateLiteral.TemplateFlags;
+                break;
+            case JSDocText jsdocText:
+                text = NodeAccessors.Text(jsdocText);
+                break;
+            case JSDocLink jsdocLink:
+                text = NodeAccessors.Text(jsdocLink);
+                break;
+            case JSDocLinkCode jsdocLinkCode:
+                text = NodeAccessors.Text(jsdocLinkCode);
+                break;
+            case JSDocLinkPlain jsdocLinkPlain:
+                text = NodeAccessors.Text(jsdocLinkPlain);
                 break;
             case Block block:
                 multiLine = block.MultiLine;
@@ -753,23 +841,6 @@ internal static class Program
         return node ?? throw new InvalidDataException("Expected a non-null AST node.");
     }
 
-    private static void ExpectNotSupported(Func<Node> action, string messageFragment)
-    {
-        try
-        {
-            _ = action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(messageFragment, StringComparison.Ordinal),
-                $"Expected NotSupportedException containing `{messageFragment}`, got `{exception.Message}`");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected NotSupportedException containing `{messageFragment}`.");
-    }
-
     private static void Require(bool condition, string message)
     {
         if (!condition)
@@ -792,13 +863,17 @@ internal static class Program
         Debugger,
     }
 
-    private sealed record StatementFixture(StatementEntry Entry, string Source);
+    private sealed record StatementFixture(StatementEntry Entry, string Source, bool EagerJSDoc = false);
 
     private sealed record DiagnosticFixture(StatementEntry Entry, string Source);
 
     private sealed record OracleRequest(string[] Sources);
 
-    private sealed record OracleResponse(OracleNode[][] Trees, OracleDiagnostic[][] Diagnostics);
+    private sealed record OracleResponse(
+        OracleNode[][] Trees,
+        OracleDiagnostic[][] Diagnostics,
+        OracleNode[][] JsDocs,
+        OracleDiagnostic[][] JsDocDiagnostics);
 
     private sealed record OracleNode(
         short Kind,

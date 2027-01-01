@@ -34,8 +34,12 @@ run through the real `ParseSourceFile` entry and compare recovered statement
 ASTs plus the ordered production parse diagnostics (code, UTF-8 start, and end)
 against Go; cases cover missing/double commas, missing semicolons and `from`
 clauses, invalid bindings, multiple diagnostics per statement, and multi-byte
-offsets. Remaining out-of-slice forms such as import attributes/assertions,
-eager JSDoc, and export type aliases fail with `NotSupportedException`.
+offsets. Eager JSDoc fixtures cover TypeScript `@see` declarations, JavaScript
+plain descriptions, and an eagerly reported JSDoc diagnostic; the verifier
+compares their production statement ASTs, eager JSDoc attachment count, cached
+JSDoc node trees, and JSDoc diagnostics with Go. Remaining out-of-slice forms
+such as import attributes/assertions and export type aliases fail with
+`NotSupportedException`.
 
 From the repository root:
 

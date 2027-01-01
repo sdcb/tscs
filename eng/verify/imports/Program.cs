@@ -70,6 +70,7 @@ internal static class Program
         new("import-equals-simple-entity", "import alias = Namespace;"),
         new("import-equals-await", "import await = require(\"./module\");"),
         new("import-equals-jsdoc", "/** @deprecated */\nimport value = require(\"./module\");"),
+        new("eager-jsdoc-import", "/** @see other */\nimport value from \"./module\";", EagerJSDoc: true),
         new("import-equals-asi", "import value = require(\"./module\")\n"),
         new("import-equals-require-expression", "import value = require(getModule());"),
         new("import-expression-specifier", "import value from getModule();"),
@@ -97,6 +98,7 @@ internal static class Program
         Export("export-utf8", "/* 导出 */\nexport { café as 世界 } from \"./模块\";"),
         Export("export-jsdoc-declaration", "/** @deprecated */\nexport { value };"),
         Export("export-jsdoc-specifier", "export { /** @deprecated */ value };"),
+        Export("eager-jsdoc-export", "/** @see other */\nexport { value };", eagerJSDoc: true),
         Export("export-comments", "export /*a*/ { alpha /*b*/, beta as gamma } /*c*/ from /*d*/ \"./module\" /*e*/; // tail\n"),
         Export("export-asi-eof", "export { alpha } from \"./module\"\n"),
         Export("export-under-ambient", "declare export { value };"),
@@ -125,6 +127,13 @@ internal static class Program
         new("js-export-type", "export type { Alpha };", ScriptKind.JS, ParsedStatementKind.Export),
         new("js-export-equals", "export = value;", ScriptKind.JS, ParsedStatementKind.Export),
         new("js-import-equals", "import value = require(\"./module\");", ScriptKind.JS, ParsedStatementKind.Import),
+        new("js-eager-jsdoc-import", "/** docs */\nimport value from \"./module.js\";", ScriptKind.JS, EagerJSDoc: true),
+        new("js-eager-jsdoc-export", "/** docs */\nexport { value };", ScriptKind.JS, ParsedStatementKind.Export, EagerJSDoc: true),
+        new(
+            "js-eager-jsdoc-diagnostic",
+            "/** @type {string}\n * @type {number}\n */\nimport value from \"./module.js\";",
+            ScriptKind.JS,
+            EagerJSDoc: true),
     ];
 
     private static readonly Fixture[] RecoveryFixtures =
@@ -144,9 +153,9 @@ internal static class Program
         new("recovery-multiple-statements-utf8", "/* 前置 */\nimport { alpha beta } from \"./one\";\nexport { gamma delta };\n"),
     ];
 
-    private static Fixture Export(string name, string source)
+    private static Fixture Export(string name, string source, bool eagerJSDoc = false)
     {
-        return new Fixture(name, source, ScriptKind.TS, ParsedStatementKind.Export);
+        return new Fixture(name, source, ScriptKind.TS, ParsedStatementKind.Export, eagerJSDoc);
     }
 
     private static async Task<int> Main(string[] args)
@@ -166,7 +175,7 @@ internal static class Program
             VerifyUnsupportedPaths();
 
             await Console.Out.WriteLineAsync(
-                $"PASS imports/exports: {Fixtures.Length} ASTs, {RecoveryFixtures.Length} diagnostic recovery cases, and JavaScript diagnostics matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
+                $"PASS imports/exports: {Fixtures.Length} ASTs, {RecoveryFixtures.Length} diagnostic recovery cases, JavaScript diagnostics, and eager JSDoc nodes/diagnostics matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
             return 0;
         }
         catch (Exception exception)
@@ -198,7 +207,52 @@ internal static class Program
             Require(parser.Scanner.TokenStart() == utf8Length, $"{fixture.Name}: EOF UTF-8 position");
             Require(!parser.StatementHasAwaitIdentifier, $"{fixture.Name}: await-identifier state restoration");
             Require(parser.ParseDiagnostics.Count == 0, $"{fixture.Name}: valid fixture recorded parse diagnostics");
-            results.Add(new CSharpResult(fixture, Capture(statement, fixture.Name)));
+            int expectedJSDocInfoCount = fixture.EagerJSDoc ? 1 : 0;
+            Require(
+                parser.JSDocInfoCount == expectedJSDocInfoCount,
+                $"{fixture.Name}: expected {expectedJSDocInfoCount} JSDoc attachment entries, got {parser.JSDocInfoCount}");
+            DiagnosticSnapshot[]? jsDocDiagnostics = SnapshotJSDocDiagnostics(parser.JSDocDiagnostics);
+            if (fixture.Name == "js-eager-jsdoc-diagnostic")
+            {
+                Require(
+                    jsDocDiagnostics is { Length: > 0 },
+                    $"{fixture.Name}: expected an eager JSDoc diagnostic");
+            }
+
+            Snapshot[]? jsDocs = null;
+            if (fixture.EagerJSDoc)
+            {
+                SourceFile file = Parser.ParseSourceFile(
+                    CreateParseOptions(fixture.ScriptKind),
+                    fixture.Source,
+                    fixture.ScriptKind);
+                Node[] sourceStatements = file.Statements?.Nodes ?? [];
+                Require(sourceStatements.Length == 1, $"{fixture.Name}: eager JSDoc source-file statement count");
+                Node parsed = sourceStatements[0];
+                Require(parsed.Kind == statement.Kind, $"{fixture.Name}: eager JSDoc source-file root kind");
+                Require((parsed.Flags & NodeFlags.HasJSDoc) != 0, $"{fixture.Name}: eager JSDoc flag");
+                Node[]? docs = file.ResolveJSDoc(parsed);
+                Require(docs is not null && docs.Length > 0, $"{fixture.Name}: eager JSDoc nodes");
+                Node[] resolvedDocs = docs!;
+                Require(ReferenceEquals(resolvedDocs, file.ResolveJSDoc(parsed)), $"{fixture.Name}: eager JSDoc cache identity");
+                jsDocs = resolvedDocs.Select(doc =>
+                {
+                    Require(ReferenceEquals(doc.Parent, parsed), $"{fixture.Name}: eager JSDoc parent");
+                    return Capture(doc, fixture.Name);
+                }).ToArray();
+                DiagnosticSnapshot[]? fileJSDocDiagnostics = SnapshotJSDocDiagnostics(file.JSDocDiagnostics());
+                string directDiagnosticsJson = JsonSerializer.Serialize(jsDocDiagnostics, JsonOptions);
+                string fileDiagnosticsJson = JsonSerializer.Serialize(fileJSDocDiagnostics, JsonOptions);
+                Require(
+                    JsonNode.DeepEquals(JsonNode.Parse(directDiagnosticsJson), JsonNode.Parse(fileDiagnosticsJson)),
+                    $"{fixture.Name}: direct and source-file JSDoc diagnostics differ");
+            }
+
+            results.Add(new CSharpResult(
+                fixture,
+                Capture(statement, fixture.Name),
+                jsDocs,
+                jsDocDiagnostics));
         }
 
         return results;
@@ -214,6 +268,10 @@ internal static class Program
             BigIntLiteral literal => (literal.Text, (int)literal.TokenFlags),
             RegularExpressionLiteral literal => (literal.Text, (int)literal.TokenFlags),
             NoSubstitutionTemplateLiteral literal => (literal.Text, (int)literal.TokenFlags),
+            JSDocText jsdocText => (NodeAccessors.Text(jsdocText), 0),
+            JSDocLink jsdocLink => (NodeAccessors.Text(jsdocLink), 0),
+            JSDocLinkCode jsdocLinkCode => (NodeAccessors.Text(jsdocLinkCode), 0),
+            JSDocLinkPlain jsdocLinkPlain => (NodeAccessors.Text(jsdocLinkPlain), 0),
             _ => (null, 0),
         };
         int phaseModifier = node is ImportClause clause ? (short)clause.PhaseModifier : 0;
@@ -513,6 +571,22 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"{csharp.Fixture.Name}: AST mismatch.\nC#: {csharpJson}\nGo: {oracleJson}");
             }
+
+            string csharpDocsJson = JsonSerializer.Serialize(csharp.JsDocs, JsonOptions);
+            string oracleDocsJson = JsonSerializer.Serialize(oracle.JsDocs, JsonOptions);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(csharpDocsJson), JsonNode.Parse(oracleDocsJson)))
+            {
+                throw new InvalidOperationException(
+                    $"{csharp.Fixture.Name}: eager JSDoc tree mismatch.\nC#: {csharpDocsJson}\nGo: {oracleDocsJson}");
+            }
+
+            string csharpJSDocDiagnosticsJson = JsonSerializer.Serialize(csharp.JSDocDiagnostics, JsonOptions);
+            string oracleJSDocDiagnosticsJson = JsonSerializer.Serialize(oracle.JSDocDiagnostics, JsonOptions);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(csharpJSDocDiagnosticsJson), JsonNode.Parse(oracleJSDocDiagnosticsJson)))
+            {
+                throw new InvalidOperationException(
+                    $"{csharp.Fixture.Name}: JSDoc diagnostic mismatch.\nC#: {csharpJSDocDiagnosticsJson}\nGo: {oracleJSDocDiagnosticsJson}");
+            }
         }
     }
 
@@ -579,6 +653,14 @@ internal static class Program
             {
                 throw new InvalidOperationException(
                     $"{fixture.Name}: JavaScript diagnostics mismatch.\nC#: {actualJson}\nGo: {oracleJson}");
+            }
+
+            string actualJSDocJson = JsonSerializer.Serialize(SnapshotJSDocDiagnostics(file.JSDocDiagnostics()), JsonOptions);
+            string oracleJSDocJson = JsonSerializer.Serialize(oracleResults[index].JSDocDiagnostics, JsonOptions);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(actualJSDocJson), JsonNode.Parse(oracleJSDocJson)))
+            {
+                throw new InvalidOperationException(
+                    $"{fixture.Name}: JavaScript JSDoc diagnostics mismatch.\nC#: {actualJSDocJson}\nGo: {oracleJSDocJson}");
             }
         }
     }
@@ -676,6 +758,18 @@ internal static class Program
             .ToArray();
     }
 
+    private static DiagnosticSnapshot[]? SnapshotJSDocDiagnostics(IReadOnlyList<Diagnostic>? diagnostics)
+    {
+        if (diagnostics is null || diagnostics.Count == 0)
+        {
+            return null;
+        }
+
+        return diagnostics
+            .Select(static diagnostic => new DiagnosticSnapshot(diagnostic.Code(), diagnostic.Pos(), diagnostic.End()))
+            .ToArray();
+    }
+
     private static void VerifyUnsupportedPaths()
     {
         ExpectUnsupported(
@@ -688,11 +782,6 @@ internal static class Program
             "import value from \"./module\" assert { type: \"json\" };",
             _ => { },
             "Import assertion");
-        ExpectUnsupported(
-            "eager JSDoc handling",
-            "/** @see other */\nimport value from \"./module\";",
-            _ => { },
-            "Eager JSDoc parsing is not integrated");
         ExpectUnsupported(
             "export type alias outside declarations slice",
             "export type Alias = string;",
@@ -710,12 +799,6 @@ internal static class Program
             "export * from \"./module\" assert { type: \"json\" };",
             _ => { },
             "Import assertion",
-            ParsedStatementKind.Export);
-        ExpectUnsupported(
-            "export eager JSDoc handling",
-            "/** @see other */\nexport { value };",
-            _ => { },
-            "Eager JSDoc parsing is not integrated",
             ParsedStatementKind.Export);
     }
 
@@ -807,9 +890,14 @@ internal static class Program
         string Name,
         string Source,
         ScriptKind ScriptKind = ScriptKind.TS,
-        ParsedStatementKind StatementKind = ParsedStatementKind.Import);
+        ParsedStatementKind StatementKind = ParsedStatementKind.Import,
+        bool EagerJSDoc = false);
 
-    private sealed record CSharpResult(Fixture Fixture, Snapshot Snapshot);
+    private sealed record CSharpResult(
+        Fixture Fixture,
+        Snapshot Snapshot,
+        Snapshot[]? JsDocs,
+        DiagnosticSnapshot[]? JSDocDiagnostics);
 
     private sealed record Options(string TscRoot, string OracleSourcePath);
 
@@ -855,5 +943,9 @@ internal static class Program
         public DiagnosticSnapshot[]? ParseDiagnostics { get; init; }
 
         public DiagnosticSnapshot[]? JSDiagnostics { get; init; }
+
+        public Snapshot[]? JsDocs { get; init; }
+
+        public DiagnosticSnapshot[]? JSDocDiagnostics { get; init; }
     }
 }
