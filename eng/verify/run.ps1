@@ -48,6 +48,22 @@ else {
 # New directories do not need an entry here: discovery infers their requirements
 # and runs them by default. A directory can also override any field with verify.json.
 $projectProfiles = @{
+    accessors = @{
+        SupportsAot = $true
+    }
+    astdiagnostics = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @(
+            '../go.mod',
+            '../go.sum',
+            'ast/diagnostic.go',
+            'ast/diagnostic_test.go',
+            'diagnostics/diagnostics.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $false
+    }
     astkinds = @{
         NeedsUpstream = $true
         UpstreamMode = 'ast'
@@ -55,11 +71,33 @@ $projectProfiles = @{
         NeedsGo = $true
         SupportsAot = $true
     }
+    astnodes = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'ast'
+        UpstreamFiles = @('ast/ast.go', 'ast/ast_generated.go')
+        SupportsAot = $true
+    }
+    binary = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @(
+            '../go.mod',
+            'ast/kind_generated.go',
+            'core/scriptkind.go',
+            'parser/parser.go',
+            'parser/utilities.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $false
+    }
     bundled = @{
         NeedsUpstream = $true
         UpstreamMode = 'bundled'
         UpstreamFiles = @('bundled/CopyrightNotice.txt')
         UpstreamDirectories = @('bundled/libs')
+        SupportsAot = $true
+    }
+    clioptions = @{
         SupportsAot = $true
     }
     collections = @{
@@ -84,6 +122,19 @@ $projectProfiles = @{
     diagnostics = @{
         SupportsAot = $true
     }
+    exprast = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @(
+            '../go.mod',
+            'ast/ast.go',
+            'ast/kind_generated.go',
+            'ast/precedence.go',
+            'ast/utilities.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $true
+    }
     flow = @{
         NeedsUpstream = $true
         UpstreamMode = 'ast'
@@ -96,11 +147,29 @@ $projectProfiles = @{
         NeedsNode = $true
         SupportsAot = $false
     }
+    modifiers = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @(
+            'ast/ast_generated.go',
+            'ast/kind_generated.go',
+            'ast/modifierflags.go',
+            'ast/utilities.go',
+            'core/text.go',
+            'parser/parser.go',
+            'parser/utilities.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $true
+    }
     options = @{
         NeedsUpstream = $true
         UpstreamMode = 'internal'
         UpstreamFiles = @('diagnostics/diagnostics_generated.go', 'tsoptions/declarations_generated.go')
         NeedsRepo = $true
+        SupportsAot = $true
+    }
+    osvfs = @{
         SupportsAot = $true
     }
     parser = @{
@@ -115,6 +184,14 @@ $projectProfiles = @{
             'parser/parser.go',
             'parser/utilities.go'
         )
+        NeedsGo = $true
+        SupportsAot = $true
+    }
+    paths = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'tsc'
+        UpstreamFiles = @('../go.mod')
+        UpstreamDirectories = @('tspath', 'stringutil')
         NeedsGo = $true
         SupportsAot = $true
     }
@@ -163,6 +240,9 @@ $projectProfiles = @{
     scanner = @{
         SupportsAot = $true
     }
+    sourcefile = @{
+        SupportsAot = $true
+    }
     sourcemap = @{
         SupportsAot = $true
     }
@@ -193,6 +273,19 @@ $projectProfiles = @{
         UpstreamFiles = @('ast/kind_generated.go', 'ast/modifierflags.go', 'ast/utilities.go')
         NeedsGo = $true
         SupportsAot = $true
+    }
+    variables = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @(
+            '../go.mod',
+            'ast/ast_generated.go',
+            'ast/kind_generated.go',
+            'core/scriptkind.go',
+            'parser/parser.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $false
     }
     vfs = @{
         SupportsAot = $true
@@ -283,14 +376,14 @@ function Get-InferredProjectOverrides {
         if ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*scanner')) {
             $upstreamMode = 'scanner'
         }
-        elseif ([regex]::IsMatch($sourceText, '(?i)UPSTREAM_TSC_ROOT|--upstream\s*<[^>]*tsc(?:-root|/|>)')) {
-            $upstreamMode = 'tsc'
-        }
         elseif ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*ast')) {
             $upstreamMode = 'ast'
         }
         elseif ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*bundled')) {
             $upstreamMode = 'bundled'
+        }
+        elseif ([regex]::IsMatch($sourceText, '(?i)UPSTREAM_TSC_ROOT|--upstream\s*<\s*tsc(?:-root)?\s*>')) {
+            $upstreamMode = 'tsc'
         }
         else {
             $upstreamMode = 'internal'

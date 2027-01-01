@@ -22,33 +22,46 @@ available for local diagnosis.
 
 | Name | Also requires | NativeAOT |
 | --- | --- | --- |
+| `accessors` | none | yes |
+| `astdiagnostics` | upstream internal, Go | no |
 | `astkinds` | upstream AST, Go | yes |
+| `astnodes` | upstream AST | yes |
+| `binary` | upstream internal, Go | no |
 | `bundled` | upstream bundled files | yes |
+| `clioptions` | none | yes |
 | `collections` | none | yes |
 | `comments` | upstream internal, Go | no |
 | `core` | none | no |
 | `diagnostics` | none | yes |
+| `exprast` | upstream internal, Go | yes |
 | `flow` | upstream AST, Go | yes |
 | `jsnum` | Go, Node | no |
+| `modifiers` | upstream internal, Go | yes |
 | `options` | upstream internal | yes |
+| `osvfs` | none | yes |
 | `parser` | upstream internal, Go | yes |
+| `paths` | upstream tsc root, Go | yes |
 | `positionmap` | upstream internal, Go | yes |
 | `precedence` | upstream AST, Go | yes |
 | `regexp` | upstream scanner, Go | yes |
 | `rescan` | upstream internal, Go | no |
 | `scanner` | none | yes |
+| `sourcefile` | none | yes |
 | `sourcemap` | none | yes |
 | `spanmap` | none | yes |
 | `stringutil` | upstream tsc root, Go | yes |
 | `symbol` | none | yes |
 | `tokenutils` | upstream AST, Go | yes |
+| `variables` | upstream internal, Go | no |
 | `vfs` | none | yes |
 
-Every project needs `dotnet`. The Go group is `astkinds`, `comments`, `flow`,
-`jsnum`, `parser`, `positionmap`, `precedence`, `regexp`, `rescan`, `stringutil`,
-and `tokenutils`. `jsnum` additionally requires `node`. The upstream group is
-`astkinds`, `bundled`, `comments`, `flow`, `options`, `parser`, `positionmap`,
-`precedence`, `regexp`, `rescan`, `stringutil`, and `tokenutils`.
+Every project needs `dotnet`. The Go group is `astdiagnostics`, `astkinds`,
+`binary`, `comments`, `exprast`, `flow`, `jsnum`, `modifiers`, `parser`, `paths`,
+`positionmap`, `precedence`, `regexp`, `rescan`, `stringutil`, `tokenutils`, and
+`variables`. `jsnum` additionally requires `node`. The upstream group is
+`astdiagnostics`, `astkinds`, `astnodes`, `binary`, `bundled`, `comments`,
+`exprast`, `flow`, `modifiers`, `options`, `parser`, `paths`, `positionmap`,
+`precedence`, `regexp`, `rescan`, `stringutil`, `tokenutils`, and `variables`.
 
 Use `-List` to print the live discovery result, including requirements, AOT
 capability, metadata source, and project path. Pass comma-separated names with
@@ -65,14 +78,16 @@ With no `-Name`, or with `all`, every discovered project is selected.
 ## Convention-based auto-discovery
 
 Discovery scans `eng/verify` recursively for `*.csproj`, excluding `bin`, `obj`,
-and `.scratch`. Current verifier directories have convention profiles in
-`run.ps1`. A newly added directory is never rejected merely because it has no
-profile; the runner infers a configuration and attempts it by default:
+and `.scratch`. The explicit project table in `run.ps1` is authoritative for the
+32 current verifier directories and records their exact upstream mode, required
+files, Go/Node use, and AOT capability. A newly added directory is never rejected
+merely because it has no profile; auto-discovery uses the following conventions
+only as a fallback and attempts the project by default:
 
 - the output assembly name comes from `<AssemblyName>` or the project file name;
-- `--upstream` or `UPSTREAM_TSC_ROOT` marks an upstream requirement, with the
-  mode inferred from usage text (`scanner`, `ast`, `bundled`, `tsc-root`, or
-  otherwise `internal`);
+- `--upstream` or `UPSTREAM_TSC_ROOT` marks an upstream requirement. Usage text
+  for `scanner`, `ast`, or `bundled` wins first; an explicit `tsc-root` or
+  `UPSTREAM_TSC_ROOT` selects `tsc`; otherwise the fallback is `internal`;
 - `--repo` adds the repository root argument;
 - process calls using `go` or `node` mark those commands as required;
 - `<IsAotCompatible>true</IsAotCompatible>` or `<PublishAot>true</PublishAot>`
@@ -160,8 +175,9 @@ pwsh eng/verify/run.ps1 -Aot
 pwsh eng/verify/run.ps1 -Name flow,jsnum,stringutil -Aot
 ```
 
-The current framework-only group is `comments`, `core`, `jsnum`, and `rescan`;
-the other 17 registered programs are marked AOT-capable. `jsnum` currently
+The current framework-only group is `astdiagnostics`, `binary`, `comments`,
+`core`, `jsnum`, `rescan`, and `variables`; the other 25 registered programs are
+marked AOT-capable. `jsnum` currently
 differs by one ULP in a native JsNum exponentiation check, so its AOT phase is
 reported as skipped while its framework verification still runs. Inferred future
 projects default to `auto`, and are attempted under `-Aot` unless a manifest
