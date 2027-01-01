@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Ids.cs" Link="Ast/Ids.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Symbol.cs" Link="Ast/Symbol.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/SymbolTable.cs" Link="Ast/SymbolTable.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/SymbolFlags.cs" Link="Ast/SymbolFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/CheckFlags.cs" Link="Ast/CheckFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Node.cs" Link="Ast/Node.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ModifierFlags.cs" Link="Ast/ModifierFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Text.cs" Link="Core/Text.cs" />
+  </ItemGroup>
+</Project>
