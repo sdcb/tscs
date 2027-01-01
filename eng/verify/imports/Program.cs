@@ -127,6 +127,23 @@ internal static class Program
         new("js-import-equals", "import value = require(\"./module\");", ScriptKind.JS, ParsedStatementKind.Import),
     ];
 
+    private static readonly Fixture[] RecoveryFixtures =
+    [
+        new("recovery-import-missing-comma", "import { alpha beta } from \"./module\";"),
+        new("recovery-import-double-comma", "import { alpha, , beta } from \"./module\";"),
+        new("recovery-import-missing-semicolon", "import value from \"./module\" trailing"),
+        new("recovery-import-string-binding", "import { \"local name\" } from \"./module\";"),
+        new("recovery-import-reserved-binding", "import { default } from \"./module\";"),
+        new("recovery-export-missing-comma", "export { alpha beta };"),
+        new("recovery-export-double-comma", "export { alpha, , beta };"),
+        new("recovery-export-missing-semicolon", "export { alpha } trailing"),
+        new("recovery-export-missing-from-string", "export { alpha } \"./module\";"),
+        new("recovery-export-star-missing-from", "export * \"./module\";"),
+        new("recovery-import-three-without-commas", "import { alpha beta gamma } from \"./module\";"),
+        new("recovery-export-three-without-commas", "export { alpha beta gamma };"),
+        new("recovery-multiple-statements-utf8", "/* 前置 */\nimport { alpha beta } from \"./one\";\nexport { gamma delta };\n"),
+    ];
+
     private static Fixture Export(string name, string source)
     {
         return new Fixture(name, source, ScriptKind.TS, ParsedStatementKind.Export);
@@ -138,14 +155,18 @@ internal static class Program
         {
             Options options = ParseOptions(args);
             List<CSharpResult> csharpResults = VerifyCSharpFixtures();
-            List<OracleResponse> oracleResults = await RunGoOracleAsync(options, Fixtures);
-            VerifyOracleResults(csharpResults, oracleResults);
-            VerifyRealEntryDiagnostics(Fixtures, oracleResults);
+            Fixture[] oracleFixtures = [.. Fixtures, .. RecoveryFixtures];
+            List<OracleResponse> oracleResults = await RunGoOracleAsync(options, oracleFixtures);
+            List<OracleResponse> fixtureResults = oracleResults.Take(Fixtures.Length).ToList();
+            List<OracleResponse> recoveryResults = oracleResults.Skip(Fixtures.Length).ToList();
+            VerifyOracleResults(csharpResults, fixtureResults);
+            VerifyRealEntryDiagnostics(Fixtures, fixtureResults);
+            VerifyRecoveryFixtures(RecoveryFixtures, recoveryResults);
             VerifyStartAwaitStateIsRestored();
             VerifyUnsupportedPaths();
 
             await Console.Out.WriteLineAsync(
-                $"PASS imports/exports: {Fixtures.Length} ASTs and JavaScript diagnostics matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
+                $"PASS imports/exports: {Fixtures.Length} ASTs, {RecoveryFixtures.Length} diagnostic recovery cases, and JavaScript diagnostics matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
             return 0;
         }
         catch (Exception exception)
@@ -176,6 +197,7 @@ internal static class Program
             int utf8Length = Encoding.UTF8.GetByteCount(fixture.Source);
             Require(parser.Scanner.TokenStart() == utf8Length, $"{fixture.Name}: EOF UTF-8 position");
             Require(!parser.StatementHasAwaitIdentifier, $"{fixture.Name}: await-identifier state restoration");
+            Require(parser.ParseDiagnostics.Count == 0, $"{fixture.Name}: valid fixture recorded parse diagnostics");
             results.Add(new CSharpResult(fixture, Capture(statement, fixture.Name)));
         }
 
@@ -543,13 +565,7 @@ internal static class Program
                 continue;
             }
 
-            const string fileName = "/oracle/input.js";
-            var parseOptions = new SourceFileParseOptions
-            {
-                FileName = new RootedFilePath(fileName),
-                PathKey = new PathKey(fileName),
-            };
-            SourceFile file = Parser.ParseSourceFile(parseOptions, fixture.Source, ScriptKind.JS);
+            SourceFile file = Parser.ParseSourceFile(CreateParseOptions(ScriptKind.JS), fixture.Source, ScriptKind.JS);
             Require(file.Diagnostics() is null, $"{fixture.Name}: JavaScript source parse diagnostics must remain null");
             DiagnosticSnapshot[]? actual = SnapshotDiagnostics(file.JSDiagnostics());
             bool expectsDiagnostics = fixture.Name is
@@ -567,6 +583,87 @@ internal static class Program
         }
     }
 
+    private static void VerifyRecoveryFixtures(Fixture[] fixtures, IReadOnlyList<OracleResponse> oracleResults)
+    {
+        Require(oracleResults.Count == fixtures.Length, "recovery oracle result count");
+        for (int index = 0; index < fixtures.Length; index++)
+        {
+            Fixture fixture = fixtures[index];
+            SourceFile file = Parser.ParseSourceFile(
+                CreateParseOptions(fixture.ScriptKind),
+                fixture.Source,
+                fixture.ScriptKind);
+            Diagnostic[]? diagnostics = file.Diagnostics();
+            if (diagnostics is not null)
+            {
+                foreach (Diagnostic diagnostic in diagnostics)
+                {
+                    Require(
+                        ReferenceEquals(diagnostic.File(), file),
+                        $"{fixture.Name}: recovery diagnostic is not attached to its source file");
+                }
+            }
+
+            Node[] statements = file.Statements?.Nodes ?? [];
+            int expectedStatementCount = fixture.Name is
+                "recovery-import-missing-semicolon"
+                or "recovery-export-missing-semicolon"
+                or "recovery-multiple-statements-utf8"
+                    ? 2
+                    : 1;
+            Require(
+                statements.Length == expectedStatementCount,
+                $"{fixture.Name}: expected {expectedStatementCount} recovered statements, got {statements.Length}");
+            Snapshot[] statementSnapshots = statements.Select(statement =>
+            {
+                Require(
+                    ReferenceEquals(statement.Parent, file),
+                    $"{fixture.Name}: recovered statement does not point to its source file");
+                return Capture(statement, fixture.Name);
+            }).ToArray();
+            DiagnosticSnapshot[]? diagnosticSnapshots = SnapshotDiagnostics(diagnostics);
+            int expectedDiagnosticCount = fixture.Name is
+                "recovery-import-three-without-commas"
+                or "recovery-export-three-without-commas"
+                or "recovery-multiple-statements-utf8"
+                    ? 2
+                    : 1;
+            Require(
+                diagnosticSnapshots?.Length == expectedDiagnosticCount,
+                $"{fixture.Name}: expected {expectedDiagnosticCount} recovered parse diagnostics, got {diagnosticSnapshots?.Length ?? 0}");
+
+            OracleResponse oracle = oracleResults[index];
+            Require(
+                oracle.StatementCount == statementSnapshots.Length,
+                $"{fixture.Name}: recovered statement count mismatch (C# {statementSnapshots.Length}, Go {oracle.StatementCount})");
+            string actualStatementsJson = JsonSerializer.Serialize(statementSnapshots, JsonOptions);
+            string oracleStatementsJson = JsonSerializer.Serialize(oracle.Statements, JsonOptions);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(actualStatementsJson), JsonNode.Parse(oracleStatementsJson)))
+            {
+                throw new InvalidOperationException(
+                    $"{fixture.Name}: recovered statement AST mismatch.\nC#: {actualStatementsJson}\nGo: {oracleStatementsJson}");
+            }
+
+            string actualDiagnosticsJson = JsonSerializer.Serialize(diagnosticSnapshots, JsonOptions);
+            string oracleDiagnosticsJson = JsonSerializer.Serialize(oracle.ParseDiagnostics, JsonOptions);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(actualDiagnosticsJson), JsonNode.Parse(oracleDiagnosticsJson)))
+            {
+                throw new InvalidOperationException(
+                    $"{fixture.Name}: recovered parse diagnostics mismatch.\nC#: {actualDiagnosticsJson}\nGo: {oracleDiagnosticsJson}");
+            }
+        }
+    }
+
+    private static SourceFileParseOptions CreateParseOptions(ScriptKind scriptKind)
+    {
+        string fileName = scriptKind == ScriptKind.JS ? "/oracle/input.js" : "/oracle/input.ts";
+        return new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath(fileName),
+            PathKey = new PathKey(fileName),
+        };
+    }
+
     private static DiagnosticSnapshot[]? SnapshotDiagnostics(Diagnostic[]? diagnostics)
     {
         if (diagnostics is null)
@@ -582,16 +679,6 @@ internal static class Program
     private static void VerifyUnsupportedPaths()
     {
         ExpectUnsupported(
-            "named import missing comma through real list",
-            "import { alpha beta } from \"./module\";",
-            _ => { },
-            "Parser diagnostics are not integrated yet");
-        ExpectUnsupported(
-            "missing semicolon through real terminator",
-            "import value from \"./module\" trailing",
-            _ => { },
-            "Parser diagnostics are not integrated yet");
-        ExpectUnsupported(
             "import attributes",
             "import value from \"./module\" with { type: \"json\" };",
             _ => { },
@@ -606,18 +693,6 @@ internal static class Program
             "/** @see other */\nimport value from \"./module\";",
             _ => { },
             "Eager JSDoc parsing is not integrated");
-        ExpectUnsupported(
-            "export declaration missing comma through real list",
-            "export { alpha beta };",
-            _ => { },
-            "Parser diagnostics are not integrated yet",
-            ParsedStatementKind.Export);
-        ExpectUnsupported(
-            "export declaration missing semicolon through real terminator",
-            "export { alpha } trailing",
-            _ => { },
-            "Parser diagnostics are not integrated yet",
-            ParsedStatementKind.Export);
         ExpectUnsupported(
             "export type alias outside declarations slice",
             "export type Alias = string;",
@@ -774,6 +849,10 @@ internal static class Program
         public int StatementCount { get; init; }
 
         public int[] DiagnosticCodes { get; init; } = [];
+
+        public Snapshot[] Statements { get; init; } = [];
+
+        public DiagnosticSnapshot[]? ParseDiagnostics { get; init; }
 
         public DiagnosticSnapshot[]? JSDiagnostics { get; init; }
     }

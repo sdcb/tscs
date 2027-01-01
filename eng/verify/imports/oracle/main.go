@@ -46,10 +46,12 @@ type diagnosticSnapshot struct {
 }
 
 type response struct {
-	Statement       *snapshot            `json:"statement"`
-	StatementCount  int                  `json:"statementCount"`
-	DiagnosticCodes []int                `json:"diagnosticCodes"`
-	JSDiagnostics   []diagnosticSnapshot `json:"jsDiagnostics"`
+	Statement        *snapshot            `json:"statement"`
+	StatementCount   int                  `json:"statementCount"`
+	DiagnosticCodes  []int                `json:"diagnosticCodes"`
+	Statements       []*snapshot          `json:"statements"`
+	ParseDiagnostics []diagnosticSnapshot `json:"parseDiagnostics"`
+	JSDiagnostics    []diagnosticSnapshot `json:"jsDiagnostics"`
 }
 
 func main() {
@@ -86,12 +88,17 @@ func run(item request) response {
 	}
 	source := parser.ParseSourceFile(opts, item.Source, scriptKind)
 	result := response{
-		StatementCount:  len(source.Statements.Nodes),
-		DiagnosticCodes: make([]int, 0),
-		JSDiagnostics:   snapshotDiagnostics(source.JSDiagnostics()),
+		StatementCount:   len(source.Statements.Nodes),
+		DiagnosticCodes:  make([]int, 0),
+		Statements:       make([]*snapshot, 0, len(source.Statements.Nodes)),
+		ParseDiagnostics: snapshotDiagnostics(source.Diagnostics()),
+		JSDiagnostics:    snapshotDiagnostics(source.JSDiagnostics()),
 	}
 	for _, diagnostic := range source.Diagnostics() {
 		result.DiagnosticCodes = append(result.DiagnosticCodes, int(diagnostic.Code()))
+	}
+	for _, statement := range source.Statements.Nodes {
+		result.Statements = append(result.Statements, capture(statement))
 	}
 	if len(source.Statements.Nodes) != 0 {
 		result.Statement = capture(source.Statements.Nodes[0])

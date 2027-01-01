@@ -29,10 +29,13 @@ entry-parser overrides. List snapshots compare Go's nil versus non-nil node
 slice distinction for empty named lists, and type-only snapshots use the shared
 `NodeAccessors.IsTypeOnly` utility. Plain and diagnostic-producing JavaScript
 fixtures run through the real `ParseSourceFile` entry and compare JavaScript
-diagnostic codes and UTF-8 ranges with Go. Explicit tests confirm malformed
-list/semicolon paths stop at the shared diagnostics boundary and that remaining
-out-of-slice forms such as import attributes/assertions, eager JSDoc, and
-export type aliases fail with `NotSupportedException`.
+diagnostic codes and UTF-8 ranges with Go. Malformed import/export fixtures also
+run through the real `ParseSourceFile` entry and compare recovered statement
+ASTs plus the ordered production parse diagnostics (code, UTF-8 start, and end)
+against Go; cases cover missing/double commas, missing semicolons and `from`
+clauses, invalid bindings, multiple diagnostics per statement, and multi-byte
+offsets. Remaining out-of-slice forms such as import attributes/assertions,
+eager JSDoc, and export type aliases fail with `NotSupportedException`.
 
 From the repository root:
 
