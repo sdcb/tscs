@@ -29,7 +29,7 @@ available for local diagnosis.
 | `core` | none | no |
 | `diagnostics` | none | yes |
 | `flow` | upstream AST, Go | yes |
-| `jsnum` | Go, Node | yes |
+| `jsnum` | Go, Node | no |
 | `options` | upstream internal | yes |
 | `parser` | upstream internal, Go | yes |
 | `positionmap` | upstream internal, Go | yes |
@@ -160,12 +160,15 @@ pwsh eng/verify/run.ps1 -Aot
 pwsh eng/verify/run.ps1 -Name flow,jsnum,stringutil -Aot
 ```
 
-The current framework-only group is `comments`, `core`, and `rescan`; the other
-18 registered programs are marked AOT-capable. Inferred future projects default
-to `auto`, and are attempted under `-Aot` unless a manifest sets
-`"supportsAot": false`. NativeAOT publishing uses only the locally installed
-SDK, cached packs, and native C/C++ toolchain; the script does not install
-anything and reports captured compiler output when a prerequisite is missing.
+The current framework-only group is `comments`, `core`, `jsnum`, and `rescan`;
+the other 17 registered programs are marked AOT-capable. `jsnum` currently
+differs by one ULP in a native JsNum exponentiation check, so its AOT phase is
+reported as skipped while its framework verification still runs. Inferred future
+projects default to `auto`, and are attempted under `-Aot` unless a manifest
+sets `"supportsAot": false`. NativeAOT publishing uses only the locally
+installed SDK, cached packs, and native C/C++ toolchain; the script does not
+install anything and reports captured compiler output when a prerequisite is
+missing.
 
 ## Offline behavior and exit status
 

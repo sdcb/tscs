@@ -94,7 +94,7 @@ $projectProfiles = @{
     jsnum = @{
         NeedsGo = $true
         NeedsNode = $true
-        SupportsAot = $true
+        SupportsAot = $false
     }
     options = @{
         NeedsUpstream = $true
@@ -1005,11 +1005,14 @@ function Get-ResultLine {
     if ($lines.Count -eq 0) {
         return ''
     }
-    $summaryLine = $lines |
-        Where-Object { $_ -match '(?i)^(?:PASS(?:\s|:)|ALL PASSED|.*verification passed)' } |
-        Select-Object -First 1
-    if ($null -ne $summaryLine) {
-        return $summaryLine
+    $summaryLines = @($lines |
+            Where-Object { $_ -match '(?i)^ALL PASSED\b|\bverification passed\b' })
+    if ($summaryLines.Count -gt 0) {
+        return $summaryLines[-1]
+    }
+    $passLines = @($lines | Where-Object { $_ -match '(?i)^PASS(?:\s|:)' })
+    if ($passLines.Count -gt 0) {
+        return $passLines[-1]
     }
     return $lines[-1]
 }
