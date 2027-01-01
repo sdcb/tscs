@@ -17,6 +17,7 @@ import (
 )
 
 type oracleNode struct {
+	Depth         int    `json:"depth"`
 	Kind          int    `json:"kind"`
 	Pos           int    `json:"pos"`
 	End           int    `json:"end"`
@@ -43,7 +44,7 @@ func main() {
 	source := parser.ParseSourceFile(opts, string(data), core.ScriptKindTS)
 
 	nodes := make([]oracleNode, 0, 64)
-	walk(source.AsNode(), &nodes)
+	walk(source.AsNode(), 0, &nodes)
 	encoded, err := json.Marshal(nodes)
 	if err != nil {
 		fatalf("encode nodes: %v", err)
@@ -53,8 +54,9 @@ func main() {
 	}
 }
 
-func walk(node *ast.Node, nodes *[]oracleNode) {
+func walk(node *ast.Node, depth int, nodes *[]oracleNode) {
 	result := oracleNode{
+		Depth: depth,
 		Kind:  int(node.Kind),
 		Pos:   node.Pos(),
 		End:   node.End(),
@@ -83,7 +85,7 @@ func walk(node *ast.Node, nodes *[]oracleNode) {
 
 	*nodes = append(*nodes, result)
 	node.ForEachChild(func(child *ast.Node) bool {
-		walk(child, nodes)
+		walk(child, depth+1, nodes)
 		return false
 	})
 }

@@ -135,6 +135,16 @@ internal static class Program
         "(alpha): T => alpha;",
         "(alpha): alpha is T => alpha;",
         "async (alpha) => alpha;",
+        "(alpha) => {};",
+        "(alpha) => { alpha; };",
+        "(alpha) => { alpha; beta; };",
+        "(alpha) => { alpha = beta; };",
+        "(alpha) => { café; };",
+        "(alpha): T => { alpha; };",
+        "alpha => { alpha; };",
+        "async (alpha) => { alpha; };",
+        "async alpha => { alpha; };",
+        "async (alpha) => { await alpha; };",
         "+alpha;",
         "-alpha;",
         "~alpha;",
@@ -243,6 +253,7 @@ internal static class Program
             VerifyParserUtilities();
             VerifyParserCore();
             VerifyPrimaryExpressions();
+            VerifyArrowBlockBodies();
             await VerifyUpstreamParserNodesAsync(internalDirectory);
             await VerifyUpstreamExpressionNodesAsync(internalDirectory);
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
@@ -277,7 +288,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
+                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons including arrow block bodies, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -683,19 +694,15 @@ internal static class Program
     {
         string source = string.Join("\n", ExpressionOracleLines) + "\n";
         string json = await RunUpstreamParserOracleAsync(internalDirectory, source);
-        int[] wrapperKinds =
-        [
-            (short)Kind.SourceFile,
-            (short)Kind.ExpressionStatement,
-            (short)Kind.EndOfFile,
-        ];
-
         var expected = new List<AstOracleNode>();
         using (JsonDocument document = JsonDocument.Parse(json))
         {
             foreach (JsonElement element in document.RootElement.EnumerateArray())
             {
-                if (wrapperKinds.Contains(element.GetProperty("kind").GetInt32()))
+                int kind = element.GetProperty("kind").GetInt32();
+                int depth = element.GetProperty("depth").GetInt32();
+                if (depth == 0 && kind == (short)Kind.SourceFile
+                    || depth == 1 && kind is (short)Kind.ExpressionStatement or (short)Kind.EndOfFile)
                 {
                     continue;
                 }
@@ -1013,7 +1020,6 @@ internal static class Program
             (ScriptKind.TS, "a.\nb c", "TS1003", "property name line-break ambiguity"),
             (ScriptKind.TS, "(a", "TS1005", "missing closing parenthesis"),
             (ScriptKind.TS, string.Empty, "TS1109", "missing primary expression"),
-            (ScriptKind.TS, "(alpha) => { alpha; }", "ParseBlock", "arrow block body"),
             (ScriptKind.TS, "<T>(alpha) => alpha", "Generic arrow function", "generic arrow type parameters"),
             (ScriptKind.TS, "alpha = <T>beta", "TS1005", "type assertion in recursive assignment"),
             (ScriptKind.TS, "(alpha) => <T>alpha", "TS1005", "type assertion in arrow body"),
@@ -1028,6 +1034,101 @@ internal static class Program
                 expected,
                 context);
         }
+    }
+
+    private static void VerifyArrowBlockBodies()
+    {
+        var singleLineParser = new Parser();
+        singleLineParser.InitializeState("(alpha) => { alpha; }", ScriptKind.TS);
+        Require(singleLineParser.NextToken() == Kind.OpenParenToken, "arrow block body opening token");
+        Node singleLineNode = singleLineParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(singleLineParser.Token == Kind.EndOfFile, "arrow block body consumes the complete input");
+        Require(singleLineNode is ArrowFunction, "arrow block body creates ArrowFunction");
+        var singleLineArrow = (ArrowFunction)singleLineNode;
+        Require(
+            singleLineArrow.Body is Block
+            {
+                Statements.Nodes: [ExpressionStatement { Expression: Identifier { Text: "alpha" } identifier } statement]
+            } singleLineBlock
+                && !singleLineBlock.MultiLine
+                && singleLineArrow.Loc == new TextRange(0, 21)
+                && singleLineArrow.EqualsGreaterThanToken is { Kind: Kind.EqualsGreaterThanToken } arrowToken
+                && arrowToken.End() == 10
+                && singleLineBlock.End() == singleLineArrow.End()
+                && ReferenceEquals(singleLineBlock.Parent, singleLineArrow)
+                && ReferenceEquals(statement.Parent, singleLineBlock)
+                && ReferenceEquals(identifier.Parent, statement),
+            "single-line arrow block body AST, ranges, and parent identity");
+
+        const string multiLineSource = "(alpha): T => {\n  alpha;\n  alpha + beta;\n}";
+        var multiLineParser = new Parser();
+        multiLineParser.InitializeState(multiLineSource, ScriptKind.TS);
+        Require(multiLineParser.NextToken() == Kind.OpenParenToken, "multiline arrow block opening token");
+        Node multiLineNode = multiLineParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(multiLineParser.Token == Kind.EndOfFile, "multiline arrow block consumes the complete input");
+        Require(multiLineNode is ArrowFunction, "multiline arrow block creates ArrowFunction");
+        var multiLineArrow = (ArrowFunction)multiLineNode;
+        Require(
+            multiLineArrow.Body is Block
+            {
+                MultiLine: true,
+                Statements.Nodes: [ExpressionStatement, ExpressionStatement]
+            } multiLineBlock
+                && multiLineArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(multiLineSource))
+                && multiLineBlock.End() == multiLineArrow.End()
+                && ReferenceEquals(multiLineBlock.Parent, multiLineArrow),
+            "multiline arrow block body AST, range, and multiline flag");
+
+        var asyncParser = new Parser();
+        asyncParser.InitializeState("async (alpha) => { alpha; }", ScriptKind.TS);
+        Require(asyncParser.NextToken() == Kind.AsyncKeyword, "async arrow block opening token");
+        Node asyncNode = asyncParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(asyncParser.Token == Kind.EndOfFile, "async arrow block consumes the complete input");
+        Require(
+            asyncNode is ArrowFunction
+            {
+                Modifiers.Nodes: [{ Kind: Kind.AsyncKeyword }],
+                Body: Block asyncBlock
+            } asyncArrow
+                && (asyncBlock.Flags & NodeFlags.AwaitContext) != 0
+                && ReferenceEquals(asyncArrow.Body, asyncBlock)
+                && ReferenceEquals(asyncBlock.Parent, asyncArrow),
+            "async arrow block body AST and await-context flag");
+
+        const string unicodeSource = "(café) => { 名; }";
+        var unicodeParser = new Parser();
+        unicodeParser.InitializeState(unicodeSource, ScriptKind.TS);
+        Require(unicodeParser.NextToken() == Kind.OpenParenToken, "unicode arrow block opening token");
+        Node unicodeNode = unicodeParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(unicodeParser.Token == Kind.EndOfFile, "unicode arrow block consumes the complete input");
+        Require(
+            unicodeNode is ArrowFunction
+            {
+                Body: Block
+                {
+                    Statements.Nodes: [ExpressionStatement { Expression: Identifier { Text: "名" } }]
+                }
+            } unicodeArrow
+                && unicodeArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(unicodeSource)),
+            "unicode arrow block body UTF-8 ranges");
+
+        const string simpleSource = "alpha => { alpha; }";
+        var simpleParser = new Parser();
+        simpleParser.InitializeState(simpleSource, ScriptKind.TS);
+        Require(simpleParser.NextToken() == Kind.Identifier, "simple arrow block opening token");
+        Node simpleNode = simpleParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(simpleParser.Token == Kind.EndOfFile, "simple arrow block consumes the complete input");
+        Require(
+            simpleNode is ArrowFunction
+            {
+                Parameters.Nodes: [ParameterDeclaration],
+                Body: Block
+                {
+                    Statements.Nodes: [ExpressionStatement { Expression: Identifier { Text: "alpha" } }]
+                }
+            } simpleArrow
+                && simpleArrow.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(simpleSource)),
+            "unparenthesized arrow block body AST");
     }
 
     private static AstOracleNode ToOracleNode(Node node)
