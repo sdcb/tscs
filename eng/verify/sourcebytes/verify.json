@@ -1,0 +1,23 @@
+{
+  "assemblyName": "SourceBytesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "needsRepo": true,
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/parseoptions.go",
+    "ast/tokenflags.go",
+    "core/core.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "parser/parser.go",
+    "scanner/scanner.go",
+    "stringutil/util.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
