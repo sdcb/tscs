@@ -26,10 +26,8 @@ dotnet eng/verify/scanner/bin/Release/net11.0/ScannerVerifier.dll --inputs .scra
 dotnet eng/verify/scanner/bin/Release/net11.0/ScannerVerifier.dll --artifacts eng/oracle/artifacts
 ```
 
-## Current raw-byte gap
+## Raw-byte fidelity
 
-The verifier drives the scanner through the existing `SetText(string)`, `TokenText()`, and `TokenValue()` API. That API decodes input bytes to a .NET string and re-encodes token text as UTF-8, so invalid UTF-8 bytes cannot be preserved. Seven of the eight committed cases match; `binary-marker` intentionally fails because raw `0xff` becomes `U+FFFD` (`efbfbd`) and the UTF-8 offsets after it shift. The verifier reports this as a failure and exits with status 1 rather than skipping or normalizing it.
-
-When `Scanner` exposes `SetTextBytes(ReadOnlySpan<byte>)` and `TokenTextBytes()`, switch `SetInputText` to `SetTextBytes` and `ReadTokenTextBytes` to `TokenTextBytes`. The expected result after that switch is 8 of 8 cases passing without changing any reference snapshot.
+The verifier passes the original input bytes directly through `SetTextBytes(ReadOnlySpan<byte>)` and reads token source bytes through `TokenTextBytes()`, copying them before the next scan. This avoids any UTF-16 string round trip that could replace invalid UTF-8 bytes. All eight committed cases match, including the raw `0xff` byte and byte offsets in `binary-marker`, and the command exits with status 0.
 
 This verifier reads the committed oracle artifacts and the real Core project. It does not modify the product, the upstream Go source, or the oracle snapshots; build outputs are ignored and disposable.

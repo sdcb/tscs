@@ -675,18 +675,16 @@ internal static class Program
         };
     }
 
-    // The current Core API accepts UTF-16 text and exposes token text as a string.
-    // Decoding raw input replaces invalid UTF-8 sequences with U+FFFD, so byte-exact
-    // cases such as binary-marker intentionally fail until the scanner exposes
-    // SetTextBytes and TokenTextBytes.
+    // Pass raw input bytes directly and copy token text bytes before the next scan,
+    // avoiding any UTF-16 string round trip for invalid UTF-8.
     private static void SetInputText(Scanner scanner, byte[] inputBytes)
     {
-        scanner.SetText(Encoding.UTF8.GetString(inputBytes));
+        scanner.SetTextBytes(inputBytes);
     }
 
     private static byte[] ReadTokenTextBytes(Scanner scanner)
     {
-        return Encoding.UTF8.GetBytes(scanner.TokenText());
+        return scanner.TokenTextBytes().ToArray();
     }
 
     private static byte[] ReadTokenValueBytes(Scanner scanner)
