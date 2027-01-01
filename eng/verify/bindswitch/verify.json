@@ -1,0 +1,19 @@
+{
+  "assemblyName": "BindSwitchVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "addUpstreamArgument": false,
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "binder/binder.go",
+    "parser/parser.go"
+  ],
+  "arguments": [
+    "--upstream",
+    "{internal}/binder"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
