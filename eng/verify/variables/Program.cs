@@ -38,6 +38,11 @@ internal static class Program
         "const [first, , third];",
         "let {alpha, beta: gamma, ...rest};",
         "let {a: [b, c]};",
+        "let annotated: number;",
+        "const typed: string = \"hi\";",
+        "let unionType: string | number;",
+        "var arrayType: number[];",
+        "let café: number;",
     ];
 
     private static readonly string[] DiagnosticSources =
@@ -69,7 +74,7 @@ internal static class Program
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, {DiagnosticSources.Length} diagnostic/recovery comparisons, const/let/var/using/await using, default list and binding-pattern nodes, parent links, context ordering, and explicit null-callback branches)");
+                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, {DiagnosticSources.Length} diagnostic/recovery comparisons, const/let/var/using/await using, default type annotations, lists, binding-pattern nodes, parent links, context ordering, and explicit null-callback branches)");
             return 0;
         }
         catch (Exception exception)
@@ -219,6 +224,24 @@ internal static class Program
         Require(ReferenceEquals(shorthand.Parent, objectPattern), "object element parent");
         Require(ReferenceEquals(objectPattern.Parent, objectDeclaration), "object pattern parent");
         Require(objectDeclaration.Initializer is NumericLiteral { Text: "1" }, "object declaration initializer");
+
+        Parser typeParser = CreateParser("const typed: number = 1;");
+        Require(
+            typeParser.ParseTypeHook is null,
+            "default type-annotation path must use mainline ParseType without installing a hook");
+        var typeStatement = (VariableStatement)typeParser.ParseVariableStatement(
+            typeParser.NodePos(),
+            typeParser.GetJSDocScannerInfo(),
+            null);
+        var typeDeclaration = (VariableDeclaration)((VariableDeclarationList)typeStatement.DeclarationList!)
+            .Declarations!.Nodes![0];
+        Node? typeNode = typeDeclaration.Type;
+        Require(
+            typeNode is { Kind: Kind.NumberKeyword },
+            "default type annotation must produce a number keyword type node");
+        Require(ReferenceEquals(typeNode!.Parent, typeDeclaration), "default type annotation parent");
+        Require(typeDeclaration.Initializer is NumericLiteral { Text: "1" }, "typed declaration initializer");
+        Require(typeParser.Token == Kind.EndOfFile, "typed variable statement must finish at EOF");
     }
 
     private static void VerifyExplicitNullCallbackBranches()

@@ -1,5 +1,8 @@
 # Assignment-expression slice verification
 
+Apache-2.0 modifications: differential verification for the assignment-expression
+parser slice derived from `microsoft/TypeScript` v7.1.2 `internal/parser/parser.go`.
+
 This project references the real `TypeScriptCS.Core` project through an exact `InternalsVisibleTo` grant for assembly `AssignmentVerifier`. It verifies the assignment-expression parser slice against the locked Microsoft TypeScript v7.1.2 Go parser at commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7` and checks the resulting AST with real `Scanner`, `NodeFactory`, `Node`, token, list, and modifier-list objects. Its `verify.json` manifest declares the offline upstream and Go requirements for `eng/verify/run.ps1`.
 
 The C# slice in `Parser/Parser.Assignment.cs` ports these upstream functions from `parser.go`:
@@ -10,7 +13,7 @@ The C# slice in `Parser/Parser.Assignment.cs` ports these upstream functions fro
 - Parenthesized and async arrow-function lookahead, speculative parsing, parameter/body orchestration, simple arrow parsing, and `parseArrowFunctionExpressionBody`.
 - `isParenthesizedArrowFunctionExpression`, `nextIsParenthesizedArrowFunctionExpression`, `typeHasArrowFunctionBlockingParseError`, and the related expression-statement helper.
 
-The verifier compares 66 expression cases node by node with the Go oracle. All 66 run through the parameterless production entry with no injected callbacks; 55 also retain injected-overload coverage, while 11 typed-parameter, TSX-generic, or block-bodied arrow cases are direct-only because the simplified injected adapter intentionally omits that grammar. Each snapshot includes numeric kind, UTF-8 byte `Pos`/`End`, `Flags`, token flags, text, operator/child relationships, list ranges, modifier flags, and node identity/parent checks. Cases cover:
+The verifier compares 72 expression cases node by node with the Go oracle. All 72 run through the parameterless production entry with no injected callbacks; 55 also retain injected-overload coverage, while 17 cases are direct-only: 11 typed-parameter, TSX-generic, or block-bodied arrow cases because the simplified injected adapter intentionally omits that grammar, and 6 malformed-input diagnostic cases that exercise production diagnostics through the direct entry. Each snapshot includes numeric kind, UTF-8 byte `Pos`/`End`, `Flags`, token flags, text, operator/child relationships, list ranges, modifier flags, and node identity/parent checks. Cases cover:
 
 - Right-associative assignment, compound and logical assignments, greater-than token rescans, and the left-hand-side assignment guard.
 - Conditional-expression precedence, nested conditionals, conditional branches containing assignments, and context-flag transitions for `DisallowInContext`.
@@ -19,6 +22,7 @@ The verifier compares 66 expression cases node by node with the Go oracle. All 6
 - Simple, nested, async, parenthesized, JSDoc-flagged, and UTF-8 arrow functions; typed, optional, rest, generic, generic-constrained, return-type, and TSX arrow forms; empty and statement-containing block bodies; parenthesized-expression fallback after speculative arrow parsing.
 - Decorator/await context restoration, arrow disambiguation, async-arrow lookahead, and reset of the failed-speculation cache when source text changes.
 - Dependency-free variable declaration initializers (`const`, `let`, compound initializers, assignment, expression-bodied and block-bodied arrow initializers, JSDoc arrows, multiple declarations, and explicit hook precedence).
+- Ordered production diagnostics for malformed inputs: missing assignment right-hand side (including multi-byte UTF-8 offsets), missing conditional colon or false branch, comma-expression missing-operand recovery, and missing arrow body. Each diagnostic case compares numeric code and UTF-8 byte range with the Go oracle and verifies recovered expression ASTs, cleared pending parse errors, empty parsing contexts, and restored context flags.
 
 ## Neighboring slice wiring
 

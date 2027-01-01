@@ -20,18 +20,18 @@ Unicode byte offsets, and recovery into later declarations and statements.
 Variable declaration lists and array/object binding patterns use the default
 production entry points (`ParseDelimitedListCore`,
 `ParseArrayBindingPatternCore`, and `ParseObjectBindingPatternCore`) without
-installing list or pattern hooks. The already ported literal expression parser
-is supplied through `ParseAssignmentExpressionOrHigherHook` for numeric and
-string initializers. New oracle cases without initializers cover multi-name
-lists, elisions, nested patterns, and object shorthand/rename/rest forms, so
-they remain valid both before and after a default assignment-expression parser
-is connected.
+installing list or pattern hooks. Type annotations also use the default
+production path through `ParseType` without installing `ParseTypeHook`.
+Go-oracle cases cover keyword, union, array, and UTF-8-named typed declarations
+alongside multi-name lists, elisions, nested patterns, and object
+shorthand/rename/rest forms. The already ported literal expression parser is
+supplied through `ParseAssignmentExpressionOrHigherHook` for numeric and string
+initializers.
 
 Error branches use explicit callbacks that return `null`: a null delimited-list
 element for the real list core, a null declaration-list hook result, a null
 initializer hook result, and a null type hook result. These checks verify token
-and context behavior without depending on whether future default assignment or
-type hooks are integrated.
+and context behavior while preserving explicit hook-override semantics.
 
 Run from the repository root:
 
