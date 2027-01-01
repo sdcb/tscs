@@ -1,0 +1,19 @@
+{
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "tsoptions/tsconfigparsing.go",
+    "tsoptions/parsedcommandline.go",
+    "tsoptions/tsoptionstest/vfs.go",
+    "vfs/vfsmatch/vfsmatch.go",
+    "vfs/vfstest/vfstest.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
