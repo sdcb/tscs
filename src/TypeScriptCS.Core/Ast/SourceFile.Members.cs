@@ -157,7 +157,10 @@ internal sealed partial class SourceFile : HasFileName, SourceFileLike
     internal void CopyFrom(SourceFile other)
     {
         // Do not copy fields set by NewSourceFile (Text, FileName, PathKey, Statements, or EndOfFileToken).
-        // Content-mapper metadata is deferred until its SpanMap dependency exists.
+        if (other._contentMapperInfo is not null)
+        {
+            SetContentMapperInfo(other._contentMapperInfo);
+        }
         LanguageVariant = other.LanguageVariant;
         ScriptKind = other.ScriptKind;
         IsDeclarationFile = other.IsDeclarationFile;

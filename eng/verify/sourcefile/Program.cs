@@ -5,7 +5,12 @@
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Parser;
 using TypeScriptCS.TsPath;
+using MappingFeature = TypeScriptCS.SpanMap.Feature;
+using MappingKind = TypeScriptCS.SpanMap.Kind;
+using SpanMapType = TypeScriptCS.SpanMap.SpanMap;
 
 namespace SourceFileVerify;
 
@@ -27,6 +32,9 @@ internal static class Program
             VerifyDataCache(checks);
             VerifyTokenCache(checks);
             VerifyJSDocCache(checks);
+            VerifyDiagnosticStorage(checks);
+            VerifyContentMapper(checks);
+            VerifyParserDiagnosticContract(checks);
             VerifySupportingTypes(checks);
             Console.WriteLine($"PASS {checks.Count} SourceFile checks");
             return 0;
@@ -889,6 +897,398 @@ internal static class Program
             "resolveJSDoc called but parseJSDocForNode is not registered; ensure the parser package is imported",
             missing.Message,
             "missing JSDoc callback message");
+    }
+
+    private static void VerifyDiagnosticStorage(Checks checks)
+    {
+        var factory = new NodeFactory();
+        var source = factory.NewSourceFile(default, string.Empty, null, null).AsSourceFile();
+        SourceFile other = factory.NewSourceFile(default, string.Empty, null, null).AsSourceFile();
+
+        checks.True(source.Diagnostics() is null, "parse diagnostics default null");
+        checks.True(source.JSDiagnostics() is null, "JS diagnostics default null");
+        checks.True(source.JSDocDiagnostics() is null, "JSDoc diagnostics default null");
+        checks.True(source.BindDiagnostics() is null, "bind diagnostics default null");
+
+        Diagnostic parseDiagnostic = Ast.NewDiagnostic(
+            source,
+            new TextRange(1, 4),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic[] parseDiagnostics = [parseDiagnostic];
+        source.SetDiagnostics(parseDiagnostics);
+        checks.True(ReferenceEquals(parseDiagnostics, source.Diagnostics()), "SetDiagnostics preserves array identity");
+        checks.True(source.JSDiagnostics() is null, "parse diagnostics do not affect JS diagnostics");
+
+        Diagnostic[] emptyDiagnostics = [];
+        source.SetDiagnostics(emptyDiagnostics);
+        checks.True(ReferenceEquals(emptyDiagnostics, source.Diagnostics()), "empty parse diagnostics preserve identity");
+        source.SetDiagnostics(null);
+        checks.True(source.Diagnostics() is null, "SetDiagnostics accepts null");
+
+        Diagnostic jsDiagnostic = Ast.NewDiagnostic(
+            new TextRange(2, 3),
+            DiagnosticMessages.IdentifierExpected);
+        Diagnostic[] jsDiagnostics = [jsDiagnostic];
+        source.SetJSDiagnostics(jsDiagnostics);
+        checks.True(ReferenceEquals(jsDiagnostics, source.JSDiagnostics()), "SetJSDiagnostics preserves array identity");
+        checks.True(source.Diagnostics() is null, "JS diagnostics remain independent");
+
+        Diagnostic jsdocDiagnostic = Ast.NewDiagnosticFromText(
+            source,
+            new TextRange(3, 5),
+            9001,
+            Category.Warning,
+            "jsdoc",
+            null,
+            null,
+            reportsUnnecessary: true,
+            reportsDeprecated: false);
+        Diagnostic[] jsdocDiagnostics = [jsdocDiagnostic];
+        source.SetJSDocDiagnostics(jsdocDiagnostics);
+        checks.True(ReferenceEquals(jsdocDiagnostics, source.JSDocDiagnostics()), "SetJSDocDiagnostics preserves array identity");
+        source.SetJSDocDiagnostics(null);
+        checks.True(source.JSDocDiagnostics() is null, "SetJSDocDiagnostics accepts null");
+
+        Diagnostic bindDiagnostic = Ast.NewDiagnosticFromSerialized(
+            source,
+            new TextRange(5, 8),
+            9002,
+            Category.Suggestion,
+            new Key("bind_key"),
+            ["bound"],
+            null,
+            null,
+            reportsUnnecessary: false,
+            reportsDeprecated: true,
+            skippedOnNoEmit: true);
+        Diagnostic[] bindDiagnostics = [bindDiagnostic];
+        source.SetBindDiagnostics(bindDiagnostics);
+        checks.True(ReferenceEquals(bindDiagnostics, source.BindDiagnostics()), "SetBindDiagnostics preserves array identity");
+        checks.True(source.Diagnostics() is null, "bind diagnostics remain independent");
+        source.SetBindDiagnostics(null);
+        checks.True(source.BindDiagnostics() is null, "SetBindDiagnostics accepts null");
+
+        checks.True(ReferenceEquals(source, parseDiagnostic.File()), "file-bound diagnostic File identity");
+        checks.Equal(new TextRange(1, 4), parseDiagnostic.Loc(), "file-bound diagnostic location");
+        checks.Equal(DiagnosticMessages.IdentifierExpected.Code, parseDiagnostic.Code(), "file-bound diagnostic code");
+        checks.Equal(Category.Error, parseDiagnostic.Category(), "file-bound diagnostic category");
+        checks.Equal("Identifier expected.", parseDiagnostic.Localize(null), "file-bound diagnostic localization");
+        parseDiagnostic.SetFile(other);
+        checks.True(ReferenceEquals(other, parseDiagnostic.File()), "SetFile replaces diagnostic file");
+        parseDiagnostic.SetFile(null);
+        checks.True(parseDiagnostic.File() is null, "SetFile accepts null");
+
+        Diagnostic fileless = Ast.NewDiagnostic(
+            new TextRange(6, 7),
+            DiagnosticMessages.IdentifierExpected);
+        checks.True(fileless.File() is null, "fileless diagnostic overload remains distinct");
+
+        Diagnostic formatted = Ast.NewDiagnostic(
+            source,
+            new TextRange(0, 1),
+            DiagnosticMessages.X0Expected,
+            "token");
+        checks.True(ReferenceEquals(source, formatted.File()), "formatted diagnostic binds source file");
+        checks.True(formatted.MessageArgs() is { Length: 1 } && formatted.MessageArgs()![0] == "token", "formatted diagnostic args");
+        checks.Equal("'token' expected.", formatted.Localize(null), "formatted diagnostic localization");
+
+        var chain = new[] { fileless };
+        var related = new[] { formatted };
+        var serializedArgs = new[] { "serialized" };
+        Diagnostic serialized = Ast.NewDiagnosticFromSerialized(
+            source,
+            new TextRange(7, 9),
+            9003,
+            Category.Message,
+            new Key("serialized_key"),
+            serializedArgs,
+            chain,
+            related,
+            reportsUnnecessary: true,
+            reportsDeprecated: true,
+            skippedOnNoEmit: true);
+        checks.True(ReferenceEquals(source, serialized.File()), "serialized diagnostic file");
+        checks.Equal(9003, serialized.Code(), "serialized diagnostic code");
+        checks.Equal(Category.Message, serialized.Category(), "serialized diagnostic category");
+        checks.Equal("serialized_key", serialized.MessageKey().Value, "serialized diagnostic key");
+        checks.True(ReferenceEquals(serializedArgs, serialized.MessageArgs()), "serialized diagnostic args identity");
+        checks.True(ReferenceEquals(chain, serialized.MessageChain()), "serialized diagnostic chain identity");
+        checks.True(ReferenceEquals(related, serialized.RelatedInformation()), "serialized diagnostic related identity");
+        checks.True(serialized.ReportsUnnecessary(), "serialized ReportsUnnecessary");
+        checks.True(serialized.ReportsDeprecated(), "serialized ReportsDeprecated");
+        checks.True(serialized.SkippedOnNoEmit(), "serialized SkippedOnNoEmit");
+
+        Diagnostic adHoc = Ast.NewDiagnosticFromText(
+            source,
+            new TextRange(9, 11),
+            9004,
+            Category.Suggestion,
+            "ad hoc message",
+            chain,
+            related,
+            reportsUnnecessary: true,
+            reportsDeprecated: false);
+        checks.True(ReferenceEquals(source, adHoc.File()), "ad hoc diagnostic file");
+        checks.Equal("ad hoc message", adHoc.ToString(), "ad hoc diagnostic text");
+        checks.Equal("ad hoc message", adHoc.Localize("fr"), "ad hoc diagnostic already-localized text");
+        checks.True(ReferenceEquals(chain, adHoc.MessageChain()), "ad hoc diagnostic chain identity");
+        checks.True(ReferenceEquals(related, adHoc.RelatedInformation()), "ad hoc diagnostic related identity");
+        checks.True(adHoc.ReportsUnnecessary() && !adHoc.ReportsDeprecated(), "ad hoc diagnostic flags");
+
+        Diagnostic external = Ast.NewExternalDiagnostic(
+            source,
+            new TextRange(11, 13),
+            "vue",
+            Category.Warning,
+            42,
+            "external message");
+        checks.True(ReferenceEquals(source, external.File()), "external diagnostic file");
+        checks.Equal("vue", external.Source(), "external diagnostic source");
+        checks.Equal("external message", external.MessageText(), "external diagnostic message text");
+        checks.Equal("external message", external.Localize("fr"), "external diagnostic localization");
+        checks.Equal(42, external.Code(), "external diagnostic code");
+        checks.Equal(Category.Warning, external.Category(), "external diagnostic category");
+        checks.True(external.MessageArgs() is null && external.MessageChain() is null, "external diagnostic empty payload");
+    }
+
+    private static void VerifyContentMapper(Checks checks)
+    {
+        var factory = new NodeFactory();
+        var options = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath("/project/file.vue.ts"),
+            PathKey = new PathKey("/project/file.vue.ts"),
+            ExternalModuleIndicatorOptions = new ExternalModuleIndicatorOptions { JSX = true },
+        };
+        var source = (SourceFile)factory.NewSourceFile(options, "virtualName", null, null);
+        checks.True(!source.IsContentMapped(), "new source file is not content mapped");
+        checks.Equal(string.Empty, source.ContentMapper(), "unmapped ContentMapper");
+        checks.Equal(string.Empty, source.ContentMapperTransformIdentity(), "unmapped transform identity");
+        checks.Equal("virtualName", source.OriginalText(), "unmapped OriginalText");
+        checks.Equal(source.FileName.AsString(), source.OriginalFileName().AsString(), "unmapped OriginalFileName");
+        checks.True(source.SpanMap() is null, "unmapped SpanMap");
+        checks.True(!source.IsContentMapperFailureStub(), "unmapped failure stub false");
+        checks.Equal(string.Empty, source.VirtualFileName().AsString(), "unmapped VirtualFileName");
+        checks.Equal(string.Empty, source.ContentMapperParseOptions().FileName.AsString(), "unmapped mapped parse options");
+        checks.True(source.DiagnosticDirectives() is null, "unmapped directives");
+        checks.True(source.SupplementalSourceFiles() is null, "unmapped supplemental files");
+        checks.True(source.CanonicalSourceFile() is null, "unmapped canonical source file");
+        checks.True(!source.IsContentMapperSupplemental(), "unmapped supplemental false");
+
+        var canonical = (SourceFile)factory.NewSourceFile(
+            new SourceFileParseOptions
+            {
+                FileName = new RootedFilePath("/project/canonical.vue.ts"),
+                PathKey = new PathKey("/project/canonical.vue.ts"),
+            },
+            "canonical",
+            null,
+            null);
+        var supplemental = (SourceFile)factory.NewSourceFile(
+            default,
+            "supplemental",
+            null,
+            null);
+        SpanMapType spanMap = SpanMapType.New(
+        [
+            new TypeScriptCS.SpanMap.Segment
+            {
+                VirtualStart = (TextPos)0,
+                VirtualEnd = (TextPos)11,
+                OriginalStart = (TextPos)0,
+                OriginalEnd = (TextPos)12,
+                Kind = MappingKind.Alias,
+                Features = MappingFeature.All,
+            },
+        ]);
+        var directives = new[]
+        {
+            new MappedDiagnosticDirective
+            {
+                OriginalRange = new TextRange(0, 12),
+                VirtualRange = new TextRange(0, 11),
+                Policy = MappedDiagnosticDirectivePolicy.Expect,
+                UnusedCode = 9100,
+                UnusedMessageText = "unused",
+                Source = "vue",
+            },
+        };
+        var supplementalFiles = new[] { supplemental };
+        var info = new ContentMapperSourceFileInfo
+        {
+            ContentMapper = "vue",
+            TransformIdentity = "transform-1",
+            ParseOptions = options,
+            VirtualFileName = new RootedFilePath("/project/virtual.ts"),
+            OriginalText = "originalName",
+            SpanMap = spanMap,
+            DiagnosticDirectives = directives,
+            SupplementalSourceFiles = supplementalFiles,
+            CanonicalSourceFile = canonical,
+        };
+        source.SetContentMapperInfo(info);
+
+        checks.True(source.IsContentMapped(), "mapped IsContentMapped");
+        checks.Equal("vue", source.ContentMapper(), "mapped ContentMapper");
+        checks.Equal("transform-1", source.ContentMapperTransformIdentity(), "mapped transform identity");
+        checks.Equal("originalName", source.OriginalText(), "mapped OriginalText");
+        checks.Equal("/project/canonical.vue.ts", source.OriginalFileName().AsString(), "mapped OriginalFileName uses canonical");
+        checks.True(ReferenceEquals(spanMap, source.SpanMap()), "mapped SpanMap identity");
+        checks.True(!source.IsContentMapperFailureStub(), "mapped nonfailure stub");
+        checks.Equal("/project/virtual.ts", source.VirtualFileName().AsString(), "mapped VirtualFileName");
+        checks.Equal("/project/file.vue.ts", source.ContentMapperParseOptions().FileName.AsString(), "mapped parse options FileName");
+        checks.Equal("/project/file.vue.ts", source.ContentMapperParseOptions().PathKey.AsString(), "mapped parse options PathKey");
+        checks.True(source.ContentMapperParseOptions().ExternalModuleIndicatorOptions.JSX, "mapped parse options value copy");
+        checks.True(ReferenceEquals(directives, source.DiagnosticDirectives()), "mapped directives identity");
+        checks.True(ReferenceEquals(supplementalFiles, source.SupplementalSourceFiles()), "mapped supplemental array identity");
+        checks.True(ReferenceEquals(canonical, source.CanonicalSourceFile()), "mapped canonical identity");
+        checks.True(source.IsContentMapperSupplemental(), "mapped supplemental true");
+
+        info.ContentMapper = "caller-changed";
+        info.TransformIdentity = "caller-transform";
+        info.ParseOptions = default;
+        info.VirtualFileName = new RootedFilePath("/project/caller.ts");
+        info.OriginalText = "caller-original";
+        info.SpanMap = null;
+        info.DiagnosticDirectives = null;
+        info.SupplementalSourceFiles = null;
+        info.CanonicalSourceFile = null;
+        checks.Equal("vue", source.ContentMapper(), "setter copies content mapper identity from caller");
+        checks.Equal("transform-1", source.ContentMapperTransformIdentity(), "setter copies transform identity from caller");
+        checks.Equal("originalName", source.OriginalText(), "setter copies original text from caller");
+        checks.Equal("/project/virtual.ts", source.VirtualFileName().AsString(), "setter copies virtual file name from caller");
+        checks.Equal("/project/file.vue.ts", source.ContentMapperParseOptions().FileName.AsString(), "setter copies parse options from caller");
+        checks.True(ReferenceEquals(spanMap, source.SpanMap()), "setter copies span map reference from caller");
+        checks.True(ReferenceEquals(directives, source.DiagnosticDirectives()), "setter copies directives reference from caller");
+        checks.True(ReferenceEquals(supplementalFiles, source.SupplementalSourceFiles()), "setter copies supplementals reference from caller");
+        checks.True(ReferenceEquals(canonical, source.CanonicalSourceFile()), "setter copies canonical reference from caller");
+
+        Exception duplicateInfo = checks.Throws<InvalidOperationException>(
+            () => source.SetContentMapperInfo(info),
+            "SetContentMapperInfo rejects duplicate setup");
+        checks.Equal("content mapper source file info already set", duplicateInfo.Message, "duplicate content mapper info message");
+
+        var failureStub = (SourceFile)factory.NewSourceFile(default, "stub", null, null);
+        failureStub.SetContentMapperInfo(new ContentMapperSourceFileInfo
+        {
+            ContentMapper = "vue",
+            SpanMap = null,
+        });
+        checks.True(failureStub.IsContentMapped(), "failure stub is content mapped");
+        checks.True(failureStub.IsContentMapperFailureStub(), "content mapper failure stub detected");
+
+        var unnamedMapper = (SourceFile)factory.NewSourceFile(default, "transformed", null, null);
+        unnamedMapper.SetContentMapperInfo(new ContentMapperSourceFileInfo
+        {
+            ContentMapper = string.Empty,
+            OriginalText = "ignored",
+            SpanMap = null,
+        });
+        checks.True(unnamedMapper.IsContentMapped(), "unnamed mapper info is present");
+        checks.Equal("transformed", unnamedMapper.OriginalText(), "empty mapper identity uses Text for OriginalText");
+        checks.True(!unnamedMapper.IsContentMapperFailureStub(), "empty mapper identity is not a failure stub");
+        MappedDiagnosticDirective defaultDirective = default;
+        checks.Equal(default(TextRange), defaultDirective.OriginalRange, "default mapped directive original range");
+        checks.Equal(default(TextRange), defaultDirective.VirtualRange, "default mapped directive virtual range");
+        checks.Equal(MappedDiagnosticDirectivePolicy.Ignore, defaultDirective.Policy, "default mapped directive policy");
+        checks.Equal(0, defaultDirective.UnusedCode, "default mapped directive unused code");
+        checks.Equal(string.Empty, defaultDirective.UnusedMessageText, "default mapped directive message");
+        checks.Equal(string.Empty, defaultDirective.Source, "default mapped directive source");
+
+        Node clonedNode = source.Clone(factory);
+        var cloned = clonedNode.AsSourceFile();
+        checks.True(cloned.IsContentMapped(), "cloned source keeps content mapper info");
+        checks.Equal("vue", cloned.ContentMapper(), "cloned content mapper identity");
+        checks.Equal("transform-1", cloned.ContentMapperTransformIdentity(), "cloned transform identity");
+        checks.Equal("originalName", cloned.OriginalText(), "cloned original text");
+        checks.True(ReferenceEquals(spanMap, cloned.SpanMap()), "cloned span map shares reference");
+        checks.True(ReferenceEquals(directives, cloned.DiagnosticDirectives()), "cloned directives share reference");
+        checks.True(ReferenceEquals(supplementalFiles, cloned.SupplementalSourceFiles()), "cloned supplementals share reference");
+        checks.True(ReferenceEquals(canonical, cloned.CanonicalSourceFile()), "cloned canonical shares reference");
+
+        directives[0].Policy = MappedDiagnosticDirectivePolicy.Ignore;
+        checks.Equal(
+            MappedDiagnosticDirectivePolicy.Ignore,
+            source.DiagnosticDirectives()![0].Policy,
+            "copied directive slice shares backing array");
+        checks.Equal(
+            MappedDiagnosticDirectivePolicy.Ignore,
+            cloned.DiagnosticDirectives()![0].Policy,
+            "cloned directive slice shares backing array");
+        SourceFile replacementSupplemental = (SourceFile)factory.NewSourceFile(
+            default,
+            "replacement",
+            null,
+            null);
+        supplementalFiles[0] = replacementSupplemental;
+        checks.True(
+            ReferenceEquals(replacementSupplemental, source.SupplementalSourceFiles()![0]),
+            "copied supplemental slice shares backing array");
+    }
+
+    private static void VerifyParserDiagnosticContract(Checks checks)
+    {
+        var parser = new Parser();
+        parser.InitializeState("alpha", ScriptKind.TS);
+        checks.Equal(ScriptKind.TS, parser.ScriptKind, "real parser script kind");
+        checks.Equal(LanguageVariant.Standard, parser.LanguageVariant, "real parser language variant");
+        checks.Equal(Kind.Identifier, parser.NextToken(), "real parser first token");
+        Node identifier = parser.ParseIdentifier();
+        checks.True(identifier is Identifier, "real parser creates identifier node");
+        checks.Equal("alpha", ((Identifier)identifier).Text, "real parser identifier text");
+        checks.Equal(1, parser.IdentifierCount, "real parser identifier count");
+        checks.Equal(Kind.EndOfFile, parser.Token, "real parser reaches EOF after identifier");
+        Node endOfFile = parser.ParseTokenNode();
+        checks.Equal(Kind.EndOfFile, endOfFile.Kind, "real parser creates EOF token");
+
+        NodeList statements = parser.NewNodeList(new TextRange(0, 5), [identifier]);
+        var options = new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath("/project/parser.ts"),
+            PathKey = new PathKey("/project/parser.ts"),
+        };
+        Node sourceNode = parser.Factory.NewSourceFile(options, parser.SourceText, statements, endOfFile);
+        Node finished = parser.FinishNode(sourceNode, 0);
+        var file = finished.AsSourceFile();
+        checks.True(ReferenceEquals(sourceNode, finished), "parser FinishNode preserves SourceFile identity");
+        checks.Equal(new TextRange(0, 5), file.Loc, "parser finishes SourceFile UTF-8 range");
+        checks.True(ReferenceEquals(file, identifier.Parent), "parser assigns SourceFile parent to statement");
+        checks.True(ReferenceEquals(file, endOfFile.Parent), "parser assigns SourceFile parent to EOF token");
+        checks.Equal(ScriptKind.TS, parser.ScriptKind, "parser script kind available to SourceFile");
+        checks.Equal(LanguageVariant.Standard, parser.LanguageVariant, "parser language variant available to SourceFile");
+        checks.True(ReferenceEquals(statements, file.Statements), "parser statements list installed");
+        file.ScriptKind = parser.ScriptKind;
+        file.LanguageVariant = parser.LanguageVariant;
+        file.IdentifierCount = parser.IdentifierCount;
+        file.NodeCount = parser.Factory.NodeCount();
+        file.TextCount = parser.Factory.TextCount();
+        checks.Equal(1, file.IdentifierCount, "parser identifier count reaches SourceFile");
+        checks.Equal(parser.Factory.NodeCount(), file.NodeCount, "parser node count snapshot");
+        checks.Equal(parser.Factory.TextCount(), file.TextCount, "parser text count snapshot");
+        checks.Equal(ScriptKind.TS, file.ScriptKind, "parser script kind reaches SourceFile");
+        checks.Equal(LanguageVariant.Standard, file.LanguageVariant, "parser language variant reaches SourceFile");
+        checks.True(file.IsJS() == false, "TS parser file is not JavaScript");
+        checks.Equal("/project/parser.ts", file.PathKey.AsString(), "parser parse options reach SourceFile");
+
+        Diagnostic diagnostic = Ast.NewDiagnostic(
+            file,
+            identifier.Loc,
+            DiagnosticMessages.IdentifierExpected);
+        file.SetDiagnostics([diagnostic]);
+        checks.True(ReferenceEquals(diagnostic, file.Diagnostics()![0]), "parser file stores bound diagnostic identity");
+        checks.True(ReferenceEquals(file, diagnostic.File()), "parser diagnostic points back to SourceFile");
+        checks.Equal(identifier.Loc, diagnostic.Loc(), "parser diagnostic uses identifier UTF-8 range");
+        checks.Equal(1003, diagnostic.Code(), "parser diagnostic code");
+        checks.Equal(Category.Error, diagnostic.Category(), "parser diagnostic category");
+        checks.Equal("Identifier expected.", diagnostic.Localize(null), "parser diagnostic localization");
+        checks.True(Ast.EqualDiagnostics(diagnostic, diagnostic), "bound diagnostic equality identity");
+        checks.Equal(0, Ast.CompareDiagnostics(diagnostic, diagnostic), "bound diagnostic comparison identity");
+
+        var collection = new DiagnosticsCollection();
+        Diagnostic added = collection.Add(diagnostic);
+        checks.True(ReferenceEquals(diagnostic, added), "real DiagnosticsCollection accepts bound diagnostic");
+        checks.Equal(1, collection.GetDiagnostics().Length, "real DiagnosticsCollection stores bound diagnostic");
+        checks.True(ReferenceEquals(diagnostic, collection.GetDiagnostics()[0]), "real DiagnosticsCollection preserves identity");
     }
 
     private static int ByteIndexOf(string text, string value)

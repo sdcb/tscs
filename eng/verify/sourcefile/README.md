@@ -9,7 +9,9 @@ verifies parse-option defaults, NewSourceFile field assignment
 and hook order, external-module format detection, casts, ForEachChild order and
 short-circuiting, UpdateSourceFile and Clone identity and hook order, lazy
 position and line maps, BindOnce, SourceFileDataKey caching, UTF-8 token cache
-behavior, JSDoc caching, script-kind detection, and SourceFile support types.
+behavior, JSDoc caching, script-kind detection, parse/JS/JSDoc/bind diagnostic
+storage and setters, file-bound diagnostic constructors, content-mapper metadata
+with real SpanMap values, and a real Parser-to-SourceFile-to-Diagnostic contract.
 
 Build and run from the repository root:
 
@@ -20,7 +22,8 @@ Build and run from the repository root:
 All build output is ignored and disposable. No upstream files are modified.
 
 Deferred SourceFile members depend on contracts that are not yet present in Core:
-Diagnostic storage and setter methods, SpanMap/content-mapper metadata,
 NodeVisitor/VisitEachChild, SubtreeFacts, pattern ambient modules, symbol tables,
 SetExternalModuleIndicator tree walkers, and node-based identifier/declaration
-maps.
+maps. Diagnostic.cs owns fileless DisplayMessageArgs, Clone file propagation, and
+NewDiagnosticChain, while DiagnosticComparison/DiagnosticsCollection still use
+their fileless slices; those files are outside this verifier slice.
