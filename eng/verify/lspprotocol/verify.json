@@ -1,0 +1,16 @@
+{
+  "assemblyName": "LSPProtocolVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "lsp/lsproto/lsp_generated.go",
+    "lsp/lsproto/util.go",
+    "ls/lsconv/linemap.go",
+    "ls/lsconv/converters.go",
+    "ls/lsconv/converters_test.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

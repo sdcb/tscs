@@ -1,0 +1,20 @@
+<!--
+  Derived from microsoft/TypeScript v7.1.2
+  (715a8bf8d11b6ffac48be74167ea8caefa09e7a7), tsc/internal/lsp/lsproto and tsc/internal/ls/lsconv.
+  Apache-2.0 modifications for TypeScriptCS: differential verifier for the LSP protocol conversion slice.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>LSPProtocolVerifier</AssemblyName>
+    <RootNamespace>TypeScriptCS.Verify.LSPProtocol</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
