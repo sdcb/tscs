@@ -90,6 +90,13 @@ $projectProfiles = @{
         NeedsGo = $true
         SupportsAot = $false
     }
+    bindings = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @('../go.mod', 'parser/parser.go')
+        NeedsGo = $true
+        SupportsAot = $false
+    }
     bundled = @{
         NeedsUpstream = $true
         UpstreamMode = 'bundled'
@@ -241,6 +248,10 @@ $projectProfiles = @{
         SupportsAot = $true
     }
     sourcefile = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @('ast/parseoptions.go')
+        NeedsGo = $true
         SupportsAot = $true
     }
     sourcemap = @{
@@ -1212,6 +1223,7 @@ try {
         if ($null -ne $goRuntime.Path) {
             $goBinDirectory = Split-Path -Parent $goRuntime.Path
             $env:PATH = "$goBinDirectory$([IO.Path]::PathSeparator)$env:PATH"
+            $env:TSCS_GO1274 = $goRuntime.Path
             $runtimeToolPaths.Add($goRuntime.Path)
         }
         else {

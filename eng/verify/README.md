@@ -23,11 +23,14 @@ available for local diagnosis.
 | Name | Also requires | NativeAOT |
 | --- | --- | --- |
 | `accessors` | none | yes |
+| `assignment` | upstream internal, Go | no |
 | `astdiagnostics` | upstream internal, Go | no |
 | `astkinds` | upstream AST, Go | yes |
 | `astnodes` | upstream AST | yes |
 | `binary` | upstream internal, Go | no |
+| `bindings` | upstream internal, Go | no |
 | `bundled` | upstream bundled files | yes |
+| `checkerflags` | upstream internal, Go | yes |
 | `clioptions` | none | yes |
 | `collections` | none | yes |
 | `comments` | upstream internal, Go | no |
@@ -35,18 +38,23 @@ available for local diagnosis.
 | `diagnostics` | none | yes |
 | `exprast` | upstream internal, Go | yes |
 | `flow` | upstream AST, Go | yes |
+| `imports` | upstream internal, Go | no |
 | `jsnum` | Go, Node | no |
 | `modifiers` | upstream internal, Go | yes |
 | `options` | upstream internal | yes |
 | `osvfs` | none | yes |
 | `parser` | upstream internal, Go | yes |
+| `parserlists` | upstream internal, Go | yes |
+| `parsesource` | upstream internal, Go | no |
+| `parsetypes` | upstream internal, Go | no |
 | `paths` | upstream tsc root, Go | no |
 | `positionmap` | upstream internal, Go | yes |
 | `precedence` | upstream AST, Go | yes |
 | `regexp` | upstream scanner, Go | yes |
 | `rescan` | upstream internal, Go | no |
 | `scanner` | none | yes |
-| `sourcefile` | none | yes |
+| `semver` | upstream tsc root, Go | yes |
+| `sourcefile` | upstream internal, Go | yes |
 | `sourcemap` | none | yes |
 | `spanmap` | none | yes |
 | `stringutil` | upstream tsc root, Go | yes |
@@ -55,13 +63,16 @@ available for local diagnosis.
 | `variables` | upstream internal, Go | no |
 | `vfs` | none | yes |
 
-Every project needs `dotnet`. The Go group is `astdiagnostics`, `astkinds`,
-`binary`, `comments`, `exprast`, `flow`, `jsnum`, `modifiers`, `parser`, `paths`,
-`positionmap`, `precedence`, `regexp`, `rescan`, `stringutil`, `tokenutils`, and
-`variables`. `jsnum` additionally requires `node`. The upstream group is
-`astdiagnostics`, `astkinds`, `astnodes`, `binary`, `bundled`, `comments`,
-`exprast`, `flow`, `modifiers`, `options`, `parser`, `paths`, `positionmap`,
-`precedence`, `regexp`, `rescan`, `stringutil`, `tokenutils`, and `variables`.
+Every project needs `dotnet`. The Go group is `assignment`, `astdiagnostics`,
+`astkinds`, `binary`, `bindings`, `checkerflags`, `comments`, `exprast`, `flow`,
+`imports`, `jsnum`, `modifiers`, `parser`, `parserlists`, `parsesource`,
+`parsetypes`, `paths`, `positionmap`, `precedence`, `regexp`, `rescan`, `semver`,
+`sourcefile`, `stringutil`, `tokenutils`, and `variables`. `jsnum` additionally
+requires `node`. The upstream group is `assignment`, `astdiagnostics`, `astkinds`,
+`astnodes`, `binary`, `bindings`, `bundled`, `checkerflags`, `comments`,
+`exprast`, `flow`, `imports`, `modifiers`, `options`, `parser`, `parserlists`,
+`parsesource`, `parsetypes`, `paths`, `positionmap`, `precedence`, `regexp`,
+`rescan`, `semver`, `sourcefile`, `stringutil`, `tokenutils`, and `variables`.
 
 Use `-List` to print the live discovery result, including requirements, AOT
 capability, metadata source, and project path. Pass comma-separated names with
@@ -78,11 +89,14 @@ With no `-Name`, or with `all`, every discovered project is selected.
 ## Convention-based auto-discovery
 
 Discovery scans `eng/verify` recursively for `*.csproj`, excluding `bin`, `obj`,
-and `.scratch`. The explicit project table in `run.ps1` is authoritative for the
-32 current verifier directories and records their exact upstream mode, required
-files, Go/Node use, and AOT capability. A newly added directory is never rejected
-merely because it has no profile; auto-discovery uses the following conventions
-only as a fallback and attempts the project by default:
+and `.scratch`. The explicit project table in `run.ps1` plus per-directory
+`verify.json` manifests are authoritative for the 40 current verifier
+directories and record their exact upstream mode, required files, Go/Node use,
+custom arguments, and AOT capability. New validators use a small manifest for
+their declarations instead of expanding generic heuristics. A newly added
+directory is never rejected merely because it has no profile or manifest;
+auto-discovery uses the following conventions only as a fallback and attempts
+the project by default:
 
 - the output assembly name comes from `<AssemblyName>` or the project file name;
 - `--upstream` or `UPSTREAM_TSC_ROOT` marks an upstream requirement. Usage text
@@ -146,18 +160,20 @@ The resolver accepts a TypeScript root containing `tsc/internal`, a `tsc`
 directory containing `internal`, an `internal` directory, or a direct internal
 subdirectory such as `ast`, `scanner`, or `bundled`. `internal`, `ast`,
 `scanner`, and `bundled` are passed directly; `tsc` mode passes the parent `tsc`
-root needed by `stringutil`. Each selected project validates its own required
-files before building. Validation is per project: a missing upstream input
-fails the affected checks with the specific missing paths while unrelated checks
-continue.
+root needed by `paths`, `semver`, and `stringutil`. Each selected project
+validates its own required files before building. Validation is per project: a
+missing upstream input fails the affected checks with the specific missing paths
+while unrelated checks continue.
 
 ## Go and Node
 
 Go-backed verifiers use the cached Go 1.27.4 toolchain. The runner sets
 `GOPROXY=off`, `GOSUMDB=off`, `GOWORK=off`, and `GOTOOLCHAIN=go1.27.4`, locates
 `golang.org/toolchain@v0.0.1-go1.27.4.<platform>` under `GOMODCACHE`, and puts
-its `bin` directory first on `PATH`. No toolchain or module is downloaded. If the
-cached toolchain is unavailable, only Go-backed checks fail with that reason.
+its `bin` directory first on `PATH`. It also sets `TSCS_GO1274` to that resolved
+executable so verifiers with their own tool-path lookup use the exact same
+offline toolchain. No toolchain or module is downloaded. If the cached toolchain
+is unavailable, only Go-backed checks fail with that reason.
 
 `jsnum` invokes a local `node` executable for its binary64 and BigInt
 differentials. Missing `node` fails `jsnum` while other selected checks continue.
@@ -175,9 +191,10 @@ pwsh eng/verify/run.ps1 -Aot
 pwsh eng/verify/run.ps1 -Name flow,jsnum,stringutil -Aot
 ```
 
-The current framework-only group is `astdiagnostics`, `binary`, `comments`,
-`core`, `jsnum`, `paths`, `rescan`, and `variables`; the other 24 registered
-programs are marked AOT-capable. `jsnum` currently
+The current framework-only group is `assignment`, `astdiagnostics`, `binary`,
+`bindings`, `comments`, `core`, `imports`, `jsnum`, `parsesource`, `parsetypes`,
+`paths`, `rescan`, and `variables`; the other 27 registered programs are marked
+AOT-capable. `jsnum` currently
 differs by one ULP in a native JsNum exponentiation check, so its AOT phase is
 reported as skipped while its framework verification still runs. Inferred future
 projects default to `auto`, and are attempted under `-Aot` unless a manifest
