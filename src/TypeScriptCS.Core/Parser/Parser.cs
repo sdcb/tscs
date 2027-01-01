@@ -1,5 +1,8 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
+// .reference/TypeScript/tsc/internal/parser/parser.go.
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: moved parser diagnostic entry points to Parser.Diagnostics and
+// connected them to the mainline diagnostic recorder for TypeScriptCS.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -57,42 +60,6 @@ internal partial class Parser
         Scanner.SetText(SourceText);
         Scanner.SetOnError(ScanError);
         Scanner.SetLanguageVariant(LanguageVariant);
-    }
-
-    /// <summary>
-    /// Reports a scanner diagnostic through the parser error path.
-    /// </summary>
-    internal void ScanError(Message message, int start, int length, params object?[]? args)
-    {
-        ParseErrorAtRange(new TypeScriptCS.Core.TextRange(start, start + length), message, args);
-    }
-
-    /// <summary>
-    /// Reports a parser diagnostic at a UTF-8 byte range.
-    /// </summary>
-    internal void ParseErrorAt(int pos, int end, Message message, params object?[]? args)
-    {
-        ParseErrorAtRange(new TypeScriptCS.Core.TextRange(pos, end), message, args);
-    }
-
-    /// <summary>
-    /// Reports a parser diagnostic at the current scanner token range.
-    /// </summary>
-    internal void ParseErrorAtCurrentToken(Message message, params object?[]? args)
-    {
-        ParseErrorAtRange(Scanner.TokenRange(), message, args);
-    }
-
-    /// <summary>
-    /// Fails explicitly until AST diagnostic storage is integrated.
-    /// Error-free parsing never enters this path.
-    /// </summary>
-    internal void ParseErrorAtRange(TypeScriptCS.Core.TextRange loc, Message message, params object?[]? args)
-    {
-        object?[] formatArgs = args ?? [];
-        string text = formatArgs.Length == 0 ? message.Text : message.Format(formatArgs);
-        throw new NotSupportedException(
-            $"Parser diagnostics are not integrated yet (TS{message.Code} at UTF-8 bytes {loc.Pos}..{loc.End}): {text}");
     }
 
     /// <summary>
