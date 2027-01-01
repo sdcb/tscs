@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "roots": [
+    {
+      "label": "vue",
+      "path": "../../../scratch/tscs-real-projects-20261225-r6/vue"
+    },
+    {
+      "label": "hono",
+      "path": "../../../scratch/tscs-real-projects-20261225-r6/hono"
+    }
+  ]
+}
