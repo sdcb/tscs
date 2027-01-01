@@ -1,0 +1,799 @@
+// Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+// Upstream paths: internal/parser/parser.go, internal/parser/utilities.go, internal/ast/kind_generated.go,
+// internal/ast/nodeflags.go, internal/core/scriptkind.go, and internal/core/languagevariant.go.
+// Apache-2.0 modifications: builds a temporary Go oracle from the selected parser functions and compares parser decisions.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
+using TypeScriptCS.Parser;
+
+namespace ParserVerifier;
+
+internal static class Program
+{
+    private static readonly (string GoName, ParsingContext Context, ParsingContexts Flag)[] ContextEntries =
+    [
+        ("PCSourceElements", ParsingContext.SourceElements, ParsingContexts.SourceElements),
+        ("PCBlockStatements", ParsingContext.BlockStatements, ParsingContexts.BlockStatements),
+        ("PCSwitchClauses", ParsingContext.SwitchClauses, ParsingContexts.SwitchClauses),
+        ("PCSwitchClauseStatements", ParsingContext.SwitchClauseStatements, ParsingContexts.SwitchClauseStatements),
+        ("PCTypeMembers", ParsingContext.TypeMembers, ParsingContexts.TypeMembers),
+        ("PCClassMembers", ParsingContext.ClassMembers, ParsingContexts.ClassMembers),
+        ("PCEnumMembers", ParsingContext.EnumMembers, ParsingContexts.EnumMembers),
+        ("PCHeritageClauseElement", ParsingContext.HeritageClauseElement, ParsingContexts.HeritageClauseElement),
+        ("PCVariableDeclarations", ParsingContext.VariableDeclarations, ParsingContexts.VariableDeclarations),
+        ("PCObjectBindingElements", ParsingContext.ObjectBindingElements, ParsingContexts.ObjectBindingElements),
+        ("PCArrayBindingElements", ParsingContext.ArrayBindingElements, ParsingContexts.ArrayBindingElements),
+        ("PCArgumentExpressions", ParsingContext.ArgumentExpressions, ParsingContexts.ArgumentExpressions),
+        ("PCObjectLiteralMembers", ParsingContext.ObjectLiteralMembers, ParsingContexts.ObjectLiteralMembers),
+        ("PCJsxAttributes", ParsingContext.JsxAttributes, ParsingContexts.JsxAttributes),
+        ("PCJsxChildren", ParsingContext.JsxChildren, ParsingContexts.JsxChildren),
+        ("PCArrayLiteralMembers", ParsingContext.ArrayLiteralMembers, ParsingContexts.ArrayLiteralMembers),
+        ("PCParameters", ParsingContext.Parameters, ParsingContexts.Parameters),
+        ("PCJSDocParameters", ParsingContext.JSDocParameters, ParsingContexts.JSDocParameters),
+        ("PCRestProperties", ParsingContext.RestProperties, ParsingContexts.RestProperties),
+        ("PCTypeParameters", ParsingContext.TypeParameters, ParsingContexts.TypeParameters),
+        ("PCTypeArguments", ParsingContext.TypeArguments, ParsingContexts.TypeArguments),
+        ("PCTupleElementTypes", ParsingContext.TupleElementTypes, ParsingContexts.TupleElementTypes),
+        ("PCHeritageClauses", ParsingContext.HeritageClauses, ParsingContexts.HeritageClauses),
+        ("PCImportOrExportSpecifiers", ParsingContext.ImportOrExportSpecifiers, ParsingContexts.ImportOrExportSpecifiers),
+        ("PCImportAttributes", ParsingContext.ImportAttributes, ParsingContexts.ImportAttributes),
+        ("PCJSDocComment", ParsingContext.JSDocComment, ParsingContexts.JSDocComment),
+    ];
+
+    private static readonly string[] TokenCheckNames =
+    [
+        "IsTypeHeritageClause(false)",
+        "IsTypeHeritageClause(true)",
+        "IsContextualTypePrefixKeyword",
+        "IsReservedWord",
+        "IsBindingIdentifier",
+        "IsImportAttributeName",
+        "IsLiteralPropertyName",
+        "IsBindingIdentifierOrPrivateIdentifierOrPattern",
+        "IsParameterNameStart",
+        "IsHeritageClause",
+        "IsTemplateStartOfTaggedTemplate",
+        "CanFollowExportModifier",
+        "CanFollowModifier",
+        "CanFollowGetOrSetKeyword",
+        "IsIdentifier(None)",
+        "IsIdentifier(Yield)",
+        "IsIdentifier(Await)",
+        "IsIdentifier(Yield|Await)",
+        "IsUpdateExpression(Standard)",
+        "IsUpdateExpression(JSX)",
+        "TokenAfterImportDefinitelyProducesImportDeclaration",
+        "TokenAfterImportedIdentifierAllowsImportEqualsDeclaration",
+        "CanParseModuleExportName",
+    ];
+
+    private static readonly int[] ScriptKindValues = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 100];
+
+    private static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            string internalDirectory = ResolveInternalDirectory(args);
+            string astDirectory = Path.Combine(internalDirectory, "ast");
+            string coreDirectory = Path.Combine(internalDirectory, "core");
+            string parserDirectory = Path.Combine(internalDirectory, "parser");
+
+            VerifyParsingContexts(Path.Combine(parserDirectory, "parser.go"));
+            string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
+            string temporaryDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "tscs-parser-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+
+            Directory.CreateDirectory(temporaryDirectory);
+            try
+            {
+                string coreOutputDirectory = Path.Combine(temporaryDirectory, "core");
+                Directory.CreateDirectory(coreOutputDirectory);
+                await File.WriteAllTextAsync(
+                    Path.Combine(temporaryDirectory, "go.mod"),
+                    "module parseroracle\n\ngo 1.26\n",
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                await File.WriteAllTextAsync(
+                    Path.Combine(coreOutputDirectory, "core.go"),
+                    BuildCoreOracleSource(coreDirectory),
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                await File.WriteAllTextAsync(
+                    Path.Combine(temporaryDirectory, "main.go"),
+                    oracleSource,
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+                string output = await RunGoOracleAsync(temporaryDirectory);
+                VerifyOracleOutput(output);
+            }
+            finally
+            {
+                Directory.Delete(temporaryDirectory, recursive: true);
+            }
+
+            await Console.Out.WriteLineAsync(
+                "PASS 26 ParsingContext values/flags, 23 checks x 65536 Kind values, 10 ScriptKind values, and 32 context states");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            await Console.Error.WriteLineAsync(exception.Message);
+            return 1;
+        }
+    }
+
+    private static string ResolveInternalDirectory(string[] args)
+    {
+        string? internalDirectory = null;
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index] == "--upstream" && index + 1 < args.Length)
+            {
+                internalDirectory = args[++index];
+            }
+            else
+            {
+                throw new ArgumentException($"Unknown argument '{args[index]}'. Usage: --upstream <tsc/internal>");
+            }
+        }
+
+        internalDirectory ??= Path.Combine(Directory.GetCurrentDirectory(), "..", "upstream", "tsc", "internal");
+        internalDirectory = Path.GetFullPath(internalDirectory);
+        foreach (string relativePath in new[]
+        {
+            Path.Combine("ast", "kind_generated.go"),
+            Path.Combine("ast", "nodeflags.go"),
+            Path.Combine("core", "languagevariant.go"),
+            Path.Combine("core", "scriptkind.go"),
+            Path.Combine("parser", "parser.go"),
+            Path.Combine("parser", "utilities.go"),
+        })
+        {
+            string path = Path.Combine(internalDirectory, relativePath);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"Upstream file not found: {path}");
+            }
+        }
+
+        return internalDirectory;
+    }
+
+    private static void VerifyParsingContexts(string parserPath)
+    {
+        string source = File.ReadAllText(parserPath);
+        int typeStart = source.IndexOf("type ParsingContext int", StringComparison.Ordinal);
+        int constStart = source.IndexOf("const (", typeStart, StringComparison.Ordinal);
+        int nextType = source.IndexOf("type ParsingContexts int", constStart, StringComparison.Ordinal);
+        if (typeStart < 0 || constStart < 0 || nextType < 0)
+        {
+            throw new InvalidDataException("Could not locate the ParsingContext declaration in parser.go.");
+        }
+
+        string block = source[constStart..nextType];
+        var names = new List<string>();
+        foreach (string rawLine in block.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line == "const (" || line == ")" || line.StartsWith("//", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            int whitespace = line.IndexOfAny([' ', '\t']);
+            if (whitespace <= 0)
+            {
+                throw new InvalidDataException($"Unexpected ParsingContext constant line: {line}");
+            }
+
+            names.Add(line[..whitespace]);
+        }
+
+        if (names.Count != ContextEntries.Length + 1 || names[^1] != "PCCount")
+        {
+            throw new InvalidDataException($"Expected {ContextEntries.Length + 1} ParsingContext declarations, found {names.Count}.");
+        }
+
+        if ((int)ParsingContexts.None != 0)
+        {
+            throw new InvalidDataException("ParsingContexts.None must be zero.");
+        }
+
+        for (int index = 0; index < ContextEntries.Length; index++)
+        {
+            (string goName, ParsingContext context, ParsingContexts flag) = ContextEntries[index];
+            if (names[index] != goName)
+            {
+                throw new InvalidDataException(
+                    $"ParsingContext order mismatch at {index}: upstream={names[index]}, C#={goName}.");
+            }
+
+            if ((int)context != index)
+            {
+                throw new InvalidDataException(
+                    $"ParsingContext.{goName[2..]} has value {(int)context}; expected {index}.");
+            }
+
+            int flagValue = (int)flag;
+            int expectedFlag = 1 << index;
+            if (flagValue != expectedFlag)
+            {
+                throw new InvalidDataException(
+                    $"ParsingContexts.{goName[2..]} has value 0x{flagValue:x}; expected 0x{expectedFlag:x}.");
+            }
+        }
+
+        if ((int)ParsingContext.Count != ContextEntries.Length)
+        {
+            throw new InvalidDataException(
+                $"ParsingContext.Count has value {(int)ParsingContext.Count}; expected {ContextEntries.Length}.");
+        }
+
+        int combined = (int)(ParsingContexts.SourceElements | ParsingContexts.JSDocComment);
+        int expectedCombined = 1 | (1 << 25);
+        if (combined != expectedCombined)
+        {
+            throw new InvalidDataException($"ParsingContexts bit composition failed: 0x{combined:x} != 0x{expectedCombined:x}.");
+        }
+    }
+
+    private static string BuildCoreOracleSource(string coreDirectory)
+    {
+        string scriptKind = File.ReadAllText(Path.Combine(coreDirectory, "scriptkind.go"));
+        string languageVariant = File.ReadAllText(Path.Combine(coreDirectory, "languagevariant.go"));
+        const string packageDeclaration = "package core";
+        int secondPackage = languageVariant.IndexOf(packageDeclaration, StringComparison.Ordinal);
+        if (secondPackage < 0)
+        {
+            throw new InvalidDataException("languagevariant.go does not contain the core package declaration.");
+        }
+
+        return scriptKind + "\n" + languageVariant[(secondPackage + packageDeclaration.Length)..];
+    }
+
+    private static string BuildOracleSource(string astDirectory, string coreDirectory, string parserDirectory)
+    {
+        string parserSource = File.ReadAllText(Path.Combine(parserDirectory, "parser.go"));
+        string utilitiesSource = File.ReadAllText(Path.Combine(parserDirectory, "utilities.go"));
+        string kindSource = File.ReadAllText(Path.Combine(astDirectory, "kind_generated.go"));
+        string nodeFlagsSource = File.ReadAllText(Path.Combine(astDirectory, "nodeflags.go"));
+
+        const string packageDeclaration = "package ast";
+        int kindPackageIndex = kindSource.IndexOf(packageDeclaration, StringComparison.Ordinal);
+        int flagsPackageIndex = nodeFlagsSource.IndexOf(packageDeclaration, StringComparison.Ordinal);
+        if (kindPackageIndex < 0 || flagsPackageIndex < 0)
+        {
+            throw new InvalidDataException("Could not find the ast package declaration in generated AST sources.");
+        }
+
+        kindSource = kindSource[..kindPackageIndex]
+            + "package main\n\nimport (\n\t\"fmt\"\n\t\"parseroracle/core\"\n)"
+            + kindSource[(kindPackageIndex + packageDeclaration.Length)..];
+        nodeFlagsSource = nodeFlagsSource[(flagsPackageIndex + packageDeclaration.Length)..];
+
+        var builder = new StringBuilder();
+        builder.Append(kindSource);
+        builder.AppendLine();
+        builder.AppendLine("const (");
+        builder.AppendLine("\tkindFlowSwitchClauseData Kind = KindCount + 1 + iota");
+        builder.AppendLine("\tkindFlowReduceLabelData");
+        builder.AppendLine(")");
+        builder.AppendLine();
+        builder.AppendLine(nodeFlagsSource);
+        builder.AppendLine();
+        builder.AppendLine("type ParsingContext int");
+        builder.AppendLine("type ParsingContexts int");
+        builder.AppendLine();
+        builder.AppendLine("type Parser struct {");
+        builder.AppendLine("\tscriptKind core.ScriptKind");
+        builder.AppendLine("\tlanguageVariant core.LanguageVariant");
+        builder.AppendLine("\ttoken Kind");
+        builder.AppendLine("\tcontextFlags NodeFlags");
+        builder.AppendLine("\tparsingContexts ParsingContexts");
+        builder.AppendLine("}");
+        builder.AppendLine();
+
+        builder.AppendLine(StripAstQualifier(ExtractFunction(utilitiesSource, "tokenIsIdentifierOrKeyword")));
+        builder.AppendLine();
+        foreach (string methodName in new[]
+        {
+            "isJavaScript",
+            "tokenAfterImportDefinitelyProducesImportDeclaration",
+            "tokenAfterImportedIdentifierAllowsImportEqualsDeclaration",
+            "canParseModuleExportName",
+            "isParameterNameStart",
+            "canFollowExportModifier",
+            "canFollowModifier",
+            "canFollowGetOrSetKeyword",
+            "isUpdateExpression",
+            "isTemplateStartOfTaggedTemplate",
+            "isLiteralPropertyName",
+            "isBindingIdentifierOrPrivateIdentifierOrPattern",
+            "isIdentifier",
+            "isBindingIdentifier",
+            "isImportAttributeName",
+            "isHeritageClause",
+            "setContextFlags",
+            "inYieldContext",
+            "inDisallowInContext",
+            "inDisallowConditionalTypesContext",
+            "inDecoratorContext",
+            "inAwaitContext",
+        })
+        {
+            builder.AppendLine(StripAstQualifier(ExtractMethod(parserSource, methodName)));
+            builder.AppendLine();
+        }
+
+        // Go does not permit type parameters on methods, so the temporary oracle uses the same
+        // method body specialized to the NodeFlags return type used by this verification.
+        string doInContext = StripAstQualifier(ExtractMethod(parserSource, "doInContext"));
+        doInContext = doInContext.Replace(
+            "func (p *Parser) doInContext[T any](",
+            "func (p *Parser) doInContextOracle(",
+            StringComparison.Ordinal);
+        doInContext = doInContext.Replace(
+            "func(p *Parser) T) T",
+            "func(p *Parser) NodeFlags) NodeFlags",
+            StringComparison.Ordinal);
+        builder.AppendLine(doInContext);
+        builder.AppendLine();
+
+        foreach (string functionName in new[]
+        {
+            "isTypeHeritageClause",
+            "isContextualTypePrefixKeyword",
+            "isReservedWord",
+        })
+        {
+            builder.AppendLine(StripAstQualifier(ExtractFunction(parserSource, functionName)));
+            builder.AppendLine();
+        }
+
+        builder.AppendLine("func main() {");
+        builder.AppendLine("\tvar p Parser");
+        builder.AppendLine("\tidContexts := []NodeFlags{NodeFlagsNone, NodeFlagsYieldContext, NodeFlagsAwaitContext, NodeFlagsYieldContext | NodeFlagsAwaitContext}");
+        builder.AppendLine("\tlanguages := []core.LanguageVariant{core.LanguageVariantStandard, core.LanguageVariantJSX}");
+        builder.AppendLine("\tfor i := -32768; i <= 32767; i++ {");
+        builder.AppendLine("\t\tkind := Kind(i)");
+        builder.AppendLine("\t\tp.token = kind");
+        builder.AppendLine("\t\tvar bits uint64");
+        builder.AppendLine("\t\tif isTypeHeritageClause(false, kind) { bits |= 1 << 0 }");
+        builder.AppendLine("\t\tif isTypeHeritageClause(true, kind) { bits |= 1 << 1 }");
+        builder.AppendLine("\t\tif isContextualTypePrefixKeyword(kind) { bits |= 1 << 2 }");
+        builder.AppendLine("\t\tif isReservedWord(kind) { bits |= 1 << 3 }");
+        builder.AppendLine("\t\tif p.isBindingIdentifier() { bits |= 1 << 4 }");
+        builder.AppendLine("\t\tif p.isImportAttributeName() { bits |= 1 << 5 }");
+        builder.AppendLine("\t\tif p.isLiteralPropertyName() { bits |= 1 << 6 }");
+        builder.AppendLine("\t\tif p.isBindingIdentifierOrPrivateIdentifierOrPattern() { bits |= 1 << 7 }");
+        builder.AppendLine("\t\tif p.isParameterNameStart() { bits |= 1 << 8 }");
+        builder.AppendLine("\t\tif p.isHeritageClause() { bits |= 1 << 9 }");
+        builder.AppendLine("\t\tif p.isTemplateStartOfTaggedTemplate() { bits |= 1 << 10 }");
+        builder.AppendLine("\t\tif p.canFollowExportModifier() { bits |= 1 << 11 }");
+        builder.AppendLine("\t\tif p.canFollowModifier() { bits |= 1 << 12 }");
+        builder.AppendLine("\t\tif p.canFollowGetOrSetKeyword() { bits |= 1 << 13 }");
+        builder.AppendLine("\t\tif p.tokenAfterImportDefinitelyProducesImportDeclaration() { bits |= 1 << 20 }");
+        builder.AppendLine("\t\tif p.tokenAfterImportedIdentifierAllowsImportEqualsDeclaration() { bits |= 1 << 21 }");
+        builder.AppendLine("\t\tif p.canParseModuleExportName() { bits |= 1 << 22 }");
+        builder.AppendLine("\t\tfor contextIndex, flags := range idContexts {");
+        builder.AppendLine("\t\t\tp.contextFlags = flags");
+        builder.AppendLine("\t\t\tif p.isIdentifier() { bits |= uint64(1) << (14 + contextIndex) }");
+        builder.AppendLine("\t\t}");
+        builder.AppendLine("\t\tfor languageIndex, language := range languages {");
+        builder.AppendLine("\t\t\tp.languageVariant = language");
+        builder.AppendLine("\t\t\tif p.isUpdateExpression() { bits |= uint64(1) << (18 + languageIndex) }");
+        builder.AppendLine("\t\t}");
+        builder.AppendLine("\t\tp.contextFlags = NodeFlagsNone");
+        builder.AppendLine("\t\tp.languageVariant = core.LanguageVariantStandard");
+        builder.AppendLine("\t\tfmt.Printf(\"%016x\\n\", bits)");
+        builder.AppendLine("\t}");
+        builder.AppendLine();
+        builder.AppendLine("\tscriptKinds := []core.ScriptKind{-1, 0, 1, 2, 3, 4, 5, 6, 7, 100}");
+        builder.AppendLine("\tfor _, scriptKind := range scriptKinds {");
+        builder.AppendLine("\t\tp.scriptKind = scriptKind");
+        builder.AppendLine("\t\tfmt.Printf(\"S:%d:%t\\n\", scriptKind, p.isJavaScript())");
+        builder.AppendLine("\t}");
+        builder.AppendLine();
+        builder.AppendLine("\tcontextFlagBits := []NodeFlags{");
+        builder.AppendLine("\t\tNodeFlagsDisallowInContext,");
+        builder.AppendLine("\t\tNodeFlagsYieldContext,");
+        builder.AppendLine("\t\tNodeFlagsDecoratorContext,");
+        builder.AppendLine("\t\tNodeFlagsAwaitContext,");
+        builder.AppendLine("\t\tNodeFlagsDisallowConditionalTypesContext,");
+        builder.AppendLine("\t}");
+        builder.AppendLine("\trelevantFlags := NodeFlagsDisallowInContext | NodeFlagsYieldContext | NodeFlagsDecoratorContext | NodeFlagsAwaitContext | NodeFlagsDisallowConditionalTypesContext");
+        builder.AppendLine("\tfor mask := 0; mask < 32; mask++ {");
+        builder.AppendLine("\t\tvar initial NodeFlags");
+        builder.AppendLine("\t\tfor bit, flag := range contextFlagBits { if mask&(1<<bit) != 0 { initial |= flag } }");
+        builder.AppendLine("\t\tp.contextFlags = initial");
+        builder.AppendLine("\t\tvar boolBits uint64");
+        builder.AppendLine("\t\tif p.inYieldContext() { boolBits |= 1 << 0 }");
+        builder.AppendLine("\t\tif p.inDisallowInContext() { boolBits |= 1 << 1 }");
+        builder.AppendLine("\t\tif p.inDisallowConditionalTypesContext() { boolBits |= 1 << 2 }");
+        builder.AppendLine("\t\tif p.inDecoratorContext() { boolBits |= 1 << 3 }");
+        builder.AppendLine("\t\tif p.inAwaitContext() { boolBits |= 1 << 4 }");
+        builder.AppendLine("\t\tp.contextFlags = NodeFlagsNone");
+        builder.AppendLine("\t\tfor _, flag := range contextFlagBits { p.setContextFlags(flag, true) }");
+        builder.AppendLine("\t\tafterSet := p.contextFlags & relevantFlags");
+        builder.AppendLine("\t\tp.contextFlags = relevantFlags");
+        builder.AppendLine("\t\tfor _, flag := range contextFlagBits { p.setContextFlags(flag, false) }");
+        builder.AppendLine("\t\tafterClear := p.contextFlags & relevantFlags");
+        builder.AppendLine("\t\tp.contextFlags = initial");
+        builder.AppendLine("\t\ttarget := initial&NodeFlagsYieldContext == 0");
+        builder.AppendLine("\t\tinside := p.doInContextOracle(NodeFlagsYieldContext, target, func(p *Parser) NodeFlags { return p.contextFlags & relevantFlags })");
+        builder.AppendLine("\t\tpost := p.contextFlags & relevantFlags");
+        builder.AppendLine("\t\tfmt.Printf(\"M:%02x:%02x:%02x:%02x:%02x:%02x\\n\", mask, boolBits, uint64(afterSet), uint64(afterClear), uint64(inside), uint64(post))");
+        builder.AppendLine("\t}");
+        builder.AppendLine("}");
+        return builder.ToString();
+    }
+
+    private static string StripAstQualifier(string source)
+    {
+        return source.Replace("ast.", string.Empty, StringComparison.Ordinal);
+    }
+
+    private static string ExtractMethod(string source, string methodName)
+    {
+        string marker = "func (p *Parser) " + methodName;
+        int searchIndex = 0;
+        while (true)
+        {
+            int start = source.IndexOf(marker, searchIndex, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                throw new InvalidDataException($"Upstream parser method '{methodName}' was not found.");
+            }
+
+            int nextIndex = start + marker.Length;
+            if ((start == 0 || source[start - 1] == '\n')
+                && nextIndex < source.Length
+                && (source[nextIndex] == '(' || source[nextIndex] == '['))
+            {
+                int openBrace = source.IndexOf('{', nextIndex);
+                if (openBrace < 0)
+                {
+                    throw new InvalidDataException($"Upstream parser method '{methodName}' has no body.");
+                }
+
+                int end = FindClosingBrace(source, openBrace);
+                return source[start..(end + 1)];
+            }
+
+            searchIndex = nextIndex;
+        }
+    }
+
+    private static string ExtractFunction(string source, string functionName)
+    {
+        string marker = "func " + functionName + "(";
+        int searchIndex = 0;
+        while (true)
+        {
+            int start = source.IndexOf(marker, searchIndex, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                throw new InvalidDataException($"Upstream function '{functionName}' was not found.");
+            }
+
+            if (start == 0 || source[start - 1] == '\n')
+            {
+                int openBrace = source.IndexOf('{', start + marker.Length);
+                if (openBrace < 0)
+                {
+                    throw new InvalidDataException($"Upstream function '{functionName}' has no body.");
+                }
+
+                int end = FindClosingBrace(source, openBrace);
+                return source[start..(end + 1)];
+            }
+
+            searchIndex = start + marker.Length;
+        }
+    }
+
+    private static int FindClosingBrace(string source, int openBrace)
+    {
+        int depth = 0;
+        for (int index = openBrace; index < source.Length; index++)
+        {
+            char current = source[index];
+            if (current == '/' && index + 1 < source.Length)
+            {
+                if (source[index + 1] == '/')
+                {
+                    index += 2;
+                    while (index < source.Length && source[index] != '\n')
+                    {
+                        index++;
+                    }
+
+                    continue;
+                }
+
+                if (source[index + 1] == '*')
+                {
+                    int commentEnd = source.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                    if (commentEnd < 0)
+                    {
+                        throw new InvalidDataException("Unterminated Go block comment.");
+                    }
+
+                    index = commentEnd + 1;
+                    continue;
+                }
+            }
+
+            if (current is '\'' or '"' or '`')
+            {
+                char quote = current;
+                index++;
+                while (index < source.Length)
+                {
+                    if (quote != '`' && source[index] == '\\')
+                    {
+                        index += 2;
+                        continue;
+                    }
+
+                    if (source[index] == quote)
+                    {
+                        break;
+                    }
+
+                    index++;
+                }
+
+                if (index >= source.Length)
+                {
+                    throw new InvalidDataException("Unterminated Go literal while extracting a function.");
+                }
+
+                continue;
+            }
+
+            if (current == '{')
+            {
+                depth++;
+            }
+            else if (current == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return index;
+                }
+            }
+        }
+
+        throw new InvalidDataException("Unterminated Go function body.");
+    }
+
+    private static async Task<string> RunGoOracleAsync(string temporaryDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "go",
+            WorkingDirectory = temporaryDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("run");
+        startInfo.ArgumentList.Add(".");
+        startInfo.Environment["GOCACHE"] = Path.Combine(temporaryDirectory, "gocache");
+        startInfo.Environment["GOMODCACHE"] = Path.Combine(temporaryDirectory, "gomodcache");
+        startInfo.Environment["GOPROXY"] = "off";
+        startInfo.Environment["GOTOOLCHAIN"] = "local";
+        startInfo.Environment["GOWORK"] = "off";
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start the Go oracle process.");
+        }
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("The Go oracle did not finish within 60 seconds.");
+        }
+
+        string stdout = await stdoutTask;
+        string stderr = await stderrTask;
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Go oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}");
+        }
+
+        return stdout;
+    }
+
+    private static void VerifyOracleOutput(string goOutput)
+    {
+        string[] lines = goOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        int expectedLineCount = 65536 + ScriptKindValues.Length + 32;
+        if (lines.Length != expectedLineCount)
+        {
+            throw new InvalidDataException($"Go oracle returned {lines.Length} lines; expected {expectedLineCount}.");
+        }
+
+        for (int offset = 0; offset < 65536; offset++)
+        {
+            int rawValue = short.MinValue + offset;
+            var token = (Kind)(short)rawValue;
+            ulong actual = ComputeTokenMask(token);
+            ulong expected = ulong.Parse(lines[offset], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+            if (actual != expected)
+            {
+                ulong difference = actual ^ expected;
+                var names = new List<string>();
+                for (int bit = 0; bit < TokenCheckNames.Length; bit++)
+                {
+                    if ((difference & (1UL << bit)) != 0)
+                    {
+                        names.Add(TokenCheckNames[bit]);
+                    }
+                }
+
+                throw new InvalidDataException(
+                    $"Parser decision mismatch at Kind({rawValue}): {string.Join(", ", names)} (oracle={expected:x}, actual={actual:x}).");
+            }
+        }
+
+        int lineIndex = 65536;
+        for (int index = 0; index < ScriptKindValues.Length; index++, lineIndex++)
+        {
+            string[] parts = lines[lineIndex].Split(':');
+            if (parts.Length != 3 || parts[0] != "S"
+                || int.Parse(parts[1], CultureInfo.InvariantCulture) != ScriptKindValues[index])
+            {
+                throw new InvalidDataException($"Unexpected script-kind oracle line: {lines[lineIndex]}");
+            }
+
+            bool expected = parts[2] == "true";
+            var parser = new Parser { ScriptKind = (ScriptKind)ScriptKindValues[index] };
+            bool actual = parser.IsJavaScript();
+            if (actual != expected)
+            {
+                throw new InvalidDataException(
+                    $"IsJavaScript mismatch for ScriptKind({ScriptKindValues[index]}): oracle={expected}, actual={actual}.");
+            }
+        }
+
+        NodeFlags[] contextFlagBits =
+        [
+            NodeFlags.DisallowInContext,
+            NodeFlags.YieldContext,
+            NodeFlags.DecoratorContext,
+            NodeFlags.AwaitContext,
+            NodeFlags.DisallowConditionalTypesContext,
+        ];
+        NodeFlags relevantFlags = NodeFlags.DisallowInContext
+            | NodeFlags.YieldContext
+            | NodeFlags.DecoratorContext
+            | NodeFlags.AwaitContext
+            | NodeFlags.DisallowConditionalTypesContext;
+
+        for (int mask = 0; mask < 32; mask++, lineIndex++)
+        {
+            string[] parts = lines[lineIndex].Split(':');
+            if (parts.Length != 7 || parts[0] != "M"
+                || int.Parse(parts[1], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) != mask)
+            {
+                throw new InvalidDataException($"Unexpected context oracle line: {lines[lineIndex]}");
+            }
+
+            NodeFlags initial = NodeFlags.None;
+            for (int bit = 0; bit < contextFlagBits.Length; bit++)
+            {
+                if ((mask & (1 << bit)) != 0)
+                {
+                    initial |= contextFlagBits[bit];
+                }
+            }
+
+            var parser = new Parser { ContextFlags = initial };
+            int actualBoolBits = 0;
+            if (parser.InYieldContext()) actualBoolBits |= 1 << 0;
+            if (parser.InDisallowInContext()) actualBoolBits |= 1 << 1;
+            if (parser.InDisallowConditionalTypesContext()) actualBoolBits |= 1 << 2;
+            if (parser.InDecoratorContext()) actualBoolBits |= 1 << 3;
+            if (parser.InAwaitContext()) actualBoolBits |= 1 << 4;
+
+            parser.ContextFlags = NodeFlags.None;
+            foreach (NodeFlags flag in contextFlagBits)
+            {
+                parser.SetContextFlags(flag, true);
+            }
+
+            NodeFlags afterSet = parser.ContextFlags & relevantFlags;
+            parser.ContextFlags = relevantFlags;
+            foreach (NodeFlags flag in contextFlagBits)
+            {
+                parser.SetContextFlags(flag, false);
+            }
+
+            NodeFlags afterClear = parser.ContextFlags & relevantFlags;
+            parser.ContextFlags = initial;
+            bool target = (initial & NodeFlags.YieldContext) == NodeFlags.None;
+            NodeFlags inside = parser.DoInContext(
+                NodeFlags.YieldContext,
+                target,
+                current => current.ContextFlags & relevantFlags);
+            NodeFlags post = parser.ContextFlags & relevantFlags;
+
+            CompareHex(parts[2], actualBoolBits, $"context predicates for mask {mask}");
+            CompareHex(parts[3], (long)afterSet, $"SetContextFlags(true) for mask {mask}");
+            CompareHex(parts[4], (long)afterClear, $"SetContextFlags(false) for mask {mask}");
+            CompareHex(parts[5], (long)inside, $"DoInContext result for mask {mask}");
+            CompareHex(parts[6], (long)post, $"DoInContext restoration for mask {mask}");
+        }
+    }
+
+    private static ulong ComputeTokenMask(Kind token)
+    {
+        ulong bits = 0;
+        if (Parser.IsTypeHeritageClause(false, token)) bits |= 1UL << 0;
+        if (Parser.IsTypeHeritageClause(true, token)) bits |= 1UL << 1;
+        if (Parser.IsContextualTypePrefixKeyword(token)) bits |= 1UL << 2;
+        if (Parser.IsReservedWord(token)) bits |= 1UL << 3;
+
+        var parser = new Parser { Token = token };
+        if (parser.IsBindingIdentifier()) bits |= 1UL << 4;
+        if (parser.IsImportAttributeName()) bits |= 1UL << 5;
+        if (parser.IsLiteralPropertyName()) bits |= 1UL << 6;
+        if (parser.IsBindingIdentifierOrPrivateIdentifierOrPattern()) bits |= 1UL << 7;
+        if (parser.IsParameterNameStart()) bits |= 1UL << 8;
+        if (parser.IsHeritageClause()) bits |= 1UL << 9;
+        if (parser.IsTemplateStartOfTaggedTemplate()) bits |= 1UL << 10;
+        if (parser.CanFollowExportModifier()) bits |= 1UL << 11;
+        if (parser.CanFollowModifier()) bits |= 1UL << 12;
+        if (parser.CanFollowGetOrSetKeyword()) bits |= 1UL << 13;
+
+        NodeFlags[] identifierContexts =
+        [
+            NodeFlags.None,
+            NodeFlags.YieldContext,
+            NodeFlags.AwaitContext,
+            NodeFlags.YieldContext | NodeFlags.AwaitContext,
+        ];
+        for (int index = 0; index < identifierContexts.Length; index++)
+        {
+            parser.ContextFlags = identifierContexts[index];
+            if (parser.IsIdentifier())
+            {
+                bits |= 1UL << (14 + index);
+            }
+        }
+
+        parser.LanguageVariant = LanguageVariant.Standard;
+        if (parser.IsUpdateExpression()) bits |= 1UL << 18;
+        parser.LanguageVariant = LanguageVariant.JSX;
+        if (parser.IsUpdateExpression()) bits |= 1UL << 19;
+        if (parser.TokenAfterImportDefinitelyProducesImportDeclaration()) bits |= 1UL << 20;
+        if (parser.TokenAfterImportedIdentifierAllowsImportEqualsDeclaration()) bits |= 1UL << 21;
+        if (parser.CanParseModuleExportName()) bits |= 1UL << 22;
+        return bits;
+    }
+
+    private static void CompareHex(string expectedText, long actual, string context)
+    {
+        long expected = long.Parse(expectedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+        if (actual != expected)
+        {
+            throw new InvalidDataException(
+                $"Mismatch for {context}: oracle=0x{expected:x}, actual=0x{actual:x}.");
+        }
+    }
+}

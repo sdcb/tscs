@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Parser/ParsingContext.cs" Link="Parser/ParsingContext.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Parser/Parser.cs" Link="Parser/Parser.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindPredicates.cs" Link="Ast/KindPredicates.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/LanguageVariant.cs" Link="Core/LanguageVariant.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/ScriptKind.cs" Link="Core/ScriptKind.cs" />
+  </ItemGroup>
+</Project>

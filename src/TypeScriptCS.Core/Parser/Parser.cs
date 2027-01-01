@@ -1,0 +1,306 @@
+// Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+// internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
+
+using TypeScriptCS.Ast;
+using CoreLanguageVariant = TypeScriptCS.Core.LanguageVariant;
+using CoreScriptKind = TypeScriptCS.Core.ScriptKind;
+
+namespace TypeScriptCS.Parser;
+
+/// <summary>
+/// Implements parser state and token decisions that depend only on Kind and core enums and flags.
+/// Scanner, node, diagnostic, and precedence-dependent parser operations are added by separate partial slices.
+/// </summary>
+internal partial class Parser
+{
+    internal CoreScriptKind ScriptKind;
+    internal CoreLanguageVariant LanguageVariant;
+    internal Kind Token;
+    internal NodeFlags ContextFlags;
+    internal ParsingContexts ParsingContexts = TypeScriptCS.Parser.ParsingContexts.None;
+
+    /// <summary>
+    /// Determines whether the parser is processing a JavaScript file.
+    /// </summary>
+    internal bool IsJavaScript()
+    {
+        return ScriptKind == CoreScriptKind.JS || ScriptKind == CoreScriptKind.JSX;
+    }
+
+    /// <summary>
+    /// Determines whether a heritage clause uses type-only parsing.
+    /// </summary>
+    internal static bool IsTypeHeritageClause(bool isInterface, Kind token)
+    {
+        return isInterface && token == Kind.ExtendsKeyword
+            || !isInterface && token == Kind.ImplementsKeyword;
+    }
+
+    /// <summary>
+    /// Determines whether the token after import necessarily produces an import declaration.
+    /// </summary>
+    internal bool TokenAfterImportDefinitelyProducesImportDeclaration()
+    {
+        return Token == Kind.AsteriskToken || Token == Kind.OpenBraceToken;
+    }
+
+    /// <summary>
+    /// Determines whether the token after an imported identifier permits an import-equals declaration.
+    /// </summary>
+    internal bool TokenAfterImportedIdentifierAllowsImportEqualsDeclaration()
+    {
+        switch (Token)
+        {
+            case Kind.CommaToken:
+            case Kind.FromKeyword:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    /// <summary>
+    /// Determines whether the current token can be parsed as a module export name.
+    /// </summary>
+    internal bool CanParseModuleExportName()
+    {
+        return (short)Token >= (short)Kind.Identifier || Token == Kind.StringLiteral;
+    }
+
+    /// <summary>
+    /// Determines whether the token is a contextual type prefix keyword.
+    /// </summary>
+    internal static bool IsContextualTypePrefixKeyword(Kind token)
+    {
+        switch (token)
+        {
+            case Kind.KeyOfKeyword:
+            case Kind.UniqueKeyword:
+            case Kind.ReadonlyKeyword:
+            case Kind.InferKeyword:
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can start a parameter name.
+    /// </summary>
+    /// <remarks>
+    /// Be permissive about await and yield by calling IsBindingIdentifier instead of IsIdentifier;
+    /// disallowing them during a speculative parse leads to many more follow-on errors than allowing
+    /// the function to parse and later complaining about the keyword use.
+    /// </remarks>
+    internal bool IsParameterNameStart()
+    {
+        return IsBindingIdentifier() || Token == Kind.OpenBracketToken || Token == Kind.OpenBraceToken;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can follow an export modifier.
+    /// </summary>
+    internal bool CanFollowExportModifier()
+    {
+        return Token == Kind.AtToken
+            || Token != Kind.AsteriskToken
+                && Token != Kind.AsKeyword
+                && Token != Kind.OpenBraceToken
+                && CanFollowModifier();
+    }
+
+    /// <summary>
+    /// Determines whether the current token can follow a modifier.
+    /// </summary>
+    internal bool CanFollowModifier()
+    {
+        return Token == Kind.OpenBracketToken
+            || Token == Kind.OpenBraceToken
+            || Token == Kind.AsteriskToken
+            || Token == Kind.DotDotDotToken
+            || IsLiteralPropertyName();
+    }
+
+    /// <summary>
+    /// Determines whether the current token can follow a get or set keyword.
+    /// </summary>
+    internal bool CanFollowGetOrSetKeyword()
+    {
+        return Token == Kind.OpenBracketToken || IsLiteralPropertyName();
+    }
+
+    /// <summary>
+    /// Determines whether the current token starts an update expression context.
+    /// </summary>
+    internal bool IsUpdateExpression()
+    {
+        switch (Token)
+        {
+            case Kind.PlusToken:
+            case Kind.MinusToken:
+            case Kind.TildeToken:
+            case Kind.ExclamationToken:
+            case Kind.DeleteKeyword:
+            case Kind.TypeOfKeyword:
+            case Kind.VoidKeyword:
+            case Kind.AwaitKeyword:
+                return false;
+            case Kind.LessThanToken:
+                return LanguageVariant == CoreLanguageVariant.JSX;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Determines whether the current token starts a tagged template.
+    /// </summary>
+    internal bool IsTemplateStartOfTaggedTemplate()
+    {
+        return Token == Kind.NoSubstitutionTemplateLiteral || Token == Kind.TemplateHead;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can be a literal property name.
+    /// </summary>
+    internal bool IsLiteralPropertyName()
+    {
+        return (short)Token >= (short)Kind.Identifier
+            || Token == Kind.StringLiteral
+            || Token == Kind.NumericLiteral
+            || Token == Kind.BigIntLiteral;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can bind an identifier or start a binding pattern.
+    /// </summary>
+    internal bool IsBindingIdentifierOrPrivateIdentifierOrPattern()
+    {
+        return Token == Kind.OpenBraceToken
+            || Token == Kind.OpenBracketToken
+            || Token == Kind.PrivateIdentifier
+            || IsBindingIdentifier();
+    }
+
+    /// <summary>
+    /// Determines whether the current token can be used as an identifier in this parsing context.
+    /// </summary>
+    internal bool IsIdentifier()
+    {
+        // Ignore strict mode flag because we will report an error in the type checker instead.
+        if (Token == Kind.Identifier)
+        {
+            return true;
+        }
+
+        // If we have a 'yield' keyword and are in a yield context, then 'yield' is not an identifier.
+        // If we have an 'await' keyword and are in an await context, then 'await' is not an identifier.
+        if (Token == Kind.YieldKeyword && InYieldContext() || Token == Kind.AwaitKeyword && InAwaitContext())
+        {
+            return false;
+        }
+
+        return (short)Token > (short)Kind.LastReservedWord;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can bind an identifier.
+    /// </summary>
+    internal bool IsBindingIdentifier()
+    {
+        // `let await` and `let yield` in [Yield] or [Await] are allowed here and disallowed in the binder.
+        return Token == Kind.Identifier || (short)Token > (short)Kind.LastReservedWord;
+    }
+
+    /// <summary>
+    /// Determines whether the current token can be an import attribute name.
+    /// </summary>
+    internal bool IsImportAttributeName()
+    {
+        return (short)Token >= (short)Kind.Identifier || Token == Kind.StringLiteral;
+    }
+
+    /// <summary>
+    /// Determines whether the current token starts a heritage clause.
+    /// </summary>
+    internal bool IsHeritageClause()
+    {
+        return Token == Kind.ExtendsKeyword || Token == Kind.ImplementsKeyword;
+    }
+
+    /// <summary>
+    /// Updates an individual parser context flag.
+    /// </summary>
+    internal void SetContextFlags(NodeFlags flags, bool value)
+    {
+        if (value)
+        {
+            ContextFlags |= flags;
+        }
+        else
+        {
+            ContextFlags &= ~flags;
+        }
+    }
+
+    /// <summary>
+    /// Executes a parser operation with a context flag temporarily set or cleared.
+    /// </summary>
+    internal T DoInContext<T>(NodeFlags flags, bool value, Func<Parser, T> callback)
+    {
+        NodeFlags saveContextFlags = ContextFlags;
+        SetContextFlags(flags, value);
+        T result = callback(this);
+        ContextFlags = saveContextFlags;
+        return result;
+    }
+
+    /// <summary>
+    /// Determines whether the yield parsing context is active.
+    /// </summary>
+    internal bool InYieldContext()
+    {
+        return (ContextFlags & NodeFlags.YieldContext) != NodeFlags.None;
+    }
+
+    /// <summary>
+    /// Determines whether the disallow-in parsing context is active.
+    /// </summary>
+    internal bool InDisallowInContext()
+    {
+        return (ContextFlags & NodeFlags.DisallowInContext) != NodeFlags.None;
+    }
+
+    /// <summary>
+    /// Determines whether the disallow-conditional-types parsing context is active.
+    /// </summary>
+    internal bool InDisallowConditionalTypesContext()
+    {
+        return (ContextFlags & NodeFlags.DisallowConditionalTypesContext) != NodeFlags.None;
+    }
+
+    /// <summary>
+    /// Determines whether the decorator parsing context is active.
+    /// </summary>
+    internal bool InDecoratorContext()
+    {
+        return (ContextFlags & NodeFlags.DecoratorContext) != NodeFlags.None;
+    }
+
+    /// <summary>
+    /// Determines whether the await parsing context is active.
+    /// </summary>
+    internal bool InAwaitContext()
+    {
+        return (ContextFlags & NodeFlags.AwaitContext) != NodeFlags.None;
+    }
+
+    /// <summary>
+    /// Determines whether a token is a reserved word.
+    /// </summary>
+    internal static bool IsReservedWord(Kind token)
+    {
+        return (short)Kind.FirstReservedWord <= (short)token
+            && (short)token <= (short)Kind.LastReservedWord;
+    }
+}
