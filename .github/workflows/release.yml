@@ -1,0 +1,294 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Resolve and validate release metadata
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (& ./eng/release/Get-ProjectVersion.ps1 -PropsPath ./Directory.Build.props | Select-Object -Last 1).Trim()
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved project version: $version"
+
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            'is_release=false' >> $env:GITHUB_OUTPUT
+            Write-Host 'Manual rehearsal: tag, ancestry, and publication checks are skipped; no release will be published.'
+            exit 0
+          }
+
+          if ($env:EVENT_NAME -ne 'push' -or $env:REF_TYPE -ne 'tag' -or $env:REF_NAME -notmatch '^v') {
+            throw 'Release publication is only allowed from a pushed v* tag.'
+          }
+
+          $expectedTag = "v$version"
+          if ($env:REF_NAME -ne $expectedTag) {
+            throw "Tag $($env:REF_NAME) does not match project version $version (expected $expectedTag)."
+          }
+
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main for ancestry validation.' }
+          git merge-base --is-ancestor $env:COMMIT_SHA refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Tag $($env:REF_NAME) must point to a commit on main." }
+
+          'is_release=true' >> $env:GITHUB_OUTPUT
+          Write-Host "Validated tag $($env:REF_NAME) at $($env:COMMIT_SHA) on main."
+
+  packages:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.101
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Pack Core and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet pack src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -o artifacts/packages -m:1 -nr:false --nologo -v:minimal
+          dotnet pack src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj -c Release -o artifacts/packages -m:1 -nr:false --nologo -v:minimal
+      - name: Verify NuGet and symbol packages
+        shell: pwsh
+        run: ./eng/release/Test-Packages.ps1 -PackageDirectory ./artifacts/packages -Version '${{ needs.prepare.outputs.version }}' -RepositoryRoot .
+      - name: Install local tool and verify CLI contract
+        shell: pwsh
+        run: ./eng/release/Test-ToolInstall.ps1 -PackageDirectory ./artifacts/packages -Version '${{ needs.prepare.outputs.version }}'
+      # Packages remain release assets. A future opt-in NuGet.org publisher may consume
+      # this artifact from a protected environment; no registry credentials are configured.
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: packages
+          path: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  aot:
+    needs: prepare
+    name: aot (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: win-x86
+            os: windows-latest
+          - rid: win-arm64
+            os: windows-11-arm
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+          - rid: osx-x64
+            os: macos-15-intel
+          - rid: osx-arm64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.101
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Install Native AOT prerequisites (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+      - name: Publish Native AOT
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj \
+            -c Release -r "${{ matrix.rid }}" \
+            -p:PublishAot=true --self-contained true \
+            -o "publish/${{ matrix.rid }}" \
+            -m:1 -nr:false --nologo -v:minimal
+      - name: Mark Unix executable
+        if: runner.os != 'Windows'
+        shell: bash
+        run: chmod +x "publish/${{ matrix.rid }}/tscs"
+      - name: Smoke test native CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rid = '${{ matrix.rid }}'
+          $binaryName = if ('${{ runner.os }}' -eq 'Windows') { 'tscs.exe' } else { 'tscs' }
+          $binary = Join-Path (Join-Path 'publish' $rid) $binaryName
+          & ./eng/release/Test-Cli.ps1 -Executable $binary -Version '${{ needs.prepare.outputs.version }}'
+      - name: Package release archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ needs.prepare.outputs.version }}'
+          $rid = '${{ matrix.rid }}'
+          $name = "tscs-$version-$rid"
+          $dir = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "publish/$rid/tscs.exe" "$dir/tscs.exe"
+          foreach ($file in @('LICENSE', 'NOTICE.txt', 'THIRD_PARTY_NOTICES.md')) {
+            Copy-Item $file (Join-Path $dir $file)
+          }
+          $readme = @(
+            "tscs (TypeScriptCS) $version - Preview Native AOT executable for $rid"
+            'This M0 project skeleton does not implement compilation; only --help and --version succeed.'
+            'Upstream: Microsoft TypeScript v7.1.2 (Go compiler) - https://github.com/sdcb/tscs'
+            'Usage: tscs.exe --version'
+            'See LICENSE, NOTICE.txt, and THIRD_PARTY_NOTICES.md in this folder.'
+          )
+          [IO.File]::WriteAllLines((Join-Path $dir 'README.txt'), $readme, [Text.UTF8Encoding]::new($false))
+          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
+      - name: Package release archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          rid="${{ matrix.rid }}"
+          name="tscs-$version-$rid"
+          dir="dist/$name"
+          mkdir -p "$dir"
+          cp "publish/$rid/tscs" "$dir/tscs"
+          chmod 755 "$dir/tscs"
+          cp LICENSE NOTICE.txt THIRD_PARTY_NOTICES.md "$dir/"
+          cat > "$dir/README.txt" <<'EOF'
+          tscs (TypeScriptCS) __VERSION__ - Preview Native AOT executable for __RID__
+          This M0 project skeleton does not implement compilation; only --help and --version succeed.
+          Upstream: Microsoft TypeScript v7.1.2 (Go compiler) - https://github.com/sdcb/tscs
+          Usage: ./tscs --version
+          See LICENSE, NOTICE.txt, and THIRD_PARTY_NOTICES.md in this folder.
+          EOF
+          readme="$(<"$dir/README.txt")"
+          readme="${readme//__VERSION__/$version}"
+          printf '%s\n' "${readme//__RID__/$rid}" > "$dir/README.txt"
+          (cd dist && zip -q -r -9 "$name.zip" "$name")
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: asset-${{ matrix.rid }}
+          path: dist/tscs-${{ needs.prepare.outputs.version }}-${{ matrix.rid }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: [prepare, packages, aot]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Add compliance files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp LICENSE NOTICE.txt THIRD_PARTY_NOTICES.md release-assets/
+          ls -l release-assets
+      - name: Verify platform archives
+        shell: pwsh
+        run: ./eng/release/Test-ReleaseArchives.ps1 -AssetDirectory ./release-assets -Version '${{ needs.prepare.outputs.version }}' -RepositoryRoot .
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: ./eng/release/New-Checksums.ps1 -Directory ./release-assets
+      - name: Verify checksum manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum --check SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: needs.prepare.outputs.is_release == 'true'
+    needs: [prepare, assemble]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-bundle
+          path: release-assets
+      - name: Verify checksums before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum --check SHA256SUMS.txt
+      - name: Create Preview GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<'EOF'
+          # tscs __VERSION__ - Preview
+
+          M0 project skeleton for the independent C#/.NET migration of Microsoft TypeScript v7.1.2 (Go compiler).
+
+          The TypeScript compiler is not implemented in this preview. Scanning, parsing, binding, type checking, emit, project loading, and watch mode are unavailable. The CLI supports only `--help` and `--version`; other invocations fail closed with exit code 2.
+
+          ## Assets
+
+          - Native AOT archives for `win-x64`, `win-x86`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, and `osx-arm64`
+          - `Sdcb.TypeScriptCS.Core.__VERSION__.nupkg` and `.snupkg`
+          - `Sdcb.TypeScriptCS.Cli.__VERSION__.nupkg` and `.snupkg` (framework-dependent .NET tool; not published to NuGet.org)
+          - `LICENSE`, `NOTICE.txt`, `THIRD_PARTY_NOTICES.md`, and `SHA256SUMS.txt`
+
+          Verify downloads with `sha256sum --check SHA256SUMS.txt`.
+
+          **License:** Apache-2.0. Upstream and third-party notices are included in the release assets and every archive.
+          EOF
+          notes_content="$(<"$notes")"
+          printf '%s\n' "${notes_content//__VERSION__/$VERSION}" > "$notes"
+          cat "$notes"
+          gh release create "$TAG" release-assets/* \
+            --repo "$GH_REPO" \
+            --title "tscs $TAG (Preview)" \
+            --notes-file "$notes" \
+            --verify-tag \
+            --prerelease

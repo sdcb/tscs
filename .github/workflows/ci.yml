@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-pack-smoke:
+    name: build-pack-smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.101
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      - name: Resolve project version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = & ./eng/release/Get-ProjectVersion.ps1 -PropsPath ./Directory.Build.props
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Project version: $version"
+      - name: Build solution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & dotnet build TypeScriptCS.slnx -c Release -m:1 -nr:false --nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Pack Core and CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & dotnet pack src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -o artifacts/packages -m:1 -nr:false --nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dotnet pack src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj -c Release -o artifacts/packages -m:1 -nr:false --nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify NuGet and symbol packages
+        shell: pwsh
+        run: ./eng/release/Test-Packages.ps1 -PackageDirectory ./artifacts/packages -Version '${{ steps.version.outputs.version }}' -RepositoryRoot .
+      - name: Install local tool and verify CLI contract
+        shell: pwsh
+        run: ./eng/release/Test-ToolInstall.ps1 -PackageDirectory ./artifacts/packages -Version '${{ steps.version.outputs.version }}'
