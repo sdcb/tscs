@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -37,7 +38,7 @@ internal static class Program
 
             await Console.Out.WriteLineAsync(
                 $"PASS {cases.Count(item => !item.ExpectDiagnostics)} Go-oracle JSX/TSX AST comparisons, "
-                + $"{cases.Count(item => item.ExpectDiagnostics)} diagnostic code/range comparisons, "
+                + $"{cases.Count(item => item.ExpectDiagnostics)} diagnostic code/range/order and recovery comparisons, "
                 + "UTF-8 ranges, parent/identity checks, and internal delegate routing");
             return 0;
         }
@@ -136,10 +137,10 @@ internal static class Program
         string upstreamRoot,
         List<OracleCase> cases)
     {
-        string oracleSource = Path.Combine(AppContext.BaseDirectory, "oracle.go");
-        if (!File.Exists(oracleSource))
+        string templatePath = Path.Combine(AppContext.BaseDirectory, "jsx_oracle_test.go");
+        if (!File.Exists(templatePath))
         {
-            throw new FileNotFoundException("The copied Go oracle source was not found beside the verifier assembly.");
+            throw new FileNotFoundException("The copied Go oracle test source was not found beside the verifier assembly.");
         }
 
         string temporaryDirectory = Path.Combine(
@@ -148,30 +149,17 @@ internal static class Program
         Directory.CreateDirectory(temporaryDirectory);
         try
         {
-            File.Copy(oracleSource, Path.Combine(temporaryDirectory, "oracle.go"));
-            string upstreamPath = upstreamRoot.Replace('\\', '/');
-            string goMod = "module github.com/microsoft/TypeScript/tsc/parsejsxverifier\n\n"
-                + "go 1.27\n\n"
-                + "require (\n"
-                + "\tgithub.com/microsoft/TypeScript/tsc v0.0.0\n"
-                + "\tgithub.com/klauspost/cpuid/v2 v2.2.10 // indirect\n"
-                + "\tgithub.com/zeebo/xxh3 v1.1.0 // indirect\n"
-                + "\tgolang.org/x/sync v0.25.0 // indirect\n"
-                + "\tgolang.org/x/text v0.44.0 // indirect\n"
-                + ")\n\n"
-                + "replace github.com/microsoft/TypeScript/tsc => "
-                + JsonSerializer.Serialize(upstreamPath)
-                + "\n";
-            await File.WriteAllTextAsync(
-                Path.Combine(temporaryDirectory, "go.mod"),
-                goMod,
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            string oracleTestPath = Path.Combine(temporaryDirectory, "jsx_oracle_test.go");
+            string emptyTestPath = Path.Combine(temporaryDirectory, "parser_test.go");
+            string inputPath = Path.Combine(temporaryDirectory, "input.json");
+            string outputPath = Path.Combine(temporaryDirectory, "output.json");
+            string overlayPath = Path.Combine(temporaryDirectory, "overlay.json");
 
-            string upstreamGoSum = Path.Combine(upstreamRoot, "go.sum");
-            if (File.Exists(upstreamGoSum))
-            {
-                File.Copy(upstreamGoSum, Path.Combine(temporaryDirectory, "go.sum"));
-            }
+            File.Copy(templatePath, oracleTestPath);
+            await File.WriteAllTextAsync(
+                emptyTestPath,
+                "package parser_test\n",
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
             List<OracleRequest> requests = cases.Select(item => new OracleRequest
             {
@@ -179,26 +167,44 @@ internal static class Program
                 Source = item.Source,
                 ScriptKind = item.ScriptKind,
             }).ToList();
-            string requestJson = JsonSerializer.Serialize(requests, JsonOptions);
+            await File.WriteAllTextAsync(
+                inputPath,
+                JsonSerializer.Serialize(requests, JsonOptions),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            string parserDirectory = Path.Combine(upstreamRoot, "internal", "parser");
+            var replacements = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [Path.Combine(parserDirectory, "parser_test.go")] = emptyTestPath,
+                [Path.Combine(parserDirectory, "zz_tscs_jsx_oracle_test.go")] = oracleTestPath,
+            };
+            var overlay = new Dictionary<string, object> { ["Replace"] = replacements };
+            await File.WriteAllTextAsync(
+                overlayPath,
+                JsonSerializer.Serialize(overlay),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
             var startInfo = new ProcessStartInfo
             {
-                FileName = "go",
-                WorkingDirectory = temporaryDirectory,
-                RedirectStandardInput = true,
+                FileName = Environment.GetEnvironmentVariable("TSCS_GO1274") ?? "go",
+                WorkingDirectory = upstreamRoot,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false,
             };
-            startInfo.ArgumentList.Add("run");
-            startInfo.ArgumentList.Add("-mod=mod");
-            startInfo.ArgumentList.Add(".");
+            startInfo.ArgumentList.Add("test");
+            startInfo.ArgumentList.Add("-overlay");
+            startInfo.ArgumentList.Add(overlayPath);
+            startInfo.ArgumentList.Add("-run");
+            startInfo.ArgumentList.Add("^TestTSCSJsxOracle$");
+            startInfo.ArgumentList.Add("-count=1");
+            startInfo.ArgumentList.Add("./internal/parser");
             startInfo.Environment["GOTOOLCHAIN"] = "go1.27.4";
             startInfo.Environment["GOWORK"] = "off";
             startInfo.Environment["GOPROXY"] = "off";
+            startInfo.Environment["GOFLAGS"] = "-mod=readonly";
+            startInfo.Environment["TSCS_JSX_ORACLE_INPUT"] = inputPath;
+            startInfo.Environment["TSCS_JSX_ORACLE_OUTPUT"] = outputPath;
 
             using var process = new Process { StartInfo = startInfo };
             if (!process.Start())
@@ -208,10 +214,8 @@ internal static class Program
 
             Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
             Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            await process.StandardInput.WriteAsync(requestJson);
-            process.StandardInput.Close();
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -219,7 +223,7 @@ internal static class Program
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
-                throw new TimeoutException("The Go JSX oracle did not finish within 60 seconds.");
+                throw new TimeoutException("The Go JSX oracle did not finish within 120 seconds.");
             }
 
             string stdout = await stdoutTask;
@@ -227,10 +231,12 @@ internal static class Program
             if (process.ExitCode != 0)
             {
                 throw new InvalidOperationException(
-                    $"Go JSX oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}");
+                    $"Go JSX oracle failed with exit code {process.ExitCode}:{Environment.NewLine}"
+                    + $"{TrimOutput(stderr)}{Environment.NewLine}{TrimOutput(stdout)}");
             }
 
-            List<OracleResponse>? responses = JsonSerializer.Deserialize<List<OracleResponse>>(stdout, JsonOptions);
+            string output = await File.ReadAllTextAsync(outputPath, Encoding.UTF8);
+            List<OracleResponse>? responses = JsonSerializer.Deserialize<List<OracleResponse>>(output, JsonOptions);
             if (responses is null || responses.Count != cases.Count)
             {
                 throw new InvalidDataException(
@@ -255,14 +261,15 @@ internal static class Program
             Require(response.Initializer is not null, $"Oracle did not return an initializer for {item.Id}.");
             if (item.ExpectDiagnostics)
             {
-                VerifyDiagnosticCase(item, response);
-                continue;
+                Require(response.Diagnostics.Count != 0, $"Oracle did not report a diagnostic for {item.Id}.");
             }
-
-            Require(
-                response.Diagnostics.Count == 0,
-                $"Unexpected upstream diagnostics for {item.Id}: "
-                    + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
+            else
+            {
+                Require(
+                    response.Diagnostics.Count == 0,
+                    $"Unexpected upstream diagnostics for {item.Id}: "
+                        + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
+            }
 
             Parser parser = CreateParser(item.Source, item.ScriptKind);
             Node actualNode = parser.ParseJsxElementOrSelfClosingElementOrFragment(
@@ -270,66 +277,69 @@ internal static class Program
                 topInvalidNodePosition: -1,
                 openingTag: null,
                 mustBeUnary: false);
-            Require(parser.Token == Kind.EndOfFile, $"Unexpected next token for {item.Id}: {parser.Token}.");
+            int treeCount = ValidateTree(actualNode, item.Id);
             Require(actualNode.Pos() == 0, $"Root start mismatch for {item.Id}: {actualNode.Pos()}.");
-            Require(
-                actualNode.End() == Encoding.UTF8.GetByteCount(item.Source),
-                $"Root end mismatch for {item.Id}: expected {Encoding.UTF8.GetByteCount(item.Source)}, received {actualNode.End()}.");
+            if (!item.ExpectDiagnostics)
+            {
+                Require(parser.Token == Kind.EndOfFile, $"Unexpected next token for {item.Id}: {parser.Token}.");
+                Require(
+                    actualNode.End() == Encoding.UTF8.GetByteCount(item.Source),
+                    $"Root end mismatch for {item.Id}: expected {Encoding.UTF8.GetByteCount(item.Source)}, received {actualNode.End()}.");
+            }
 
-            ValidateTree(actualNode, item.Id);
             CanonicalNode expected = FromOracle(response.Initializer!);
             CanonicalNode actual = FromActual(actualNode);
             CompareCanonical(expected, actual, item.Id, "root");
+            CompareDiagnostics(response.Diagnostics, parser.ParseDiagnostics, item.Id);
+            StateSnapshot actualState = SnapshotState(parser, treeCount);
+            CompareJson(response.State, actualState, $"{item.Id} parser state");
         }
     }
 
-    private static void VerifyDiagnosticCase(OracleCase item, OracleResponse response)
+    private static void CompareDiagnostics(
+        List<OracleDiagnostic> expected,
+        IReadOnlyList<Diagnostic> actual,
+        string caseId)
     {
-        Require(response.Diagnostics.Count != 0, $"Oracle did not report a diagnostic for {item.Id}.");
-        Parser parser = CreateParser(item.Source, item.ScriptKind);
-        try
+        string expectedText = string.Join(", ", expected.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+        string actualText = string.Join(", ", actual.Select(diagnostic => $"TS{diagnostic.Code()}@{diagnostic.Pos()}..{diagnostic.End()}"));
+        Require(
+            expected.Count == actual.Count,
+            $"Diagnostic count mismatch for {caseId}: oracle=[{expectedText}], actual=[{actualText}].");
+        for (int index = 0; index < expected.Count; index++)
         {
-            _ = parser.ParseJsxElementOrSelfClosingElementOrFragment(true, -1, null, false);
-        }
-        catch (NotSupportedException exception)
-        {
-            ParseDiagnosticBoundary(exception.Message, out int code, out int pos, out int end);
-            OracleDiagnostic expected = response.Diagnostics[0];
+            OracleDiagnostic oracle = expected[index];
+            Diagnostic diagnostic = actual[index];
             Require(
-                code == expected.Code,
-                $"Diagnostic code mismatch for {item.Id}: oracle=TS{expected.Code}, actual=TS{code}.");
-            Require(
-                pos == expected.Pos && end == expected.End,
-                $"Diagnostic range mismatch for {item.Id}: oracle={expected.Pos}..{expected.End}, actual={pos}..{end}.");
-            return;
+                diagnostic.Code() == oracle.Code
+                    && diagnostic.Pos() == oracle.Pos
+                    && diagnostic.End() == oracle.End,
+                $"Diagnostic mismatch for {caseId} at index {index}: "
+                    + $"oracle=TS{oracle.Code}@{oracle.Pos}..{oracle.End}, "
+                    + $"actual=TS{diagnostic.Code()}@{diagnostic.Pos()}..{diagnostic.End()}; "
+                    + $"oracle=[{expectedText}], actual=[{actualText}].");
         }
-
-        throw new InvalidDataException($"Malformed JSX '{item.Source}' unexpectedly parsed without a diagnostic.");
     }
 
-    private static void ParseDiagnosticBoundary(string message, out int code, out int pos, out int end)
+    private static StateSnapshot SnapshotState(Parser parser, int treeCount)
     {
-        const string codeMarker = "(TS";
-        const string rangeMarker = " at UTF-8 bytes ";
-        int codeStart = message.IndexOf(codeMarker, StringComparison.Ordinal);
-        if (codeStart < 0)
+        return new StateSnapshot
         {
-            throw new InvalidDataException($"Unexpected diagnostic exception format: {message}");
-        }
-
-        codeStart += codeMarker.Length;
-        int codeEnd = message.IndexOf(rangeMarker, codeStart, StringComparison.Ordinal);
-        int dots = codeEnd < 0 ? -1 : message.IndexOf("..", codeEnd + rangeMarker.Length, StringComparison.Ordinal);
-        int closeParen = dots < 0 ? -1 : message.IndexOf(')', dots + 2);
-        if (codeEnd < 0 || dots < 0 || closeParen < 0)
-        {
-            throw new InvalidDataException($"Unexpected diagnostic exception format: {message}");
-        }
-
-        code = int.Parse(message.AsSpan(codeStart, codeEnd - codeStart), CultureInfo.InvariantCulture);
-        int rangeStart = codeEnd + rangeMarker.Length;
-        pos = int.Parse(message.AsSpan(rangeStart, dots - rangeStart), CultureInfo.InvariantCulture);
-        end = int.Parse(message.AsSpan(dots + 2, closeParen - dots - 2), CultureInfo.InvariantCulture);
+            Token = (int)(short)parser.Token,
+            ScannerTokenStart = parser.Scanner.TokenStart(),
+            ScannerTokenEnd = parser.Scanner.TokenEnd(),
+            ScannerTokenFullStart = parser.Scanner.TokenFullStart(),
+            TokenFlags = (long)parser.Scanner.TokenFlags(),
+            SourceFlags = (long)parser.SourceFlags,
+            ContextFlags = (long)parser.ContextFlags,
+            HasParseError = parser.HasParseError,
+            StatementHasAwaitIdentifier = parser.StatementHasAwaitIdentifier,
+            IdentifierCount = parser.IdentifierCount,
+            NodeCount = parser.Factory.NodeCount(),
+            TextCount = parser.Factory.TextCount(),
+            TreeCount = treeCount,
+            ParentsValid = true,
+        };
     }
 
     private static Parser CreateParser(string source, string scriptKind)
@@ -346,11 +356,11 @@ internal static class Program
         return parser;
     }
 
-    private static void ValidateTree(Node root, string caseId)
+    private static int ValidateTree(Node root, string caseId)
     {
         Require(root.Parent is null, $"Root parent is not null for {caseId}.");
         var seen = new HashSet<Node>(ReferenceEqualityComparer.Instance);
-        _ = ValidateNode(root, expectedParent: null, seen, caseId);
+        return ValidateNode(root, expectedParent: null, seen, caseId);
     }
 
     private static int ValidateNode(Node node, Node? expectedParent, HashSet<Node> seen, string caseId)
@@ -620,6 +630,27 @@ internal static class Program
         }
     }
 
+    private static void CompareJson<T>(T expected, T actual, string context)
+    {
+        JsonNode? expectedNode = JsonSerializer.SerializeToNode(expected, JsonOptions);
+        JsonNode? actualNode = JsonSerializer.SerializeToNode(actual, JsonOptions);
+        if (!JsonNode.DeepEquals(expectedNode, actualNode))
+        {
+            string expectedText = expectedNode?.ToJsonString() ?? "null";
+            string actualText = actualNode?.ToJsonString() ?? "null";
+            throw new InvalidDataException(
+                $"{context} mismatch.{Environment.NewLine}"
+                + $"Go: {TrimOutput(expectedText)}{Environment.NewLine}"
+                + $"C#: {TrimOutput(actualText)}");
+        }
+    }
+
+    private static string TrimOutput(string value)
+    {
+        const int maximumLength = 6000;
+        return value.Length <= maximumLength ? value : value[..maximumLength] + "...";
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition)
@@ -661,7 +692,26 @@ internal static class Program
     {
         public string Id { get; set; } = string.Empty;
         public OracleNode? Initializer { get; set; }
+        public StateSnapshot State { get; set; } = new();
         public List<OracleDiagnostic> Diagnostics { get; set; } = [];
+    }
+
+    private sealed class StateSnapshot
+    {
+        public int Token { get; set; }
+        public int ScannerTokenStart { get; set; }
+        public int ScannerTokenEnd { get; set; }
+        public int ScannerTokenFullStart { get; set; }
+        public long TokenFlags { get; set; }
+        public long SourceFlags { get; set; }
+        public long ContextFlags { get; set; }
+        public bool HasParseError { get; set; }
+        public bool StatementHasAwaitIdentifier { get; set; }
+        public int IdentifierCount { get; set; }
+        public int NodeCount { get; set; }
+        public int TextCount { get; set; }
+        public int TreeCount { get; set; }
+        public bool ParentsValid { get; set; }
     }
 
     private sealed class CanonicalNode

@@ -11,6 +11,6 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
-    <None Include="oracle.go" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="jsx_oracle_test.go" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
