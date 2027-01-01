@@ -366,6 +366,9 @@ func snapNode(node *ast.Node) *oracleNode {
 		result.QuestionToken = snapNode(data.QuestionToken)
 		result.Type = snapNode(data.Type)
 		result.Initializer = snapNode(data.Initializer)
+	case ast.KindDecorator:
+		data := node.AsDecorator()
+		result.Expression = snapNode(data.Expression)
 	case ast.KindFunctionType:
 		data := node.AsFunctionTypeNode()
 		result.Modifiers = snapModifierList(data.Modifiers())

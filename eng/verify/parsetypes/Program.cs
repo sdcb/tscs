@@ -15,7 +15,6 @@ namespace ParseTypesVerifier;
 
 internal static class Program
 {
-    private const string UnsupportedMarker = "TSCS-UNSUPPORTED-PARSER-TYPES";
     private const int CaseTimeoutSeconds = 5;
     private const int GoOracleTimeoutSeconds = 60;
 
@@ -29,14 +28,12 @@ internal static class Program
     {
         Valid,
         Diagnostic,
-        Unsupported,
     }
 
     private sealed record TestCase(
         string Name,
         string Source,
         CaseMode Mode,
-        Kind? ExpectedGoKind = null,
         uint ContextFlags = 0);
 
     private static readonly TestCase[] Cases =
@@ -287,7 +284,7 @@ internal static class Program
         new("object-multiple-missing-types", "{ x: ; y: ; }", CaseMode.Diagnostic),
         new("conditional-multiple-missing-branches", "A extends B ? :", CaseMode.Diagnostic),
         new("import-type-missing-outer-brace", "import(\"x\", { with: { type: \"json\" })", CaseMode.Diagnostic),
-        new("unsupported-constructor-parameter-decorator", "new (@dec x: T) => U", CaseMode.Unsupported, Kind.ConstructorType),
+        new("constructor-parameter-decorator", "new (@dec x: T) => U", CaseMode.Valid),
     ];
 
     public static async Task<int> Main(string[] args)
@@ -304,7 +301,6 @@ internal static class Program
             int validCount = 0;
             int diagnosticCount = 0;
             int diagnosticEntryCount = 0;
-            int unsupportedCount = 0;
             for (int index = 0; index < Cases.Length; index++)
             {
                 TestCase testCase = Cases[index];
@@ -336,22 +332,13 @@ internal static class Program
                         diagnosticCount++;
                         diagnosticEntryCount += oracle.Diagnostics.Count;
                         break;
-
-                    case CaseMode.Unsupported:
-                        Require(actual.Status == "unsupported", $"{testCase.Name}: expected explicit unsupported boundary, got {actual.Status}: {actual.Message}");
-                        Require(oracle.Diagnostics.Count == 0, $"{testCase.Name}: Go reported diagnostics for unsupported boundary input.");
-                        Require(
-                            oracle.Node is not null && testCase.ExpectedGoKind is not null && oracle.Node.Kind == (int)(short)testCase.ExpectedGoKind.Value,
-                            $"{testCase.Name}: Go root kind mismatch, expected {testCase.ExpectedGoKind}, got {oracle.Node?.Kind}.");
-                        unsupportedCount++;
-                        break;
                 }
             }
 
             Console.WriteLine(
                 $"PASS Parser.Types: {validCount} clean Go-oracle AST/state comparisons, "
                 + $"{diagnosticCount} diagnostic recovery AST/state comparisons with {diagnosticEntryCount} ordered diagnostics "
-                + $"(codes, UTF-8 ranges, args, message identity, chains, related information), and {unsupportedCount} explicit unsupported boundaries.");
+                + "(codes, UTF-8 ranges, args, message identity, chains, related information).");
             return 0;
         }
         catch (Exception exception)
@@ -563,10 +550,6 @@ internal static class Program
             };
             return result;
         }
-        catch (NotSupportedException exception) when (exception.Message.Contains(UnsupportedMarker, StringComparison.Ordinal))
-        {
-            return new CSharpResult { Status = "unsupported", Message = exception.Message };
-        }
         catch (Exception exception)
         {
             return new CSharpResult { Status = "exception", Message = exception.ToString() };
@@ -776,6 +759,9 @@ internal static class Program
                 result.Initializer = SnapshotOptionalNode(data.Initializer);
                 break;
             }
+            case Kind.Decorator:
+                result.Expression = SnapshotOptionalNode(((Decorator)node).Expression);
+                break;
             case Kind.FunctionType:
             {
                 var data = (FunctionTypeNode)node;

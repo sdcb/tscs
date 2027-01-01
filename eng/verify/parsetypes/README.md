@@ -19,7 +19,7 @@ Comparisons cover:
 - Import types with `with` attribute clauses, quoted and unquoted names, multiple attributes, qualifiers, type arguments, and `typeof import(...)`.
 - UTF-8 byte ranges, node flags, token/template flags, list ranges, parser/factory state, identifier and node counts, and child-parent reference identity.
 - Complete ordered diagnostic sequences for malformed input, comparing code, category, UTF-8 range, message key/text, stringified arguments, message chains, and related information. Diagnostic fixtures also compare the recovered AST and final parser/scanner state with Go, including multi-error fixtures.
-- One explicit `NotSupportedException` boundary for constructor-type parameter decorators because the shared modifier slice does not yet integrate decorator expressions; the Go oracle confirms that fixture parses upstream.
+- Constructor-type parameter decorators, including the production `Decorator` expression node and modifiers, compared field-for-field with the Go oracle.
 
 From the repository root, with the read-only upstream mirrored at `.reference/TypeScript/tsc/internal`:
 
