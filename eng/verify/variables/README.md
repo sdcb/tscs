@@ -5,17 +5,27 @@ slice derived from `microsoft/TypeScript` v7.1.2 `internal/parser/parser.go`.
 
 The verifier exercises `ParseVariableStatement`,
 `ParseVariableDeclarationList`, `ParseVariableDeclarationWorker`, simple
-identifier bindings, initializer ordering, exclamation assertions, and
-var/let/const/using/await-using flags. It runs the locked upstream Go parser to
-produce real AST metadata and compares kind, UTF-8 byte range, flags, token
-flags, literal text, and relative parent kind for every node in the variable
-statement subtrees.
+identifier bindings, array and object binding patterns, initializer ordering,
+exclamation assertions, and var/let/const/using/await-using flags. It runs the
+locked upstream Go parser to produce real AST metadata and compares kind, UTF-8
+byte range, flags, token flags, literal text, and relative parent kind for every
+node in the variable statement subtrees.
 
-The separately owned delimited-list and expression parsers are connected
-through internal delegates. The test wiring uses a CSV delegation for valid
-variable declaration lists and the already ported literal expression parser for
-numeric and string initializers. Missing type, binding-pattern, and list hooks
-are expected to fail explicitly rather than synthesize a passing AST.
+Variable declaration lists and array/object binding patterns use the default
+production entry points (`ParseDelimitedListCore`,
+`ParseArrayBindingPatternCore`, and `ParseObjectBindingPatternCore`) without
+installing list or pattern hooks. The already ported literal expression parser
+is supplied through `ParseAssignmentExpressionOrHigherHook` for numeric and
+string initializers. New oracle cases without initializers cover multi-name
+lists, elisions, nested patterns, and object shorthand/rename/rest forms, so
+they remain valid both before and after a default assignment-expression parser
+is connected.
+
+Error branches use explicit callbacks that return `null`: a null delimited-list
+element for the real list core, a null declaration-list hook result, a null
+initializer hook result, and a null type hook result. These checks verify token
+and context behavior without depending on whether future default assignment or
+type hooks are integrated.
 
 Run from the repository root:
 

@@ -31,6 +31,12 @@ internal static class Program
         "const x = 1; let y = 2; var z = \"ok\";",
         "using resource = 1;",
         "await using resource = 1;",
+        "let first, second, third;",
+        "const [x] = 1;",
+        "const {x} = 1;",
+        "const [first, , third];",
+        "let {alpha, beta: gamma, ...rest};",
+        "let {a: [b, c]};",
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -44,7 +50,8 @@ internal static class Program
         {
             string internalDirectory = ResolveInternalDirectory(args);
             VerifyDirectConstSlice();
-            VerifyMissingIntegrationSeams();
+            VerifyDefaultIntegratedNodes();
+            VerifyExplicitNullCallbackBranches();
             VerifyDeclarationListContextOrdering();
             VerifyExclamationPosition();
             VerifyForOfMissingListPath();
@@ -52,7 +59,7 @@ internal static class Program
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, const/let/var/using/await using, parent links, context ordering, and explicit missing-hook failures)");
+                $"PASS variables ({Sources.Length} Go-oracle AST comparisons, const/let/var/using/await using, default list and binding-pattern nodes, parent links, context ordering, and explicit null-callback branches)");
             return 0;
         }
         catch (Exception exception)
@@ -142,52 +149,124 @@ internal static class Program
         Require(parser.Factory.TextCount() == 2, $"factory text count: {parser.Factory.TextCount()}");
     }
 
-    private static void VerifyMissingIntegrationSeams()
+    private static void VerifyDefaultIntegratedNodes()
     {
-        Parser missingList = NewInitializedParser("const x=1;");
-        ExpectNotSupported(
-            () => missingList.ParseVariableStatement(missingList.NodePos(), missingList.GetJSDocScannerInfo(), null),
-            "ParseDelimitedList");
+        Parser listParser = CreateParser("let first, second, third;");
+        Require(
+            listParser.ParseDelimitedListHook is null,
+            "default variable list path must not install an external delimited-list hook");
+        var listStatement = (VariableStatement)listParser.ParseVariableStatement(
+            listParser.NodePos(),
+            listParser.GetJSDocScannerInfo(),
+            null);
+        var declarationList = (VariableDeclarationList)listStatement.DeclarationList!;
+        Node[] declarations = declarationList.Declarations!.Nodes!;
+        Require(declarations.Length == 3, $"default list declaration count: {declarations.Length}");
+        string[] expectedNames = ["first", "second", "third"];
+        for (int index = 0; index < expectedNames.Length; index++)
+        {
+            var declaration = (VariableDeclaration)declarations[index];
+            Require(
+                declaration.Name is Identifier { Text: var name } && name == expectedNames[index],
+                $"default list name {index}: expected {expectedNames[index]}");
+            Require(ReferenceEquals(declaration.Parent, declarationList), $"default list parent {index}");
+        }
 
-        Parser missingExpression = NewInitializedParser("const x=1;");
-        missingExpression.ParseDelimitedListHook = (kind, parseElement) =>
-            ParseVariableDeclarationsForSlice(missingExpression, kind, parseElement);
-        ExpectNotSupported(
-            () => missingExpression.ParseVariableStatement(
-                missingExpression.NodePos(),
-                missingExpression.GetJSDocScannerInfo(),
-                null),
-            "ParseAssignmentExpressionOrHigher");
+        Parser arrayParser = CreateParser("const [x] = 1;");
+        Require(
+            arrayParser.ParseArrayBindingPatternHook is null
+                && arrayParser.ParseObjectBindingPatternHook is null,
+            "default binding-pattern paths must not install pattern hooks");
+        var arrayStatement = (VariableStatement)arrayParser.ParseVariableStatement(
+            arrayParser.NodePos(),
+            arrayParser.GetJSDocScannerInfo(),
+            null);
+        var arrayDeclaration = (VariableDeclaration)((VariableDeclarationList)arrayStatement.DeclarationList!)
+            .Declarations!.Nodes![0];
+        var arrayPattern = (BindingPattern)arrayDeclaration.Name!;
+        Require(arrayPattern.Kind == Kind.ArrayBindingPattern, $"default array pattern kind: {arrayPattern.Kind}");
+        Require(arrayPattern.Elements!.Nodes is [BindingElement], "default array pattern element shape");
+        var arrayElement = (BindingElement)arrayPattern.Elements!.Nodes![0];
+        Require(
+            arrayElement.Name is Identifier { Text: "x" },
+            "default array pattern element name");
+        Require(ReferenceEquals(arrayPattern.Parent, arrayDeclaration), "array pattern parent");
+        Require(ReferenceEquals(arrayElement.Parent, arrayPattern), "array element parent");
+        Require(arrayDeclaration.Initializer is NumericLiteral { Text: "1" }, "array declaration initializer");
 
-        Parser missingArrayPattern = CreateParser("const [x] = 1;");
-        ExpectNotSupported(
-            () => missingArrayPattern.ParseVariableStatement(
-                missingArrayPattern.NodePos(),
-                missingArrayPattern.GetJSDocScannerInfo(),
-                null),
-            "ParseArrayBindingPattern");
+        Parser objectParser = CreateParser("const {x} = 1;");
+        var objectStatement = (VariableStatement)objectParser.ParseVariableStatement(
+            objectParser.NodePos(),
+            objectParser.GetJSDocScannerInfo(),
+            null);
+        var objectDeclaration = (VariableDeclaration)((VariableDeclarationList)objectStatement.DeclarationList!)
+            .Declarations!.Nodes![0];
+        var objectPattern = (BindingPattern)objectDeclaration.Name!;
+        Require(objectPattern.Kind == Kind.ObjectBindingPattern, $"default object pattern kind: {objectPattern.Kind}");
+        var shorthand = (BindingElement)objectPattern.Elements!.Nodes![0];
+        Require(shorthand.PropertyName is null, "object shorthand must have no property name");
+        Require(shorthand.Name is Identifier { Text: "x" }, "object shorthand binding name");
+        Require(ReferenceEquals(shorthand.Parent, objectPattern), "object element parent");
+        Require(ReferenceEquals(objectPattern.Parent, objectDeclaration), "object pattern parent");
+        Require(objectDeclaration.Initializer is NumericLiteral { Text: "1" }, "object declaration initializer");
+    }
 
-        Parser missingObjectPattern = CreateParser("const {x} = 1;");
-        ExpectNotSupported(
-            () => missingObjectPattern.ParseVariableStatement(
-                missingObjectPattern.NodePos(),
-                missingObjectPattern.GetJSDocScannerInfo(),
-                null),
-            "ParseObjectBindingPattern");
+    private static void VerifyExplicitNullCallbackBranches()
+    {
+        Parser directListParser = NewInitializedParser("a");
+        directListParser.ParsingContexts = ParsingContexts.SourceElements;
+        NodeList? nullElementList = directListParser.ParseDelimitedListCore(
+            ParsingContext.VariableDeclarations,
+            _ => null);
+        Require(nullElementList is null, "real delimited list must return null for a null element callback");
+        Require(directListParser.Token == Kind.Identifier, "null element callback must not advance the token");
+        Require(
+            directListParser.ParsingContexts == ParsingContexts.SourceElements,
+            "null element callback must restore parsing contexts");
 
-        Parser missingType = CreateParser("const x: number = 1;");
-        ExpectNotSupported(
-            () => missingType.ParseVariableStatement(
-                missingType.NodePos(),
-                missingType.GetJSDocScannerInfo(),
-                null),
-            "ParseType");
+        Parser nullListParser = NewInitializedParser("let first, second;");
+        bool listHookInvoked = false;
+        nullListParser.ParseDelimitedListHook = (kind, _) =>
+        {
+            listHookInvoked = true;
+            Require(kind == ParsingContext.VariableDeclarations, $"null list hook context: {kind}");
+            return null;
+        };
+        var nullList = (VariableDeclarationList)nullListParser.ParseVariableDeclarationList(false);
+        Require(listHookInvoked, "explicit null list callback was not invoked");
+        Require(nullList.Declarations is null, "null list callback must preserve a missing declaration list");
+        Require(nullListParser.Token == Kind.Identifier, "null list callback must leave the first name current");
+
+        Parser nullInitializerParser = NewInitializedParser("x = 1;");
+        bool initializerHookInvoked = false;
+        nullInitializerParser.ParseAssignmentExpressionOrHigherHook = () =>
+        {
+            initializerHookInvoked = true;
+            return null;
+        };
+        var nullInitializerDeclaration = (VariableDeclaration)nullInitializerParser.ParseVariableDeclarationAllowExclamation();
+        Require(initializerHookInvoked, "explicit null initializer callback was not invoked");
+        Require(nullInitializerDeclaration.Initializer is null, "null initializer callback must yield no initializer");
+        Require(
+            nullInitializerParser.Token == Kind.NumericLiteral,
+            "null initializer callback must leave the expression token current");
+
+        Parser nullTypeParser = NewInitializedParser(": number");
+        bool typeHookInvoked = false;
+        nullTypeParser.ParseTypeHook = () =>
+        {
+            typeHookInvoked = true;
+            return null;
+        };
+        Node? nullType = nullTypeParser.ParseTypeAnnotation();
+        Require(typeHookInvoked, "explicit null type callback was not invoked");
+        Require(nullType is null, "null type callback must yield no type annotation");
+        Require(nullTypeParser.Token == Kind.NumberKeyword, "null type callback must leave the type token current");
     }
 
     private static void VerifyDeclarationListContextOrdering()
     {
         Parser forInitializer = NewInitializedParser("const x in values");
-        WireListOnly(forInitializer);
         Node listNode = forInitializer.ParseVariableDeclarationList(true);
 
         var forList = (VariableDeclarationList)listNode;
@@ -345,52 +424,8 @@ internal static class Program
     private static Parser CreateParser(string source)
     {
         Parser parser = NewInitializedParser(source);
-        WireListOnly(parser);
         parser.ParseAssignmentExpressionOrHigherHook = parser.ParseLiteralExpression;
         return parser;
-    }
-
-    private static void WireListOnly(Parser parser)
-    {
-        parser.ParseDelimitedListHook = (kind, parseElement) =>
-            ParseVariableDeclarationsForSlice(parser, kind, parseElement);
-    }
-
-    // Verification collaborator standing in for the separately owned ParseDelimitedList.
-    // It only handles the valid comma-separated variable declarations used by this slice's tests.
-    private static NodeList? ParseVariableDeclarationsForSlice(
-        Parser parser,
-        ParsingContext kind,
-        Func<Parser, Node> parseElement)
-    {
-        Require(kind == ParsingContext.VariableDeclarations, $"unexpected parsing context: {kind}");
-        int pos = parser.NodePos();
-        var nodes = new List<Node>();
-        Require(!IsVariableListTerminator(parser), "variable declaration list cannot start at a terminator");
-        while (true)
-        {
-            nodes.Add(parseElement(parser));
-            if (parser.ParseOptional(Kind.CommaToken))
-            {
-                continue;
-            }
-
-            break;
-        }
-
-        Require(IsVariableListTerminator(parser), $"variable list did not stop at a terminator; token={parser.Token}");
-        return parser.NewNodeList(new TextRange(pos, parser.NodePos()), nodes.ToArray());
-    }
-
-    private static bool IsVariableListTerminator(Parser parser)
-    {
-        return parser.Token is Kind.SemicolonToken
-            or Kind.EndOfFile
-            or Kind.CloseBraceToken
-            or Kind.CloseParenToken
-            or Kind.InKeyword
-            or Kind.OfKeyword
-            || parser.HasPrecedingLineBreak();
     }
 
     private static void WalkActual(Node node, List<OracleNode> nodes)
@@ -613,23 +648,6 @@ internal static class Program
         }
 
         return "go";
-    }
-
-    private static void ExpectNotSupported(Action action, string messageFragment)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(messageFragment, StringComparison.Ordinal),
-                $"Expected NotSupportedException containing `{messageFragment}`, got `{exception.Message}`");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected NotSupportedException containing `{messageFragment}`.");
     }
 
     private static void Require(bool condition, string message)
