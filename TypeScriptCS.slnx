@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  <Project Path="src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj" />
+</Solution>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>TypeScriptCS.Core</AssemblyName>
+    <RootNamespace>TypeScriptCS.Core</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <DebugType>portable</DebugType>
+    <IsPackable>true</IsPackable>
+    <PackageId>Sdcb.TypeScriptCS.Core</PackageId>
+    <Title>TypeScriptCS Core</Title>
+    <Description>Project skeleton for TypeScriptCS.Core, an independent C#/.NET migration of the Microsoft TypeScript v7.1.2 Go compiler. The compiler is not implemented in this preview; this package currently contains only version metadata.</Description>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../assets/icon.png" Pack="true" PackagePath="/" Link="icon.png" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" Link="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Link="LICENSE" />
+    <None Include="../../NOTICE.txt" Pack="true" PackagePath="/" Link="NOTICE.txt" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" Link="THIRD_PARTY_NOTICES.md" />
+  </ItemGroup>
+</Project>

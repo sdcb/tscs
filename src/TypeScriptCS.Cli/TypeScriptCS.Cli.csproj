@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>tscs</AssemblyName>
+    <RootNamespace>TypeScriptCS.Cli</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PublishAot Condition="'$(PublishAot)' == ''">false</PublishAot>
+    <DebugType>portable</DebugType>
+    <IsPackable>true</IsPackable>
+    <PackageId>Sdcb.TypeScriptCS.Cli</PackageId>
+    <Title>TypeScriptCS CLI</Title>
+    <Description>Command-line entry point (tscs) for TypeScriptCS, an independent C#/.NET migration of the Microsoft TypeScript v7.1.2 Go compiler. The compiler is not implemented in this framework-dependent .NET tool preview; only --help and --version succeed. Native AOT publish is supported as a build capability.</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>tscs</ToolCommandName>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../assets/icon.png" Pack="true" PackagePath="/" Link="icon.png" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" Link="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Link="LICENSE" />
+    <None Include="../../NOTICE.txt" Pack="true" PackagePath="/" Link="NOTICE.txt" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" Link="THIRD_PARTY_NOTICES.md" />
+  </ItemGroup>
+</Project>
