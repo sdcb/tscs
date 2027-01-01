@@ -193,7 +193,7 @@ internal sealed partial class Printer
     {
         SourceFile? file = AstTools.GetSourceFileOfNode(node);
         if (file is not null && _currentSourceFile is not null &&
-            !ReferenceEquals(file, _currentSourceFile))
+            !file.FileName.Equals(_currentSourceFile.FileName))
         {
             throw new InvalidOperationException("Identifier belongs to a different source file.");
         }

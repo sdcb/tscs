@@ -417,7 +417,7 @@ internal sealed partial class Printer
             WritePunctuation(GetOpeningBracket(format));
             if (isEmpty && !isNil)
             {
-                EmitTrailingComments(children!.Pos(), commentSeparatorBefore: true);
+                EmitTrailingComments(children!.Pos(), CommentSeparator.Before);
             }
         }
 

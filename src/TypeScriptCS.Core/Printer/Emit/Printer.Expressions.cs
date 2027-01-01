@@ -504,21 +504,35 @@ internal sealed partial class Printer
         while (true)
         {
             PrinterState state = EnterNode(node);
+            PartiallyEmittedExpression partial = (PartiallyEmittedExpression)node;
+            EmitFlags emitFlags = _emitContext.EmitFlags(node);
+            if ((emitFlags & EmitFlags.NoLeadingComments) == 0 && node.Pos() != partial.Expression!.Pos())
+            {
+                EmitTrailingCommentsOfPosition(partial.Expression.Pos(), prefixSpace: false, forceNoNewline: false);
+            }
+
             stack.Push((node, state));
-            Node expression = ((PartiallyEmittedExpression)node).Expression!;
-            if (expression.Kind != Kind.PartiallyEmittedExpression)
+            if (partial.Expression!.Kind != Kind.PartiallyEmittedExpression)
             {
                 break;
             }
 
-            node = expression;
+            node = partial.Expression;
         }
 
         EmitExpression(((PartiallyEmittedExpression)node).Expression!, OperatorPrecedence.Lowest);
         while (stack.Count > 0)
         {
             (Node entryNode, PrinterState entryState) = stack.Pop();
-            ExitNode(entryNode, entryState);
+            PartiallyEmittedExpression partial = (PartiallyEmittedExpression)node;
+            EmitFlags emitFlags = _emitContext.EmitFlags(node);
+            if ((emitFlags & EmitFlags.NoTrailingComments) == 0 && node.End() != partial.Expression!.End())
+            {
+                EmitLeadingCommentsOfPosition(partial.Expression.End());
+            }
+
+            ExitNode(node, entryState);
+            node = entryNode;
         }
     }
 
@@ -741,6 +755,11 @@ internal sealed partial class Printer
                 EmitPartiallyEmittedExpression(node);
                 break;
             case Kind.ClassExpression:
+                EmitClassExpression((ClassExpression)node);
+                break;
+            case Kind.ExpressionWithTypeArguments:
+                EmitExpressionWithTypeArguments((ExpressionWithTypeArguments)node);
+                break;
             case Kind.JsxElement:
             case Kind.JsxSelfClosingElement:
             case Kind.JsxFragment:
@@ -748,7 +767,6 @@ internal sealed partial class Printer
             case Kind.AsExpression:
             case Kind.SatisfiesExpression:
             case Kind.NonNullExpression:
-            case Kind.ExpressionWithTypeArguments:
                 throw UnsupportedNode("expression kind", node);
             case Kind.SyntheticExpression:
                 throw new InvalidOperationException("SyntheticExpression should never be printed.");

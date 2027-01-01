@@ -562,6 +562,9 @@ internal sealed partial class Printer
             case Kind.FunctionDeclaration:
                 EmitFunctionDeclaration((FunctionDeclaration)node);
                 break;
+            case Kind.ClassDeclaration:
+                EmitClassDeclaration((ClassDeclaration)node);
+                break;
             case Kind.MissingDeclaration:
                 break;
             default:
@@ -663,6 +666,15 @@ internal sealed partial class Printer
             case Kind.SpreadAssignment:
                 EmitSpreadAssignment((SpreadAssignment)node);
                 break;
+            case Kind.MethodDeclaration:
+                EmitMethodDeclaration((MethodDeclaration)node);
+                break;
+            case Kind.GetAccessor:
+                EmitAccessorDeclaration(Kind.GetKeyword, node);
+                break;
+            case Kind.SetAccessor:
+                EmitAccessorDeclaration(Kind.SetKeyword, node);
+                break;
             default:
                 throw UnsupportedNode("object literal element", node);
         }
@@ -678,7 +690,7 @@ internal sealed partial class Printer
         if ((_emitContext.EmitFlags(initializer) & EmitFlags.NoLeadingComments) == 0)
         {
             TextRange commentRange = _emitContext.CommentRange(initializer);
-            EmitTrailingComments(commentRange.Pos, commentSeparatorBefore: false);
+            EmitTrailingComments(commentRange.Pos, CommentSeparator.After);
         }
 
         EmitExpression(initializer, OperatorPrecedence.DisallowComma);

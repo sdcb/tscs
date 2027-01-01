@@ -51,11 +51,64 @@ internal static class Program
                 commands.Add(BuildCommand(emitCase));
             }
 
+            string[] handlerSources =
+            [
+                "var a = 1, b = [2, ...xs]; f(a ? b : c);",
+                "const f = (x) => x ?? 0;",
+                "function f(a = 1) { return {a}; }",
+                "for (let i = 0; i < n; i++) { if (i) continue; }",
+                "({ a: 1, ...b }); new Foo();",
+            ];
+            List<string> expectedHandlerLines = new(handlerSources.Length);
+            foreach (string source in handlerSources)
+            {
+                (string outputHex, string events) = EmitHandlersWithTypeScriptCS(source);
+                expectedHandlerLines.Add(outputHex + "|" + events);
+                commands.Add("handlers " + WireHex(source));
+            }
+
+            (string Operation, string Source)[] contextScenarios =
+            [
+                ("comments", "var x = \"é\";"),
+                ("noascii", "var x = \"é😀\";"),
+                ("multiline", "var o = { a: 1, b: 2 };"),
+                ("indirect", "f(a);"),
+                ("singleline", "function f() {\n    return 1;\n}\n"),
+                ("startnewline", "var x = [a, b];"),
+                ("noindent", "var x = a\n    + b;\n"),
+                ("surrogate", "var x = \"é\";"),
+            ];
+            List<string> expectedContextHex = new(contextScenarios.Length);
+            foreach ((string operation, string source) in contextScenarios)
+            {
+                expectedContextHex.Add(WireHex(EmitContextWithTypeScriptCS(operation, source)));
+                commands.Add($"context {operation} {WireHex(source)}");
+            }
+
+            const string reuseFirst = "/*!\n * header\n */\n\nvar a = 1; // tail\n";
+            const string reuseSecond = "// second\nvar b = 2;";
+            (string FirstHex, string SecondHex) = EmitReusedPrinterWithTypeScriptCS(reuseFirst, reuseSecond);
+            string expectedReuse = FirstHex + "|" + SecondHex;
+            commands.Add($"reuse {WireHex(reuseFirst)} {WireHex(reuseSecond)}");
+
+            const string uniqueSource = "var foo = \"bar\"; var baz = 1; var obj = { member: 2n }; let tpl = `raw`;";
+            string[] uniqueNames = ["foo", "bar", "baz", "1", "member", "2n", "raw", "missing"];
+            List<string> expectedUnique = new(uniqueNames.Length);
+            foreach (string name in uniqueNames)
+            {
+                EmitContext uniqueContext = new();
+                SourceFile uniqueFile = ParseSource(uniqueSource, ScriptKind.TS);
+                expectedUnique.Add(uniqueContext.IsFileLevelUniqueName(uniqueFile, name, null) ? "1" : "0");
+                commands.Add($"unique {WireHex(uniqueSource)} {WireHex(name)}");
+            }
+
             string[] oracleHex = RunOracle(repositoryRoot, temporaryDirectory, commands);
-            if (oracleHex.Length != expectedHex.Count)
+            int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length + 1 + uniqueNames.Length;
+            if (oracleHex.Length != totalComparisons)
             {
                 throw new InvalidOperationException(
-                    $"Go oracle returned {oracleHex.Length} lines for {expectedHex.Count} commands.");
+                    $"Go oracle returned {oracleHex.Length} lines for " +
+                    $"{totalComparisons} commands.");
             }
 
             for (int index = 0; index < expectedHex.Count; index++)
@@ -75,9 +128,58 @@ internal static class Program
                 }
             }
 
+            for (int index = 0; index < expectedHandlerLines.Count; index++)
+            {
+                string actual = oracleHex[expectedHex.Count + index].Trim();
+                if (!string.Equals(expectedHandlerLines[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"PrintHandlers lifecycle mismatch at source {index + 1}:\n" +
+                        $"  source:   {EscapeForDisplay(handlerSources[index])}\n" +
+                        $"  C#:       {EscapeForDisplay(expectedHandlerLines[index])}\n" +
+                        $"  Go:       {EscapeForDisplay(actual)}");
+                }
+            }
+
+            for (int index = 0; index < expectedContextHex.Count; index++)
+            {
+                string actual = oracleHex[expectedHex.Count + handlerSources.Length + index]
+                    .Trim()
+                    .ToLowerInvariant();
+                if (!string.Equals(expectedContextHex[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"EmitContext scenario mismatch at {contextScenarios[index].Operation}:\n" +
+                        $"  C# bytes: {expectedContextHex[index]}\n" +
+                        $"  Go bytes: {actual}\n" +
+                        $"  C# text:  {EscapeForDisplay(EmitContextWithTypeScriptCS(contextScenarios[index].Operation, contextScenarios[index].Source))}\n" +
+                        $"  Go text:  {EscapeForDisplay(DecodeOracleHex(actual))}");
+                }
+            }
+
+            int reuseIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length;
+            string actualReuse = oracleHex[reuseIndex].Trim().ToLowerInvariant();
+            if (!string.Equals(expectedReuse, actualReuse, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Printer reuse mismatch:\n  C#: {expectedReuse}\n  Go: {actualReuse}");
+            }
+
+            for (int index = 0; index < expectedUnique.Count; index++)
+            {
+                string actual = oracleHex[reuseIndex + 1 + index].Trim();
+                if (!string.Equals(expectedUnique[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"IsFileLevelUniqueName mismatch for {uniqueNames[index]}: C#={expectedUnique[index]}, Go={actual}");
+                }
+            }
+
             Console.WriteLine(
                 $"PASS {cases.Count} real Go printer byte differentials " +
-                $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes).");
+                $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes) and " +
+                $"{handlerSources.Length} PrintHandlers lifecycle differentials and " +
+                $"{contextScenarios.Length + uniqueNames.Length} EmitContext differentials and 1 printer-reuse differential.");
             return 0;
         }
         catch (Exception exception)
@@ -118,6 +220,7 @@ internal static class Program
             NeverAsciiEscape = emitCase.NeverAsciiEscape,
             PreserveSourceNewlines = emitCase.PreserveSourceNewlines,
             TerminateUnterminatedLiterals = emitCase.TerminateUnterminatedLiterals,
+            OnlyPrintJSDocStyle = emitCase.OnlyPrintJSDocStyle,
         };
         Printer printer = new(options, new PrintHandlers(), emitContext: null);
         return printer.Emit(sourceFile, sourceFile);
@@ -134,6 +237,134 @@ internal static class Program
             },
             source,
             scriptKind);
+    }
+
+    private static (string OutputHex, string Events) EmitHandlersWithTypeScriptCS(string source)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TS);
+        List<string> events = [];
+        PrintHandlers handlers = new()
+        {
+            OnBeforeEmitNode = node => events.Add("BN:" + (node is null ? "nil" : node.KindString())),
+            OnAfterEmitNode = node => events.Add("AN:" + (node is null ? "nil" : node.KindString())),
+            OnBeforeEmitNodeList = list => events.Add(list is null
+                ? "BL:nil"
+                : $"BL:{list.Pos()}:{list.End()}"),
+            OnAfterEmitNodeList = list => events.Add(list is null
+                ? "AL:nil"
+                : $"AL:{list.Pos()}:{list.End()}"),
+            OnBeforeEmitToken = node => events.Add("BT:" + (node is null ? "nil" : node.KindString())),
+            OnAfterEmitToken = node => events.Add("AT:" + (node is null ? "nil" : node.KindString())),
+        };
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF, RemoveComments = true },
+            handlers,
+            emitContext: null);
+        string output = printer.Emit(sourceFile, sourceFile);
+        return (WireHex(output), string.Join(',', events));
+    }
+
+    private static string EmitContextWithTypeScriptCS(string operation, string source)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TS);
+        EmitContext emitContext = new();
+        switch (operation)
+        {
+            case "comments":
+            {
+                Node node = FindFirstNode(sourceFile, Kind.StringLiteral);
+                emitContext.AddSyntheticLeadingComment(node, Kind.MultiLineCommentTrivia, " lead ", false);
+                emitContext.AddSyntheticTrailingComment(node, Kind.SingleLineCommentTrivia, " trail", false);
+                break;
+            }
+            case "noascii":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.StringLiteral), EmitFlags.NoAsciiEscaping);
+                break;
+            case "multiline":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.ObjectLiteralExpression), EmitFlags.MultiLine);
+                break;
+            case "indirect":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.CallExpression), EmitFlags.IndirectCall);
+                break;
+            case "singleline":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.Block), EmitFlags.SingleLine);
+                break;
+            case "startnewline":
+            {
+                List<Node> identifiers = [];
+                CollectNodes(sourceFile, Kind.Identifier, identifiers);
+                if (identifiers.Count < 2)
+                {
+                    throw new InvalidOperationException("startnewline requires two identifiers.");
+                }
+
+                emitContext.AddEmitFlags(identifiers[1], EmitFlags.StartOnNewLine);
+                break;
+            }
+            case "noindent":
+                emitContext.AddEmitFlags(FindFirstNode(sourceFile, Kind.BinaryExpression), EmitFlags.NoIndentation);
+                break;
+            case "surrogate":
+                emitContext.AddSyntheticLeadingComment(
+                    FindFirstNode(sourceFile, Kind.StringLiteral),
+                    Kind.MultiLineCommentTrivia,
+                    new string('\uD800', 1),
+                    false);
+                break;
+            default:
+                throw new InvalidOperationException("Unknown EmitContext operation: " + operation);
+        }
+
+        Printer printer = new(
+            new PrinterOptions
+            {
+                NewLine = NewLineKind.LF,
+                RemoveComments = operation != "comments",
+            },
+            new PrintHandlers(),
+            emitContext);
+        return printer.Emit(sourceFile, sourceFile);
+    }
+
+    private static (string FirstHex, string SecondHex) EmitReusedPrinterWithTypeScriptCS(
+        string firstSource,
+        string secondSource)
+    {
+        SourceFile firstFile = ParseSource(firstSource, ScriptKind.TS);
+        SourceFile secondFile = ParseSource(secondSource, ScriptKind.TS);
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext: null);
+        string first = printer.Emit(firstFile, firstFile);
+        string second = printer.EmitSourceFile(secondFile);
+        return (WireHex(first), WireHex(second));
+    }
+
+    private static Node FindFirstNode(Node root, Kind kind)
+    {
+        List<Node> nodes = [];
+        CollectNodes(root, kind, nodes);
+        if (nodes.Count == 0)
+        {
+            throw new InvalidOperationException($"Node kind {kind} was not found.");
+        }
+
+        return nodes[0];
+    }
+
+    private static void CollectNodes(Node node, Kind kind, List<Node> result)
+    {
+        if (node.Kind == kind)
+        {
+            result.Add(node);
+        }
+
+        node.ForEachChild(child =>
+        {
+            CollectNodes(child, kind, result);
+            return false;
+        });
     }
 
     private static IReadOnlyList<EmitCase> BuildCases()
@@ -175,6 +406,16 @@ internal static class Program
         AddEmittedCases(cases, "var \\u0061 = 1; \\u{62}cd = a;");
         AddEmittedCases(cases, "new Foo(...args, 1,); f(1, 2,); [1, 2,]; ({a: 1,});");
         AddEmittedCases(cases, "a = b ? c ? d : e : f ? g : h; a && (b || c); (a || b) && c;");
+        AddEmittedCases(cases, "class A {} class B extends A { x = 1; y; constructor(a) { this.a = a; } method(b = 2) { return this.a + b; } static s() {} get value() { return this.x; } set value(v) { this.x = v; } static { init(); } ; }");
+        AddEmittedCases(cases, "const C = class Named extends Base { #x = 1; get value() { return this.#x; } }; (class {});");
+        AddEmittedCases(cases, "({ m(a) { return a; }, *g() { yield 1; }, async f() {}, get x() { return 1; }, set x(v) { this._x = v; }, [key]() {} });");
+        AddEmittedCases(cases, "({ async *gen(a) { yield await a; }, 'quoted'(x) { return x; }, 1() {} });");
+        AddEmittedCases(cases, "10_000; 0x1_F; 0b1010_0101; 1.2_3e+4_5; 10_000n;");
+        AddEmittedCases(cases, """var π = 3.14; let \u{1D49C} = π;""");
+        AddEmittedCases(cases, "using resource = acquire(); async function f() { await using later = open(); }");
+        cases.Add(new EmitCase("var a = \"unterminated\nvar b = 1;", RemoveComments: true));
+        cases.Add(new EmitCase("var a = \"unterminated\nvar b = 1;", RemoveComments: true, TerminateUnterminatedLiterals: true));
+        AddCommentCases(cases);
         return cases;
     }
 
@@ -187,6 +428,41 @@ internal static class Program
         cases.Add(new EmitCase(source, Target: ScriptTarget.ES2021));
         cases.Add(new EmitCase(source, NeverAsciiEscape: true));
         cases.Add(new EmitCase(source, PreserveSourceNewlines: true));
+    }
+
+    private static void AddCommentCases(List<EmitCase> cases)
+    {
+        string[] sources =
+        [
+            "// leading\nvar x = 1; // trailing\n/* block */ var y = 2;\n",
+            "/*! pinned */\n\nvar x = 1;\n",
+            "// one\n// two\n/* three */\nvar x = /* value */ 1 + /* rhs */ 2; // end\n",
+            "function f() {\n    /* first\n     * second\n       third */\n    return 1;\n}\n",
+            "/* café 😀 */\nvar é = \"é😀\"; // 尾注释\n",
+            "var a = 1, /* B */ b = 2; f(/* A */ a, /* B */ b); [1, /* hole */, 2]; ({ a: /* v */ 1, /* next */ b });",
+            "var a = [\n  1, // one\n  2 // two\n];\n",
+            "/** doc\n * @param x value\n */\nfunction f(x) { return x; }\n/** @type {number} */ var y = 1;\n",
+            "/// <reference path=\"x.ts\" />\n/*! license */\nvar z = 1;\n",
+            "var x = a /* left */ + /* right */ b; a\n // dot\n .b;\n",
+            "f(/* empty */); [/* empty */]; ({ /* empty */ });\n",
+            "function f() { // start\n return 1; // ret\n} // after\n",
+            "#!/usr/bin/env node\n// after shebang\nvar x = 1;\n",
+            "/* first line\n\n   third line */\n\n/* detached two */\n\nvar value = 1; /*! keep */\n",
+        ];
+
+        foreach (string source in sources)
+        {
+            cases.Add(new EmitCase(source, RemoveComments: false));
+            cases.Add(new EmitCase(source, RemoveComments: true));
+            cases.Add(new EmitCase(source, RemoveComments: false, NewLine: NewLineKind.CRLF));
+            cases.Add(new EmitCase(source, RemoveComments: false, OnlyPrintJSDocStyle: true));
+            cases.Add(new EmitCase(source, RemoveComments: false, PreserveSourceNewlines: true));
+            cases.Add(new EmitCase(source, RemoveComments: false, OmitTrailingSemicolon: true));
+        }
+
+        string surrogateSource = "var s = \"" + new string('\uD800', 1) + "\"; /* " + new string('\uDC00', 1) + " */\n";
+        cases.Add(new EmitCase(surrogateSource, RemoveComments: false));
+        cases.Add(new EmitCase(surrogateSource, RemoveComments: true));
     }
 
     private static string BuildCommand(EmitCase emitCase)
@@ -202,6 +478,7 @@ internal static class Program
             BoolBit(emitCase.NeverAsciiEscape),
             BoolBit(emitCase.PreserveSourceNewlines),
             BoolBit(emitCase.TerminateUnterminatedLiterals),
+            BoolBit(emitCase.OnlyPrintJSDocStyle),
             WireHex(emitCase.Source));
     }
 
@@ -530,4 +807,5 @@ internal sealed record EmitCase(
     bool OmitTrailingSemicolon = false,
     bool NeverAsciiEscape = false,
     bool PreserveSourceNewlines = false,
-    bool TerminateUnterminatedLiterals = false);
+    bool TerminateUnterminatedLiterals = false,
+    bool OnlyPrintJSDocStyle = false);

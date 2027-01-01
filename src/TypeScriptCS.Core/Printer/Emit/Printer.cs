@@ -9,6 +9,7 @@ using TypeScriptCS.Core;
 using TypeScriptCS.Printer.Literals;
 using TypeScriptCS.Printer.Writer;
 using TypeScriptCS.Scanner;
+using TypeScriptCS.SourceMap;
 using AstTools = TypeScriptCS.Ast.Ast;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
@@ -29,6 +30,9 @@ internal sealed partial class Printer
     private EmitTextWriter? _ownWriter;
     private WriteKind _writeKind;
     private bool _sourceMapsDisabled = true;
+    private int _containerPos;
+    private int _containerEnd;
+    private int _declarationListContainerEnd;
     private bool _commentsDisabled;
 
     /// <summary>Initializes a printer with the supplied options, callbacks, and emit context.</summary>
@@ -37,7 +41,19 @@ internal sealed partial class Printer
         Options = options ?? new PrinterOptions();
         Handlers = handlers ?? new PrintHandlers();
         _emitContext = emitContext ?? new EmitContext();
+        _containerPos = -1;
+        _containerEnd = -1;
+        _declarationListContainerEnd = -1;
         _commentsDisabled = Options.RemoveComments;
+    }
+
+    /// <summary>Creates a printer with the supplied options, callbacks, and emit context.</summary>
+    internal static Printer NewPrinter(
+        PrinterOptions? options = null,
+        PrintHandlers? handlers = null,
+        EmitContext? emitContext = null)
+    {
+        return new Printer(options, handlers, emitContext);
     }
 
     internal PrinterOptions Options { get; }
@@ -325,10 +341,14 @@ internal sealed partial class Printer
     }
 
     /// <summary>Writes a node using the supplied writer, preserving and restoring printer state.</summary>
-    internal void Write(Node node, SourceFile? sourceFile, EmitTextWriter writer, object? sourceMapGenerator)
+    internal void Write(Node node, SourceFile? sourceFile, EmitTextWriter writer, Generator? sourceMapGenerator)
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(writer);
+        if (sourceMapGenerator is not null)
+        {
+            throw new NotSupportedException("Printer slice does not implement source-map emission.");
+        }
 
         SourceFile? savedCurrentSourceFile = _currentSourceFile;
         EmitTextWriter? savedWriter = _writer;
@@ -346,7 +366,7 @@ internal sealed partial class Printer
         _writer.Clear();
         if (sourceFile is not null && ReferenceEquals(node, sourceFile) && _writer is WriterImpl growableWriter)
         {
-            growableWriter.Grow(sourceFile.Text.Length);
+            growableWriter.Grow(JsStringEncoding.GetByteLength(sourceFile.Text));
         }
 
         switch (node.Kind)
@@ -441,7 +461,23 @@ internal sealed partial class Printer
     {
         return AstTools.IsStatementKindButNotDeclarationKind(node.Kind) ||
                AstTools.IsDeclarationStatementKind(node.Kind) ||
-               node.Kind == Kind.VariableStatement;
+               IsBlockStatement(node);
+    }
+
+    private static bool IsBlockStatement(Node node)
+    {
+        if (node.Kind != Kind.Block)
+        {
+            return false;
+        }
+
+        if (node.Parent is not null &&
+            (node.Parent.Kind == Kind.TryStatement || node.Parent.Kind == Kind.CatchClause))
+        {
+            return false;
+        }
+
+        return node.Parent is null || !AstTools.IsFunctionLikeKind(node.Parent.Kind);
     }
 
     private static NotSupportedException UnsupportedNode(string category, Node node)

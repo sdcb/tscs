@@ -18,7 +18,7 @@ internal sealed class PrinterOptions
 
     internal bool NoEmitHelpers { get; set; }
 
-    internal ScriptTarget Target { get; set; } = ScriptTarget.ES5;
+    internal ScriptTarget Target { get; set; }
 
     internal bool SourceMap { get; set; }
 

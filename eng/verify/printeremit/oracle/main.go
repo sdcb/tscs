@@ -39,7 +39,26 @@ func parseSource(text string, scriptKind int) *ast.SourceFile {
 	)
 }
 
-func emitSource(source string, scriptKind, newLine, target int, removeComments, omitSemicolon, neverAscii, preserveLines, terminateUnterminated bool) string {
+func collectKind(node *ast.Node, kind ast.Kind, result *[]*ast.Node) {
+	if node.Kind == kind {
+		*result = append(*result, node)
+	}
+	node.ForEachChild(func(child *ast.Node) bool {
+		collectKind(child, kind, result)
+		return false
+	})
+}
+
+func findFirst(node *ast.Node, kind ast.Kind) *ast.Node {
+	var nodes []*ast.Node
+	collectKind(node, kind, &nodes)
+	if len(nodes) == 0 {
+		panic("node kind not found")
+	}
+	return nodes[0]
+}
+
+func emitSource(source string, scriptKind, newLine, target int, removeComments, omitSemicolon, neverAscii, preserveLines, terminateUnterminated, onlyJSDoc bool) string {
 	options := upprinter.PrinterOptions{
 		NewLine:                       core.NewLineKind(newLine),
 		Target:                        core.ScriptTarget(target),
@@ -48,6 +67,7 @@ func emitSource(source string, scriptKind, newLine, target int, removeComments, 
 		NeverAsciiEscape:              neverAscii,
 		PreserveSourceNewlines:        preserveLines,
 		TerminateUnterminatedLiterals: terminateUnterminated,
+		OnlyPrintJSDocStyle:           onlyJSDoc,
 	}
 	printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
 	sourceFile := parseSource(source, scriptKind)
@@ -64,7 +84,7 @@ func main() {
 		fields := strings.Fields(scanner.Text())
 		switch fields[0] {
 		case "emit":
-			sourceBytes, err := hex.DecodeString(fields[9])
+			sourceBytes, err := hex.DecodeString(fields[10])
 			if err != nil {
 				panic(err)
 			}
@@ -78,8 +98,130 @@ func main() {
 				fields[6] == "1",
 				fields[7] == "1",
 				fields[8] == "1",
+				fields[9] == "1",
 			)
 			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
+		case "handlers":
+			sourceBytes, err := hex.DecodeString(fields[1])
+			if err != nil {
+				panic(err)
+			}
+			var events []string
+			handlers := upprinter.PrintHandlers{
+				OnBeforeEmitNode: func(node *ast.Node) {
+					events = append(events, "BN:"+node.Kind.String())
+				},
+				OnAfterEmitNode: func(node *ast.Node) {
+					events = append(events, "AN:"+node.Kind.String())
+				},
+				OnBeforeEmitNodeList: func(nodes *ast.NodeList) {
+					if nodes == nil {
+						events = append(events, "BL:nil")
+						return
+					}
+					events = append(events, fmt.Sprintf("BL:%d:%d", nodes.Pos(), nodes.End()))
+				},
+				OnAfterEmitNodeList: func(nodes *ast.NodeList) {
+					if nodes == nil {
+						events = append(events, "AL:nil")
+						return
+					}
+					events = append(events, fmt.Sprintf("AL:%d:%d", nodes.Pos(), nodes.End()))
+				},
+				OnBeforeEmitToken: func(node *ast.Node) {
+					events = append(events, "BT:"+node.Kind.String())
+				},
+				OnAfterEmitToken: func(node *ast.Node) {
+					events = append(events, "AT:"+node.Kind.String())
+				},
+			}
+			options := upprinter.PrinterOptions{
+				NewLine:        core.NewLineKindLF,
+				RemoveComments: true,
+			}
+			printer := upprinter.NewPrinter(options, handlers, nil)
+			sourceFile := parseSource(string(sourceBytes), int(core.ScriptKindTS))
+			emitted := printer.Emit(sourceFile.AsNode(), sourceFile)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted))+"|"+strings.Join(events, ","))
+		case "context":
+			sourceBytes, err := hex.DecodeString(fields[2])
+			if err != nil {
+				panic(err)
+			}
+			sourceFile := parseSource(string(sourceBytes), int(core.ScriptKindTS))
+			emitContext := upprinter.NewEmitContext()
+			options := upprinter.PrinterOptions{
+				NewLine:        core.NewLineKindLF,
+				RemoveComments: fields[1] != "comments",
+			}
+			switch fields[1] {
+			case "comments":
+				node := findFirst(sourceFile.AsNode(), ast.KindStringLiteral)
+				emitContext.AddSyntheticLeadingComment(node, ast.KindMultiLineCommentTrivia, " lead ", false)
+				emitContext.AddSyntheticTrailingComment(node, ast.KindSingleLineCommentTrivia, " trail", false)
+			case "noascii":
+				node := findFirst(sourceFile.AsNode(), ast.KindStringLiteral)
+				emitContext.AddEmitFlags(node, upprinter.EFNoAsciiEscaping)
+			case "multiline":
+				node := findFirst(sourceFile.AsNode(), ast.KindObjectLiteralExpression)
+				emitContext.AddEmitFlags(node, upprinter.EFMultiLine)
+			case "indirect":
+				node := findFirst(sourceFile.AsNode(), ast.KindCallExpression)
+				emitContext.AddEmitFlags(node, upprinter.EFIndirectCall)
+			case "singleline":
+				node := findFirst(sourceFile.AsNode(), ast.KindBlock)
+				emitContext.AddEmitFlags(node, upprinter.EFSingleLine)
+			case "startnewline":
+				var nodes []*ast.Node
+				collectKind(sourceFile.AsNode(), ast.KindIdentifier, &nodes)
+				if len(nodes) < 2 {
+					panic("startnewline requires two identifiers")
+				}
+				emitContext.AddEmitFlags(nodes[1], upprinter.EFStartOnNewLine)
+			case "noindent":
+				node := findFirst(sourceFile.AsNode(), ast.KindBinaryExpression)
+				emitContext.AddEmitFlags(node, upprinter.EFNoIndentation)
+			case "surrogate":
+				node := findFirst(sourceFile.AsNode(), ast.KindStringLiteral)
+				emitContext.AddSyntheticLeadingComment(node, ast.KindMultiLineCommentTrivia, string([]byte{0xED, 0xA0, 0x80}), false)
+			default:
+				panic("unknown context operation: " + fields[1])
+			}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, emitContext)
+			emitted := printer.Emit(sourceFile.AsNode(), sourceFile)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
+		case "reuse":
+			firstBytes, err := hex.DecodeString(fields[1])
+			if err != nil {
+				panic(err)
+			}
+			secondBytes, err := hex.DecodeString(fields[2])
+			if err != nil {
+				panic(err)
+			}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
+			firstFile := parseSource(string(firstBytes), int(core.ScriptKindTS))
+			secondFile := parseSource(string(secondBytes), int(core.ScriptKindTS))
+			first := printer.Emit(firstFile.AsNode(), firstFile)
+			second := printer.EmitSourceFile(secondFile)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(first))+"|"+hex.EncodeToString([]byte(second)))
+		case "unique":
+			sourceBytes, err := hex.DecodeString(fields[1])
+			if err != nil {
+				panic(err)
+			}
+			nameBytes, err := hex.DecodeString(fields[2])
+			if err != nil {
+				panic(err)
+			}
+			emitContext := upprinter.NewEmitContext()
+			sourceFile := parseSource(string(sourceBytes), int(core.ScriptKindTS))
+			if emitContext.IsFileLevelUniqueName(sourceFile, string(nameBytes), nil) {
+				fmt.Fprintln(out, "1")
+			} else {
+				fmt.Fprintln(out, "0")
+			}
 		default:
 			panic("unknown oracle command: " + fields[0])
 		}

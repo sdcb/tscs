@@ -3,8 +3,11 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated emission predicates and UTF-8-aware source line helpers to C#.
 
+using System.Buffers;
+using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
+using TypeScriptCS.Printer.Writer;
 using TypeScriptCS.Scanner;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
 using AstTools = TypeScriptCS.Ast.Ast;
@@ -164,7 +167,7 @@ internal static class EmitUtilities
 
     private static int GetPreviousNonWhitespacePosition(int pos, int stopPos, SourceFile sourceFile)
     {
-        byte[] bytes = ScannerUTF8.Encode(sourceFile.Text);
+        byte[] bytes = EncodeWTF8(sourceFile.Text);
         for (; pos >= stopPos; pos--)
         {
             if ((uint)pos < (uint)bytes.Length && !StringUtilities.IsWhiteSpaceLike(bytes[pos]))
@@ -338,7 +341,7 @@ internal static class EmitUtilities
 
     internal static bool IsJSDocLikeText(string text, CommentRange comment)
     {
-        byte[] bytes = ScannerUTF8.Encode(text);
+        byte[] bytes = EncodeWTF8(text);
         return comment.Kind == Kind.MultiLineCommentTrivia &&
                comment.Len() >= 5 &&
                comment.Pos + 3 < bytes.Length &&
@@ -348,10 +351,266 @@ internal static class EmitUtilities
 
     internal static bool IsPinnedComment(string text, CommentRange comment)
     {
-        byte[] bytes = ScannerUTF8.Encode(text);
+        byte[] bytes = EncodeWTF8(text);
         return comment.Kind == Kind.MultiLineCommentTrivia &&
                comment.Len() > 5 &&
                comment.Pos + 2 < bytes.Length &&
                bytes[comment.Pos + 2] == (byte)'!';
+    }
+
+    internal static bool IsRecognizedTripleSlashComment(string text, CommentRange commentRange)
+    {
+        byte[] bytes = EncodeWTF8(text);
+        if (commentRange.Kind != Kind.SingleLineCommentTrivia ||
+            commentRange.Len() <= 2 ||
+            commentRange.Pos + 2 >= bytes.Length ||
+            bytes[commentRange.Pos + 1] != (byte)'/' ||
+            bytes[commentRange.Pos + 2] != (byte)'/')
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> slice = bytes.AsSpan(commentRange.Pos + 3, commentRange.End - commentRange.Pos - 3);
+        int pos = 0;
+        SkipWhiteSpaceSingleLine(slice, ref pos);
+        if (!MatchRune(slice, ref pos, '<'))
+        {
+            return false;
+        }
+
+        if (MatchString(slice, ref pos, "reference"))
+        {
+            if (!MatchWhiteSpaceSingleLine(slice, ref pos))
+            {
+                return false;
+            }
+
+            if (!MatchString(slice, ref pos, "path") &&
+                !MatchString(slice, ref pos, "types") &&
+                !MatchString(slice, ref pos, "lib") &&
+                !MatchString(slice, ref pos, "no-default-lib"))
+            {
+                return false;
+            }
+
+            SkipWhiteSpaceSingleLine(slice, ref pos);
+            if (!MatchRune(slice, ref pos, '='))
+            {
+                return false;
+            }
+
+            SkipWhiteSpaceSingleLine(slice, ref pos);
+            if (!MatchQuotedString(slice, ref pos))
+            {
+                return false;
+            }
+        }
+        else if (MatchString(slice, ref pos, "amd-dependency"))
+        {
+            if (!MatchWhiteSpaceSingleLine(slice, ref pos) ||
+                !MatchString(slice, ref pos, "path"))
+            {
+                return false;
+            }
+
+            SkipWhiteSpaceSingleLine(slice, ref pos);
+            if (!MatchRune(slice, ref pos, '='))
+            {
+                return false;
+            }
+
+            SkipWhiteSpaceSingleLine(slice, ref pos);
+            if (!MatchQuotedString(slice, ref pos))
+            {
+                return false;
+            }
+        }
+        else if (MatchString(slice, ref pos, "amd-module"))
+        {
+            SkipWhiteSpaceSingleLine(slice, ref pos);
+        }
+        else
+        {
+            return false;
+        }
+
+        for (int index = pos; index + 1 < slice.Length; index++)
+        {
+            if (slice[index] == (byte)'/' && slice[index + 1] == (byte)'>')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void SkipWhiteSpaceSingleLine(ReadOnlySpan<byte> text, ref int pos)
+    {
+        while (pos < text.Length)
+        {
+            (int ch, int size) = ScannerUTF8.DecodeRune(text[pos..]);
+            if (!StringUtilities.IsWhiteSpaceSingleLine(ch))
+            {
+                return;
+            }
+
+            pos += size;
+        }
+    }
+
+    private static bool MatchWhiteSpaceSingleLine(ReadOnlySpan<byte> text, ref int pos)
+    {
+        int startPos = pos;
+        SkipWhiteSpaceSingleLine(text, ref pos);
+        return pos != startPos;
+    }
+
+    private static bool MatchRune(ReadOnlySpan<byte> text, ref int pos, int expected)
+    {
+        if (pos >= text.Length)
+        {
+            return false;
+        }
+
+        (int ch, int size) = ScannerUTF8.DecodeRune(text[pos..]);
+        if (ch != expected)
+        {
+            return false;
+        }
+
+        pos += size;
+        return true;
+    }
+
+    private static bool MatchString(ReadOnlySpan<byte> text, ref int pos, string expected)
+    {
+        int textPos = pos;
+        byte[] expectedBytes = ScannerUTF8.Encode(expected);
+        for (int expectedPos = 0; expectedPos < expectedBytes.Length;)
+        {
+            if (textPos >= text.Length)
+            {
+                return false;
+            }
+
+            (int expectedRune, int expectedSize) = ScannerUTF8.DecodeRune(expectedBytes.AsSpan(expectedPos));
+            if (!MatchRune(text, ref textPos, expectedRune))
+            {
+                return false;
+            }
+
+            expectedPos += expectedSize;
+        }
+
+        pos = textPos;
+        return true;
+    }
+
+    private static bool MatchQuotedString(ReadOnlySpan<byte> text, ref int pos)
+    {
+        int textPos = pos;
+        int quoteChar;
+        if (MatchRune(text, ref textPos, '\''))
+        {
+            quoteChar = '\'';
+        }
+        else if (MatchRune(text, ref textPos, '"'))
+        {
+            quoteChar = '"';
+        }
+        else
+        {
+            return false;
+        }
+
+        while (textPos < text.Length)
+        {
+            (int ch, int size) = ScannerUTF8.DecodeRune(text[textPos..]);
+            textPos += size;
+            if (ch == quoteChar)
+            {
+                pos = textPos;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static byte[] EncodeWTF8(string text)
+    {
+        byte[] bytes = new byte[JsStringEncoding.GetByteLength(text)];
+        int position = 0;
+        for (int index = 0; index < text.Length;)
+        {
+            int ch = JsStringEncoding.DecodeRune(text, index, out int charCount, out _);
+            if (ch <= 0x7F)
+            {
+                bytes[position++] = (byte)ch;
+            }
+            else if (ch <= 0x7FF)
+            {
+                bytes[position++] = (byte)(0xC0 | (ch >> 6));
+                bytes[position++] = (byte)(0x80 | (ch & 0x3F));
+            }
+            else if (ch <= 0xFFFF)
+            {
+                bytes[position++] = (byte)(0xE0 | (ch >> 12));
+                bytes[position++] = (byte)(0x80 | ((ch >> 6) & 0x3F));
+                bytes[position++] = (byte)(0x80 | (ch & 0x3F));
+            }
+            else
+            {
+                bytes[position++] = (byte)(0xF0 | (ch >> 18));
+                bytes[position++] = (byte)(0x80 | ((ch >> 12) & 0x3F));
+                bytes[position++] = (byte)(0x80 | ((ch >> 6) & 0x3F));
+                bytes[position++] = (byte)(0x80 | (ch & 0x3F));
+            }
+
+            index += charCount;
+        }
+
+        return bytes;
+    }
+
+    internal static string DecodeWTF8(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty)
+        {
+            return string.Empty;
+        }
+
+        StringBuilder result = new(bytes.Length);
+        int position = 0;
+        while (position < bytes.Length)
+        {
+            if (bytes[position] == 0xED &&
+                position + 2 < bytes.Length &&
+                bytes[position + 1] >= 0xA0 && bytes[position + 1] <= 0xBF &&
+                bytes[position + 2] >= 0x80 && bytes[position + 2] <= 0xBF)
+            {
+                int surrogate = 0xD000 |
+                                ((bytes[position + 1] & 0x3F) << 6) |
+                                (bytes[position + 2] & 0x3F);
+                result.Append((char)surrogate);
+                position += 3;
+                continue;
+            }
+
+            OperationStatus status = Rune.DecodeFromUtf8(bytes[position..], out Rune rune, out int size);
+            if (status == OperationStatus.Done)
+            {
+                result.Append(rune.ToString());
+                position += size;
+            }
+            else
+            {
+                result.Append('\uFFFD');
+                position++;
+            }
+        }
+
+        return result.ToString();
     }
 }

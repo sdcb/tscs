@@ -30,6 +30,8 @@ internal sealed class EmitContext
         });
     }
 
+    internal static EmitContext NewEmitContext() => new();
+
     internal NodeFactory Factory { get; }
 
     private void OnCreate(Node node)
@@ -113,17 +115,34 @@ internal sealed class EmitContext
 
         SourceFile original = MostOriginal(sourceFile)!.AsSourceFile();
         bool found = false;
-        original.ForEachChild(child =>
+        CollectIdentifiers(original);
+        return !found;
+
+        void CollectIdentifiers(Node current)
         {
-            if (child.Kind == Kind.Identifier && ((Identifier)child).Text == name)
+            switch (current.Kind)
             {
-                found = true;
-                return true;
+                case Kind.Identifier:
+                case Kind.PrivateIdentifier:
+                case Kind.StringLiteral:
+                case Kind.NumericLiteral:
+                case Kind.BigIntLiteral:
+                case Kind.NoSubstitutionTemplateLiteral:
+                    if (NodeAccessors.Text(current) == name)
+                    {
+                        found = true;
+                        return;
+                    }
+
+                    break;
             }
 
-            return false;
-        });
-        return !found;
+            current.ForEachChild(child =>
+            {
+                CollectIdentifiers(child);
+                return found;
+            });
+        }
     }
 
     internal NodeList? DisplayTypeArguments(Node node)
@@ -317,6 +336,15 @@ internal sealed class EmitContext
     internal Node? GetTypeNode(Node node)
     {
         return _typeNodes.TryGetValue(node, out Node? typeNode) ? typeNode : null;
+    }
+
+    internal Node NewNotEmittedStatement(Node node)
+    {
+        Node statement = Factory.NewNotEmittedStatement();
+        statement.Loc = node.Loc;
+        SetOriginal(statement, node);
+        AssignCommentRange(statement, node);
+        return statement;
     }
 
     private EmitNode GetOrCreateEmitNode(Node node)
