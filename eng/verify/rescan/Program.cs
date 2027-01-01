@@ -174,8 +174,8 @@ internal static class Program
         Directory.CreateDirectory(probeDirectory);
         File.WriteAllText(Path.Combine(probeDirectory, "Program.cs"), ProbeSources.CSharpMain, utf8);
 
-        string corePath = Path.GetFullPath(coreRoot).Replace('\\', '/');
-        string escapedCorePath = EscapeXml(corePath);
+        string coreProjectPath = Path.GetFullPath(Path.Combine(coreRoot, "TypeScriptCS.Core.csproj")).Replace('\\', '/');
+        string escapedCoreProjectPath = EscapeXml(coreProjectPath);
         string project = $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -190,9 +190,8 @@ internal static class Program
                 <RootNamespace>TypeScriptCS.Rescan.GeneratedProbe</RootNamespace>
               </PropertyGroup>
               <ItemGroup>
-                <Compile Include="{{escapedCorePath}}/**/*.cs"
-                         Exclude="{{escapedCorePath}}/Bundled/**;{{escapedCorePath}}/bin/**;{{escapedCorePath}}/obj/**" />
                 <Compile Include="Program.cs" />
+                <ProjectReference Include="{{escapedCoreProjectPath}}" />
               </ItemGroup>
             </Project>
             """;

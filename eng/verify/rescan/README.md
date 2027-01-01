@@ -10,9 +10,13 @@ pinned upstream Go scanner. It builds both probes at run time under `artifacts/r
 - The Go probe is a generated `main` package with a generated module and `-overlay`
   bridge file. It imports the real upstream `internal/scanner`, `internal/ast`, and
   `internal/core` packages without modifying the read-only upstream tree.
-- The C# probe is a generated `net11.0` project that links the current repository's
-  real `src/TypeScriptCS.Core/**/*.cs` sources and calls the actual scanner methods,
-  including internal escape and identifier entry points.
+- The C# probe is a generated `net11.0` project that references the current repository's
+  real `src/TypeScriptCS.Core/TypeScriptCS.Core.csproj` project and calls the actual scanner
+  methods, including internal escape and identifier entry points. Internal access is granted
+  only to the `TypeScriptCS.Rescan.Probe` assembly by
+  `src/TypeScriptCS.Core/Scanner/RescanVerification.cs`. The project reference carries the
+  complete Core assembly and its embedded bundled resources once, so the probe compiles the
+  real project instead of linking a partial source tree.
 
 Both probes consume the same `cases.json` and emit normalized JSON results. Text is
 represented as UTF-16 code units so Go WTF-8 lone-surrogate sentinels and C# lone UTF-16
