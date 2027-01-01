@@ -1,0 +1,22 @@
+{
+  "assemblyName": "CheckerRelationsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/utilities.go",
+    "checker/checker.go",
+    "checker/grammarchecks.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
