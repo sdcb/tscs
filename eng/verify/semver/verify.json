@@ -1,0 +1,13 @@
+{
+  "assemblyName": "SemverVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "tsc",
+  "upstreamFiles": [
+    "semver/version.go",
+    "semver/version_range.go",
+    "semver/version_test.go",
+    "semver/version_range_test.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}
