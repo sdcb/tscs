@@ -1,6 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go and internal/ast/ast_generated.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: differential oracle for enum and module declaration parser verification in TypeScriptCS.
+// Apache-2.0 modifications: differential oracle for enum and module declaration ASTs, ordered
+// production diagnostics, UTF-8 byte ranges, and recovery in TypeScriptCS.
 
 package main
 
@@ -57,10 +58,10 @@ type oracleNode struct {
 }
 
 type oracleResponse struct {
-	Name            string             `json:"name"`
-	Statement       *oracleNode        `json:"statement"`
-	StatementCount  int                `json:"statementCount"`
-	Diagnostics     []oracleDiagnostic `json:"diagnostics"`
+	Name           string             `json:"name"`
+	Statement      *oracleNode        `json:"statement"`
+	StatementCount int                `json:"statementCount"`
+	Diagnostics    []oracleDiagnostic `json:"diagnostics"`
 }
 
 func main() {
