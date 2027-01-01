@@ -1,0 +1,981 @@
+{
+  "schemaVersion": 1,
+  "tool": "eng/port/UpstreamInventory.csproj",
+  "upstream": {
+    "repository": "microsoft/TypeScript",
+    "tag": "v7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+    "module": "github.com/microsoft/TypeScript/tsc",
+    "goVersion": "1.27",
+    "sourceRoot": "tsc/internal",
+    "sourceHash": "85c209c6b69b16d826daa367fcc3dcd67f85c661148791f816de94cbbc8c17e8",
+    "stats": {
+      "packages": 104,
+      "files": 5215,
+      "productionFiles": 568,
+      "testFiles": 4644,
+      "generatedFiles": 35,
+      "buildIgnoredFiles": 3,
+      "bytes": 29397786,
+      "lines": 1197606,
+      "functions": 22610,
+      "functionDeclarations": 10999,
+      "methods": 11611,
+      "exportedFunctions": 13422,
+      "testFileFunctions": 6925,
+      "internalDependencyEdges": 955
+    }
+  },
+  "coverage": {
+    "defaultStatus": "unverified",
+    "counts": [
+      {
+        "status": "unverified",
+        "packages": 104
+      }
+    ],
+    "packages": [
+      {
+        "id": "api",
+        "sourceHash": "92a5f782600d944519c51089651b291356ccc7c482d5241382c4e009f904363e",
+        "status": "unverified",
+        "files": 28,
+        "functions": 560,
+        "methods": 349,
+        "internalDependencyCount": 46
+      },
+      {
+        "id": "api/encoder",
+        "sourceHash": "714b63f6b7ddd7b36164a386e8d7bc7d56169b653a260cc9171d3fd0598c0385",
+        "status": "unverified",
+        "files": 8,
+        "functions": 121,
+        "methods": 32,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "api/requestfilesystem",
+        "sourceHash": "f98616b11cff546ff0e703874ba79180d1b6b88199679853f894e63a20f6a45a",
+        "status": "unverified",
+        "files": 7,
+        "functions": 214,
+        "methods": 65,
+        "internalDependencyCount": 9
+      },
+      {
+        "id": "api/wasmreactor",
+        "sourceHash": "9555f68b39ad65fed6eb672195893aa2a3215bd6a260ffe1c1f7be10e409084b",
+        "status": "unverified",
+        "files": 3,
+        "functions": 37,
+        "methods": 33,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "ast",
+        "sourceHash": "d4639bad60df0af337e044ba6055ffa19989bb9e5b70fd36a0a3e3efe875e87d",
+        "status": "unverified",
+        "files": 28,
+        "functions": 2312,
+        "methods": 1534,
+        "internalDependencyCount": 13
+      },
+      {
+        "id": "astnav",
+        "sourceHash": "948058e868e21fb2565e17b79d016d2e960a28018fdb31fe6c5b56af58ad6b53",
+        "status": "unverified",
+        "files": 3,
+        "functions": 37,
+        "methods": 0,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "binder",
+        "sourceHash": "06a1d84d8562d6b8a31290b5fd8d998c893a9340ac6c07a11038ba9ccb74ad85",
+        "status": "unverified",
+        "files": 4,
+        "functions": 197,
+        "methods": 159,
+        "internalDependencyCount": 10
+      },
+      {
+        "id": "bundled",
+        "sourceHash": "efe231a608b019caf19d3d287cb368186eea382afed95c4ca582a01b667aa28c",
+        "status": "unverified",
+        "files": 7,
+        "functions": 35,
+        "methods": 19,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "checker",
+        "sourceHash": "caa89c2125dac99d6777bf19982274ca1da8f3711dd0e61a275e76ec5c7e920d",
+        "status": "unverified",
+        "files": 30,
+        "functions": 3050,
+        "methods": 2621,
+        "internalDependencyCount": 28
+      },
+      {
+        "id": "collections",
+        "sourceHash": "6561099e49898ca40de1ef16074500ab68a16fd7cc92eaf1e1855bf0f1bdf111",
+        "status": "unverified",
+        "files": 10,
+        "functions": 98,
+        "methods": 74,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "compiler",
+        "sourceHash": "00259ea174e3444acb4c0457e0e99eef0d1893a2e039f2e675e264dffe8875f6",
+        "status": "unverified",
+        "files": 19,
+        "functions": 429,
+        "methods": 315,
+        "internalDependencyCount": 38
+      },
+      {
+        "id": "contentmapper",
+        "sourceHash": "aefc1cc6510a72f55819b2d259b46c2f34d7200020fb96dd8b3909b5e7171bbe",
+        "status": "unverified",
+        "files": 8,
+        "functions": 144,
+        "methods": 85,
+        "internalDependencyCount": 12
+      },
+      {
+        "id": "core",
+        "sourceHash": "18c3f04759698d6887d7f587007e7c28694f9ca29ac763bd6e98e10dd4f0ca67",
+        "status": "unverified",
+        "files": 30,
+        "functions": 197,
+        "methods": 93,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "debug",
+        "sourceHash": "efe0e4cd057e82a591f61685711f4d6931f932a610bf9f345250af06947ffa58",
+        "status": "unverified",
+        "files": 2,
+        "functions": 19,
+        "methods": 2,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "diagnostics",
+        "sourceHash": "f71c1b5ebec822a65b06c7d11b69b5492a5eddd9e0713ab9e09560c04e4f4abe",
+        "status": "unverified",
+        "files": 7,
+        "functions": 34,
+        "methods": 10,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "diagnosticwriter",
+        "sourceHash": "156592f81bec2a2362eb6d0bcdda0c3961163a163613a41a94119158328bb229",
+        "status": "unverified",
+        "files": 1,
+        "functions": 41,
+        "methods": 14,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "evaluator",
+        "sourceHash": "6bc11feaae7e9babf66552bdcb1ef15e79c89d27861f38a60ce9c2a9715440e8",
+        "status": "unverified",
+        "files": 1,
+        "functions": 5,
+        "methods": 0,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "execute",
+        "sourceHash": "68668d83bf001c19b510373577c6014933716e9884edcee52a166915b5633e7b",
+        "status": "unverified",
+        "files": 2,
+        "functions": 34,
+        "methods": 20,
+        "internalDependencyCount": 23
+      },
+      {
+        "id": "execute/build",
+        "sourceHash": "caa92b8509f2f2b60be134719c01828b3779abfbcfd73ab209895f7279afe826",
+        "status": "unverified",
+        "files": 10,
+        "functions": 123,
+        "methods": 110,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "execute/incremental",
+        "sourceHash": "abc9c42555f16b51bfeaabf298cb8b73ff7905175302a752f80aa131036bcd3a",
+        "status": "unverified",
+        "files": 16,
+        "functions": 223,
+        "methods": 158,
+        "internalDependencyCount": 19
+      },
+      {
+        "id": "execute/tsc",
+        "sourceHash": "fc2df132d23dfe28eeb9ea0e08006af77f3e220f75a5bcf053c1aab0909eb919",
+        "status": "unverified",
+        "files": 9,
+        "functions": 81,
+        "methods": 35,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "execute/tsctests",
+        "sourceHash": "023366ae269f944716371067b8aa46f7f5765db120654206a2ab63c3c3cc63b6",
+        "status": "unverified",
+        "files": 14,
+        "functions": 243,
+        "methods": 95,
+        "internalDependencyCount": 24
+      },
+      {
+        "id": "execute/watchmanager",
+        "sourceHash": "9360a950a5103390a142de6db444ca5e08dfea9cb53917d2ec2c2ecbbefdaa60",
+        "status": "unverified",
+        "files": 3,
+        "functions": 40,
+        "methods": 23,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "format",
+        "sourceHash": "ddba9db2b33aa83ef4e50249e28a2e60a78e77b55b11a434af94016c4c4e24a1",
+        "status": "unverified",
+        "files": 15,
+        "functions": 248,
+        "methods": 58,
+        "internalDependencyCount": 11
+      },
+      {
+        "id": "fourslash",
+        "sourceHash": "b4aa00cf8e605de0009a8cd1e36def8ec855107abe38dcfefede03e47b8a4cad",
+        "status": "unverified",
+        "files": 6,
+        "functions": 310,
+        "methods": 240,
+        "internalDependencyCount": 30
+      },
+      {
+        "id": "fourslash/tests",
+        "sourceHash": "b1010428395b4c4c2bb095eb63838a5df119972a5f117a18bbd0e57950934a51",
+        "status": "unverified",
+        "files": 4398,
+        "functions": 4659,
+        "methods": 0,
+        "internalDependencyCount": 13
+      },
+      {
+        "id": "fourslash/tests/util",
+        "sourceHash": "d219e1c048a7a921dacbadc4006fdae2955c2a45f5eadf12b0fc888989286916",
+        "status": "unverified",
+        "files": 1,
+        "functions": 10,
+        "methods": 0,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "fswatch",
+        "sourceHash": "94acc5b9c06f383219625eb92da2557a5624bd168c82491c64231b52cf3869f6",
+        "status": "unverified",
+        "files": 32,
+        "functions": 516,
+        "methods": 206,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "glob",
+        "sourceHash": "55a2b587ae03fdad3597795951fb46766e2d61bd708740f7f6e3d0d0894d751b",
+        "status": "unverified",
+        "files": 2,
+        "functions": 17,
+        "methods": 10,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "ipc",
+        "sourceHash": "a39f086eeec6a10e2eb190e815e8a7ee7643d1ba27d598986da9a3beebad7231",
+        "status": "unverified",
+        "files": 14,
+        "functions": 100,
+        "methods": 61,
+        "internalDependencyCount": 2
+      },
+      {
+        "id": "jsnum",
+        "sourceHash": "519cbc17198ecaba7fb5786ec09bdf40493367c2ee3937f8ed55879fafa1240c",
+        "status": "unverified",
+        "files": 7,
+        "functions": 73,
+        "methods": 21,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "json",
+        "sourceHash": "c9d9ddfd1230ee37dc9e9e1a723787bd7756fdd89dc7c0ec677882a4c8a6dd95",
+        "status": "unverified",
+        "files": 1,
+        "functions": 12,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "jsonrpc",
+        "sourceHash": "0c83239c3460aec8ac1c1cb1f9a4a5a4e64cecce725515e778cea469dd3502a3",
+        "status": "unverified",
+        "files": 2,
+        "functions": 20,
+        "methods": 15,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "locale",
+        "sourceHash": "234b37629c347efbceca9e9b1944074a41a11af664503b5dc24f236e8fc42dfe",
+        "status": "unverified",
+        "files": 1,
+        "functions": 5,
+        "methods": 1,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "ls",
+        "sourceHash": "d4330f6bc60f7d036547f966b868433c57ee0dd3d6bb6072973595c4d797525d",
+        "status": "unverified",
+        "files": 44,
+        "functions": 1074,
+        "methods": 395,
+        "internalDependencyCount": 37
+      },
+      {
+        "id": "ls/autoimport",
+        "sourceHash": "7a55ccbed654e7f11aaa0ef7e563e4036eb9ed6087ba74c674299fb632752a67",
+        "status": "unverified",
+        "files": 17,
+        "functions": 215,
+        "methods": 126,
+        "internalDependencyCount": 37
+      },
+      {
+        "id": "ls/change",
+        "sourceHash": "1c55b8f10c6a6332a48dd35b4aa882acd9fa84f789fef44fafe10b2a6e081150",
+        "status": "unverified",
+        "files": 4,
+        "functions": 69,
+        "methods": 48,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "ls/lsconv",
+        "sourceHash": "6528c8db2ad3ba2198a8f1d8555032af07b0bce0ec4dd1499b89767321b5678d",
+        "status": "unverified",
+        "files": 3,
+        "functions": 53,
+        "methods": 29,
+        "internalDependencyCount": 13
+      },
+      {
+        "id": "ls/lsutil",
+        "sourceHash": "ed44cb39f49b7d9dc829c1a13fa1d4f5bc0b60714b26920f46fcdca3514321f2",
+        "status": "unverified",
+        "files": 11,
+        "functions": 126,
+        "methods": 11,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "lsp",
+        "sourceHash": "ef6f9fa3de465375daa352421a0f6f06fa8829df2ee5bb4a15e0718e1246a683",
+        "status": "unverified",
+        "files": 21,
+        "functions": 219,
+        "methods": 144,
+        "internalDependencyCount": 30
+      },
+      {
+        "id": "lsp/lsproto",
+        "sourceHash": "cbf1c5e85366e00ca5827a190ff6566677869700a774c770396beae75549b6f2",
+        "status": "unverified",
+        "files": 10,
+        "functions": 909,
+        "methods": 835,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "lsp/lspwatcher",
+        "sourceHash": "a3a4e2c52b9357bc93afc88c9d8090e764414a3c293f88a946ddd24a73c3a28b",
+        "status": "unverified",
+        "files": 2,
+        "functions": 49,
+        "methods": 21,
+        "internalDependencyCount": 9
+      },
+      {
+        "id": "module",
+        "sourceHash": "05a4f8aafbe41efed00ee535b8f134379babd1ecc5d590756727c0ebbfe772b4",
+        "status": "unverified",
+        "files": 8,
+        "functions": 206,
+        "methods": 117,
+        "internalDependencyCount": 13
+      },
+      {
+        "id": "modulespecifiers",
+        "sourceHash": "331943c0e0cf766c96cdf73c022e55e1449e9d530084757d788592c9b97846ce",
+        "status": "unverified",
+        "files": 6,
+        "functions": 82,
+        "methods": 17,
+        "internalDependencyCount": 11
+      },
+      {
+        "id": "nativepath",
+        "sourceHash": "6894e48968cf03af3368cf152cfdf79b716505dcde45da7d280faf9b7b647bdf",
+        "status": "unverified",
+        "files": 11,
+        "functions": 22,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "nodebuilder",
+        "sourceHash": "7c1b137e67ca457e2ea18b42f89e71e9ebbc225e5fd20dd55c1f060583713afe",
+        "status": "unverified",
+        "files": 1,
+        "functions": 0,
+        "methods": 0,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "osutil",
+        "sourceHash": "0a44c8de28b7f2994665313c7383f069fd792ac8a8e702c0d8cf4b7daa0ccf07",
+        "status": "unverified",
+        "files": 5,
+        "functions": 8,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "outputpaths",
+        "sourceHash": "6cfcf8b6fd6c19d161250796151536b56b9ae1bda4650b8e525c370f8a5ccd77",
+        "status": "unverified",
+        "files": 3,
+        "functions": 37,
+        "methods": 9,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "packagejson",
+        "sourceHash": "e035512c50d07f3d9b079b7e1e6783caa753279bd3762edca2e93fa429e19504",
+        "status": "unverified",
+        "files": 11,
+        "functions": 64,
+        "methods": 41,
+        "internalDependencyCount": 10
+      },
+      {
+        "id": "parser",
+        "sourceHash": "6c0943c76d1173245464f7c301df24f6e7ee3daad34ceb52d0231cf31a44fef0",
+        "status": "unverified",
+        "files": 7,
+        "functions": 542,
+        "methods": 473,
+        "internalDependencyCount": 13
+      },
+      {
+        "id": "pprof",
+        "sourceHash": "89ee7ed6793bc88e56b15a2c19ef4746524246be5f890b351995cd6c0ea7be94",
+        "status": "unverified",
+        "files": 2,
+        "functions": 10,
+        "methods": 3,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "printer",
+        "sourceHash": "5bccbaa9a28bee4d3362921003e1c78837d4bba7b41c882d6d6aa34866cc7af3",
+        "status": "unverified",
+        "files": 20,
+        "functions": 887,
+        "methods": 702,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "project",
+        "sourceHash": "9e9801d7c8593cf943880f83093c83d2bfe56eb71dfce399555b69c153cd127b",
+        "status": "unverified",
+        "files": 48,
+        "functions": 667,
+        "methods": 452,
+        "internalDependencyCount": 37
+      },
+      {
+        "id": "project/ata",
+        "sourceHash": "7d54467cb61763857888c3f5ff30aeeaed8e95378b75ef589235c631101a5a8e",
+        "status": "unverified",
+        "files": 9,
+        "functions": 32,
+        "methods": 14,
+        "internalDependencyCount": 17
+      },
+      {
+        "id": "project/background",
+        "sourceHash": "6bee86ae84df260ec7c2aa7dac94b15922a3b05478b9879347c21492af68d6de",
+        "status": "unverified",
+        "files": 2,
+        "functions": 5,
+        "methods": 3,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "project/dirty",
+        "sourceHash": "e3e5aec5d46c3dc00002ee5182e021f926fe6f5e7857596fe25f4486ce0c4408",
+        "status": "unverified",
+        "files": 9,
+        "functions": 65,
+        "methods": 58,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "project/logging",
+        "sourceHash": "b2ff90b3e7f63c0b4779392fdfcb3a6e35254f29704f08bcf8c2932234b12b03",
+        "status": "unverified",
+        "files": 4,
+        "functions": 36,
+        "methods": 28,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "pseudochecker",
+        "sourceHash": "65150d1376ac4e4973e9b4c4a8ac33c042564a818dfd7b478ddce10218b9e6b7",
+        "status": "unverified",
+        "files": 3,
+        "functions": 72,
+        "methods": 42,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "repo",
+        "sourceHash": "1f66d862f1c4845c1e80db6e80bfd7fa843caa43ee22ab0cfa77de6c9c9fcddd",
+        "status": "unverified",
+        "files": 1,
+        "functions": 2,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "scanner",
+        "sourceHash": "66370a1a63adbd9feec0f28faa1305f14d84d673cbe2507a02304cf0e76e767e",
+        "status": "unverified",
+        "files": 5,
+        "functions": 169,
+        "methods": 104,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "semver",
+        "sourceHash": "2f4885b989007e03e9fd392d348424a7a9e0910ab929db26ccbc62e964a253d4",
+        "status": "unverified",
+        "files": 4,
+        "functions": 40,
+        "methods": 8,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "sourcemap",
+        "sourceHash": "d3c5d7176f8ff56b194b3f909086ea2110eca4cc02eabfe46e6f231546f5ccd0",
+        "status": "unverified",
+        "files": 8,
+        "functions": 99,
+        "methods": 41,
+        "internalDependencyCount": 6
+      },
+      {
+        "id": "spanmap",
+        "sourceHash": "397eb4e18039146b65d1d41aad49412187b197a8f9eb50f8d1f27a7ea3069f32",
+        "status": "unverified",
+        "files": 3,
+        "functions": 70,
+        "methods": 27,
+        "internalDependencyCount": 2
+      },
+      {
+        "id": "stringutil",
+        "sourceHash": "f6ae9cc8d9361ea81a3ea925dfaa749e4b2105f229d2ed4ec71eb11d9d017549",
+        "status": "unverified",
+        "files": 9,
+        "functions": 51,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "symlinks",
+        "sourceHash": "44c05d476b58a35736c42901d0ffc822c8b3a718c8491eb5307d79bddb5b49c6",
+        "status": "unverified",
+        "files": 3,
+        "functions": 27,
+        "methods": 12,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "testrunner",
+        "sourceHash": "79d2dbfb9976b68dbd817ee33aefbd0078193f05302dae7ed374493b61857868",
+        "status": "unverified",
+        "files": 11,
+        "functions": 44,
+        "methods": 20,
+        "internalDependencyCount": 19
+      },
+      {
+        "id": "testutil",
+        "sourceHash": "fbd7b0799a22288563a9c8cfb17d3eabfff5ab78f701ef1c246090babb15337b",
+        "status": "unverified",
+        "files": 1,
+        "functions": 4,
+        "methods": 0,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "testutil/autoimporttestutil",
+        "sourceHash": "8f6ca758d83f313eef049ffeae307c7bafc0b74422b9786408e329cd81f371f5",
+        "status": "unverified",
+        "files": 1,
+        "functions": 52,
+        "methods": 45,
+        "internalDependencyCount": 6
+      },
+      {
+        "id": "testutil/baseline",
+        "sourceHash": "3545a4deb87e22142ca03e98e7f4d8d16c509123940efc45b8b36a7a0edd4d05",
+        "status": "unverified",
+        "files": 2,
+        "functions": 7,
+        "methods": 0,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "testutil/contentmappertest",
+        "sourceHash": "fbba966a58443258101edc94d81110ce237cca70684a3bfa372d12442c2e20a8",
+        "status": "unverified",
+        "files": 21,
+        "functions": 54,
+        "methods": 31,
+        "internalDependencyCount": 9
+      },
+      {
+        "id": "testutil/emittestutil",
+        "sourceHash": "3f5d116f104729325b04ab27b26c0a052d2114da8bc59afbc2d75969c6cd5612",
+        "status": "unverified",
+        "files": 1,
+        "functions": 1,
+        "methods": 0,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "testutil/filefixture",
+        "sourceHash": "f0440e5d6d0d0c8ba0f849c0f1f69aeb4a841ea5840148f3184c8266fcc9a630",
+        "status": "unverified",
+        "files": 1,
+        "functions": 10,
+        "methods": 8,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "testutil/fixtures",
+        "sourceHash": "d45bddac4bed4dc0e6979e23bbbdb35f026174364412969ae2d401c1406a89f4",
+        "status": "unverified",
+        "files": 1,
+        "functions": 0,
+        "methods": 0,
+        "internalDependencyCount": 2
+      },
+      {
+        "id": "testutil/fsbaselineutil",
+        "sourceHash": "dee876d37cfa018ffadb35405a93c74abd587a40ad3da6ea4fcb69ed61e648ca",
+        "status": "unverified",
+        "files": 1,
+        "functions": 6,
+        "methods": 5,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "testutil/harnessutil",
+        "sourceHash": "b7c0fe6059248ccfaa49d373260a30a349105de2bd09fb8c58a8aacf979dd89a",
+        "status": "unverified",
+        "files": 5,
+        "functions": 111,
+        "methods": 53,
+        "internalDependencyCount": 28
+      },
+      {
+        "id": "testutil/jstest",
+        "sourceHash": "48972340e78b5f2336dd31096df1db6ca041a1ee4a6256989d9d08f18d4a703f",
+        "status": "unverified",
+        "files": 1,
+        "functions": 5,
+        "methods": 0,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "testutil/lsptestutil",
+        "sourceHash": "68849bffd3db324dfc1b343480e358ac08d0e271837139cb296a9cb36c435d2a",
+        "status": "unverified",
+        "files": 1,
+        "functions": 15,
+        "methods": 13,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "testutil/parsetestutil",
+        "sourceHash": "8159dacb90aece6084d4a8b85568213f1f93c285520281b6f272fb0b3a5a6854",
+        "status": "unverified",
+        "files": 1,
+        "functions": 5,
+        "methods": 0,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "testutil/projecttestutil",
+        "sourceHash": "e335e93c8d871fdd801de5ce3b027a762b7c83662c6028bdccaf78bd6ee3e97b",
+        "status": "unverified",
+        "files": 3,
+        "functions": 49,
+        "methods": 40,
+        "internalDependencyCount": 15
+      },
+      {
+        "id": "testutil/race",
+        "sourceHash": "7edc663059a26b8a221051fcc190027996aa66520b85bf0be9b3dd7b95cb0a38",
+        "status": "unverified",
+        "files": 2,
+        "functions": 0,
+        "methods": 0,
+        "internalDependencyCount": 0
+      },
+      {
+        "id": "testutil/stringtestutil",
+        "sourceHash": "8828bf28d5c491e8f56a89ec55b9cf5c36d3e9299f2883810a0e378b66223265",
+        "status": "unverified",
+        "files": 1,
+        "functions": 1,
+        "methods": 0,
+        "internalDependencyCount": 1
+      },
+      {
+        "id": "testutil/tsbaseline",
+        "sourceHash": "70a7264ea095a5b3896c2f2c3df6fddbb91508f0158e2dd5195071dc50c68677",
+        "status": "unverified",
+        "files": 8,
+        "functions": 37,
+        "methods": 5,
+        "internalDependencyCount": 20
+      },
+      {
+        "id": "tracing",
+        "sourceHash": "f4fc46effd04459dcca2e9d8c51bd11d5d0dde5f24d5348e93a252946493966c",
+        "status": "unverified",
+        "files": 2,
+        "functions": 27,
+        "methods": 14,
+        "internalDependencyCount": 6
+      },
+      {
+        "id": "transformers",
+        "sourceHash": "ac3b2308df8e65754756e28ce5334c1e7db978a5ebdc6130fd4185e6310ce850",
+        "status": "unverified",
+        "files": 5,
+        "functions": 59,
+        "methods": 24,
+        "internalDependencyCount": 6
+      },
+      {
+        "id": "transformers/declarations",
+        "sourceHash": "6926644967b902fdcf8564d0852277411008c2ed60eea9d7e2f991d87ad9df47",
+        "status": "unverified",
+        "files": 5,
+        "functions": 188,
+        "methods": 122,
+        "internalDependencyCount": 14
+      },
+      {
+        "id": "transformers/estransforms",
+        "sourceHash": "79bc414e26c718870c51e98893fa6ca93de42b170923776f97c7efda7138f7e6",
+        "status": "unverified",
+        "files": 17,
+        "functions": 407,
+        "methods": 336,
+        "internalDependencyCount": 8
+      },
+      {
+        "id": "transformers/inliners",
+        "sourceHash": "6c880559832ec2726d0fa9f97526d9316871579f81b96300695e28fd68f258f4",
+        "status": "unverified",
+        "files": 1,
+        "functions": 3,
+        "methods": 1,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "transformers/jsxtransforms",
+        "sourceHash": "d1d9fe79b1878484a306f2e10c6ea306d3cc48c38ab2257d544c7f9723a5e8ff",
+        "status": "unverified",
+        "files": 1,
+        "functions": 48,
+        "methods": 38,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "transformers/moduletransforms",
+        "sourceHash": "320e723f58a3baac134b0997b28b8f4e1e351550a71d07b22b42be926b5dd531",
+        "status": "unverified",
+        "files": 5,
+        "functions": 124,
+        "methods": 102,
+        "internalDependencyCount": 10
+      },
+      {
+        "id": "transformers/tstransforms",
+        "sourceHash": "26f82fcf70a115aeda9ee2381c3407051b2948dd3fff7876a5edbe511bd0a133",
+        "status": "unverified",
+        "files": 9,
+        "functions": 182,
+        "methods": 151,
+        "internalDependencyCount": 17
+      },
+      {
+        "id": "transpile",
+        "sourceHash": "c31836f362e12b9485336afaa6d70874863ffef3b8045ab96f72beca62583da7",
+        "status": "unverified",
+        "files": 5,
+        "functions": 12,
+        "methods": 5,
+        "internalDependencyCount": 9
+      },
+      {
+        "id": "tsoptions",
+        "sourceHash": "d76ef692ca2950a474e2a51a489806959fd7794dfd4fa1658258290496b2fedd",
+        "status": "unverified",
+        "files": 31,
+        "functions": 340,
+        "methods": 93,
+        "internalDependencyCount": 28
+      },
+      {
+        "id": "tsoptions/tsoptionstest",
+        "sourceHash": "6540464a01a4e0685f2dbf97646d2b19b7b082295f7317de898b6305265160b9",
+        "status": "unverified",
+        "files": 2,
+        "functions": 4,
+        "methods": 0,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "tspath",
+        "sourceHash": "52a0ce68713c132daa307f6f8f245abfb7c7bde1cfbb8e5a8ed7d858680324ca",
+        "status": "unverified",
+        "files": 19,
+        "functions": 375,
+        "methods": 133,
+        "internalDependencyCount": 2
+      },
+      {
+        "id": "vfs",
+        "sourceHash": "afd574b4b2be8d6a4af8dd576f6298ff814490dd2aa1c2eb481f5942783079cf",
+        "status": "unverified",
+        "files": 4,
+        "functions": 21,
+        "methods": 10,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "vfs/cachedvfs",
+        "sourceHash": "44cb04644d3c091e49ad23c613c617f8e4c6990654f0a1c0c12d50b569bce394",
+        "status": "unverified",
+        "files": 2,
+        "functions": 25,
+        "methods": 14,
+        "internalDependencyCount": 5
+      },
+      {
+        "id": "vfs/internal",
+        "sourceHash": "5b6d12ae6408ed6cff63185b6fc210b5f67405c191d08feefec30e485dc0a922",
+        "status": "unverified",
+        "files": 1,
+        "functions": 11,
+        "methods": 7,
+        "internalDependencyCount": 2
+      },
+      {
+        "id": "vfs/iovfs",
+        "sourceHash": "0fcfc173e9340bc7a26531c2831a6bf2ff314eaa46fdd4ccd797050d07dab3a6",
+        "status": "unverified",
+        "files": 2,
+        "functions": 15,
+        "methods": 13,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "vfs/osvfs",
+        "sourceHash": "9b94b7ccd78b62efdf55fe464a810454b529e3da439585607e38999cbdaf0cbb",
+        "status": "unverified",
+        "files": 6,
+        "functions": 31,
+        "methods": 14,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "vfs/trackingvfs",
+        "sourceHash": "a4e733f8a018d686883547abc5c0e7e4518b2045ba2fc40abc611b6795729648",
+        "status": "unverified",
+        "files": 1,
+        "functions": 11,
+        "methods": 11,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "vfs/vfsmatch",
+        "sourceHash": "09eba476e3443be6321a5112d5a3056f3ddceed057a169fad131d6ceab5372a2",
+        "status": "unverified",
+        "files": 6,
+        "functions": 81,
+        "methods": 24,
+        "internalDependencyCount": 7
+      },
+      {
+        "id": "vfs/vfsmock",
+        "sourceHash": "2d68259b79e40384abe0885d17499a802ddc210bdbea360a50fb5b938f7b24bf",
+        "status": "unverified",
+        "files": 3,
+        "functions": 24,
+        "methods": 22,
+        "internalDependencyCount": 3
+      },
+      {
+        "id": "vfs/vfstest",
+        "sourceHash": "d6434908dc2e2655cf9a823c9aca643308c8c6eca8ece4338b1095470dcbbb1f",
+        "status": "unverified",
+        "files": 2,
+        "functions": 58,
+        "methods": 28,
+        "internalDependencyCount": 4
+      },
+      {
+        "id": "vfs/wrapvfs",
+        "sourceHash": "baee4d2e86acdd435f560d1973de7c907b329f60cea6313c10a3e87945ae8504",
+        "status": "unverified",
+        "files": 1,
+        "functions": 12,
+        "methods": 11,
+        "internalDependencyCount": 2
+      }
+    ]
+  },
+  "artifact": {
+    "path": "artifacts/upstream-inventory.json",
+    "sha256": "34b703796c0ad23aaeb837a5f83bc230cad7bd0005860bc39be375eb93c9f5cc",
+    "bytes": 9507840
+  }
+}
