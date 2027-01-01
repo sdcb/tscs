@@ -1,0 +1,325 @@
+{
+  "schemaVersion": 1,
+  "kind": "tscs-check-corpus-csharp-progress",
+  "upstream": {
+    "version": "7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+  },
+  "measurement": {
+    "language": "csharp",
+    "runtime": "net11.0",
+    "mode": "fixed-locked-projects",
+    "fullProgram": true,
+    "goSemanticBaselineRepeated": false,
+    "goComparisonPerformed": false,
+    "stages": [
+      "graphLoad",
+      "programConstruct",
+      "fileBinding",
+      "bindDiagnostics",
+      "globalInputs",
+      "checkerCreate",
+      "globalMergeAndAugmentation",
+      "globalDiagnostics",
+      "sourceDiagnosticEntry"
+    ]
+  },
+  "corpora": [
+    {
+      "label": "vue",
+      "configSha256": "c5a7fc52ed207d85555e614d6799ed62abf1d9a677fd2106bb6f72fd0c8c25b4",
+      "outcome": "unsupported",
+      "semanticComplete": false,
+      "stages": [
+        {
+          "name": "graphLoad",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "programConstruct",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "fileBinding",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "bindDiagnostics",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "globalInputs",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "checkerCreate",
+          "status": "failed",
+          "detail": "Initialization stopped at globalMergeAndAugmentation."
+        },
+        {
+          "name": "globalMergeAndAugmentation",
+          "status": "unsupported",
+          "detail": "unsupported_external_module_augmentation"
+        },
+        {
+          "name": "globalDiagnostics",
+          "status": "blocked",
+          "detail": "Waiting for an earlier stage."
+        },
+        {
+          "name": "sourceDiagnosticEntry",
+          "status": "blocked",
+          "detail": "Waiting for an earlier stage."
+        }
+      ],
+      "graphLoad": {
+        "succeeded": true,
+        "fileCount": 307,
+        "rootFileCount": 125,
+        "libraryFileCount": 48,
+        "configDiagnosticCount": 0,
+        "processingDiagnosticCount": 0,
+        "cycleCount": 4,
+        "missingFileCount": 0,
+        "redirectTargetCount": 0,
+        "duplicateSpellingCount": 0,
+        "hasModuleResolutionError": false
+      },
+      "programConstruct": {
+        "constructed": true,
+        "fileCount": 307,
+        "graphIdentityMatches": true,
+        "commandLineIdentityMatches": true,
+        "optionsIdentityMatches": true,
+        "sourceOrderMatchesGraph": true,
+        "pathLookupIdentityMatches": true,
+        "nameLookupIdentityMatches": true
+      },
+      "fileBinding": {
+        "boundBefore": 0,
+        "boundAfter": 307,
+        "newlyBound": 307,
+        "boundDeclarationFiles": 183,
+        "boundNonDeclarationFiles": 124,
+        "boundLibraryFiles": 48,
+        "boundProjectFiles": 124,
+        "filesWithLocalSymbols": 297,
+        "localSymbolCount": 7922
+      },
+      "bindDiagnostics": {
+        "entryPoint": "Program.GetBindDiagnostics",
+        "attempted": true,
+        "succeeded": true,
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": null
+      },
+      "globalInputs": {
+        "scriptFiles": 115,
+        "externalModuleFiles": 192,
+        "scriptLocalSymbols": 2553,
+        "ambientModuleSymbols": 122,
+        "umdGlobalExports": 0,
+        "globalThisDeclarations": 0,
+        "patternAmbientModules": 1,
+        "moduleAugmentations": 25,
+        "globalScopeAugmentations": 24,
+        "externalModuleAugmentations": 1
+      },
+      "checker": null,
+      "globalDiagnostics": null,
+      "sourceDiagnosticEntry": null,
+      "failure": {
+        "stage": "globalMergeAndAugmentation",
+        "classification": "unsupported_external_module_augmentation",
+        "exceptionType": "System.NotSupportedException",
+        "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
+        "sourceFile": "Checker.GlobalMerge.cs",
+        "line": 623,
+        "branch": "Checker.MergeModuleAugmentation.ExternalModuleAugmentation",
+        "message": "External module augmentations are outside the Checker/Program initialization slice.",
+        "frames": [
+          {
+            "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
+            "file": "Checker.GlobalMerge.cs",
+            "line": 623
+          },
+          {
+            "method": "TypeScriptCS.Checker.Checker.InitializeGlobals",
+            "file": "Checker.GlobalMerge.cs",
+            "line": 134
+          },
+          {
+            "method": "TypeScriptCS.Checker.Checker.NewChecker",
+            "file": "Checker.Context.cs",
+            "line": 156
+          },
+          {
+            "method": "TypeScriptCS.Checker.Program.GetTypeChecker",
+            "file": "Program.cs",
+            "line": 140
+          },
+          {
+            "method": "TypeScriptCS.CheckCorpusProgramProbe.Program.RunCorpus",
+            "file": "Program.cs",
+            "line": 468
+          }
+        ]
+      }
+    },
+    {
+      "label": "hono",
+      "configSha256": "763e640bba81e83d1f3e4fd413e472f66d16f7e49e014f9c5691f76f24066bb5",
+      "outcome": "unsupported",
+      "semanticComplete": false,
+      "stages": [
+        {
+          "name": "graphLoad",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "programConstruct",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "fileBinding",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "bindDiagnostics",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "globalInputs",
+          "status": "passed",
+          "detail": ""
+        },
+        {
+          "name": "checkerCreate",
+          "status": "failed",
+          "detail": "Initialization stopped at globalMergeAndAugmentation."
+        },
+        {
+          "name": "globalMergeAndAugmentation",
+          "status": "unsupported",
+          "detail": "unsupported_external_module_augmentation"
+        },
+        {
+          "name": "globalDiagnostics",
+          "status": "blocked",
+          "detail": "Waiting for an earlier stage."
+        },
+        {
+          "name": "sourceDiagnosticEntry",
+          "status": "blocked",
+          "detail": "Waiting for an earlier stage."
+        }
+      ],
+      "graphLoad": {
+        "succeeded": true,
+        "fileCount": 331,
+        "rootFileCount": 157,
+        "libraryFileCount": 65,
+        "configDiagnosticCount": 0,
+        "processingDiagnosticCount": 0,
+        "cycleCount": 6,
+        "missingFileCount": 0,
+        "redirectTargetCount": 0,
+        "duplicateSpellingCount": 0,
+        "hasModuleResolutionError": false
+      },
+      "programConstruct": {
+        "constructed": true,
+        "fileCount": 331,
+        "graphIdentityMatches": true,
+        "commandLineIdentityMatches": true,
+        "optionsIdentityMatches": true,
+        "sourceOrderMatchesGraph": true,
+        "pathLookupIdentityMatches": true,
+        "nameLookupIdentityMatches": true
+      },
+      "fileBinding": {
+        "boundBefore": 0,
+        "boundAfter": 331,
+        "newlyBound": 331,
+        "boundDeclarationFiles": 174,
+        "boundNonDeclarationFiles": 157,
+        "boundLibraryFiles": 65,
+        "boundProjectFiles": 157,
+        "filesWithLocalSymbols": 306,
+        "localSymbolCount": 5043
+      },
+      "bindDiagnostics": {
+        "entryPoint": "Program.GetBindDiagnostics",
+        "attempted": true,
+        "succeeded": true,
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": null
+      },
+      "globalInputs": {
+        "scriptFiles": 122,
+        "externalModuleFiles": 209,
+        "scriptLocalSymbols": 2607,
+        "ambientModuleSymbols": 113,
+        "umdGlobalExports": 0,
+        "globalThisDeclarations": 0,
+        "patternAmbientModules": 0,
+        "moduleAugmentations": 27,
+        "globalScopeAugmentations": 21,
+        "externalModuleAugmentations": 6
+      },
+      "checker": null,
+      "globalDiagnostics": null,
+      "sourceDiagnosticEntry": null,
+      "failure": {
+        "stage": "globalMergeAndAugmentation",
+        "classification": "unsupported_external_module_augmentation",
+        "exceptionType": "System.NotSupportedException",
+        "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
+        "sourceFile": "Checker.GlobalMerge.cs",
+        "line": 623,
+        "branch": "Checker.MergeModuleAugmentation.ExternalModuleAugmentation",
+        "message": "External module augmentations are outside the Checker/Program initialization slice.",
+        "frames": [
+          {
+            "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
+            "file": "Checker.GlobalMerge.cs",
+            "line": 623
+          },
+          {
+            "method": "TypeScriptCS.Checker.Checker.InitializeGlobals",
+            "file": "Checker.GlobalMerge.cs",
+            "line": 134
+          },
+          {
+            "method": "TypeScriptCS.Checker.Checker.NewChecker",
+            "file": "Checker.Context.cs",
+            "line": 156
+          },
+          {
+            "method": "TypeScriptCS.Checker.Program.GetTypeChecker",
+            "file": "Program.cs",
+            "line": 140
+          },
+          {
+            "method": "TypeScriptCS.CheckCorpusProgramProbe.Program.RunCorpus",
+            "file": "Program.cs",
+            "line": 468
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,8 +4,12 @@ Apache-2.0 modifications of microsoft/TypeScript v7.1.2
 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
 
 This contract defines the Go baseline and the observation shape a future C#
-probe must produce. The present slice measures Go only. It does not claim that
-C# matches, and the Go baseline must never be populated from a C# observation.
+semantic probe must produce. The semantic baseline remains Go-only in this
+slice. It does not claim that C# matches, and the Go baseline must never be
+populated from a C# observation.
+The separate `csharp-progress.json` document records initialization progress and
+an explicit unsupported boundary; it is not a C# semantic observation and does
+not satisfy the differential observation contract below.
 
 ## Upstream observation sequence
 

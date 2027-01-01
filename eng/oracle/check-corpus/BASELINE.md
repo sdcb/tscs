@@ -3,9 +3,11 @@
 Measured on 2027-01-02 against microsoft/TypeScript v7.1.2 commit
 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 
-This is an upstream Go observation only. No C# checker probe was compiled or
-run, and no Go/C# comparison was performed. A result of zero diagnostics is the
-Go API result for these locked inputs; it is not evidence of C# parity.
+This is an upstream Go semantic observation. No C# semantic observation or
+Go/C# comparison is part of this baseline. A result of zero diagnostics is the
+Go API result for these locked inputs; it is not evidence of C# parity. C#
+Program/Checker initialization progress is tracked separately in
+`CSHARP_PROGRESS.md`.
 
 ## Locked input identity
 

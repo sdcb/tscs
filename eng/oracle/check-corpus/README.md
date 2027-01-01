@@ -3,10 +3,13 @@
 Apache-2.0 modifications of microsoft/TypeScript v7.1.2
 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
 
-This directory contains a Go-only semantic diagnostic baseline for the locked
-Vue and Hono projects. It uses the upstream Go compiler's real configuration,
+This directory contains a Go semantic diagnostic baseline for the locked Vue
+and Hono projects plus a separate C# Program/Checker initialization progress
+probe. The Go baseline uses the upstream Go compiler's real configuration,
 filesystem, bundled-library, Program, checker, and diagnostic APIs. It does not
-contain or invoke a C# checker, and no C# comparison has been performed.
+contain a C# semantic observation or a Go/C# comparison. The C# progress probe
+measures where the mainline C# implementation currently stops and does not
+rerun or compare the Go semantic baseline.
 
 ## Components
 
@@ -27,6 +30,17 @@ contain or invoke a C# checker, and no C# comparison has been performed.
 - `CONTRACT.md`: the normalization, ordering, count, digest, and future C#
   differential contract.
 - `BASELINE.md`: the observed Go result and its scope limits.
+- `CheckCorpusProgramProbe/`: C# Release progress probe with the unique assembly
+  name `CheckCorpusProgramProbe`, backed only by the IVT declaration in
+  `Core/Checker/Program/CorpusFriend.cs`.
+- `run-csharp-progress.ps1`: lock-checked Release builder and runner that reuses
+  graph-corpus loading and invokes the mainline C# Program and Checker.
+- `verify-minimal-repro.ps1`: verifies the single-file reproduction of the
+  first unsupported C# checker branch.
+- `minimal-repro/external-module-augmentation/`: minimal TypeScript fixture for
+  that unsupported branch.
+- `csharp-progress.json` and `CSHARP_PROGRESS.md`: compact C# stage measurements,
+  exact failure classification, and scope limits.
 
 ## Locked inputs
 
@@ -120,5 +134,31 @@ rerunning either project:
 eng/oracle/check-corpus/bin/verify-check-baseline.exe --report eng/oracle/check-corpus/artifacts/reports/check-corpus-go-report.json --baseline eng/oracle/check-corpus/baseline.json
 ~~~
 
-The committed baseline was produced by one measurement of the two fixed locked
-projects. No C# implementation was compiled, called, or compared.
+The committed Go baseline was produced by one measurement of the two fixed
+locked projects. The C# progress measurement is a separate observation and is
+not a semantic comparison.
+
+## C# progress measurement
+
+Build the C# probe against the real Release Core project without running either
+corpus:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/run-csharp-progress.ps1 -BuildOnly -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>'
+~~~
+
+Run the fixed Vue and Hono progress measurement and optionally generate the
+committed compact summary:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/run-csharp-progress.ps1 -SkipBuild -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>' -SummaryOut eng/oracle/check-corpus/csharp-progress.json
+~~~
+
+Verify the minimal external-module augmentation reproduction:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
+~~~
+
+See `CSHARP_PROGRESS.md` for the measured stage counts, exact unsupported
+method/branch, and the next unmeasured boundaries.
