@@ -17,12 +17,6 @@ namespace TypeScriptCS.Parser;
 internal partial class Parser
 {
     /// <summary>
-    /// Parses a brace-delimited function body supplied by the statement-parser slice.
-    /// The first argument is ignoreMissingOpenBrace; the second is the optional opening-brace diagnostic.
-    /// </summary>
-    internal Func<bool, Message?, Node>? ParseBlockForFunctionHook;
-
-    /// <summary>
     /// Parses a function declaration after any leading modifiers have already been consumed.
     /// </summary>
     internal Node ParseFunctionDeclaration(int pos, JSDocScannerInfo jsdoc, ModifierList? modifiers)
@@ -185,21 +179,11 @@ internal partial class Parser
 
         // A function expression or arrow function may be parsed in decorator context, but its body is not.
         SetContextFlags(NodeFlags.DecoratorContext, false);
-        Node block = InvokeParseBlockForFunction(
+        Node block = ParseBlock(
             (flags & ParseFlags.IgnoreMissingOpenBrace) != 0,
             diagnosticMessage);
         ContextFlags = saveContextFlags;
         StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
         return block;
-    }
-
-    /// <summary>
-    /// Invokes the block parser integration seam until the statement-parser slice owns ParseBlock.
-    /// </summary>
-    private Node InvokeParseBlockForFunction(bool ignoreMissingOpenBrace, Message? diagnosticMessage)
-    {
-        Func<bool, Message?, Node> parseBlock = ParseBlockForFunctionHook
-            ?? throw new NotSupportedException("ParseBlock is not integrated yet.");
-        return parseBlock(ignoreMissingOpenBrace, diagnosticMessage);
     }
 }

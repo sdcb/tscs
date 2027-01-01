@@ -8,16 +8,16 @@ This verifier references the real `TypeScriptCS.Core` project through `ProjectRe
 - mainline `Parser.Types.cs` type parameter lists, formal parameters, return types, and property-name parsing consumed through the integrated declarations;
 - `Parser.Lists.cs` bracketed and delimited lists, `Parser.Modifiers.cs` modifier handling, `Parser.Assignment.cs` initializers, and `Parser.Source.cs` JSDoc/JS-syntax boundaries;
 - rest, optional, modifier, `this`, type, type-predicate, function-type, literal-type, and initializer parameter positions;
-- function-body/overload selection and constructor string-literal lookahead;
+- production `Parser.Statements.ParseBlock` function, method, and constructor bodies with locals, assignments, generator `yield`, multiline statements, and overload selection;
 - yield, await, decorator, ambient, and outer context restoration order;
 - UTF-8 byte ranges for non-ASCII names, parameters, and literals.
 
-The verifier runs two groups of checks. Direct checks cover parser state restoration, token advancement, factory counts, parent links, and explicit `NotSupportedException` failures at production boundaries. Differential checks send 43 declarations through the locked upstream Go parser using a temporary offline module under the system temporary directory, then compare:
+The verifier runs two groups of checks. Direct checks cover parser state restoration, token advancement, factory counts, parent links, and explicit `NotSupportedException` failures at production boundaries. Differential checks send 48 declarations through the locked upstream Go parser using a temporary offline module under the system temporary directory, then compare:
 
-- 38 successful declarations across the complete AST subtree: kind, position/end in UTF-8 bytes, node flags, token flags, text, relative parent identity, and child order;
+- 43 successful declarations across the complete AST subtree: kind, position/end in UTF-8 bytes, node flags, token flags, text, relative parent identity, and child order;
 - 5 invalid declarations: the first Go diagnostic code and byte range must match the parser diagnostic reaching the current error boundary.
 
-The only remaining test collaborator bridges the not-yet-integrated block-statement slice through `ParseBlockForFunctionHook`, and handles the empty blocks used by these declarations. Parameter initializers are wired to the real production `ParseAssignmentExpressionOrHigher` method through the existing mainline hook. Expression constraints in type parameter lists, destructuring parameters, eager JSDoc parsing, and JavaScript syntax diagnostics reach explicit mainline `NotSupportedException` boundaries rather than returning synthetic ASTs.
+No block collaborator remains: function bodies execute the production `ParseBlock` path directly. Parameter initializers are wired to the real production `ParseAssignmentExpressionOrHigher` method through the existing mainline hook. Expression constraints in type parameter lists, destructuring parameters, eager JSDoc parsing, and JavaScript syntax diagnostics reach explicit mainline `NotSupportedException` boundaries rather than returning synthetic ASTs.
 
 Run from the repository root:
 

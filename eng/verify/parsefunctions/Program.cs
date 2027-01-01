@@ -47,11 +47,15 @@ internal static class Program
         ("unicode", "function café(参数: T): void {}", "statement", true, false),
         ("overload-without-body", "function only()", "statement", true, false),
         ("multiline-block", "function multiline() {\n}", "statement", true, false),
+        ("body-locals", "function body(a: T): void { let x = 1; x = a; }", "statement", true, false),
+        ("body-generator-yield", "function* yieldBody(x: T) { yield x; }", "statement", true, false),
+        ("body-multiline", "function multi() {\n let x = 1;\n x;\n}", "statement", true, false),
         ("generic-types", "function generic<T extends keyof U = U[keyof U]>(x: T): T {}", "statement", true, false),
         ("type-predicate", "function predicate(value: unknown): value is string {}", "statement", true, false),
         ("function-type-param", "function callback(fn: (x: number) => string): () => void {}", "statement", true, false),
         ("literal-types", "function literals(x: \"a\" | 1 | true): void {}", "statement", true, false),
         ("method", "class C { method() {} }", "class-member", true, true),
+        ("method-body", "class C { method(a: number): void { let x = 1; x = a; } }", "class-member", true, true),
         ("async-method", "class C { async method(public x: T): U {} }", "class-member", true, true),
         ("static-async-method", "class C { public static async method(a: number): void {} }", "class-member", true, true),
         ("generic-method", "class C { optional<T extends U = U>(x?: T): T {} }", "class-member", true, true),
@@ -62,6 +66,7 @@ internal static class Program
         ("optional-method", "class C { method?() {} }", "class-member", true, true),
         ("method-without-body", "class C { method(a: number); }", "class-member", true, true),
         ("constructor", "class C { constructor(public x: T) {} }", "class-member", true, true),
+        ("constructor-body", "class C { constructor(public x: T) { x; } }", "class-member", true, true),
         ("generic-constructor", "class C { constructor<T extends U>(public x: T) {} }", "class-member", true, true),
         ("string-constructor", "class C { \"constructor\"(x: T) {} }", "class-member", true, true),
         ("constructor-without-body", "class C { constructor(); }", "class-member", true, true),
@@ -177,7 +182,8 @@ internal static class Program
         var body = RequireType<Block>(declaration.Body ?? throw new InvalidDataException("body is missing"), nameof(Block));
         Require(ReferenceEquals(body.Parent, declaration), "body parent must be the declaration");
         Require(body.Loc == new TextRange(18, 21), $"body range: {body.Loc}");
-        Require(body.Statements?.Nodes?.Length == 0, "empty body must contain an empty statement list");
+        Require(body.Statements is not null && body.Statements.Nodes is null or { Length: 0 },
+            "empty body must contain an empty statement list");
         Require(declaration.Type is null, "plain function must have no return type node");
         Require(declaration.TypeParameters is null, "plain function must have no type parameters");
         Require((declaration.Flags & (NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext)) == 0,
@@ -187,44 +193,37 @@ internal static class Program
 
     private static void VerifyContextAndBlockOrdering()
     {
-        const string source = "export async function* f(a: T) {}";
+        const string source = "export async function* f(a: T) { let x = 1; }";
         Parser parser = CreateParser(source);
         NodeFlags outerFlags = NodeFlags.YieldContext;
         parser.ContextFlags = outerFlags;
-        NodeFlags bodyContext = NodeFlags.None;
-
-        parser.ParseBlockForFunctionHook = (ignoreMissingOpenBrace, diagnosticMessage) =>
-        {
-            bodyContext = parser.ContextFlags;
-            return ParseEmptyBlockForSlice(parser, ignoreMissingOpenBrace, diagnosticMessage);
-        };
 
         Node node = ParseTopLevelFunctionForVerification(parser);
-        Require((bodyContext & (NodeFlags.YieldContext | NodeFlags.AwaitContext)) ==
-            (NodeFlags.YieldContext | NodeFlags.AwaitContext), $"body context flags: {bodyContext}");
-        Require((bodyContext & NodeFlags.DecoratorContext) == 0, "function body must clear decorator context");
         Require(parser.ContextFlags == outerFlags, $"outer context flags must be restored: {parser.ContextFlags}");
         Require((node.Flags & outerFlags) == outerFlags, $"root must finish under restored outer context flags: {node.Flags}");
         Require((node.Flags & NodeFlags.AwaitContext) == 0, "root must not finish in export await context");
 
-        NodeList parameters = ((FunctionDeclaration)node).Parameters!;
+        var declaration = (FunctionDeclaration)node;
+        NodeList parameters = declaration.Parameters!;
         Node parameter = parameters.Nodes![0];
         Require((parameter.Flags & (NodeFlags.YieldContext | NodeFlags.AwaitContext)) ==
             (NodeFlags.YieldContext | NodeFlags.AwaitContext), $"parameter node flags: {parameter.Flags}");
         Require((parameter.Flags & NodeFlags.DecoratorContext) == 0, $"parameter node decorator flag: {parameter.Flags}");
 
-        Parser blockParser = NewInitializedParser("{}");
+        var body = RequireType<Block>(
+            declaration.Body ?? throw new InvalidDataException("function body is missing"),
+            nameof(Block));
+        Require((body.Flags & (NodeFlags.YieldContext | NodeFlags.AwaitContext)) ==
+            (NodeFlags.YieldContext | NodeFlags.AwaitContext), $"body node flags: {body.Flags}");
+        Require((body.Flags & NodeFlags.DecoratorContext) == 0, $"body node decorator flag: {body.Flags}");
+        Require(body.Statements?.Nodes is [{ Kind: Kind.VariableStatement }], "function body must contain the real statement");
+
+        Parser blockParser = NewInitializedParser("{ let value = 1; }");
         blockParser.ContextFlags = NodeFlags.AwaitContext | NodeFlags.DecoratorContext;
         blockParser.StatementHasAwaitIdentifier = true;
-        NodeFlags innerBlockFlags = NodeFlags.None;
-        blockParser.ParseBlockForFunctionHook = (ignoreMissingOpenBrace, diagnosticMessage) =>
-        {
-            innerBlockFlags = blockParser.ContextFlags;
-            return ParseEmptyBlockForSlice(blockParser, ignoreMissingOpenBrace, diagnosticMessage);
-        };
-        blockParser.ParseFunctionBlock(ParseFlags.Yield, null);
-        Require((innerBlockFlags & (NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext)) ==
-            NodeFlags.YieldContext, $"standalone function block context: {innerBlockFlags}");
+        Node block = blockParser.ParseFunctionBlock(ParseFlags.Yield, null);
+        Require((block.Flags & (NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext)) ==
+            NodeFlags.YieldContext, $"standalone function block context: {block.Flags}");
         Require(blockParser.ContextFlags == (NodeFlags.AwaitContext | NodeFlags.DecoratorContext),
             "standalone function block must restore context flags");
         Require(blockParser.StatementHasAwaitIdentifier, "standalone function block must restore await-identifier state");
@@ -333,9 +332,6 @@ internal static class Program
 
     private static void VerifyMissingIntegrationSeams()
     {
-        Parser noBlock = NewInitializedParser("{}");
-        ExpectNotSupported(() => noBlock.ParseFunctionBlock(ParseFlags.None, null), "ParseBlock");
-
         Parser noJsCheck = NewInitializedParser("function f();", ScriptKind.JS);
         ExpectNotSupported(
             () => noJsCheck.ParseFunctionDeclaration(noJsCheck.NodePos(), noJsCheck.GetJSDocScannerInfo(), null),
@@ -511,31 +507,8 @@ internal static class Program
 
     private static void WireHooks(Parser parser)
     {
-        parser.ParseBlockForFunctionHook = (ignoreMissingOpenBrace, diagnosticMessage) =>
-            ParseEmptyBlockForSlice(parser, ignoreMissingOpenBrace, diagnosticMessage);
         // The production Variables/Types path consumes ParseAssignmentExpressionOrHigherHook for parameter initializers.
         parser.ParseAssignmentExpressionOrHigherHook = parser.ParseAssignmentExpressionOrHigher;
-    }
-
-    // Verification collaborator standing in for parseBlock on empty blocks used by this slice.
-    private static Node ParseEmptyBlockForSlice(
-        Parser parser,
-        bool ignoreMissingOpenBrace,
-        Message? diagnosticMessage)
-    {
-        int pos = parser.NodePos();
-        bool openBraceParsed = parser.ParseExpectedWithDiagnostic(Kind.OpenBraceToken, diagnosticMessage, shouldAdvance: true);
-        if (!openBraceParsed && !ignoreMissingOpenBrace)
-        {
-            throw new NotSupportedException("empty-block verification adapter does not build missing-brace blocks.");
-        }
-
-        bool multiline = parser.HasPrecedingLineBreak();
-        Require(parser.Token == Kind.CloseBraceToken, $"empty-block verification adapter requires `}}`, got {parser.Token}");
-        int statementsPos = parser.NodePos();
-        NodeList statements = parser.NewNodeList(new TextRange(statementsPos, statementsPos), []);
-        parser.ParseExpected(Kind.CloseBraceToken);
-        return parser.FinishNode(parser.Factory.NewBlock(statements, multiline), pos);
     }
 
     private static CanonicalNode FromOracle(OracleNode node)
