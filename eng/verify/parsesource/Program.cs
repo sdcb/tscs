@@ -31,6 +31,49 @@ internal static class Program
         "lib.es2019.symbol.d.ts",
         "lib.es2024.regexp.d.ts",
         "lib.es2026.error.d.ts",
+        "lib.es2022.object.d.ts",
+        "lib.es2022.string.d.ts",
+        "lib.es2024.collection.d.ts",
+        "lib.es2024.object.d.ts",
+        "lib.es2026.math.d.ts",
+        "lib.es2017.typedarrays.d.ts",
+        "lib.es2020.number.d.ts",
+        "lib.es2025.regexp.d.ts",
+        "lib.es2019.object.d.ts",
+        "lib.decorators.legacy.d.ts",
+        "lib.es2015.collection.d.ts",
+        "lib.es2015.promise.d.ts",
+        "lib.es2015.proxy.d.ts",
+        "lib.es2015.symbol.d.ts",
+        "lib.es2016.array.include.d.ts",
+        "lib.es2017.date.d.ts",
+        "lib.es2017.string.d.ts",
+        "lib.es2019.array.d.ts",
+        "lib.es2020.date.d.ts",
+        "lib.es2020.promise.d.ts",
+        "lib.es2020.string.d.ts",
+        "lib.es2021.promise.d.ts",
+        "lib.es2021.string.d.ts",
+        "lib.es2022.error.d.ts",
+        "lib.es2024.arraybuffer.d.ts",
+        "lib.es2025.collection.d.ts",
+        "lib.es2026.collection.d.ts",
+        "lib.es2026.iterator.d.ts",
+        "lib.es2026.typedarrays.d.ts",
+        "lib.esnext.date.d.ts",
+        "lib.esnext.promise.d.ts",
+        "lib.es2015.core.d.ts",
+        "lib.es2018.promise.d.ts",
+        "lib.es2019.string.d.ts",
+        "lib.es2020.sharedmemory.d.ts",
+        "lib.es2022.array.d.ts",
+        "lib.es2023.array.d.ts",
+        "lib.es2024.promise.d.ts",
+        "lib.es2024.sharedmemory.d.ts",
+        "lib.es2024.string.d.ts",
+        "lib.es2025.promise.d.ts",
+        "lib.es2026.array.d.ts",
+        "lib.esnext.sharedmemory.d.ts",
     ];
 
     private static readonly OracleFixture[] OracleFixtures =
@@ -174,6 +217,27 @@ internal static class Program
         Fixture("type-alias-export", "export type Name = string | number;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("type-alias-declare", "declare type Id = string;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("declaration-asi", "declare function f(): void\ndeclare function g(): void", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("block-statement", "{}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("block-statements", "{ const x = 1; x + 2; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("if-statement", "if (1);", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("if-else", "if (a) b(); else c();", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("if-else-if", "if (a) b(); else if (c) d(); else ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("return-empty-in-function", "function f() { return; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("return-asi", "function f() { return\n1; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("try-catch", "try { throw 1; } catch (e) { e; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("try-finally", "try { work(); } finally { cleanup(); }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("try-catch-finally", "try { } catch { } finally { }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("throw-statement", "throw error;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("throw-asi", "throw\n1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("switch-statement", "switch (x) { case 1: break; default: ; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("switch-empty", "switch (x) {}", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("with-statement", "with (obj) statement;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("debugger-statement", "debugger;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("break-statement", "while (1) { break; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("continue-statement", "for (;;) { continue; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("labeled-break", "outer: while (1) { break outer; }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("nested-statements", "function f(a) { if (a) { return 1; } else { return 0; } }", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("arrow-block-if", "const f = (x: number) => { if (x) { return 1; } return 0; };", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static readonly OracleFixture[] PendingOracleFixtures =
@@ -181,8 +245,6 @@ internal static class Program
         Fixture("forced-await", "await;", CoreScriptKind.TS, "/oracle/input.ts", force: true),
         Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js"),
         Fixture("jsdoc-see", "/** @see x */\n;", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("block-statement", "{}", CoreScriptKind.TS, "/oracle/input.ts"),
-        Fixture("if-statement", "if (1);", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("computed-binding", "const { [key]: value } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-default", "export default 1;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("export-equals", "export = value;", CoreScriptKind.TS, "/oracle/input.ts"),
@@ -293,6 +355,7 @@ internal static class Program
         VerifyImportsExportsAndLoops(checks);
         VerifyExpandedMainlineExpressions(checks);
         VerifyDeclarationsAndArrowBodies(checks);
+        VerifyIntegratedStatements(checks);
         VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
@@ -1075,6 +1138,162 @@ internal static class Program
             checks.Equal(Kind.Block, arrowNode.Body!.Kind, label + " body parsed without delegate fallback");
             CheckTree(file, checks, label);
         }
+    }
+
+    private static void VerifyIntegratedStatements(Checks checks)
+    {
+        SourceFile blockFile = ParseNamed("block-statement");
+        var block = (Block)blockFile.Statements!.Nodes![0];
+        checks.Equal(Kind.Block, block.Kind, "block statement kind");
+        checks.Equal(new TextRange(0, 2), block.Loc, "block statement range");
+        checks.True(!block.MultiLine, "single-line block flag");
+        checks.Null(block.Statements!.Nodes, "empty block statements nil slice");
+        CheckTree(blockFile, checks, "block-statement");
+
+        SourceFile nestedBlockFile = ParseNamed("block-statements");
+        var nestedBlock = (Block)nestedBlockFile.Statements!.Nodes![0];
+        checks.Equal(2, nestedBlock.Statements!.Nodes!.Length, "block statement count");
+        checks.Equal(Kind.VariableStatement, nestedBlock.Statements.Nodes[0].Kind, "block variable statement kind");
+        checks.Equal(Kind.ExpressionStatement, nestedBlock.Statements.Nodes[1].Kind, "block expression statement kind");
+        checks.Equal(Kind.BinaryExpression, ((ExpressionStatement)nestedBlock.Statements.Nodes[1]).Expression!.Kind, "block expression kind");
+        CheckTree(nestedBlockFile, checks, "block-statements");
+
+        SourceFile ifFile = ParseNamed("if-statement");
+        var ifStatement = (IfStatement)ifFile.Statements!.Nodes![0];
+        checks.Equal(Kind.IfStatement, ifStatement.Kind, "if statement kind");
+        checks.Equal(Kind.NumericLiteral, ifStatement.Expression!.Kind, "if condition kind");
+        checks.Equal(Kind.EmptyStatement, ifStatement.ThenStatement!.Kind, "if then statement kind");
+        checks.Null(ifStatement.ElseStatement, "if statement without else");
+        checks.Equal(new TextRange(0, 7), ifStatement.Loc, "if statement range");
+        CheckTree(ifFile, checks, "if-statement");
+
+        SourceFile ifElseFile = ParseNamed("if-else");
+        var ifElse = (IfStatement)ifElseFile.Statements!.Nodes![0];
+        checks.Equal(Kind.ExpressionStatement, ifElse.ThenStatement!.Kind, "if else then statement kind");
+        checks.Equal(Kind.CallExpression, ((ExpressionStatement)ifElse.ThenStatement).Expression!.Kind, "if else then expression kind");
+        checks.Equal(Kind.ExpressionStatement, ifElse.ElseStatement!.Kind, "if else else statement kind");
+        checks.Equal(Kind.CallExpression, ((ExpressionStatement)ifElse.ElseStatement).Expression!.Kind, "if else else expression kind");
+        CheckTree(ifElseFile, checks, "if-else");
+
+        SourceFile chainFile = ParseNamed("if-else-if");
+        var firstIf = (IfStatement)chainFile.Statements!.Nodes![0];
+        var secondIf = (IfStatement)firstIf.ElseStatement!;
+        checks.Equal(Kind.IfStatement, secondIf.Kind, "else-if nested statement kind");
+        checks.Equal(Kind.EmptyStatement, secondIf.ElseStatement!.Kind, "else-if final else kind");
+        CheckTree(chainFile, checks, "if-else-if");
+
+        SourceFile emptyReturnFile = ParseNamed("return-empty-in-function");
+        var emptyReturnBody = (Block)((FunctionDeclaration)emptyReturnFile.Statements!.Nodes![0]).Body!;
+        var emptyReturn = (ReturnStatement)emptyReturnBody.Statements!.Nodes![0];
+        checks.Equal(Kind.ReturnStatement, emptyReturn.Kind, "empty return statement kind");
+        checks.Null(emptyReturn.Expression, "empty return has no expression");
+        CheckTree(emptyReturnFile, checks, "return-empty-in-function");
+
+        SourceFile asiReturnFile = ParseNamed("return-asi");
+        var asiReturnBody = (Block)((FunctionDeclaration)asiReturnFile.Statements!.Nodes![0]).Body!;
+        checks.Equal(2, asiReturnBody.Statements!.Nodes!.Length, "return asi splits following statement");
+        checks.Null(((ReturnStatement)asiReturnBody.Statements.Nodes[0]).Expression, "return asi expression absent");
+        checks.Equal(Kind.ExpressionStatement, asiReturnBody.Statements.Nodes[1].Kind, "return asi next statement kind");
+        CheckTree(asiReturnFile, checks, "return-asi");
+
+        SourceFile tryCatchFile = ParseNamed("try-catch");
+        var tryCatch = (TryStatement)tryCatchFile.Statements!.Nodes![0];
+        checks.Equal(Kind.TryStatement, tryCatch.Kind, "try catch statement kind");
+        checks.Equal(Kind.Block, tryCatch.TryBlock!.Kind, "try catch try block kind");
+        var catchClause = (CatchClause)tryCatch.CatchClause!;
+        checks.Equal(Kind.CatchClause, catchClause.Kind, "catch clause kind");
+        checks.Equal("e", ((Identifier)((VariableDeclaration)catchClause.VariableDeclaration!).Name!).Text, "catch binding name");
+        checks.Equal(Kind.ThrowStatement, ((Block)tryCatch.TryBlock).Statements!.Nodes![0].Kind, "try block throw kind");
+        checks.Equal(Kind.ExpressionStatement, ((Block)catchClause.Block!).Statements!.Nodes![0].Kind, "catch block statement kind");
+        checks.Null(tryCatch.FinallyBlock, "try catch has no finally block");
+        CheckTree(tryCatchFile, checks, "try-catch");
+
+        SourceFile tryFinallyFile = ParseNamed("try-finally");
+        var tryFinally = (TryStatement)tryFinallyFile.Statements!.Nodes![0];
+        checks.Null(tryFinally.CatchClause, "try finally has no catch clause");
+        checks.Equal(Kind.Block, tryFinally.FinallyBlock!.Kind, "try finally block kind");
+        CheckTree(tryFinallyFile, checks, "try-finally");
+
+        SourceFile fullTryFile = ParseNamed("try-catch-finally");
+        var fullTry = (TryStatement)fullTryFile.Statements!.Nodes![0];
+        checks.True(fullTry.CatchClause is not null, "try catch finally has catch clause");
+        checks.Null(((CatchClause)fullTry.CatchClause!).VariableDeclaration, "optional catch binding declaration");
+        checks.True(fullTry.FinallyBlock is not null, "try catch finally has finally block");
+        CheckTree(fullTryFile, checks, "try-catch-finally");
+
+        SourceFile throwFile = ParseNamed("throw-statement");
+        var throwStatement = (ThrowStatement)throwFile.Statements!.Nodes![0];
+        checks.Equal("error", ((Identifier)throwStatement.Expression!).Text, "throw expression name");
+        CheckTree(throwFile, checks, "throw-statement");
+
+        SourceFile throwAsiFile = ParseNamed("throw-asi");
+        var throwAsi = (ThrowStatement)throwAsiFile.Statements!.Nodes![0];
+        checks.Equal(Kind.Identifier, throwAsi.Expression!.Kind, "throw asi creates missing identifier");
+        checks.Equal(string.Empty, ((Identifier)throwAsi.Expression).Text, "throw asi missing identifier text");
+        checks.Equal(2, throwAsiFile.Statements.Nodes!.Length, "throw asi retains following statement");
+        CheckTree(throwAsiFile, checks, "throw-asi");
+
+        SourceFile switchFile = ParseNamed("switch-statement");
+        var switchStatement = (SwitchStatement)switchFile.Statements!.Nodes![0];
+        checks.Equal("x", ((Identifier)switchStatement.Expression!).Text, "switch expression name");
+        var caseBlock = (CaseBlock)switchStatement.CaseBlock!;
+        checks.Equal(2, caseBlock.Clauses!.Nodes!.Length, "switch clause count");
+        var caseClause = (CaseClause)caseBlock.Clauses.Nodes[0];
+        checks.Equal(Kind.CaseClause, caseClause.Kind, "switch case clause kind");
+        checks.Equal(Kind.BreakStatement, caseClause.Statements!.Nodes![0].Kind, "case clause statement kind");
+        checks.Equal(Kind.DefaultClause, caseBlock.Clauses.Nodes[1].Kind, "switch default clause kind");
+        CheckTree(switchFile, checks, "switch-statement");
+
+        SourceFile emptySwitchFile = ParseNamed("switch-empty");
+        var emptySwitch = (SwitchStatement)emptySwitchFile.Statements!.Nodes![0];
+        checks.Null(((CaseBlock)emptySwitch.CaseBlock!).Clauses!.Nodes, "empty switch clauses nil slice");
+        CheckTree(emptySwitchFile, checks, "switch-empty");
+
+        SourceFile withFile = ParseNamed("with-statement");
+        var withStatement = (WithStatement)withFile.Statements!.Nodes![0];
+        checks.Equal("obj", ((Identifier)withStatement.Expression!).Text, "with expression name");
+        checks.Equal(Kind.ExpressionStatement, withStatement.Statement!.Kind, "with embedded statement kind");
+        checks.Equal("statement", ((Identifier)((ExpressionStatement)withStatement.Statement).Expression!).Text, "with embedded expression name");
+        CheckTree(withFile, checks, "with-statement");
+
+        SourceFile debuggerFile = ParseNamed("debugger-statement");
+        checks.Equal(Kind.DebuggerStatement, debuggerFile.Statements!.Nodes![0].Kind, "debugger statement kind");
+        CheckTree(debuggerFile, checks, "debugger-statement");
+
+        SourceFile breakFile = ParseNamed("break-statement");
+        var breakLoop = (WhileStatement)breakFile.Statements!.Nodes![0];
+        var breakStatement = (BreakStatement)((Block)breakLoop.Statement!).Statements!.Nodes![0];
+        checks.Null(breakStatement.Label, "unlabeled break has no label");
+        CheckTree(breakFile, checks, "break-statement");
+
+        SourceFile continueFile = ParseNamed("continue-statement");
+        var continueLoop = (ForStatement)continueFile.Statements!.Nodes![0];
+        var continueStatement = (ContinueStatement)((Block)continueLoop.Statement!).Statements!.Nodes![0];
+        checks.Null(continueStatement.Label, "unlabeled continue has no label");
+        CheckTree(continueFile, checks, "continue-statement");
+
+        SourceFile labeledFile = ParseNamed("labeled-break");
+        var labeled = (LabeledStatement)labeledFile.Statements!.Nodes![0];
+        checks.Equal("outer", ((Identifier)labeled.Label!).Text, "labeled statement label");
+        var labeledWhile = (WhileStatement)labeled.Statement!;
+        var labeledBreak = (BreakStatement)((Block)labeledWhile.Statement!).Statements!.Nodes![0];
+        checks.Equal("outer", ((Identifier)labeledBreak.Label!).Text, "labeled break target");
+        CheckTree(labeledFile, checks, "labeled-break");
+
+        SourceFile nestedFile = ParseNamed("nested-statements");
+        var nestedBody = (Block)((FunctionDeclaration)nestedFile.Statements!.Nodes![0]).Body!;
+        var bodyIf = (IfStatement)nestedBody.Statements!.Nodes![0];
+        checks.Equal(Kind.ReturnStatement, ((Block)bodyIf.ThenStatement!).Statements!.Nodes![0].Kind, "nested if then return kind");
+        checks.Equal(Kind.ReturnStatement, ((Block)bodyIf.ElseStatement!).Statements!.Nodes![0].Kind, "nested if else return kind");
+        CheckTree(nestedFile, checks, "nested-statements");
+
+        SourceFile arrowIfFile = ParseNamed("arrow-block-if");
+        var arrowVar = (VariableStatement)arrowIfFile.Statements!.Nodes![0];
+        var arrowInit = (VariableDeclaration)((VariableDeclarationList)arrowVar.DeclarationList!).Declarations!.Nodes![0];
+        var arrowBody = (Block)((ArrowFunction)arrowInit.Initializer!).Body!;
+        checks.Equal(Kind.IfStatement, arrowBody.Statements!.Nodes![0].Kind, "arrow block if statement kind");
+        checks.Equal(Kind.ReturnStatement, arrowBody.Statements.Nodes![1].Kind, "arrow block trailing return kind");
+        CheckTree(arrowIfFile, checks, "arrow-block-if");
     }
 
     private static void VerifyExplicitUnsupportedPaths(Checks checks)
