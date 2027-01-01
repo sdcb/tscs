@@ -78,6 +78,13 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   property assignment targets, and mixed logical expressions; and IIFE function/arrow
   files covering argument-first evaluation, parenthesized invocation, nested scopes,
   conditional arrow bodies, and return-flow propagation against the Go oracle.
+- Real TSX files covering nested and self-closing JSX elements, fragments, member tag
+  names, string/expression/shorthand attributes, hyphenated and namespaced attribute
+  names, spread attributes, expression children, and duplicate plain/namespaced/shorthand
+  attribute diagnostics. The Go oracle parses the TSX source with `ScriptKindTSX`; the C#
+  side builds equivalent production `NodeFactory` AST nodes with TSX source metadata and
+  compares declaration slots, object-literal attribute symbols, member tables, identifier
+  flow slots, duplicate diagnostics, and repeated-bind stability.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

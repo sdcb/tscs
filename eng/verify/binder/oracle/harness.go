@@ -1623,7 +1623,20 @@ func writeBoundFile(w io.Writer, label, text string) {
 }
 
 func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceFileParseOptions) {
-	file := parser.ParseSourceFile(opts, text, core.ScriptKindTS)
+	writeBoundFileWithScriptKind(w, label, text, opts, core.ScriptKindTS)
+}
+
+func writeBoundTsxFile(w io.Writer, label, text string) {
+	writeBoundFileWithScriptKind(w, label, text, ast.SourceFileParseOptions{}, core.ScriptKindTSX)
+}
+
+func writeBoundFileWithScriptKind(
+	w io.Writer,
+	label, text string,
+	opts ast.SourceFileParseOptions,
+	scriptKind core.ScriptKind,
+) {
+	file := parser.ParseSourceFile(opts, text, scriptKind)
 	BindSourceFile(file)
 	symbolCountAfterFirstBind := file.SymbolCount
 	diagnosticCountAfterFirstBind := len(file.BindDiagnostics())
@@ -2217,5 +2230,23 @@ func writeBoundFiles(w io.Writer) {
 			"  })();\n"+
 			"  return first + second;\n"+
 			"}",
+	)
+	writeBoundTsxFile(
+		w,
+		"jsx-attributes-and-tree",
+		"const value = 1;\n"+
+			"const props = { title: value };\n"+
+			"const more = props;\n"+
+			"const view = <Panel title=\"Hi\" data-id={value} xml:lang=\"en\" {...props} {...more} flag><Child item={value} />{value}<></></Panel>;\n"+
+			"const widget = <Widget />;\n"+
+			"const member = <Ns.Panel enabled />;\n"+
+			"const namespacedTag = <svg:path fill=\"none\" />;\n"+
+			"const thisTag = <this.Panel enabled />;\n"+
+			"const fragment = <><Child /></>;",
+	)
+	writeBoundTsxFile(
+		w,
+		"jsx-duplicate-attributes",
+		"const duplicate = <Panel title=\"a\" title=\"b\" xml:lang=\"en\" xml:lang=\"fr\" flag flag />;",
 	)
 }

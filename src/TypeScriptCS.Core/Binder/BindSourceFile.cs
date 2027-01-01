@@ -305,9 +305,21 @@ internal sealed partial class Binder
                 break;
 
             case Kind.JSTypeAliasDeclaration:
+                // Top-level JSTypeAliasDeclaration nodes are processed in bindContainer.
+                if (BlockScopeContainer is null || BlockScopeContainer.Kind != Kind.SourceFile)
+                {
+                    BindBlockScopedDeclaration(node, SymbolFlags.TypeAlias, SymbolFlags.TypeAliasExcludes);
+                }
+
+                break;
+
             case Kind.JsxAttributes:
+                BindJsxAttributes(node);
+                break;
+
             case Kind.JsxAttribute:
-                throw new NotSupportedException($"Binder dispatch for {node.Kind} is not yet ported.");
+                BindJsxAttribute(node, SymbolFlags.Property, SymbolFlags.PropertyExcludes);
+                break;
         }
 
         var thisNodeOrAnySubnodesHasError = (node.Flags & NodeFlags.ThisNodeHasError) != 0;

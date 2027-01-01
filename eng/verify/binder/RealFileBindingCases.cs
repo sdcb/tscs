@@ -707,6 +707,14 @@ internal static partial class Program
             return new FlowFixtureParser(_factory, text).ParseSourceFile();
         }
 
+        private SourceFile BuildTsxFile(string text)
+        {
+            var file = new FlowFixtureParser(_factory, text, allowJsx: true).ParseSourceFile();
+            file.ScriptKind = ScriptKind.TSX;
+            file.LanguageVariant = LanguageVariant.JSX;
+            return file;
+        }
+
         private static string BoundFlowText(FlowNode? flow)
         {
             return flow is null ? "-" : ((uint)flow.Flags).ToString(CultureInfo.InvariantCulture);
@@ -1395,6 +1403,20 @@ internal static partial class Program
                 "iife-flow",
                 BuildControlFlowFile(iifeText),
                 iifeText);
+            const string jsxText =
+                "const value = 1;\n" +
+                "const props = { title: value };\n" +
+                "const more = props;\n" +
+                "const view = <Panel title=\"Hi\" data-id={value} xml:lang=\"en\" {...props} {...more} flag><Child item={value} />{value}<></></Panel>;\n" +
+                "const widget = <Widget />;\n" +
+                "const member = <Ns.Panel enabled />;\n" +
+                "const namespacedTag = <svg:path fill=\"none\" />;\n" +
+                "const thisTag = <this.Panel enabled />;\n" +
+                "const fragment = <><Child /></>;";
+            WriteBoundFile("jsx-attributes-and-tree", BuildTsxFile(jsxText), jsxText);
+            const string jsxErrorText =
+                "const duplicate = <Panel title=\"a\" title=\"b\" xml:lang=\"en\" xml:lang=\"fr\" flag flag />;";
+            WriteBoundFile("jsx-duplicate-attributes", BuildTsxFile(jsxErrorText), jsxErrorText);
         }
     }
 
@@ -1402,12 +1424,14 @@ internal static partial class Program
     {
         private readonly NodeFactory _factory;
         private readonly string _text;
+        private readonly bool _allowJsx;
         private int _cursor;
 
-        internal FlowFixtureParser(NodeFactory factory, string text)
+        internal FlowFixtureParser(NodeFactory factory, string text, bool allowJsx = false)
         {
             _factory = factory;
             _text = text;
+            _allowJsx = allowJsx;
         }
 
         private static void SetLocation(Node node, int pos, int end)
@@ -1576,6 +1600,11 @@ internal static partial class Program
                 return ParseArrayLiteralExpression();
             }
 
+            if (_allowJsx && Peek("<"))
+            {
+                return ParseJsxElementOrSelfClosingElementOrFragment();
+            }
+
             if (Peek("("))
             {
                 if (LooksLikeParenthesizedArrow())
@@ -1635,6 +1664,11 @@ internal static partial class Program
                 }
 
                 return expressionNode;
+            }
+
+            if (_cursor < _text.Length && (_text[_cursor] == '"' || _text[_cursor] == '\''))
+            {
+                return ParseStringLiteral();
             }
 
             return _cursor < _text.Length && char.IsDigit(_text[_cursor])
@@ -1986,6 +2020,326 @@ internal static partial class Program
             }
 
             return call;
+        }
+
+        private Node ParseStringLiteral()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            var quote = _text[_cursor];
+            _cursor++;
+            while (_cursor < _text.Length && _text[_cursor] != quote)
+            {
+                if (_text[_cursor] == '\\' && _cursor + 1 < _text.Length)
+                {
+                    _cursor += 2;
+                }
+                else
+                {
+                    _cursor++;
+                }
+            }
+
+            if (_cursor >= _text.Length)
+            {
+                throw new InvalidOperationException("Unterminated string literal in flow fixture.");
+            }
+
+            var content = _text[(start + 1).._cursor];
+            _cursor++;
+            var literal = _factory.NewStringLiteral(content, TokenFlags.None);
+            SetLocation(literal, start, _cursor);
+            return literal;
+        }
+
+        private Node ParseJsxElementOrSelfClosingElementOrFragment()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            Expect("<");
+            if (TryConsume(">"))
+            {
+                var openingFragment = _factory.NewJsxOpeningFragment();
+                SetLocation(openingFragment, start, _cursor);
+                var fragmentChildren = ParseJsxChildren();
+                var closingStart = _cursor;
+                Expect("</");
+                Expect(">");
+                var closingFragment = _factory.NewJsxClosingFragment();
+                SetLocation(closingFragment, closingStart, _cursor);
+                var fragment = _factory.NewJsxFragment(openingFragment, fragmentChildren, closingFragment);
+                SetLocation(fragment, start, _cursor);
+                openingFragment.Parent = fragment;
+                closingFragment.Parent = fragment;
+                foreach (var child in fragmentChildren.Nodes ?? [])
+                {
+                    child.Parent = fragment;
+                }
+
+                return fragment;
+            }
+
+            var tagName = ParseJsxElementName();
+            var attributes = ParseJsxAttributes();
+            if (TryConsume("/>"))
+            {
+                var selfClosing = _factory.NewJsxSelfClosingElement(tagName, null, attributes);
+                SetLocation(selfClosing, start, _cursor);
+                tagName.Parent = selfClosing;
+                attributes.Parent = selfClosing;
+                return selfClosing;
+            }
+
+            Expect(">");
+            var openingElement = _factory.NewJsxOpeningElement(tagName, null, attributes);
+            SetLocation(openingElement, start, _cursor);
+            tagName.Parent = openingElement;
+            attributes.Parent = openingElement;
+            var children = ParseJsxChildren();
+            var closingElementStart = _cursor;
+            Expect("</");
+            var closingTagName = ParseJsxElementName();
+            Expect(">");
+            var closingElement = _factory.NewJsxClosingElement(closingTagName);
+            SetLocation(closingElement, closingElementStart, _cursor);
+            closingTagName.Parent = closingElement;
+            var element = _factory.NewJsxElement(openingElement, children, closingElement);
+            SetLocation(element, start, _cursor);
+            openingElement.Parent = element;
+            closingElement.Parent = element;
+            foreach (var child in children.Nodes ?? [])
+            {
+                child.Parent = element;
+            }
+
+            return element;
+        }
+
+        private NodeList ParseJsxChildren()
+        {
+            var start = _cursor;
+            var children = new List<Node>();
+            while (!Peek("</"))
+            {
+                SkipTrivia();
+                if (Peek("</"))
+                {
+                    break;
+                }
+
+                if (Peek("{"))
+                {
+                    children.Add(ParseJsxExpression(true));
+                }
+                else if (Peek("<"))
+                {
+                    children.Add(ParseJsxElementOrSelfClosingElementOrFragment());
+                }
+                else
+                {
+                    throw new InvalidOperationException("Unsupported JSX text in flow fixture.");
+                }
+            }
+
+            var list = _factory.NewNodeList(children.Count == 0 ? null : children.ToArray());
+            list.Loc = new TextRange(start, _cursor);
+            return list;
+        }
+
+        private Node ParseJsxExpression(bool allowSpread)
+        {
+            var start = _cursor;
+            Expect("{");
+            Node? dotDotDotToken = null;
+            if (allowSpread && TryConsume("..."))
+            {
+                dotDotDotToken = _factory.NewToken(Kind.DotDotDotToken);
+                SetLocation(dotDotDotToken, _cursor - 3, _cursor);
+            }
+
+            Node? expression = null;
+            if (!Peek("}"))
+            {
+                expression = ParseExpression();
+            }
+
+            SkipTrivia();
+            Expect("}");
+            var jsxExpression = _factory.NewJsxExpression(dotDotDotToken, expression);
+            SetLocation(jsxExpression, start, _cursor);
+            if (dotDotDotToken is not null)
+            {
+                dotDotDotToken.Parent = jsxExpression;
+            }
+
+            if (expression is not null)
+            {
+                expression.Parent = jsxExpression;
+            }
+
+            return jsxExpression;
+        }
+
+        private Node ParseJsxElementName()
+        {
+            var initial = ParseJsxTagName();
+            if (initial.Kind == Kind.JsxNamespacedName)
+            {
+                return initial;
+            }
+
+            var expression = initial;
+            while (Peek(".") && !Peek("..."))
+            {
+                Expect(".");
+                var name = ParseJsxIdentifier();
+                var access = _factory.NewPropertyAccessExpression(expression, null, name, NodeFlags.None);
+                SetLocation(access, expression.Pos(), name.End());
+                expression.Parent = access;
+                name.Parent = access;
+                expression = access;
+            }
+
+            return expression;
+        }
+
+        private Node ParseJsxTagName()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (PeekKeyword("this"))
+            {
+                Expect("this");
+                var keyword = _factory.NewKeywordExpression(Kind.ThisKeyword);
+                SetLocation(keyword, start, _cursor);
+                return keyword;
+            }
+
+            var first = ParseJsxIdentifier();
+            if (TryConsume(":"))
+            {
+                var second = ParseJsxIdentifier();
+                var namespaced = _factory.NewJsxNamespacedName(first, second);
+                SetLocation(namespaced, start, second.End());
+                first.Parent = namespaced;
+                second.Parent = namespaced;
+                return namespaced;
+            }
+
+            return first;
+        }
+
+        private Node ParseJsxIdentifier()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (start >= _text.Length ||
+                (!char.IsLetter(_text[start]) && _text[start] != '_' && _text[start] != '$'))
+            {
+                throw new InvalidOperationException("Expected JSX identifier in flow fixture.");
+            }
+
+            _cursor++;
+            while (_cursor < _text.Length &&
+                (char.IsLetterOrDigit(_text[_cursor]) ||
+                    _text[_cursor] is '_' or '$' or '-'))
+            {
+                _cursor++;
+            }
+
+            var identifier = _factory.NewIdentifier(_text[start.._cursor]);
+            SetLocation(identifier, start, _cursor);
+            return identifier;
+        }
+
+        private Node ParseJsxAttributes()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            var properties = new List<Node>();
+            while (!Peek("/>") && !Peek(">"))
+            {
+                properties.Add(ParseJsxAttribute());
+            }
+
+            var list = _factory.NewNodeList(properties.Count == 0 ? null : properties.ToArray());
+            list.Loc = new TextRange(start, _cursor);
+            var attributes = _factory.NewJsxAttributes(list);
+            SetLocation(attributes, start, _cursor);
+            foreach (var property in properties)
+            {
+                property.Parent = attributes;
+            }
+
+            return attributes;
+        }
+
+        private Node ParseJsxAttribute()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (Peek("{"))
+            {
+                Expect("{");
+                Expect("...");
+                var expression = ParseExpression();
+                SkipTrivia();
+                Expect("}");
+                var spread = _factory.NewJsxSpreadAttribute(expression);
+                SetLocation(spread, start, _cursor);
+                expression.Parent = spread;
+                return spread;
+            }
+
+            var name = ParseJsxAttributeName();
+            Node? initializer = null;
+            if (TryConsume("="))
+            {
+                if (Peek("{"))
+                {
+                    initializer = ParseJsxExpression(false);
+                }
+                else if (Peek("<"))
+                {
+                    initializer = ParseJsxElementOrSelfClosingElementOrFragment();
+                }
+                else if (_cursor < _text.Length && (_text[_cursor] == '"' || _text[_cursor] == '\''))
+                {
+                    initializer = ParseStringLiteral();
+                }
+                else
+                {
+                    throw new InvalidOperationException("Expected JSX attribute value in flow fixture.");
+                }
+            }
+
+            var attribute = _factory.NewJsxAttribute(name, initializer);
+            SetLocation(attribute, start, initializer?.End() ?? name.End());
+            name.Parent = attribute;
+            if (initializer is not null)
+            {
+                initializer.Parent = attribute;
+            }
+
+            return attribute;
+        }
+
+        private Node ParseJsxAttributeName()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            var first = ParseJsxIdentifier();
+            if (TryConsume(":"))
+            {
+                var second = ParseJsxIdentifier();
+                var namespaced = _factory.NewJsxNamespacedName(first, second);
+                SetLocation(namespaced, start, second.End());
+                first.Parent = namespaced;
+                second.Parent = namespaced;
+                return namespaced;
+            }
+
+            return first;
         }
 
         private Node ParseVariableDeclarationList(out NodeFlags flags)
