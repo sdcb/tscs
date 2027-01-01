@@ -1591,6 +1591,16 @@ func boundSymbolText(symbol *ast.Symbol) string {
 	)
 }
 
+func boundDeclarationNameText(name *ast.Node) string {
+	if name == nil {
+		return "-"
+	}
+	if name.Kind == ast.KindComputedPropertyName {
+		return "computed:" + boundDeclarationNameText(name.Expression())
+	}
+	return binderHex(name.Text())
+}
+
 func boundChainText(file *ast.SourceFile) string {
 	var parts []string
 	for current := file.AsNode(); current != nil; {
@@ -1724,10 +1734,7 @@ func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceF
 			return
 		}
 		if node.DeclarationData() != nil {
-			nameText := "-"
-			if name := ast.GetNameOfDeclaration(node); name != nil {
-				nameText = binderHex(name.Text())
-			}
+			nameText := boundDeclarationNameText(ast.GetNameOfDeclaration(node))
 			flowText := "-"
 			if flowData := node.FlowNodeData(); flowData != nil {
 				flowText = boundFlowText(flowData.FlowNode)
@@ -2052,5 +2059,78 @@ func writeBoundFiles(w io.Writer) {
 			"    return 2;\n"+
 			"  }\n"+
 			"}",
+	)
+	writeBoundFile(
+		w,
+		"object-members-flow",
+		"var shorthand = 0;\n"+
+			"var key = 1;\n"+
+			"const model = {\n"+
+			"  count: 1,\n"+
+			"  shorthand,\n"+
+			"  [key]: 2,\n"+
+			"  handler: function (value) {\n"+
+			"    return value;\n"+
+			"  },\n"+
+			"  method(arg) {\n"+
+			"    var local = arg;\n"+
+			"    return local;\n"+
+			"  },\n"+
+			"  [key]() {\n"+
+			"    return this.count;\n"+
+			"  },\n"+
+			"  get current() {\n"+
+			"    return this.count;\n"+
+			"  },\n"+
+			"  set current(next) {\n"+
+			"    this.count = next;\n"+
+			"  }\n"+
+			"};",
+	)
+	writeBoundFile(
+		w,
+		"function-expressions-flow",
+		"const anonymous = function (value) {\n"+
+			"  var local = value;\n"+
+			"  return local;\n"+
+			"};\n"+
+			"const named = function inner(value) {\n"+
+			"  return value;\n"+
+			"};\n"+
+			"const arrowBlock = (value) => {\n"+
+			"  var local = value;\n"+
+			"  return local;\n"+
+			"};\n"+
+			"const arrowExpr = value => value;",
+	)
+	writeBoundFile(
+		w,
+		"enum-members",
+		"enum Color {\n"+
+			"  Red,\n"+
+			"  Green = 2,\n"+
+			"  Blue = Green\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"type-members-and-types",
+		"interface Shape {\n"+
+			"  value: any;\n"+
+			"  optional?: any;\n"+
+			"  method?(): any;\n"+
+			"  (arg: any): any;\n"+
+			"  new (arg: any): any;\n"+
+			"  [key: string]: any;\n"+
+			"}\n"+
+			"type Literal = {\n"+
+			"  item: any;\n"+
+			"  run(): any;\n"+
+			"};\n"+
+			"type Callable = (arg: any) => any;\n"+
+			"type Constructable = new (arg: any) => any;\n"+
+			"type Mapped = {\n"+
+			"  [K in any]: any;\n"+
+			"};",
 	)
 }

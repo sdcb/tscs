@@ -63,6 +63,12 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
 - Anonymous and named class expressions, local classes inside function-block scopes,
   class-expression member flow slots, duplicate private members, duplicate accessors,
   and explicit static `prototype` conflict diagnostics compare against Go's binder.
+- Object literals with normal/shorthand/computed properties, methods, accessors, and
+  nested function expressions; anonymous and named function expressions; block- and
+  expression-bodied arrow functions; enum members; and real type-node files containing
+  interfaces, type literals, call/construct/index/method/property signatures, function and
+  constructor types, and mapped types compare declaration slots, symbol tables, locals,
+  private/computed names, and flow graphs with the Go oracle.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

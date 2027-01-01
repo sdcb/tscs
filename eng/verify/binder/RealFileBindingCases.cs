@@ -748,6 +748,21 @@ internal static partial class Program
                 "members=" + BoundLocalsText(symbol.Members()));
         }
 
+        private static string BoundDeclarationNameText(Node? name)
+        {
+            if (name is null)
+            {
+                return "-";
+            }
+
+            if (name.Kind == Kind.ComputedPropertyName)
+            {
+                return "computed:" + BoundDeclarationNameText(((ComputedPropertyName)name).Expression);
+            }
+
+            return BinderHex(NodeAccessors.Text(name));
+        }
+
         private static string BoundChainText(SourceFile file)
         {
             var parts = new List<string>();
@@ -921,7 +936,7 @@ internal static partial class Program
                 if (NodeAccessors.DeclarationData(node) is not null)
                 {
                     var name = Binder.GetNameOfDeclaration(node);
-                    var nameText = name is null ? "-" : BinderHex(NodeAccessors.Text(name));
+                    var nameText = BoundDeclarationNameText(name);
                     var flowData = NodeAccessors.FlowNodeData(node);
                     var flowText = flowData is null ? "-" : BoundFlowText(flowData.FlowNode);
                     Line(
@@ -1213,6 +1228,83 @@ internal static partial class Program
                 "class-conflicts",
                 BuildControlFlowFile(classConflictsText),
                 classConflictsText);
+            const string objectMembersText =
+                "var shorthand = 0;\n" +
+                "var key = 1;\n" +
+                "const model = {\n" +
+                "  count: 1,\n" +
+                "  shorthand,\n" +
+                "  [key]: 2,\n" +
+                "  handler: function (value) {\n" +
+                "    return value;\n" +
+                "  },\n" +
+                "  method(arg) {\n" +
+                "    var local = arg;\n" +
+                "    return local;\n" +
+                "  },\n" +
+                "  [key]() {\n" +
+                "    return this.count;\n" +
+                "  },\n" +
+                "  get current() {\n" +
+                "    return this.count;\n" +
+                "  },\n" +
+                "  set current(next) {\n" +
+                "    this.count = next;\n" +
+                "  }\n" +
+                "};";
+            WriteBoundFile(
+                "object-members-flow",
+                BuildControlFlowFile(objectMembersText),
+                objectMembersText);
+            const string functionExpressionsText =
+                "const anonymous = function (value) {\n" +
+                "  var local = value;\n" +
+                "  return local;\n" +
+                "};\n" +
+                "const named = function inner(value) {\n" +
+                "  return value;\n" +
+                "};\n" +
+                "const arrowBlock = (value) => {\n" +
+                "  var local = value;\n" +
+                "  return local;\n" +
+                "};\n" +
+                "const arrowExpr = value => value;";
+            WriteBoundFile(
+                "function-expressions-flow",
+                BuildControlFlowFile(functionExpressionsText),
+                functionExpressionsText);
+            const string enumMembersText =
+                "enum Color {\n" +
+                "  Red,\n" +
+                "  Green = 2,\n" +
+                "  Blue = Green\n" +
+                "}";
+            WriteBoundFile(
+                "enum-members",
+                BuildControlFlowFile(enumMembersText),
+                enumMembersText);
+            const string typeMembersText =
+                "interface Shape {\n" +
+                "  value: any;\n" +
+                "  optional?: any;\n" +
+                "  method?(): any;\n" +
+                "  (arg: any): any;\n" +
+                "  new (arg: any): any;\n" +
+                "  [key: string]: any;\n" +
+                "}\n" +
+                "type Literal = {\n" +
+                "  item: any;\n" +
+                "  run(): any;\n" +
+                "};\n" +
+                "type Callable = (arg: any) => any;\n" +
+                "type Constructable = new (arg: any) => any;\n" +
+                "type Mapped = {\n" +
+                "  [K in any]: any;\n" +
+                "};";
+            WriteBoundFile(
+                "type-members-and-types",
+                BuildControlFlowFile(typeMembersText),
+                typeMembersText);
         }
     }
 
@@ -1379,6 +1471,30 @@ internal static partial class Program
                 return ParseClassExpression();
             }
 
+            if (PeekKeyword("function"))
+            {
+                return ParseFunctionExpression();
+            }
+
+            if (Peek("{"))
+            {
+                return ParseObjectLiteralExpression();
+            }
+
+            if (Peek("("))
+            {
+                var start = _cursor;
+                var parameters = ParseParameters();
+                SkipTrivia();
+                var arrowStart = _cursor;
+                if (!TryConsume("=>"))
+                {
+                    throw new InvalidOperationException("Expected '=>' after flow arrow parameters.");
+                }
+
+                return FinishArrowFunction(parameters, start, arrowStart);
+            }
+
             if (PeekKeyword("new"))
             {
                 var start = _cursor;
@@ -1420,6 +1536,26 @@ internal static partial class Program
         private Node ParseExpression(int minPrecedence = 0)
         {
             var left = ParsePrimary();
+            if (minPrecedence <= 1)
+            {
+                SkipTrivia();
+                var arrowStart = _cursor;
+                if (TryConsume("=>"))
+                {
+                    if (left.Kind != Kind.Identifier)
+                    {
+                        throw new InvalidOperationException("Expected identifier parameter for simple flow arrow.");
+                    }
+
+                    var parameter = _factory.NewParameterDeclaration(null, null, left, null, null, null);
+                    SetLocation(parameter, left.Pos(), left.End());
+                    left.Parent = parameter;
+                    var parameterList = _factory.NewNodeList([parameter]);
+                    parameterList.Loc = new TextRange(left.Pos(), left.End());
+                    return FinishArrowFunction(parameterList, left.Pos(), arrowStart);
+                }
+            }
+
             while (true)
             {
                 SkipTrivia();
@@ -1646,6 +1782,24 @@ internal static partial class Program
             return ParseIdentifier();
         }
 
+        private Node ParsePropertyName()
+        {
+            SkipTrivia();
+            if (TryConsume("["))
+            {
+                var open = _cursor - 1;
+                var expression = ParseExpression();
+                var close = _cursor;
+                Expect("]");
+                var computed = _factory.NewComputedPropertyName(expression);
+                SetLocation(computed, open, _cursor);
+                expression.Parent = computed;
+                return computed;
+            }
+
+            return ParseMemberName();
+        }
+
         private ModifierList? ParseModifiers()
         {
             var start = _cursor;
@@ -1695,15 +1849,302 @@ internal static partial class Program
         {
             SkipTrivia();
             var start = _cursor;
-            if (!PeekKeyword("any"))
+            if (PeekKeyword("any") || PeekKeyword("string") || PeekKeyword("number"))
             {
-                throw new InvalidOperationException("Only 'any' type is supported in flow class fixture.");
+                Kind keywordKind;
+                string keywordText;
+                if (PeekKeyword("any"))
+                {
+                    keywordKind = Kind.AnyKeyword;
+                    keywordText = "any";
+                }
+                else if (PeekKeyword("string"))
+                {
+                    keywordKind = Kind.StringKeyword;
+                    keywordText = "string";
+                }
+                else
+                {
+                    keywordKind = Kind.NumberKeyword;
+                    keywordText = "number";
+                }
+
+                Expect(keywordText);
+                var type = _factory.NewKeywordTypeNode(keywordKind);
+                SetLocation(type, start, _cursor);
+                return type;
             }
 
-            Expect("any");
-            var type = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
-            SetLocation(type, start, _cursor);
-            return type;
+            if (Peek("("))
+            {
+                var parameters = ParseParameters();
+                SkipTrivia();
+                Expect("=>");
+                var returnType = ParseType();
+                var functionType = _factory.NewFunctionTypeNode(null, parameters, returnType);
+                SetLocation(functionType, start, returnType.End());
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = functionType;
+                }
+
+                returnType.Parent = functionType;
+                return functionType;
+            }
+
+            if (PeekKeyword("new"))
+            {
+                Expect("new");
+                var parameters = ParseParameters();
+                SkipTrivia();
+                Expect("=>");
+                var returnType = ParseType();
+                var constructorType = _factory.NewConstructorTypeNode(null, null, parameters, returnType);
+                SetLocation(constructorType, start, returnType.End());
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = constructorType;
+                }
+
+                returnType.Parent = constructorType;
+                return constructorType;
+            }
+
+            if (Peek("{"))
+            {
+                return ParseTypeLiteralOrMappedType();
+            }
+
+            throw new InvalidOperationException("Expected supported type in flow fixture.");
+        }
+
+        private Node ParseTypeLiteralOrMappedType()
+        {
+            var open = _cursor;
+            Expect("{");
+            SkipTrivia();
+            if (Peek("["))
+            {
+                var savedCursor = _cursor;
+                Expect("[");
+                SkipTrivia();
+                var parameterName = ParseIdentifier();
+                SkipTrivia();
+                if (PeekKeyword("in"))
+                {
+                    Expect("in");
+                    var constraint = ParseType();
+                    SkipTrivia();
+                    Expect("]");
+                    var typeParameter = _factory.NewTypeParameterDeclaration(
+                        null,
+                        parameterName,
+                        constraint,
+                        null,
+                        null);
+                    SetLocation(typeParameter, parameterName.Pos(), constraint.End());
+                    parameterName.Parent = typeParameter;
+                    constraint.Parent = typeParameter;
+                    SkipTrivia();
+                    Expect(":");
+                    var mappedType = ParseType();
+                    SkipTrivia();
+                    TryConsume(";");
+                    SkipTrivia();
+                    var mappedClose = _cursor;
+                    Expect("}");
+                    var mapped = _factory.NewMappedTypeNode(
+                        null,
+                        typeParameter,
+                        null,
+                        null,
+                        mappedType,
+                        null);
+                    SetLocation(mapped, open, mappedClose + 1);
+                    typeParameter.Parent = mapped;
+                    mappedType.Parent = mapped;
+                    return mapped;
+                }
+
+                _cursor = savedCursor;
+            }
+
+            var members = ParseTypeMembersUntilClose();
+            var close = _cursor;
+            Expect("}");
+            var list = _factory.NewNodeList(members.Count == 0 ? null : members.ToArray());
+            list.Loc = new TextRange(open + 1, close);
+            var literal = _factory.NewTypeLiteralNode(list);
+            SetLocation(literal, open, close + 1);
+            foreach (var member in members)
+            {
+                member.Parent = literal;
+            }
+
+            return literal;
+        }
+
+        private List<Node> ParseTypeMembersUntilClose()
+        {
+            var members = new List<Node>();
+            while (!Peek("}"))
+            {
+                members.Add(ParseTypeMember());
+            }
+
+            return members;
+        }
+
+        private Node ParseTypeMember()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (Peek("("))
+            {
+                var parameters = ParseParameters();
+                Node? returnType = null;
+                if (TryConsume(":"))
+                {
+                    returnType = ParseType();
+                }
+
+                Expect(";");
+                var signature = _factory.NewCallSignatureDeclaration(null, parameters, returnType);
+                SetLocation(signature, start, _cursor);
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = signature;
+                }
+
+                if (returnType is not null)
+                {
+                    returnType.Parent = signature;
+                }
+
+                return signature;
+            }
+
+            if (PeekKeyword("new"))
+            {
+                Expect("new");
+                var parameters = ParseParameters();
+                Node? returnType = null;
+                if (TryConsume(":"))
+                {
+                    returnType = ParseType();
+                }
+
+                Expect(";");
+                var signature = _factory.NewConstructSignatureDeclaration(null, parameters, returnType);
+                SetLocation(signature, start, _cursor);
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = signature;
+                }
+
+                if (returnType is not null)
+                {
+                    returnType.Parent = signature;
+                }
+
+                return signature;
+            }
+
+            if (TryConsume("["))
+            {
+                SkipTrivia();
+                var parameterStart = _cursor;
+                var parameterName = ParseIdentifier();
+                Expect(":");
+                var parameterType = ParseType();
+                var parameter = _factory.NewParameterDeclaration(
+                    null,
+                    null,
+                    parameterName,
+                    null,
+                    parameterType,
+                    null);
+                SetLocation(parameter, parameterName.Pos(), parameterType.End());
+                parameterName.Parent = parameter;
+                parameterType.Parent = parameter;
+                SkipTrivia();
+                var bracketClose = _cursor;
+                Expect("]");
+                var parameterList = _factory.NewNodeList([parameter]);
+                parameterList.Loc = new TextRange(parameterStart, bracketClose);
+                Expect(":");
+                var valueType = ParseType();
+                Expect(";");
+                var signature = _factory.NewIndexSignatureDeclaration(null, parameterList, valueType);
+                SetLocation(signature, start, _cursor);
+                parameter.Parent = signature;
+                valueType.Parent = signature;
+                return signature;
+            }
+
+            var name = ParsePropertyName();
+            Node? questionToken = null;
+            if (TryConsume("?"))
+            {
+                questionToken = _factory.NewToken(Kind.QuestionToken);
+                SetLocation(questionToken, _cursor - 1, _cursor);
+            }
+
+            if (Peek("("))
+            {
+                var parameters = ParseParameters();
+                Node? returnType = null;
+                if (TryConsume(":"))
+                {
+                    returnType = ParseType();
+                }
+
+                Expect(";");
+                var method = _factory.NewMethodSignatureDeclaration(
+                    null,
+                    name,
+                    questionToken,
+                    null,
+                    parameters,
+                    returnType);
+                SetLocation(method, start, _cursor);
+                name.Parent = method;
+                if (questionToken is not null)
+                {
+                    questionToken.Parent = method;
+                }
+
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = method;
+                }
+
+                if (returnType is not null)
+                {
+                    returnType.Parent = method;
+                }
+
+                return method;
+            }
+
+            Expect(":");
+            var propertyType = ParseType();
+            Expect(";");
+            var property = _factory.NewPropertySignatureDeclaration(
+                null,
+                name,
+                questionToken,
+                propertyType,
+                null);
+            SetLocation(property, start, _cursor);
+            name.Parent = property;
+            if (questionToken is not null)
+            {
+                questionToken.Parent = property;
+            }
+
+            propertyType.Parent = property;
+            return property;
         }
 
         private NodeList ParseParameters()
@@ -1807,7 +2248,7 @@ internal static partial class Program
             {
                 var isGet = PeekKeyword("get");
                 Expect(isGet ? "get" : "set");
-                var name = ParseMemberName();
+                var name = ParsePropertyName();
                 var parameters = ParseParameters();
                 var body = ParseBlock();
                 var accessor = isGet
@@ -1856,7 +2297,7 @@ internal static partial class Program
                 return constructor;
             }
 
-            var memberName = ParseMemberName();
+            var memberName = ParsePropertyName();
             if (Peek("("))
             {
                 var parameters = ParseParameters();
@@ -2040,10 +2481,287 @@ internal static partial class Program
             return function;
         }
 
+        private Node FinishArrowFunction(NodeList parameters, int start, int arrowStart)
+        {
+            SkipTrivia();
+            var arrowToken = _factory.NewToken(Kind.EqualsGreaterThanToken);
+            SetLocation(arrowToken, arrowStart, arrowStart + 2);
+            var body = Peek("{") ? ParseBlock() : ParseExpression();
+            var arrow = _factory.NewArrowFunction(
+                null,
+                null,
+                parameters,
+                null,
+                null,
+                arrowToken,
+                body);
+            SetLocation(arrow, start, body.End());
+            arrowToken.Parent = arrow;
+            body.Parent = arrow;
+            foreach (var parameter in parameters.Nodes ?? [])
+            {
+                parameter.Parent = arrow;
+            }
+
+            return arrow;
+        }
+
+        private Node ParseFunctionExpression()
+        {
+            var start = _cursor;
+            Expect("function");
+            SkipTrivia();
+            Node? asteriskToken = null;
+            if (TryConsume("*"))
+            {
+                asteriskToken = _factory.NewToken(Kind.AsteriskToken);
+                SetLocation(asteriskToken, _cursor - 1, _cursor);
+            }
+
+            SkipTrivia();
+            Node? name = null;
+            if (!Peek("("))
+            {
+                name = ParseIdentifier();
+            }
+
+            var parameters = ParseParameters();
+            var body = ParseBlock();
+            var function = _factory.NewFunctionExpression(
+                null,
+                asteriskToken,
+                name,
+                null,
+                parameters,
+                null,
+                null,
+                body);
+            SetLocation(function, start, body.End());
+            if (asteriskToken is not null)
+            {
+                asteriskToken.Parent = function;
+            }
+
+            if (name is not null)
+            {
+                name.Parent = function;
+            }
+
+            foreach (var parameter in parameters.Nodes ?? [])
+            {
+                parameter.Parent = function;
+            }
+
+            body.Parent = function;
+            return function;
+        }
+
+        private Node ParseObjectLiteralExpression()
+        {
+            var open = _cursor;
+            Expect("{");
+            var properties = new List<Node>();
+            while (!Peek("}"))
+            {
+                properties.Add(ParseObjectLiteralElement());
+                if (!TryConsume(","))
+                {
+                    break;
+                }
+
+                if (Peek("}"))
+                {
+                    break;
+                }
+            }
+
+            var close = _cursor;
+            Expect("}");
+            var list = _factory.NewNodeList(properties.Count == 0 ? null : properties.ToArray());
+            list.Loc = new TextRange(open + 1, close);
+            var objectLiteral = _factory.NewObjectLiteralExpression(list, true);
+            SetLocation(objectLiteral, open, close + 1);
+            foreach (var property in properties)
+            {
+                property.Parent = objectLiteral;
+            }
+
+            return objectLiteral;
+        }
+
+        private Node ParseObjectLiteralElement()
+        {
+            SkipTrivia();
+            var start = _cursor;
+            if (PeekKeyword("get") || PeekKeyword("set"))
+            {
+                var isGet = PeekKeyword("get");
+                Expect(isGet ? "get" : "set");
+                var accessorName = ParsePropertyName();
+                var parameters = ParseParameters();
+                var body = ParseBlock();
+                var accessor = isGet
+                    ? _factory.NewGetAccessorDeclaration(null, accessorName, null, parameters, null, null, body)
+                    : _factory.NewSetAccessorDeclaration(null, accessorName, null, parameters, null, null, body);
+                SetLocation(accessor, start, body.End());
+                accessorName.Parent = accessor;
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = accessor;
+                }
+
+                body.Parent = accessor;
+                return accessor;
+            }
+
+            var name = ParsePropertyName();
+            if (Peek("("))
+            {
+                var parameters = ParseParameters();
+                var body = ParseBlock();
+                var method = _factory.NewMethodDeclaration(
+                    null,
+                    null,
+                    name,
+                    null,
+                    null,
+                    parameters,
+                    null,
+                    null,
+                    body);
+                SetLocation(method, start, body.End());
+                name.Parent = method;
+                foreach (var parameter in parameters.Nodes ?? [])
+                {
+                    parameter.Parent = method;
+                }
+
+                body.Parent = method;
+                return method;
+            }
+
+            if (TryConsume(":"))
+            {
+                var initializer = ParseExpression();
+                var property = _factory.NewPropertyAssignment(null, name, null, null, initializer);
+                SetLocation(property, start, initializer.End());
+                name.Parent = property;
+                initializer.Parent = property;
+                return property;
+            }
+
+            var shorthand = _factory.NewShorthandPropertyAssignment(null, name, null, null, null, null);
+            SetLocation(shorthand, start, name.End());
+            name.Parent = shorthand;
+            return shorthand;
+        }
+
+        private Node ParseEnumDeclaration()
+        {
+            var start = _cursor;
+            Expect("enum");
+            var name = ParseIdentifier();
+            var open = _cursor;
+            Expect("{");
+            var members = new List<Node>();
+            while (!Peek("}"))
+            {
+                SkipTrivia();
+                var memberStart = _cursor;
+                var memberName = ParseIdentifier();
+                Node? initializer = null;
+                if (TryConsume("="))
+                {
+                    initializer = ParseExpression();
+                }
+
+                var member = _factory.NewEnumMember(memberName, initializer);
+                SetLocation(member, memberStart, initializer?.End() ?? memberName.End());
+                memberName.Parent = member;
+                if (initializer is not null)
+                {
+                    initializer.Parent = member;
+                }
+
+                members.Add(member);
+                if (!TryConsume(","))
+                {
+                    break;
+                }
+            }
+
+            var close = _cursor;
+            Expect("}");
+            var memberList = _factory.NewNodeList(members.Count == 0 ? null : members.ToArray());
+            memberList.Loc = new TextRange(open + 1, close);
+            var declaration = _factory.NewEnumDeclaration(null, name, memberList);
+            SetLocation(declaration, start, close + 1);
+            name.Parent = declaration;
+            foreach (var member in members)
+            {
+                member.Parent = declaration;
+            }
+
+            return declaration;
+        }
+
+        private Node ParseInterfaceDeclaration()
+        {
+            var start = _cursor;
+            Expect("interface");
+            var name = ParseIdentifier();
+            var open = _cursor;
+            Expect("{");
+            var members = ParseTypeMembersUntilClose();
+            var close = _cursor;
+            Expect("}");
+            var memberList = _factory.NewNodeList(members.Count == 0 ? null : members.ToArray());
+            memberList.Loc = new TextRange(open + 1, close);
+            var declaration = _factory.NewInterfaceDeclaration(null, name, null, null, memberList);
+            SetLocation(declaration, start, close + 1);
+            name.Parent = declaration;
+            foreach (var member in members)
+            {
+                member.Parent = declaration;
+            }
+
+            return declaration;
+        }
+
+        private Node ParseTypeAliasDeclaration()
+        {
+            var start = _cursor;
+            Expect("type");
+            var name = ParseIdentifier();
+            Expect("=");
+            var type = ParseType();
+            Expect(";");
+            var declaration = _factory.NewTypeAliasDeclaration(null, name, null, type);
+            SetLocation(declaration, start, _cursor);
+            name.Parent = declaration;
+            type.Parent = declaration;
+            return declaration;
+        }
+
         private Node ParseStatement()
         {
             SkipTrivia();
             var start = _cursor;
+            if (PeekKeyword("interface"))
+            {
+                return ParseInterfaceDeclaration();
+            }
+
+            if (PeekKeyword("type"))
+            {
+                return ParseTypeAliasDeclaration();
+            }
+
+            if (PeekKeyword("enum"))
+            {
+                return ParseEnumDeclaration();
+            }
+
             if (PeekKeyword("class"))
             {
                 return ParseClassDeclaration();

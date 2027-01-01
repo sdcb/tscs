@@ -198,6 +198,15 @@ internal sealed partial class Binder
                 BindPropertyWorker(node);
                 break;
 
+            case Kind.PropertyAssignment:
+            case Kind.ShorthandPropertyAssignment:
+                BindPropertyOrMethodOrAccessor(node, SymbolFlags.Property, SymbolFlags.PropertyExcludes);
+                break;
+
+            case Kind.EnumMember:
+                BindPropertyOrMethodOrAccessor(node, SymbolFlags.EnumMember, SymbolFlags.EnumMemberExcludes);
+                break;
+
             case Kind.MethodDeclaration:
             case Kind.MethodSignature:
                 BindPropertyOrMethodOrAccessor(
@@ -223,6 +232,11 @@ internal sealed partial class Binder
             case Kind.ClassExpression:
             case Kind.ClassDeclaration:
                 BindClassLikeDeclaration(node);
+                break;
+
+            case Kind.FunctionExpression:
+            case Kind.ArrowFunction:
+                BindFunctionExpression(node);
                 break;
 
             case Kind.FunctionType:
@@ -286,11 +300,6 @@ internal sealed partial class Binder
                 BindSourceFileIfExternalModule();
                 break;
 
-            case Kind.PropertyAssignment:
-            case Kind.ShorthandPropertyAssignment:
-            case Kind.EnumMember:
-            case Kind.FunctionExpression:
-            case Kind.ArrowFunction:
             case Kind.ModuleDeclaration:
             case Kind.JSTypeAliasDeclaration:
             case Kind.JsxAttributes:

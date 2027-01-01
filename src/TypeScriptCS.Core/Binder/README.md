@@ -43,6 +43,13 @@ The current slice covers:
   member bodies bind through real container scopes, locals, return targets, and flow graphs;
   anonymous and named class expressions bind without leaking a class-expression name into
   the enclosing declaration table.
+- Object-literal properties and shorthand properties, object-literal methods and get/set
+  accessors, computed members, `EnumMember` symbols, named and anonymous function
+  expressions, and arrow functions. Function expression/arrow flow slots, async flags,
+  named-expression strict checks, object-method value flags, and enum member table routing
+  follow Go. Interfaces, type literals, call/construct/index/method/property signatures,
+  function and constructor types, mapped types, and mapped type parameters bind through
+  the real type-node paths.
 
 ## Core contract
 
@@ -61,8 +68,8 @@ Remaining binder coverage still needs:
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
 - Binding slices not yet ported: JavaScript/CommonJS/expando and this-property assignment
-  binding, object-literal property assignments, module/namespace declarations,
-  try/catch/finally, switch/case control flow, optional-chain flow, and JSDoc type-alias
+  binding, module/namespace declarations, try/catch/finally, switch/case control flow,
+  optional-chain and destructuring-assignment flow, JSX attributes, and JSDoc type-alias
   deferral.
 
 Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
