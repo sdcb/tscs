@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream paths: internal/parser/parser.go, internal/parser/utilities.go, internal/ast/kind_generated.go,
-// internal/ast/nodeflags.go, internal/core/scriptkind.go, and internal/core/languagevariant.go.
+// internal/ast/ast_generated.go, internal/ast/nodeflags.go, internal/core/scriptkind.go, and internal/core/languagevariant.go.
 // Apache-2.0 modifications: builds a temporary Go oracle from the selected parser functions and compares parser decisions.
 
 using System.Diagnostics;
@@ -9,6 +9,7 @@ using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
+using TypeScriptCS.Scanner;
 
 namespace ParserVerifier;
 
@@ -69,9 +70,28 @@ internal static class Program
         "TokenAfterImportDefinitelyProducesImportDeclaration",
         "TokenAfterImportedIdentifierAllowsImportEqualsDeclaration",
         "CanParseModuleExportName",
+        "TokenIsIdentifierOrKeyword",
+        "TokenIsIdentifierOrKeywordOrGreaterThan",
+        "IsKeywordOrPunctuation",
     ];
 
     private static readonly int[] ScriptKindValues = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 100];
+
+    private static readonly string[] JSDocLikeCases =
+    [
+        string.Empty,
+        "/",
+        "/**",
+        "/**/",
+        "/***/",
+        "/** doc */",
+        "/*x*/",
+        "é/**",
+        "é/**/",
+        "😀/**",
+        "/**😀",
+        " /**",
+    ];
 
     private static async Task<int> Main(string[] args)
     {
@@ -82,7 +102,9 @@ internal static class Program
             string coreDirectory = Path.Combine(internalDirectory, "core");
             string parserDirectory = Path.Combine(internalDirectory, "parser");
 
+            VerifyParseFlags();
             VerifyParsingContexts(Path.Combine(parserDirectory, "parser.go"));
+            VerifyParserUtilities();
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
             string temporaryDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -115,7 +137,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                "PASS 26 ParsingContext values/flags, 23 checks x 65536 Kind values, 10 ScriptKind values, and 32 context states");
+                "PASS ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and parser utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -140,11 +162,12 @@ internal static class Program
             }
         }
 
-        internalDirectory ??= Path.Combine(Directory.GetCurrentDirectory(), "..", "upstream", "tsc", "internal");
+        internalDirectory ??= Path.Combine(Directory.GetCurrentDirectory(), ".reference", "TypeScript", "tsc", "internal");
         internalDirectory = Path.GetFullPath(internalDirectory);
         foreach (string relativePath in new[]
         {
             Path.Combine("ast", "kind_generated.go"),
+            Path.Combine("ast", "ast_generated.go"),
             Path.Combine("ast", "nodeflags.go"),
             Path.Combine("core", "languagevariant.go"),
             Path.Combine("core", "scriptkind.go"),
@@ -160,6 +183,106 @@ internal static class Program
         }
 
         return internalDirectory;
+    }
+
+    private static void VerifyParseFlags()
+    {
+        Require((uint)ParseFlags.None == 0, "ParseFlags.None");
+        Require((uint)ParseFlags.Yield == 1, "ParseFlags.Yield");
+        Require((uint)ParseFlags.Await == 2, "ParseFlags.Await");
+        Require((uint)ParseFlags.Type == 4, "ParseFlags.Type");
+        Require((uint)ParseFlags.IgnoreMissingOpenBrace == 16, "ParseFlags.IgnoreMissingOpenBrace");
+        Require((uint)ParseFlags.JSDoc == 32, "ParseFlags.JSDoc");
+        uint combined = (uint)(
+            ParseFlags.Yield
+            | ParseFlags.Await
+            | ParseFlags.Type
+            | ParseFlags.IgnoreMissingOpenBrace
+            | ParseFlags.JSDoc);
+        Require(combined == 55u, "ParseFlags bit composition");
+    }
+
+    private static void VerifyParserUtilities()
+    {
+        var factory = new NodeFactory();
+
+        Kind[] trailingKinds =
+        [
+            Kind.Parameter,
+            Kind.TypeParameter,
+            Kind.FunctionExpression,
+            Kind.ArrowFunction,
+            Kind.ParenthesizedExpression,
+            Kind.VariableDeclaration,
+            Kind.ExportSpecifier,
+        ];
+        const string trailingText = "x/**T*/";
+        foreach (Kind kind in trailingKinds)
+        {
+            Node node = CreateNode(factory, kind, pos: 1, end: 7);
+            List<CommentRange> ranges = ParserUtilities.GetJSDocCommentRanges(factory, null, node, trailingText);
+            AssertRanges(ranges, (Kind.MultiLineCommentTrivia, 1, 7));
+        }
+
+        Node leadingOnlyNode = CreateNode(factory, Kind.FunctionDeclaration, pos: 1, end: 7);
+        AssertRanges(ParserUtilities.GetJSDocCommentRanges(factory, null, leadingOnlyNode, trailingText));
+
+        const string orderedText = "/**T*/\n/**L*/";
+        Node parameterNode = CreateNode(factory, Kind.Parameter, pos: 0, end: 13);
+        AssertRangePositions(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, parameterNode, orderedText),
+            (Kind.MultiLineCommentTrivia, 0, 6),
+            (Kind.MultiLineCommentTrivia, 0, 6),
+            (Kind.MultiLineCommentTrivia, 7, 13));
+        Node orderedDefaultNode = CreateNode(factory, Kind.FunctionDeclaration, pos: 0, end: 13);
+        AssertRangePositions(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, orderedDefaultNode, orderedText),
+            (Kind.MultiLineCommentTrivia, 0, 6),
+            (Kind.MultiLineCommentTrivia, 7, 13));
+
+        const string filterText = "/** doc *//*x*/ /**/ /***/";
+        Node filterNode = CreateNode(factory, Kind.FunctionDeclaration, pos: 0, end: 26);
+        AssertRanges(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, filterNode, filterText),
+            (Kind.MultiLineCommentTrivia, 0, 10),
+            (Kind.MultiLineCommentTrivia, 21, 26));
+
+        Node boundaryNode = CreateNode(factory, Kind.FunctionDeclaration, pos: 0, end: 25);
+        AssertRanges(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, boundaryNode, filterText),
+            (Kind.MultiLineCommentTrivia, 0, 10));
+
+        var supplied = new List<CommentRange>();
+        List<CommentRange> returned = ParserUtilities.GetJSDocCommentRanges(factory, supplied, filterNode, filterText);
+        Require(ReferenceEquals(supplied, returned), "GetJSDocCommentRanges must reuse the supplied list");
+        AssertRanges(returned, (Kind.MultiLineCommentTrivia, 0, 10), (Kind.MultiLineCommentTrivia, 21, 26));
+
+        foreach (string shortComment in new[] { "/**", "/**/", "/*x*/" })
+        {
+            Node shortNode = CreateNode(
+                factory,
+                Kind.FunctionDeclaration,
+                pos: 0,
+                end: ScannerUTF8.Encode(shortComment).Length);
+            AssertRanges(ParserUtilities.GetJSDocCommentRanges(factory, null, shortNode, shortComment));
+        }
+
+        const string utf8Text = "\u00A0/**J*/ /**/ \u3000/**K*/";
+        Node utf8Node = CreateNode(
+            factory,
+            Kind.FunctionDeclaration,
+            pos: 0,
+            end: ScannerUTF8.Encode(utf8Text).Length);
+        AssertRanges(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, utf8Node, utf8Text),
+            (Kind.MultiLineCommentTrivia, 2, 8),
+            (Kind.MultiLineCommentTrivia, 17, 23));
+
+        const string emojiText = "😀/**T*/";
+        Node emojiNode = CreateNode(factory, Kind.Parameter, pos: 4, end: 10);
+        AssertRanges(
+            ParserUtilities.GetJSDocCommentRanges(factory, null, emojiNode, emojiText),
+            (Kind.MultiLineCommentTrivia, 4, 10));
     }
 
     private static void VerifyParsingContexts(string parserPath)
@@ -259,6 +382,7 @@ internal static class Program
         string parserSource = File.ReadAllText(Path.Combine(parserDirectory, "parser.go"));
         string utilitiesSource = File.ReadAllText(Path.Combine(parserDirectory, "utilities.go"));
         string kindSource = File.ReadAllText(Path.Combine(astDirectory, "kind_generated.go"));
+        string astGeneratedSource = File.ReadAllText(Path.Combine(astDirectory, "ast_generated.go"));
         string nodeFlagsSource = File.ReadAllText(Path.Combine(astDirectory, "nodeflags.go"));
 
         const string packageDeclaration = "package ast";
@@ -296,8 +420,18 @@ internal static class Program
         builder.AppendLine("}");
         builder.AppendLine();
 
-        builder.AppendLine(StripAstQualifier(ExtractFunction(utilitiesSource, "tokenIsIdentifierOrKeyword")));
-        builder.AppendLine();
+        foreach (string functionName in new[]
+        {
+            "getLanguageVariant",
+            "tokenIsIdentifierOrKeyword",
+            "tokenIsIdentifierOrKeywordOrGreaterThan",
+            "isKeywordOrPunctuation",
+            "isJSDocLikeText",
+        })
+        {
+            builder.AppendLine(StripAstQualifier(ExtractFunction(utilitiesSource, functionName)));
+            builder.AppendLine();
+        }
         foreach (string methodName in new[]
         {
             "isJavaScript",
@@ -353,6 +487,12 @@ internal static class Program
             builder.AppendLine();
         }
 
+        foreach (string functionName in new[] { "IsKeywordKind", "IsPunctuationKind" })
+        {
+            builder.AppendLine(StripAstQualifier(ExtractFunction(astGeneratedSource, functionName)));
+            builder.AppendLine();
+        }
+
         builder.AppendLine("func main() {");
         builder.AppendLine("\tvar p Parser");
         builder.AppendLine("\tidContexts := []NodeFlags{NodeFlagsNone, NodeFlagsYieldContext, NodeFlagsAwaitContext, NodeFlagsYieldContext | NodeFlagsAwaitContext}");
@@ -378,6 +518,9 @@ internal static class Program
         builder.AppendLine("\t\tif p.tokenAfterImportDefinitelyProducesImportDeclaration() { bits |= 1 << 20 }");
         builder.AppendLine("\t\tif p.tokenAfterImportedIdentifierAllowsImportEqualsDeclaration() { bits |= 1 << 21 }");
         builder.AppendLine("\t\tif p.canParseModuleExportName() { bits |= 1 << 22 }");
+        builder.AppendLine("\t\tif tokenIsIdentifierOrKeyword(kind) { bits |= 1 << 23 }");
+        builder.AppendLine("\t\tif tokenIsIdentifierOrKeywordOrGreaterThan(kind) { bits |= 1 << 24 }");
+        builder.AppendLine("\t\tif isKeywordOrPunctuation(kind) { bits |= 1 << 25 }");
         builder.AppendLine("\t\tfor contextIndex, flags := range idContexts {");
         builder.AppendLine("\t\t\tp.contextFlags = flags");
         builder.AppendLine("\t\t\tif p.isIdentifier() { bits |= uint64(1) << (14 + contextIndex) }");
@@ -394,7 +537,7 @@ internal static class Program
         builder.AppendLine("\tscriptKinds := []core.ScriptKind{-1, 0, 1, 2, 3, 4, 5, 6, 7, 100}");
         builder.AppendLine("\tfor _, scriptKind := range scriptKinds {");
         builder.AppendLine("\t\tp.scriptKind = scriptKind");
-        builder.AppendLine("\t\tfmt.Printf(\"S:%d:%t\\n\", scriptKind, p.isJavaScript())");
+        builder.AppendLine("\t\tfmt.Printf(\"S:%d:%t:%d\\n\", scriptKind, p.isJavaScript(), int(getLanguageVariant(scriptKind)))");
         builder.AppendLine("\t}");
         builder.AppendLine();
         builder.AppendLine("\tcontextFlagBits := []NodeFlags{");
@@ -426,6 +569,19 @@ internal static class Program
         builder.AppendLine("\t\tinside := p.doInContextOracle(NodeFlagsYieldContext, target, func(p *Parser) NodeFlags { return p.contextFlags & relevantFlags })");
         builder.AppendLine("\t\tpost := p.contextFlags & relevantFlags");
         builder.AppendLine("\t\tfmt.Printf(\"M:%02x:%02x:%02x:%02x:%02x:%02x\\n\", mask, boolBits, uint64(afterSet), uint64(afterClear), uint64(inside), uint64(post))");
+        builder.AppendLine("\t}");
+        builder.AppendLine();
+        builder.AppendLine("\tjsdocLikeCases := []string{");
+        foreach (string text in JSDocLikeCases)
+        {
+            builder.Append("\t\t");
+            builder.Append(ToGoByteStringLiteral(text));
+            builder.AppendLine(",");
+        }
+
+        builder.AppendLine("\t}");
+        builder.AppendLine("\tfor index, text := range jsdocLikeCases {");
+        builder.AppendLine("\t\tfmt.Printf(\"J:%d:%t\\n\", index, isJSDocLikeText(text))");
         builder.AppendLine("\t}");
         builder.AppendLine("}");
         return builder.ToString();
@@ -622,7 +778,7 @@ internal static class Program
     private static void VerifyOracleOutput(string goOutput)
     {
         string[] lines = goOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        int expectedLineCount = 65536 + ScriptKindValues.Length + 32;
+        int expectedLineCount = 65536 + ScriptKindValues.Length + 32 + JSDocLikeCases.Length;
         if (lines.Length != expectedLineCount)
         {
             throw new InvalidDataException($"Go oracle returned {lines.Length} lines; expected {expectedLineCount}.");
@@ -655,19 +811,28 @@ internal static class Program
         for (int index = 0; index < ScriptKindValues.Length; index++, lineIndex++)
         {
             string[] parts = lines[lineIndex].Split(':');
-            if (parts.Length != 3 || parts[0] != "S"
+            if (parts.Length != 4 || parts[0] != "S"
                 || int.Parse(parts[1], CultureInfo.InvariantCulture) != ScriptKindValues[index])
             {
                 throw new InvalidDataException($"Unexpected script-kind oracle line: {lines[lineIndex]}");
             }
 
             bool expected = parts[2] == "true";
-            var parser = new Parser { ScriptKind = (ScriptKind)ScriptKindValues[index] };
+            var scriptKind = (ScriptKind)ScriptKindValues[index];
+            var parser = new Parser { ScriptKind = scriptKind };
             bool actual = parser.IsJavaScript();
             if (actual != expected)
             {
                 throw new InvalidDataException(
                     $"IsJavaScript mismatch for ScriptKind({ScriptKindValues[index]}): oracle={expected}, actual={actual}.");
+            }
+
+            int expectedVariant = int.Parse(parts[3], CultureInfo.InvariantCulture);
+            int actualVariant = (int)ParserUtilities.GetLanguageVariant(scriptKind);
+            if (actualVariant != expectedVariant)
+            {
+                throw new InvalidDataException(
+                    $"GetLanguageVariant mismatch for ScriptKind({ScriptKindValues[index]}): oracle={expectedVariant}, actual={actualVariant}.");
             }
         }
 
@@ -739,6 +904,26 @@ internal static class Program
             CompareHex(parts[5], (long)inside, $"DoInContext result for mask {mask}");
             CompareHex(parts[6], (long)post, $"DoInContext restoration for mask {mask}");
         }
+
+        for (int index = 0; index < JSDocLikeCases.Length; index++, lineIndex++)
+        {
+            string[] parts = lines[lineIndex].Split(':');
+            if (parts.Length != 3 || parts[0] != "J"
+                || int.Parse(parts[1], CultureInfo.InvariantCulture) != index)
+            {
+                throw new InvalidDataException($"Unexpected JSDoc-like oracle line: {lines[lineIndex]}");
+            }
+
+            bool expected = parts[2] == "true";
+            bool actual = ParserUtilities.IsJSDocLikeText(JSDocLikeCases[index]);
+            if (actual != expected)
+            {
+                throw new InvalidDataException(
+                    $"IsJSDocLikeText mismatch for case {index} ({JSDocLikeCases[index].Length} UTF-16 chars): oracle={expected}, actual={actual}.");
+            }
+        }
+
+        Require(lineIndex == lines.Length, "Go oracle lines were not fully consumed");
     }
 
     private static ulong ComputeTokenMask(Kind token)
@@ -784,7 +969,83 @@ internal static class Program
         if (parser.TokenAfterImportDefinitelyProducesImportDeclaration()) bits |= 1UL << 20;
         if (parser.TokenAfterImportedIdentifierAllowsImportEqualsDeclaration()) bits |= 1UL << 21;
         if (parser.CanParseModuleExportName()) bits |= 1UL << 22;
+        if (ParserUtilities.TokenIsIdentifierOrKeyword(token)) bits |= 1UL << 23;
+        if (ParserUtilities.TokenIsIdentifierOrKeywordOrGreaterThan(token)) bits |= 1UL << 24;
+        if (ParserUtilities.IsKeywordOrPunctuation(token)) bits |= 1UL << 25;
         return bits;
+    }
+
+    private static string ToGoByteStringLiteral(string text)
+    {
+        byte[] bytes = ScannerUTF8.Encode(text);
+        var builder = new StringBuilder((bytes.Length * 4) + 2);
+        builder.Append('"');
+        foreach (byte value in bytes)
+        {
+            builder.Append("\\x");
+            builder.Append(value.ToString("x2", CultureInfo.InvariantCulture));
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    private static Node CreateNode(NodeFactory factory, Kind kind, int pos, int end)
+    {
+        Node node = factory.NewNode(kind, new TestNode());
+        node.Loc = new TextRange(pos, end);
+        return node;
+    }
+
+    private static void AssertRanges(
+        List<CommentRange> actual,
+        params (Kind Kind, int Pos, int End)[] expected)
+    {
+        if (actual.Count != expected.Length)
+        {
+            throw new InvalidDataException($"Expected {expected.Length} comment ranges but found {actual.Count}.");
+        }
+
+        for (int index = 0; index < expected.Length; index++)
+        {
+            CommentRange range = actual[index];
+            (Kind kind, int pos, int end) = expected[index];
+            if (range.Kind != kind || range.Pos != pos || range.End != end || range.HasTrailingNewLine)
+            {
+                throw new InvalidDataException(
+                    $"Comment range {index} mismatch: expected {kind}[{pos},{end}) newline=False, "
+                    + $"actual {range.Kind}[{range.Pos},{range.End}) newline={range.HasTrailingNewLine}.");
+            }
+        }
+    }
+
+    private static void AssertRangePositions(
+        List<CommentRange> actual,
+        params (Kind Kind, int Pos, int End)[] expected)
+    {
+        if (actual.Count != expected.Length)
+        {
+            throw new InvalidDataException($"Expected {expected.Length} comment ranges but found {actual.Count}.");
+        }
+
+        for (int index = 0; index < expected.Length; index++)
+        {
+            CommentRange range = actual[index];
+            (Kind kind, int pos, int end) = expected[index];
+            if (range.Kind != kind || range.Pos != pos || range.End != end)
+            {
+                throw new InvalidDataException(
+                    $"Comment range {index} mismatch: expected {kind}[{pos},{end}), actual {range.Kind}[{range.Pos},{range.End}).");
+            }
+        }
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidDataException(message);
+        }
     }
 
     private static void CompareHex(string expectedText, long actual, string context)
@@ -796,4 +1057,6 @@ internal static class Program
                 $"Mismatch for {context}: oracle=0x{expected:x}, actual=0x{actual:x}.");
         }
     }
+
+    private sealed class TestNode : Node;
 }

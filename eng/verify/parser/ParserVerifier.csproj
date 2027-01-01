@@ -6,16 +6,13 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CommentRangesSource Condition="'$(CommentRangesSource)' == '' and Exists('../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs')">../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs</CommentRangesSource>
+    <CommentRangesSource Condition="'$(CommentRangesSource)' == ''">../../../../jsdoc/src/TypeScriptCS.Core/Scanner/CommentRanges.cs</CommentRangesSource>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Parser/ParsingContext.cs" Link="Parser/ParsingContext.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Parser/Parser.cs" Link="Parser/Parser.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/Kind.cs" Link="Ast/Kind.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindExtensions.cs" Link="Ast/KindExtensions.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/KindPredicates.cs" Link="Ast/KindPredicates.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/NodeFlags.cs" Link="Ast/NodeFlags.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/LanguageVariant.cs" Link="Core/LanguageVariant.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/ScriptKind.cs" Link="Core/ScriptKind.cs" />
+    <Compile Include="../../../src/TypeScriptCS.Core/**/*.cs"
+             Exclude="../../../src/TypeScriptCS.Core/bin/**;../../../src/TypeScriptCS.Core/obj/**;../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs" />
+    <Compile Include="$(CommentRangesSource)" Link="Scanner/CommentRanges.cs" />
   </ItemGroup>
 </Project>
