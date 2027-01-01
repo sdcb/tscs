@@ -20,6 +20,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/collections"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/module"
+	"github.com/microsoft/TypeScript/tsc/internal/packagejson"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
@@ -30,6 +31,7 @@ type pathMapping struct {
 }
 
 type request struct {
+	Operation        string            "json:\"operation\""
 	ModuleName       string            "json:\"moduleName\""
 	ContainingFile   string            "json:\"containingFile\""
 	ResolutionMode   string            "json:\"resolutionMode\""
@@ -44,17 +46,24 @@ type request struct {
 	ConfigFilePath   string            "json:\"configFilePath\""
 	TypingsLocation  string            "json:\"typingsLocation\""
 	ProjectName      string            "json:\"projectName\""
+	AutoTypes        []string          "json:\"autoTypes\""
+	BaseDirectory    string            "json:\"baseDirectory\""
+	TargetDirectory  string            "json:\"targetDirectory\""
+	EnableDirectorySearch bool         "json:\"enableDirectorySearch\""
+	RealPaths        map[string]string "json:\"realPaths\""
 }
 
 type memoryFS struct {
-	files map[string]string
-	dirs  map[string]struct{}
+	files     map[string]string
+	dirs      map[string]struct{}
+	realPaths map[string]string
 }
 
 func newMemoryFS(req *request) *memoryFS {
 	fs := &memoryFS{
-		files: make(map[string]string),
-		dirs:  map[string]struct{}{"/": {}},
+		files:     make(map[string]string),
+		dirs:      map[string]struct{}{"/": {}},
+		realPaths: make(map[string]string),
 	}
 	for filePath, contents := range req.Files {
 		normalized := tspath.RootedFilePathFromAbsolute(filePath).AsString()
@@ -65,6 +74,10 @@ func newMemoryFS(req *request) *memoryFS {
 		normalized := tspath.RootedDirectoryPathFromAbsolute(directory).AsString()
 		fs.addParents(normalized)
 		fs.dirs[normalized] = struct{}{}
+	}
+	for filePath, realPath := range req.RealPaths {
+		fs.realPaths[tspath.RootedPathFromAbsolute(filePath).AsString()] =
+			tspath.RootedPathFromAbsolute(realPath).AsString()
 	}
 	return fs
 }
@@ -179,7 +192,11 @@ func (fs *memoryFS) Stat(path tspath.RootedPath) vfs.FileInfo {
 }
 
 func (fs *memoryFS) Realpath(path tspath.RootedPath) tspath.RootedPath {
-	return tspath.RootedPathFromAbsolute(path.AsString())
+	normalized := tspath.RootedPathFromAbsolute(path.AsString()).AsString()
+	if realPath, ok := fs.realPaths[normalized]; ok {
+		return tspath.RootedPathFromAbsolute(realPath)
+	}
+	return tspath.RootedPathFromAbsolute(normalized)
 }
 
 type memoryHost struct {
@@ -278,13 +295,13 @@ func summarize(req *request) (summary string) {
 	if req.PathsBasePath != "" {
 		options.PathsBasePath = tspath.RootedDirectoryPathFromAbsolute(req.PathsBasePath)
 	}
-	if len(req.TypeRoots) > 0 {
+	if req.TypeRoots != nil {
 		options.TypeRoots = make([]tspath.RootedDirectoryPath, len(req.TypeRoots))
 		for i, root := range req.TypeRoots {
 			options.TypeRoots[i] = tspath.RootedDirectoryPathFromAbsolute(root)
 		}
 	}
-	if len(req.RootDirs) > 0 {
+	if req.RootDirs != nil {
 		options.RootDirs = make([]tspath.RootedDirectoryPath, len(req.RootDirs))
 		for i, root := range req.RootDirs {
 			options.RootDirs[i] = tspath.RootedDirectoryPathFromAbsolute(root)
@@ -308,16 +325,66 @@ func summarize(req *request) (summary string) {
 		opts.TypingsLocation = tspath.RootedDirectoryPathFromAbsolute(req.TypingsLocation)
 	}
 	resolver := module.NewResolver(opts)
-	result, traces, err := resolver.ResolveModuleName(
-		req.ModuleName,
-		containingFile,
-		parseResolutionMode(req.ResolutionMode),
-		nil,
-	)
-	if err != nil {
-		return "E;"
+	mode := parseResolutionMode(req.ResolutionMode)
+	switch req.Operation {
+	case "typeReference":
+		directive, traces := resolver.ResolveTypeReferenceDirective(
+			req.ModuleName,
+			containingFile,
+			mode,
+			nil,
+		)
+		return canonicalTypeReferenceSummary(directive, traces)
+	case "packageDirectory":
+		return canonicalModuleSummary(
+			resolver.ResolvePackageDirectory(req.ModuleName, containingFile, mode, nil),
+			nil,
+		)
+	case "resolveConfig":
+		return canonicalModuleSummary(module.ResolveConfig(req.ModuleName, containingFile, fs), nil)
+	case "automaticTypeDirectives":
+		if req.AutoTypes != nil {
+			options.Types = req.AutoTypes
+		}
+		baseDirectory := containingFile.Directory()
+		if req.BaseDirectory != "" {
+			baseDirectory = tspath.RootedDirectoryPathFromAbsolute(req.BaseDirectory)
+		}
+		names := module.GetAutomaticTypeDirectiveNames(options, baseDirectory, fs)
+		return canonicalNamesSummary(names)
+	case "packageScope":
+		scope := resolver.GetPackageScopeForPath(
+			tspath.RootedDirectoryPathFromAbsolute(req.TargetDirectory),
+		)
+		return canonicalScopeSummary(scope)
+	case "entrypoints":
+		scope := resolver.GetPackageScopeForPath(
+			tspath.RootedDirectoryPathFromAbsolute(req.TargetDirectory),
+		)
+		if scope == nil {
+			return "PANIC;"
+		}
+		entrypoints := resolver.GetEntrypointsFromPackageJsonInfo(
+			scope,
+			req.ModuleName,
+			req.EnableDirectorySearch,
+		)
+		return canonicalEntrypointsSummary(entrypoints)
+	default:
+		result, traces, err := resolver.ResolveModuleName(
+			req.ModuleName,
+			containingFile,
+			mode,
+			nil,
+		)
+		if err != nil {
+			return "E;"
+		}
+		return canonicalModuleSummary(result, traces)
 	}
+}
 
+func canonicalModuleSummary(result *module.ResolvedModule, traces []module.DiagAndArgs) string {
 	var b strings.Builder
 	if result == nil || !result.IsResolved() {
 		b.WriteString("U")
@@ -345,6 +412,130 @@ func summarize(req *request) (summary string) {
 		b.WriteByte('|')
 		writeB64(&b, result.AlternateResult.AsString())
 	}
+	appendTraceSummary(&b, traces)
+	return b.String()
+}
+
+func canonicalTypeReferenceSummary(
+	result *module.ResolvedTypeReferenceDirective,
+	traces []module.DiagAndArgs,
+) string {
+	var b strings.Builder
+	if result == nil || !result.IsResolved() {
+		b.WriteString("T|0")
+	} else {
+		b.WriteString("T|1|")
+		writeB64(&b, result.ResolvedFileName.AsString())
+		b.WriteByte('|')
+		writeB64(&b, result.OriginalPath.AsString())
+		b.WriteByte('|')
+		writeB64(&b, result.ResolvedPath.AsString())
+		b.WriteByte('|')
+		writeBit(&b, result.Primary)
+		writeBit(&b, result.IsExternalLibraryImport)
+		b.WriteByte('|')
+		writeB64(&b, result.PackageId.Name)
+		b.WriteByte('|')
+		writeB64(&b, result.PackageId.SubModuleName)
+		b.WriteByte('|')
+		writeB64(&b, result.PackageId.Version)
+		b.WriteByte('|')
+		writeB64(&b, result.PackageId.PeerDependencies)
+	}
+	appendTraceSummary(&b, traces)
+	return b.String()
+}
+
+func canonicalNamesSummary(names []string) string {
+	var b strings.Builder
+	b.WriteString("A|")
+	b.WriteString(strconv.Itoa(len(names)))
+	for _, name := range names {
+		b.WriteByte('|')
+		writeB64(&b, name)
+	}
+	return b.String()
+}
+
+func canonicalScopeSummary(scope *packagejson.InfoCacheEntry) string {
+	if scope == nil {
+		return "S|0"
+	}
+	var b strings.Builder
+	b.WriteString("S|1|")
+	writeB64(&b, scope.PackageDirectory.String())
+	b.WriteByte('|')
+	writeBit(&b, scope.DirectoryExists)
+	b.WriteByte('|')
+	writeBit(&b, scope.Contents != nil && scope.Contents.Parseable)
+	b.WriteByte('|')
+	if scope.Contents != nil {
+		writeB64(&b, scope.Contents.Name.Value)
+	} else {
+		writeB64(&b, "")
+	}
+	b.WriteByte('|')
+	if scope.Contents != nil {
+		writeB64(&b, scope.Contents.Types.Value)
+	} else {
+		writeB64(&b, "")
+	}
+	b.WriteByte('|')
+	if scope.Contents != nil {
+		writeB64(&b, scope.Contents.Main.Value)
+	} else {
+		writeB64(&b, "")
+	}
+	return b.String()
+}
+
+func canonicalEntrypointsSummary(entrypoints []*module.ResolvedEntrypoint) string {
+	if len(entrypoints) == 0 {
+		return "E|0"
+	}
+	var b strings.Builder
+	b.WriteString("E|1|")
+	b.WriteString(strconv.Itoa(len(entrypoints)))
+	for _, entrypoint := range entrypoints {
+		b.WriteByte('|')
+		writeB64(&b, entrypoint.OriginalFileName.AsString())
+		b.WriteByte('|')
+		writeB64(&b, entrypoint.ResolvedFileName.AsString())
+		b.WriteByte('|')
+		writeB64(&b, entrypoint.ResolvedPath.AsString())
+		b.WriteByte('|')
+		writeB64(&b, entrypoint.ModuleSpecifier.AsString())
+		b.WriteByte('|')
+		b.WriteString(strconv.Itoa(int(entrypoint.Ending)))
+		b.WriteByte('|')
+		appendConditionSet(&b, entrypoint.IncludeConditions)
+		b.WriteByte('|')
+		appendConditionSet(&b, entrypoint.ExcludeConditions)
+	}
+	return b.String()
+}
+
+func appendConditionSet(b *strings.Builder, set *collections.Set[string]) {
+	if set == nil {
+		b.WriteByte('N')
+		return
+	}
+	keys := set.Keys()
+	names := make([]string, 0, len(keys))
+	for name := range keys {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	b.WriteByte('S')
+	b.WriteString(strconv.Itoa(len(names)))
+	b.WriteByte(':')
+	for _, name := range names {
+		writeB64(b, name)
+		b.WriteByte(',')
+	}
+}
+
+func appendTraceSummary(b *strings.Builder, traces []module.DiagAndArgs) {
 	b.WriteString("|T|")
 	b.WriteString(strconv.Itoa(len(traces)))
 	b.WriteByte(':')
@@ -358,7 +549,6 @@ func summarize(req *request) (summary string) {
 		b.WriteString(strconv.Itoa(len(trace.Args)))
 		b.WriteByte(';')
 	}
-	return b.String()
 }
 
 func writeB64(b *strings.Builder, value string) {

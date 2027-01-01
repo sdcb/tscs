@@ -13,10 +13,12 @@ internal sealed class MemoryFileSystem : FS
 {
     private readonly Dictionary<string, string> _files = new(StringComparer.Ordinal);
     private readonly HashSet<string> _directories = new(StringComparer.Ordinal) { "/" };
+    private readonly Dictionary<string, string> _realPaths = new(StringComparer.Ordinal);
 
     internal MemoryFileSystem(
         IReadOnlyDictionary<string, string> files,
-        IEnumerable<string>? directories = null)
+        IEnumerable<string>? directories = null,
+        IReadOnlyDictionary<string, string>? realPaths = null)
     {
         foreach ((string path, string contents) in files)
         {
@@ -31,6 +33,15 @@ internal sealed class MemoryFileSystem : FS
             {
                 AddParents(TsPathApi.RootedDirectoryPathFromAbsolute(directory).AsString());
                 _directories.Add(TsPathApi.RootedDirectoryPathFromAbsolute(directory).AsString());
+            }
+        }
+
+        if (realPaths is not null)
+        {
+            foreach ((string path, string realPath) in realPaths)
+            {
+                _realPaths[TsPathApi.RootedPathFromAbsolute(path).AsString()] =
+                    TsPathApi.RootedPathFromAbsolute(realPath).AsString();
             }
         }
     }
@@ -130,7 +141,12 @@ internal sealed class MemoryFileSystem : FS
 
     public TypeScriptCS.Vfs.FileInfo? Stat(RootedPath path) => null;
 
-    public RootedPath Realpath(RootedPath path) => TsPathApi.RootedPathFromNormalized(path.AsString());
+    public RootedPath Realpath(RootedPath path)
+    {
+        string normalized = TsPathApi.RootedPathFromAbsolute(path.AsString()).AsString();
+        return TsPathApi.RootedPathFromNormalized(
+            _realPaths.TryGetValue(normalized, out string? realPath) ? realPath : normalized);
+    }
 
     private void AddParents(string normalizedPath)
     {

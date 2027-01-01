@@ -913,7 +913,7 @@ internal sealed partial class ResolutionState
         return LoadNodeModuleFromDirectoryWorker(extensions, candidateDirectory, packageInfo);
     }
 
-    private Resolved? LoadNodeModuleFromDirectoryWorker(
+    internal Resolved? LoadNodeModuleFromDirectoryWorker(
         Extensions extensions,
         RootedDirectoryPath candidate,
         PackageJsonInfo? packageInfo)

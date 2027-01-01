@@ -6,7 +6,12 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using TypeScriptCS.Collections;
+using TypeScriptCS.Core;
 using TypeScriptCS.Module;
+using TypeScriptCS.PackageJson;
+using TypeScriptCS.TsPath;
+using TsPathApi = TypeScriptCS.TsPath.TsPath;
 
 namespace TypeScriptCS.Verify.PackageResolution;
 
@@ -54,20 +59,7 @@ internal static class GoOracleDifferential
                 }
 
                 string oracleSummary = Encoding.UTF8.GetString(Convert.FromBase64String(response));
-                DefaultResolver resolver = Program.CreateResolver(testCase, out _);
-                (ResolvedModule? result, DiagAndArgs[]? diagnostics, Exception? error) =
-                    resolver.ResolveModuleName(
-                        testCase.ModuleName,
-                        TypeScriptCS.TsPath.TsPath.RootedFilePathFromAbsolute(testCase.ContainingFile),
-                        Program.ParseResolutionMode(testCase.ResolutionMode),
-                        redirectedReference: null);
-                if (error is not null)
-                {
-                    throw new InvalidOperationException(
-                        $"{testCase.Name}: C# resolver returned an error: {error}");
-                }
-
-                string coreSummary = CanonicalSummary(result, diagnostics);
+                string coreSummary = CanonicalOperationSummary(testCase);
                 if (!string.Equals(oracleSummary, coreSummary, StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException(
@@ -203,6 +195,7 @@ internal static class GoOracleDifferential
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
+            writer.WriteString("operation", testCase.Operation);
             writer.WriteString("moduleName", testCase.ModuleName);
             writer.WriteString("containingFile", testCase.ContainingFile);
             writer.WriteString("resolutionMode", testCase.ResolutionMode);
@@ -212,6 +205,9 @@ internal static class GoOracleDifferential
             writer.WriteString("pathsBasePath", testCase.PathsBasePath ?? string.Empty);
             writer.WriteString("typingsLocation", testCase.TypingsLocation ?? string.Empty);
             writer.WriteString("projectName", testCase.ProjectName ?? string.Empty);
+            writer.WriteString("baseDirectory", testCase.BaseDirectory ?? string.Empty);
+            writer.WriteString("targetDirectory", testCase.TargetDirectory ?? string.Empty);
+            writer.WriteBoolean("enableDirectorySearch", testCase.EnableDirectorySearch);
 
             writer.WriteStartObject("files");
             foreach ((string path, string contents) in testCase.Files)
@@ -223,6 +219,18 @@ internal static class GoOracleDifferential
             WriteStringArray(writer, "directories", testCase.Directories);
             WriteStringArray(writer, "typeRoots", testCase.TypeRoots);
             WriteStringArray(writer, "rootDirs", testCase.RootDirs);
+            WriteStringArray(writer, "autoTypes", testCase.Types);
+
+            if (testCase.RealPaths is not null)
+            {
+                writer.WriteStartObject("realPaths");
+                foreach ((string path, string realPath) in testCase.RealPaths)
+                {
+                    writer.WriteString(path, realPath);
+                }
+
+                writer.WriteEndObject();
+            }
 
             if (testCase.Paths is not null)
             {
@@ -248,6 +256,88 @@ internal static class GoOracleDifferential
         }
 
         return stream.ToArray();
+    }
+
+    private static string CanonicalOperationSummary(ResolutionCase testCase)
+    {
+        DefaultResolver resolver = Program.CreateResolver(testCase, out MemoryFileSystem fs);
+        RootedFilePath containingFile = TsPathApi.RootedFilePathFromAbsolute(testCase.ContainingFile);
+        ModuleKind resolutionMode = Program.ParseResolutionMode(testCase.ResolutionMode);
+        switch (testCase.Operation)
+        {
+            case "module":
+            {
+                (ResolvedModule? result, DiagAndArgs[]? diagnostics, Exception? error) =
+                    resolver.ResolveModuleName(
+                        testCase.ModuleName,
+                        containingFile,
+                        resolutionMode,
+                        redirectedReference: null);
+                if (error is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"{testCase.Name}: C# resolver returned an error: {error}");
+                }
+
+                return CanonicalSummary(result, diagnostics);
+            }
+            case "typeReference":
+            {
+                (ResolvedTypeReferenceDirective? directive, DiagAndArgs[]? diagnostics) =
+                    resolver.ResolveTypeReferenceDirective(
+                        testCase.ModuleName,
+                        containingFile,
+                        resolutionMode,
+                        redirectedReference: null);
+                return CanonicalTypeReferenceSummary(directive, diagnostics);
+            }
+            case "packageDirectory":
+                return CanonicalSummary(
+                    resolver.ResolvePackageDirectory(
+                        testCase.ModuleName,
+                        containingFile,
+                        resolutionMode,
+                        redirectedReference: null),
+                    diagnostics: null);
+            case "resolveConfig":
+                return CanonicalSummary(
+                    DefaultResolver.ResolveConfig(testCase.ModuleName, containingFile, fs),
+                    diagnostics: null);
+            case "automaticTypeDirectives":
+            {
+                string baseDirectoryText = testCase.BaseDirectory ?? containingFile.Directory().AsString();
+                string[] names = DefaultResolver.GetAutomaticTypeDirectiveNames(
+                    resolver.GetResolutionData().CompilerOptions,
+                    TsPathApi.RootedDirectoryPathFromAbsolute(baseDirectoryText),
+                    fs);
+                return CanonicalNamesSummary(names);
+            }
+            case "packageScope":
+            {
+                InfoCacheEntry? scope = resolver.GetPackageScopeForPath(
+                    TsPathApi.RootedDirectoryPathFromAbsolute(testCase.TargetDirectory!));
+                return CanonicalScopeSummary(scope);
+            }
+            case "entrypoints":
+            {
+                InfoCacheEntry? scope = resolver.GetPackageScopeForPath(
+                    TsPathApi.RootedDirectoryPathFromAbsolute(testCase.TargetDirectory!));
+                if (scope is null)
+                {
+                    throw new InvalidOperationException(
+                        testCase.Name + ": package scope missing for entrypoints");
+                }
+
+                ResolvedEntrypoint[]? entrypoints = resolver.GetEntrypointsFromPackageJsonInfo(
+                    scope,
+                    testCase.ModuleName,
+                    testCase.EnableDirectorySearch);
+                return CanonicalEntrypointsSummary(entrypoints);
+            }
+            default:
+                throw new InvalidOperationException(
+                    testCase.Name + ": unknown operation " + testCase.Operation);
+        }
     }
 
     private static void WriteStringArray(Utf8JsonWriter writer, string name, string[]? values)
@@ -316,6 +406,144 @@ internal static class GoOracleDifferential
         return builder.ToString();
     }
 
+    private static string CanonicalTypeReferenceSummary(
+        ResolvedTypeReferenceDirective? directive,
+        DiagAndArgs[]? diagnostics)
+    {
+        var builder = new StringBuilder();
+        if (directive is null || directive.ResolvedFileName.Value.Length == 0)
+        {
+            builder.Append("T|0");
+        }
+        else
+        {
+            builder.Append("T|1|");
+            AppendBase64(builder, directive.ResolvedFileName.AsString());
+            builder.Append('|');
+            AppendBase64(builder, directive.OriginalPath.AsString());
+            builder.Append('|');
+            AppendBase64(builder, directive.ResolvedPath.Value);
+            builder.Append('|');
+            builder.Append(directive.Primary ? '1' : '0');
+            builder.Append(directive.IsExternalLibraryImport ? '1' : '0');
+            builder.Append('|');
+            AppendBase64(builder, directive.PackageId.Name);
+            builder.Append('|');
+            AppendBase64(builder, directive.PackageId.SubModuleName);
+            builder.Append('|');
+            AppendBase64(builder, directive.PackageId.Version);
+            builder.Append('|');
+            AppendBase64(builder, directive.PackageId.PeerDependencies);
+        }
+
+        AppendTraceSummary(builder, diagnostics);
+        return builder.ToString();
+    }
+
+    private static string CanonicalNamesSummary(string[] names)
+    {
+        var builder = new StringBuilder("A|");
+        builder.Append(names.Length);
+        foreach (string name in names)
+        {
+            builder.Append('|');
+            AppendBase64(builder, name);
+        }
+
+        return builder.ToString();
+    }
+
+    private static string CanonicalScopeSummary(InfoCacheEntry? scope)
+    {
+        if (scope is null)
+        {
+            return "S|0";
+        }
+
+        var builder = new StringBuilder("S|1|");
+        AppendBase64(builder, scope.PackageDirectory.String());
+        builder.Append('|');
+        builder.Append(scope.DirectoryExists ? '1' : '0');
+        builder.Append('|');
+        builder.Append(scope.Contents?.Parseable == true ? '1' : '0');
+        builder.Append('|');
+        AppendBase64(builder, scope.Contents?.Name.Value ?? string.Empty);
+        builder.Append('|');
+        AppendBase64(builder, scope.Contents?.Types.Value ?? string.Empty);
+        builder.Append('|');
+        AppendBase64(builder, scope.Contents?.Main.Value ?? string.Empty);
+        return builder.ToString();
+    }
+
+    private static string CanonicalEntrypointsSummary(ResolvedEntrypoint[]? entrypoints)
+    {
+        if (entrypoints is null || entrypoints.Length == 0)
+        {
+            return "E|0";
+        }
+
+        var builder = new StringBuilder("E|1|");
+        builder.Append(entrypoints.Length);
+        foreach (ResolvedEntrypoint entrypoint in entrypoints)
+        {
+            builder.Append('|');
+            AppendBase64(builder, entrypoint.OriginalFileName.AsString());
+            builder.Append('|');
+            AppendBase64(builder, entrypoint.ResolvedFileName.AsString());
+            builder.Append('|');
+            AppendBase64(builder, entrypoint.ResolvedPath.Value);
+            builder.Append('|');
+            AppendBase64(builder, entrypoint.ModuleSpecifier.AsString());
+            builder.Append('|');
+            builder.Append((int)entrypoint.Ending);
+            builder.Append('|');
+            AppendConditionSet(builder, entrypoint.IncludeConditions);
+            builder.Append('|');
+            AppendConditionSet(builder, entrypoint.ExcludeConditions);
+        }
+
+        return builder.ToString();
+    }
+
+    private static void AppendConditionSet(StringBuilder builder, Set<string>? set)
+    {
+        if (set is null)
+        {
+            builder.Append('N');
+            return;
+        }
+
+        string[] keys = set.M?.ToArray() ?? Array.Empty<string>();
+        Array.Sort(keys, static (left, right) => CompareUtf8(left, right));
+        builder.Append('S');
+        builder.Append(keys.Length);
+        builder.Append(':');
+        foreach (string key in keys)
+        {
+            AppendBase64(builder, key);
+            builder.Append(',');
+        }
+    }
+
+    private static void AppendTraceSummary(StringBuilder builder, DiagAndArgs[]? diagnostics)
+    {
+        builder.Append("|T|");
+        DiagAndArgs[] traces = diagnostics ?? Array.Empty<DiagAndArgs>();
+        builder.Append(traces.Length);
+        builder.Append(':');
+        foreach (DiagAndArgs trace in traces)
+        {
+            builder.Append(trace.Message?.Code ?? 0);
+            builder.Append(':');
+            builder.Append(trace.Args?.Length ?? 0);
+            builder.Append(';');
+        }
+    }
+
     private static void AppendBase64(StringBuilder builder, string value)
         => builder.Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(value)));
+
+    private static int CompareUtf8(string left, string right)
+        => Encoding.UTF8.GetBytes(left).AsSpan().SequenceCompareTo(
+            Encoding.UTF8.GetBytes(right));
 }

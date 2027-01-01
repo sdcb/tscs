@@ -10,6 +10,7 @@ internal readonly record struct PathMapping(string Key, string[] Values);
 internal sealed class ResolutionCase
 {
     internal required string Name { get; init; }
+    internal string Operation { get; init; } = "module";
     internal required string ModuleName { get; init; }
     internal required string ContainingFile { get; init; }
     internal required string ResolutionMode { get; init; }
@@ -28,6 +29,24 @@ internal sealed class ResolutionCase
     internal string? ConfigFilePath { get; init; }
     internal string? TypingsLocation { get; init; }
     internal string? ProjectName { get; init; }
+    internal string[]? Types { get; init; }
+    internal string? BaseDirectory { get; init; }
+    internal string? TargetDirectory { get; init; }
+    internal string[]? ExpectedNames { get; init; }
+    internal bool? ExpectedPrimary { get; init; }
+    internal bool? ExpectedExternalLibraryImport { get; init; }
+    internal string? ExpectedScopeDirectory { get; init; }
+    internal bool? ExpectedScopeExists { get; init; }
+    internal bool? ExpectedScopeDirectoryExists { get; init; }
+    internal bool? ExpectedScopeParseable { get; init; }
+    internal string? ExpectedScopeName { get; init; }
+    internal string? ExpectedScopeTypes { get; init; }
+    internal string? ExpectedScopeMain { get; init; }
+    internal bool EnableDirectorySearch { get; init; }
+    internal Dictionary<string, string>? RealPaths { get; init; }
+    internal string[]? ExpectedEntrypointFiles { get; init; }
+    internal string[]? ExpectedEntrypointSpecifiers { get; init; }
+    internal int[]? ExpectedEntrypointEndings { get; init; }
     internal bool Trace { get; init; } = true;
 }
 
@@ -476,7 +495,654 @@ internal static class ResolutionCases
             },
         });
 
+        cases.AddRange(CreateTypeReferenceCases());
+        cases.AddRange(CreateAutomaticTypeDirectiveCases());
+        cases.AddRange(CreatePackageDiscoveryCases());
+        cases.AddRange(CreateEntrypointCases());
+
         return cases;
+    }
+
+    private static List<ResolutionCase> CreateTypeReferenceCases()
+    {
+        return
+        [
+            new ResolutionCase
+            {
+                Name = "typeref-custom-roots-first-wins",
+                Operation = "typeReference",
+                ModuleName = "pkg",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/types-a", "/project/types-b"],
+                ExpectedFile = "/project/types-a/pkg/index.d.ts",
+                ExpectedPrimary = true,
+                ExpectedExternalLibraryImport = false,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/types-a/pkg/index.d.ts"] = "export {};",
+                    ["/project/types-b/pkg/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-default-at-types-primary",
+                Operation = "typeReference",
+                ModuleName = "pkg",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                ExpectedFile = "/project/node_modules/@types/pkg/index.d.ts",
+                ExpectedPrimary = true,
+                ExpectedExternalLibraryImport = true,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/node_modules/@types/pkg/package.json"] =
+                        "{\"name\":\"@types/pkg\",\"version\":\"1.0.0\",\"types\":\"index.d.ts\"}",
+                    ["/project/node_modules/@types/pkg/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-secondary-node-modules-empty-roots",
+                Operation = "typeReference",
+                ModuleName = "pkg",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = [],
+                ExpectedFile = "/project/node_modules/@types/pkg/index.d.ts",
+                ExpectedPrimary = false,
+                ExpectedExternalLibraryImport = true,
+                ExpectedPackageName = "@types/pkg",
+                ExpectedPackageVersion = "2.0.0",
+                ExpectedPackageSubModule = "index.d.ts",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/node_modules/@types/pkg/package.json"] =
+                        "{\"name\":\"@types/pkg\",\"version\":\"2.0.0\",\"types\":\"index.d.ts\"}",
+                    ["/project/node_modules/@types/pkg/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-scoped-mangled-at-types-root",
+                Operation = "typeReference",
+                ModuleName = "@acme/widget",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/node_modules/@types"],
+                ExpectedFile = "/project/node_modules/@types/acme__widget/index.d.ts",
+                ExpectedPrimary = true,
+                ExpectedExternalLibraryImport = true,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/node_modules/@types/acme__widget/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-custom-scoped-root-unmangled",
+                Operation = "typeReference",
+                ModuleName = "@acme/widget",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/types"],
+                ExpectedFile = "/project/types/@acme/widget/index.d.ts",
+                ExpectedPrimary = true,
+                ExpectedExternalLibraryImport = false,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/types/@acme/widget/package.json"] = "{\"types\":\"index.d.ts\"}",
+                    ["/project/types/@acme/widget/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-file-directly-under-root",
+                Operation = "typeReference",
+                ModuleName = "single",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/types"],
+                ExpectedFile = "/project/types/single.d.ts",
+                ExpectedPrimary = true,
+                ExpectedExternalLibraryImport = false,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/types/single.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-inferred-types-skips-secondary",
+                Operation = "typeReference",
+                ModuleName = "pkg",
+                ContainingFile = "/project/__inferred type names__.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/types"],
+                ExpectedFile = null,
+                ExpectedPrimary = false,
+                ExpectedExternalLibraryImport = false,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/__inferred type names__.ts"] = "",
+                    ["/project/node_modules/@types/pkg/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "typeref-relative-name",
+                Operation = "typeReference",
+                ModuleName = "./types/local",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                ExpectedFile = "/project/src/types/local.d.ts",
+                ExpectedPrimary = false,
+                ExpectedExternalLibraryImport = false,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/src/types/local.d.ts"] = "export {};",
+                },
+            },
+        ];
+    }
+
+    private static List<ResolutionCase> CreateAutomaticTypeDirectiveCases()
+    {
+        return
+        [
+            new ResolutionCase
+            {
+                Name = "auto-types-wildcard-ancestor-order",
+                Operation = "automaticTypeDirectives",
+                ModuleName = string.Empty,
+                ContainingFile = "/project/src/input.ts",
+                BaseDirectory = "/project/src",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                Types = ["*", "manual", "*"],
+                Trace = false,
+                ExpectedNames = ["alpha", "beta", "malformed", "zeta", "rootpkg", "manual"],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/node_modules/@types/alpha/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/beta/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/zeta/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/ignored/package.json"] = "{\"typings\":null}",
+                    ["/project/node_modules/@types/ignored/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/.hidden/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/malformed/package.json"] = "{",
+                    ["/project/node_modules/@types/malformed/index.d.ts"] = "export {};",
+                    ["/node_modules/@types/rootpkg/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "auto-types-custom-roots-deduplicated",
+                Operation = "automaticTypeDirectives",
+                ModuleName = string.Empty,
+                ContainingFile = "/project/src/input.ts",
+                BaseDirectory = "/project/src",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                TypeRoots = ["/project/types1", "/project/types2"],
+                Types = ["*"],
+                Trace = false,
+                ExpectedNames = ["a", "b", "c"],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/types1/a/index.d.ts"] = "export {};",
+                    ["/project/types1/b/index.d.ts"] = "export {};",
+                    ["/project/types2/b/index.d.ts"] = "export {};",
+                    ["/project/types2/c/index.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "auto-types-explicit-preserves-order",
+                Operation = "automaticTypeDirectives",
+                ModuleName = string.Empty,
+                ContainingFile = "/project/src/input.ts",
+                BaseDirectory = "/project/src",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                Types = ["zeta", "alpha"],
+                Trace = false,
+                ExpectedNames = ["zeta", "alpha"],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/node_modules/@types/alpha/index.d.ts"] = "export {};",
+                    ["/project/node_modules/@types/zeta/index.d.ts"] = "export {};",
+                },
+            },
+        ];
+    }
+
+    private static List<ResolutionCase> CreatePackageDiscoveryCases()
+    {
+        return
+        [
+            new ResolutionCase
+            {
+                Name = "package-scope-nearest-ancestor",
+                Operation = "packageScope",
+                ModuleName = string.Empty,
+                TargetDirectory = "/project/node_modules/pkg/src/deep",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedScopeDirectory = "/project/node_modules/pkg",
+                ExpectedScopeExists = true,
+                ExpectedScopeDirectoryExists = true,
+                ExpectedScopeParseable = true,
+                ExpectedScopeName = "pkg",
+                ExpectedScopeTypes = "index.d.ts",
+                ExpectedScopeMain = "dist/index.js",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/pkg/package.json"] =
+                        "{\"name\":\"pkg\",\"types\":\"index.d.ts\",\"main\":\"dist/index.js\"}",
+                    ["/project/package.json"] = "{\"name\":\"outer\"}",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "package-scope-malformed-still-exists",
+                Operation = "packageScope",
+                ModuleName = string.Empty,
+                TargetDirectory = "/project/bad/src",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedScopeDirectory = "/project/bad",
+                ExpectedScopeExists = true,
+                ExpectedScopeDirectoryExists = true,
+                ExpectedScopeParseable = false,
+                ExpectedScopeName = "",
+                ExpectedScopeTypes = "",
+                ExpectedScopeMain = "",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/bad/package.json"] = "{",
+                },
+                Directories = ["/project/bad/src"],
+            },
+            new ResolutionCase
+            {
+                Name = "package-scope-missing",
+                Operation = "packageScope",
+                ModuleName = string.Empty,
+                TargetDirectory = "/project/no-package/src",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedScopeDirectory = null,
+                ExpectedScopeExists = false,
+                Directories = ["/project/no-package/src"],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "package-directory-scoped-nonrelative",
+                Operation = "packageDirectory",
+                ModuleName = "@acme/pkg/subpath",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedFile = "/project/node_modules/@acme/pkg",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                    ["/project/node_modules/@acme/pkg/package.json"] = "{\"name\":\"@acme/pkg\"}",
+                    ["/project/node_modules/@acme/pkg/subpath/index.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "package-directory-relative",
+                Operation = "packageDirectory",
+                ModuleName = "../lib",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "Node16",
+                Trace = false,
+                ExpectedFile = "/project/lib",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                },
+                Directories = ["/project/lib"],
+            },
+            new ResolutionCase
+            {
+                Name = "package-directory-missing",
+                Operation = "packageDirectory",
+                ModuleName = "missing-package",
+                ContainingFile = "/project/src/main.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedFile = null,
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/src/main.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "resolve-config-package-tsconfig-field",
+                Operation = "resolveConfig",
+                ModuleName = "pkg",
+                ContainingFile = "/project/tsconfig.json",
+                ResolutionMode = "CommonJS",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedFile = "/project/node_modules/pkg/configs/base.json",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/tsconfig.json"] = "{}",
+                    ["/project/node_modules/pkg/package.json"] =
+                        "{\"tsconfig\":\"configs/base.json\"}",
+                    ["/project/node_modules/pkg/configs/base.json"] = "{}",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "resolve-config-package-default-tsconfig",
+                Operation = "resolveConfig",
+                ModuleName = "pkg2",
+                ContainingFile = "/project/tsconfig.json",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedFile = "/project/node_modules/pkg2/tsconfig.json",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/tsconfig.json"] = "{}",
+                    ["/project/node_modules/pkg2/package.json"] = "{\"name\":\"pkg2\"}",
+                    ["/project/node_modules/pkg2/tsconfig.json"] = "{}",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "resolve-config-relative-json",
+                Operation = "resolveConfig",
+                ModuleName = "./configs/base.json",
+                ContainingFile = "/project/tsconfig.json",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedFile = "/project/configs/base.json",
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/tsconfig.json"] = "{}",
+                    ["/project/configs/base.json"] = "{}",
+                },
+            },
+        ];
+    }
+
+    private static List<ResolutionCase> CreateEntrypointCases()
+    {
+        return
+        [
+            new ResolutionCase
+            {
+                Name = "entrypoints-types-main",
+                Operation = "entrypoints",
+                ModuleName = "entry-main",
+                TargetDirectory = "/project/node_modules/entry-main",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles = ["/project/node_modules/entry-main/types/index.d.ts"],
+                ExpectedEntrypointSpecifiers = ["entry-main"],
+                ExpectedEntrypointEndings = [0],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/entry-main/package.json"] =
+                        "{\"name\":\"entry-main\",\"version\":\"1.0.0\",\"types\":\"types/index.d.ts\"}",
+                    ["/project/node_modules/entry-main/types/index.d.ts"] = "export {};",
+                    ["/project/node_modules/entry-main/src/extra.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-directory-search",
+                Operation = "entrypoints",
+                ModuleName = "dir-pkg",
+                TargetDirectory = "/project/node_modules/dir-pkg",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                EnableDirectorySearch = true,
+                ExpectedEntrypointFiles =
+                [
+                    "/project/node_modules/dir-pkg/a.ts",
+                    "/project/node_modules/dir-pkg/sub/b.d.ts",
+                ],
+                ExpectedEntrypointSpecifiers = ["dir-pkg/a.ts", "dir-pkg/sub/b.d.ts"],
+                ExpectedEntrypointEndings = [2, 2],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/dir-pkg/package.json"] = "{\"name\":\"dir-pkg\"}",
+                    ["/project/node_modules/dir-pkg/a.ts"] = "export {};",
+                    ["/project/node_modules/dir-pkg/sub/b.d.ts"] = "export {};",
+                    ["/project/node_modules/dir-pkg/node_modules/nested/c.ts"] = "export {};",
+                    ["/project/node_modules/dir-pkg/z.js"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-main-and-directory-search",
+                Operation = "entrypoints",
+                ModuleName = "mixed",
+                TargetDirectory = "/project/node_modules/mixed",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                EnableDirectorySearch = true,
+                ExpectedEntrypointFiles =
+                [
+                    "/project/node_modules/mixed/index.d.ts",
+                    "/project/node_modules/mixed/a.ts",
+                ],
+                ExpectedEntrypointSpecifiers = ["mixed", "mixed/a.ts"],
+                ExpectedEntrypointEndings = [0, 2],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/mixed/package.json"] = "{\"types\":\"index.d.ts\"}",
+                    ["/project/node_modules/mixed/index.d.ts"] = "export {};",
+                    ["/project/node_modules/mixed/a.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-export-conditions-and-order",
+                Operation = "entrypoints",
+                ModuleName = "cond-entry",
+                TargetDirectory = "/project/node_modules/cond-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles =
+                [
+                    "/project/node_modules/cond-entry/esm.d.ts",
+                    "/project/node_modules/cond-entry/cjs.d.ts",
+                    "/project/node_modules/cond-entry/all.d.ts",
+                ],
+                ExpectedEntrypointSpecifiers = ["cond-entry", "cond-entry", "cond-entry"],
+                ExpectedEntrypointEndings = [0, 0, 0],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/cond-entry/package.json"] =
+                        "{\"exports\":{\".\":{\"import\":\"./esm.d.ts\",\"require\":\"./cjs.d.ts\"," +
+                        "\"types\":\"./all.d.ts\",\"default\":\"./all.d.ts\"}}}",
+                    ["/project/node_modules/cond-entry/esm.d.ts"] = "export {};",
+                    ["/project/node_modules/cond-entry/cjs.d.ts"] = "export {};",
+                    ["/project/node_modules/cond-entry/all.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-versioned-types-condition",
+                Operation = "entrypoints",
+                ModuleName = "versioned-entry",
+                TargetDirectory = "/project/node_modules/versioned-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles = ["/project/node_modules/versioned-entry/v7.d.ts"],
+                ExpectedEntrypointSpecifiers = ["versioned-entry"],
+                ExpectedEntrypointEndings = [0],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/versioned-entry/package.json"] =
+                        "{\"exports\":{\".\":{\"types@>=7.0.0 <8\":\"./v7.d.ts\"," +
+                        "\"types\":\"./types.d.ts\"}}}",
+                    ["/project/node_modules/versioned-entry/v7.d.ts"] = "export {};",
+                    ["/project/node_modules/versioned-entry/types.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-export-patterns",
+                Operation = "entrypoints",
+                ModuleName = "pattern-entry",
+                TargetDirectory = "/project/node_modules/pattern-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles =
+                [
+                    "/project/node_modules/pattern-entry/index.d.ts",
+                    "/project/node_modules/pattern-entry/src/foo.ts",
+                    "/project/node_modules/pattern-entry/src/sub/bar.ts",
+                    "/project/node_modules/pattern-entry/private/x.ts",
+                ],
+                ExpectedEntrypointSpecifiers =
+                [
+                    "pattern-entry",
+                    "pattern-entry/foo",
+                    "pattern-entry/sub/bar",
+                    "pattern-entry/internal/x",
+                ],
+                ExpectedEntrypointEndings = [0, 0, 0, 0],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/pattern-entry/package.json"] =
+                        "{\"exports\":{\".\":\"./index.d.ts\",\"./*\":\"./src/*.js\"," +
+                        "\"./internal/*\":\"./private/*.ts\"}}",
+                    ["/project/node_modules/pattern-entry/index.d.ts"] = "export {};",
+                    ["/project/node_modules/pattern-entry/src/foo.ts"] = "export {};",
+                    ["/project/node_modules/pattern-entry/src/sub/bar.ts"] = "export {};",
+                    ["/project/node_modules/pattern-entry/private/x.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-export-pattern-changing-ending",
+                Operation = "entrypoints",
+                ModuleName = "ext-entry",
+                TargetDirectory = "/project/node_modules/ext-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles = ["/project/node_modules/ext-entry/dist/foo.d.ts"],
+                ExpectedEntrypointSpecifiers = ["ext-entry/ext/foo.d.ts"],
+                ExpectedEntrypointEndings = [1],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/ext-entry/package.json"] =
+                        "{\"exports\":{\"./ext/*\":\"./dist/*\"}}",
+                    ["/project/node_modules/ext-entry/dist/foo.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-export-target-array",
+                Operation = "entrypoints",
+                ModuleName = "array-entry",
+                TargetDirectory = "/project/node_modules/array-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles = ["/project/node_modules/array-entry/real.d.ts"],
+                ExpectedEntrypointSpecifiers = ["array-entry"],
+                ExpectedEntrypointEndings = [0],
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/array-entry/package.json"] =
+                        "{\"exports\":{\".\":[\"./missing.d.ts\",\"./real.d.ts\"]}}",
+                    ["/project/node_modules/array-entry/real.d.ts"] = "export {};",
+                },
+            },
+            new ResolutionCase
+            {
+                Name = "entrypoints-symlink-identity",
+                Operation = "entrypoints",
+                ModuleName = "link-entry",
+                TargetDirectory = "/project/node_modules/link-entry",
+                ContainingFile = "/project/input.ts",
+                ResolutionMode = "ESNext",
+                ModuleResolution = "NodeNext",
+                Trace = false,
+                ExpectedEntrypointFiles = ["/project/store/real-entry/index.d.ts"],
+                ExpectedEntrypointSpecifiers = ["link-entry"],
+                ExpectedEntrypointEndings = [0],
+                RealPaths = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/node_modules/link-entry/index.d.ts"] =
+                        "/project/store/real-entry/index.d.ts",
+                },
+                Files = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["/project/input.ts"] = "export {};",
+                    ["/project/node_modules/link-entry/package.json"] =
+                        "{\"types\":\"index.d.ts\"}",
+                    ["/project/node_modules/link-entry/index.d.ts"] = "export {};",
+                },
+            },
+        ];
     }
 
     private static ResolutionCase ConditionalExportsCase(

@@ -41,50 +41,209 @@ internal static class Program
         foreach (ResolutionCase testCase in cases)
         {
             DefaultResolver resolver = CreateResolver(testCase, out MemoryFileSystem fs);
-            (ResolvedModule? result, DiagAndArgs[]? diagnostics, Exception? error) =
-                resolver.ResolveModuleName(
-                    testCase.ModuleName,
-                    TsPathApi.RootedFilePathFromAbsolute(testCase.ContainingFile),
-                    ParseResolutionMode(testCase.ResolutionMode),
-                    redirectedReference: null);
-            Assert(error is null, testCase.Name + ": resolution returned an error");
-            assertions++;
+            if (testCase.Operation == "automaticTypeDirectives")
+            {
+                RootedDirectoryPath baseDirectory = TsPathApi.RootedDirectoryPathFromAbsolute(
+                    testCase.BaseDirectory
+                    ?? TsPathApi.RootedFilePathFromAbsolute(testCase.ContainingFile).Directory().AsString());
+                string[] names = DefaultResolver.GetAutomaticTypeDirectiveNames(
+                    resolver.GetResolutionData().CompilerOptions,
+                    baseDirectory,
+                    fs);
+                Assert(
+                    names.SequenceEqual(
+                        testCase.ExpectedNames ?? Array.Empty<string>(),
+                        StringComparer.Ordinal),
+                    testCase.Name + ": automatic type directives mismatch: [" +
+                    string.Join(", ", names) + "]");
+                assertions++;
+                continue;
+            }
 
+            if (testCase.Operation == "packageScope")
+            {
+                TypeScriptCS.PackageJson.InfoCacheEntry? scope = resolver.GetPackageScopeForPath(
+                    TsPathApi.RootedDirectoryPathFromAbsolute(testCase.TargetDirectory!));
+                Assert(
+                    testCase.ExpectedScopeExists == true
+                        ? scope is not null && scope.Exists()
+                        : scope is null || !scope.Exists(),
+                    testCase.Name + ": package scope existence mismatch");
+                assertions++;
+                if (scope is not null && testCase.ExpectedScopeExists == true)
+                {
+                    Assert(
+                        scope.PackageDirectory.AsDirectoryPath().AsString() ==
+                        testCase.ExpectedScopeDirectory,
+                        testCase.Name + ": package scope directory mismatch");
+                    Assert(
+                        scope.DirectoryExists == testCase.ExpectedScopeDirectoryExists,
+                        testCase.Name + ": package scope DirectoryExists mismatch");
+                    Assert(
+                        scope.Contents?.Parseable == testCase.ExpectedScopeParseable,
+                        testCase.Name + ": package scope Parseable mismatch");
+                    Assert(
+                        string.Equals(
+                            scope.Contents?.Name.Value ?? string.Empty,
+                            testCase.ExpectedScopeName,
+                            StringComparison.Ordinal),
+                        testCase.Name + ": package scope name mismatch");
+                    Assert(
+                        string.Equals(
+                            scope.Contents?.Types.Value ?? string.Empty,
+                            testCase.ExpectedScopeTypes,
+                            StringComparison.Ordinal),
+                        testCase.Name + ": package scope types mismatch");
+                    Assert(
+                        string.Equals(
+                            scope.Contents?.Main.Value ?? string.Empty,
+                            testCase.ExpectedScopeMain,
+                            StringComparison.Ordinal),
+                        testCase.Name + ": package scope main mismatch");
+                    assertions += 5;
+                }
+
+                continue;
+            }
+
+            if (testCase.Operation == "entrypoints")
+            {
+                TypeScriptCS.PackageJson.InfoCacheEntry? scope = resolver.GetPackageScopeForPath(
+                    TsPathApi.RootedDirectoryPathFromAbsolute(testCase.TargetDirectory!));
+                Assert(scope is not null && scope.Exists(), testCase.Name + ": package scope missing");
+                ResolvedEntrypoint[]? entrypoints = resolver.GetEntrypointsFromPackageJsonInfo(
+                    scope!,
+                    testCase.ModuleName,
+                    testCase.EnableDirectorySearch);
+                string[] expectedFiles =
+                    testCase.ExpectedEntrypointFiles ?? Array.Empty<string>();
+                string[] expectedSpecifiers =
+                    testCase.ExpectedEntrypointSpecifiers ?? Array.Empty<string>();
+                int[] expectedEndings =
+                    testCase.ExpectedEntrypointEndings ?? Array.Empty<int>();
+                Assert(
+                    entrypoints is not null && entrypoints.Length == expectedFiles.Length,
+                    testCase.Name + ": entrypoint count mismatch, got " +
+                    (entrypoints?.Length ?? 0));
+                ResolvedEntrypoint[] actualEntrypoints = entrypoints!;
+                Assert(
+                    actualEntrypoints.Select(static entry => entry.ResolvedFileName.AsString())
+                        .SequenceEqual(expectedFiles, StringComparer.Ordinal),
+                    testCase.Name + ": entrypoint files mismatch: [" +
+                    string.Join(", ", actualEntrypoints.Select(static entry => entry.ResolvedFileName.AsString())) +
+                    "]");
+                Assert(
+                    actualEntrypoints.Select(static entry => entry.ModuleSpecifier.AsString())
+                        .SequenceEqual(expectedSpecifiers, StringComparer.Ordinal),
+                    testCase.Name + ": entrypoint specifiers mismatch: [" +
+                    string.Join(", ", actualEntrypoints.Select(static entry => entry.ModuleSpecifier.AsString())) +
+                    "]");
+                Assert(
+                    actualEntrypoints.Select(static entry => (int)entry.Ending)
+                        .SequenceEqual(expectedEndings),
+                    testCase.Name + ": entrypoint endings mismatch: [" +
+                    string.Join(", ", actualEntrypoints.Select(static entry => (int)entry.Ending)) +
+                    "]");
+                assertions += 4;
+                continue;
+            }
+
+            ResolvedModule? result = null;
+            ResolvedTypeReferenceDirective? directive = null;
+            DiagAndArgs[]? diagnostics = null;
+            RootedFilePath containingFile =
+                TsPathApi.RootedFilePathFromAbsolute(testCase.ContainingFile);
+            ModuleKind resolutionMode = ParseResolutionMode(testCase.ResolutionMode);
+            switch (testCase.Operation)
+            {
+                case "module":
+                    (ResolvedModule? moduleResult, DiagAndArgs[]? moduleDiagnostics, Exception? error) =
+                        resolver.ResolveModuleName(
+                            testCase.ModuleName,
+                            containingFile,
+                            resolutionMode,
+                            redirectedReference: null);
+                    result = moduleResult;
+                    diagnostics = moduleDiagnostics;
+                    Assert(error is null, testCase.Name + ": resolution returned an error");
+                    break;
+                case "typeReference":
+                    (directive, diagnostics) = resolver.ResolveTypeReferenceDirective(
+                        testCase.ModuleName,
+                        containingFile,
+                        resolutionMode,
+                        redirectedReference: null);
+                    break;
+                case "packageDirectory":
+                    result = resolver.ResolvePackageDirectory(
+                        testCase.ModuleName,
+                        containingFile,
+                        resolutionMode,
+                        redirectedReference: null);
+                    break;
+                case "resolveConfig":
+                    result = DefaultResolver.ResolveConfig(
+                        testCase.ModuleName,
+                        containingFile,
+                        fs);
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        testCase.Name + ": unknown operation " + testCase.Operation);
+            }
+
+            assertions++;
+            string resolvedFile = result?.ResolvedFileName.AsString()
+                ?? directive?.ResolvedFileName.AsString()
+                ?? string.Empty;
             if (testCase.ExpectedFile is null)
             {
                 Assert(
-                    result is null || result.ResolvedFileName.Value.Length == 0,
-                    testCase.Name + ": expected unresolved result, got " + result?.ResolvedFileName);
+                    resolvedFile.Length == 0,
+                    testCase.Name + ": expected unresolved result, got " + resolvedFile);
             }
             else
             {
                 Assert(
-                    result is not null && result.ResolvedFileName.Value.Length != 0,
-                    testCase.Name + ": expected a resolved module");
-                Assert(
-                    string.Equals(
-                        result!.ResolvedFileName.AsString(),
-                        testCase.ExpectedFile,
-                        StringComparison.Ordinal),
-                    testCase.Name + ": expected " + testCase.ExpectedFile +
-                    ", got " + result.ResolvedFileName);
+                    string.Equals(resolvedFile, testCase.ExpectedFile, StringComparison.Ordinal),
+                    testCase.Name + ": expected " + testCase.ExpectedFile + ", got " + resolvedFile);
             }
 
             assertions++;
+            if (directive is not null)
+            {
+                if (testCase.ExpectedPrimary.HasValue)
+                {
+                    Assert(
+                        directive.Primary == testCase.ExpectedPrimary.Value,
+                        testCase.Name + ": type directive primary mismatch");
+                    assertions++;
+                }
+
+                if (testCase.ExpectedExternalLibraryImport.HasValue)
+                {
+                    Assert(
+                        directive.IsExternalLibraryImport ==
+                        testCase.ExpectedExternalLibraryImport.Value,
+                        testCase.Name + ": type directive external flag mismatch");
+                    assertions++;
+                }
+            }
+
             if (testCase.ExpectedPackageName is not null)
             {
-                Assert(result is not null, testCase.Name + ": package id result missing");
+                PackageId packageId = result?.PackageId ?? directive?.PackageId ?? default;
                 Assert(
-                    string.Equals(result!.PackageId.Name, testCase.ExpectedPackageName, StringComparison.Ordinal),
+                    string.Equals(packageId.Name, testCase.ExpectedPackageName, StringComparison.Ordinal),
                     testCase.Name + ": package name mismatch");
                 Assert(
-                    string.Equals(result.PackageId.Version, testCase.ExpectedPackageVersion, StringComparison.Ordinal),
+                    string.Equals(packageId.Version, testCase.ExpectedPackageVersion, StringComparison.Ordinal),
                     testCase.Name + ": package version mismatch");
                 Assert(
-                    string.Equals(result.PackageId.SubModuleName, testCase.ExpectedPackageSubModule, StringComparison.Ordinal),
+                    string.Equals(packageId.SubModuleName, testCase.ExpectedPackageSubModule, StringComparison.Ordinal),
                     testCase.Name + ": package submodule mismatch");
                 Assert(
-                    string.Equals(result.PackageId.PeerDependencies, testCase.ExpectedPeerDependencies ?? string.Empty, StringComparison.Ordinal),
+                    string.Equals(packageId.PeerDependencies, testCase.ExpectedPeerDependencies ?? string.Empty, StringComparison.Ordinal),
                     testCase.Name + ": peer dependency identity mismatch");
                 assertions += 4;
             }
@@ -101,6 +260,7 @@ internal static class Program
         assertions += TestPackageDirectory();
         assertions += TestPackageScope();
         assertions += TestSharedResolutionData();
+        assertions += TestResolutionDataCaches();
         return assertions;
     }
 
@@ -108,7 +268,7 @@ internal static class Program
         ResolutionCase testCase,
         out MemoryFileSystem fs)
     {
-        fs = new MemoryFileSystem(testCase.Files, testCase.Directories);
+        fs = new MemoryFileSystem(testCase.Files, testCase.Directories, testCase.RealPaths);
         var options = new CompilerOptions
         {
             ModuleResolution = ParseModuleResolution(testCase.ModuleResolution),
@@ -146,6 +306,11 @@ internal static class Program
         if (testCase.PathsBasePath is not null)
         {
             options.PathsBasePath = TsPathApi.RootedDirectoryPathFromAbsolute(testCase.PathsBasePath);
+        }
+
+        if (testCase.Types is not null)
+        {
+            options.Types = (string[])testCase.Types.Clone();
         }
 
         var resolverOptions = new ResolverOptions
@@ -308,6 +473,120 @@ internal static class Program
             result.ResolvedFileName.AsString() == "/project/node_modules/shared/index.d.ts",
             "shared resolution data resolver failed to resolve package entry");
         return 3;
+    }
+
+    private static int TestResolutionDataCaches()
+    {
+        var oldFs = new MemoryFileSystem(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["/src/node_modules/pkg/package.json"] =
+                    "{\"name\":\"pkg\",\"types\":\"index.d.ts\"}",
+                ["/src/node_modules/pkg/index.d.ts"] = "export const value: number;",
+            });
+        var newFs = new MemoryFileSystem(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["/src/node_modules/pkg/package.json"] =
+                    "{\"name\":\"pkg\",\"types\":\"index.d.ts\"}",
+                ["/src/node_modules/pkg/index.d.ts"] = "export const value: number;",
+                ["/new/package.json"] = "{\"name\":\"new\"}",
+                ["/missing-first/package.json"] = "{\"name\":\"missing-first\"}",
+            });
+        var oldHost = new MemoryResolutionHost(oldFs, new RootedDirectoryPath("/"));
+        var newHost = new MemoryResolutionHost(newFs, new RootedDirectoryPath("/"));
+        DefaultResolver resolver = DefaultResolver.NewResolver(new ResolverOptions
+        {
+            Host = oldHost,
+            CompilerOptions = new CompilerOptions
+            {
+                ModuleResolution = ModuleResolutionKind.NodeNext,
+            },
+        });
+
+        (ResolvedModule? resolved, _, _) = resolver.ResolveModuleName(
+            "pkg",
+            new RootedFilePath("/src/index.ts"),
+            ModuleKind.CommonJS,
+            redirectedReference: null);
+        Assert(resolved is not null && resolved.IsResolved(), "cache fixture package failed");
+        (ResolvedModule? cached, _, _) = resolver.ResolveModuleName(
+            "pkg",
+            new RootedFilePath("/src/index.ts"),
+            ModuleKind.CommonJS,
+            redirectedReference: null);
+        Assert(ReferenceEquals(cached, resolved), "module resolution cache did not retain result identity");
+
+        (ResolvedTypeReferenceDirective? missingDirective, _) =
+            resolver.ResolveTypeReferenceDirective(
+                "missing",
+                new RootedFilePath("/src/index.ts"),
+                ModuleKind.CommonJS,
+                redirectedReference: null);
+        Assert(
+            missingDirective is not null && !missingDirective.IsResolved(),
+            "fresh missing directive unexpectedly resolved");
+
+        var pathMappings = new OrderedMap<string, string[]?>();
+        pathMappings.Set("alias/*", ["./*"]);
+        var pathOptions = new CompilerOptions { Paths = pathMappings };
+        ParsedPatterns parsedPatterns = resolver.GetParsedPatternsForPaths(pathOptions);
+        Assert(
+            ReferenceEquals(parsedPatterns, resolver.GetParsedPatternsForPaths(pathOptions)),
+            "parsed patterns cache identity changed");
+
+        ResolutionData data = resolver.GetResolutionData();
+        DefaultResolver rebound = data.NewResolver(oldHost);
+        DefaultResolver clone = data.Clone().NewResolver(newHost);
+        Assert(
+            !ReferenceEquals(parsedPatterns, clone.GetParsedPatternsForPaths(pathOptions)),
+            "clone unexpectedly shared mutable pattern cache state");
+
+        TypeScriptCS.PackageJson.InfoCacheEntry? originalScope =
+            resolver.GetPackageScopeForPath(new RootedDirectoryPath("/src/node_modules/pkg"));
+        TypeScriptCS.PackageJson.InfoCacheEntry? clonedScope =
+            clone.GetPackageScopeForPath(new RootedDirectoryPath("/src/node_modules/pkg"));
+        Assert(
+            originalScope is not null &&
+            clonedScope is not null &&
+            originalScope.PackageDirectory == clonedScope.PackageDirectory &&
+            originalScope.Exists() == clonedScope.Exists(),
+            "cloned package cache lost existing scope");
+        Assert(
+            clone.GetPackageScopeForPath(new RootedDirectoryPath("/new"))?.Exists() == true,
+            "clone did not see package added on its host");
+        Assert(
+            resolver.GetPackageScopeForPath(new RootedDirectoryPath("/new")) is null,
+            "original resolver unexpectedly saw package from another host");
+        Assert(
+            resolver.GetPackageScopeForPath(new RootedDirectoryPath("/missing-first")) is null,
+            "original resolver expected missing cache scope to be absent");
+        Assert(
+            clone.GetPackageScopeForPath(new RootedDirectoryPath("/missing-first"))?.Exists() == true,
+            "clone cache was polluted by original resolver");
+
+        oldFs.WriteFile(
+            new RootedFilePath("/src/node_modules/@types/missing/index.d.ts"),
+            "export {};");
+        (ResolvedTypeReferenceDirective? stillCached, _) =
+            resolver.ResolveTypeReferenceDirective(
+                "missing",
+                new RootedFilePath("/src/index.ts"),
+                ModuleKind.CommonJS,
+                redirectedReference: null);
+        Assert(
+            stillCached is not null && !stillCached.IsResolved(),
+            "type reference cache did not retain negative result");
+        (ResolvedTypeReferenceDirective? reboundDirective, _) =
+            rebound.ResolveTypeReferenceDirective(
+                "missing",
+                new RootedFilePath("/src/index.ts"),
+                ModuleKind.CommonJS,
+                redirectedReference: null);
+        Assert(
+            reboundDirective is not null && reboundDirective.IsResolved(),
+            "rebound resolver did not have an independent type reference cache");
+        return 12;
     }
 
     private static void Assert(bool condition, string message)

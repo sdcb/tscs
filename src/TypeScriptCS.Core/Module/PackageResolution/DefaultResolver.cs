@@ -17,7 +17,7 @@ using TsPathApi = TypeScriptCS.TsPath.TsPath;
 namespace TypeScriptCS.Module;
 
 /// <summary>Implements node_modules package resolution, package maps, and type roots.</summary>
-internal sealed class DefaultResolver : Resolver
+internal sealed partial class DefaultResolver : Resolver
 {
     private readonly ResolutionData _resolutionData;
     private readonly FS _fs;
