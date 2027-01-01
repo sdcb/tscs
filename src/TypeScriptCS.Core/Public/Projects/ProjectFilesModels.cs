@@ -13,11 +13,14 @@ public enum ProjectFilesStatus
     /// <summary>The configuration was parsed and the source-loading graph was built.</summary>
     Loaded = 0,
 
-    /// <summary>The project path or its tsconfig.json file does not exist.</summary>
+    /// <summary>The specified project path or its directory's tsconfig.json file does not exist.</summary>
     ConfigurationNotFound = 1,
 
     /// <summary>The configuration exists but could not be read by the project loader.</summary>
     ConfigurationUnreadable = 2,
+
+    /// <summary>No tsconfig.json was found while searching the current directory and its ancestors.</summary>
+    ConfigurationSearchFailed = 3,
 }
 
 /// <summary>Stores one localized English message in a flattened diagnostic chain.</summary>

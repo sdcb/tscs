@@ -11,6 +11,9 @@
     "compiler/program.go",
     "execute/tsc.go",
     "execute/tsc/emit.go",
+    "tsoptions/commandlineparser.go",
+    "tsoptions/options_generated.go",
+    "tspath/rooted_path.go",
     "diagnosticwriter/diagnosticwriter.go"
   ],
   "upstreamDirectories": [

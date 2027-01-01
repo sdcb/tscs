@@ -7,6 +7,7 @@
 
 using System.Globalization;
 using System.Text;
+using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Public.Projects;
 using TypeScriptCS.TsPath;
@@ -26,12 +27,12 @@ internal static class ListFilesCommand
 
     internal static int Run(string[] args)
     {
-        if (!TryParseInvocation(args, out string configPath))
+        if (!TryParseInvocation(args, out string? projectPath))
         {
             Console.Error.WriteLine(
-                "tscs: --listFilesOnly requires exactly one project configuration.");
+                "tscs: --listFilesOnly requires exactly one project configuration when -p or --project is supplied.");
             Console.Error.WriteLine(
-                "Usage: tscs --listFilesOnly -p <config-file>");
+                "Usage: tscs --listFilesOnly [-p|--project <config-file>]");
             return InvalidInvocationExitCode;
         }
 
@@ -42,7 +43,9 @@ internal static class ListFilesCommand
         ProjectFilesResult result;
         try
         {
-            result = ProjectFileLister.ListFiles(configPath, workingDirectory);
+            result = projectPath is null
+                ? ProjectFileLister.ListFilesFromCurrentDirectory(workingDirectory)
+                : ProjectFileLister.ListFiles(projectPath, workingDirectory);
         }
         catch (NotSupportedException exception)
         {
@@ -66,6 +69,13 @@ internal static class ListFilesCommand
             return UnsupportedSourceStageExitCode;
         }
 
+        if (result.Status == ProjectFilesStatus.ConfigurationSearchFailed)
+        {
+            Console.Out.WriteLine($"Version {CompilerVersion.Version}");
+            Program.WriteHelp();
+            return IoErrorExitCode;
+        }
+
         try
         {
             WriteResult(result, currentDirectory);
@@ -84,28 +94,68 @@ internal static class ListFilesCommand
         return result.Diagnostics.Count != 0 ? 1 : SuccessExitCode;
     }
 
-    private static bool TryParseInvocation(string[] args, out string configPath)
+    internal static bool IsListFilesInvocation(string[] args)
     {
-        if (args.Length == 3 &&
-            args[0] == "--listFilesOnly" &&
-            args[1] == "-p" &&
-            args[2].Length != 0)
+        foreach (string argument in args)
         {
-            configPath = args[2];
-            return true;
+            if (GetInputOptionName(argument).Equals("listFilesOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
-        if (args.Length == 3 &&
-            args[0] == "-p" &&
-            args[1].Length != 0 &&
-            args[2] == "--listFilesOnly")
-        {
-            configPath = args[1];
-            return true;
-        }
-
-        configPath = string.Empty;
         return false;
+    }
+
+    private static bool TryParseInvocation(string[] args, out string? projectPath)
+    {
+        bool listFilesOnly = false;
+        projectPath = null;
+        int index = 0;
+        while (index < args.Length)
+        {
+            string argument = args[index++];
+            string optionName = GetInputOptionName(argument);
+            if (optionName.Equals("listFilesOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                listFilesOnly = true;
+                continue;
+            }
+
+            if (optionName.Equals("project", StringComparison.OrdinalIgnoreCase) ||
+                optionName.Equals("p", StringComparison.OrdinalIgnoreCase))
+            {
+                if (index >= args.Length)
+                {
+                    projectPath = null;
+                    return false;
+                }
+
+                string value = args[index++];
+                projectPath = value.Length == 0 || string.Equals(value, "null", StringComparison.Ordinal)
+                    ? null
+                    : value;
+                continue;
+            }
+
+            projectPath = null;
+            return false;
+        }
+
+        return listFilesOnly;
+    }
+
+    private static string GetInputOptionName(string argument)
+    {
+        ReadOnlySpan<char> value = argument.AsSpan();
+        if (value.StartsWith("--", StringComparison.Ordinal))
+        {
+            return value[2..].ToString();
+        }
+
+        return value.StartsWith("-", StringComparison.Ordinal)
+            ? value[1..].ToString()
+            : string.Empty;
     }
 
     private static void WriteResult(ProjectFilesResult result, RootedDirectoryPath currentDirectory)

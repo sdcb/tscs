@@ -88,8 +88,14 @@ internal static class Program
         Check(help.StandardError.Length == 0, "--help wrote stderr");
         Check(help.StandardOutput.Contains("tscs --listFilesOnly -p <config-file>", StringComparison.Ordinal),
             "--help is missing the listFilesOnly usage line");
+        Check(help.StandardOutput.Contains("tscs --listFilesOnly [--project <config-file>]", StringComparison.Ordinal),
+            "--help is missing the optional project/cwd-search usage line");
         Check(help.StandardOutput.Contains("Project file listing:", StringComparison.Ordinal),
             "--help is missing the project file listing section");
+        Check(help.StandardOutput.Contains("Without -p/--project, search the current directory and its ancestors", StringComparison.Ordinal),
+            "--help is missing the current-directory ancestor search contract");
+        Check(help.StandardOutput.Contains("Option names are case-insensitive.", StringComparison.Ordinal),
+            "--help is missing the case-insensitive option contract");
         Check(help.StandardOutput.Contains("does not type-check or emit", StringComparison.Ordinal),
             "--help must describe the source-loading-only boundary");
         Check(help.StandardOutput.Contains("  5  --listFilesOnly source-loading feature is not supported", StringComparison.Ordinal),
@@ -97,9 +103,8 @@ internal static class Program
 
         string[][] invalidInvocations =
         [
-            ["--listFilesOnly"],
             ["--listFilesOnly", "-p"],
-            ["--listFilesOnly", "--project", "tsconfig.json"],
+            ["--listFilesOnly", "--project"],
             ["--listFilesOnly", "-p", "tsconfig.json", "--watch"],
         ];
         foreach (string[] invocation in invalidInvocations)
@@ -421,6 +426,219 @@ internal static class Program
                 Check(!output.Contains("error TS", StringComparison.Ordinal),
                     "listFilesOnly performed semantic checking on an unresolved import");
             });
+
+        await RunDifferentialArgumentsCaseAsync(
+            "current-directory-search-parent",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"src/nested/main file.ts\"] }",
+                ["src/nested/main file.ts"] = "export const main = 1;\n",
+                ["src/nested/keep.txt"] = "probe\n",
+            },
+            "src/nested",
+            ["--listFilesOnly"],
+            caseContainer,
+            goTsc,
+            tscs,
+            static output =>
+            {
+                Check(output.EndsWith("/src/nested/main file.ts\n", StringComparison.Ordinal),
+                    "bare --listFilesOnly did not find tsconfig.json in an ancestor directory");
+            });
+
+        await RunDifferentialArgumentsCaseAsync(
+            "current-directory-search-nearest",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"root.ts\"] }",
+                ["root.ts"] = "export const root = 1;\n",
+                ["nested/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"nested.ts\"] }",
+                ["nested/nested.ts"] = "export const nested = 1;\n",
+                ["nested/deep/keep.txt"] = "probe\n",
+            },
+            "nested/deep",
+            ["--listFilesOnly"],
+            caseContainer,
+            goTsc,
+            tscs,
+            static output =>
+            {
+                Check(output.EndsWith("/nested/nested.ts\n", StringComparison.Ordinal) &&
+                      !output.Contains("/root.ts", StringComparison.Ordinal),
+                    "bare --listFilesOnly did not select the nearest ancestor tsconfig.json");
+            });
+
+        await RunDifferentialArgumentsCaseAsync(
+            "long-project-file",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                ["a.ts"] = "export const a = 1;\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "--project", "tsconfig.json"],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        await RunDifferentialArgumentsCaseAsync(
+            "long-project-directory",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["project dir/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"main file.ts\"] }",
+                ["project dir/main file.ts"] = "export const main = 1;\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "--project", "project dir"],
+            caseContainer,
+            goTsc,
+            tscs,
+            static output =>
+            {
+                Check(output.EndsWith("/project dir/main file.ts\n", StringComparison.Ordinal),
+                    "--project directory did not resolve tsconfig.json");
+            });
+
+        await RunDifferentialArgumentsCaseAsync(
+            "long-project-before-switch",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["project dir/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"main file.ts\"] }",
+                ["project dir/main file.ts"] = "export const main = 1;\n",
+            },
+            string.Empty,
+            ["--project", "project dir", "--listFilesOnly"],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        await RunDifferentialArgumentsCaseAsync(
+            "case-insensitive-options",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                ["a.ts"] = "export const a = 1;\n",
+            },
+            string.Empty,
+            ["--LISTFILESONLY", "--PROJECT", "tsconfig.json"],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        await RunDifferentialArgumentsCaseAsync(
+            "single-dash-and-short-alias",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                ["a.ts"] = "export const a = 1;\n",
+            },
+            string.Empty,
+            ["-listFilesOnly", "-P", "."],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        foreach ((string name, string projectValue) in new[]
+                 {
+                     ("empty-project-searches-cwd", string.Empty),
+                     ("null-project-searches-cwd", "null"),
+                 })
+        {
+            await RunDifferentialArgumentsCaseAsync(
+                name,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                    ["a.ts"] = "export const a = 1;\n",
+                },
+                string.Empty,
+                ["--listFilesOnly", "--project", projectValue],
+                caseContainer,
+                goTsc,
+                tscs);
+        }
+
+        await RunDifferentialArgumentsCaseAsync(
+            "duplicate-options-last-project-wins",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["first/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"first.ts\"] }",
+                ["first/first.ts"] = "export const first = 1;\n",
+                ["second/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"second.ts\"] }",
+                ["second/second.ts"] = "export const second = 1;\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "-p", "first", "--project", "second", "--listFilesOnly"],
+            caseContainer,
+            goTsc,
+            tscs,
+            static output =>
+            {
+                Check(output.EndsWith("/second/second.ts\n", StringComparison.Ordinal) &&
+                      !output.Contains("/first/first.ts", StringComparison.Ordinal),
+                    "duplicate project options did not retain the last project");
+            });
+
+        await RunDifferentialArgumentsCaseAsync(
+            "wrong-case-config-file",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                ["a.ts"] = "export const a = 1;\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "--project", "TSCONFIG.JSON"],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        await RunDifferentialArgumentsCaseAsync(
+            "wrong-case-project-directory",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["project dir/tsconfig.json"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"main file.ts\"] }",
+                ["project dir/main file.ts"] = "export const main = 1;\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "--project", "PROJECT DIR"],
+            caseContainer,
+            goTsc,
+            tscs);
+
+        if (!OsVfs.FS().CaseSensitivity().IsCaseSensitive())
+        {
+            await RunDifferentialArgumentsCaseAsync(
+                "uppercase-tsconfig-ancestor-search",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["TSCONFIG.JSON"] = "{ \"compilerOptions\": { \"noLib\": true }, \"files\": [\"a.ts\"] }",
+                    ["a.ts"] = "export const a = 1;\n",
+                },
+                string.Empty,
+                ["--listFilesOnly"],
+                caseContainer,
+                goTsc,
+                tscs);
+        }
+
+        await RunDifferentialArgumentsCaseAsync(
+            "missing-directory-path",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["keep.txt"] = "probe\n",
+            },
+            string.Empty,
+            ["--listFilesOnly", "--project", "missing directory"],
+            caseContainer,
+            goTsc,
+            tscs,
+            static output =>
+            {
+                Check(output.Contains("error TS5058", StringComparison.Ordinal),
+                    "missing --project directory did not report TS5058");
+            });
+
+        await VerifyNoConfigFallbackAsync(goTsc, tscs, caseContainer);
     }
 
     private static async Task RunDifferentialCaseAsync(
@@ -432,10 +650,37 @@ internal static class Program
         CliProcess tscs,
         Action<string>? inspectOutput = null)
     {
+        await RunDifferentialArgumentsCaseAsync(
+            name,
+            files,
+            string.Empty,
+            ["--listFilesOnly", "-p", projectArgument],
+            caseContainer,
+            goTsc,
+            tscs,
+            inspectOutput);
+    }
+
+    private static async Task RunDifferentialArgumentsCaseAsync(
+        string name,
+        Dictionary<string, string> files,
+        string workingDirectoryRelative,
+        string[] arguments,
+        string caseContainer,
+        CliProcess goTsc,
+        CliProcess tscs,
+        Action<string>? inspectOutput = null)
+    {
         string root = WriteFixture(Path.Combine(caseContainer, name), files);
-        string[] arguments = ["--listFilesOnly", "-p", projectArgument];
-        Task<CliResult> goTask = goTsc.RunAsync(root, arguments, CliTimeout);
-        Task<CliResult> csharpTask = tscs.RunAsync(root, arguments, CliTimeout);
+        string workingDirectory = workingDirectoryRelative.Length == 0
+            ? root
+            : Path.Combine(
+                root,
+                workingDirectoryRelative.Replace('/', Path.DirectorySeparatorChar));
+        Check(Directory.Exists(workingDirectory),
+            $"{name}: working directory was not created: {workingDirectory}");
+        Task<CliResult> goTask = goTsc.RunAsync(workingDirectory, arguments, CliTimeout);
+        Task<CliResult> csharpTask = tscs.RunAsync(workingDirectory, arguments, CliTimeout);
         await Task.WhenAll(goTask, csharpTask);
         CliResult expected = await goTask;
         CliResult actual = await csharpTask;
@@ -448,6 +693,39 @@ internal static class Program
         {
             inspectOutput(expected.StandardOutput);
         }
+
+        _differentialCases++;
+        _directChecks++;
+    }
+
+    private static async Task VerifyNoConfigFallbackAsync(
+        CliProcess goTsc,
+        CliProcess tscs,
+        string caseContainer)
+    {
+        string root = WriteFixture(
+            Path.Combine(caseContainer, "no-config-search"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["keep.txt"] = "probe\n",
+            });
+        Task<CliResult> goTask = goTsc.RunAsync(root, ["--listFilesOnly"], CliTimeout);
+        Task<CliResult> csharpTask = tscs.RunAsync(root, ["--listFilesOnly"], CliTimeout);
+        await Task.WhenAll(goTask, csharpTask);
+        CliResult expected = await goTask;
+        CliResult actual = await csharpTask;
+
+        Check(expected.ExitCode == 1 && actual.ExitCode == 1,
+            $"no-config fallback exit mismatch: Go={expected.ExitCode}, C#={actual.ExitCode}");
+        Check(expected.StandardError.Length == 0 && actual.StandardError.Length == 0,
+            "no-config fallback wrote stderr");
+        Check(expected.StandardOutput.StartsWith("Version ", StringComparison.Ordinal) &&
+              expected.StandardOutput.Contains("COMMON COMMANDS", StringComparison.Ordinal),
+            "Go no-config fallback did not emit version/help");
+        Check(actual.StandardOutput.StartsWith("Version ", StringComparison.Ordinal) &&
+              actual.StandardOutput.Contains("tscs --listFilesOnly -p <config-file>", StringComparison.Ordinal) &&
+              actual.StandardOutput.Contains("Project file listing:", StringComparison.Ordinal),
+            "C# no-config fallback did not emit version/help");
 
         _differentialCases++;
         _directChecks++;
@@ -515,7 +793,23 @@ internal static class Program
               missingConfig.Diagnostics[0].Code == 5058,
             "missing configuration status or diagnostic snapshot was incorrect");
 
-        _directChecks += 5;
+        string searchRoot = Path.Combine(caseContainer, "current-directory-search-nearest");
+        ProjectFilesResult searched = ProjectFileLister.ListFilesFromCurrentDirectory(
+            Path.Combine(searchRoot, "nested", "deep"));
+        Check(searched.Status == ProjectFilesStatus.Loaded &&
+              searched.Diagnostics.Count == 0 &&
+              searched.FileNames.Count == 1 &&
+              searched.FileNames[0].EndsWith("/nested/nested.ts", StringComparison.Ordinal),
+            "public facade ancestor search did not select the nearest tsconfig.json");
+
+        string noConfigRoot = Path.Combine(caseContainer, "no-config-search");
+        ProjectFilesResult searchFailed = ProjectFileLister.ListFilesFromCurrentDirectory(noConfigRoot);
+        Check(searchFailed.Status == ProjectFilesStatus.ConfigurationSearchFailed &&
+              searchFailed.FileNames.Count == 0 &&
+              searchFailed.Diagnostics.Count == 0,
+            "public facade search failure status was incorrect");
+
+        _directChecks += 7;
     }
 
     private static async Task BuildGoCliAsync(
@@ -649,6 +943,9 @@ internal static class Program
             Path.Combine(upstreamInternal, "compiler", "program.go"),
             Path.Combine(upstreamInternal, "execute", "tsc.go"),
             Path.Combine(upstreamInternal, "execute", "tsc", "emit.go"),
+            Path.Combine(upstreamInternal, "tsoptions", "commandlineparser.go"),
+            Path.Combine(upstreamInternal, "tsoptions", "options_generated.go"),
+            Path.Combine(upstreamInternal, "tspath", "rooted_path.go"),
             Path.Combine(upstreamInternal, "diagnosticwriter", "diagnosticwriter.go"),
             Path.Combine(upstreamInternal, "bundled", "libs", "lib.es2022.full.d.ts"),
         ];

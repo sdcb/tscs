@@ -53,13 +53,13 @@ internal static class Program
             return RunParseCommand(args);
         }
 
-        if (args.Length > 0 && (args[0] == "--listFilesOnly" || args[0] == "-p"))
+        if (args.Length > 0 && ListFilesCommand.IsListFilesInvocation(args))
         {
             return ListFilesCommand.Run(args);
         }
 
         Console.Error.WriteLine("tscs: this preview does not implement compiling TypeScript.");
-        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', and 'tscs --listFilesOnly -p <config-file>' are supported; all other invocations fail closed.");
+        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
         return UnsupportedInvocationExitCode;
     }
 
@@ -332,7 +332,7 @@ internal static class Program
             or System.Security.SecurityException;
     }
 
-    private static void WriteHelp()
+    internal static void WriteHelp()
     {
         Console.Out.WriteLine($"tscs {CompilerVersion.Version} (lexical preview)");
         Console.Out.WriteLine();
@@ -342,6 +342,7 @@ internal static class Program
         Console.Out.WriteLine("  tscs --scan <file>");
         Console.Out.WriteLine("  tscs --parse <file>");
         Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
+        Console.Out.WriteLine("  tscs --listFilesOnly [--project <config-file>]");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Lexical preview:");
         Console.Out.WriteLine("  --scan <file>  Tokenize one UTF-8 source file and write NDJSON to stdout.");
@@ -359,11 +360,14 @@ internal static class Program
         Console.Out.WriteLine("                 Offsets are half-open UTF-8 byte offsets and flags is the unsigned uint value.");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Project file listing:");
-        Console.Out.WriteLine("  --listFilesOnly -p <config-file>");
+        Console.Out.WriteLine("  --listFilesOnly [-p|--project <config-file>]");
         Console.Out.WriteLine("                 Load one tsconfig through the source-loading program graph and write each");
         Console.Out.WriteLine("                 loaded file path, one per line, in Go CLI order: bundled libraries first,");
         Console.Out.WriteLine("                 then source dependencies and roots. Configuration and syntax diagnostics");
         Console.Out.WriteLine("                 are written to stdout before the file list.");
+        Console.Out.WriteLine("                 Without -p/--project, search the current directory and its ancestors for");
+        Console.Out.WriteLine("                 the nearest tsconfig.json. The project path may name a config file or a");
+        Console.Out.WriteLine("                 directory containing tsconfig.json. Option names are case-insensitive.");
         Console.Out.WriteLine("                 This reports the source-loading stage only; it does not type-check or emit.");
         Console.Out.WriteLine("                 Unsupported graph features fail explicitly and never report success.");
         Console.Out.WriteLine();

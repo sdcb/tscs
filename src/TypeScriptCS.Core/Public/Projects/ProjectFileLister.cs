@@ -39,9 +39,7 @@ public static class ProjectFileLister
             throw new ArgumentException("Project path must not be empty.", nameof(projectPath));
         }
 
-        string currentDirectoryText = currentDirectory ?? Directory.GetCurrentDirectory();
-        RootedDirectoryPath cwd = new(
-            TsPathApi.GetNormalizedAbsolutePath(currentDirectoryText, default));
+        RootedDirectoryPath cwd = ResolveCurrentDirectory(currentDirectory);
         FS fs = OsVfs.FS();
         RootedPath rootedProject = TsPathApi.ToRootedPath(projectPath, cwd);
         RootedDirectoryPath projectDirectory = TsPathApi.RootedDirectoryPathFromPath(rootedProject);
@@ -72,6 +70,51 @@ public static class ProjectFileLister
             }
         }
 
+        return LoadConfiguration(configFileName, fs);
+    }
+
+    /// <summary>
+    /// Searches <paramref name="currentDirectory"/> and each ancestor for the nearest
+    /// tsconfig.json, mirroring the Go CLI when no project option is supplied.
+    /// </summary>
+    /// <param name="currentDirectory">The directory where the search starts; the process directory when null.</param>
+    public static ProjectFilesResult ListFilesFromCurrentDirectory(string? currentDirectory = null)
+    {
+        RootedDirectoryPath cwd = ResolveCurrentDirectory(currentDirectory);
+        FS fs = OsVfs.FS();
+        RootedFilePath configFileName = FindConfigFile(cwd, fs, "tsconfig.json");
+        if (configFileName.Value.Length == 0)
+        {
+            return ResultWithDiagnostics(
+                ProjectFilesStatus.ConfigurationSearchFailed,
+                []);
+        }
+
+        return LoadConfiguration(configFileName, fs);
+    }
+
+    private static RootedDirectoryPath ResolveCurrentDirectory(string? currentDirectory)
+    {
+        string currentDirectoryText = currentDirectory ?? Directory.GetCurrentDirectory();
+        return new RootedDirectoryPath(
+            TsPathApi.GetNormalizedAbsolutePath(currentDirectoryText, default));
+    }
+
+    private static RootedFilePath FindConfigFile(
+        RootedDirectoryPath searchPath,
+        FS fs,
+        string configName)
+    {
+        (RootedFilePath result, bool ok) = searchPath.ForEachAncestorDirectory(ancestor =>
+        {
+            RootedFilePath fullConfigName = ancestor.ResolveFile(configName);
+            return (fullConfigName, fs.FileExists(fullConfigName));
+        });
+        return ok ? result : default;
+    }
+
+    private static ProjectFilesResult LoadConfiguration(RootedFilePath configFileName, FS fs)
+    {
         (ProgramGraph? graph, Diagnostic[] readErrors) =
             ProgramGraphLoader.TryLoadFromConfigFile(configFileName, fs);
         if (graph is null)
