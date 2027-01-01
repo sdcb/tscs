@@ -39,10 +39,17 @@ type snapshot struct {
 }
 
 type response struct {
-	Statements      []*snapshot `json:"statements"`
-	EofPos          int         `json:"eofPos"`
-	EofEnd          int         `json:"eofEnd"`
-	DiagnosticCodes []int       `json:"diagnosticCodes"`
+	Statements  []*snapshot         `json:"statements"`
+	EofPos      int                 `json:"eofPos"`
+	EofEnd      int                 `json:"eofEnd"`
+	Diagnostics []diagnosticSnapshot `json:"diagnostics"`
+}
+
+type diagnosticSnapshot struct {
+	Code    int    `json:"code"`
+	Pos     int    `json:"pos"`
+	End     int    `json:"end"`
+	Message string `json:"message"`
 }
 
 func main() {
@@ -82,15 +89,20 @@ func run(item request) response {
 	for _, statement := range source.Statements.Nodes {
 		statements = append(statements, capture(statement))
 	}
-	diagnostics := make([]int, 0)
+	diagnostics := make([]diagnosticSnapshot, 0)
 	for _, diagnostic := range source.Diagnostics() {
-		diagnostics = append(diagnostics, int(diagnostic.Code()))
+		diagnostics = append(diagnostics, diagnosticSnapshot{
+			Code:    int(diagnostic.Code()),
+			Pos:     diagnostic.Pos(),
+			End:     diagnostic.End(),
+			Message: diagnostic.String(),
+		})
 	}
 	return response{
-		Statements:      statements,
-		EofPos:          source.EndOfFileToken.Pos(),
-		EofEnd:          source.EndOfFileToken.End(),
-		DiagnosticCodes: diagnostics,
+		Statements:  statements,
+		EofPos:      source.EndOfFileToken.Pos(),
+		EofEnd:      source.EndOfFileToken.End(),
+		Diagnostics: diagnostics,
 	}
 }
 

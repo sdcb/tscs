@@ -10,18 +10,23 @@ assembly name `LoopsVerifier` and its own `InternalsVisibleTo` declaration in
 `Parser/LoopsVerificationAccess.cs`.
 
 The Go oracle parses each fixture with `parser.ParseSourceFile` and serializes
-every top-level statement. The C# verifier compares node kinds, UTF-8 byte
-ranges, flags, token flags, identifiers and literal text, variable-list and
-block-list ranges, null/empty list backing arrays, child order, and parent
-links. Fixtures cover while, do-while, classic for, for-in, for-of, `for await`,
-`using` and `await using` initializers, multi-declaration lists, destructuring,
-including production object-binding property names and element renames, arrow
+every top-level statement and every parser diagnostic with its code, UTF-8 byte
+range, and formatted English message. The C# verifier compares node kinds,
+UTF-8 byte ranges, flags, token flags, identifiers and literal text,
+variable-list and block-list ranges, null/empty list backing arrays, child
+order, parent links, and diagnostic code/range/message in source order. Fixtures
+cover while, do-while, classic for, for-in, for-of, `for await`, `using` and
+`await using` initializers, multi-declaration lists, destructuring, including
+production object-binding property names and element renames, arrow
 expressions, trivia, UTF-8 offsets, deferred JSDoc flags, JavaScript file
-flags, ASI after a do-while condition, and nested loops.
+flags, ASI after a do-while condition, nested loops, missing closing
+parentheses, a missing `for` semicolon, a missing `for await` `of` keyword, and
+the same-position diagnostic deduplication guard during recovery.
 
 The verifier also checks context-flag restoration, sentinel missing lists,
 reference identity and repeat-parse independence, parameterless dependency
-guards, missing hook failures, diagnostic errors, and eager JSDoc rejection.
+guards, missing hook failures, diagnostic recovery continuation to EOF, and
+eager JSDoc rejection.
 Non-loop statements, expression labels, variables, and expressions go through
 the production `Parser.Entry.ParseStatement` path. Loop dependencies call the
 production assignment, binary, type, parameter, parameter-list, and property

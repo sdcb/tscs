@@ -74,6 +74,10 @@ internal static class Program
         new("for-loop-body", "for (let i = 0; i < 2; i = i + 1) do ; while (x)"),
         new("for-block-expression-body", "for (;;) { x; let y = 1; }"),
         new("for-arrow-initializer", "for (f = x => x; ; ) ;"),
+        new("while-missing-close-paren", "while (x ;"),
+        new("for-missing-semicolon", "for (x y; ; ) ;"),
+        new("for-await-missing-of", "for await (x) ;"),
+        new("for-missing-close-paren", "for (;;"),
         new("js-while", "while (x) ;", ScriptKind.JS),
         new("js-do", "do ; while (x);", ScriptKind.JS),
         new("js-for", "for (let i = 0; i < 2; i = i + 1) ;", ScriptKind.JS),
@@ -94,7 +98,8 @@ internal static class Program
 
             await Console.Out.WriteLineAsync(
                 $"PASS loops: {Fixtures.Length} Go-oracle AST comparisons, UTF-8 offsets, context restoration, "
-                + "missing-list identity, parent links, and explicit unsupported paths verified");
+                + "diagnostic code/range/message/order recovery, missing-list identity, parent links, "
+                + "and explicit unsupported paths verified");
             return 0;
         }
         catch (Exception exception)
@@ -148,15 +153,27 @@ internal static class Program
             Parser parser = context.Parser;
             NodeFlags initialFlags = parser.ContextFlags;
             var statements = new List<Snapshot>();
+            NodeList statementList;
             try
             {
-                while (parser.Token != Kind.EndOfFile)
+                statementList = parser.ParseList(
+                    ParsingContext.SourceElements,
+                    current =>
+                    {
+                        int before = current.Scanner.TokenStart();
+                        Node statement = ParseStatementForVerification(context, current);
+                        Require(
+                            current.Scanner.TokenStart() > before,
+                            $"{fixture.Name}: statement parser did not advance");
+                        return statement;
+                    });
+                if (statementList.Nodes is { } parsedStatements)
                 {
-                    int before = parser.Scanner.TokenStart();
-                    Node statement = context.ParseStatement();
-                    Require(statement.Parent is null, $"{fixture.Name}: top-level statement must have a null parent");
-                    statements.Add(Capture(statement, fixture.Name));
-                    Require(parser.Scanner.TokenStart() > before, $"{fixture.Name}: statement parser did not advance");
+                    foreach (Node statement in parsedStatements)
+                    {
+                        Require(statement.Parent is null, $"{fixture.Name}: top-level statement must have a null parent");
+                        statements.Add(Capture(statement, fixture.Name));
+                    }
                 }
             }
             catch (Exception exception) when (exception is not InvalidOperationException)
@@ -173,7 +190,12 @@ internal static class Program
             Require(parser.ContextFlags == initialFlags, $"{fixture.Name}: context flags were not restored after parsing");
             Require(parser.ParsingContexts == ParsingContexts.None, $"{fixture.Name}: parsing contexts were not restored");
             Require(!parser.StatementHasAwaitIdentifier, $"{fixture.Name}: unexpected await-identifier state");
-            results.Add(new CSharpResult(fixture, statements, parser.NodePos(), eofRange.End));
+            results.Add(new CSharpResult(
+                fixture,
+                statements,
+                parser.NodePos(),
+                eofRange.End,
+                CaptureDiagnostics(parser.ParseDiagnostics)));
         }
 
         return results;
@@ -327,6 +349,15 @@ internal static class Program
             list.End(),
             list.Nodes?.Length ?? 0,
             list.Nodes is null);
+    }
+
+    private static List<OracleDiagnostic> CaptureDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        return diagnostics.Select(diagnostic => new OracleDiagnostic(
+            diagnostic.Code(),
+            diagnostic.Pos(),
+            diagnostic.End(),
+            diagnostic.ToString())).ToList();
     }
 
     private static AssignmentExpressionParseDependencies CreateExpressionDependencies()
@@ -684,8 +715,24 @@ internal static class Program
             CSharpResult csharp = csharpResults[index];
             OracleResponse oracle = oracleResults[index];
             Require(
-                oracle.DiagnosticCodes.Count == 0,
-                $"{csharp.Fixture.Name}: upstream reported parser diagnostics: {string.Join(',', oracle.DiagnosticCodes)}");
+                oracle.Diagnostics.Count == csharp.Diagnostics.Count,
+                $"{csharp.Fixture.Name}: diagnostic count mismatch; C#={csharp.Diagnostics.Count}, Go={oracle.Diagnostics.Count}");
+            for (int diagnosticIndex = 0; diagnosticIndex < oracle.Diagnostics.Count; diagnosticIndex++)
+            {
+                OracleDiagnostic expected = oracle.Diagnostics[diagnosticIndex];
+                OracleDiagnostic actual = csharp.Diagnostics[diagnosticIndex];
+                Require(
+                    expected.Code == actual.Code,
+                    $"{csharp.Fixture.Name}: diagnostic {diagnosticIndex} code mismatch; C#={actual.Code}, Go={expected.Code}");
+                Require(
+                    expected.Pos == actual.Pos && expected.End == actual.End,
+                    $"{csharp.Fixture.Name}: diagnostic {diagnosticIndex} range mismatch; "
+                        + $"C#={actual.Pos}..{actual.End}, Go={expected.Pos}..{expected.End}");
+                Require(
+                    string.Equals(expected.Message, actual.Message, StringComparison.Ordinal),
+                    $"{csharp.Fixture.Name}: diagnostic {diagnosticIndex} message mismatch; C#='{actual.Message}', Go='{expected.Message}'");
+            }
+
             Require(
                 oracle.Statements.Count == csharp.Statements.Count,
                 $"{csharp.Fixture.Name}: top-level statement count mismatch; C#={csharp.Statements.Count}, Go={oracle.Statements.Count}");
@@ -799,12 +846,6 @@ internal static class Program
 
     private static void VerifyUnsupportedPaths()
     {
-        ParserContext malformedContext = CreateParserContext("while (x ;", ScriptKind.TS);
-        ExpectNotSupported(() => malformedContext.ParseStatement(), "Parser diagnostics are not integrated yet");
-
-        ParserContext missingSemicolonContext = CreateParserContext("for (x y; ; ) ;", ScriptKind.TS);
-        ExpectNotSupported(() => missingSemicolonContext.ParseStatement(), "Parser diagnostics are not integrated yet");
-
         ParserContext eagerTsJSDocContext = CreateParserContext("/** @see other */\nwhile (x) ;", ScriptKind.TS);
         ExpectNotSupported(() => eagerTsJSDocContext.ParseStatement(), "Eager JSDoc parsing is not integrated");
 
@@ -884,13 +925,20 @@ internal static class Program
         List<Snapshot> Statements,
         int EofPos,
         int EofEnd,
-        List<int> DiagnosticCodes);
+        List<OracleDiagnostic> Diagnostics);
+
+    private sealed record OracleDiagnostic(
+        int Code,
+        int Pos,
+        int End,
+        string Message);
 
     private sealed record CSharpResult(
         Fixture Fixture,
         List<Snapshot> Statements,
         int EofPos,
-        int EofEnd);
+        int EofEnd,
+        List<OracleDiagnostic> Diagnostics);
 
     private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
 
