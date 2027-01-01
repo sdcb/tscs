@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "case": "version",
+  "args": [
+    "--version"
+  ],
+  "inputs": [],
+  "exitCode": 0,
+  "stdout": "Version 7.1.2\n",
+  "stdoutSha256": "e3f8fc0c9635e585f4c6ce03feed88c68b414293e533b576081e23e5a31d0932",
+  "stderr": "",
+  "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "emitted": []
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "microsoft/TypeScript",
+    "tag": "v7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+    "module": "github.com/microsoft/TypeScript/tsc",
+    "goDirective": "1.27",
+    "versionSource": "7.1.2",
+    "defaultPath": ".reference/TypeScript/tsc",
+    "treeAlgorithm": "sha256 over lexicographically sorted UTF-8 lines '<file-sha256>  <relative-posix-path>\\n'"
+  },
+  "tree": {
+    "fileCount": 5399,
+    "byteLength": 41360982,
+    "sha256": "52277c11458937f4be06580062c3a043da014eeda8abf515d27f6ddbaec25115"
+  },
+  "criticalFiles": {
+    "go.mod": "dbe48041b0f7168bec0fa5784e70b084b2489a1d9b609b5bb8dd5e55b30172c5",
+    "go.sum": "52385a0eb90f045203447bad0b24282e454b4b78d9e42b076f1867c7baa49a21",
+    "cmd/tsc/main.go": "9358b8cff73c7aa6dc2e34252176bc2b4d9da45ab37b4b438b62550294f9bab6",
+    "internal/core/version.go": "37d0cdb02529cd2f542a13c4015db319dd61429a137750eec615c2f90bf4b139",
+    "internal/scanner/scanner.go": "e863b634132b6d18179dfc9cf38e132c5b4d157d63c14e101d039b4794993dd6",
+    "internal/ast/kind_generated.go": "4b484db083ffad7a8d859006f1c6215c900274d24b0afbc107449f1e4847e32d",
+    "internal/ast/tokenflags.go": "98f7010c7113b1ac781205175de9fe0c9c9c5854b10744d03e32127eb72f2b29"
+  }
+}

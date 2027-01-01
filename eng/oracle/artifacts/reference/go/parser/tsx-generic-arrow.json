@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "tsx-generic-arrow.tsx",
+  "inputSha256": "88c12e40c74dfdc190d57e775ecb3de37edbe33e89c2f63e687ae52cf63a95d8",
+  "options": {
+    "scriptKind": "tsx",
+    "languageVariant": "jsx",
+    "fileName": "/oracle/input.tsx"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 28,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 27,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 26,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 26,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 8,
+                    "flags": 0,
+                    "text": "id",
+                    "textHex": "6964",
+                    "children": []
+                  },
+                  {
+                    "kind": 220,
+                    "kindName": "ArrowFunction",
+                    "pos": 10,
+                    "end": 26,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 169,
+                        "kindName": "TypeParameter",
+                        "pos": 12,
+                        "end": 13,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 12,
+                            "end": 13,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 170,
+                        "kindName": "Parameter",
+                        "pos": 16,
+                        "end": 20,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 16,
+                            "end": 17,
+                            "flags": 0,
+                            "text": "x",
+                            "textHex": "78",
+                            "children": []
+                          },
+                          {
+                            "kind": 184,
+                            "kindName": "TypeReference",
+                            "pos": 18,
+                            "end": 20,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 18,
+                                "end": 20,
+                                "flags": 0,
+                                "text": "T",
+                                "textHex": "54",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 38,
+                        "kindName": "EqualsGreaterThanToken",
+                        "pos": 21,
+                        "end": 24,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 24,
+                        "end": 26,
+                        "flags": 0,
+                        "text": "x",
+                        "textHex": "78",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 27,
+        "end": 28,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

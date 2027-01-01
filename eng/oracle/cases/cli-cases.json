@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "version",
+      "args": ["--version"],
+      "files": []
+    },
+    {
+      "name": "noemit-ok",
+      "args": ["--noEmit", "--pretty", "false", "main.ts"],
+      "files": [
+        {
+          "path": "main.ts",
+          "text": "const value: number = 41 + 1;\n"
+        }
+      ]
+    },
+    {
+      "name": "emit-esnext",
+      "args": ["--target", "es2020", "--module", "esnext", "--pretty", "false", "--outDir", "out", "main.ts"],
+      "files": [
+        {
+          "path": "main.ts",
+          "text": "const value: number = 41 + 1;\n"
+        }
+      ]
+    },
+    {
+      "name": "type-error",
+      "args": ["--noEmit", "--pretty", "false", "--locale", "en", "main.ts"],
+      "files": [
+        {
+          "path": "main.ts",
+          "text": "const value: number = 'wrong';\n"
+        }
+      ]
+    }
+  ]
+}

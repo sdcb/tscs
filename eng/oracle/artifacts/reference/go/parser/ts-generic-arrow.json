@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-generic-arrow.ts",
+  "inputSha256": "6463dc5550c2453d5720e289960d411878468490e352858f5dcd22486272f92e",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 45,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 44,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 43,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 43,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 8,
+                    "flags": 0,
+                    "text": "id",
+                    "textHex": "6964",
+                    "children": []
+                  },
+                  {
+                    "kind": 220,
+                    "kindName": "ArrowFunction",
+                    "pos": 10,
+                    "end": 43,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 169,
+                        "kindName": "TypeParameter",
+                        "pos": 12,
+                        "end": 28,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 12,
+                            "end": 13,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          },
+                          {
+                            "kind": 150,
+                            "kindName": "ObjectKeyword",
+                            "pos": 21,
+                            "end": 28,
+                            "flags": 0,
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 170,
+                        "kindName": "Parameter",
+                        "pos": 30,
+                        "end": 34,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 30,
+                            "end": 31,
+                            "flags": 0,
+                            "text": "x",
+                            "textHex": "78",
+                            "children": []
+                          },
+                          {
+                            "kind": 184,
+                            "kindName": "TypeReference",
+                            "pos": 32,
+                            "end": 34,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 32,
+                                "end": 34,
+                                "flags": 0,
+                                "text": "T",
+                                "textHex": "54",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 184,
+                        "kindName": "TypeReference",
+                        "pos": 36,
+                        "end": 38,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 36,
+                            "end": 38,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 38,
+                        "kindName": "EqualsGreaterThanToken",
+                        "pos": 38,
+                        "end": 41,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 41,
+                        "end": 43,
+                        "flags": 0,
+                        "text": "x",
+                        "textHex": "78",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 44,
+        "end": 45,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

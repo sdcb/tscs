@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-error-missing-arrow-initializer.ts",
+  "inputSha256": "998833766ebdb5a5e5daf714431f22e4657a4bf1a298c4e2d297d3e3528e7002",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 49,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 26,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 24,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 24,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 7,
+                    "flags": 0,
+                    "text": "f",
+                    "textHex": "66",
+                    "children": []
+                  },
+                  {
+                    "kind": 220,
+                    "kindName": "ArrowFunction",
+                    "pos": 9,
+                    "end": 24,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 170,
+                        "kindName": "Parameter",
+                        "pos": 11,
+                        "end": 20,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 11,
+                            "end": 12,
+                            "flags": 0,
+                            "text": "x",
+                            "textHex": "78",
+                            "children": []
+                          },
+                          {
+                            "kind": 149,
+                            "kindName": "NumberKeyword",
+                            "pos": 13,
+                            "end": 20,
+                            "flags": 0,
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 38,
+                        "kindName": "EqualsGreaterThanToken",
+                        "pos": 21,
+                        "end": 24,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 24,
+                        "end": 24,
+                        "flags": 32768,
+                        "text": "",
+                        "textHex": "",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 26,
+        "end": 48,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 26,
+            "end": 47,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 32,
+                "end": 47,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 32,
+                    "end": 36,
+                    "flags": 0,
+                    "text": "obj",
+                    "textHex": "6f626a",
+                    "children": []
+                  },
+                  {
+                    "kind": 211,
+                    "kindName": "ObjectLiteralExpression",
+                    "pos": 38,
+                    "end": 47,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 303,
+                        "kindName": "PropertyAssignment",
+                        "pos": 40,
+                        "end": 45,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 40,
+                            "end": 44,
+                            "flags": 0,
+                            "text": "key",
+                            "textHex": "6b6579",
+                            "children": []
+                          },
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 45,
+                            "end": 45,
+                            "flags": 32768,
+                            "text": "",
+                            "textHex": "",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 48,
+        "end": 49,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "code": 1109,
+      "category": 1,
+      "categoryName": "error",
+      "pos": 25,
+      "end": 26,
+      "message": "Expression expected."
+    },
+    {
+      "code": 1109,
+      "category": 1,
+      "categoryName": "error",
+      "pos": 46,
+      "end": 47,
+      "message": "Expression expected."
+    }
+  ]
+}

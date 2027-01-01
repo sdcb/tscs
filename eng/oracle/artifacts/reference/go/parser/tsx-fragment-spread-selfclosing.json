@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "tsx-fragment-spread-selfclosing.tsx",
+  "inputSha256": "6b3d79e05336e658537c1401c9722f0bdbee4b86284211309aea0ee36b386e4d",
+  "options": {
+    "scriptKind": "tsx",
+    "languageVariant": "jsx",
+    "fileName": "/oracle/input.tsx"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 74,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 73,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 72,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 72,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 10,
+                    "flags": 0,
+                    "text": "node",
+                    "textHex": "6e6f6465",
+                    "children": []
+                  },
+                  {
+                    "kind": 289,
+                    "kindName": "JsxFragment",
+                    "pos": 12,
+                    "end": 72,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 290,
+                        "kindName": "JsxOpeningFragment",
+                        "pos": 12,
+                        "end": 15,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 11,
+                        "kindName": "JsxText",
+                        "pos": 15,
+                        "end": 18,
+                        "flags": 0,
+                        "text": "\n  ",
+                        "textHex": "0a2020",
+                        "containsOnlyTriviaWhiteSpaces": true,
+                        "children": []
+                      },
+                      {
+                        "kind": 286,
+                        "kindName": "JsxSelfClosingElement",
+                        "pos": 18,
+                        "end": 68,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 19,
+                            "end": 22,
+                            "flags": 0,
+                            "text": "Tag",
+                            "textHex": "546167",
+                            "children": []
+                          },
+                          {
+                            "kind": 293,
+                            "kindName": "JsxAttributes",
+                            "pos": 22,
+                            "end": 65,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 292,
+                                "kindName": "JsxAttribute",
+                                "pos": 22,
+                                "end": 30,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 79,
+                                    "kindName": "Identifier",
+                                    "pos": 22,
+                                    "end": 30,
+                                    "flags": 0,
+                                    "text": "enabled",
+                                    "textHex": "656e61626c6564",
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "kind": 294,
+                                "kindName": "JsxSpreadAttribute",
+                                "pos": 30,
+                                "end": 41,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 79,
+                                    "kindName": "Identifier",
+                                    "pos": 35,
+                                    "end": 40,
+                                    "flags": 0,
+                                    "text": "props",
+                                    "textHex": "70726f7073",
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "kind": 292,
+                                "kindName": "JsxAttribute",
+                                "pos": 41,
+                                "end": 65,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 79,
+                                    "kindName": "Identifier",
+                                    "pos": 41,
+                                    "end": 47,
+                                    "flags": 0,
+                                    "text": "value",
+                                    "textHex": "76616c7565",
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 295,
+                                    "kindName": "JsxExpression",
+                                    "pos": 48,
+                                    "end": 65,
+                                    "flags": 0,
+                                    "children": [
+                                      {
+                                        "kind": 235,
+                                        "kindName": "AsExpression",
+                                        "pos": 49,
+                                        "end": 64,
+                                        "flags": 0,
+                                        "children": [
+                                          {
+                                            "kind": 79,
+                                            "kindName": "Identifier",
+                                            "pos": 49,
+                                            "end": 54,
+                                            "flags": 0,
+                                            "text": "value",
+                                            "textHex": "76616c7565",
+                                            "children": []
+                                          },
+                                          {
+                                            "kind": 153,
+                                            "kindName": "StringKeyword",
+                                            "pos": 57,
+                                            "end": 64,
+                                            "flags": 0,
+                                            "children": []
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 11,
+                        "kindName": "JsxText",
+                        "pos": 68,
+                        "end": 69,
+                        "flags": 0,
+                        "text": "\n",
+                        "textHex": "0a",
+                        "containsOnlyTriviaWhiteSpaces": true,
+                        "children": []
+                      },
+                      {
+                        "kind": 291,
+                        "kindName": "JsxClosingFragment",
+                        "pos": 69,
+                        "end": 72,
+                        "flags": 0,
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 73,
+        "end": 74,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

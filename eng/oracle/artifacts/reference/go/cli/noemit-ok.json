@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "case": "noemit-ok",
+  "args": [
+    "--noEmit",
+    "--pretty",
+    "false",
+    "main.ts"
+  ],
+  "inputs": [
+    {
+      "path": "main.ts",
+      "size": 30,
+      "sha256": "79dd105457f7a93bbbeeb4fe4b58f9f56e8f5ab20ad408fea6f9f2314c37657a"
+    }
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr": "",
+  "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "emitted": []
+}

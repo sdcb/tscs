@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "case": "emit-esnext",
+  "args": [
+    "--target",
+    "es2020",
+    "--module",
+    "esnext",
+    "--pretty",
+    "false",
+    "--outDir",
+    "out",
+    "main.ts"
+  ],
+  "inputs": [
+    {
+      "path": "main.ts",
+      "size": 30,
+      "sha256": "79dd105457f7a93bbbeeb4fe4b58f9f56e8f5ab20ad408fea6f9f2314c37657a"
+    }
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr": "",
+  "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "emitted": [
+    {
+      "path": "out/main.js",
+      "size": 36,
+      "sha256": "a2c3a3dcfbc4d8e0f32650fadd84a2564de122549405b6b8881437d30e29821b",
+      "text": "\"use strict\";\nconst value = 41 + 1;\n",
+      "bytesBase64": "InVzZSBzdHJpY3QiOwpjb25zdCB2YWx1ZSA9IDQxICsgMTsK"
+    }
+  ]
+}

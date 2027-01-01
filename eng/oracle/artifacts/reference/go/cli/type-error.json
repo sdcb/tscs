@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "case": "type-error",
+  "args": [
+    "--noEmit",
+    "--pretty",
+    "false",
+    "--locale",
+    "en",
+    "main.ts"
+  ],
+  "inputs": [
+    {
+      "path": "main.ts",
+      "size": 31,
+      "sha256": "1e09c5106b59d9048469a4351f6fa4c518a8509281bde773fc260fd9c6d908b7"
+    }
+  ],
+  "exitCode": 2,
+  "stdout": "main.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  "stdoutSha256": "a07bc4df1661a1b7ecd41281873dc8d7fb1d13471eba5a7bc2129624943c715a",
+  "stderr": "",
+  "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "emitted": []
+}

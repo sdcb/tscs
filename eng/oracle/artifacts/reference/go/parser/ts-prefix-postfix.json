@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-prefix-postfix.ts",
+  "inputSha256": "05a4732aad0c53ed493596586e9e282c1de088a89e82613f4d44acb1a12bb8bc",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 24,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 23,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 22,
+            "flags": 1,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 3,
+                "end": 22,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 3,
+                    "end": 5,
+                    "flags": 0,
+                    "text": "x",
+                    "textHex": "78",
+                    "children": []
+                  },
+                  {
+                    "kind": 227,
+                    "kindName": "BinaryExpression",
+                    "pos": 7,
+                    "end": 22,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 227,
+                        "kindName": "BinaryExpression",
+                        "pos": 7,
+                        "end": 17,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 225,
+                            "kindName": "PrefixUnaryExpression",
+                            "pos": 7,
+                            "end": 11,
+                            "flags": 0,
+                            "operatorKind": 45,
+                            "operatorKindName": "PlusPlusToken",
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 10,
+                                "end": 11,
+                                "flags": 0,
+                                "text": "a",
+                                "textHex": "61",
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "kind": 39,
+                            "kindName": "PlusToken",
+                            "pos": 11,
+                            "end": 13,
+                            "flags": 0,
+                            "children": []
+                          },
+                          {
+                            "kind": 226,
+                            "kindName": "PostfixUnaryExpression",
+                            "pos": 13,
+                            "end": 17,
+                            "flags": 0,
+                            "operatorKind": 46,
+                            "operatorKindName": "MinusMinusToken",
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 13,
+                                "end": 15,
+                                "flags": 0,
+                                "text": "b",
+                                "textHex": "62",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 40,
+                        "kindName": "MinusToken",
+                        "pos": 17,
+                        "end": 19,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 225,
+                        "kindName": "PrefixUnaryExpression",
+                        "pos": 19,
+                        "end": 22,
+                        "flags": 0,
+                        "operatorKind": 54,
+                        "operatorKindName": "TildeToken",
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 21,
+                            "end": 22,
+                            "flags": 0,
+                            "text": "c",
+                            "textHex": "63",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 23,
+        "end": 24,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

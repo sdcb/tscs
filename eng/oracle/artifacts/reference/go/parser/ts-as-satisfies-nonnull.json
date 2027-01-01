@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-as-satisfies-nonnull.ts",
+  "inputSha256": "1a8c9bb43ddd92643389468bdbffeeb29f7d268d7f1c4f52c801920cde84670b",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 54,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 245,
+        "kindName": "ExpressionStatement",
+        "pos": 0,
+        "end": 53,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 239,
+            "kindName": "SatisfiesExpression",
+            "pos": 0,
+            "end": 52,
+            "flags": 0,
+            "children": [
+              {
+                "kind": 235,
+                "kindName": "AsExpression",
+                "pos": 0,
+                "end": 36,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 212,
+                    "kindName": "PropertyAccessExpression",
+                    "pos": 0,
+                    "end": 11,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 236,
+                        "kindName": "NonNullExpression",
+                        "pos": 0,
+                        "end": 6,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 0,
+                            "end": 5,
+                            "flags": 0,
+                            "text": "value",
+                            "textHex": "76616c7565",
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 7,
+                        "end": 11,
+                        "flags": 0,
+                        "text": "prop",
+                        "textHex": "70726f70",
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "kind": 184,
+                    "kindName": "TypeReference",
+                    "pos": 14,
+                    "end": 36,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 14,
+                        "end": 28,
+                        "flags": 0,
+                        "text": "ReadonlyArray",
+                        "textHex": "526561646f6e6c794172726179",
+                        "children": []
+                      },
+                      {
+                        "kind": 149,
+                        "kindName": "NumberKeyword",
+                        "pos": 29,
+                        "end": 35,
+                        "flags": 0,
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": 184,
+                "kindName": "TypeReference",
+                "pos": 46,
+                "end": 52,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 46,
+                    "end": 52,
+                    "flags": 0,
+                    "text": "Shape",
+                    "textHex": "5368617065",
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 53,
+        "end": 54,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

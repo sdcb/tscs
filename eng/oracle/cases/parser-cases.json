@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "ts-binary-literals",
+      "file": "ts-binary-literals.ts",
+      "scriptKind": "ts",
+      "text": "const value = a + 0x1_f * 1_000n ** 2 ** 3;\n"
+    },
+    {
+      "name": "ts-prefix-postfix",
+      "file": "ts-prefix-postfix.ts",
+      "scriptKind": "ts",
+      "text": "let x = ++a + b-- - ~c;\n"
+    },
+    {
+      "name": "ts-optional-chain-call",
+      "file": "ts-optional-chain-call.ts",
+      "scriptKind": "ts",
+      "text": "foo.bar<string>(a, b)?.[0] ? x : y;\n"
+    },
+    {
+      "name": "ts-as-satisfies-nonnull",
+      "file": "ts-as-satisfies-nonnull.ts",
+      "scriptKind": "ts",
+      "text": "value!.prop as ReadonlyArray<number> satisfies Shape;\n"
+    },
+    {
+      "name": "ts-generic-arrow",
+      "file": "ts-generic-arrow.ts",
+      "scriptKind": "ts",
+      "text": "const id = <T extends object>(x: T): T => x;\n"
+    },
+    {
+      "name": "ts-template-object-spread",
+      "file": "ts-template-object-spread.ts",
+      "scriptKind": "ts",
+      "text": "const out = tag<string>`head ${a + 1} mid ${b} tail`; ({ ...base, key: [1, , 2] });\n"
+    },
+    {
+      "name": "ts-type-expression",
+      "file": "ts-type-expression.ts",
+      "scriptKind": "ts",
+      "text": "type Pair<T> = [first: T, second?: T] & { readonly value: T };\n"
+    },
+    {
+      "name": "ts-error-missing-operand",
+      "file": "ts-error-missing-operand.ts",
+      "scriptKind": "ts",
+      "text": "const x = a + ;\nconst y = (b * );\n"
+    },
+    {
+      "name": "ts-error-unclosed-paren",
+      "file": "ts-error-unclosed-paren.ts",
+      "scriptKind": "ts",
+      "text": "const x = (a + b;\nconst y = c * d;\n"
+    },
+    {
+      "name": "ts-error-missing-arrow-initializer",
+      "file": "ts-error-missing-arrow-initializer.ts",
+      "scriptKind": "ts",
+      "text": "const f = (x: number) => ;\nconst obj = { key: };\n"
+    },
+    {
+      "name": "ts-error-unclosed-block-eof",
+      "file": "ts-error-unclosed-block-eof.ts",
+      "scriptKind": "ts",
+      "text": "if (ok) { const x = a + b;\n"
+    },
+    {
+      "name": "tsx-element-nested",
+      "file": "tsx-element-nested.tsx",
+      "scriptKind": "tsx",
+      "text": "const view = <Panel title=\"hello\" count={a + 1}><span>{items.map(x => <b>{x}!</b>)}</span></Panel>;\n"
+    },
+    {
+      "name": "tsx-fragment-spread-selfclosing",
+      "file": "tsx-fragment-spread-selfclosing.tsx",
+      "scriptKind": "tsx",
+      "text": "const node = <>\n  <Tag enabled {...props} value={value as string} />\n</>;\n"
+    },
+    {
+      "name": "tsx-generic-arrow",
+      "file": "tsx-generic-arrow.tsx",
+      "scriptKind": "tsx",
+      "text": "const id = <T,>(x: T) => x;\n"
+    },
+    {
+      "name": "tsx-error-unclosed-element",
+      "file": "tsx-error-unclosed-element.tsx",
+      "scriptKind": "tsx",
+      "text": "const view = <Panel title={value}><Child></Panel>;\n"
+    },
+    {
+      "name": "tsx-error-missing-expression",
+      "file": "tsx-error-missing-expression.tsx",
+      "scriptKind": "tsx",
+      "text": "const view = <Panel>{a + }<Child /></Panel>;\n"
+    }
+  ]
+}

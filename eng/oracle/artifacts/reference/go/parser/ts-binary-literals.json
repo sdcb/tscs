@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-binary-literals.ts",
+  "inputSha256": "34280be844fe42586f0aac1e9a486872d9f884cd46284660a2c904d0d7e2c178",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 44,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 43,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 42,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 42,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 11,
+                    "flags": 0,
+                    "text": "value",
+                    "textHex": "76616c7565",
+                    "children": []
+                  },
+                  {
+                    "kind": 227,
+                    "kindName": "BinaryExpression",
+                    "pos": 13,
+                    "end": 42,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 13,
+                        "end": 15,
+                        "flags": 0,
+                        "text": "a",
+                        "textHex": "61",
+                        "children": []
+                      },
+                      {
+                        "kind": 39,
+                        "kindName": "PlusToken",
+                        "pos": 15,
+                        "end": 17,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 227,
+                        "kindName": "BinaryExpression",
+                        "pos": 17,
+                        "end": 42,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 8,
+                            "kindName": "NumericLiteral",
+                            "pos": 17,
+                            "end": 23,
+                            "flags": 0,
+                            "tokenFlags": 576,
+                            "text": "31",
+                            "textHex": "3331",
+                            "children": []
+                          },
+                          {
+                            "kind": 41,
+                            "kindName": "AsteriskToken",
+                            "pos": 23,
+                            "end": 25,
+                            "flags": 0,
+                            "children": []
+                          },
+                          {
+                            "kind": 227,
+                            "kindName": "BinaryExpression",
+                            "pos": 25,
+                            "end": 42,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 9,
+                                "kindName": "BigIntLiteral",
+                                "pos": 25,
+                                "end": 32,
+                                "flags": 0,
+                                "tokenFlags": 512,
+                                "text": "1000n",
+                                "textHex": "313030306e",
+                                "children": []
+                              },
+                              {
+                                "kind": 42,
+                                "kindName": "AsteriskAsteriskToken",
+                                "pos": 32,
+                                "end": 35,
+                                "flags": 0,
+                                "children": []
+                              },
+                              {
+                                "kind": 227,
+                                "kindName": "BinaryExpression",
+                                "pos": 35,
+                                "end": 42,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 8,
+                                    "kindName": "NumericLiteral",
+                                    "pos": 35,
+                                    "end": 37,
+                                    "flags": 0,
+                                    "text": "2",
+                                    "textHex": "32",
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 42,
+                                    "kindName": "AsteriskAsteriskToken",
+                                    "pos": 37,
+                                    "end": 40,
+                                    "flags": 0,
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 8,
+                                    "kindName": "NumericLiteral",
+                                    "pos": 40,
+                                    "end": 42,
+                                    "flags": 0,
+                                    "text": "3",
+                                    "textHex": "33",
+                                    "children": []
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 43,
+        "end": 44,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

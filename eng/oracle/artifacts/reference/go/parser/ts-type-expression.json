@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-type-expression.ts",
+  "inputSha256": "2b7e57683d28d438c5a0a6c8e882b8e0c9d18705a94e0aaa5e1225f66ab365e5",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 63,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 266,
+        "kindName": "TypeAliasDeclaration",
+        "pos": 0,
+        "end": 62,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 79,
+            "kindName": "Identifier",
+            "pos": 4,
+            "end": 9,
+            "flags": 0,
+            "text": "Pair",
+            "textHex": "50616972",
+            "children": []
+          },
+          {
+            "kind": 169,
+            "kindName": "TypeParameter",
+            "pos": 10,
+            "end": 11,
+            "flags": 0,
+            "children": [
+              {
+                "kind": 79,
+                "kindName": "Identifier",
+                "pos": 10,
+                "end": 11,
+                "flags": 0,
+                "text": "T",
+                "textHex": "54",
+                "children": []
+              }
+            ]
+          },
+          {
+            "kind": 194,
+            "kindName": "IntersectionType",
+            "pos": 14,
+            "end": 61,
+            "flags": 0,
+            "children": [
+              {
+                "kind": 190,
+                "kindName": "TupleType",
+                "pos": 14,
+                "end": 37,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 203,
+                    "kindName": "NamedTupleMember",
+                    "pos": 16,
+                    "end": 24,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 16,
+                        "end": 21,
+                        "flags": 0,
+                        "text": "first",
+                        "textHex": "6669727374",
+                        "children": []
+                      },
+                      {
+                        "kind": 184,
+                        "kindName": "TypeReference",
+                        "pos": 22,
+                        "end": 24,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 22,
+                            "end": 24,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "kind": 203,
+                    "kindName": "NamedTupleMember",
+                    "pos": 25,
+                    "end": 36,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 25,
+                        "end": 32,
+                        "flags": 0,
+                        "text": "second",
+                        "textHex": "7365636f6e64",
+                        "children": []
+                      },
+                      {
+                        "kind": 57,
+                        "kindName": "QuestionToken",
+                        "pos": 32,
+                        "end": 33,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 184,
+                        "kindName": "TypeReference",
+                        "pos": 34,
+                        "end": 36,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 34,
+                            "end": 36,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "kind": 188,
+                "kindName": "TypeLiteral",
+                "pos": 39,
+                "end": 61,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 172,
+                    "kindName": "PropertySignature",
+                    "pos": 41,
+                    "end": 59,
+                    "flags": 0,
+                    "modifierFlags": 8,
+                    "children": [
+                      {
+                        "kind": 147,
+                        "kindName": "ReadonlyKeyword",
+                        "pos": 41,
+                        "end": 50,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 50,
+                        "end": 56,
+                        "flags": 0,
+                        "text": "value",
+                        "textHex": "76616c7565",
+                        "children": []
+                      },
+                      {
+                        "kind": 184,
+                        "kindName": "TypeReference",
+                        "pos": 57,
+                        "end": 59,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 57,
+                            "end": 59,
+                            "flags": 0,
+                            "text": "T",
+                            "textHex": "54",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 62,
+        "end": 63,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

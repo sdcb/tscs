@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-error-unclosed-paren.ts",
+  "inputSha256": "68915466e3156be8c0544a6cbb5b9225c53cff144bb676f11348305c5c456a42",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 35,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 17,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 16,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 16,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 7,
+                    "flags": 0,
+                    "text": "x",
+                    "textHex": "78",
+                    "children": []
+                  },
+                  {
+                    "kind": 218,
+                    "kindName": "ParenthesizedExpression",
+                    "pos": 9,
+                    "end": 16,
+                    "flags": 32768,
+                    "children": [
+                      {
+                        "kind": 227,
+                        "kindName": "BinaryExpression",
+                        "pos": 11,
+                        "end": 16,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 11,
+                            "end": 12,
+                            "flags": 0,
+                            "text": "a",
+                            "textHex": "61",
+                            "children": []
+                          },
+                          {
+                            "kind": 39,
+                            "kindName": "PlusToken",
+                            "pos": 12,
+                            "end": 14,
+                            "flags": 0,
+                            "children": []
+                          },
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 14,
+                            "end": 16,
+                            "flags": 0,
+                            "text": "b",
+                            "textHex": "62",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 17,
+        "end": 34,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 17,
+            "end": 33,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 23,
+                "end": 33,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 23,
+                    "end": 25,
+                    "flags": 0,
+                    "text": "y",
+                    "textHex": "79",
+                    "children": []
+                  },
+                  {
+                    "kind": 227,
+                    "kindName": "BinaryExpression",
+                    "pos": 27,
+                    "end": 33,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 27,
+                        "end": 29,
+                        "flags": 0,
+                        "text": "c",
+                        "textHex": "63",
+                        "children": []
+                      },
+                      {
+                        "kind": 41,
+                        "kindName": "AsteriskToken",
+                        "pos": 29,
+                        "end": 31,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 31,
+                        "end": 33,
+                        "flags": 0,
+                        "text": "d",
+                        "textHex": "64",
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 34,
+        "end": 35,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "code": 1005,
+      "category": 1,
+      "categoryName": "error",
+      "pos": 16,
+      "end": 17,
+      "message": "')' expected."
+    }
+  ]
+}

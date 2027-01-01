@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-template-object-spread.ts",
+  "inputSha256": "ed10d005bc6acbfd5f595a5b1b2f3b4538cf74c17bb58f15b4521d7eaf4a87db",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 84,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 53,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 52,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 52,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 9,
+                    "flags": 0,
+                    "text": "out",
+                    "textHex": "6f7574",
+                    "children": []
+                  },
+                  {
+                    "kind": 216,
+                    "kindName": "TaggedTemplateExpression",
+                    "pos": 11,
+                    "end": 52,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 11,
+                        "end": 15,
+                        "flags": 0,
+                        "text": "tag",
+                        "textHex": "746167",
+                        "children": []
+                      },
+                      {
+                        "kind": 153,
+                        "kindName": "StringKeyword",
+                        "pos": 16,
+                        "end": 22,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 229,
+                        "kindName": "TemplateExpression",
+                        "pos": 23,
+                        "end": 52,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 15,
+                            "kindName": "TemplateHead",
+                            "pos": 23,
+                            "end": 31,
+                            "flags": 0,
+                            "text": "head ",
+                            "textHex": "6865616420",
+                            "rawText": "head ",
+                            "rawTextHex": "6865616420",
+                            "children": []
+                          },
+                          {
+                            "kind": 240,
+                            "kindName": "TemplateSpan",
+                            "pos": 31,
+                            "end": 44,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 227,
+                                "kindName": "BinaryExpression",
+                                "pos": 31,
+                                "end": 36,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 79,
+                                    "kindName": "Identifier",
+                                    "pos": 31,
+                                    "end": 32,
+                                    "flags": 0,
+                                    "text": "a",
+                                    "textHex": "61",
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 39,
+                                    "kindName": "PlusToken",
+                                    "pos": 32,
+                                    "end": 34,
+                                    "flags": 0,
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 8,
+                                    "kindName": "NumericLiteral",
+                                    "pos": 34,
+                                    "end": 36,
+                                    "flags": 0,
+                                    "text": "1",
+                                    "textHex": "31",
+                                    "children": []
+                                  }
+                                ]
+                              },
+                              {
+                                "kind": 16,
+                                "kindName": "TemplateMiddle",
+                                "pos": 36,
+                                "end": 44,
+                                "flags": 0,
+                                "text": " mid ",
+                                "textHex": "206d696420",
+                                "rawText": " mid ",
+                                "rawTextHex": "206d696420",
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "kind": 240,
+                            "kindName": "TemplateSpan",
+                            "pos": 44,
+                            "end": 52,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 44,
+                                "end": 45,
+                                "flags": 0,
+                                "text": "b",
+                                "textHex": "62",
+                                "children": []
+                              },
+                              {
+                                "kind": 17,
+                                "kindName": "TemplateTail",
+                                "pos": 45,
+                                "end": 52,
+                                "flags": 0,
+                                "text": " tail",
+                                "textHex": "207461696c",
+                                "rawText": " tail",
+                                "rawTextHex": "207461696c",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 245,
+        "kindName": "ExpressionStatement",
+        "pos": 53,
+        "end": 83,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 218,
+            "kindName": "ParenthesizedExpression",
+            "pos": 53,
+            "end": 82,
+            "flags": 0,
+            "children": [
+              {
+                "kind": 211,
+                "kindName": "ObjectLiteralExpression",
+                "pos": 55,
+                "end": 81,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 305,
+                    "kindName": "SpreadAssignment",
+                    "pos": 56,
+                    "end": 64,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 60,
+                        "end": 64,
+                        "flags": 0,
+                        "text": "base",
+                        "textHex": "62617365",
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "kind": 303,
+                    "kindName": "PropertyAssignment",
+                    "pos": 65,
+                    "end": 79,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 65,
+                        "end": 69,
+                        "flags": 0,
+                        "text": "key",
+                        "textHex": "6b6579",
+                        "children": []
+                      },
+                      {
+                        "kind": 210,
+                        "kindName": "ArrayLiteralExpression",
+                        "pos": 70,
+                        "end": 79,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 8,
+                            "kindName": "NumericLiteral",
+                            "pos": 72,
+                            "end": 73,
+                            "flags": 0,
+                            "text": "1",
+                            "textHex": "31",
+                            "children": []
+                          },
+                          {
+                            "kind": 233,
+                            "kindName": "OmittedExpression",
+                            "pos": 74,
+                            "end": 74,
+                            "flags": 0,
+                            "children": []
+                          },
+                          {
+                            "kind": 8,
+                            "kindName": "NumericLiteral",
+                            "pos": 76,
+                            "end": 78,
+                            "flags": 0,
+                            "text": "2",
+                            "textHex": "32",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 83,
+        "end": 84,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

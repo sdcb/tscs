@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "scannerCases": [
+    "keywords-and-punctuation",
+    "all-keywords",
+    "unicode-utf8-offsets",
+    "literal-flags-and-jsdoc",
+    "trivia-and-conflict",
+    "jsx-variant",
+    "jsx-vs-standard",
+    "binary-marker"
+  ],
+  "parserCases": [
+    "ts-binary-literals",
+    "ts-prefix-postfix",
+    "ts-optional-chain-call",
+    "ts-as-satisfies-nonnull",
+    "ts-generic-arrow",
+    "ts-template-object-spread",
+    "ts-type-expression",
+    "ts-error-missing-operand",
+    "ts-error-unclosed-paren",
+    "ts-error-missing-arrow-initializer",
+    "ts-error-unclosed-block-eof",
+    "tsx-element-nested",
+    "tsx-fragment-spread-selfclosing",
+    "tsx-generic-arrow",
+    "tsx-error-unclosed-element",
+    "tsx-error-missing-expression"
+  ],
+  "cliCases": [
+    "version",
+    "noemit-ok",
+    "emit-esnext",
+    "type-error"
+  ]
+}

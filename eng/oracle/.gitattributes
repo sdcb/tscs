@@ -1,0 +1,5 @@
+* text=auto eol=lf
+artifacts/inputs/** -text -whitespace
+artifacts/reference/** text eol=lf
+# The input intentionally contains 7-character conflict markers for the scanner fixture.
+artifacts/inputs/scanner/trivia-and-conflict.ts conflict-marker-size=1000

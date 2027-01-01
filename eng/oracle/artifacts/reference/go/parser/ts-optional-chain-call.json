@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-optional-chain-call.ts",
+  "inputSha256": "ef806ee899a0d90ff80959916cbd82bf178d5141ac87b950e5b13fd7b7e4ff66",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 36,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 245,
+        "kindName": "ExpressionStatement",
+        "pos": 0,
+        "end": 35,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 228,
+            "kindName": "ConditionalExpression",
+            "pos": 0,
+            "end": 34,
+            "flags": 0,
+            "children": [
+              {
+                "kind": 213,
+                "kindName": "ElementAccessExpression",
+                "pos": 0,
+                "end": 26,
+                "flags": 32,
+                "children": [
+                  {
+                    "kind": 214,
+                    "kindName": "CallExpression",
+                    "pos": 0,
+                    "end": 21,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 212,
+                        "kindName": "PropertyAccessExpression",
+                        "pos": 0,
+                        "end": 7,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 0,
+                            "end": 3,
+                            "flags": 0,
+                            "text": "foo",
+                            "textHex": "666f6f",
+                            "children": []
+                          },
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 4,
+                            "end": 7,
+                            "flags": 0,
+                            "text": "bar",
+                            "textHex": "626172",
+                            "children": []
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 153,
+                        "kindName": "StringKeyword",
+                        "pos": 8,
+                        "end": 14,
+                        "flags": 0,
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 16,
+                        "end": 17,
+                        "flags": 0,
+                        "text": "a",
+                        "textHex": "61",
+                        "children": []
+                      },
+                      {
+                        "kind": 79,
+                        "kindName": "Identifier",
+                        "pos": 18,
+                        "end": 20,
+                        "flags": 0,
+                        "text": "b",
+                        "textHex": "62",
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "kind": 28,
+                    "kindName": "QuestionDotToken",
+                    "pos": 21,
+                    "end": 23,
+                    "flags": 0,
+                    "children": []
+                  },
+                  {
+                    "kind": 8,
+                    "kindName": "NumericLiteral",
+                    "pos": 24,
+                    "end": 25,
+                    "flags": 0,
+                    "text": "0",
+                    "textHex": "30",
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "kind": 57,
+                "kindName": "QuestionToken",
+                "pos": 26,
+                "end": 28,
+                "flags": 0,
+                "children": []
+              },
+              {
+                "kind": 79,
+                "kindName": "Identifier",
+                "pos": 28,
+                "end": 30,
+                "flags": 0,
+                "text": "x",
+                "textHex": "78",
+                "children": []
+              },
+              {
+                "kind": 58,
+                "kindName": "ColonToken",
+                "pos": 30,
+                "end": 32,
+                "flags": 0,
+                "children": []
+              },
+              {
+                "kind": 79,
+                "kindName": "Identifier",
+                "pos": 32,
+                "end": 34,
+                "flags": 0,
+                "text": "y",
+                "textHex": "79",
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 35,
+        "end": 36,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": []
+}

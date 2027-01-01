@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "tsx-error-unclosed-element.tsx",
+  "inputSha256": "ebe8c3c3c36450a7bf0ca4f8f580cf41037256073c470ea8c2de83398d152ca7",
+  "options": {
+    "scriptKind": "tsx",
+    "languageVariant": "jsx",
+    "fileName": "/oracle/input.tsx"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 51,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 244,
+        "kindName": "VariableStatement",
+        "pos": 0,
+        "end": 50,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 262,
+            "kindName": "VariableDeclarationList",
+            "pos": 0,
+            "end": 49,
+            "flags": 2,
+            "children": [
+              {
+                "kind": 261,
+                "kindName": "VariableDeclaration",
+                "pos": 5,
+                "end": 49,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 79,
+                    "kindName": "Identifier",
+                    "pos": 5,
+                    "end": 10,
+                    "flags": 0,
+                    "text": "view",
+                    "textHex": "76696577",
+                    "children": []
+                  },
+                  {
+                    "kind": 285,
+                    "kindName": "JsxElement",
+                    "pos": 12,
+                    "end": 49,
+                    "flags": 0,
+                    "children": [
+                      {
+                        "kind": 287,
+                        "kindName": "JsxOpeningElement",
+                        "pos": 12,
+                        "end": 34,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 14,
+                            "end": 19,
+                            "flags": 0,
+                            "text": "Panel",
+                            "textHex": "50616e656c",
+                            "children": []
+                          },
+                          {
+                            "kind": 293,
+                            "kindName": "JsxAttributes",
+                            "pos": 19,
+                            "end": 33,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 292,
+                                "kindName": "JsxAttribute",
+                                "pos": 19,
+                                "end": 33,
+                                "flags": 0,
+                                "children": [
+                                  {
+                                    "kind": 79,
+                                    "kindName": "Identifier",
+                                    "pos": 19,
+                                    "end": 25,
+                                    "flags": 0,
+                                    "text": "title",
+                                    "textHex": "7469746c65",
+                                    "children": []
+                                  },
+                                  {
+                                    "kind": 295,
+                                    "kindName": "JsxExpression",
+                                    "pos": 26,
+                                    "end": 33,
+                                    "flags": 0,
+                                    "children": [
+                                      {
+                                        "kind": 79,
+                                        "kindName": "Identifier",
+                                        "pos": 27,
+                                        "end": 32,
+                                        "flags": 0,
+                                        "text": "value",
+                                        "textHex": "76616c7565",
+                                        "children": []
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 285,
+                        "kindName": "JsxElement",
+                        "pos": 34,
+                        "end": 41,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 287,
+                            "kindName": "JsxOpeningElement",
+                            "pos": 34,
+                            "end": 41,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 35,
+                                "end": 40,
+                                "flags": 0,
+                                "text": "Child",
+                                "textHex": "4368696c64",
+                                "children": []
+                              },
+                              {
+                                "kind": 293,
+                                "kindName": "JsxAttributes",
+                                "pos": 40,
+                                "end": 40,
+                                "flags": 0,
+                                "children": []
+                              }
+                            ]
+                          },
+                          {
+                            "kind": 288,
+                            "kindName": "JsxClosingElement",
+                            "pos": 41,
+                            "end": 41,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 41,
+                                "end": 41,
+                                "flags": 0,
+                                "text": "",
+                                "textHex": "",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "kind": 288,
+                        "kindName": "JsxClosingElement",
+                        "pos": 41,
+                        "end": 49,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 43,
+                            "end": 48,
+                            "flags": 0,
+                            "text": "Panel",
+                            "textHex": "50616e656c",
+                            "children": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 50,
+        "end": 51,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "code": 17008,
+      "category": 1,
+      "categoryName": "error",
+      "pos": 35,
+      "end": 40,
+      "message": "JSX element 'Child' has no corresponding closing tag."
+    }
+  ]
+}

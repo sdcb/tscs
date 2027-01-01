@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "offsetUnit": "utf8-byte",
+  "inputName": "ts-error-unclosed-block-eof.ts",
+  "inputSha256": "6fff8af5e5f3e1426922c496cada6e69187614e746eb42373434e44f0c67ea35",
+  "options": {
+    "scriptKind": "ts",
+    "languageVariant": "standard",
+    "fileName": "/oracle/input.ts"
+  },
+  "sourceFile": {
+    "kind": 307,
+    "kindName": "SourceFile",
+    "pos": 0,
+    "end": 27,
+    "flags": 0,
+    "children": [
+      {
+        "kind": 246,
+        "kindName": "IfStatement",
+        "pos": 0,
+        "end": 26,
+        "flags": 0,
+        "children": [
+          {
+            "kind": 79,
+            "kindName": "Identifier",
+            "pos": 4,
+            "end": 6,
+            "flags": 0,
+            "text": "ok",
+            "textHex": "6f6b",
+            "children": []
+          },
+          {
+            "kind": 242,
+            "kindName": "Block",
+            "pos": 7,
+            "end": 26,
+            "flags": 32768,
+            "children": [
+              {
+                "kind": 244,
+                "kindName": "VariableStatement",
+                "pos": 9,
+                "end": 26,
+                "flags": 0,
+                "children": [
+                  {
+                    "kind": 262,
+                    "kindName": "VariableDeclarationList",
+                    "pos": 9,
+                    "end": 25,
+                    "flags": 2,
+                    "children": [
+                      {
+                        "kind": 261,
+                        "kindName": "VariableDeclaration",
+                        "pos": 15,
+                        "end": 25,
+                        "flags": 0,
+                        "children": [
+                          {
+                            "kind": 79,
+                            "kindName": "Identifier",
+                            "pos": 15,
+                            "end": 17,
+                            "flags": 0,
+                            "text": "x",
+                            "textHex": "78",
+                            "children": []
+                          },
+                          {
+                            "kind": 227,
+                            "kindName": "BinaryExpression",
+                            "pos": 19,
+                            "end": 25,
+                            "flags": 0,
+                            "children": [
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 19,
+                                "end": 21,
+                                "flags": 0,
+                                "text": "a",
+                                "textHex": "61",
+                                "children": []
+                              },
+                              {
+                                "kind": 39,
+                                "kindName": "PlusToken",
+                                "pos": 21,
+                                "end": 23,
+                                "flags": 0,
+                                "children": []
+                              },
+                              {
+                                "kind": 79,
+                                "kindName": "Identifier",
+                                "pos": 23,
+                                "end": 25,
+                                "flags": 0,
+                                "text": "b",
+                                "textHex": "62",
+                                "children": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 1,
+        "kindName": "EndOfFile",
+        "pos": 26,
+        "end": 27,
+        "flags": 0,
+        "children": []
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "code": 1005,
+      "category": 1,
+      "categoryName": "error",
+      "pos": 27,
+      "end": 27,
+      "message": "'}' expected."
+    }
+  ]
+}

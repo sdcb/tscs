@@ -1,0 +1,12 @@
+.scratch/
+
+# Keep generated inputs and Go reference baselines tracked despite the root
+# repository-wide artifacts/ ignore. Runtime outputs below stay ignored.
+!artifacts/
+!artifacts/inputs/
+!artifacts/inputs/**
+!artifacts/reference/
+!artifacts/reference/**
+artifacts/bin/
+artifacts/candidates/
+artifacts/work/
