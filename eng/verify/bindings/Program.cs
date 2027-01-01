@@ -47,6 +47,22 @@ internal static class Program
         "let {\"café\": café} = 0; var [名字] = 1;",
     ];
 
+    private static readonly string[] DefaultProductionSources =
+    [
+        "const [];",
+        "const [a, b];",
+        "const [, a, , ...rest, [b, {c}]];",
+        "const [café, 名字];",
+        "const {a, b: c};",
+        "const {default: value, type};",
+        "const {\"a\": x, 0: y, 1n: z};",
+        "const {...rest};",
+        "const {a: [b, {c}], d: {...tail}};",
+        "const {\"café\": café};",
+        "const [ /* lead */ a, /* omitted */ , b,];",
+        "let {a: x}; var [y, z];",
+    ];
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -57,14 +73,14 @@ internal static class Program
         try
         {
             string internalDirectory = ResolveInternalDirectory(args);
-            VerifyMissingDelegates();
+            VerifyDefaultProductionPath();
             VerifyContextAndOrdering();
             VerifyNodeIdentityAndFields();
             VerifyVariableAndIdentifierIntegration();
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS bindings ({Sources.Length} Go-oracle AST comparisons, array/object patterns, elisions, rest elements, defaults, nested patterns, UTF-8 byte offsets, parent links/identity, context restoration, and delegate ordering)");
+                $"PASS bindings ({Sources.Length} Go-oracle delegate cases, {DefaultProductionSources.Length} Go-oracle default-production cases without external delegates, array/object patterns, elisions, rest elements, nested patterns, UTF-8 byte offsets, parent links/identity, and context restoration)");
             return 0;
         }
         catch (Exception exception)
@@ -108,26 +124,47 @@ internal static class Program
         return candidate;
     }
 
-    private static void VerifyMissingDelegates()
+    private static void VerifyDefaultProductionPath()
     {
-        Parser missingList = NewInitializedParser("[]");
-        ExpectNotSupported(() => missingList.ParseArrayBindingPatternCore(), "ParseDelimitedList");
+        Parser arrayParser = NewInitializedParser("[]");
+        var arrayPattern = (BindingPattern)arrayParser.ParseIdentifierOrPattern();
+        Require(arrayPattern.Kind == Kind.ArrayBindingPattern, "default array pattern kind");
+        Require(arrayPattern.Elements is not null && arrayPattern.Elements.Nodes is null, "empty array pattern must use real list parsing");
+        Require(arrayParser.Token == Kind.EndOfFile, "default array pattern token position");
+        Require(
+            arrayParser.ParseDelimitedListHook is null
+                && arrayParser.ParseArrayBindingPatternHook is null
+                && arrayParser.ParseObjectBindingPatternHook is null
+                && arrayParser.ParsePropertyNameHook is null,
+            "default array path must not install external delegates");
 
-        Parser missingPropertyName = NewInitializedParser("{a}");
-        missingPropertyName.ParseDelimitedListHook = (kind, parseElement) =>
-            ParseDelimitedListForSlice(missingPropertyName, kind, parseElement);
-        ExpectNotSupported(() => missingPropertyName.ParseObjectBindingPatternCore(), "ParsePropertyName");
+        Parser objectParser = NewInitializedParser("{a, b: c, ...rest}");
+        var objectPattern = (BindingPattern)objectParser.ParseIdentifierOrPattern();
+        Require(objectPattern.Kind == Kind.ObjectBindingPattern, "default object pattern kind");
+        Node[] objectElements = objectPattern.Elements!.Nodes!;
+        Require(objectElements.Length == 3, $"default object element count: {objectElements.Length}");
+        var shorthand = (BindingElement)objectElements[0];
+        Require(shorthand.PropertyName is null && shorthand.Name is Identifier { Text: "a" }, "default object shorthand");
+        var renamed = (BindingElement)objectElements[1];
+        Require(renamed.PropertyName is Identifier { Text: "b" } && renamed.Name is Identifier { Text: "c" }, "default object rename");
+        var rest = (BindingElement)objectElements[2];
+        Require(rest.DotDotDotToken is { Kind: Kind.DotDotDotToken } && rest.Name is Identifier { Text: "rest" }, "default object rest");
+        Require(objectParser.Token == Kind.EndOfFile, "default object pattern token position");
+        Require(
+            objectParser.ParseDelimitedListHook is null
+                && objectParser.ParseArrayBindingPatternHook is null
+                && objectParser.ParseObjectBindingPatternHook is null
+                && objectParser.ParsePropertyNameHook is null,
+            "default object path must not install external delegates");
 
         Parser missingInitializer = NewInitializedParser("[a = 1]");
-        missingInitializer.ParseDelimitedListHook = (kind, parseElement) =>
-            ParseDelimitedListForSlice(missingInitializer, kind, parseElement);
-        ExpectNotSupported(() => missingInitializer.ParseArrayBindingPatternCore(), "ParseAssignmentExpressionOrHigher");
+        ExpectNotSupported(() => missingInitializer.ParseIdentifierOrPattern(), "ParseAssignmentExpressionOrHigher");
 
-        Parser unwiredArray = NewInitializedParser("[]");
-        ExpectNotSupported(() => unwiredArray.ParseIdentifierOrPattern(), "ParseArrayBindingPattern");
+        Parser missingObjectInitializer = NewInitializedParser("{a = 1}");
+        ExpectNotSupported(() => missingObjectInitializer.ParseIdentifierOrPattern(), "ParseAssignmentExpressionOrHigher");
 
-        Parser unwiredObject = NewInitializedParser("{}");
-        ExpectNotSupported(() => unwiredObject.ParseIdentifierOrPattern(), "ParseObjectBindingPattern");
+        Parser computedProperty = NewInitializedParser("{[key]: value}");
+        ExpectNotSupported(() => computedProperty.ParseIdentifierOrPattern(), "ParsePropertyName");
     }
 
     private static void VerifyContextAndOrdering()
@@ -336,6 +373,14 @@ internal static class Program
         Require(declarationParser.Token == Kind.EndOfFile, "variable declaration token position");
         Require(ReferenceEquals(declaration.Name!.Parent, declaration), "variable declaration pattern parent");
 
+        Parser defaultDeclarationParser = NewInitializedParser("[a, {b: c, ...rest}]");
+        var defaultDeclaration = (VariableDeclaration)defaultDeclarationParser.ParseVariableDeclarationWorker(false /*allowExclamation*/);
+        Require(
+            defaultDeclaration.Name is BindingPattern { Kind: Kind.ArrayBindingPattern },
+            "default variable declaration binding pattern");
+        Require(defaultDeclaration.Initializer is null, "default variable declaration must not need assignment hook");
+        Require(defaultDeclarationParser.Token == Kind.EndOfFile, "default variable declaration token position");
+
         const string forOfSource = "const [a = left in right] of values";
         Parser forOfParser = CreateParser(forOfSource);
         var declarationList = (VariableDeclarationList)forOfParser.ParseVariableDeclarationList(true /*inForStatementInitializer*/);
@@ -351,6 +396,18 @@ internal static class Program
         Require(
             forElement.Initializer is BinaryExpression { OperatorToken.Kind: Kind.InKeyword },
             "for-of default initializer must parse in while disallow-in is cleared");
+
+        const string defaultForOfSource = "const [a, {b: c}] of values";
+        Parser defaultForOfParser = NewInitializedParser(defaultForOfSource);
+        var defaultForOfList = (VariableDeclarationList)defaultForOfParser.ParseVariableDeclarationList(true /*inForStatementInitializer*/);
+        Require(defaultForOfParser.Token == Kind.OfKeyword, $"default for-of list stopped at {defaultForOfParser.Token}");
+        Require(defaultForOfParser.ContextFlags == NodeFlags.None, "default for-of context flags restored");
+        Require(
+            defaultForOfList.Declarations!.Nodes![0] is VariableDeclaration
+            {
+                Name: BindingPattern { Kind: Kind.ArrayBindingPattern },
+            },
+            "default for-of declaration binding pattern");
     }
 
     private static int CollectIdentities(Node node, HashSet<Node> identities)
@@ -368,14 +425,15 @@ internal static class Program
 
     private static async Task VerifyAgainstGoOracleAsync(string internalDirectory)
     {
-        string json = await RunGoOracleAsync(internalDirectory, Sources);
+        string[] allSources = [.. Sources, .. DefaultProductionSources];
+        string json = await RunGoOracleAsync(internalDirectory, allSources);
         OracleResponse? response = JsonSerializer.Deserialize<OracleResponse>(json, JsonOptions)
             ?? throw new InvalidDataException("Go oracle returned an empty response.");
-        Require(response.Trees.Length == Sources.Length, "Go oracle returned the wrong number of trees");
+        Require(response.Trees.Length == allSources.Length, "Go oracle returned the wrong number of trees");
 
-        for (int sourceIndex = 0; sourceIndex < Sources.Length; sourceIndex++)
+        for (int sourceIndex = 0; sourceIndex < allSources.Length; sourceIndex++)
         {
-            string source = Sources[sourceIndex];
+            string source = allSources[sourceIndex];
             OracleNode[] oracleTree = response.Trees[sourceIndex];
             Require(oracleTree.Length >= 3, $"Go oracle tree too short for source: {source}");
             Require(oracleTree[0].Kind == (short)Kind.SourceFile, "Go oracle tree must begin with SourceFile");
@@ -393,7 +451,9 @@ internal static class Program
                 }
             }
 
-            Parser parser = CreateParser(source);
+            Parser parser = sourceIndex < Sources.Length
+                ? CreateParser(source)
+                : NewInitializedParser(source);
             var actual = new List<OracleNode>();
             int statementCount = 0;
             while (parser.Token != Kind.EndOfFile)

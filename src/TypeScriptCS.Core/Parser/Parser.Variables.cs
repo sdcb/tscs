@@ -29,12 +29,12 @@ internal partial class Parser
     internal Func<Node?>? ParseTypeHook;
 
     /// <summary>
-    /// Parses an array binding pattern when destructuring support is integrated.
+    /// Overrides array binding-pattern parsing when supplied; otherwise the binding-pattern implementation is used.
     /// </summary>
     internal Func<Node>? ParseArrayBindingPatternHook;
 
     /// <summary>
-    /// Parses an object binding pattern when destructuring support is integrated.
+    /// Overrides object binding-pattern parsing when supplied; otherwise the binding-pattern implementation is used.
     /// </summary>
     internal Func<Node>? ParseObjectBindingPatternHook;
 
@@ -317,22 +317,20 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses an array binding pattern through the pattern-parser integration seam.
+    /// Parses an array binding pattern through an optional override or the integrated binding-pattern implementation.
     /// </summary>
     private Node ParseArrayBindingPattern()
     {
-        Func<Node> parseArrayBindingPattern = ParseArrayBindingPatternHook
-            ?? throw new NotSupportedException("ParseArrayBindingPattern is not integrated yet.");
+        Func<Node> parseArrayBindingPattern = ParseArrayBindingPatternHook ?? ParseArrayBindingPatternCore;
         return parseArrayBindingPattern();
     }
 
     /// <summary>
-    /// Parses an object binding pattern through the pattern-parser integration seam.
+    /// Parses an object binding pattern through an optional override or the integrated binding-pattern implementation.
     /// </summary>
     private Node ParseObjectBindingPattern()
     {
-        Func<Node> parseObjectBindingPattern = ParseObjectBindingPatternHook
-            ?? throw new NotSupportedException("ParseObjectBindingPattern is not integrated yet.");
+        Func<Node> parseObjectBindingPattern = ParseObjectBindingPatternHook ?? ParseObjectBindingPatternCore;
         return parseObjectBindingPattern();
     }
 

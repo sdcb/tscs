@@ -13,20 +13,22 @@ cover empty patterns, nested patterns, array elisions, rest elements, default
 initializers, shorthand and renamed object bindings, literal and computed
 property names, comments, Unicode text, and `in` expressions in defaults.
 
-The production slice uses the existing `ParseDelimitedList` seam for the
-separately owned list parser, the existing `ParseIdentifierOrPattern` and
-`ParseInitializer` paths for bindings and defaults, and the internal
-`ParsePropertyNameHook` delegate for the separately owned property-name
-parser. Missing delegates fail explicitly. The verifier supplies small
-valid-input collaborators for those neighboring operations and checks context
-clearing and restoration, child identity, parent links, and compatibility with
-`ParseVariableDeclarationWorker`, `ParseIdentifierOrPattern`, and for-statement
-declaration lists.
+The default production path uses the real `ParseDelimitedListCore` parser,
+resolves array and object binding patterns without installing hooks, and
+parses literal, identifier, keyword, and private property names directly.
+Assignment expressions, computed-property expressions, type annotations, and
+initializers remain behind their separately owned hooks. The verifier keeps
+the full Go differential cases with small valid-input expression and
+property-name collaborators, and also runs a separate set of Go differential
+cases through the default production path without any external delegates. It
+checks context clearing and restoration, child identity, parent links, and
+compatibility with `ParseVariableDeclarationWorker`,
+`ParseIdentifierOrPattern`, and for-statement declaration lists.
 
-To integrate the slice with the existing variable parser, assign
-`ParseArrayBindingPatternHook = parser.ParseArrayBindingPatternCore` and
-`ParseObjectBindingPatternHook = parser.ParseObjectBindingPatternCore` on the
-parser instance. Until then, the existing missing-hook behavior is preserved.
+`ParseArrayBindingPatternHook`, `ParseObjectBindingPatternHook`, and
+`ParsePropertyNameHook` remain optional overrides for adjacent parser
+integration or differential testing. With no hooks assigned, plain array and
+object binding patterns use the production implementation.
 
 Run from the repository root:
 
