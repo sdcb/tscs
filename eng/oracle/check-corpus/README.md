@@ -1,0 +1,124 @@
+# Full-program check corpus baseline
+
+Apache-2.0 modifications of microsoft/TypeScript v7.1.2
+(715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
+
+This directory contains a Go-only semantic diagnostic baseline for the locked
+Vue and Hono projects. It uses the upstream Go compiler's real configuration,
+filesystem, bundled-library, Program, checker, and diagnostic APIs. It does not
+contain or invoke a C# checker, and no C# comparison has been performed.
+
+## Components
+
+- `go-probe/main.go`: the fixed two-project Go probe. One process measures Vue
+  and then Hono once each, in that order.
+- `go-probe/main_test.go`: pure helper tests for path normalization, diagnostic
+  ordering/counting, and digest multiplicity. These tests do not open either
+  project.
+- `verify-baseline/main.go`: independent validation of the full runtime report,
+  compact baseline summary, normalization, ordering, counts, statistics, and
+  digest. It does not load or rerun a Program.
+- `run-check-corpus.ps1`: offline builder and single-pass runner. It validates
+  the existing graph-corpus lock, builds against the explicit upstream checkout,
+  runs the Go probe once, and invokes the independent report verifier.
+- `baseline.json`: the committed compact Go baseline generated from the single
+  measurement. It contains counts, code distribution, checked-file statistics,
+  config hashes, and digest only.
+- `CONTRACT.md`: the normalization, ordering, count, digest, and future C#
+  differential contract.
+- `BASELINE.md`: the observed Go result and its scope limits.
+
+## Locked inputs
+
+The runner reuses the current graph-corpus inputs without copying them:
+
+- `../project-corpus/locked-corpus/project-lock.json` pins the two config hashes;
+- `../parse-corpus/locked-corpus/vue.sha256` and `hono.sha256` pin every locked
+  source file and the canonical source-tree digest;
+- `../graph-corpus/verify-locked-corpus.ps1 -Corpus all` validates both before
+  measurement.
+
+Supply the locked work roots with `-VueRoot` and `-HonoRoot`, with
+`TSCS_CHECK_CORPUS_VUE_ROOT` and `TSCS_CHECK_CORPUS_HONO_ROOT`, or with the
+existing `TSCS_GRAPH_CORPUS_VUE_ROOT` and `TSCS_GRAPH_CORPUS_HONO_ROOT` variables.
+No machine-specific path is stored in this directory.
+
+## Measurement
+
+For each fixed project, the probe:
+
+1. reads `tsconfig.json` and hashes its raw bytes;
+2. parses the configuration through `tsoptions.GetParsedCommandLineOfConfigFile`
+   with `bundled.WrapFS(osvfs.FS())`;
+3. creates the complete Program through `compiler.NewProgram` with
+   `SingleThreaded: core.TSTrue`;
+4. classifies every Program source file with the real
+   `(*compiler.Program).SkipTypeChecking(file, false)` gate;
+5. calls `(*compiler.Program).GetSemanticDiagnostics(ctx, nil)` for the full
+   Program, which includes per-file bind diagnostics, checker diagnostics,
+   comment-directive handling, and include-processor diagnostics;
+6. calls `(*compiler.Program).GetGlobalDiagnostics(ctx)` after the semantic
+   pass;
+7. merges the semantic and global slices with
+   `compiler.SortAndDeduplicateDiagnostics`;
+8. normalizes each remaining diagnostic to `file`, `pos`, `end`, `code`,
+   `category`, and `source`, then sorts the projection canonically;
+9. records counts, diagnostic-code counts, checked-file statistics, and a
+   deterministic SHA-256 digest.
+
+The fixed configuration and full-program diagnostic sequence match the upstream
+default checker-diagnostic harness pattern: full Program semantic diagnostics,
+global diagnostics, then upstream sort/deduplication. Positions remain internal
+UTF-8 byte offsets; no UTF-16 character index conversion is introduced.
+
+## Outputs
+
+The default runtime outputs are ignored:
+
+- `artifacts/reports/check-corpus-go-report.json`: full normalized observation,
+  including the canonically ordered diagnostic projection;
+- `artifacts/reports/check-corpus-go-summary.json`: the compact summary, unless
+  `-BaselineOut` selects the committed baseline path.
+
+Neither output contains source text, diagnostic messages, host absolute paths,
+or full-file snapshots. File identities use `bundled:///libs/...`,
+`<ROOT>/...`, `<EXTERNAL>/...`, or the empty string for an unlocated diagnostic.
+The committed `baseline.json` contains only aggregate counts, histograms,
+checked-file statistics, config hashes, and the diagnostic digest.
+
+## Reproduce
+
+Build the probe and verifier without opening either project:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/run-check-corpus.ps1 -BuildOnly -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>' -Upstream .reference/TypeScript/tsc/internal
+~~~
+
+Run the fixed Vue and Hono Projects once in one probe invocation:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/run-check-corpus.ps1 -SkipBuild -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>'
+~~~
+
+Regenerate the compact committed baseline in the same single invocation:
+
+~~~powershell
+pwsh eng/oracle/check-corpus/run-check-corpus.ps1 -SkipBuild -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>' -BaselineOut eng/oracle/check-corpus/baseline.json
+~~~
+
+The runner has no corpus selector, retry loop, or repeat parameter. Every
+non-`BuildOnly` invocation builds both corpora once, once each. The runner
+forces `GOWORK=off`, `GOPROXY=off`, `GOSUMDB=off`, and `GOTOOLCHAIN=local`, uses a
+generated read-only modfile pointing at the explicit upstream checkout, and
+checks that `internal/compiler` resolves inside that checkout. It never writes
+the upstream tree.
+
+The standalone verifier can revalidate an existing report and summary without
+rerunning either project:
+
+~~~powershell
+eng/oracle/check-corpus/bin/verify-check-baseline.exe --report eng/oracle/check-corpus/artifacts/reports/check-corpus-go-report.json --baseline eng/oracle/check-corpus/baseline.json
+~~~
+
+The committed baseline was produced by one measurement of the two fixed locked
+projects. No C# implementation was compiled, called, or compared.

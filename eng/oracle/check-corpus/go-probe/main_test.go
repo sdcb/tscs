@@ -1,0 +1,80 @@
+// Apache-2.0 modifications of microsoft/TypeScript v7.1.2
+// (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
+// Unit tests for deterministic projection helpers only; the locked projects are
+// never opened or executed by these tests.
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"reflect"
+	"testing"
+)
+
+func TestNormalizePath(t *testing.T) {
+	root := "X:\\locked\\vue"
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "root replacement", input: "X:\\locked\\vue\\src\\index.ts", want: "<ROOT>/src/index.ts"},
+		{name: "case insensitive replacement", input: "x:/LOCKED/VUE/src/index.ts", want: "<ROOT>/src/index.ts"},
+		{name: "root boundary", input: "X:/locked/vue2/src/index.ts", want: "<EXTERNAL>/locked/vue2/src/index.ts"},
+		{name: "root itself", input: "X:/locked/vue", want: "<ROOT>"},
+		{name: "bundled identity", input: "bundled:///libs/lib.es2016.d.ts", want: "bundled:///libs/lib.es2016.d.ts"},
+		{name: "other absolute path", input: "D:\\cache\\generated.d.ts", want: "<EXTERNAL>/cache/generated.d.ts"},
+		{name: "empty path", input: "", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := normalizePath(test.input, root); got != test.want {
+				t.Fatalf("normalizePath() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestFinalizeAndCountDiagnostics(t *testing.T) {
+	records := []diagnosticRecord{
+		{File: "<ROOT>/b.ts", Pos: 2, End: 4, Code: 2322, Category: 1},
+		{File: "<ROOT>/a.ts", Pos: 10, End: 12, Code: 2322, Category: 1},
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: "map"},
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: "map"},
+	}
+	finalizeDiagnosticRecords(records)
+	want := []diagnosticRecord{
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: "map"},
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: "map"},
+		{File: "<ROOT>/a.ts", Pos: 10, End: 12, Code: 2322, Category: 1},
+		{File: "<ROOT>/b.ts", Pos: 2, End: 4, Code: 2322, Category: 1},
+	}
+	if !reflect.DeepEqual(records, want) {
+		t.Fatalf("sorted records = %#v, want %#v", records, want)
+	}
+	wantCodes := []codeCount{{Code: 2304, Count: 2}, {Code: 2322, Count: 2}}
+	if got := countDiagnosticCodes(records); !reflect.DeepEqual(got, wantCodes) {
+		t.Fatalf("countDiagnosticCodes() = %#v, want %#v", got, wantCodes)
+	}
+	wantCategories := []categoryCount{{Category: 1, Count: 4}}
+	if got := countDiagnosticCategories(records); !reflect.DeepEqual(got, wantCategories) {
+		t.Fatalf("countDiagnosticCategories() = %#v, want %#v", got, wantCategories)
+	}
+}
+
+func TestDiagnosticDigestContract(t *testing.T) {
+	records := []diagnosticRecord{
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: ""},
+		{File: "<ROOT>/a.ts", Pos: 3, End: 4, Code: 2304, Category: 1, Source: ""},
+	}
+	canonical := "11:<ROOT>/a.ts|3|4|2304|1|0:\n11:<ROOT>/a.ts|3|4|2304|1|0:\n"
+	sum := sha256.Sum256([]byte(canonical))
+	want := hex.EncodeToString(sum[:])
+	if got := diagnosticDigest(records); got != want {
+		t.Fatalf("diagnosticDigest() = %s, want %s", got, want)
+	}
+	if got := diagnosticDigest(records[:1]); got == want {
+		t.Fatal("digest did not preserve duplicate multiplicity")
+	}
+}

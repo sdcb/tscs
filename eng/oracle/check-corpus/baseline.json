@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "kind": "tscs-check-corpus-go-baseline",
+  "upstream": {
+    "version": "7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+  },
+  "measurement": {
+    "language": "go",
+    "comparedWithCsharp": false,
+    "runsPerProject": 1,
+    "fullProgram": true,
+    "singleThreaded": true,
+    "positionUnit": "utf8-byte-offset",
+    "textRange": "half-open",
+    "sortOrder": [
+      "file",
+      "pos",
+      "end",
+      "code",
+      "category",
+      "source"
+    ],
+    "upstreamApis": [
+      "tsoptions.GetParsedCommandLineOfConfigFile",
+      "compiler.NewProgram",
+      "(*compiler.Program).SourceFiles",
+      "(*compiler.Program).SkipTypeChecking(file, false)",
+      "(*compiler.Program).GetSemanticDiagnostics(ctx, nil)",
+      "(*compiler.Program).GetGlobalDiagnostics(ctx)",
+      "compiler.SortAndDeduplicateDiagnostics"
+    ]
+  },
+  "corpora": [
+    {
+      "label": "vue",
+      "configSha256": "c5a7fc52ed207d85555e614d6799ed62abf1d9a677fd2106bb6f72fd0c8c25b4",
+      "configDiagnosticCount": 0,
+      "semanticDiagnosticCount": 0,
+      "globalDiagnosticCount": 0,
+      "diagnosticCount": 0,
+      "diagnosticDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "categoryCounts": [],
+      "codeCounts": [],
+      "fileStats": {
+        "totalProgramFiles": 307,
+        "checkedFiles": 124,
+        "skippedFiles": 183,
+        "checkedDeclarationFiles": 0,
+        "checkedNonDeclarationFiles": 124,
+        "checkedLibraryFiles": 0,
+        "checkedNonLibraryFiles": 124,
+        "checkedExternalLibraryFiles": 0,
+        "checkedProjectFiles": 124,
+        "skippedDeclarationFiles": 183,
+        "skippedLibraryFiles": 48,
+        "skippedExternalLibraryFiles": 164,
+        "checkedByScriptKind": [
+          {
+            "scriptKind": 3,
+            "count": 124
+          }
+        ],
+        "diagnosticFiles": 0,
+        "checkedFilesWithDiagnostics": 0,
+        "checkedFilesWithoutDiagnostics": 124,
+        "unlocatedDiagnostics": 0
+      }
+    },
+    {
+      "label": "hono",
+      "configSha256": "763e640bba81e83d1f3e4fd413e472f66d16f7e49e014f9c5691f76f24066bb5",
+      "configDiagnosticCount": 0,
+      "semanticDiagnosticCount": 0,
+      "globalDiagnosticCount": 0,
+      "diagnosticCount": 0,
+      "diagnosticDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "categoryCounts": [],
+      "codeCounts": [],
+      "fileStats": {
+        "totalProgramFiles": 331,
+        "checkedFiles": 157,
+        "skippedFiles": 174,
+        "checkedDeclarationFiles": 0,
+        "checkedNonDeclarationFiles": 157,
+        "checkedLibraryFiles": 0,
+        "checkedNonLibraryFiles": 157,
+        "checkedExternalLibraryFiles": 0,
+        "checkedProjectFiles": 157,
+        "skippedDeclarationFiles": 174,
+        "skippedLibraryFiles": 65,
+        "skippedExternalLibraryFiles": 111,
+        "checkedByScriptKind": [
+          {
+            "scriptKind": 3,
+            "count": 157
+          }
+        ],
+        "diagnosticFiles": 0,
+        "checkedFilesWithDiagnostics": 0,
+        "checkedFilesWithoutDiagnostics": 157,
+        "unlocatedDiagnostics": 0
+      }
+    }
+  ]
+}
