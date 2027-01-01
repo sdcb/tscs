@@ -124,6 +124,8 @@ func wrapperText(wrapper string) (string, string, error) {
 		return "const " + probeName + " =", ";", nil
 	case "for-disallow-in":
 		return "for (const " + probeName + " =", "; ; ) {}", nil
+	case "async-function-variable":
+		return "async function __binary_wrap(){ const " + probeName + " =", "; }", nil
 	default:
 		return "", "", fmt.Errorf("unknown wrapper %q", wrapper)
 	}

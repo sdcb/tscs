@@ -11,31 +11,36 @@ syntax, and CommonJS hooks implemented with the real `Scanner` and
 `NodeFactory`.
 
 Direct-entry coverage includes ordinary and literal operands, unary and update
-expressions, member access, non-null assertions, simple parenthesized expressions,
-`as`, and `satisfies`. The verifier retains explicit injected differential
-coverage for exponentiation operands, `<`/`<<` comparisons, inner binary
-continuations, calls, type assertions, and JavaScript-only checks while the
-current Primary slice still rejects those forms.
+expressions, exponentiation, member access, non-null assertions, parenthesized
+expressions, calls, `as`, `satisfies`, and type assertions. The verifier retains
+explicit injected differential coverage for callback ordering, JavaScript-only
+checks, and neighboring-slice contract verification.
 
-The direct entry now calls the real `internal Node ParseUnaryExpressionOrHigher()`
-and `internal Node ParseType()` signatures. Primary-owned placeholders for
-`**` after primary/update operands, speculative type arguments following `<`,
-inner parenthesized continuations, calls, JSX elements, and type assertions
-remain explicit failures until that adjacent slice wires them to Types and
-Binary.
+The direct entry calls the real `internal Node ParseUnaryExpressionOrHigher()`
+and `internal Node ParseType()` signatures from the mainline Primary and Types
+slices.
 
 The Go oracle directly imports the locked upstream parser at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It wraps each expression in a
 variable declaration or a `for` initializer, extracts the real upstream
 initializer subtree, and returns every node's kind, UTF-8 byte range, flags,
-token flags, text, unary operator, and child order. The C# verifier compares
-that projection with the binary slice's AST without suppressing differences.
+token flags, text, unary operator, child order, and parse diagnostics. The C#
+verifier compares that projection with the binary slice's AST without
+suppressing differences.
+
+Invalid exponentiation cases are driven through the direct production entry.
+Their parser diagnostics are read from `Parser.ParseDiagnostics` and compared
+with the Go parser's diagnostics for exact count, numeric code, UTF-8 byte
+range, and sequence order. The same cases also compare the recovered AST and
+final token boundary with Go, covering leading comments, multi-byte UTF-8,
+multiple diagnostics in one expression, and `await` under an async-function
+wrapper.
 
 Coverage includes mixed precedence, left- and right-associative operators,
 greater-than token rescanning, unary and parenthesized operands, `in` context,
 line breaks, Unicode escapes, comments and JSDoc trivia, UTF-8 byte offsets,
-literal token flags, `as` and `satisfies`, callback ordering, and explicit
-diagnostic failures for invalid exponentiation left operands.
+literal token flags, `as` and `satisfies`, callback ordering, and differential
+diagnostics for invalid exponentiation left operands.
 
 From the repository root:
 

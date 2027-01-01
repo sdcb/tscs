@@ -41,11 +41,10 @@ internal static class Program
 
             VerifyStoppingAndContextRules();
             VerifyDirectEntryIntegration();
-            VerifyInvalidExponentiationDiagnostics();
             VerifyDependencyInjection();
 
             await Console.Out.WriteLineAsync(
-                $"PASS ReScanGreaterThanToken, {cases.Count} upstream differential binary-expression cases ({cases.Count(item => item.UseDirectEntry)} direct-entry), context/ASI rules, direct/dependency entry checks, invalid exponentiation diagnostics, and callback ordering");
+                $"PASS ReScanGreaterThanToken, {cases.Count} upstream differential binary-expression cases ({cases.Count(item => item.UseDirectEntry)} direct-entry), {cases.Count(item => item.CompareDiagnostics)} Go-diagnostic comparisons, context/ASI rules, direct/dependency entry checks, and callback ordering");
             return 0;
         }
         catch (Exception exception)
@@ -197,6 +196,18 @@ internal static class Program
             new("direct-assertion-member", "a.b as T satisfies U", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-call-then-add", "a() + c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-type-assertion-add", "<T>a + b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("diag-invalid-exponent-as", "-a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-as-comment", "/*x*/ -a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-unary", "-a ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-delete", "delete a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-typeof", "typeof a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-void", "void a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-await", "await a as T ** b", WrapperKind.AsyncFunctionVariable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-type-assertion", "<T>a as U ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-type-assertion-comment", "/*x*/ <T>a as U ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-utf8-comment", "/*😀*/ -a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-two-unary", "-a ** -b ** c", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("diag-invalid-exponent-mixed-order", "-a ** <T>b ** c", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
         ];
     }
 
@@ -245,7 +256,7 @@ internal static class Program
             {
                 Id = item.Id,
                 Source = item.Source,
-                Wrapper = item.Wrapper == WrapperKind.Variable ? "variable" : "for-disallow-in",
+                Wrapper = GetWrapper(item.Wrapper).OracleName,
                 ScriptKind = item.ScriptKind,
             }).ToList();
             string requestJson = JsonSerializer.Serialize(requests, JsonOptions);
@@ -332,12 +343,7 @@ internal static class Program
                         + string.Join(", ", response.Diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}")));
             }
 
-            (string prefix, _, NodeFlags initialFlags) = item.Wrapper switch
-            {
-                WrapperKind.Variable => ("const " + ProbeName + " =", ";", NodeFlags.None),
-                WrapperKind.ForDisallowIn => ("for (const " + ProbeName + " =", "; ; ) {}", NodeFlags.DisallowInContext),
-                _ => throw new InvalidOperationException($"Unsupported wrapper {item.Wrapper}."),
-            };
+            (_, string prefix, _, NodeFlags initialFlags) = GetWrapper(item.Wrapper);
 
             Parser parser = CreateParser(item.Source, item.ScriptKind, initialFlags);
             Node actualNode = item.UseDirectEntry
@@ -350,7 +356,77 @@ internal static class Program
             CanonicalNode expected = FromOracle(response.Initializer!);
             CanonicalNode actual = FromActual(actualNode, prefixBytes);
             CompareCanonical(expected, actual, item.Id, "root");
+
+            if (item.CompareDiagnostics)
+            {
+                CompareDiagnostics(
+                    item,
+                    response.Diagnostics,
+                    parser.ParseDiagnostics,
+                    prefixBytes,
+                    Encoding.UTF8.GetByteCount(item.Source));
+            }
         }
+    }
+
+    private static (string OracleName, string Prefix, string Suffix, NodeFlags InitialFlags) GetWrapper(WrapperKind wrapper)
+    {
+        return wrapper switch
+        {
+            WrapperKind.Variable => ("variable", "const " + ProbeName + " =", ";", NodeFlags.None),
+            WrapperKind.ForDisallowIn => ("for-disallow-in", "for (const " + ProbeName + " =", "; ; ) {}", NodeFlags.DisallowInContext),
+            WrapperKind.AsyncFunctionVariable => (
+                "async-function-variable",
+                "async function __binary_wrap(){ const " + ProbeName + " =",
+                "; }",
+                NodeFlags.AwaitContext),
+            _ => throw new InvalidOperationException($"Unsupported wrapper {wrapper}."),
+        };
+    }
+
+    private static void CompareDiagnostics(
+        OracleCase item,
+        List<OracleDiagnostic> expectedDiagnostics,
+        IReadOnlyList<Diagnostic> actualDiagnostics,
+        int wrapperPrefixBytes,
+        int sourceBytes)
+    {
+        Require(
+            expectedDiagnostics.Count == actualDiagnostics.Count,
+            $"Binary diagnostic count mismatch for {item.Id}: "
+            + $"Go={FormatDiagnostics(expectedDiagnostics, wrapperPrefixBytes)}, "
+            + $"C#={FormatDiagnostics(actualDiagnostics)}");
+
+        for (int index = 0; index < expectedDiagnostics.Count; index++)
+        {
+            OracleDiagnostic expected = expectedDiagnostics[index];
+            Diagnostic actual = actualDiagnostics[index];
+            int expectedPos = expected.Pos - wrapperPrefixBytes;
+            int expectedEnd = expected.End - wrapperPrefixBytes;
+            Require(
+                expectedPos >= 0 && expectedEnd >= expectedPos && expectedEnd <= sourceBytes,
+                $"Go diagnostic for {item.Id} lies outside the expression source: TS{expected.Code}@{expected.Pos}..{expected.End}.");
+            Require(
+                actual.Code() == expected.Code && actual.Pos() == expectedPos && actual.End() == expectedEnd,
+                $"Binary diagnostic mismatch for {item.Id} at index {index}: "
+                + $"Go=TS{expected.Code}@{expectedPos}..{expectedEnd}, "
+                + $"C#=TS{actual.Code()}@{actual.Pos()}..{actual.End()}.");
+        }
+    }
+
+    private static string FormatDiagnostics(List<OracleDiagnostic> diagnostics, int wrapperPrefixBytes)
+    {
+        return "[" + string.Join(
+            ", ",
+            diagnostics.Select(diagnostic =>
+                $"TS{diagnostic.Code}@{diagnostic.Pos - wrapperPrefixBytes}..{diagnostic.End - wrapperPrefixBytes}")) + "]";
+    }
+
+    private static string FormatDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        return "[" + string.Join(
+            ", ",
+            diagnostics.Select(diagnostic => $"TS{diagnostic.Code()}@{diagnostic.Pos()}..{diagnostic.End()}")) + "]";
     }
 
     private static CanonicalNode FromOracle(OracleNode node)
@@ -708,45 +784,6 @@ internal static class Program
             $"Boundary token mismatch for '{source}' at {precedence}: {parser.Token}.");
     }
 
-    private static void VerifyInvalidExponentiationDiagnostics()
-    {
-        ExpectParseFailure("-a as T ** b", NodeFlags.None, 17006, 0, 2);
-        ExpectParseFailure("/*x*/ -a as T ** b", NodeFlags.None, 17006, 6, 8);
-        ExpectParseFailure("-a ** b", NodeFlags.None, 17006, 0, 2);
-        ExpectParseFailure("delete a as T ** b", NodeFlags.None, 17006, 0, 8);
-        ExpectParseFailure("typeof a as T ** b", NodeFlags.None, 17006, 0, 8);
-        ExpectParseFailure("void a as T ** b", NodeFlags.None, 17006, 0, 6);
-        ExpectParseFailure("await a as T ** b", NodeFlags.AwaitContext, 17006, 0, 7);
-        ExpectParseFailure("<T>a as U ** b", NodeFlags.None, 17007, 0, 4);
-        ExpectParseFailure("/*x*/ <T>a as U ** b", NodeFlags.None, 17007, 6, 10);
-    }
-
-    private static void ExpectParseFailure(
-        string source,
-        NodeFlags flags,
-        int expectedCode,
-        int expectedPos,
-        int expectedEnd)
-    {
-        Parser parser = CreateParser(source, "ts", flags);
-        try
-        {
-            _ = parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest, Dependencies);
-        }
-        catch (NotSupportedException exception)
-        {
-            string codeMarker = $"TS{expectedCode}";
-            string rangeMarker = $"bytes {expectedPos}..{expectedEnd}";
-            Require(exception.Message.Contains(codeMarker, StringComparison.Ordinal),
-                $"Expected diagnostic {codeMarker} for '{source}', received: {exception.Message}");
-            Require(exception.Message.Contains(rangeMarker, StringComparison.Ordinal),
-                $"Expected UTF-8 range {rangeMarker} for '{source}', received: {exception.Message}");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected an explicit parser diagnostic for '{source}'.");
-    }
-
     private static void VerifyDependencyInjection()
     {
         var events = new List<string>();
@@ -1089,6 +1126,7 @@ internal static class Program
     {
         Variable,
         ForDisallowIn,
+        AsyncFunctionVariable,
     }
 
     private sealed record OracleCase(
@@ -1098,7 +1136,8 @@ internal static class Program
         bool RequireNoDiagnostics,
         string ScriptKind = "ts",
         Kind ExpectedNextToken = Kind.EndOfFile,
-        bool UseDirectEntry = false);
+        bool UseDirectEntry = false,
+        bool CompareDiagnostics = false);
 
     private sealed class OracleRequest
     {
