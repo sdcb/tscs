@@ -1,0 +1,18 @@
+{
+  "assemblyName": "CheckerLinksVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ids.go",
+    "ast/utilities.go",
+    "checker/clearablemap.go",
+    "checker/checker.go",
+    "checker/links.go",
+    "checker/types.go",
+    "core/linkstore.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
