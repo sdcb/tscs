@@ -8,6 +8,7 @@ using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Binder;
 using TypeScriptCS.Core;
+using TypeScriptCS.TsPath;
 using AstTools = TypeScriptCS.Ast.Ast;
 
 namespace BinderVerifier;
@@ -371,6 +372,336 @@ internal static partial class Program
             return CreateSourceFileForBuild(text, [variable, function]);
         }
 
+        private SourceFile BuildTypeInterfaceFile()
+        {
+            const string text = "type T = any;\ninterface I {}\ninterface I {}\ntype T = string;";
+            int firstTypeStart = 0;
+            int firstTypeEnd = Find(text, ";", firstTypeStart) + 1;
+            int firstT = Find(text, "T", firstTypeStart);
+            int firstTypeNode = Find(text, "any", firstT);
+            var firstTypeKeyword = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            SetLocation(firstTypeKeyword, firstTypeNode, firstTypeNode + 3);
+            var firstTypeName = _factory.NewIdentifier("T");
+            SetLocation(firstTypeName, firstT, firstT + 1);
+            var firstAlias = _factory.NewTypeAliasDeclaration(null, firstTypeName, null, firstTypeKeyword);
+            SetLocation(firstAlias, firstTypeStart, firstTypeEnd);
+            firstTypeName.Parent = firstAlias;
+            firstTypeKeyword.Parent = firstAlias;
+
+            int firstInterfaceStart = firstTypeEnd + 1;
+            int firstInterfaceEnd = Find(text, "}", firstInterfaceStart) + 1;
+            int firstI = Find(text, "I", firstInterfaceStart);
+            var firstInterfaceName = _factory.NewIdentifier("I");
+            SetLocation(firstInterfaceName, firstI, firstI + 1);
+            var firstMembers = CreateNodeList(null, firstInterfaceEnd - 1, firstInterfaceEnd);
+            var firstInterface = _factory.NewInterfaceDeclaration(null, firstInterfaceName, null, null, firstMembers);
+            SetLocation(firstInterface, firstInterfaceStart, firstInterfaceEnd);
+            firstInterfaceName.Parent = firstInterface;
+
+            int secondInterfaceStart = firstInterfaceEnd + 1;
+            int secondInterfaceEnd = Find(text, "}", secondInterfaceStart) + 1;
+            int secondI = Find(text, "I", secondInterfaceStart);
+            var secondInterfaceName = _factory.NewIdentifier("I");
+            SetLocation(secondInterfaceName, secondI, secondI + 1);
+            var secondMembers = CreateNodeList(null, secondInterfaceEnd - 1, secondInterfaceEnd);
+            var secondInterface = _factory.NewInterfaceDeclaration(null, secondInterfaceName, null, null, secondMembers);
+            SetLocation(secondInterface, secondInterfaceStart, secondInterfaceEnd);
+            secondInterfaceName.Parent = secondInterface;
+
+            int secondTypeStart = secondInterfaceEnd + 1;
+            int secondTypeEnd = Find(text, ";", secondTypeStart) + 1;
+            int secondT = Find(text, "T", secondTypeStart);
+            int stringStart = Find(text, "string", secondT);
+            var secondTypeKeyword = _factory.NewKeywordTypeNode(Kind.StringKeyword);
+            SetLocation(secondTypeKeyword, stringStart, stringStart + 6);
+            var secondTypeName = _factory.NewIdentifier("T");
+            SetLocation(secondTypeName, secondT, secondT + 1);
+            var secondAlias = _factory.NewTypeAliasDeclaration(null, secondTypeName, null, secondTypeKeyword);
+            SetLocation(secondAlias, secondTypeStart, secondTypeEnd);
+            secondTypeName.Parent = secondAlias;
+            secondTypeKeyword.Parent = secondAlias;
+            return CreateSourceFileForBuild(
+                text,
+                [firstAlias, firstInterface, secondInterface, secondAlias]);
+        }
+
+        private SourceFile BuildExternalTypeInterfaceFile()
+        {
+            const string text = "export type T = any;\nexport interface I {}";
+            int firstEnd = Find(text, ";", 0) + 1;
+            int typeNamePos = Find(text, "T", 0);
+            int typeNodePos = Find(text, "any", typeNamePos);
+            var typeModifiers = CreateModifiers(Kind.ExportKeyword, 0, 6);
+            var typeKeyword = _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+            SetLocation(typeKeyword, typeNodePos, typeNodePos + 3);
+            var typeName = _factory.NewIdentifier("T");
+            SetLocation(typeName, typeNamePos, typeNamePos + 1);
+            var alias = _factory.NewTypeAliasDeclaration(typeModifiers, typeName, null, typeKeyword);
+            SetLocation(alias, 0, firstEnd);
+            typeName.Parent = alias;
+            typeKeyword.Parent = alias;
+            foreach (var token in typeModifiers.Nodes ?? [])
+            {
+                token.Parent = alias;
+            }
+
+            int interfaceStart = firstEnd + 1;
+            int interfaceEnd = Find(text, "}", interfaceStart) + 1;
+            int interfaceNamePos = Find(text, "I", interfaceStart);
+            var interfaceModifiers = CreateModifiers(Kind.ExportKeyword, interfaceStart, interfaceStart + 6);
+            var interfaceName = _factory.NewIdentifier("I");
+            SetLocation(interfaceName, interfaceNamePos, interfaceNamePos + 1);
+            var members = CreateNodeList(null, interfaceEnd - 1, interfaceEnd);
+            var declaration = _factory.NewInterfaceDeclaration(
+                interfaceModifiers,
+                interfaceName,
+                null,
+                null,
+                members);
+            SetLocation(declaration, interfaceStart, interfaceEnd);
+            interfaceName.Parent = declaration;
+            foreach (var token in interfaceModifiers.Nodes ?? [])
+            {
+                token.Parent = declaration;
+            }
+
+            var file = CreateSourceFileForBuild(text, [alias, declaration]);
+            file.ExternalModuleIndicator = file.AsNode();
+            return file;
+        }
+
+        private SourceFile BuildAliasFile()
+        {
+            const string text =
+                "import d, { a as b, c } from \"m\";\n" +
+                "import * as ns from \"n\";\n" +
+                "import eq = require(\"q\");\n" +
+                "export import ex = require(\"r\");\n" +
+                "export { b as e, c };\n" +
+                "export * from \"star\";\n" +
+                "export * as all from \"ns\";\n" +
+                "export default d;\n" +
+                "export = d;";
+            int line1Start = 0;
+            int line1End = Find(text, "\n", line1Start);
+            int dPos = Find(text, "d", line1Start);
+            int aPos = Find(text, "a as", line1Start);
+            int asPos = Find(text, "as", aPos);
+            int bPos = Find(text, "b", asPos + 2);
+            int cPos = Find(text, "c", bPos + 1);
+            int mQuote = Find(text, "\"m\"", cPos);
+            var importClauseName = _factory.NewIdentifier("d");
+            SetLocation(importClauseName, dPos, dPos + 1);
+            var importPropertyA = _factory.NewIdentifier("a");
+            SetLocation(importPropertyA, aPos, aPos + 1);
+            var importNameB = _factory.NewIdentifier("b");
+            SetLocation(importNameB, bPos, bPos + 1);
+            var importNameC = _factory.NewIdentifier("c");
+            SetLocation(importNameC, cPos, cPos + 1);
+            var specifierB = _factory.NewImportSpecifier(false, importPropertyA, importNameB);
+            SetLocation(specifierB, aPos, bPos + 1);
+            var specifierC = _factory.NewImportSpecifier(false, null, importNameC);
+            SetLocation(specifierC, cPos, cPos + 1);
+            int namedImportsOpen = Find(text, "{", line1Start);
+            int namedImportsClose = Find(text, "}", namedImportsOpen);
+            var namedImports = _factory.NewNamedImports(CreateNodeList(
+                [specifierB, specifierC],
+                namedImportsOpen + 1,
+                namedImportsClose));
+            SetLocation(namedImports, namedImportsOpen, namedImportsClose + 1);
+            var importClause1 = _factory.NewImportClause(Kind.Unknown, importClauseName, namedImports);
+            SetLocation(importClause1, dPos, namedImportsClose + 1);
+            var moduleM = _factory.NewStringLiteral("m", TokenFlags.None);
+            SetLocation(moduleM, mQuote, mQuote + 3);
+            var import1 = _factory.NewImportDeclaration(null, importClause1, moduleM, null);
+            SetLocation(import1, line1Start, line1End);
+            importClauseName.Parent = importClause1;
+            namedImports.Parent = importClause1;
+            specifierB.Parent = namedImports;
+            specifierC.Parent = namedImports;
+            importPropertyA.Parent = specifierB;
+            importNameB.Parent = specifierB;
+            importNameC.Parent = specifierC;
+            importClause1.Parent = import1;
+            moduleM.Parent = import1;
+
+            int line2Start = line1End + 1;
+            int line2End = Find(text, "\n", line2Start);
+            int nsPos = Find(text, "ns", line2Start);
+            int nQuote = Find(text, "\"n\"", nsPos);
+            var namespaceName = _factory.NewIdentifier("ns");
+            SetLocation(namespaceName, nsPos, nsPos + 2);
+            var namespaceImport = _factory.NewNamespaceImport(namespaceName);
+            SetLocation(namespaceImport, nsPos, nsPos + 2);
+            var importClause2 = _factory.NewImportClause(Kind.Unknown, null, namespaceImport);
+            SetLocation(importClause2, nsPos, nsPos + 2);
+            var moduleN = _factory.NewStringLiteral("n", TokenFlags.None);
+            SetLocation(moduleN, nQuote, nQuote + 3);
+            var import2 = _factory.NewImportDeclaration(null, importClause2, moduleN, null);
+            SetLocation(import2, line2Start, line2End);
+            namespaceName.Parent = namespaceImport;
+            namespaceImport.Parent = importClause2;
+            importClause2.Parent = import2;
+            moduleN.Parent = import2;
+
+            int line3Start = line2End + 1;
+            int line3End = Find(text, "\n", line3Start);
+            int eqPos = Find(text, "eq", line3Start);
+            int qQuote = Find(text, "\"q\"", eqPos);
+            var eqName = _factory.NewIdentifier("eq");
+            SetLocation(eqName, eqPos, eqPos + 2);
+            var qLiteral = _factory.NewStringLiteral("q", TokenFlags.None);
+            SetLocation(qLiteral, qQuote, qQuote + 3);
+            var qReference = _factory.NewExternalModuleReference(qLiteral);
+            SetLocation(qReference, eqPos, qQuote + 3);
+            var importEquals = _factory.NewImportEqualsDeclaration(null, false, eqName, qReference);
+            SetLocation(importEquals, line3Start, line3End);
+            eqName.Parent = importEquals;
+            qReference.Parent = importEquals;
+            qLiteral.Parent = qReference;
+
+            int line4Start = line3End + 1;
+            int line4End = Find(text, "\n", line4Start);
+            int exPos = Find(text, "ex", line4Start);
+            int rQuote = Find(text, "\"r\"", exPos);
+            var exportModifiers = CreateModifiers(Kind.ExportKeyword, line4Start, line4Start + 6);
+            var exName = _factory.NewIdentifier("ex");
+            SetLocation(exName, exPos, exPos + 2);
+            var rLiteral = _factory.NewStringLiteral("r", TokenFlags.None);
+            SetLocation(rLiteral, rQuote, rQuote + 3);
+            var rReference = _factory.NewExternalModuleReference(rLiteral);
+            SetLocation(rReference, exPos, rQuote + 3);
+            var exportImport = _factory.NewImportEqualsDeclaration(exportModifiers, false, exName, rReference);
+            SetLocation(exportImport, line4Start, line4End);
+            exName.Parent = exportImport;
+            rReference.Parent = exportImport;
+            rLiteral.Parent = rReference;
+            foreach (var token in exportModifiers.Nodes ?? [])
+            {
+                token.Parent = exportImport;
+            }
+
+            int line5Start = line4End + 1;
+            int line5End = Find(text, "\n", line5Start);
+            int exportB = Find(text, "b", line5Start);
+            int exportAs = Find(text, "as", exportB);
+            int exportE = Find(text, "e", exportAs + 2);
+            int exportC = Find(text, "c", exportE + 1);
+            var propertyB = _factory.NewIdentifier("b");
+            SetLocation(propertyB, exportB, exportB + 1);
+            var nameE = _factory.NewIdentifier("e");
+            SetLocation(nameE, exportE, exportE + 1);
+            var exportSpecifierE = _factory.NewExportSpecifier(false, propertyB, nameE);
+            SetLocation(exportSpecifierE, exportB, exportE + 1);
+            var nameC = _factory.NewIdentifier("c");
+            SetLocation(nameC, exportC, exportC + 1);
+            var exportSpecifierC = _factory.NewExportSpecifier(false, null, nameC);
+            SetLocation(exportSpecifierC, exportC, exportC + 1);
+            int exportsOpen = Find(text, "{", line5Start);
+            int exportsClose = Find(text, "}", exportsOpen);
+            var namedExports = _factory.NewNamedExports(CreateNodeList(
+                [exportSpecifierE, exportSpecifierC],
+                exportsOpen + 1,
+                exportsClose));
+            SetLocation(namedExports, exportsOpen, exportsClose + 1);
+            var exportNamed = _factory.NewExportDeclaration(null, false, namedExports, null, null);
+            SetLocation(exportNamed, line5Start, line5End);
+            propertyB.Parent = exportSpecifierE;
+            nameE.Parent = exportSpecifierE;
+            nameC.Parent = exportSpecifierC;
+            exportSpecifierE.Parent = namedExports;
+            exportSpecifierC.Parent = namedExports;
+            namedExports.Parent = exportNamed;
+
+            int line6Start = line5End + 1;
+            int line6End = Find(text, "\n", line6Start);
+            int starQuote = Find(text, "\"star\"", line6Start);
+            var starModule = _factory.NewStringLiteral("star", TokenFlags.None);
+            SetLocation(starModule, starQuote, starQuote + 6);
+            var exportStar = _factory.NewExportDeclaration(null, false, null, starModule, null);
+            SetLocation(exportStar, line6Start, line6End);
+            starModule.Parent = exportStar;
+
+            int line7Start = line6End + 1;
+            int line7End = Find(text, "\n", line7Start);
+            int allPos = Find(text, "all", line7Start);
+            int nsQuote = Find(text, "\"ns\"", allPos);
+            var allName = _factory.NewIdentifier("all");
+            SetLocation(allName, allPos, allPos + 3);
+            var namespaceExport = _factory.NewNamespaceExport(allName);
+            SetLocation(namespaceExport, allPos, allPos + 3);
+            var nsModule = _factory.NewStringLiteral("ns", TokenFlags.None);
+            SetLocation(nsModule, nsQuote, nsQuote + 4);
+            var exportNamespace = _factory.NewExportDeclaration(null, false, namespaceExport, nsModule, null);
+            SetLocation(exportNamespace, line7Start, line7End);
+            allName.Parent = namespaceExport;
+            namespaceExport.Parent = exportNamespace;
+            nsModule.Parent = exportNamespace;
+
+            int line8Start = line7End + 1;
+            int line8End = Find(text, "\n", line8Start);
+            int defaultD = Find(text, "d", Find(text, "default", line8Start));
+            var defaultExpression = _factory.NewIdentifier("d");
+            SetLocation(defaultExpression, defaultD, defaultD + 1);
+            var exportDefault = _factory.NewExportAssignment(null, false, null, defaultExpression);
+            SetLocation(exportDefault, line8Start, line8End);
+            defaultExpression.Parent = exportDefault;
+
+            int line9Start = line8End + 1;
+            int line9End = text.Length;
+            int equalsPos = Find(text, "=", line9Start);
+            int exportEqualsD = Find(text, "d", equalsPos);
+            var equalsExpression = _factory.NewIdentifier("d");
+            SetLocation(equalsExpression, exportEqualsD, exportEqualsD + 1);
+            var exportEquals = _factory.NewExportAssignment(null, true, null, equalsExpression);
+            SetLocation(exportEquals, line9Start, line9End);
+            equalsExpression.Parent = exportEquals;
+
+            var file = CreateSourceFileForBuild(
+                text,
+                [
+                    import1,
+                    import2,
+                    importEquals,
+                    exportImport,
+                    exportNamed,
+                    exportStar,
+                    exportNamespace,
+                    exportDefault,
+                    exportEquals,
+                ]);
+            file.ExternalModuleIndicator = file.AsNode();
+            return file;
+        }
+
+        private SourceFile BuildNamespaceExportFile()
+        {
+            const string text = "export {};\nexport as namespace Foo;";
+            int firstSemicolon = Find(text, ";", 0);
+            int openBrace = Find(text, "{", 0);
+            int closeBrace = Find(text, "}", openBrace);
+            var namedExports = _factory.NewNamedExports(CreateNodeList(null, openBrace + 1, closeBrace));
+            SetLocation(namedExports, openBrace, closeBrace + 1);
+            var exportDeclaration = _factory.NewExportDeclaration(null, false, namedExports, null, null);
+            SetLocation(exportDeclaration, 0, firstSemicolon + 1);
+            namedExports.Parent = exportDeclaration;
+
+            int namespaceStart = firstSemicolon + 2;
+            int fooStart = Find(text, "Foo", namespaceStart);
+            var fooName = _factory.NewIdentifier("Foo");
+            SetLocation(fooName, fooStart, fooStart + 3);
+            var namespaceExport = _factory.NewNamespaceExportDeclaration(null, fooName);
+            SetLocation(namespaceExport, namespaceStart, text.Length);
+            fooName.Parent = namespaceExport;
+
+            var file = CreateSourceFileForBuild(text, [exportDeclaration, namespaceExport]);
+            file.IsDeclarationFile = true;
+            file.Flags |= NodeFlags.Ambient;
+            file.FileName = new RootedFilePath("/input.d.ts");
+            file.ExternalModuleIndicator = file.AsNode();
+            return file;
+        }
+
         private static string BoundFlowText(FlowNode? flow)
         {
             return flow is null ? "-" : ((uint)flow.Flags).ToString(CultureInfo.InvariantCulture);
@@ -388,7 +719,7 @@ internal static partial class Program
             {
                 if (symbol is not null)
                 {
-                    parts.Add(key + ":" + ((uint)symbol.Flags()).ToString(CultureInfo.InvariantCulture));
+                    parts.Add(BinderHex(key) + ":" + ((uint)symbol.Flags()).ToString(CultureInfo.InvariantCulture));
                 }
             }
 
@@ -451,6 +782,7 @@ internal static partial class Program
                 "locals=" + BoundLocalsText(file.Locals),
                 "chain=" + BoundChainText(file),
                 "symbol=" + BoundSymbolText(file.Symbol),
+                "global=" + BoundLocalsText(file.GlobalExports),
                 "diags=" + (file.BindDiagnostics()?.Length ?? 0));
 
             var statements = file.Statements?.Nodes;
@@ -557,6 +889,8 @@ internal static partial class Program
                 }
             }
 
+            WriteBoundDeclarations(label, file);
+
             if (file.BindDiagnostics() is { } diagnostics)
             {
                 foreach (var diagnostic in diagnostics)
@@ -571,6 +905,39 @@ internal static partial class Program
                         "args=" + (messageArgs is { Length: > 0 } ? string.Join(',', messageArgs) : "-"));
                 }
             }
+        }
+
+        private void WriteBoundDeclarations(string label, SourceFile file)
+        {
+            var declarationIndex = 0;
+            void Visit(Node node)
+            {
+                if (NodeAccessors.DeclarationData(node) is not null)
+                {
+                    var name = Binder.GetNameOfDeclaration(node);
+                    var nameText = name is null ? "-" : BinderHex(NodeAccessors.Text(name));
+                    var flowData = NodeAccessors.FlowNodeData(node);
+                    var flowText = flowData is null ? "-" : BoundFlowText(flowData.FlowNode);
+                    Line(
+                        "bound-decl",
+                        label,
+                        declarationIndex,
+                        (int)node.Kind,
+                        nameText,
+                        flowText,
+                        BoundSymbolText(NodeAccessors.DeclarationData(node)?.Symbol),
+                        BoundSymbolText(NodeAccessors.ExportableData(node)?.LocalSymbol));
+                    declarationIndex++;
+                }
+
+                node.ForEachChild(child =>
+                {
+                    Visit(child);
+                    return false;
+                });
+            }
+
+            Visit(file.AsNode());
         }
 
         private void WriteBoundFiles()
@@ -590,6 +957,30 @@ internal static partial class Program
                 "function-first-conflict",
                 BuildFunctionFirstConflictFile(),
                 functionConflictText);
+            WriteBoundFile(
+                "type-interface",
+                BuildTypeInterfaceFile(),
+                "type T = any;\ninterface I {}\ninterface I {}\ntype T = string;");
+            WriteBoundFile(
+                "external-type-interface",
+                BuildExternalTypeInterfaceFile(),
+                "export type T = any;\nexport interface I {}");
+            WriteBoundFile(
+                "import-export-aliases",
+                BuildAliasFile(),
+                "import d, { a as b, c } from \"m\";\n" +
+                    "import * as ns from \"n\";\n" +
+                    "import eq = require(\"q\");\n" +
+                    "export import ex = require(\"r\");\n" +
+                    "export { b as e, c };\n" +
+                    "export * from \"star\";\n" +
+                    "export * as all from \"ns\";\n" +
+                    "export default d;\n" +
+                    "export = d;");
+            WriteBoundFile(
+                "namespace-export",
+                BuildNamespaceExportFile(),
+                "export {};\nexport as namespace Foo;");
         }
     }
 }

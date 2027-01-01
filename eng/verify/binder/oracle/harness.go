@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 type oracleTrees struct {
@@ -1567,7 +1568,7 @@ func boundLocalsText(table ast.SymbolTable) string {
 	}
 	var parts []string
 	for key, symbol := range table.All() {
-		parts = append(parts, key+":"+fmt.Sprintf("%d", uint32(symbol.Flags())))
+		parts = append(parts, binderHex(key)+":"+fmt.Sprintf("%d", uint32(symbol.Flags())))
 	}
 	if len(parts) == 0 {
 		return "-"
@@ -1608,7 +1609,11 @@ func boundChainText(file *ast.SourceFile) string {
 }
 
 func writeBoundFile(w io.Writer, label, text string) {
-	file := parser.ParseSourceFile(ast.SourceFileParseOptions{}, text, core.ScriptKindTS)
+	writeBoundFileWithOptions(w, label, text, ast.SourceFileParseOptions{})
+}
+
+func writeBoundFileWithOptions(w io.Writer, label, text string, opts ast.SourceFileParseOptions) {
+	file := parser.ParseSourceFile(opts, text, core.ScriptKindTS)
 	BindSourceFile(file)
 	symbolCountAfterFirstBind := file.SymbolCount
 	diagnosticCountAfterFirstBind := len(file.BindDiagnostics())
@@ -1618,7 +1623,7 @@ func writeBoundFile(w io.Writer, label, text string) {
 	fileNode := file.AsNode()
 	fmt.Fprintf(
 		w,
-		"bound-file\t%s\tflags=%d\tbound=%t\trepeated=%t\tsymbolCount=%d\tlocals=%s\tchain=%s\tsymbol=%s\tdiags=%d\n",
+		"bound-file\t%s\tflags=%d\tbound=%t\trepeated=%t\tsymbolCount=%d\tlocals=%s\tchain=%s\tsymbol=%s\tglobal=%s\tdiags=%d\n",
 		label,
 		uint32(fileNode.Flags),
 		file.IsBound(),
@@ -1627,6 +1632,7 @@ func writeBoundFile(w io.Writer, label, text string) {
 		boundLocalsText(fileNode.Locals()),
 		boundChainText(file),
 		boundSymbolText(file.Symbol),
+		boundLocalsText(file.GlobalExports),
 		len(file.BindDiagnostics()),
 	)
 
@@ -1711,6 +1717,41 @@ func writeBoundFile(w io.Writer, label, text string) {
 		}
 	}
 
+	declarationIndex := 0
+	var visitDeclarations func(*ast.Node)
+	visitDeclarations = func(node *ast.Node) {
+		if node == nil {
+			return
+		}
+		if node.DeclarationData() != nil {
+			nameText := "-"
+			if name := ast.GetNameOfDeclaration(node); name != nil {
+				nameText = binderHex(name.Text())
+			}
+			flowText := "-"
+			if flowData := node.FlowNodeData(); flowData != nil {
+				flowText = boundFlowText(flowData.FlowNode)
+			}
+			fmt.Fprintf(
+				w,
+				"bound-decl\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n",
+				label,
+				declarationIndex,
+				int(node.Kind),
+				nameText,
+				flowText,
+				boundSymbolText(node.Symbol()),
+				boundSymbolText(node.LocalSymbol()),
+			)
+			declarationIndex++
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			visitDeclarations(child)
+			return false
+		})
+	}
+	visitDeclarations(fileNode)
+
 	for _, diagnostic := range file.BindDiagnostics() {
 		args := "-"
 		if len(diagnostic.MessageArgs()) != 0 {
@@ -1742,4 +1783,33 @@ func writeBoundFiles(w io.Writer) {
 	writeBoundFile(w, "duplicate-var-let", "var x = 1;\nlet x = 2;")
 	writeBoundFile(w, "duplicate-let-let", "let a = 1;\nlet a = 2;")
 	writeBoundFile(w, "function-first-conflict", "let f = 1;\nfunction f() {}")
+	writeBoundFile(
+		w,
+		"type-interface",
+		"type T = any;\ninterface I {}\ninterface I {}\ntype T = string;",
+	)
+	writeBoundFile(
+		w,
+		"external-type-interface",
+		"export type T = any;\nexport interface I {}",
+	)
+	writeBoundFile(
+		w,
+		"import-export-aliases",
+		"import d, { a as b, c } from \"m\";\n"+
+			"import * as ns from \"n\";\n"+
+			"import eq = require(\"q\");\n"+
+			"export import ex = require(\"r\");\n"+
+			"export { b as e, c };\n"+
+			"export * from \"star\";\n"+
+			"export * as all from \"ns\";\n"+
+			"export default d;\n"+
+			"export = d;",
+	)
+	writeBoundFileWithOptions(
+		w,
+		"namespace-export",
+		"export {};\nexport as namespace Foo;",
+		ast.SourceFileParseOptions{FileName: tspath.ToRootedFilePath("/input.d.ts", "/")},
+	)
 }

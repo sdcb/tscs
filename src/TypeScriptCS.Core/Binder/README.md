@@ -27,6 +27,11 @@ The current slice covers:
   container save/restore and chain construction, function-first statement ordering,
   variable/parameter/identifier/ordinary-function binding, identifier and return flow
   slots, strict-mode checks, and duplicate-declaration diagnostics for simple TS files.
+- Type-alias and interface block-scoped declarations and merging, external-module
+  local/export publication for types and interfaces, default/named/namespace/import-equals
+  alias symbols, export specifiers/star/namespace aliases, `export default`/`export =`
+  properties or expression aliases, and declaration-file `export as namespace` symbols in
+  `SourceFile.GlobalExports`.
 
 ## Core contract
 
@@ -46,7 +51,7 @@ Remaining binder coverage still needs:
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
 - Binding slices not yet ported: JavaScript/CommonJS/expando deferred binding, classes,
-  properties/methods/accessors, modules, import/export declarations, loop/if/try/switch/labeled
+  properties/methods/accessors, module/namespace declarations, loop/if/try/switch/labeled
   control flow, conditional/logical/optional-chain flow, and JSDoc type-alias deferral.
 
 Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an

@@ -223,6 +223,29 @@ internal sealed partial class Binder
                 BindBlockScopedDeclaration(node, SymbolFlags.TypeAlias, SymbolFlags.TypeAliasExcludes);
                 break;
 
+            case Kind.ImportEqualsDeclaration:
+            case Kind.NamespaceImport:
+            case Kind.ImportSpecifier:
+            case Kind.ExportSpecifier:
+                DeclareSymbolAndAddToSymbolTable(node, SymbolFlags.Alias, SymbolFlags.AliasExcludes);
+                break;
+
+            case Kind.NamespaceExportDeclaration:
+                BindNamespaceExportDeclaration(node);
+                break;
+
+            case Kind.ImportClause:
+                BindImportClause(node);
+                break;
+
+            case Kind.ExportDeclaration:
+                BindExportDeclaration(node);
+                break;
+
+            case Kind.ExportAssignment:
+                BindExportAssignment(node);
+                break;
+
             case Kind.EnumDeclaration:
                 BindEnumDeclaration(node);
                 break;
@@ -245,14 +268,6 @@ internal sealed partial class Binder
             case Kind.ClassExpression:
             case Kind.ClassDeclaration:
             case Kind.ModuleDeclaration:
-            case Kind.ImportEqualsDeclaration:
-            case Kind.NamespaceImport:
-            case Kind.ImportSpecifier:
-            case Kind.ExportSpecifier:
-            case Kind.NamespaceExportDeclaration:
-            case Kind.ImportClause:
-            case Kind.ExportDeclaration:
-            case Kind.ExportAssignment:
             case Kind.JSTypeAliasDeclaration:
             case Kind.JsxAttributes:
             case Kind.JsxAttribute:

@@ -43,6 +43,12 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   text with the pinned upstream parser; the C# side constructs equivalent real AST nodes with
   the production `NodeFactory` because the mainline source-file statement parser is still
   being integrated.
+- Type-alias/interface declarations and merges, type-alias conflict diagnostics, exported
+  type/interface local/export pairs, default/named/namespace/import-equals aliases,
+  export specifiers/star/namespace, `export default`/`export =`, and `.d.ts`
+  `export as namespace` with `GlobalExports`. Go parses the real source files; every
+  declaration node's symbol, local symbol, flow slot, parent placement, and table entry is
+  compared in preorder.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses
