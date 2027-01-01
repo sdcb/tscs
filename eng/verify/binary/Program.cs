@@ -208,6 +208,8 @@ internal static class Program
             new("diag-invalid-exponent-utf8-comment", "/*😀*/ -a as T ** b", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
             new("diag-invalid-exponent-two-unary", "-a ** -b ** c", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
             new("diag-invalid-exponent-mixed-order", "-a ** <T>b ** c", WrapperKind.Variable, false, UseDirectEntry: true, CompareDiagnostics: true),
+            new("js-require-call-binary", "require(\"x\") + 1", WrapperKind.Variable, true, ScriptKind: "js", UseDirectEntry: true),
+            new("js-require-precedence-binary", "require(`x`) ** 2 * 3", WrapperKind.Variable, true, ScriptKind: "js", UseDirectEntry: true),
         ];
     }
 
@@ -707,26 +709,47 @@ internal static class Program
             "Direct binary entry did not use the integrated type parser for 'satisfies'.");
 
         Parser jsParser = CreateParser("a + b", "js");
-        bool javascriptRejected = false;
-        try
-        {
-            _ = jsParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(exception.Message.Contains("CheckCommonJSModuleIndicator", StringComparison.Ordinal),
-                $"Unexpected JavaScript direct-entry failure: {exception.Message}");
-            javascriptRejected = true;
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidDataException($"Unexpected JavaScript direct-entry exception: {exception.Message}");
-        }
+        Node jsResult = jsParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(jsResult.Kind == Kind.BinaryExpression
+            && jsParser.Token == Kind.EndOfFile
+            && jsParser.CommonJSModuleIndicator is null,
+            "JavaScript direct entry did not preserve the indicator-free binary path.");
 
-        if (!javascriptRejected)
-        {
-            throw new InvalidDataException("JavaScript direct entry unexpectedly accepted an unguarded CommonJS path.");
-        }
+        Parser jsRequireParser = CreateParser("require(\"x\") + 1", "js");
+        Node jsRequireResult = jsRequireParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(jsRequireResult is BinaryExpression { Left: CallExpression jsRequireCall }
+            && jsRequireParser.Token == Kind.EndOfFile
+            && ReferenceEquals(jsRequireParser.CommonJSModuleIndicator, jsRequireCall),
+            "JavaScript direct entry did not record the nested require call as the CommonJS indicator.");
+
+        Parser jsDirectMakeParser = CreateParser("module.exports value", "js");
+        Node jsDirectLeft = jsDirectMakeParser.ParseLeftHandSideExpressionOrHigher();
+        Node jsDirectOperator = jsDirectMakeParser.FinishNode(
+            jsDirectMakeParser.Factory.NewToken(Kind.EqualsToken),
+            jsDirectLeft.End());
+        Node jsDirectRight = jsDirectMakeParser.ParseLeftHandSideExpressionOrHigher();
+        Node jsDirectMade = jsDirectMakeParser.MakeBinaryExpression(
+            jsDirectLeft,
+            jsDirectOperator,
+            jsDirectRight,
+            0);
+        Require(ReferenceEquals(jsDirectMakeParser.CommonJSModuleIndicator, jsDirectMade),
+            "Direct MakeBinaryExpression did not record a module.exports assignment indicator.");
+
+        Parser jsInjectedMakeParser = CreateParser("module.exports value", "js");
+        Node jsInjectedLeft = jsInjectedMakeParser.ParseLeftHandSideExpressionOrHigher();
+        Node jsInjectedOperator = jsInjectedMakeParser.FinishNode(
+            jsInjectedMakeParser.Factory.NewToken(Kind.EqualsToken),
+            jsInjectedLeft.End());
+        Node jsInjectedRight = jsInjectedMakeParser.ParseLeftHandSideExpressionOrHigher();
+        Node jsInjectedMade = jsInjectedMakeParser.MakeBinaryExpression(
+            jsInjectedLeft,
+            jsInjectedOperator,
+            jsInjectedRight,
+            0,
+            CheckCommonJSModuleIndicator);
+        Require(ReferenceEquals(jsInjectedMakeParser.CommonJSModuleIndicator, jsInjectedMade),
+            "Injected MakeBinaryExpression callback did not record a module.exports assignment indicator.");
 
         Parser jsAssertionParser = CreateParser("a", "js");
         Node jsExpression = jsAssertionParser.ParseIdentifier();
@@ -1095,13 +1118,7 @@ internal static class Program
 
     private static Node CheckCommonJSModuleIndicator(Parser parser, Node node)
     {
-        if (parser.CommonJSModuleIndicator is null && (node.Flags & NodeFlags.JavaScriptFile) != 0)
-        {
-            throw new NotSupportedException(
-                "The binary verifier does not reproduce CommonJS module indicator detection; inject that parser slice.");
-        }
-
-        return node;
+        return parser.CheckCommonJSModuleIndicator(node);
     }
 
     private static void Visit(Node node, Action<Node> visitor)

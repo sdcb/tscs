@@ -374,13 +374,6 @@ internal partial class Parser
 
     private static Node CheckOrdinaryBinaryCommonJSModuleIndicator(Parser parser, Node node)
     {
-        if (parser.CommonJSModuleIndicator is not null
-            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
-        {
-            return node;
-        }
-
-        throw new NotSupportedException(
-            "CheckCommonJSModuleIndicator is not integrated yet for JavaScript files.");
+        return parser.CheckCommonJSModuleIndicator(node);
     }
 }

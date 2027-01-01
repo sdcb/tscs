@@ -15,6 +15,7 @@ using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Parser;
 
@@ -222,10 +223,7 @@ internal partial class Parser
             {
                 if ((ContextFlags & NodeFlags.JavaScriptFile) != 0)
                 {
-                    CommonJSModuleIndicator = FindCommonJSModuleIndicator(reparse)
-                        ?? throw new NotSupportedException(
-                            "Finding CommonJS module indicators after top-level await reparsing " +
-                            "requires the JavaScript analysis parser slice.");
+                    CommonJSModuleIndicator = FindCommonJSModuleIndicator(reparse);
                 }
 
                 result = reparse.AsSourceFile();
@@ -477,13 +475,6 @@ internal partial class Parser
         }
 
         return null;
-    }
-
-    private Node? FindCommonJSModuleIndicator(Node node)
-    {
-        throw new NotSupportedException(
-            "CommonJS module-indicator detection is not integrated in Parser.Entry. " +
-            "This JavaScript analysis slice is required after reparsing top-level await.");
     }
 
     private Dictionary<Node, Node[]?>? CreateJSDocCache()
@@ -895,50 +886,185 @@ internal partial class Parser
 
     private static void CollectDynamicImportOrRequireCalls(SourceFile file)
     {
-        bool isJavaScriptFile = IsInJSFile(file);
-
-        void Visit(Node node)
-        {
-            if (isJavaScriptFile && node.Kind == Kind.ImportType)
+        _ = ForEachDynamicImportOrRequireCall(
+            file,
+            includeTypeSpaceImports: true,
+            requireStringLiteralLikeArgument: true,
+            (node, moduleSpecifier) =>
             {
-                throw new NotSupportedException(
-                    "Collecting literal import type references in JavaScript files is not integrated in Parser.Source.");
-            }
-
-            if (node is CallExpression call)
-            {
-                Node[]? arguments = call.Arguments?.Nodes;
-                if (isJavaScriptFile && IsRequireCall(call) && arguments is { Length: 1 } &&
-                    IsStringLiteralLike(arguments[0]))
-                {
-                    file.Imports = AppendNode(file.Imports, arguments[0]);
-                }
-                else if (call.Expression?.Kind == Kind.ImportKeyword &&
-                    arguments is { Length: > 0 } &&
-                    IsStringLiteralLike(arguments[0]))
-                {
-                    file.Imports = AppendNode(file.Imports, arguments[0]);
-                }
-            }
-
-            node.ForEachChild(child =>
-            {
-                Visit(child);
+                _ = node;
+                file.Imports = AppendNode(file.Imports, moduleSpecifier);
                 return false;
             });
+    }
+
+    /// <summary>
+    /// Visits dynamic import and require calls in source-text order, matching upstream
+    /// <c>ForEachDynamicImportOrRequireCall</c>, including literal import type nodes.
+    /// </summary>
+    private static bool ForEachDynamicImportOrRequireCall(
+        SourceFile file,
+        bool includeTypeSpaceImports,
+        bool requireStringLiteralLikeArgument,
+        Func<Node, Node, bool> callback)
+    {
+        bool isJavaScriptFile = IsInJSFile(file);
+        byte[] text = ScannerUTF8.Encode(file.Text);
+        (int lastIndex, int size) = FindImportOrRequire(text, 0);
+        while (lastIndex >= 0)
+        {
+            Node node = GetNodeAtPosition(
+                file,
+                lastIndex,
+                includeJSDoc: isJavaScriptFile && includeTypeSpaceImports);
+            if (isJavaScriptFile && AstHelpers.IsRequireCall(node, requireStringLiteralLikeArgument))
+            {
+                Node[] arguments = ((CallExpression)node).Arguments!.Nodes!;
+                if (callback(node, arguments[0]))
+                {
+                    return true;
+                }
+            }
+            else if (IsImportCall(node) &&
+                ((CallExpression)node).Arguments?.Nodes is { Length: > 0 } importArguments &&
+                (!requireStringLiteralLikeArgument || AstHelpers.IsStringLiteralLike(importArguments[0])))
+            {
+                if (callback(node, importArguments[0]))
+                {
+                    return true;
+                }
+            }
+            else if (includeTypeSpaceImports && IsLiteralImportTypeNode(node))
+            {
+                var importType = (ImportTypeNode)node;
+                var argument = (LiteralTypeNode)importType.Argument!;
+                if (callback(node, argument.Literal!))
+                {
+                    return true;
+                }
+            }
+
+            // Skip past the import or require keyword before searching again.
+            lastIndex += size;
+            (lastIndex, size) = FindImportOrRequire(text, lastIndex);
         }
 
-        Visit(file);
+        return false;
     }
 
-    private static bool IsRequireCall(CallExpression call)
+    private static (int Index, int Size) FindImportOrRequire(byte[] text, int start)
     {
-        return call.Expression is Identifier { Text: "require" } && call.Arguments?.Nodes?.Length == 1;
+        int index = Math.Max(start, 0);
+        int length = text.Length;
+        while (index < length)
+        {
+            int next = IndexOfImportOrRequireChar(text, index);
+            if (next < 0)
+            {
+                break;
+            }
+
+            index += next;
+            ReadOnlySpan<byte> expected = text[index] == (byte)'i' ? "import"u8 : "require"u8;
+            int size = expected.Length;
+            if (index + size <= length && text.AsSpan(index, size).SequenceEqual(expected))
+            {
+                return (index, size);
+            }
+
+            index++;
+        }
+
+        return (-1, 0);
     }
 
-    private static bool IsStringLiteralLike(Node node)
+    private static int IndexOfImportOrRequireChar(byte[] text, int start)
     {
-        return node.Kind is Kind.StringLiteral or Kind.NoSubstitutionTemplateLiteral;
+        for (int index = start; index < text.Length; index++)
+        {
+            if (text[index] == (byte)'i' || text[index] == (byte)'r')
+            {
+                return index - start;
+            }
+        }
+
+        return -1;
+    }
+
+    private static Node GetNodeAtPosition(SourceFile file, int position, bool includeJSDoc)
+    {
+        Node current = file.AsNode();
+        while (true)
+        {
+            Node? child = null;
+            if (includeJSDoc)
+            {
+                foreach (Node jsdoc in GetJSDocNodes(current, file))
+                {
+                    if (NodeContainsPosition(jsdoc, position))
+                    {
+                        child = jsdoc;
+                        break;
+                    }
+                }
+            }
+
+            if (child is null)
+            {
+                _ = current.ForEachChild(node =>
+                {
+                    if (NodeContainsPosition(node, position))
+                    {
+                        child = node;
+                        return true;
+                    }
+
+                    return false;
+                });
+            }
+
+            if (child is null || AstHelpers.IsMetaProperty(child))
+            {
+                return current;
+            }
+
+            current = child;
+        }
+    }
+
+    private static Node[] GetJSDocNodes(Node node, SourceFile file)
+    {
+        if ((node.Flags & NodeFlags.HasJSDoc) == 0)
+        {
+            return [];
+        }
+
+        return file.ResolveJSDoc(node) ?? [];
+    }
+
+    private static bool NodeContainsPosition(Node node, int position)
+    {
+        return node.Kind >= Kind.FirstNode &&
+            node.Pos() <= position &&
+            (position < node.End() || (position == node.End() && node.Kind == Kind.EndOfFile));
+    }
+
+    private static bool IsImportCall(Node node)
+    {
+        if (node is not CallExpression call || call.Expression is null)
+        {
+            return false;
+        }
+
+        return call.Expression.Kind == Kind.ImportKeyword || IsImportPhaseMetaProperty(call.Expression);
+    }
+
+    private static bool IsLiteralImportTypeNode(Node node)
+    {
+        return AstHelpers.IsImportTypeNode(node) &&
+            ((ImportTypeNode)node).Argument is LiteralTypeNode literalType &&
+            literalType.Literal is not null &&
+            AstHelpers.IsStringLiteral(literalType.Literal);
     }
 
     private static Pragma[]? GetCommentPragmas(NodeFactory factory, string sourceText)

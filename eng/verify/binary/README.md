@@ -10,16 +10,23 @@ production paths, and the explicitly injected operands, types, JavaScript
 syntax, and CommonJS hooks implemented with the real `Scanner` and
 `NodeFactory`.
 
-All 64 upstream AST and diagnostic cases run through the direct entry, covering
+All 66 upstream AST and diagnostic cases run through the direct entry, covering
 ordinary and literal operands, unary and update expressions, exponentiation,
 member access, non-null assertions, parenthesized expressions, calls, `as`,
-`satisfies`, and type assertions. Explicit dependency injection remains tested
-separately for callback ordering, JavaScript-only boundaries, and contract
-validation.
+`satisfies`, and type assertions. Two JavaScript cases cover binary expressions
+whose operands call `require(...)`. Explicit dependency injection remains tested
+separately for callback ordering, JavaScript-only boundaries, contract
+validation, and CommonJS indicator handoff.
 
 The direct entry calls the real `internal Node ParseUnaryExpressionOrHigher()`
 and `internal Node ParseType()` signatures from the mainline Primary and Types
 slices.
+
+Direct-entry and injected-`MakeBinaryExpression` checks verify that JavaScript
+binary nodes reuse the mainline CommonJS indicator checker, retain the exact
+indicator node identity for `module.exports = ...`, and preserve the existing
+indicator early-return path. The verifier's injected hook now delegates to the
+real parser implementation instead of rejecting JavaScript input.
 
 The Go oracle directly imports the locked upstream parser at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It wraps each expression in a
