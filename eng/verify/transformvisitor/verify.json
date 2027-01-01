@@ -1,0 +1,35 @@
+{
+  "assemblyName": "TransformVisitorVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "ast/visitor.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "parser/parser.go",
+    "parser/utilities.go",
+    "printer/emitcontext.go",
+    "printer/emitflags.go",
+    "printer/factory.go",
+    "printer/utilities.go",
+    "scanner/scanner.go",
+    "transformers/chain.go",
+    "transformers/modifiervisitor.go",
+    "transformers/transformer.go",
+    "transformers/utilities.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
