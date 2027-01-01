@@ -1,0 +1,25 @@
+{
+  "assemblyName": "PublicParseVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "diagnostics/diagnostics.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsRepo": false,
+  "needsGo": false,
+  "addUpstreamArgument": true,
+  "addRepoArgument": false,
+  "supportsAot": true
+}
