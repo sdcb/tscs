@@ -1,7 +1,7 @@
 <!--
   Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-  .reference/TypeScript/tsc/internal/scanner/unicodeproperties.go and regexp.go.
-  Apache-2.0 modifications: self-contained verifier project for the C# Unicode property and regexp flag slice.
+  .reference/TypeScript/tsc/internal/scanner/unicodeproperties.go, regexp.go, and scanner.go.
+  Apache-2.0 modifications: verifier project for the C# Unicode property, regexp flag, and ReScanSlashToken lexical slice.
 -->
 <Project Sdk="Microsoft.NET.Sdk">
 
@@ -17,9 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../../src/TypeScriptCS.Core/ScriptTarget.cs" Link="Core/ScriptTarget.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Scanner/UnicodeProperties.cs" Link="Scanner/UnicodeProperties.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Scanner/Regexp.cs" Link="Scanner/Regexp.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 
 </Project>
