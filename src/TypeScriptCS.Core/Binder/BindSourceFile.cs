@@ -40,11 +40,6 @@ internal sealed partial class Binder
 
     private static void BindSourceFileWorker(SourceFile file)
     {
-        if (file.IsJS())
-        {
-            throw new NotSupportedException("JavaScript and CommonJS binding is not yet ported.");
-        }
-
         file.BindOnce(() =>
         {
             var binder = GetBinder();
@@ -61,19 +56,6 @@ internal sealed partial class Binder
                 PutBinder(binder);
             }
         });
-    }
-
-    private void BindDeferredExpandoAssignments()
-    {
-        if (ExpandoAssignments is null)
-        {
-            return;
-        }
-
-        foreach (var _ in ExpandoAssignments)
-        {
-            throw new NotSupportedException("Deferred expando binding is not yet ported.");
-        }
     }
 
     /// <summary>Binds one AST node and its subtree, performing declaration dispatch before child traversal.</summary>
@@ -126,9 +108,23 @@ internal sealed partial class Binder
                 break;
 
             case Kind.BinaryExpression:
-                if (GetAssignmentDeclarationKind(node) != JsDeclarationKind.None)
+                switch (AstTools.GetAssignmentDeclarationKind(node))
                 {
-                    throw new NotSupportedException("JavaScript/common assignment-declaration binding is not yet ported.");
+                    case JSDeclarationKind.ModuleExports:
+                        BindModuleExportsAssignment(node);
+                        break;
+
+                    case JSDeclarationKind.ExportsProperty:
+                        BindExportsOrObjectDefineProperty(node);
+                        break;
+
+                    case JSDeclarationKind.Property:
+                        BindExpandoPropertyAssignment(node);
+                        break;
+
+                    case JSDeclarationKind.ThisProperty:
+                        BindThisPropertyAssignment(node);
+                        break;
                 }
 
                 CheckStrictModeBinaryExpression(node);
@@ -258,9 +254,20 @@ internal sealed partial class Binder
                 break;
 
             case Kind.CallExpression:
+                switch (AstTools.GetAssignmentDeclarationKind(node))
+                {
+                    case JSDeclarationKind.ObjectDefinePropertyValue:
+                        BindExpandoPropertyAssignment(node);
+                        break;
+
+                    case JSDeclarationKind.ObjectDefinePropertyExports:
+                        BindExportsOrObjectDefineProperty(node);
+                        break;
+                }
+
                 if (AstTools.IsInJSFile(node))
                 {
-                    throw new NotSupportedException("JavaScript call-expression binding is not yet ported.");
+                    BindCallExpression(node);
                 }
 
                 break;
@@ -488,6 +495,29 @@ internal sealed partial class Binder
         else
         {
             BindChildren(node);
+        }
+
+        if (AstTools.IsSourceFile(node) && AstTools.IsInJSFile(node))
+        {
+            // Top-level JSTypeAliasDeclaration nodes are deferred until CommonJS
+            // module indicators have been processed.
+            var statements = ((SourceFile)node).Statements?.Nodes;
+            if (statements is not null)
+            {
+                foreach (var statement in statements)
+                {
+                    if (statement is not null && AstTools.IsJSTypeAliasDeclaration(statement))
+                    {
+                        BindBlockScopedDeclaration(statement, SymbolFlags.TypeAlias, SymbolFlags.TypeAliasExcludes);
+                    }
+                }
+            }
+
+            if (SeenCommonJSModuleIndicator)
+            {
+                DeclareCommonJSVariable("module");
+                DeclareCommonJSVariable("exports");
+            }
         }
 
         if ((AstTools.IsSourceFile(node) && IsExternalOrCommonJSModule()) || IsAmbientModule(node))
@@ -763,12 +793,11 @@ internal sealed partial class Binder
         CheckStrictModeEvalOrArguments(node, name);
         if (name is not null && !IsBindingPattern(name))
         {
-            if (AstTools.IsInJSFile(node))
+            if (AstTools.IsVariableDeclarationInitializedToRequire(node))
             {
-                throw new NotSupportedException("JavaScript require/CommonJS variable binding is not yet ported.");
+                DeclareSymbolAndAddToSymbolTable(node, SymbolFlags.Alias, SymbolFlags.AliasExcludes);
             }
-
-            if (IsBlockOrCatchScoped(node))
+            else if (IsBlockOrCatchScoped(node))
             {
                 BindBlockScopedDeclaration(
                     node,
