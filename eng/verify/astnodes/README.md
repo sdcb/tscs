@@ -1,7 +1,8 @@
 # AST node verifier
 
-This verifier compiles the real `src/TypeScriptCS.Core` sources from this
-worktree together with `Program.cs`. It reads the upstream Go
+This verifier references the real `TypeScriptCS.Core` project from this
+worktree together with `Program.cs`. Internal access is granted to the
+`AstNodesVerifier` assembly by `Core/Ast/AstNodesVerification.cs`. It reads the upstream Go
 `ast_generated.go` without modifying it and verifies:
 
 - all 194 generated `New*` signatures and parameter names/order against the
@@ -30,7 +31,6 @@ worktree together with `Program.cs`. It reads the upstream Go
 Run from the repository root:
 
 ```powershell
-dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false
 dotnet build eng/verify/astnodes/AstNodesVerifier.csproj -c Release -m:1 -nr:false
 dotnet eng/verify/astnodes/bin/Release/net11.0/AstNodesVerifier.dll --upstream .reference/TypeScript/tsc/internal/ast
 ```
