@@ -1,0 +1,15 @@
+{
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/diagnostic.go",
+    "tsoptions/parsedcommandline.go",
+    "tsoptions/parsinghelpers.go",
+    "tsoptions/tsconfigparsing.go",
+    "vfs/osvfs/os.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
