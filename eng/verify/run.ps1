@@ -1,15 +1,14 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Runs the repository's offline verification programs with one repeatable command.
+Discovers and runs the repository's offline verification programs.
 
 .DESCRIPTION
-Builds and runs each selected verifier from its real project in Release mode.
-Only programs that need upstream TypeScript inputs resolve -UpstreamRoot; only
-programs that need Go require a Go executable. Use -Aot to also publish and run
-AOT-capable verifiers with NativeAOT. Unregistered verifier projects are
-discovered and reported instead of being silently omitted. Build logs are shown
-only when a step fails.
+Every *.csproj under eng/verify is discovered automatically. Current verifier
+directories use convention profiles; future directories are inferred from their
+project and source files, or can provide a verify.json manifest. Unknown projects
+are attempted rather than rejected. Use -Aot to also publish and run capable
+verifiers with NativeAOT. Build logs are shown only when a step fails.
 
 Apache-2.0 modifications: coordinates the repository's real verification programs
 without changing their implementations or the read-only upstream tree.
@@ -35,6 +34,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $callerDirectory = (Get-Location).ProviderPath
+$verifyRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'eng/verify'))
 $isWindowsOs = [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
     [Runtime.InteropServices.OSPlatform]::Windows)
 $pathComparer = if ($isWindowsOs) {
@@ -44,55 +44,30 @@ else {
     [StringComparer]::Ordinal
 }
 
-$projectDefinitions = @(
-    [pscustomobject]@{
-        Name = 'astkinds'
-        ProjectPath = 'eng/verify/astkinds/AstKindVerifier.csproj'
-        AssemblyName = 'AstKindVerifier'
+# Convention registrations for the verifier directories currently in mainline.
+# New directories do not need an entry here: discovery infers their requirements
+# and runs them by default. A directory can also override any field with verify.json.
+$projectProfiles = @{
+    astkinds = @{
         NeedsUpstream = $true
+        UpstreamMode = 'ast'
+        UpstreamFiles = @('ast/ast_generated.go', 'ast/flow.go', 'ast/kind_generated.go', 'ast/utilities.go')
         NeedsGo = $true
-        UpstreamSubdirectory = 'ast'
-        UpstreamFiles = @(
-            'ast/ast_generated.go',
-            'ast/flow.go',
-            'ast/kind_generated.go',
-            'ast/utilities.go'
-        )
-        UpstreamDirectories = @()
-        PassRepo = $false
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'bundled'
-        ProjectPath = 'eng/verify/bundled/BundledVerifier.csproj'
-        AssemblyName = 'BundledVerifier'
+    bundled = @{
         NeedsUpstream = $true
-        NeedsGo = $false
-        UpstreamSubdirectory = 'bundled'
+        UpstreamMode = 'bundled'
         UpstreamFiles = @('bundled/CopyrightNotice.txt')
         UpstreamDirectories = @('bundled/libs')
-        PassRepo = $false
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'collections'
-        ProjectPath = 'eng/verify/collections/CollectionsVerifier.csproj'
-        AssemblyName = 'CollectionsVerifier'
-        NeedsUpstream = $false
-        NeedsGo = $false
-        UpstreamSubdirectory = $null
-        UpstreamFiles = @()
-        UpstreamDirectories = @()
-        PassRepo = $false
+    collections = @{
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'comments'
-        ProjectPath = 'eng/verify/comments/TypeScriptCS.Comments.Verify.csproj'
-        AssemblyName = 'TypeScriptCS.Comments.Verify'
+    comments = @{
         NeedsUpstream = $true
-        NeedsGo = $true
-        UpstreamSubdirectory = '.'
+        UpstreamMode = 'internal'
         UpstreamFiles = @(
             'ast/ast.go',
             'ast/kind_stringer_generated.go',
@@ -100,57 +75,39 @@ $projectDefinitions = @(
             'scanner/scanner.go',
             'stringutil/util.go'
         )
-        UpstreamDirectories = @()
-        PassRepo = $false
-        SupportsAot = $false
-    }
-    [pscustomobject]@{
-        Name = 'core'
-        ProjectPath = 'eng/verify/core/Core.Verify.csproj'
-        AssemblyName = 'Core.Verify'
-        NeedsUpstream = $false
-        NeedsGo = $false
-        UpstreamSubdirectory = $null
-        UpstreamFiles = @()
-        UpstreamDirectories = @()
-        PassRepo = $false
-        SupportsAot = $false
-    }
-    [pscustomobject]@{
-        Name = 'diagnostics'
-        ProjectPath = 'eng/verify/diagnostics/TypeScriptCS.Diagnostics.Verify.csproj'
-        AssemblyName = 'TypeScriptCS.Diagnostics.Verify'
-        NeedsUpstream = $false
-        NeedsGo = $false
-        UpstreamSubdirectory = $null
-        UpstreamFiles = @()
-        UpstreamDirectories = @()
-        PassRepo = $false
-        SupportsAot = $true
-    }
-    [pscustomobject]@{
-        Name = 'options'
-        ProjectPath = 'eng/verify/options/OptionsVerifier.csproj'
-        AssemblyName = 'TypeScriptCS.OptionsVerifier'
-        NeedsUpstream = $true
-        NeedsGo = $false
-        UpstreamSubdirectory = '.'
-        UpstreamFiles = @(
-            'diagnostics/diagnostics_generated.go',
-            'tsoptions/declarations_generated.go'
-        )
-        UpstreamDirectories = @()
-        PassRepo = $true
-        SupportsAot = $true
-    }
-    [pscustomobject]@{
-        Name = 'parser'
-        ProjectPath = 'eng/verify/parser/ParserVerifier.csproj'
-        AssemblyName = 'ParserVerifier'
-        NeedsUpstream = $true
         NeedsGo = $true
-        UpstreamSubdirectory = '.'
+        SupportsAot = $false
+    }
+    core = @{
+        SupportsAot = $false
+    }
+    diagnostics = @{
+        SupportsAot = $true
+    }
+    flow = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'ast'
+        UpstreamFiles = @('ast/ast.go', 'ast/flow.go', 'ast/kind_generated.go')
+        NeedsGo = $true
+        SupportsAot = $true
+    }
+    jsnum = @{
+        NeedsGo = $true
+        NeedsNode = $true
+        SupportsAot = $true
+    }
+    options = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @('diagnostics/diagnostics_generated.go', 'tsoptions/declarations_generated.go')
+        NeedsRepo = $true
+        SupportsAot = $true
+    }
+    parser = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
         UpstreamFiles = @(
+            'ast/ast_generated.go',
             'ast/kind_generated.go',
             'ast/nodeflags.go',
             'core/languagevariant.go',
@@ -158,55 +115,89 @@ $projectDefinitions = @(
             'parser/parser.go',
             'parser/utilities.go'
         )
-        UpstreamDirectories = @()
-        PassRepo = $false
+        NeedsGo = $true
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'positionmap'
-        ProjectPath = 'eng/verify/positionmap/PositionMapVerify.csproj'
-        AssemblyName = 'PositionMapVerify'
+    positionmap = @{
         NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @('ast/positionmap.go', 'ast/positionmap_test.go', 'stringutil/util.go')
         NeedsGo = $true
-        UpstreamSubdirectory = '.'
-        UpstreamFiles = @(
-            'ast/positionmap.go',
-            'ast/positionmap_test.go',
-            'stringutil/util.go'
-        )
-        UpstreamDirectories = @()
-        PassRepo = $false
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'precedence'
-        ProjectPath = 'eng/verify/precedence/PrecedenceVerifier.csproj'
-        AssemblyName = 'PrecedenceVerifier'
+    precedence = @{
         NeedsUpstream = $true
+        UpstreamMode = 'ast'
+        UpstreamFiles = @('ast/kind_generated.go', 'ast/precedence.go', 'parser/parser.go')
         NeedsGo = $true
-        UpstreamSubdirectory = 'ast'
+        SupportsAot = $true
+    }
+    regexp = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'scanner'
         UpstreamFiles = @(
             'ast/kind_generated.go',
-            'ast/precedence.go',
-            'parser/parser.go'
+            'ast/tokenflags.go',
+            'collections/set.go',
+            'core/options_generated.go',
+            'core/scripttarget_stringer_generated.go',
+            'diagnostics/diagnostics_generated.go',
+            'scanner/regexp.go',
+            'scanner/scanner.go',
+            'scanner/unicodeproperties.go',
+            'stringutil/identifier.go',
+            'stringutil/identifier_parts_generated.go',
+            'stringutil/util.go'
         )
-        UpstreamDirectories = @()
-        PassRepo = $false
+        NeedsGo = $true
         SupportsAot = $true
     }
-    [pscustomobject]@{
-        Name = 'sourcemap'
-        ProjectPath = 'eng/verify/sourcemap/SourceMapVerify.csproj'
-        AssemblyName = 'SourceMapVerify'
-        NeedsUpstream = $false
-        NeedsGo = $false
-        UpstreamSubdirectory = $null
-        UpstreamFiles = @()
-        UpstreamDirectories = @()
-        PassRepo = $false
+    rescan = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'internal'
+        UpstreamFiles = @('../go.mod', 'ast/ast.go', 'core/core.go', 'scanner/regexp.go', 'scanner/scanner.go')
+        NeedsRepo = $true
+        NeedsGo = $true
+        SupportsAot = $false
+    }
+    scanner = @{
         SupportsAot = $true
     }
-)
+    sourcemap = @{
+        SupportsAot = $true
+    }
+    spanmap = @{
+        SupportsAot = $true
+    }
+    stringutil = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'tsc'
+        UpstreamFiles = @(
+            'stringutil/compare.go',
+            'stringutil/generate.go',
+            'stringutil/identifier.go',
+            'stringutil/identifier_parts_generated.go',
+            'stringutil/js_case.go',
+            'stringutil/js_case_generated.go',
+            'stringutil/util.go'
+        )
+        NeedsGo = $true
+        SupportsAot = $true
+    }
+    symbol = @{
+        SupportsAot = $true
+    }
+    tokenutils = @{
+        NeedsUpstream = $true
+        UpstreamMode = 'ast'
+        UpstreamFiles = @('ast/kind_generated.go', 'ast/modifierflags.go', 'ast/utilities.go')
+        NeedsGo = $true
+        SupportsAot = $true
+    }
+    vfs = @{
+        SupportsAot = $true
+    }
+}
 
 function Get-RequirementText {
     param([Parameter(Mandatory)] [object]$Project)
@@ -214,79 +205,389 @@ function Get-RequirementText {
     $requirements = [Collections.Generic.List[string]]::new()
     $requirements.Add('dotnet')
     if ($Project.NeedsUpstream) {
-        $requirements.Add('upstream')
+        $requirements.Add("upstream($($Project.UpstreamMode))")
     }
     if ($Project.NeedsGo) {
         $requirements.Add('go')
     }
+    if ($Project.NeedsNode) {
+        $requirements.Add('node')
+    }
+    foreach ($commandName in $Project.Commands) {
+        if ($requirements -notcontains $commandName) {
+            $requirements.Add($commandName)
+        }
+    }
     return $requirements -join ', '
 }
 
-function Get-DiscoveredUnregisteredProjects {
-    param([Parameter(Mandatory)] [string]$VerifyRoot)
+function Apply-ProjectOverrides {
+    param(
+        [Parameter(Mandatory)] [object]$Project,
+        [Parameter(Mandatory)] [hashtable]$Overrides
+    )
 
-    $registeredProjects = [Collections.Generic.HashSet[string]]::new($pathComparer)
-    foreach ($project in $projectDefinitions) {
-        $fullPath = [IO.Path]::GetFullPath((Join-Path $repoRoot $project.ProjectPath))
-        [void]$registeredProjects.Add($fullPath)
+    foreach ($key in $Overrides.Keys) {
+        $property = $Project.PSObject.Properties[[string]$key]
+        if ($null -eq $property) {
+            throw "Internal error: project '$($Project.Name)' has no property '$key'."
+        }
+        $property.Value = $Overrides[$key]
+    }
+}
+
+function Get-JsonSetting {
+    param(
+        [Parameter(Mandatory)] [string]$JsonText,
+        [Parameter(Mandatory)] [string]$Pattern
+    )
+
+    $match = [regex]::Match($JsonText, $Pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $match.Success) {
+        return $null
+    }
+    return $match.Groups[1].Value.Trim()
+}
+
+function Get-InferredProjectOverrides {
+    param(
+        [Parameter(Mandatory)] [string]$ProjectDirectory,
+        [Parameter(Mandatory)] [string]$ProjectFile
+    )
+
+    $projectText = [IO.File]::ReadAllText($ProjectFile)
+    $sourceBuilder = [Text.StringBuilder]::new()
+    foreach ($sourceFile in [IO.Directory]::EnumerateFiles(
+            $ProjectDirectory,
+            '*.cs',
+            [IO.SearchOption]::AllDirectories)) {
+        $relative = [IO.Path]::GetRelativePath($ProjectDirectory, $sourceFile)
+        if ($relative -match '(^|[\\/])(bin|obj|\.scratch)([\\/]|$)') {
+            continue
+        }
+        [void]$sourceBuilder.AppendLine([IO.File]::ReadAllText($sourceFile))
+    }
+    $sourceText = $sourceBuilder.ToString()
+
+    $needsGo = [regex]::IsMatch(
+        $sourceText,
+        '(?im)(?:FileName\s*=\s*|ProcessStartInfo\s*\(\s*|(?:RunProcess(?:Async)?|ProcessRunner\.RunAsync)\s*\(\s*|\$fileName\s*=\s*)"go"')
+    $needsNode = [regex]::IsMatch(
+        $sourceText,
+        '(?im)(?:FileName\s*=\s*|ProcessStartInfo\s*\(\s*|(?:RunProcess(?:Async)?|ProcessRunner\.RunAsync)\s*\(\s*|\$fileName\s*=\s*)"node"')
+    $needsUpstream = [regex]::IsMatch($sourceText, '(?i)--upstream|UPSTREAM_TSC_ROOT')
+    $needsRepo = [regex]::IsMatch($sourceText, '(?i)--repo\b')
+
+    $upstreamMode = $null
+    if ($needsUpstream) {
+        if ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*scanner')) {
+            $upstreamMode = 'scanner'
+        }
+        elseif ([regex]::IsMatch($sourceText, '(?i)UPSTREAM_TSC_ROOT|--upstream\s*<[^>]*tsc(?:-root|/|>)')) {
+            $upstreamMode = 'tsc'
+        }
+        elseif ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*ast')) {
+            $upstreamMode = 'ast'
+        }
+        elseif ([regex]::IsMatch($sourceText, '(?i)--upstream\s*<[^>]*bundled')) {
+            $upstreamMode = 'bundled'
+        }
+        else {
+            $upstreamMode = 'internal'
+        }
     }
 
-    $discovered = [Collections.Generic.List[object]]::new()
+    $assemblyName = Get-JsonSetting -JsonText $projectText `
+        -Pattern '<AssemblyName>\s*([^<]+?)\s*</AssemblyName>'
+    if ([string]::IsNullOrWhiteSpace($assemblyName)) {
+        $assemblyName = [IO.Path]::GetFileNameWithoutExtension($ProjectFile)
+    }
+    $aotMarked = [regex]::IsMatch(
+        $projectText,
+        '<(?:IsAotCompatible|PublishAot)>\s*true\s*</(?:IsAotCompatible|PublishAot)>',
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+    return @{
+        AssemblyName = $assemblyName
+        NeedsUpstream = $needsUpstream
+        UpstreamMode = $upstreamMode
+        NeedsRepo = $needsRepo
+        NeedsGo = $needsGo
+        NeedsNode = $needsNode
+        AddUpstreamArgument = $needsUpstream
+        AddRepoArgument = $needsRepo
+        SupportsAot = if ($aotMarked) { $true } else { $null }
+    }
+}
+
+function ConvertTo-ManifestStringList {
+    param(
+        [AllowNull()] [object]$Value,
+        [Parameter(Mandatory)] [string]$FieldName,
+        [Parameter(Mandatory)] [string]$ManifestPath
+    )
+
+    if ($null -eq $Value) {
+        return @()
+    }
+    if ($Value -is [string] -or $Value -isnot [Collections.IList]) {
+        throw "Manifest field '$FieldName' must be an array of strings: $ManifestPath"
+    }
+    $items = [Collections.Generic.List[string]]::new()
+    foreach ($item in $Value) {
+        if ($item -isnot [string] -or [string]::IsNullOrWhiteSpace($item)) {
+            throw "Manifest field '$FieldName' contains a non-string or empty value: $ManifestPath"
+        }
+        $items.Add($item)
+    }
+    return @($items.ToArray())
+}
+
+function Get-ProjectManifestPath {
+    param([Parameter(Mandatory)] [string]$ProjectDirectory)
+
+    $paths = @(
+        (Join-Path $ProjectDirectory 'verify.json'),
+        (Join-Path $ProjectDirectory '.verify.json')
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+    $pathArray = @($paths)
+    if ($pathArray.Count -gt 1) {
+        throw "Multiple verifier manifests found in '$ProjectDirectory'; keep only verify.json or .verify.json."
+    }
+    if ($pathArray.Count -eq 1) {
+        return $pathArray[0]
+    }
+    return $null
+}
+
+function Read-ProjectManifest {
+    param(
+        [Parameter(Mandatory)] [object]$Project,
+        [Parameter(Mandatory)] [string]$ManifestPath
+    )
+
+    try {
+        $manifest = [IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json -Depth 10
+    }
+    catch {
+        throw "Invalid verifier manifest JSON '$ManifestPath': $($_.Exception.Message)"
+    }
+    if ($null -eq $manifest -or $manifest -isnot [pscustomobject]) {
+        throw "Verifier manifest must contain a JSON object: $ManifestPath"
+    }
+
+    $allowedFields = @(
+        'assemblyName', 'needsUpstream', 'upstreamMode', 'upstreamFiles', 'upstreamDirectories',
+        'needsRepo', 'needsGo', 'needsNode', 'commands', 'arguments',
+        'addUpstreamArgument', 'addRepoArgument', 'supportsAot'
+    )
+    foreach ($property in $manifest.PSObject.Properties) {
+        if ($allowedFields -notcontains $property.Name) {
+            throw "Unknown verifier manifest field '$($property.Name)': $ManifestPath"
+        }
+    }
+
+    $booleanFields = @(
+        'needsUpstream', 'needsRepo', 'needsGo', 'needsNode',
+        'addUpstreamArgument', 'addRepoArgument', 'supportsAot'
+    )
+    foreach ($fieldName in $booleanFields) {
+        $property = $manifest.PSObject.Properties[$fieldName]
+        if ($null -eq $property) {
+            continue
+        }
+        if ($property.Value -isnot [bool]) {
+            throw "Manifest field '$fieldName' must be a boolean: $ManifestPath"
+        }
+        $propertyName = (Get-Culture).TextInfo.ToTitleCase($fieldName.Substring(0, 1)) + $fieldName.Substring(1)
+        $Project.$propertyName = $property.Value
+    }
+
+    $assemblyProperty = $manifest.PSObject.Properties['assemblyName']
+    if ($null -ne $assemblyProperty) {
+        if ($assemblyProperty.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($assemblyProperty.Value)) {
+            throw "Manifest field 'assemblyName' must be a non-empty string: $ManifestPath"
+        }
+        $Project.AssemblyName = $assemblyProperty.Value
+    }
+
+    $modeProperty = $manifest.PSObject.Properties['upstreamMode']
+    $modeSpecified = $null -ne $modeProperty
+    $needsUpstreamSpecified = $null -ne $manifest.PSObject.Properties['needsUpstream']
+    if ($modeSpecified) {
+        if ($modeProperty.Value -isnot [string]) {
+            throw "Manifest field 'upstreamMode' must be a string: $ManifestPath"
+        }
+        $mode = $modeProperty.Value.Trim().ToLowerInvariant()
+        if ($mode -in @('', 'none')) {
+            $Project.NeedsUpstream = $false
+            $Project.UpstreamMode = $null
+            $Project.AddUpstreamArgument = $false
+        }
+        elseif ($mode -in @('internal', 'ast', 'scanner', 'bundled', 'tsc')) {
+            $Project.NeedsUpstream = $true
+            $Project.UpstreamMode = $mode
+            $Project.AddUpstreamArgument = $true
+        }
+        else {
+            throw "Manifest field 'upstreamMode' must be internal, ast, scanner, bundled, tsc, or none: $ManifestPath"
+        }
+    }
+    if ($needsUpstreamSpecified -and $modeSpecified) {
+        $modeIsNone = $null -eq $Project.UpstreamMode
+        if (($Project.NeedsUpstream -and $modeIsNone) -or (-not $Project.NeedsUpstream -and -not $modeIsNone)) {
+            throw "Manifest fields 'needsUpstream' and 'upstreamMode' disagree: $ManifestPath"
+        }
+    }
+    if ($Project.NeedsUpstream -and [string]::IsNullOrEmpty($Project.UpstreamMode)) {
+        $Project.UpstreamMode = 'internal'
+        $Project.AddUpstreamArgument = $true
+    }
+    if (-not $Project.NeedsUpstream) {
+        $Project.UpstreamMode = $null
+    }
+
+    foreach ($arrayField in @('upstreamFiles', 'upstreamDirectories', 'commands', 'arguments')) {
+        $property = $manifest.PSObject.Properties[$arrayField]
+        if ($null -eq $property) {
+            continue
+        }
+        $values = @(ConvertTo-ManifestStringList -Value $property.Value `
+                -FieldName $arrayField -ManifestPath $ManifestPath)
+        $projectProperty = (Get-Culture).TextInfo.ToTitleCase($arrayField.Substring(0, 1)) + $arrayField.Substring(1)
+        $Project.$projectProperty = $values
+    }
+
+    $Project.SourceKind = 'manifest'
+    $Project.ManifestPath = $ManifestPath
+}
+
+function New-DiscoveredProject {
+    param(
+        [Parameter(Mandatory)] [string]$Name,
+        [Parameter(Mandatory)] [string]$ProjectPath,
+        [Parameter(Mandatory)] [string]$ProjectFile
+    )
+
+    $projectDirectory = [IO.Path]::GetDirectoryName($ProjectFile)
+    $project = [pscustomobject]@{
+        Name = $Name
+        ProjectPath = $ProjectPath
+        ProjectFile = $ProjectFile
+        ProjectDirectory = $projectDirectory
+        AssemblyName = [IO.Path]::GetFileNameWithoutExtension($ProjectFile)
+        SourceKind = 'auto'
+        ManifestPath = $null
+        NeedsUpstream = $false
+        UpstreamMode = $null
+        UpstreamFiles = @()
+        UpstreamDirectories = @()
+        NeedsRepo = $false
+        NeedsGo = $false
+        NeedsNode = $false
+        Commands = @()
+        Arguments = @()
+        AddUpstreamArgument = $true
+        AddRepoArgument = $true
+        SupportsAot = $null
+        PreflightError = $null
+    }
+
+    if ($projectProfiles.ContainsKey($Name)) {
+        Apply-ProjectOverrides -Project $project -Overrides $projectProfiles[$Name]
+        $project.SourceKind = 'profile'
+    }
+    else {
+        $inferred = Get-InferredProjectOverrides -ProjectDirectory $projectDirectory -ProjectFile $ProjectFile
+        Apply-ProjectOverrides -Project $project -Overrides $inferred
+    }
+
+    $manifestPath = Get-ProjectManifestPath -ProjectDirectory $projectDirectory
+    if ($null -ne $manifestPath) {
+        Read-ProjectManifest -Project $project -ManifestPath $manifestPath
+    }
+
+    if ([string]::IsNullOrWhiteSpace($project.AssemblyName)) {
+        $project.AssemblyName = [IO.Path]::GetFileNameWithoutExtension($ProjectFile)
+    }
+    if ($project.NeedsUpstream -and [string]::IsNullOrEmpty($project.UpstreamMode)) {
+        $project.UpstreamMode = 'internal'
+    }
+    return $project
+}
+
+function Get-DiscoveredProjects {
+    param([Parameter(Mandatory)] [string]$SearchRoot)
+
+    $files = [Collections.Generic.List[string]]::new()
     foreach ($filePath in [IO.Directory]::EnumerateFiles(
-            $VerifyRoot,
+            $SearchRoot,
             '*.csproj',
             [IO.SearchOption]::AllDirectories)) {
         if ([IO.Path]::GetExtension($filePath) -ine '.csproj') {
             continue
         }
-        $fullPath = [IO.Path]::GetFullPath($filePath)
-        if ($registeredProjects.Contains($fullPath)) {
+        $relative = [IO.Path]::GetRelativePath($SearchRoot, $filePath)
+        if ($relative -match '(^|[\\/])(bin|obj|\.scratch)([\\/]|$)') {
             continue
         }
-
-        $relativePath = [IO.Path]::GetRelativePath($VerifyRoot, $fullPath).Replace('\', '/')
-        $segments = @($relativePath -split '/')
-        if ($segments.Length -gt 1) {
-            $directorySegments = @($segments[0..($segments.Length - 2)])
-            if (@($directorySegments | Where-Object { $_ -ieq 'bin' -or $_ -ieq 'obj' }).Count -gt 0) {
-                continue
-            }
-        }
-
-        $name = if ($segments.Length -gt 1) {
-            $segments[0]
-        }
-        else {
-            [IO.Path]::GetFileNameWithoutExtension($filePath)
-        }
-        $discovered.Add([pscustomobject]@{
-                Name = $name
-                ProjectPath = "eng/verify/$relativePath"
-            })
+        $files.Add([IO.Path]::GetFullPath($filePath))
     }
 
-    return @($discovered | Sort-Object ProjectPath)
+    $directoryCounts = [Collections.Generic.Dictionary[string, int]]::new($pathComparer)
+    foreach ($filePath in $files) {
+        $directory = [IO.Path]::GetDirectoryName($filePath)
+        if ($directoryCounts.ContainsKey($directory)) {
+            $directoryCounts[$directory]++
+        }
+        else {
+            $directoryCounts[$directory] = 1
+        }
+    }
+
+    $projects = [Collections.Generic.List[object]]::new()
+    $names = [Collections.Generic.HashSet[string]]::new($pathComparer)
+    foreach ($filePath in ($files | Sort-Object)) {
+        $relativeFile = [IO.Path]::GetRelativePath($SearchRoot, $filePath).Replace('\', '/')
+        $segments = @($relativeFile -split '/')
+        $directory = [IO.Path]::GetDirectoryName($filePath)
+        if ($segments.Length -le 1) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($filePath)
+        }
+        elseif ($directoryCounts[$directory] -gt 1) {
+            $name = ($relativeFile -replace '\.csproj$', '')
+        }
+        else {
+            $name = ($segments[0..($segments.Length - 2)] -join '/')
+        }
+        if (-not $names.Add($name)) {
+            throw "Duplicate verifier name '$name' discovered under '$SearchRoot'."
+        }
+        $projects.Add((New-DiscoveredProject -Name $name `
+                    -ProjectPath "eng/verify/$relativeFile" -ProjectFile $filePath))
+    }
+    return @($projects | Sort-Object Name)
 }
 
 function Write-ProjectList {
-    param([object[]]$UnregisteredProjects = @())
+    param([Parameter(Mandatory)] [object[]]$Projects)
 
-    Write-Host ("{0,-12} {1,-24} {2,-3} {3}" -f 'NAME', 'REQUIREMENTS', 'AOT', 'PROJECT')
-    foreach ($project in $projectDefinitions) {
-        $aotText = if ($project.SupportsAot) { 'yes' } else { 'no' }
-        $row = "{0,-12} {1,-24} {2,-3} {3}" -f $project.Name,
-            (Get-RequirementText -Project $project), $aotText, $project.ProjectPath
+    Write-Host ("{0,-14} {1,-42} {2,-4} {3,-8} {4}" -f 'NAME', 'REQUIREMENTS', 'AOT', 'SOURCE', 'PROJECT')
+    foreach ($project in $Projects) {
+        $aotText = if ($null -eq $project.SupportsAot) {
+            'auto'
+        }
+        elseif ($project.SupportsAot) {
+            'yes'
+        }
+        else {
+            'no'
+        }
+        $row = "{0,-14} {1,-42} {2,-4} {3,-8} {4}" -f $project.Name,
+            (Get-RequirementText -Project $project), $aotText, $project.SourceKind, $project.ProjectPath
         Write-Host $row
     }
-
-    if ($UnregisteredProjects.Count -gt 0) {
-        Write-Host ''
-        Write-Host 'WARN: unregistered verifier project(s) discovered under eng/verify:'
-        foreach ($project in $UnregisteredProjects) {
-            Write-Host "  $($project.ProjectPath) [name: $($project.Name)]"
-        }
-        Write-Host 'Register each project in eng/verify/run.ps1 before running the full suite.'
-    }
+    Write-Host "Discovered $($Projects.Count) verifier project(s)."
 }
 
 function Get-SelectionTokens {
@@ -310,41 +611,36 @@ function Get-SelectionTokens {
 function Resolve-Selection {
     param(
         [string[]]$Requested,
-        [object[]]$UnregisteredProjects = @()
+        [Parameter(Mandatory)] [object[]]$Projects
     )
 
     $tokens = @(Get-SelectionTokens -Requested $Requested)
-    $requestedAll = $tokens.Count -eq 0 -or
-        @($tokens | Where-Object { $_ -ieq 'all' }).Count -gt 0
-    if ($requestedAll) {
-        return [pscustomobject]@{
-            Projects = @($projectDefinitions)
-            RequestedAll = $true
-        }
+    if ($tokens.Count -eq 0 -or @($tokens | Where-Object { $_ -ieq 'all' }).Count -gt 0) {
+        return @($Projects)
     }
 
-    $knownNames = @($projectDefinitions | ForEach-Object { $_.Name })
+    $knownNames = @($Projects | ForEach-Object { $_.Name })
     $unknownNames = @($tokens |
             Where-Object { $candidate = $_; $knownNames -notcontains $candidate } |
             Select-Object -Unique)
     if ($unknownNames.Count -gt 0) {
-        $unregisteredNames = @($UnregisteredProjects |
-                ForEach-Object { $_.Name } | Select-Object -Unique)
-        $unregisteredRequested = @($unknownNames |
-                Where-Object { $candidate = $_; $unregisteredNames -contains $candidate })
-        if ($unregisteredRequested.Count -gt 0) {
-            throw "Unregistered verifier name(s): $($unregisteredRequested -join ', '). Project files exist under eng/verify; register them in eng/verify/run.ps1."
-        }
-        throw "Unknown verifier name(s): $($unknownNames -join ', '). Use -List to see available names."
+        throw "Unknown verifier name(s): $($unknownNames -join ', '). Use -List to see discovered names."
     }
+    return @($Projects | Where-Object {
+            $project = $_
+            @($tokens | Where-Object { $_ -ieq $project.Name }).Count -gt 0
+        })
+}
 
-    return [pscustomobject]@{
-        Projects = @($projectDefinitions | Where-Object {
-                $project = $_
-                @($tokens | Where-Object { $_ -ieq $project.Name }).Count -gt 0
-            })
-        RequestedAll = $false
+function Find-ApplicationCommand {
+    param([Parameter(Mandatory)] [string]$CommandName)
+
+    $command = Get-Command $CommandName -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($null -eq $command) {
+        return $null
     }
+    return $command.Source
 }
 
 function Get-RequiredCommand {
@@ -353,87 +649,11 @@ function Get-RequiredCommand {
         [Parameter(Mandatory)] [string]$Reason
     )
 
-    $command = Get-Command $CommandName -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($null -eq $command) {
+    $source = Find-ApplicationCommand -CommandName $CommandName
+    if ($null -eq $source) {
         throw "$Reason requires '$CommandName' on PATH."
     }
-    return $command.Source
-}
-
-function Test-UpstreamCandidate {
-    param(
-        [Parameter(Mandatory)] [string]$CandidateRoot,
-        [string[]]$RequiredFiles = @(),
-        [string[]]$RequiredDirectories = @()
-    )
-
-    if (-not [IO.Directory]::Exists($CandidateRoot)) {
-        return $false
-    }
-
-    foreach ($relativePath in $RequiredFiles) {
-        if (-not [IO.File]::Exists((Join-Path $CandidateRoot $relativePath))) {
-            return $false
-        }
-    }
-    foreach ($relativePath in $RequiredDirectories) {
-        if (-not [IO.Directory]::Exists((Join-Path $CandidateRoot $relativePath))) {
-            return $false
-        }
-    }
-    return $true
-}
-
-function Resolve-UpstreamInternal {
-    param(
-        [string]$RequestedRoot,
-        [string[]]$RequiredFiles = @(),
-        [string[]]$RequiredDirectories = @()
-    )
-
-    $usingDefault = [string]::IsNullOrWhiteSpace($RequestedRoot)
-    if ($usingDefault) {
-        $candidateBase = Join-Path $repoRoot '.reference/TypeScript'
-    }
-    elseif ([IO.Path]::IsPathRooted($RequestedRoot)) {
-        $candidateBase = $RequestedRoot
-    }
-    else {
-        $candidateBase = Join-Path $callerDirectory $RequestedRoot
-    }
-    $candidateBase = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($candidateBase))
-
-    $candidates = [Collections.Generic.List[string]]::new()
-    $leaf = Split-Path -Leaf $candidateBase
-    if ($leaf -ieq 'ast' -or $leaf -ieq 'bundled') {
-        $candidates.Add((Split-Path -Parent $candidateBase))
-    }
-    foreach ($path in @(
-            $candidateBase,
-            (Join-Path $candidateBase 'tsc/internal'),
-            (Join-Path $candidateBase 'internal'))) {
-        $normalized = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($path))
-        if (-not $candidates.Contains($normalized)) {
-            $candidates.Add($normalized)
-        }
-    }
-
-    foreach ($candidate in $candidates) {
-        if (Test-UpstreamCandidate -CandidateRoot $candidate `
-                -RequiredFiles $RequiredFiles -RequiredDirectories $RequiredDirectories) {
-            return $candidate
-        }
-    }
-
-    $requiredParts = @($RequiredFiles) + @($RequiredDirectories | ForEach-Object { "$_/" })
-    $defaultHint = if ($usingDefault) {
-        'The default upstream root is .reference/TypeScript relative to the repository.'
-    }
-    else {
-        'Pass -UpstreamRoot with a TypeScript root, tsc/internal, or the required internal directory.'
-    }
-    throw "Unable to find required upstream inputs under '$candidateBase'. Required: $($requiredParts -join ', '). $defaultHint"
+    return $source
 }
 
 function Write-CapturedFailure {
@@ -458,12 +678,12 @@ function Write-CapturedFailure {
     }
 }
 
-function Invoke-CheckedProcess {
+function Invoke-CapturedProcess {
     param(
         [Parameter(Mandatory)] [string]$FilePath,
         [string[]]$Arguments = @(),
         [Parameter(Mandatory)] [string]$Label,
-        [switch]$RejectWarnings
+        [hashtable]$Environment = @{}
     )
 
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -474,6 +694,9 @@ function Invoke-CheckedProcess {
     $startInfo.RedirectStandardError = $true
     foreach ($argument in $Arguments) {
         $startInfo.ArgumentList.Add([string]$argument)
+    }
+    foreach ($key in $Environment.Keys) {
+        $startInfo.Environment[[string]$key] = [string]$Environment[$key]
     }
 
     $process = [Diagnostics.Process]::new()
@@ -492,29 +715,256 @@ function Invoke-CheckedProcess {
     finally {
         $process.Dispose()
     }
-
-    if ($exitCode -ne 0) {
-        Write-CapturedFailure -StandardOutput $standardOutput -StandardError $standardError
-        throw "$Label failed with exit code $exitCode."
-    }
-
-    if ($RejectWarnings) {
-        $combinedOutput = "$standardOutput`n$standardError"
-        $hasWarning = [regex]::IsMatch(
-            $combinedOutput,
-            '(?im)(?:^|\s)warning\s+(?:[A-Z]+)?\d+\s*:') -or
-            [regex]::IsMatch($combinedOutput, '(?im)\b(?:IL|AOT)\d{4}\b')
-        if ($hasWarning) {
-            Write-CapturedFailure -StandardOutput $standardOutput -StandardError $standardError
-            throw "$Label emitted warning diagnostics."
-        }
-    }
-
     return [pscustomobject]@{
         StandardOutput = $standardOutput
         StandardError = $standardError
         ExitCode = $exitCode
     }
+}
+
+function Invoke-CheckedProcess {
+    param(
+        [Parameter(Mandatory)] [string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)] [string]$Label,
+        [switch]$RejectWarnings
+    )
+
+    $result = Invoke-CapturedProcess -FilePath $FilePath -Arguments $Arguments -Label $Label
+    if ($result.ExitCode -ne 0) {
+        Write-CapturedFailure -StandardOutput $result.StandardOutput -StandardError $result.StandardError
+        throw "$Label failed with exit code $($result.ExitCode)."
+    }
+    if ($RejectWarnings) {
+        $combinedOutput = "$($result.StandardOutput)`n$($result.StandardError)"
+        $hasWarning = [regex]::IsMatch(
+            $combinedOutput,
+            '(?im)(?:^|\s)warning\s+(?:[A-Z]+)?\d+\s*:') -or
+            [regex]::IsMatch($combinedOutput, '(?im)\b(?:IL|AOT)\d{4}\b')
+        if ($hasWarning) {
+            Write-CapturedFailure -StandardOutput $result.StandardOutput -StandardError $result.StandardError
+            throw "$Label emitted warning diagnostics."
+        }
+    }
+    return $result
+}
+
+function Get-GoPlatformName {
+    if ($isWindowsOs) {
+        $os = 'windows'
+    }
+    elseif ([Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+            [Runtime.InteropServices.OSPlatform]::Linux)) {
+        $os = 'linux'
+    }
+    elseif ([Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+            [Runtime.InteropServices.OSPlatform]::OSX)) {
+        $os = 'darwin'
+    }
+    else {
+        throw 'Unsupported operating system for Go toolchain lookup.'
+    }
+    $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    if ($architecture -eq [Runtime.InteropServices.Architecture]::X64) {
+        $arch = 'amd64'
+    }
+    elseif ($architecture -eq [Runtime.InteropServices.Architecture]::Arm64) {
+        $arch = 'arm64'
+    }
+    else {
+        throw "Unsupported architecture for Go toolchain lookup: '$architecture'."
+    }
+    return "$os-$arch"
+}
+
+function Get-OfflineGoRuntime {
+    param([AllowNull()] [string]$CommandPath)
+
+    if ([string]::IsNullOrWhiteSpace($CommandPath)) {
+        return [pscustomobject]@{ Path = $null; Error = "Verifier requires 'go' on PATH." }
+    }
+    $platform = Get-GoPlatformName
+    $moduleCache = $null
+    try {
+        $cacheResult = Invoke-CapturedProcess -FilePath $CommandPath `
+            -Arguments @('env', 'GOMODCACHE') -Label 'Go module cache lookup' `
+            -Environment @{ GOTOOLCHAIN = 'local' }
+        if ($cacheResult.ExitCode -eq 0) {
+            $cacheLines = @($cacheResult.StandardOutput -split '\r?\n' |
+                    ForEach-Object { $_.Trim() } |
+                    Where-Object { $_.Length -gt 0 })
+            if ($cacheLines.Count -gt 0) {
+                $moduleCache = $cacheLines[-1]
+            }
+        }
+    }
+    catch {
+        $moduleCache = $null
+    }
+    if ([string]::IsNullOrWhiteSpace($moduleCache) -and
+        -not [string]::IsNullOrWhiteSpace($env:GOPATH)) {
+        $moduleCache = Join-Path $env:GOPATH 'pkg/mod'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($moduleCache)) {
+        $executableName = if ($isWindowsOs) { 'go.exe' } else { 'go' }
+        $cachedGo = Join-Path $moduleCache `
+            "golang.org/toolchain@v0.0.1-go1.27.4.$platform/bin/$executableName"
+        if (Test-Path -LiteralPath $cachedGo -PathType Leaf) {
+            return [pscustomobject]@{ Path = $cachedGo; Error = $null }
+        }
+    }
+    try {
+        $versionResult = Invoke-CapturedProcess -FilePath $CommandPath `
+            -Arguments @('version') -Label 'Go version lookup' `
+            -Environment @{ GOTOOLCHAIN = 'local' }
+        if ($versionResult.ExitCode -eq 0 -and
+            $versionResult.StandardOutput -match '(?i)\bgo1\.27\.4\b') {
+            return [pscustomobject]@{ Path = $CommandPath; Error = $null }
+        }
+    }
+    catch {
+        # Report the missing offline toolchain below.
+    }
+    return [pscustomobject]@{
+        Path = $null
+        Error = "Go 1.27.4 is required offline. Expected cached toolchain golang.org/toolchain@v0.0.1-go1.27.4.$platform under GOMODCACHE."
+    }
+}
+
+function Test-UpstreamInternalCandidate {
+    param([Parameter(Mandatory)] [string]$CandidateRoot)
+
+    if (-not [IO.Directory]::Exists($CandidateRoot)) {
+        return $false
+    }
+    foreach ($marker in @('ast', 'scanner', 'core', 'bundled')) {
+        if ([IO.Directory]::Exists((Join-Path $CandidateRoot $marker))) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Find-UpstreamInternal {
+    param([string]$RequestedRoot)
+
+    $usingDefault = [string]::IsNullOrWhiteSpace($RequestedRoot)
+    if ($usingDefault) {
+        $candidateBase = Join-Path $repoRoot '.reference/TypeScript'
+    }
+    elseif ([IO.Path]::IsPathRooted($RequestedRoot)) {
+        $candidateBase = $RequestedRoot
+    }
+    else {
+        $candidateBase = Join-Path $callerDirectory $RequestedRoot
+    }
+    $candidateBase = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($candidateBase))
+
+    $candidates = [Collections.Generic.List[string]]::new()
+    $leaf = Split-Path -Leaf $candidateBase
+    if ($leaf -in @('ast', 'bundled', 'scanner', 'core', 'parser', 'stringutil')) {
+        $candidates.Add((Split-Path -Parent $candidateBase))
+    }
+    foreach ($path in @(
+            $candidateBase,
+            (Join-Path $candidateBase 'tsc/internal'),
+            (Join-Path $candidateBase 'internal'))) {
+        $normalized = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($path))
+        if (-not $candidates.Contains($normalized)) {
+            $candidates.Add($normalized)
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-UpstreamInternalCandidate -CandidateRoot $candidate) {
+            return $candidate
+        }
+    }
+    $defaultHint = if ($usingDefault) {
+        'The default upstream root is .reference/TypeScript relative to the repository.'
+    }
+    else {
+        'Pass -UpstreamRoot with a TypeScript root, tsc root, tsc/internal, or an internal subdirectory.'
+    }
+    throw "Unable to locate the upstream internal directory from '$candidateBase'. $defaultHint"
+}
+
+function Get-UpstreamArgumentPath {
+    param(
+        [Parameter(Mandatory)] [object]$Project,
+        [Parameter(Mandatory)] [string]$UpstreamInternal
+    )
+
+    if ($Project.UpstreamMode -eq 'tsc') {
+        return (Split-Path -Parent $UpstreamInternal)
+    }
+    if ($Project.UpstreamMode -eq 'internal' -or [string]::IsNullOrEmpty($Project.UpstreamMode)) {
+        return $UpstreamInternal
+    }
+    return (Join-Path $UpstreamInternal $Project.UpstreamMode)
+}
+
+function Get-UpstreamValidationError {
+    param(
+        [Parameter(Mandatory)] [object]$Project,
+        [Parameter(Mandatory)] [string]$UpstreamInternal
+    )
+
+    if (-not $Project.NeedsUpstream) {
+        return $null
+    }
+    $missing = [Collections.Generic.List[string]]::new()
+    foreach ($relativePath in $Project.UpstreamFiles) {
+        if (-not [IO.File]::Exists((Join-Path $UpstreamInternal $relativePath))) {
+            $missing.Add($relativePath)
+        }
+    }
+    foreach ($relativePath in $Project.UpstreamDirectories) {
+        if (-not [IO.Directory]::Exists((Join-Path $UpstreamInternal $relativePath))) {
+            $missing.Add("$relativePath/")
+        }
+    }
+    if ($Project.UpstreamMode -eq 'tsc') {
+        $tscRoot = Split-Path -Parent $UpstreamInternal
+        if (-not [IO.File]::Exists((Join-Path $tscRoot 'go.mod'))) {
+            $missing.Add('tsc/go.mod')
+        }
+    }
+    if ($missing.Count -eq 0) {
+        return $null
+    }
+    return "missing upstream input(s) under '$UpstreamInternal': $($missing -join ', ')"
+}
+
+function Expand-VerifierArgument {
+    param(
+        [Parameter(Mandatory)] [string]$Value,
+        [Parameter(Mandatory)] [object]$Project,
+        [AllowNull()] [string]$UpstreamInternal
+    )
+
+    $upstreamArgument = if ($Project.NeedsUpstream -and $null -ne $UpstreamInternal) {
+        Get-UpstreamArgumentPath -Project $Project -UpstreamInternal $UpstreamInternal
+    }
+    else {
+        ''
+    }
+    $tscRoot = if ($Project.NeedsUpstream -and $null -ne $UpstreamInternal -and
+        $Project.UpstreamMode -eq 'tsc') {
+        Split-Path -Parent $UpstreamInternal
+    }
+    else {
+        ''
+    }
+    $expanded = $Value
+    $expanded = $expanded.Replace('{repo}', $repoRoot)
+    $expanded = $expanded.Replace('{project}', $Project.ProjectDirectory)
+    $expanded = $expanded.Replace('{projectFile}', $Project.ProjectFile)
+    if ($null -ne $UpstreamInternal) {
+        $expanded = $expanded.Replace('{internal}', $UpstreamInternal)
+    }
+    $expanded = $expanded.Replace('{upstream}', $upstreamArgument)
+    $expanded = $expanded.Replace('{tsc}', $tscRoot)
+    return $expanded
 }
 
 function Get-VerifierArguments {
@@ -524,19 +974,18 @@ function Get-VerifierArguments {
     )
 
     $verifierArguments = [Collections.Generic.List[string]]::new()
-    if ($Project.NeedsUpstream) {
-        $upstreamArgument = if ($Project.UpstreamSubdirectory -eq '.') {
-            $UpstreamInternal
-        }
-        else {
-            Join-Path $UpstreamInternal $Project.UpstreamSubdirectory
-        }
+    if ($Project.NeedsUpstream -and $Project.AddUpstreamArgument) {
         $verifierArguments.Add('--upstream')
-        $verifierArguments.Add($upstreamArgument)
+        $verifierArguments.Add((Get-UpstreamArgumentPath -Project $Project `
+                    -UpstreamInternal $UpstreamInternal))
     }
-    if ($Project.PassRepo) {
+    if ($Project.NeedsRepo -and $Project.AddRepoArgument) {
         $verifierArguments.Add('--repo')
         $verifierArguments.Add($repoRoot)
+    }
+    foreach ($argument in $Project.Arguments) {
+        $verifierArguments.Add((Expand-VerifierArgument -Value $argument `
+                    -Project $Project -UpstreamInternal $UpstreamInternal))
     }
     return $verifierArguments.ToArray()
 }
@@ -584,7 +1033,6 @@ function Get-RuntimeIdentifier {
     else {
         throw 'NativeAOT publishing is supported only on Windows, Linux, and macOS.'
     }
-
     $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
     if ($architecture -eq [Runtime.InteropServices.Architecture]::X64) {
         $arch = 'x64'
@@ -599,7 +1047,10 @@ function Get-RuntimeIdentifier {
 }
 
 function Set-WindowsAotPath {
-    param([string]$DotnetPath, [string]$GoPath)
+    param(
+        [Parameter(Mandatory)] [string]$DotnetPath,
+        [string[]]$ToolPaths = @()
+    )
 
     if (-not $isWindowsOs) {
         return
@@ -611,8 +1062,10 @@ function Set-WindowsAotPath {
         $env:SystemRoot,
         (Split-Path -Parent $DotnetPath)
     )
-    if (-not [string]::IsNullOrWhiteSpace($GoPath)) {
-        $pathEntries += (Split-Path -Parent $GoPath)
+    foreach ($toolPath in $ToolPaths) {
+        if (-not [string]::IsNullOrWhiteSpace($toolPath)) {
+            $pathEntries += (Split-Path -Parent $toolPath)
+        }
     }
     $pathEntries += Join-Path $env:ProgramFiles 'Git/cmd'
     $pathEntries += $PSHOME
@@ -623,42 +1076,14 @@ function Set-WindowsAotPath {
 }
 
 try {
-    $verifyRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'eng/verify'))
-    $unregisteredProjects = @(Get-DiscoveredUnregisteredProjects -VerifyRoot $verifyRoot)
-
+    $discoveredProjects = @(Get-DiscoveredProjects -SearchRoot $verifyRoot)
     if ($List) {
-        Write-ProjectList -UnregisteredProjects $unregisteredProjects
+        Write-ProjectList -Projects $discoveredProjects
         exit 0
     }
 
-    $selection = Resolve-Selection -Requested $Name -UnregisteredProjects $unregisteredProjects
-    $selectedProjects = @($selection.Projects)
-    if ($selection.RequestedAll -and $unregisteredProjects.Count -gt 0) {
-        $projectPaths = @($unregisteredProjects | ForEach-Object { $_.ProjectPath }) -join ', '
-        throw "Unregistered verifier project(s) discovered: $projectPaths. Register each project in eng/verify/run.ps1 before running the full suite."
-    }
-    if ($unregisteredProjects.Count -gt 0) {
-        foreach ($unregisteredProject in $unregisteredProjects) {
-            [Console]::Error.WriteLine(
-                "WARN unregistered verifier project not included: $($unregisteredProject.ProjectPath). Register it in eng/verify/run.ps1.")
-        }
-    }
-
-    $upstreamProjects = @($selectedProjects | Where-Object { $_.NeedsUpstream })
-    $needsUpstream = $upstreamProjects.Count -gt 0
-    $needsGo = @($selectedProjects | Where-Object { $_.NeedsGo }).Count -gt 0
-    $upstreamFiles = @($upstreamProjects |
-            ForEach-Object { $_.UpstreamFiles } | Select-Object -Unique)
-    $upstreamDirectories = @($upstreamProjects |
-            ForEach-Object { $_.UpstreamDirectories } | Select-Object -Unique)
-
+    $selectedProjects = @(Resolve-Selection -Requested $Name -Projects $discoveredProjects)
     $dotnet = Get-RequiredCommand -CommandName 'dotnet' -Reason 'Verification'
-    $go = $null
-    if ($needsGo) {
-        $goVerifierNames = @($selectedProjects |
-                Where-Object { $_.NeedsGo } | ForEach-Object { $_.Name }) -join ', '
-        $go = Get-RequiredCommand -CommandName 'go' -Reason "Verifier '$goVerifierNames'"
-    }
 
     $env:DOTNET_CLI_UI_LANGUAGE = 'en'
     $env:DOTNET_NOLOGO = '1'
@@ -666,11 +1091,33 @@ try {
     $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
     $env:NUGET_CERT_REVOCATION_MODE = 'offline'
 
+    $runtimeToolPaths = [Collections.Generic.List[string]]::new()
+    $needsGo = @($selectedProjects | Where-Object { $_.NeedsGo }).Count -gt 0
+    $goRuntimeError = $null
     if ($needsGo) {
         $env:GOPROXY = 'off'
         $env:GOSUMDB = 'off'
         $env:GOWORK = 'off'
-        $env:GOTOOLCHAIN = 'local'
+        $env:GOTOOLCHAIN = 'go1.27.4'
+        $goCommand = Find-ApplicationCommand -CommandName 'go'
+        $goRuntime = Get-OfflineGoRuntime -CommandPath $goCommand
+        if ($null -ne $goRuntime.Path) {
+            $goBinDirectory = Split-Path -Parent $goRuntime.Path
+            $env:PATH = "$goBinDirectory$([IO.Path]::PathSeparator)$env:PATH"
+            $runtimeToolPaths.Add($goRuntime.Path)
+        }
+        else {
+            $goRuntimeError = $goRuntime.Error
+        }
+    }
+
+    $needsNode = @($selectedProjects | Where-Object { $_.NeedsNode }).Count -gt 0
+    $nodePath = $null
+    if ($needsNode) {
+        $nodePath = Find-ApplicationCommand -CommandName 'node'
+        if ($null -ne $nodePath) {
+            $runtimeToolPaths.Add($nodePath)
+        }
     }
 
     $planText = @($selectedProjects | ForEach-Object {
@@ -679,23 +1126,68 @@ try {
     Write-Host "Plan ($($selectedProjects.Count)): $planText"
 
     $upstreamInternal = $null
+    $upstreamError = $null
+    $needsUpstream = @($selectedProjects | Where-Object { $_.NeedsUpstream }).Count -gt 0
     if ($needsUpstream) {
-        $upstreamInternal = Resolve-UpstreamInternal -RequestedRoot $UpstreamRoot `
-            -RequiredFiles $upstreamFiles -RequiredDirectories $upstreamDirectories
-        Write-Host "Upstream: $upstreamInternal"
+        try {
+            $upstreamInternal = Find-UpstreamInternal -RequestedRoot $UpstreamRoot
+            Write-Host "Upstream: $upstreamInternal"
+        }
+        catch {
+            $upstreamError = $_.Exception.Message
+        }
     }
 
-    $aotCapableProjects = @($selectedProjects | Where-Object { $_.SupportsAot })
+    foreach ($project in $selectedProjects) {
+        $preflightErrors = [Collections.Generic.List[string]]::new()
+        if ($project.NeedsUpstream) {
+            if ($null -ne $upstreamError) {
+                $preflightErrors.Add($upstreamError)
+            }
+            else {
+                $validationError = Get-UpstreamValidationError -Project $project `
+                    -UpstreamInternal $upstreamInternal
+                if ($null -ne $validationError) {
+                    $preflightErrors.Add($validationError)
+                }
+            }
+        }
+        if ($project.NeedsGo -and $null -ne $goRuntimeError) {
+            $preflightErrors.Add($goRuntimeError)
+        }
+        if ($project.NeedsNode -and $null -eq $nodePath) {
+            $preflightErrors.Add("Verifier '$($project.Name)' requires 'node' on PATH.")
+        }
+        foreach ($commandName in $project.Commands) {
+            if ($commandName -ieq 'go' -or $commandName -ieq 'node') {
+                continue
+            }
+            $commandPath = Find-ApplicationCommand -CommandName $commandName
+            if ($null -eq $commandPath) {
+                $preflightErrors.Add("Verifier '$($project.Name)' requires '$commandName' on PATH.")
+            }
+            else {
+                $runtimeToolPaths.Add($commandPath)
+            }
+        }
+        if ($preflightErrors.Count -gt 0) {
+            $project.PreflightError = $preflightErrors -join '; '
+        }
+    }
+
+    $aotAttemptProjects = @($selectedProjects | Where-Object { $_.SupportsAot -ne $false })
     $runtimeIdentifier = $null
     if ($Aot) {
-        $aotNames = if ($aotCapableProjects.Count -gt 0) {
-            @($aotCapableProjects | ForEach-Object { $_.Name }) -join ', '
+        $aotNames = if ($aotAttemptProjects.Count -gt 0) {
+            @($aotAttemptProjects | ForEach-Object {
+                    if ($null -eq $_.SupportsAot) { "$($_.Name)(auto)" } else { $_.Name }
+                }) -join ', '
         }
         else {
             'none'
         }
         Write-Host "NativeAOT: enabled for $aotNames"
-        if ($aotCapableProjects.Count -gt 0) {
+        if ($aotAttemptProjects.Count -gt 0) {
             $runtimeIdentifier = Get-RuntimeIdentifier
         }
     }
@@ -705,7 +1197,10 @@ try {
     $frameworkFailed = 0
     foreach ($project in $selectedProjects) {
         try {
-            $projectFile = Join-Path $repoRoot $project.ProjectPath
+            if ($null -ne $project.PreflightError) {
+                throw $project.PreflightError
+            }
+            $projectFile = $project.ProjectFile
             if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) {
                 throw "Verifier project not found: $($project.ProjectPath)"
             }
@@ -718,8 +1213,8 @@ try {
             [void](Invoke-CheckedProcess -FilePath $dotnet -Arguments $buildArguments `
                     -Label "$($project.Name) build" -RejectWarnings)
 
-            $assemblyPath = Join-Path $repoRoot `
-                "eng/verify/$($project.Name)/bin/$Configuration/net11.0/$($project.AssemblyName).dll"
+            $assemblyPath = Join-Path $project.ProjectDirectory `
+                "bin/$Configuration/net11.0/$($project.AssemblyName).dll"
             if (-not (Test-Path -LiteralPath $assemblyPath -PathType Leaf)) {
                 throw "$($project.Name) build did not produce the expected assembly."
             }
@@ -744,20 +1239,26 @@ try {
     $aotFailed = 0
     $aotSkipped = 0
     if ($Aot) {
-        if ($aotCapableProjects.Count -gt 0) {
-            Set-WindowsAotPath -DotnetPath $dotnet -GoPath $go
+        if ($aotAttemptProjects.Count -gt 0) {
+            Set-WindowsAotPath -DotnetPath $dotnet -ToolPaths $runtimeToolPaths.ToArray()
         }
 
         foreach ($project in $selectedProjects) {
-            if (-not $project.SupportsAot) {
+            if ($project.SupportsAot -eq $false) {
                 Write-Host "SKIP $($project.Name) [aot]: framework-only verifier"
+                $aotSkipped++
+                continue
+            }
+            if ($null -ne $project.PreflightError) {
+                Write-Host "SKIP $($project.Name) [aot]: framework preflight failed"
                 $aotSkipped++
                 continue
             }
 
             try {
-                $projectFile = Join-Path $repoRoot $project.ProjectPath
-                $aotDirectory = Join-Path $repoRoot "artifacts/verify/aot/$($project.Name)"
+                $projectFile = $project.ProjectFile
+                $safeName = $project.Name.Replace('/', '__')
+                $aotDirectory = Join-Path $repoRoot "artifacts/verify/aot/$safeName"
                 $publishArguments = @(
                     'publish', $projectFile, '-c', $Configuration,
                     '-r', $runtimeIdentifier, '-p:PublishAot=true', '--self-contained', 'true',

@@ -4,72 +4,115 @@ Apache-2.0 modifications: the unified offline entry point for the repository's
 real verification programs. It does not modify verifier sources, tests, CI, or
 the read-only upstream tree.
 
-Run every registered framework-dependent check from the repository root with
+Run every discovered framework-dependent check from the repository root with
 PowerShell 7 and the .NET 11 SDK:
 
 ```powershell
 pwsh eng/verify/run.ps1
 ```
 
-The script builds each real verifier project in Release mode by default with
-`-m:1` and `-nr:false`, runs its framework-dependent assembly, and prints one
-compact line per check. Build output is captured and printed in full if a build,
-publish, or verification command fails. Nonzero exit codes and .NET warnings
-fail the affected check. `-Configuration Debug` is available for local
-diagnosis.
+The script discovers every `*.csproj` under `eng/verify`, builds each project in
+Release mode by default with `-m:1` and `-nr:false`, runs its framework-dependent
+assembly, and prints one compact line per check. Build output is captured and
+printed in full when a build, publish, or verification command fails. Nonzero
+exit codes and .NET warnings fail the affected check. `-Configuration Debug` is
+available for local diagnosis.
 
-## Covered programs
+## Discovered programs
 
-| Name | Real project | Also requires | NativeAOT |
-| --- | --- | --- | --- |
-| `astkinds` | `eng/verify/astkinds/AstKindVerifier.csproj` | upstream AST and Go | yes |
-| `bundled` | `eng/verify/bundled/BundledVerifier.csproj` | upstream bundled files | yes |
-| `collections` | `eng/verify/collections/CollectionsVerifier.csproj` | none | yes |
-| `comments` | `eng/verify/comments/TypeScriptCS.Comments.Verify.csproj` | upstream internal sources and Go | no |
-| `core` | `eng/verify/core/Core.Verify.csproj` | none | no |
-| `diagnostics` | `eng/verify/diagnostics/TypeScriptCS.Diagnostics.Verify.csproj` | none | yes |
-| `options` | `eng/verify/options/OptionsVerifier.csproj` | upstream options and diagnostics | yes |
-| `parser` | `eng/verify/parser/ParserVerifier.csproj` | upstream internal sources and Go | yes |
-| `positionmap` | `eng/verify/positionmap/PositionMapVerify.csproj` | upstream position-map tests and Go | yes |
-| `precedence` | `eng/verify/precedence/PrecedenceVerifier.csproj` | upstream AST/parser and Go | yes |
-| `sourcemap` | `eng/verify/sourcemap/SourceMapVerify.csproj` | none | yes |
+| Name | Also requires | NativeAOT |
+| --- | --- | --- |
+| `astkinds` | upstream AST, Go | yes |
+| `bundled` | upstream bundled files | yes |
+| `collections` | none | yes |
+| `comments` | upstream internal, Go | no |
+| `core` | none | no |
+| `diagnostics` | none | yes |
+| `flow` | upstream AST, Go | yes |
+| `jsnum` | Go, Node | yes |
+| `options` | upstream internal | yes |
+| `parser` | upstream internal, Go | yes |
+| `positionmap` | upstream internal, Go | yes |
+| `precedence` | upstream AST, Go | yes |
+| `regexp` | upstream scanner, Go | yes |
+| `rescan` | upstream internal, Go | no |
+| `scanner` | none | yes |
+| `sourcemap` | none | yes |
+| `spanmap` | none | yes |
+| `stringutil` | upstream tsc root, Go | yes |
+| `symbol` | none | yes |
+| `tokenutils` | upstream AST, Go | yes |
+| `vfs` | none | yes |
 
-Every project needs `dotnet`. The Go-required group is `astkinds`, `comments`,
-`parser`, `positionmap`, and `precedence`. The upstream-required group is
-`astkinds`, `bundled`, `comments`, `options`, `parser`, `positionmap`, and
-`precedence`. Selecting projects outside those groups never probes Go or
-upstream paths.
+Every project needs `dotnet`. The Go group is `astkinds`, `comments`, `flow`,
+`jsnum`, `parser`, `positionmap`, `precedence`, `regexp`, `rescan`, `stringutil`,
+and `tokenutils`. `jsnum` additionally requires `node`. The upstream group is
+`astkinds`, `bundled`, `comments`, `flow`, `options`, `parser`, `positionmap`,
+`precedence`, `regexp`, `rescan`, `stringutil`, and `tokenutils`.
 
-Use `-List` to print the inventory, including each program's dependencies and
-NativeAOT status. Pass one or more comma-separated names with `-Name` to run a
-subset in inventory order:
+Use `-List` to print the live discovery result, including requirements, AOT
+capability, metadata source, and project path. Pass comma-separated names with
+`-Name` to run a subset:
 
 ```powershell
 pwsh eng/verify/run.ps1 -List
-pwsh eng/verify/run.ps1 -Name core,diagnostics,collections
-pwsh eng/verify/run.ps1 -Name parser,positionmap
+pwsh eng/verify/run.ps1 -Name collections,flow,jsnum
+pwsh eng/verify/run.ps1 -Name rescan,stringutil
 ```
 
-Unknown registered names fail before any build starts. With no `-Name`, or with
-`all`, the script runs every covered program.
+With no `-Name`, or with `all`, every discovered project is selected.
 
-## Automatic project discovery
+## Convention-based auto-discovery
 
-On every invocation the runner scans `eng/verify` recursively for `*.csproj`
-files, excluding `bin` and `obj`, and compares them with its registered project
-table. An unregistered project is never silently omitted:
+Discovery scans `eng/verify` recursively for `*.csproj`, excluding `bin`, `obj`,
+and `.scratch`. Current verifier directories have convention profiles in
+`run.ps1`. A newly added directory is never rejected merely because it has no
+profile; the runner infers a configuration and attempts it by default:
 
-- `-List` prints each unregistered project path and name with a registration
-  reminder.
-- A default or `all` run fails before building and tells the maintainer to
-  register the discovered project in `eng/verify/run.ps1`.
-- An explicit `-Name` run prints a clear warning for unrelated unregistered
-  projects, and selecting an unregistered project by name fails with that
-  reason.
+- the output assembly name comes from `<AssemblyName>` or the project file name;
+- `--upstream` or `UPSTREAM_TSC_ROOT` marks an upstream requirement, with the
+  mode inferred from usage text (`scanner`, `ast`, `bundled`, `tsc-root`, or
+  otherwise `internal`);
+- `--repo` adds the repository root argument;
+- process calls using `go` or `node` mark those commands as required;
+- `<IsAotCompatible>true</IsAotCompatible>` or `<PublishAot>true</PublishAot>`
+  marks an inferred project as AOT-capable; otherwise its AOT state is `auto`,
+  which is attempted when `-Aot` is supplied rather than silently skipped.
 
-Registration records a project's assembly name, runtime arguments, upstream
-files, Go requirement, and NativeAOT capability. Adding a new verifier therefore
-requires one metadata entry in the runner rather than relying on heuristics.
+An inferred project may not match non-standard arguments. The failed build or
+run is reported with its captured output, and the directory can add a manifest
+to override any inferred field without editing `run.ps1`.
+
+## Per-directory manifest
+
+A verifier directory may provide `verify.json` (or `.verify.json`, but not both)
+to override convention inference. All fields are optional:
+
+```json
+{
+  "assemblyName": "CustomVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": ["ast/kind_generated.go"],
+  "upstreamDirectories": ["bundled/libs"],
+  "needsRepo": false,
+  "needsGo": true,
+  "needsNode": false,
+  "commands": ["jq"],
+  "arguments": ["--value", "{upstream}", "{repo}"],
+  "addUpstreamArgument": true,
+  "addRepoArgument": true,
+  "supportsAot": false
+}
+```
+
+`upstreamMode` accepts `internal`, `ast`, `scanner`, `bundled`, `tsc`, or
+`none`. Standard `--upstream <mode-path>` and `--repo <repository>` arguments are
+added when their flags are enabled. Extra `arguments` expand `{repo}`,
+`{project}`, `{projectFile}`, `{internal}`, `{upstream}`, and `{tsc}`. `commands`
+lists additional executables that must be available on `PATH`. Unknown fields,
+wrong JSON types, and conflicting `needsUpstream`/`upstreamMode` values fail with
+the manifest path.
 
 ## Upstream inputs
 
@@ -85,38 +128,44 @@ pwsh eng/verify/run.ps1 -Name bundled -UpstreamRoot ../upstream/tsc/internal
 ```
 
 The resolver accepts a TypeScript root containing `tsc/internal`, a `tsc`
-directory containing `internal`, an `internal` directory, or a direct `ast` or
-`bundled` leaf for a selected single-program run. It checks the exact files and
-directories read by every selected verifier, including the extra `--repo` root
-passed to `options`, and reports a missing-root or missing-file error before
-building. It never writes to the upstream directory.
+directory containing `internal`, an `internal` directory, or a direct internal
+subdirectory such as `ast`, `scanner`, or `bundled`. `internal`, `ast`,
+`scanner`, and `bundled` are passed directly; `tsc` mode passes the parent `tsc`
+root needed by `stringutil`. Each selected project validates its own required
+files before building. Validation is per project: a missing upstream input
+fails the affected checks with the specific missing paths while unrelated checks
+continue.
 
-The `astkinds`, `comments`, `parser`, `positionmap`, and `precedence` verifiers
-invoke the Go toolchain to run extracted or upstream tests. For runs that need
-Go, the script sets `GOPROXY=off`, `GOSUMDB=off`, `GOWORK=off`, and
-`GOTOOLCHAIN=local`, so no toolchain or module is downloaded. The Go executable
-must already be installed and available on `PATH`.
+## Go and Node
+
+Go-backed verifiers use the cached Go 1.27.4 toolchain. The runner sets
+`GOPROXY=off`, `GOSUMDB=off`, `GOWORK=off`, and `GOTOOLCHAIN=go1.27.4`, locates
+`golang.org/toolchain@v0.0.1-go1.27.4.<platform>` under `GOMODCACHE`, and puts
+its `bin` directory first on `PATH`. No toolchain or module is downloaded. If the
+cached toolchain is unavailable, only Go-backed checks fail with that reason.
+
+`jsnum` invokes a local `node` executable for its binary64 and BigInt
+differentials. Missing `node` fails `jsnum` while other selected checks continue.
+Additional executable requirements are declared with manifest `commands`.
 
 ## Optional NativeAOT
 
 `-Aot` first runs every selected program normally, then publishes each selected
-NativeAOT-capable program for the current runtime identifier with
+AOT-capable or `auto` project for the current runtime identifier with
 `PublishAot=true` and executes the native image. Publish outputs stay under the
 ignored `artifacts/verify/aot/<name>` directory.
 
 ```powershell
 pwsh eng/verify/run.ps1 -Aot
-pwsh eng/verify/run.ps1 -Name bundled,parser -Aot
+pwsh eng/verify/run.ps1 -Name flow,jsnum,stringutil -Aot
 ```
 
-The NativeAOT-capable group is `astkinds`, `bundled`, `collections`,
-`diagnostics`, `options`, `parser`, `positionmap`, `precedence`, and `sourcemap`.
-`core` and `comments` remain framework-only because their current verifiers call
-reflection-based `System.Text.Json` APIs that trigger NativeAOT diagnostics.
-With `-Aot`, both still run normally and their optional AOT phase is reported as
-skipped. NativeAOT publishing uses only the locally installed SDK, cached packs,
-and native C/C++ toolchain; the script does not install anything and reports
-the captured compiler output when a prerequisite is missing.
+The current framework-only group is `comments`, `core`, and `rescan`; the other
+18 registered programs are marked AOT-capable. Inferred future projects default
+to `auto`, and are attempted under `-Aot` unless a manifest sets
+`"supportsAot": false`. NativeAOT publishing uses only the locally installed
+SDK, cached packs, and native C/C++ toolchain; the script does not install
+anything and reports captured compiler output when a prerequisite is missing.
 
 ## Offline behavior and exit status
 
@@ -125,9 +174,10 @@ The runner disables telemetry and NuGet audit, uses
 dependencies, or tools at runtime. It also passes `--disable-build-servers` to
 prevent compiler or MSBuild servers from lingering after the command.
 
-A run succeeds only when every selected build, publish, and verification
-process exits with code zero without .NET warnings. If one selected project
-fails to build or verify, the script prints its captured stdout and stderr,
-continues running the remaining selected projects, prints a compact summary,
-and exits with code one. Generated binaries, caches, and test scratch files
-remain ignored.
+A run succeeds only when every selected build, publish, and verification process
+exits with code zero without .NET warnings. Project preflight failures,
+including missing upstream files, the offline Go 1.27.4 toolchain, or Node, are
+reported per project. If one selected project fails, the script prints its
+captured stdout and stderr, continues running the remaining selected projects,
+prints a compact summary, and exits with code one. Generated binaries, caches,
+and test scratch files remain ignored.
