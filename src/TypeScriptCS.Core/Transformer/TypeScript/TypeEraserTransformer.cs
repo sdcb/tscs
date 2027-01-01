@@ -17,6 +17,17 @@ namespace TypeScriptCS.Transformer.TypeScript;
 /// Removes erasable TypeScript syntax while preserving runtime JavaScript nodes,
 /// source locations, reference identity, and emit-context metadata.
 /// </summary>
+/// <remarks>
+/// This class ports the single upstream <c>tstransforms.TypeEraserTransformer</c>
+/// pass. It is not equivalent to <c>transpile.TranspileModule</c>: the runtime
+/// syntax, import elision, decorator, JSX, ES downlevel, module-format,
+/// <c>use strict</c>, const-enum inlining, source-map, diagnostic, and
+/// declaration-emit passes are separate stages in the compiler emitter.
+/// Consequently, constructs such as enums, instantiated namespaces, parameter
+/// properties, decorators, JSX, and unused value imports remain for later
+/// transforms. Code that contains only erasable type syntax can be printed
+/// directly as JavaScript after this pass.
+/// </remarks>
 internal sealed class TypeEraserTransformer
 {
     private readonly CompilerOptions _compilerOptions;
@@ -45,7 +56,7 @@ internal sealed class TypeEraserTransformer
     /// <summary>Gets the visitor used to transform child nodes and lists.</summary>
     internal NodeVisitor Visitor { get; }
 
-    /// <summary>Transforms a source file through the type-erasure visitor.</summary>
+    /// <summary>Transforms a source file through this single type-erasure pass.</summary>
     internal SourceFile TransformSourceFile(SourceFile file)
     {
         return Visitor.VisitSourceFile(file);

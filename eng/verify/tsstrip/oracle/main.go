@@ -84,7 +84,7 @@ func appendTrace(
 	})
 }
 
-func strip(source string, scriptKind core.ScriptKind, verbatim, experimental, preserveConstEnums, emitOutput bool) string {
+func strip(source string, scriptKind core.ScriptKind, verbatim, experimental, preserveConstEnums, removeComments, emitOutput bool) string {
 	file := parseSource(source, scriptKind)
 	originals := make(map[*ast.Node]bool)
 	collectOriginal(file.AsNode(), originals)
@@ -113,7 +113,7 @@ func strip(source string, scriptKind core.ScriptKind, verbatim, experimental, pr
 	printer := upprinter.NewPrinter(
 		upprinter.PrinterOptions{
 			NewLine:        core.NewLineKindLF,
-			RemoveComments: true,
+			RemoveComments: removeComments,
 		},
 		upprinter.PrintHandlers{},
 		emitContext,
@@ -133,12 +133,12 @@ func main() {
 	defer out.Flush()
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		if len(fields) != 6 || fields[0] != "strip" {
-			if len(fields) != 6 || fields[0] != "trace" {
+		if len(fields) != 7 || fields[0] != "strip" {
+			if len(fields) != 7 || fields[0] != "trace" {
 				panic("invalid tsstrip oracle command")
 			}
 		}
-		sourceBytes, err := hex.DecodeString(fields[5])
+		sourceBytes, err := hex.DecodeString(fields[6])
 		if err != nil {
 			panic(err)
 		}
@@ -149,6 +149,7 @@ func main() {
 			parseBool(fields[2]),
 			parseBool(fields[3]),
 			parseBool(fields[4]),
+			parseBool(fields[5]),
 			fields[0] == "strip",
 		)
 		fmt.Fprintln(out, trace)

@@ -10,9 +10,15 @@
     "parser/parser.go",
     "printer/printer.go",
     "printer/emitcontext.go",
+    "compiler/emitter.go",
+    "transpile/transpile.go",
     "transformers/transformer.go",
     "transformers/modifiervisitor.go",
-    "transformers/tstransforms/typeeraser.go"
+    "transformers/tstransforms/typeeraser.go",
+    "transformers/tstransforms/importelision.go",
+    "transformers/tstransforms/runtimesyntax.go",
+    "transformers/tstransforms/legacydecorators.go",
+    "transformers/jsxtransforms/jsx.go"
   ],
   "needsGo": true,
   "supportsAot": false

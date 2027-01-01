@@ -85,7 +85,7 @@ internal static class Program
             }
 
             Console.WriteLine(
-                $"PASS {emittedCases} real Go type-eraser byte differentials and " +
+                $"PASS {emittedCases} single-pass real Go type-eraser byte differentials and " +
                 $"{traceOnlyCases} trace-only branch differentials " +
                 $"({totalEmittedBytes} emitted UTF-8 bytes, {totalNodes} transformed AST nodes compared).");
             return 0;
@@ -154,13 +154,43 @@ internal static class Program
             new PrinterOptions
             {
                 NewLine = NewLineKind.LF,
-                RemoveComments = true,
+                RemoveComments = stripCase.RemoveComments,
             },
             new PrintHandlers(),
             emitContext);
         string emitted = printer.Emit(transformed.AsNode(), transformed);
+        VerifyExpectedOutput(stripCase, emitted);
         string outputHex = Convert.ToHexString(Encoding.UTF8.GetBytes(emitted)).ToLowerInvariant();
         return outputHex + "|" + trace;
+    }
+
+    private static void VerifyExpectedOutput(StripCase stripCase, string emitted)
+    {
+        if (stripCase.RequiredOutput is not null)
+        {
+            foreach (string fragment in stripCase.RequiredOutput)
+            {
+                if (!emitted.Contains(fragment, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Expected TypeEraser boundary output for {stripCase.Name} to contain " +
+                        $"{JsonSerializer.Serialize(fragment)}, but got {JsonSerializer.Serialize(emitted)}.");
+                }
+            }
+        }
+
+        if (stripCase.ForbiddenOutput is not null)
+        {
+            foreach (string fragment in stripCase.ForbiddenOutput)
+            {
+                if (emitted.Contains(fragment, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Expected TypeEraser boundary output for {stripCase.Name} not to contain " +
+                        $"{JsonSerializer.Serialize(fragment)}, but got {JsonSerializer.Serialize(emitted)}.");
+                }
+            }
+        }
     }
 
     private static SourceFile ParseSource(string source, ScriptKind scriptKind)
@@ -302,19 +332,27 @@ internal static class Program
             new("namespace export elision", "export as namespace Library;"),
             new("prefix and postfix class fields", "class F { readonly a: number = 1; public static b?: string; protected c!: boolean; override m(): void {} }"),
             new("optional and rest parameters", "function g(a?: number, ...rest: string[]): void {}"),
-            new("instantiated namespace", "namespace N { export const x: number = 1; }", EmitOutput: false),
-            new("dotted instantiated namespace", "namespace A.B { export const x = 1; }", EmitOutput: false),
-            new("type-only imports and mixed imports", "import \"side\";\nimport type { A } from \"m\";\nimport { type B, C } from \"n\";\nC();", EmitOutput: false),
-            new("default import with type-only named bindings", "import D, { type A } from \"m\";\nD();", EmitOutput: false),
-            new("verbatim module syntax empty bindings", "import { type A } from \"m\";\nexport { type B } from \"n\";", VerbatimModuleSyntax: true, EmitOutput: false),
-            new("import equals type elision", "import type X = require(\"m\");\nimport Y = require(\"n\");", EmitOutput: false),
-            new("export declaration erasure", "export type { A } from \"m\";\nexport { type B, C } from \"n\";\nexport {};\nexport * from \"p\";", EmitOutput: false),
-            new("const enum default elision", "const enum E { A = 1 }\nconst x = E.A;", EmitOutput: false),
-            new("const enum preserved modifiers", "const enum E { A = 1 }\nconst x = E.A;", PreserveConstEnums: true, EmitOutput: false),
+            new("instantiated namespace", "namespace N { export const x: number = 1; }"),
+            new("dotted instantiated namespace", "namespace A.B { export const x = 1; }"),
+            new("type-only imports and mixed imports", "import \"side\";\nimport type { A } from \"m\";\nimport { type B, C } from \"n\";\nC();"),
+            new("default import with type-only named bindings", "import D, { type A } from \"m\";\nD();"),
+            new("verbatim module syntax empty bindings", "import { type A } from \"m\";\nexport { type B } from \"n\";", VerbatimModuleSyntax: true),
+            new("import equals type elision", "import type X = require(\"m\");\nimport Y = require(\"n\");"),
+            new("export declaration erasure", "export type { A } from \"m\";\nexport { type B, C } from \"n\";\nexport {};\nexport * from \"p\";"),
+            new("const enum left for runtime transform", "const enum E { A = 1 }\nconst x = E.A;", RequiredOutput: ["const enum E"]),
+            new("const enum preserve option member visit", "const enum E { A = 1 }\nconst x = E.A;", PreserveConstEnums: true, RequiredOutput: ["const enum E"]),
             new("jsx self-closing type arguments", "const node = <x<T> />;", ScriptKind: ScriptKind.TSX, EmitOutput: false),
             new("jsx opening element type arguments", "const node = <x<T>></x>;", ScriptKind: ScriptKind.TSX, EmitOutput: false),
-            new("jsdoc export assignment type", "/** @type {import(\"./a\").Foo} */\nexport default foo;", ScriptKind: ScriptKind.JS, EmitOutput: false),
-            new("jsdoc wrapped nullable type", "const obj = {\n    /** @type {?number} */\n    p: null\n};", ScriptKind: ScriptKind.JS, EmitOutput: false),
+            new("jsdoc export assignment type", "/** @type {import(\"./a\").Foo} */\nexport default foo;", ScriptKind: ScriptKind.JS),
+            new("jsdoc wrapped nullable type", "const obj = {\n    /** @type {?number} */\n    p: null\n};", ScriptKind: ScriptKind.JS),
+            new("multiline typed module", "import type { Config } from \"./config\";\nimport { type Logger, createLogger } from \"./logger\";\n\nexport interface ServiceOptions {\n    retries: number;\n    logger?: Logger;\n}\n\nexport type ServiceFactory<T extends object> = (options: ServiceOptions) => T;\n\nexport class Service<T extends object> {\n    private readonly logger: Logger;\n    constructor(private readonly options: ServiceOptions, source?: T) {\n        this.logger = createLogger(\"service\");\n    }\n\n    public create<U extends T>(input: U): U {\n        return input as U;\n    }\n}", RequiredOutput: ["constructor(private readonly options, source)", "create(input)", "return input;"], ForbiddenOutput: ["type Logger", "ServiceOptions", "as U"]),
+            new("multiline generic function and assertions", "function map<T, U>(items: readonly T[], convert: (value: T, index: number) => U): U[] {\n    const output: U[] = [];\n    for (let index = 0; index < items.length; index++) {\n        const item = items[index] as T;\n        output.push(convert(item!, index) satisfies U);\n    }\n    return output as U[];\n}", RequiredOutput: ["function map(items, convert)", "convert(item, index)"], ForbiddenOutput: ["satisfies", "as T", "as U", ": U[]"]),
+            new("multiline namespace and overloads", "export namespace MathTools {\n    export interface Point { x: number; y: number; }\n    export function normalize(value: number): number;\n    export function normalize(value: string): string;\n    export function normalize(value: number | string): number | string {\n        return value as number | string;\n    }\n    export const origin: Point = { x: 0, y: 0 };\n}", RequiredOutput: ["export namespace MathTools", "export function normalize(value)"], ForbiddenOutput: ["interface Point", "as number"]),
+            new("multiline imports exports and assertions", "import DefaultThing, { type A, B as C } from \"pkg\";\nimport * as types from \"./types\";\nimport type * as OnlyTypes from \"./only-types\";\nexport type { A } from \"./types\";\nexport { type A as Alias, C } from \"./pkg\";\nexport const result: number = compute<number>(input!) as number;", RequiredOutput: ["import DefaultThing, { B as C } from \"pkg\";", "import * as types from \"./types\";", "export { C } from \"./pkg\";"], ForbiddenOutput: ["type A", "OnlyTypes", "Alias", "as number"]),
+            new("multiline runtime enum syntax", "export enum Status {\n    Ready = 1,\n    Busy = 2\n}\nexport const enum Flag {\n    On = 1,\n    Off = 0\n}\nconst current: Status = Status.Ready;\nconst enabled = (current as number) > 0 satisfies boolean;", RequiredOutput: ["export enum Status", "export const enum Flag", "const current = Status.Ready", "const enabled = current > 0"], ForbiddenOutput: [": Status", "as number", "satisfies"]),
+            new("multiline ambient declarations", "declare namespace External {\n    const value: number;\n}\ndeclare module \"virtual\" {\n    export function run<T>(input: T): T;\n}\nexport declare class AmbientOnly {\n    readonly id: string;\n}\nexport function live(value: number): number {\n    return value!;\n}", RequiredOutput: ["export function live(value)", "return value;"], ForbiddenOutput: ["declare namespace", "AmbientOnly", ": number"]),
+            new("multiline abstract class and parameter properties", "abstract class Repository<T> implements Disposable {\n    abstract find(id: string): Promise<T>;\n    declare cache: Map<string, T>;\n    protected constructor(private readonly name: string) {}\n    async save(entity: T): Promise<void> {\n        await this.write(entity as T);\n    }\n}", RequiredOutput: ["class Repository", "constructor(private readonly name)", "async save(entity)", "await this.write(entity)"], ForbiddenOutput: ["abstract", "implements", "declare cache", "as T"]),
+            new("multiline comments with erased declarations", "// keep leading runtime comment\nexport interface Removed {\n    id: string;\n}\n\n/** Exported value. */\nexport function identity<T>(value: T): T { // preserve trailing comment\n    return value as T;\n}\n", RemoveComments: false, RequiredOutput: ["/** Exported value. */", "export function identity(value)"], ForbiddenOutput: ["interface Removed", "// keep leading runtime comment", "// preserve trailing comment", "as T", ": T"]),
         ];
     }
 
@@ -327,6 +365,7 @@ internal static class Program
             BoolBit(stripCase.VerbatimModuleSyntax),
             BoolBit(stripCase.ExperimentalDecorators),
             BoolBit(stripCase.PreserveConstEnums),
+            BoolBit(stripCase.RemoveComments),
             WireHex(stripCase.Source));
     }
 
@@ -610,4 +649,7 @@ internal sealed record StripCase(
     bool ExperimentalDecorators = false,
     bool PreserveConstEnums = false,
     bool EmitOutput = true,
-    ScriptKind ScriptKind = ScriptKind.TS);
+    ScriptKind ScriptKind = ScriptKind.TS,
+    bool RemoveComments = true,
+    string[]? RequiredOutput = null,
+    string[]? ForbiddenOutput = null);
