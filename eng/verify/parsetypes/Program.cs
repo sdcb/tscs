@@ -40,11 +40,7 @@ internal static class Program
         string Source,
         CaseMode Mode,
         Kind? ExpectedGoKind = null,
-        uint ContextFlags = 0,
-        int ExpectedDiscardedNodeCount = 0,
-        int ExpectedDiscardedIdentifierCount = 0,
-        int ExpectedDiscardedTextCount = 0,
-        bool UseLiteralInitializerHook = false);
+        uint ContextFlags = 0);
 
     private static readonly TestCase[] Cases =
     [
@@ -83,13 +79,7 @@ internal static class Program
         new("parenthesized", "(A)", CaseMode.Valid),
         new("parenthesized-array", "(A | B)[]", CaseMode.Valid),
         new("parenthesized-readonly-type", "(readonly string[])", CaseMode.Valid),
-        new(
-            "parenthesized-tuple-type",
-            "([A, B])",
-            CaseMode.Valid,
-            ExpectedDiscardedNodeCount: 5,
-            ExpectedDiscardedIdentifierCount: 2,
-            ExpectedDiscardedTextCount: 2),
+        new("parenthesized-tuple-type", "([A, B])", CaseMode.Valid),
         new("union-three", "A | B | C", CaseMode.Valid),
         new("intersection-three", "A & B & C", CaseMode.Valid),
         new("precedence-union-intersection", "A | B & C | D", CaseMode.Valid),
@@ -171,7 +161,15 @@ internal static class Program
         new("function-return-conditional", "(x: T) => T extends U ? X : Y", CaseMode.Valid),
         new("function-context-flags", "(x: T) => U", CaseMode.Valid, ContextFlags: (uint)(NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext | NodeFlags.Ambient)),
         new("function-disallow-conditional-context", "(x: T) => T extends U ? X : Y", CaseMode.Valid, ContextFlags: (uint)NodeFlags.DisallowConditionalTypesContext),
-        new("function-literal-default-initializer", "(x: T = 1) => U", CaseMode.Valid, UseLiteralInitializerHook: true),
+        new("function-literal-default-initializer", "(x: T = 1) => U", CaseMode.Valid),
+        new("function-expression-default-initializer", "(x: T = 1 + 2, y = foo) => U", CaseMode.Valid),
+        new("function-object-binding-param", "({ x }: T) => U", CaseMode.Valid),
+        new("function-array-binding-param", "([x]: T) => U", CaseMode.Valid),
+        new("function-object-renamed-binding-param", "({ x: y, z }: T) => U", CaseMode.Valid),
+        new("function-array-default-binding-param", "([first, second = 1]: T) => U", CaseMode.Valid),
+        new("function-nested-binding-param", "({ a: { b }, c: [d] }: T) => U", CaseMode.Valid),
+        new("function-computed-object-binding-param", "({ [foo]: value }: T) => U", CaseMode.Valid),
+        new("function-array-rest-binding-param", "([x, ...rest]: T) => U", CaseMode.Valid),
         new("object-empty", "{}", CaseMode.Valid),
         new("object-property", "{ x: string }", CaseMode.Valid),
         new("object-multi-properties", "{ x: string; y?: number, readonly z: boolean }", CaseMode.Valid),
@@ -197,7 +195,16 @@ internal static class Program
         new("object-asi-members", "{\n x: T\n y?: U\n}", CaseMode.Valid),
         new("object-trailing-comma", "{ x: T, y: U, }", CaseMode.Valid),
         new("object-context-flags", "{ x: T }", CaseMode.Valid, ContextFlags: (uint)(NodeFlags.YieldContext | NodeFlags.AwaitContext | NodeFlags.DecoratorContext | NodeFlags.Ambient)),
-        new("object-literal-property-initializer", "{ x: T = 1 }", CaseMode.Valid, UseLiteralInitializerHook: true),
+        new("object-literal-property-initializer", "{ x: T = 1 }", CaseMode.Valid),
+        new("object-expression-property-initializer", "{ x: T = 1 + 2, y?: U = getDefault() }", CaseMode.Valid),
+        new("object-computed-property", "{ [foo]: T }", CaseMode.Valid),
+        new("object-computed-member-expression", "{ [Symbol.iterator]: T }", CaseMode.Valid),
+        new("object-computed-binary-property", "{ [\"x\" + \"y\"]: T }", CaseMode.Valid),
+        new("object-computed-optional-property", "{ [foo]?: T }", CaseMode.Valid),
+        new("object-computed-method", "{ [foo](x: T): U }", CaseMode.Valid),
+        new("object-accessor-empty-body", "{ get x() {} }", CaseMode.Valid),
+        new("object-getter-empty-statement-body", "{ get x() { ; } }", CaseMode.Valid),
+        new("object-setter-empty-body", "{ set x(v: T) {} }", CaseMode.Valid),
         new("mapped-basic", "{ [K in keyof T]: T[K] }", CaseMode.Valid),
         new("mapped-readonly-optional", "{ readonly [K in keyof T]?: T[K] }", CaseMode.Valid),
         new("mapped-minus-modifiers", "{ -readonly [K in keyof T]-?: T[K] }", CaseMode.Valid),
@@ -207,6 +214,20 @@ internal static class Program
         new("mapped-union", "{ [K in keyof T]?: T[K] } | null", CaseMode.Valid),
         new("mapped-extra-member", "{ [K in keyof T]: T[K]; extra: U }", CaseMode.Valid),
         new("mapped-untyped-value", "{ [K in keyof T]; }", CaseMode.Valid),
+        new("template-type-basic", "`a${string}b`", CaseMode.Valid),
+        new("template-type-union", "`${A | B}`", CaseMode.Valid),
+        new("template-type-multiple", "`x${T}${U}`", CaseMode.Valid),
+        new("template-type-function", "`prefix${(x: T) => U}suffix`", CaseMode.Valid),
+        new("template-type-nested", "`a${`b${C}`}c`", CaseMode.Valid),
+        new("template-type-conditional", "`${T extends U ? X : Y}`", CaseMode.Valid),
+        new("template-type-empty-interpolations", "`${A}${B}`", CaseMode.Valid),
+        new("import-type-attributes", "import(\"x\", { with: { type: \"json\" } })", CaseMode.Valid),
+        new("import-type-multiple-attributes", "import(\"x\", { with: { \"type\": \"json\", mode: \"strict\" } })", CaseMode.Valid),
+        new("import-type-attributes-qualified", "import(\"x\", { with: { type: \"json\" } }).Foo<T>", CaseMode.Valid),
+        new("typeof-import-type-attributes", "typeof import(\"x\", { with: { type: \"json\" } }).Foo", CaseMode.Valid),
+        new("function-parameter-expression-initializer", "(x: T = 1 + 2) => U", CaseMode.Valid),
+        new("object-property-expression-initializer", "{ x: T = 1 + 2 }", CaseMode.Valid),
+        new("function-generic-expression-constraint", "<T extends +1>(x: T) => T", CaseMode.Valid),
         new("utf8-leading-trivia", "/*é*/ A.B<T>[] | C", CaseMode.Valid),
         new("utf8-identifiers", "É.类型<\"😀\">", CaseMode.Valid),
         new("asserts-linebreak-falls-back-to-reference", "asserts\nx", CaseMode.Valid),
@@ -262,16 +283,10 @@ internal static class Program
         new("object-missing-member-separator", "{ x: T y: U }", CaseMode.Diagnostic),
         new("mapped-missing-value-type", "{ [K in keyof T]: }", CaseMode.Diagnostic),
         new("parenthesized-name-not-type", "(x: T)", CaseMode.Diagnostic),
-        new("unsupported-template-type", "`a${string}b`", CaseMode.Unsupported, Kind.TemplateLiteralType),
-        new("unsupported-import-attributes", "import(\"x\", { with: { type: \"json\" } })", CaseMode.Unsupported, Kind.ImportType),
-        new("unsupported-computed-property", "{ [foo]: T }", CaseMode.Unsupported, Kind.TypeLiteral),
-        new("unsupported-property-initializer", "{ x: T = 1 }", CaseMode.Unsupported, Kind.TypeLiteral),
-        new("unsupported-parameter-initializer", "(x: T = 1) => U", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-object-binding-parameter", "({ x }: T) => U", CaseMode.Unsupported, Kind.FunctionType),
-        new("unsupported-array-binding-parameter", "([x]: T) => U", CaseMode.Unsupported, Kind.FunctionType),
+        new("import-type-assert-diagnostic", "import(\"x\", { assert: { type: \"json\" } })", CaseMode.Diagnostic),
+        new("template-type-unclosed-span", "`a${string", CaseMode.Diagnostic),
         new("parenthesized-parameter-decorator-shape", "(@dec x: T) => U", CaseMode.Diagnostic),
-        new("unsupported-accessor-body", "{ get x() { return 1; } }", CaseMode.Unsupported, Kind.TypeLiteral),
-        new("unsupported-expression-constraint", "<T extends +1>(x: T) => T", CaseMode.Unsupported, Kind.FunctionType),
+        new("unsupported-constructor-parameter-decorator", "new (@dec x: T) => U", CaseMode.Unsupported, Kind.ConstructorType),
     ];
 
     public static async Task<int> Main(string[] args)
@@ -305,24 +320,7 @@ internal static class Program
                         Require(oracle.Diagnostics.Count == 0, $"{testCase.Name}: Go reported diagnostics for valid case.");
                         Require(oracle.State.ParentsValid, $"{testCase.Name}: Go parent validation failed.");
                         RequireJsonEqual(oracle.Node, actual.Node, $"{testCase.Name} AST");
-                        StateSnapshot expectedState = oracle.State;
-                        StateSnapshot actualState = actual.State!;
-                        if (testCase.ExpectedDiscardedNodeCount != 0
-                            || testCase.ExpectedDiscardedIdentifierCount != 0
-                            || testCase.ExpectedDiscardedTextCount != 0)
-                        {
-                            Require(
-                                oracle.State.NodeCount - actualState.NodeCount == testCase.ExpectedDiscardedNodeCount
-                                && oracle.State.IdentifierCount - actualState.IdentifierCount == testCase.ExpectedDiscardedIdentifierCount
-                                && oracle.State.TextCount - actualState.TextCount == testCase.ExpectedDiscardedTextCount,
-                                $"{testCase.Name}: speculative binding-pattern counter delta changed, "
-                                + $"Go nodes={oracle.State.NodeCount}/ids={oracle.State.IdentifierCount}/texts={oracle.State.TextCount}, "
-                                + $"C# nodes={actualState.NodeCount}/ids={actualState.IdentifierCount}/texts={actualState.TextCount}.");
-                            expectedState = WithoutFactoryAndIdentifierCounts(oracle.State);
-                            actualState = WithoutFactoryAndIdentifierCounts(actualState);
-                        }
-
-                        RequireJsonEqual(expectedState, actualState, $"{testCase.Name} parser state");
+                        RequireJsonEqual(oracle.State, actual.State, $"{testCase.Name} parser state");
                         validCount++;
                         break;
 
@@ -515,10 +513,9 @@ internal static class Program
             var parser = new Parser();
             parser.InitializeState(testCase.Source, ScriptKind.TS);
             parser.ContextFlags = (NodeFlags)testCase.ContextFlags;
-            if (testCase.UseLiteralInitializerHook)
-            {
-                parser.ParseAssignmentExpressionOrHigherHook = () => parser.ParseLiteralExpression();
-            }
+            // Mirror production Parser.Entry hook wiring needed by template types and computed binding names.
+            parser.ParseTypeHook = parser.ParseType;
+            parser.ParsePropertyNameHook = parser.ParsePropertyName;
             parser.NextToken();
             Node node = parser.ParseType();
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
@@ -597,27 +594,6 @@ internal static class Program
         return count;
     }
 
-    private static StateSnapshot WithoutFactoryAndIdentifierCounts(StateSnapshot source)
-    {
-        return new StateSnapshot
-        {
-            Token = source.Token,
-            ScannerTokenStart = source.ScannerTokenStart,
-            ScannerTokenEnd = source.ScannerTokenEnd,
-            ScannerTokenFullStart = source.ScannerTokenFullStart,
-            TokenFlags = source.TokenFlags,
-            SourceFlags = source.SourceFlags,
-            ContextFlags = source.ContextFlags,
-            HasParseError = source.HasParseError,
-            StatementHasAwaitIdentifier = source.StatementHasAwaitIdentifier,
-            IdentifierCount = 0,
-            NodeCount = 0,
-            TextCount = 0,
-            TreeCount = source.TreeCount,
-            ParentsValid = source.ParentsValid,
-        };
-    }
-
     private static NodeSnapshot SnapshotNode(Node node)
     {
         var result = new NodeSnapshot
@@ -664,6 +640,60 @@ internal static class Program
                 result.TokenFlags = (long)data.TokenFlags;
                 result.TemplateFlags = (long)data.TemplateFlags;
                 result.RawText = data.RawText;
+                break;
+            }
+            case Kind.TemplateHead:
+            {
+                var data = (TemplateHead)node;
+                result.Text = data.Text;
+                result.TemplateFlags = (long)data.TemplateFlags;
+                result.RawText = data.RawText;
+                break;
+            }
+            case Kind.TemplateMiddle:
+            {
+                var data = (TemplateMiddle)node;
+                result.Text = data.Text;
+                result.TemplateFlags = (long)data.TemplateFlags;
+                result.RawText = data.RawText;
+                break;
+            }
+            case Kind.TemplateTail:
+            {
+                var data = (TemplateTail)node;
+                result.Text = data.Text;
+                result.TemplateFlags = (long)data.TemplateFlags;
+                result.RawText = data.RawText;
+                break;
+            }
+            case Kind.TemplateLiteralType:
+            {
+                var data = (TemplateLiteralTypeNode)node;
+                result.Head = SnapshotOptionalNode(data.Head);
+                result.TemplateSpans = SnapshotList(data.TemplateSpans);
+                break;
+            }
+            case Kind.TemplateLiteralTypeSpan:
+            {
+                var data = (TemplateLiteralTypeSpan)node;
+                result.Type = SnapshotOptionalNode(data.Type);
+                result.Literal = SnapshotOptionalNode(data.Literal);
+                break;
+            }
+            case Kind.ComputedPropertyName:
+                result.Expression = SnapshotOptionalNode(((ComputedPropertyName)node).Expression);
+                break;
+            case Kind.ArrayBindingPattern:
+            case Kind.ObjectBindingPattern:
+                result.Elements = SnapshotList(((BindingPattern)node).Elements);
+                break;
+            case Kind.BindingElement:
+            {
+                var data = (BindingElement)node;
+                result.DotDotDotToken = SnapshotOptionalNode(data.DotDotDotToken);
+                result.PropertyName = SnapshotOptionalNode(data.PropertyName);
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.Initializer = SnapshotOptionalNode(data.Initializer);
                 break;
             }
             case Kind.QualifiedName:
@@ -899,6 +929,21 @@ internal static class Program
                 result.TypeArguments = SnapshotList(data.TypeArguments);
                 break;
             }
+            case Kind.ImportAttribute:
+            {
+                var data = (ImportAttribute)node;
+                result.Name = SnapshotOptionalNode(data.Name);
+                result.Initializer = SnapshotOptionalNode(data.Value);
+                break;
+            }
+            case Kind.ImportAttributes:
+            {
+                var data = (ImportAttributes)node;
+                result.SyntaxToken = (int)(short)data.Token;
+                result.AttributeNodes = SnapshotList(data.Attributes);
+                result.MultiLine = data.MultiLine;
+                break;
+            }
             default:
             {
                 List<NodeSnapshot>? children = null;
@@ -1032,6 +1077,7 @@ internal static class Program
         public ListSnapshot? TypeArguments { get; set; }
         public ListSnapshot? TypeParameters { get; set; }
         public ListSnapshot? Parameters { get; set; }
+        public NodeSnapshot? PropertyName { get; set; }
         public NodeSnapshot? Literal { get; set; }
         public NodeSnapshot? Initializer { get; set; }
         public NodeSnapshot? ElementType { get; set; }
@@ -1061,12 +1107,17 @@ internal static class Program
         public NodeSnapshot? ParameterName { get; set; }
         public NodeSnapshot? ExprName { get; set; }
         public ListSnapshot? Elements { get; set; }
+        public NodeSnapshot? Head { get; set; }
+        public ListSnapshot? TemplateSpans { get; set; }
         public NodeSnapshot? DotDotDotToken { get; set; }
         public NodeSnapshot? QuestionToken { get; set; }
         public bool? IsTypeOf { get; set; }
         public NodeSnapshot? Argument { get; set; }
         public NodeSnapshot? Attributes { get; set; }
+        public ListSnapshot? AttributeNodes { get; set; }
         public NodeSnapshot? Qualifier { get; set; }
+        public int? SyntaxToken { get; set; }
+        public bool? MultiLine { get; set; }
         public List<NodeSnapshot>? Children { get; set; }
     }
 }

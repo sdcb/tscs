@@ -46,6 +46,7 @@ type oracleNode struct {
 	TypeArguments *oracleList     `json:"typeArguments"`
 	TypeParameters *oracleList    `json:"typeParameters"`
 	Parameters    *oracleList     `json:"parameters"`
+	PropertyName  *oracleNode     `json:"propertyName"`
 	Literal       *oracleNode     `json:"literal"`
 	Initializer   *oracleNode     `json:"initializer"`
 	ElementType   *oracleNode     `json:"elementType"`
@@ -75,12 +76,17 @@ type oracleNode struct {
 	ParameterName *oracleNode     `json:"parameterName"`
 	ExprName      *oracleNode     `json:"exprName"`
 	Elements      *oracleList     `json:"elements"`
+	Head          *oracleNode     `json:"head"`
+	TemplateSpans *oracleList     `json:"templateSpans"`
 	DotDotDotToken *oracleNode    `json:"dotDotDotToken"`
 	QuestionToken *oracleNode     `json:"questionToken"`
 	IsTypeOf      *bool           `json:"isTypeOf"`
 	Argument      *oracleNode     `json:"argument"`
 	Attributes    *oracleNode     `json:"attributes"`
+	AttributeNodes *oracleList    `json:"attributeNodes"`
 	Qualifier     *oracleNode     `json:"qualifier"`
+	SyntaxToken   *int            `json:"syntaxToken"`
+	MultiLine     *bool           `json:"multiLine"`
 	Children      []*oracleNode   `json:"children"`
 }
 
@@ -244,6 +250,41 @@ func snapNode(node *ast.Node) *oracleNode {
 		result.TokenFlags = int64Pointer(int64(data.TokenFlags))
 		result.TemplateFlags = int64Pointer(int64(data.TemplateFlags))
 		result.RawText = stringPointer(data.RawText)
+	case ast.KindTemplateHead:
+		data := node.AsTemplateHead()
+		result.Text = stringPointer(data.Text)
+		result.TemplateFlags = int64Pointer(int64(data.TemplateFlags))
+		result.RawText = stringPointer(data.RawText)
+	case ast.KindTemplateMiddle:
+		data := node.AsTemplateMiddle()
+		result.Text = stringPointer(data.Text)
+		result.TemplateFlags = int64Pointer(int64(data.TemplateFlags))
+		result.RawText = stringPointer(data.RawText)
+	case ast.KindTemplateTail:
+		data := node.AsTemplateTail()
+		result.Text = stringPointer(data.Text)
+		result.TemplateFlags = int64Pointer(int64(data.TemplateFlags))
+		result.RawText = stringPointer(data.RawText)
+	case ast.KindTemplateLiteralType:
+		data := node.AsTemplateLiteralTypeNode()
+		result.Head = snapNode(data.Head)
+		result.TemplateSpans = snapNodeList(data.TemplateSpans)
+	case ast.KindTemplateLiteralTypeSpan:
+		data := node.AsTemplateLiteralTypeSpan()
+		result.Type = snapNode(data.Type)
+		result.Literal = snapNode(data.Literal)
+	case ast.KindComputedPropertyName:
+		data := node.AsComputedPropertyName()
+		result.Expression = snapNode(data.Expression)
+	case ast.KindArrayBindingPattern, ast.KindObjectBindingPattern:
+		data := node.AsBindingPattern()
+		result.Elements = snapNodeList(data.Elements)
+	case ast.KindBindingElement:
+		data := node.AsBindingElement()
+		result.DotDotDotToken = snapNode(data.DotDotDotToken)
+		result.PropertyName = snapNode(data.PropertyName)
+		result.Name = snapNode(data.Name())
+		result.Initializer = snapNode(data.Initializer)
 	case ast.KindQualifiedName:
 		data := node.AsQualifiedName()
 		result.Left = snapNode(data.Left)
@@ -411,6 +452,16 @@ func snapNode(node *ast.Node) *oracleNode {
 		result.Attributes = snapNode(data.Attributes)
 		result.Qualifier = snapNode(data.Qualifier)
 		result.TypeArguments = snapNodeList(data.TypeArguments)
+	case ast.KindImportAttribute:
+		data := node.AsImportAttribute()
+		result.Name = snapNode(data.Name())
+		result.Initializer = snapNode(data.Value)
+	case ast.KindImportAttributes:
+		data := node.AsImportAttributes()
+		syntaxToken := int(data.Token)
+		result.SyntaxToken = &syntaxToken
+		result.AttributeNodes = snapNodeList(data.Attributes)
+		result.MultiLine = boolPointer(data.MultiLine)
 	default:
 		node.ForEachChild(func(child *ast.Node) bool {
 			result.Children = append(result.Children, snapNode(child))

@@ -2,7 +2,7 @@
 
 This verifier compiles the real `TypeScriptCS.Core` project with `Parser/Parser.Types.cs` and compares `Parser.ParseType()` with the read-only Microsoft TypeScript v7.1.2 Go parser at commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`.
 
-Type parsing reuses the mainline `Parser.Lists.cs` implementations of `ParseBracketedList`, `IsStartOfType`, `NextTokenIsNumericOrBigIntLiteral`, `NextIsParenthesizedOrFunctionType`, and `IsStartOfParameter`, plus the mainline `Parser.Modifiers.cs` implementation of `ParseModifiers` for speculative parameter-start lookahead. Those implementations match the corresponding Go functions in `internal/parser/parser.go`.
+Type parsing uses the mainline production implementations for list parsing and type-start lookahead (`Parser.Lists.cs`), modifiers and constructor-type modifiers (`Parser.Modifiers.cs`), right-side-of-dot names (`Parser.NodeParsing.cs`), binding patterns (`Parser.BindingPatterns.cs`), assignment and computed-name expressions (`Parser.Assignment.cs` and `Parser.Primary.cs`), function blocks (`Parser.Functions.cs`), templates (`Parser.Templates.cs`), JSDoc attachment (`Parser.Source.cs`), and JavaScript syntax diagnostics (`Parser.JSSyntax.cs`). The verifier mirrors `Parser.Entry` by assigning `ParseTypeHook` and `ParsePropertyNameHook` to the real production methods before invoking `ParseType()` directly.
 
 The project builds `ParseTypesVerifier` with its own exact `InternalsVisibleTo` entry in `src/TypeScriptCS.Core/VerificationAccess.cs`. At runtime, the verifier creates a uniquely named temporary directory and runs `go test` with a read-only Go overlay: the upstream `parser_test.go` is hidden and `type_oracle_test.go` is added as an in-package test. Nothing is written under the upstream source tree.
 
@@ -11,16 +11,15 @@ Comparisons cover:
 - Simple, qualified, and generic type references, including nested names and type arguments.
 - All keyword type nodes, literal types (including negative numbers and bigints), arrays, and indexed-access types.
 - Union and intersection precedence, leading operators, conditional types, type operators, infer constraints, predicates, `this` types, and type queries.
-- Function and constructor types with type parameters, variance/const modifiers, constraints and defaults, modifiers, `this`, optional, rest, and untyped parameters, return predicates, and JSDoc flags. Literal parameter initializers exercise the mainline `ParseAssignmentExpressionOrHigherHook` seam.
-- Object type literals with properties, methods, call/construct signatures, index signatures, getters/setters, ASI and trailing separators, JSDoc flags, and nested combinations with functions, tuples, unions, and arrays. Literal property initializers exercise the same assignment-expression hook seam.
+- Function and constructor types with type parameters, variance/const modifiers, type and expression constraints, defaults, modifiers, `this`, optional, rest, untyped, and destructured parameters, expression initializers, return predicates, and JSDoc flags.
+- Object type literals with properties, methods, call/construct signatures, index signatures, getters/setters, computed property names, accessor bodies, expression initializers, ASI and trailing separators, JSDoc flags, and nested combinations with functions, tuples, unions, and arrays.
 - Mapped types with readonly/optional modifiers, key remapping via `as`, missing value annotations, extra members, and nested type forms.
-- Tuples with empty, trailing-comma, optional, rest, named, function, object, and mapped element types.
-- Import types without attribute clauses.
+- Tuples with empty, trailing-comma, optional, rest, named, function, object, and mapped element types. Speculative parenthesized tuple binding patterns use the production binding-pattern parser, so discarded node and identifier counts now match Go strictly.
+- Template literal types with unions, multiple and nested spans, conditional types, and function types.
+- Import types with `with` attribute clauses, quoted and unquoted names, multiple attributes, qualifiers, type arguments, and `typeof import(...)`.
 - UTF-8 byte ranges, node flags, token/template flags, list ranges, parser/factory state, identifier and node counts, and child-parent reference identity.
-- First reported diagnostic code and UTF-8 range for malformed inputs.
-- Explicit `NotSupportedException` boundaries for template literal types, import-type attributes, computed property names, initializer expressions when the assignment hook is absent, destructuring parameters, accessor bodies in type members, and expression constraints in type parameter lists; the Go oracle confirms those boundary inputs parse successfully upstream.
-
-One narrow boundary remains for parenthesized tuple-like types such as `([A, B])`: upstream speculatively parses the leading bracketed shape as a binding pattern and leaves its discarded factory and identifier counters incremented. Until the shared binding-pattern parser is integrated, the type-slice probe skips that shape without creating discarded nodes. The verifier checks the returned AST, offsets, flags, parents, and token state exactly, and separately checks the documented counter delta (`+5` nodes, `+2` identifiers, `+2` texts for the explicit fixture).
+- First reported diagnostic code and UTF-8 range for malformed input, including import assertions, template spans, type parameters, object members, mapped types, and parameter lists.
+- One explicit `NotSupportedException` boundary for constructor-type parameter decorators because the shared modifier slice does not yet integrate decorator expressions; the Go oracle confirms that fixture parses upstream.
 
 From the repository root, with the read-only upstream mirrored at `.reference/TypeScript/tsc/internal`:
 
