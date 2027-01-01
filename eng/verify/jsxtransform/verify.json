@@ -1,0 +1,32 @@
+{
+  "assemblyName": "JsxTransformVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/subtreefacts.go",
+    "ast/utilities.go",
+    "core/compileroptions.go",
+    "core/options_generated.go",
+    "parser/parser.go",
+    "printer/emitcontext.go",
+    "printer/emitflags.go",
+    "printer/emitresolver.go",
+    "printer/factory.go",
+    "printer/printer.go",
+    "scanner/scanner.go",
+    "stringutil/util.go",
+    "transformers/chain.go",
+    "transformers/transformer.go",
+    "transformers/jsxtransforms/jsx.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
