@@ -29,73 +29,88 @@ func (m *multiFlag) Set(value string) error {
 }
 
 type groupStats struct {
-	Label            string
-	Kind             string
-	Entries          []manifestEntry
-	Files            int64
-	Passed           int64
-	Mismatched       int64
-	ProbeFailures    int64
-	Timeouts         int64
-	Crashes          int64
-	ProtocolFailures int64
-	ProbeErrors      int64
-	GoSucceeded      int64
-	CSharpSucceeded  int64
-	SourceSymbols    int64
-	Nodes            int64
-	Tables           int64
-	SymbolRecords    int64
-	Diagnostics      int64
+	Label                 string
+	Kind                  string
+	Entries               []manifestEntry
+	Files                 int64
+	Passed                int64
+	Mismatched            int64
+	ProbeFailures         int64
+	Timeouts              int64
+	Crashes               int64
+	ProtocolFailures      int64
+	ProbeErrors           int64
+	GoSucceeded           int64
+	CSharpSucceeded       int64
+	SourceSymbols         int64
+	Nodes                 int64
+	Tables                int64
+	SymbolRecords         int64
+	Diagnostics           int64
+	ExternalNodes         int64
+	Flows                 int64
+	FlowSlots             int64
+	ModuleAugmentations   int64
+	PatternAmbientModules int64
 }
 
 type jsonGroupSummary struct {
-	Label            string `json:"label"`
-	Kind             string `json:"kind"`
-	Files            int64  `json:"files"`
-	Passed           int64  `json:"passed"`
-	Mismatched       int64  `json:"mismatched"`
-	ProbeFailures    int64  `json:"probeFailures"`
-	Failed           int64  `json:"failed"`
-	Timeouts         int64  `json:"timeouts"`
-	Crashes          int64  `json:"crashes"`
-	ProtocolFailures int64  `json:"protocolFailures"`
-	ProbeErrors      int64  `json:"probeErrors"`
-	GoSucceeded      int64  `json:"goSucceeded"`
-	CSharpSucceeded  int64  `json:"csharpSucceeded"`
-	SourceSymbols    int64  `json:"sourceSymbols"`
-	Nodes            int64  `json:"nodes"`
-	Tables           int64  `json:"tables"`
-	SymbolRecords    int64  `json:"symbolRecords"`
-	Diagnostics      int64  `json:"diagnostics"`
+	Label                 string `json:"label"`
+	Kind                  string `json:"kind"`
+	Files                 int64  `json:"files"`
+	Passed                int64  `json:"passed"`
+	Mismatched            int64  `json:"mismatched"`
+	ProbeFailures         int64  `json:"probeFailures"`
+	Failed                int64  `json:"failed"`
+	Timeouts              int64  `json:"timeouts"`
+	Crashes               int64  `json:"crashes"`
+	ProtocolFailures      int64  `json:"protocolFailures"`
+	ProbeErrors           int64  `json:"probeErrors"`
+	GoSucceeded           int64  `json:"goSucceeded"`
+	CSharpSucceeded       int64  `json:"csharpSucceeded"`
+	SourceSymbols         int64  `json:"sourceSymbols"`
+	Nodes                 int64  `json:"nodes"`
+	Tables                int64  `json:"tables"`
+	SymbolRecords         int64  `json:"symbolRecords"`
+	Diagnostics           int64  `json:"diagnostics"`
+	ExternalNodes         int64  `json:"externalNodes"`
+	Flows                 int64  `json:"flows"`
+	FlowSlots             int64  `json:"flowSlots"`
+	ModuleAugmentations   int64  `json:"moduleAugmentations"`
+	PatternAmbientModules int64  `json:"patternAmbientModules"`
 }
 
 type jsonSummary struct {
-	SchemaVersion    int                `json:"schemaVersion"`
-	Mode             string             `json:"mode"`
-	TimeoutMillis    int64              `json:"timeoutMilliseconds"`
-	Groups           []jsonGroupSummary `json:"groups"`
-	Files            int64              `json:"files"`
-	Passed           int64              `json:"passed"`
-	Mismatched       int64              `json:"mismatched"`
-	ProbeFailures    int64              `json:"probeFailures"`
-	Failed           int64              `json:"failed"`
-	Timeouts         int64              `json:"timeouts"`
-	Crashes          int64              `json:"crashes"`
-	ProtocolFailures int64              `json:"protocolFailures"`
-	ProbeErrors      int64              `json:"probeErrors"`
-	GoSucceeded      int64              `json:"goSucceeded"`
-	CSharpSucceeded  int64              `json:"csharpSucceeded"`
-	SourceSymbols    int64              `json:"sourceSymbols"`
-	Nodes            int64              `json:"nodes"`
-	Tables           int64              `json:"tables"`
-	SymbolRecords    int64              `json:"symbolRecords"`
-	Diagnostics      int64              `json:"diagnostics"`
-	DetailsPrinted   int                `json:"detailsPrinted"`
-	Stopped          bool               `json:"stopped"`
-	MismatchFields   map[string]int64   `json:"mismatchFields"`
-	FailureClasses   map[string]int64   `json:"failureClasses"`
-	ElapsedMillis    int64              `json:"elapsedMilliseconds"`
+	SchemaVersion         int                `json:"schemaVersion"`
+	Mode                  string             `json:"mode"`
+	TimeoutMillis         int64              `json:"timeoutMilliseconds"`
+	Groups                []jsonGroupSummary `json:"groups"`
+	Files                 int64              `json:"files"`
+	Passed                int64              `json:"passed"`
+	Mismatched            int64              `json:"mismatched"`
+	ProbeFailures         int64              `json:"probeFailures"`
+	Failed                int64              `json:"failed"`
+	Timeouts              int64              `json:"timeouts"`
+	Crashes               int64              `json:"crashes"`
+	ProtocolFailures      int64              `json:"protocolFailures"`
+	ProbeErrors           int64              `json:"probeErrors"`
+	GoSucceeded           int64              `json:"goSucceeded"`
+	CSharpSucceeded       int64              `json:"csharpSucceeded"`
+	SourceSymbols         int64              `json:"sourceSymbols"`
+	Nodes                 int64              `json:"nodes"`
+	Tables                int64              `json:"tables"`
+	SymbolRecords         int64              `json:"symbolRecords"`
+	Diagnostics           int64              `json:"diagnostics"`
+	ExternalNodes         int64              `json:"externalNodes"`
+	Flows                 int64              `json:"flows"`
+	FlowSlots             int64              `json:"flowSlots"`
+	ModuleAugmentations   int64              `json:"moduleAugmentations"`
+	PatternAmbientModules int64              `json:"patternAmbientModules"`
+	DetailsPrinted        int                `json:"detailsPrinted"`
+	Stopped               bool               `json:"stopped"`
+	MismatchFields        map[string]int64   `json:"mismatchFields"`
+	FailureClasses        map[string]int64   `json:"failureClasses"`
+	ElapsedMillis         int64              `json:"elapsedMilliseconds"`
 }
 
 func main() {
@@ -247,6 +262,11 @@ func run() int {
 	var totalTables int64
 	var totalSymbolRecords int64
 	var totalDiagnostics int64
+	var totalExternalNodes int64
+	var totalFlows int64
+	var totalFlowSlots int64
+	var totalModuleAugmentations int64
+	var totalPatternAmbientModules int64
 	failuresPrinted := 0
 	stopped := false
 
@@ -267,6 +287,16 @@ func run() int {
 			totalSymbolRecords += int64(outcome.Go.SymbolRecordCount)
 			group.Diagnostics += int64(outcome.Go.DiagnosticCount)
 			totalDiagnostics += int64(outcome.Go.DiagnosticCount)
+			group.ExternalNodes += int64(outcome.Go.ExternalNodeCount)
+			totalExternalNodes += int64(outcome.Go.ExternalNodeCount)
+			group.Flows += int64(outcome.Go.FlowCount)
+			totalFlows += int64(outcome.Go.FlowCount)
+			group.FlowSlots += int64(outcome.Go.FlowSlotCount)
+			totalFlowSlots += int64(outcome.Go.FlowSlotCount)
+			group.ModuleAugmentations += int64(outcome.Go.ModuleAugmentationCount)
+			totalModuleAugmentations += int64(outcome.Go.ModuleAugmentationCount)
+			group.PatternAmbientModules += int64(outcome.Go.PatternAmbientModuleCount)
+			totalPatternAmbientModules += int64(outcome.Go.PatternAmbientModuleCount)
 		}
 		if outcome.CSharp != nil && outcome.CSharp.Status == "ok" {
 			group.CSharpSucceeded++
@@ -392,7 +422,7 @@ func run() int {
 	totalFailed := totalMismatched + totalProbeFailures
 	groupSummaries := make([]jsonGroupSummary, len(groups))
 	for index, group := range groups {
-		fmt.Printf("GROUP %s kind=%s files=%d passed=%d mismatched=%d probeFailures=%d failed=%d timeouts=%d crashes=%d protocolFailures=%d probeErrors=%d goOk=%d csharpOk=%d nodes=%d tables=%d symbols=%d diagnostics=%d\n",
+		fmt.Printf("GROUP %s kind=%s files=%d passed=%d mismatched=%d probeFailures=%d failed=%d timeouts=%d crashes=%d protocolFailures=%d probeErrors=%d goOk=%d csharpOk=%d nodes=%d tables=%d symbols=%d diagnostics=%d externalNodes=%d flows=%d flowSlots=%d moduleAugmentations=%d patternAmbientModules=%d\n",
 			group.Label,
 			group.Kind,
 			group.Files,
@@ -410,26 +440,36 @@ func run() int {
 			group.Tables,
 			group.SymbolRecords,
 			group.Diagnostics,
+			group.ExternalNodes,
+			group.Flows,
+			group.FlowSlots,
+			group.ModuleAugmentations,
+			group.PatternAmbientModules,
 		)
 		groupSummaries[index] = jsonGroupSummary{
-			Label:            group.Label,
-			Kind:             group.Kind,
-			Files:            group.Files,
-			Passed:           group.Passed,
-			Mismatched:       group.Mismatched,
-			ProbeFailures:    group.ProbeFailures,
-			Failed:           group.Mismatched + group.ProbeFailures,
-			Timeouts:         group.Timeouts,
-			Crashes:          group.Crashes,
-			ProtocolFailures: group.ProtocolFailures,
-			ProbeErrors:      group.ProbeErrors,
-			GoSucceeded:      group.GoSucceeded,
-			CSharpSucceeded:  group.CSharpSucceeded,
-			SourceSymbols:    group.SourceSymbols,
-			Nodes:            group.Nodes,
-			Tables:           group.Tables,
-			SymbolRecords:    group.SymbolRecords,
-			Diagnostics:      group.Diagnostics,
+			Label:                 group.Label,
+			Kind:                  group.Kind,
+			Files:                 group.Files,
+			Passed:                group.Passed,
+			Mismatched:            group.Mismatched,
+			ProbeFailures:         group.ProbeFailures,
+			Failed:                group.Mismatched + group.ProbeFailures,
+			Timeouts:              group.Timeouts,
+			Crashes:               group.Crashes,
+			ProtocolFailures:      group.ProtocolFailures,
+			ProbeErrors:           group.ProbeErrors,
+			GoSucceeded:           group.GoSucceeded,
+			CSharpSucceeded:       group.CSharpSucceeded,
+			SourceSymbols:         group.SourceSymbols,
+			Nodes:                 group.Nodes,
+			Tables:                group.Tables,
+			SymbolRecords:         group.SymbolRecords,
+			Diagnostics:           group.Diagnostics,
+			ExternalNodes:         group.ExternalNodes,
+			Flows:                 group.Flows,
+			FlowSlots:             group.FlowSlots,
+			ModuleAugmentations:   group.ModuleAugmentations,
+			PatternAmbientModules: group.PatternAmbientModules,
 		}
 	}
 	if len(cfg.fieldCounts) > 0 {
@@ -443,7 +483,7 @@ func run() int {
 		stoppedSuffix = " stopped=true"
 	}
 	elapsed := time.Since(started)
-	fmt.Printf("SUMMARY mode=compare files=%d passed=%d mismatched=%d probeFailures=%d failed=%d timeouts=%d crashes=%d protocolFailures=%d probeErrors=%d goOk=%d csharpOk=%d nodes=%d tables=%d symbols=%d diagnostics=%d detailsPrinted=%d elapsed=%s%s\n",
+	fmt.Printf("SUMMARY mode=compare files=%d passed=%d mismatched=%d probeFailures=%d failed=%d timeouts=%d crashes=%d protocolFailures=%d probeErrors=%d goOk=%d csharpOk=%d nodes=%d tables=%d symbols=%d diagnostics=%d externalNodes=%d flows=%d flowSlots=%d moduleAugmentations=%d patternAmbientModules=%d detailsPrinted=%d elapsed=%s%s\n",
 		totalFiles,
 		totalPassed,
 		totalMismatched,
@@ -459,6 +499,11 @@ func run() int {
 		totalTables,
 		totalSymbolRecords,
 		totalDiagnostics,
+		totalExternalNodes,
+		totalFlows,
+		totalFlowSlots,
+		totalModuleAugmentations,
+		totalPatternAmbientModules,
 		failuresPrinted,
 		elapsed.Round(time.Millisecond),
 		stoppedSuffix,
@@ -469,31 +514,36 @@ func run() int {
 			return 2
 		}
 		summary := jsonSummary{
-			SchemaVersion:    1,
-			Mode:             "compare",
-			TimeoutMillis:    timeout.Milliseconds(),
-			Groups:           groupSummaries,
-			Files:            totalFiles,
-			Passed:           totalPassed,
-			Mismatched:       totalMismatched,
-			ProbeFailures:    totalProbeFailures,
-			Failed:           totalFailed,
-			Timeouts:         totalTimeouts,
-			Crashes:          totalCrashes,
-			ProtocolFailures: totalProtocolFailures,
-			ProbeErrors:      totalProbeErrors,
-			GoSucceeded:      totalGoSucceeded,
-			CSharpSucceeded:  totalCSharpSucceeded,
-			SourceSymbols:    totalSourceSymbols,
-			Nodes:            totalNodes,
-			Tables:           totalTables,
-			SymbolRecords:    totalSymbolRecords,
-			Diagnostics:      totalDiagnostics,
-			DetailsPrinted:   failuresPrinted,
-			Stopped:          stopped,
-			MismatchFields:   cfg.fieldCounts,
-			FailureClasses:   cfg.classCounts,
-			ElapsedMillis:    elapsed.Milliseconds(),
+			SchemaVersion:         1,
+			Mode:                  "compare",
+			TimeoutMillis:         timeout.Milliseconds(),
+			Groups:                groupSummaries,
+			Files:                 totalFiles,
+			Passed:                totalPassed,
+			Mismatched:            totalMismatched,
+			ProbeFailures:         totalProbeFailures,
+			Failed:                totalFailed,
+			Timeouts:              totalTimeouts,
+			Crashes:               totalCrashes,
+			ProtocolFailures:      totalProtocolFailures,
+			ProbeErrors:           totalProbeErrors,
+			GoSucceeded:           totalGoSucceeded,
+			CSharpSucceeded:       totalCSharpSucceeded,
+			SourceSymbols:         totalSourceSymbols,
+			Nodes:                 totalNodes,
+			Tables:                totalTables,
+			SymbolRecords:         totalSymbolRecords,
+			Diagnostics:           totalDiagnostics,
+			ExternalNodes:         totalExternalNodes,
+			Flows:                 totalFlows,
+			FlowSlots:             totalFlowSlots,
+			ModuleAugmentations:   totalModuleAugmentations,
+			PatternAmbientModules: totalPatternAmbientModules,
+			DetailsPrinted:        failuresPrinted,
+			Stopped:               stopped,
+			MismatchFields:        cfg.fieldCounts,
+			FailureClasses:        cfg.classCounts,
+			ElapsedMillis:         elapsed.Milliseconds(),
 		}
 		encoded, err := json.MarshalIndent(summary, "", "  ")
 		if err != nil {

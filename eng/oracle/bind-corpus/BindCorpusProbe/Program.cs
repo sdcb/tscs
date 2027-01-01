@@ -21,6 +21,7 @@ namespace BindCorpusProbe;
 
 internal static class Program
 {
+    private const int ProbeSchemaVersion = 3;
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private static int Main()
@@ -140,11 +141,78 @@ internal static class Program
         return WriteJson(writer =>
         {
             writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", ProbeSchemaVersion);
             writer.WriteNumber("id", id);
             writer.WriteBoolean("ok", true);
+            writer.WriteBoolean("isBound", snapshot.IsBound);
             writer.WriteNumber("scriptKind", snapshot.ScriptKind);
             writer.WriteNumber("symbolCount", snapshot.SymbolCount);
             WriteNullableNumber(writer, "globalExports", snapshot.GlobalExports);
+            WriteNullableNumber(writer, "sourceSymbol", snapshot.SourceSymbol);
+            WriteNullableNumber(writer, "sourceLocals", snapshot.SourceLocals);
+            writer.WritePropertyName("externalModuleIndicator");
+            WriteNodeDescriptor(writer, snapshot.ExternalModuleIndicator);
+            writer.WritePropertyName("commonJSModuleIndicator");
+            WriteNodeDescriptor(writer, snapshot.CommonJSModuleIndicator);
+            if (snapshot.ModuleAugmentations is null)
+            {
+                writer.WriteNull("moduleAugmentations");
+            }
+            else
+            {
+                writer.WriteStartArray("moduleAugmentations");
+                foreach (ModuleAugmentationRecord augmentation in snapshot.ModuleAugmentations)
+                {
+                    writer.WriteStartObject();
+                    writer.WritePropertyName("node");
+                    WriteNodeDescriptor(writer, augmentation.Node);
+                    writer.WriteString("text", augmentation.Text);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (snapshot.PatternAmbientModules is null)
+            {
+                writer.WriteNull("patternAmbientModules");
+            }
+            else
+            {
+                writer.WriteStartArray("patternAmbientModules");
+                foreach (PatternAmbientModuleRecord module in snapshot.PatternAmbientModules)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("patternText", module.PatternText);
+                    writer.WriteNumber("starIndex", module.StarIndex);
+                    WriteNullableNumber(writer, "symbol", module.Symbol);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
+            writer.WriteStartArray("externalNodes");
+            foreach (ExternalNodeRecord externalNode in snapshot.ExternalNodes)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("id", externalNode.Id);
+                writer.WriteNumber("kind", externalNode.Kind);
+                writer.WriteString("kindName", externalNode.KindName);
+                writer.WriteNumber("pos", externalNode.Pos);
+                writer.WriteNumber("end", externalNode.End);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+
+            writer.WriteStartArray("flows");
+            foreach (FlowRecord flow in snapshot.Flows)
+            {
+                WriteFlow(writer, flow);
+            }
+
+            writer.WriteEndArray();
 
             writer.WriteStartArray("nodes");
             foreach (NodeRecord node in snapshot.Nodes)
@@ -165,6 +233,16 @@ internal static class Program
                 WriteNullableNumber(writer, "localSymbol", node.LocalSymbol);
                 WriteNullableNumber(writer, "locals", node.Locals);
                 WriteNullableNumber(writer, "nextContainer", node.NextContainer);
+                writer.WritePropertyName("nextContainerNode");
+                WriteNodeDescriptor(writer, node.NextContainerNode);
+                writer.WriteBoolean("flowNodeSlot", node.FlowNodeSlot);
+                WriteNullableNumber(writer, "flowNode", node.FlowNode);
+                writer.WriteBoolean("endFlowNodeSlot", node.EndFlowNodeSlot);
+                WriteNullableNumber(writer, "endFlowNode", node.EndFlowNode);
+                writer.WriteBoolean("returnFlowNodeSlot", node.ReturnFlowNodeSlot);
+                WriteNullableNumber(writer, "returnFlowNode", node.ReturnFlowNode);
+                writer.WriteBoolean("fallthroughFlowNodeSlot", node.FallthroughFlowNodeSlot);
+                WriteNullableNumber(writer, "fallthroughFlowNode", node.FallthroughFlowNode);
                 writer.WriteEndObject();
             }
 
@@ -178,6 +256,10 @@ internal static class Program
                 writer.WriteString("ownerKind", table.OwnerKind);
                 WriteNullableNumber(writer, "ownerOrdinal", table.OwnerOrdinal);
                 WriteNullableNumber(writer, "ownerSymbol", table.OwnerSymbol);
+                writer.WriteBoolean("globalExports", table.GlobalExports);
+                WriteIntList(writer, "nodeOwners", table.NodeOwners);
+                WriteIntList(writer, "memberOwners", table.MemberOwners);
+                WriteIntList(writer, "exportOwners", table.ExportOwners);
                 writer.WriteStartArray("entries");
                 foreach (TableEntryRecord entry in table.Entries)
                 {
@@ -247,6 +329,7 @@ internal static class Program
         }
 
         writer.WriteStartObject();
+        writer.WriteNumber("nodeId", node.NodeId);
         WriteNullableNumber(writer, "nodeOrdinal", node.NodeOrdinal);
         writer.WriteNumber("kind", node.Kind);
         writer.WriteString("kindName", node.KindName);
@@ -265,6 +348,26 @@ internal static class Program
         writer.WriteString("source", diagnostic.Source);
         writer.WriteString("messageKey", diagnostic.MessageKey);
         writer.WriteString("message", diagnostic.Message);
+        writer.WriteString("messageText", diagnostic.MessageText);
+        writer.WritePropertyName("file");
+        WriteNodeDescriptor(writer, diagnostic.File);
+        writer.WriteBoolean("reportsUnnecessary", diagnostic.ReportsUnnecessary);
+        writer.WriteBoolean("reportsDeprecated", diagnostic.ReportsDeprecated);
+        writer.WriteBoolean("skippedOnNoEmit", diagnostic.SkippedOnNoEmit);
+        if (diagnostic.RepopulateInfo is null)
+        {
+            writer.WriteNull("repopulateInfo");
+        }
+        else
+        {
+            writer.WriteStartObject("repopulateInfo");
+            writer.WriteNumber("kind", diagnostic.RepopulateInfo.Kind);
+            writer.WriteString("moduleReference", diagnostic.RepopulateInfo.ModuleReference);
+            writer.WriteNumber("mode", diagnostic.RepopulateInfo.Mode);
+            writer.WriteString("packageName", diagnostic.RepopulateInfo.PackageName);
+            writer.WriteEndObject();
+        }
+
         writer.WriteStartArray("messageArgs");
         foreach (string argument in diagnostic.MessageArgs)
         {
@@ -289,6 +392,48 @@ internal static class Program
         writer.WriteEndObject();
     }
 
+    private static void WriteFlow(Utf8JsonWriter writer, FlowRecord flow)
+    {
+        writer.WriteStartObject();
+        writer.WriteNumber("id", flow.Id);
+        writer.WriteNumber("flags", flow.Flags);
+        writer.WritePropertyName("node");
+        WriteNodeDescriptor(writer, flow.Node);
+        WriteNullableNumber(writer, "antecedent", flow.Antecedent);
+        WriteNullableIntList(writer, "antecedents", flow.Antecedents);
+        writer.WritePropertyName("switchStatement");
+        WriteNodeDescriptor(writer, flow.SwitchStatement);
+        WriteNullableNumber(writer, "clauseStart", flow.ClauseStart);
+        WriteNullableNumber(writer, "clauseEnd", flow.ClauseEnd);
+        WriteNullableNumber(writer, "reduceTarget", flow.ReduceTarget);
+        WriteNullableIntList(writer, "reduceAntecedents", flow.ReduceAntecedents);
+        writer.WriteEndObject();
+    }
+
+    private static void WriteNullableIntList(Utf8JsonWriter writer, string propertyName, List<int?>? values)
+    {
+        if (values is null)
+        {
+            writer.WriteNull(propertyName);
+            return;
+        }
+
+        writer.WriteStartArray(propertyName);
+        foreach (int? value in values)
+        {
+            if (value.HasValue)
+            {
+                writer.WriteNumberValue(value.Value);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+        }
+
+        writer.WriteEndArray();
+    }
+
     private static void WriteNullableNumber(Utf8JsonWriter writer, string propertyName, int? value)
     {
         if (value.HasValue)
@@ -301,11 +446,23 @@ internal static class Program
         }
     }
 
+    private static void WriteIntList(Utf8JsonWriter writer, string propertyName, List<int> values)
+    {
+        writer.WriteStartArray(propertyName);
+        foreach (int value in values)
+        {
+            writer.WriteNumberValue(value);
+        }
+
+        writer.WriteEndArray();
+    }
+
     private static byte[] WriteError(long id, string stage, string errorKind, string? errorType, string message)
     {
         return WriteJson(writer =>
         {
             writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", ProbeSchemaVersion);
             writer.WriteNumber("id", id);
             writer.WriteBoolean("ok", false);
             writer.WriteString("stage", stage);
@@ -332,6 +489,12 @@ internal static class Program
         private readonly SourceFile _source;
         private readonly List<CollectedNode> _collected = [];
         private readonly Dictionary<object, int> _nodeOrdinals = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<object, int> _externalNodeIds = new(ReferenceEqualityComparer.Instance);
+        private readonly List<Node> _externalNodeRefs = [];
+        private readonly List<ExternalNodeRecord> _externalNodes = [];
+        private readonly Dictionary<object, int> _flowIds = new(ReferenceEqualityComparer.Instance);
+        private readonly List<FlowNode> _flowRefs = [];
+        private readonly List<FlowRecord> _flows = [];
         private readonly Dictionary<object, int> _symbolIds = new(ReferenceEqualityComparer.Instance);
         private readonly List<Symbol> _symbolRefs = [];
         private readonly List<SymbolRecord> _symbols = [];
@@ -368,14 +531,67 @@ internal static class Program
                 IExportableBase? exportable = NodeAccessors.ExportableData(node);
                 ILocalsContainerBase? localsContainer = NodeAccessors.LocalsContainerData(node);
                 int? nextContainer = null;
+                NodeDescriptor? nextContainerNode = null;
                 int? locals = null;
                 if (localsContainer is not null)
                 {
                     locals = InternTable(localsContainer.Locals, "locals", index, null);
+                    if (locals is not null)
+                    {
+                        _tables[locals.Value].NodeOwners.Add(index);
+                    }
+
                     if (localsContainer.NextContainer is { } next)
                     {
+                        nextContainerNode = DescribeNode(next);
                         nextContainer = _nodeOrdinals.TryGetValue(next, out int nextOrdinal) ? nextOrdinal : -1;
                     }
+                }
+
+                bool flowNodeSlot = false;
+                int? flowNode = null;
+                if (NodeAccessors.FlowNodeData(node) is { } flowData)
+                {
+                    flowNodeSlot = true;
+                    flowNode = InternFlow(flowData.FlowNode);
+                }
+
+                bool endFlowNodeSlot = false;
+                int? endFlowNode = null;
+                if (NodeAccessors.BodyData(node) is { } bodyData)
+                {
+                    endFlowNodeSlot = true;
+                    endFlowNode = InternFlow(bodyData.EndFlowNode);
+                }
+
+                bool returnFlowNodeSlot = false;
+                int? returnFlowNode = null;
+                switch (node)
+                {
+                    case ConstructorDeclaration constructorDeclaration:
+                        returnFlowNodeSlot = true;
+                        returnFlowNode = InternFlow(constructorDeclaration.ReturnFlowNode);
+                        break;
+                    case FunctionDeclaration functionDeclaration:
+                        returnFlowNodeSlot = true;
+                        returnFlowNode = InternFlow(functionDeclaration.ReturnFlowNode);
+                        break;
+                    case FunctionExpression functionExpression:
+                        returnFlowNodeSlot = true;
+                        returnFlowNode = InternFlow(functionExpression.ReturnFlowNode);
+                        break;
+                    case ClassStaticBlockDeclaration classStaticBlockDeclaration:
+                        returnFlowNodeSlot = true;
+                        returnFlowNode = InternFlow(classStaticBlockDeclaration.ReturnFlowNode);
+                        break;
+                }
+
+                bool fallthroughFlowNodeSlot = false;
+                int? fallthroughFlowNode = null;
+                if (NodeAccessors.CaseOrDefaultClauseData(node) is { } clauseData)
+                {
+                    fallthroughFlowNodeSlot = true;
+                    fallthroughFlowNode = InternFlow(clauseData.FallthroughFlowNode);
                 }
 
                 _nodes.Add(new NodeRecord
@@ -395,10 +611,64 @@ internal static class Program
                     LocalSymbol = InternSymbol(exportable?.LocalSymbol),
                     Locals = locals,
                     NextContainer = nextContainer,
+                    NextContainerNode = nextContainerNode,
+                    FlowNodeSlot = flowNodeSlot,
+                    FlowNode = flowNode,
+                    EndFlowNodeSlot = endFlowNodeSlot,
+                    EndFlowNode = endFlowNode,
+                    ReturnFlowNodeSlot = returnFlowNodeSlot,
+                    ReturnFlowNode = returnFlowNode,
+                    FallthroughFlowNodeSlot = fallthroughFlowNodeSlot,
+                    FallthroughFlowNode = fallthroughFlowNode,
                 });
             }
 
+            int? sourceSymbol = _nodes.Count > 0 ? _nodes[0].Symbol : null;
+            int? sourceLocals = _nodes.Count > 0 ? _nodes[0].Locals : null;
+            NodeDescriptor? externalModuleIndicator = _source.ExternalModuleIndicator is { } externalIndicator
+                ? DescribeNode(externalIndicator)
+                : null;
+            NodeDescriptor? commonJSModuleIndicator = _source.CommonJSModuleIndicator is { } commonJSIndicator
+                ? DescribeNode(commonJSIndicator)
+                : null;
+            List<ModuleAugmentationRecord>? moduleAugmentations = null;
+            if (_source.ModuleAugmentations is { } rawAugmentations)
+            {
+                moduleAugmentations = new List<ModuleAugmentationRecord>(rawAugmentations.Length);
+                foreach (Node? augmentation in rawAugmentations)
+                {
+                    moduleAugmentations.Add(augmentation is null
+                        ? new ModuleAugmentationRecord()
+                        : new ModuleAugmentationRecord
+                        {
+                            Node = DescribeNode(augmentation),
+                            Text = NodeAccessors.Text(augmentation),
+                        });
+                }
+            }
+
+            List<PatternAmbientModuleRecord>? patternAmbientModules = null;
+            if (_source.PatternAmbientModules is { } rawPatternModules)
+            {
+                patternAmbientModules = new List<PatternAmbientModuleRecord>(rawPatternModules.Length);
+                foreach (PatternAmbientModule? module in rawPatternModules)
+                {
+                    patternAmbientModules.Add(module is null
+                        ? new PatternAmbientModuleRecord()
+                        : new PatternAmbientModuleRecord
+                        {
+                            PatternText = module.Pattern.Text,
+                            StarIndex = module.Pattern.StarIndex,
+                            Symbol = InternSymbol(module.Symbol),
+                        });
+                }
+            }
+
             _globalExports = InternTable(_source.GlobalExports, "global-exports", 0, null);
+            if (_globalExports is not null)
+            {
+                _tables[_globalExports.Value].GlobalExports = true;
+            }
 
             int symbolIndex = 0;
             int tableIndex = 0;
@@ -415,6 +685,13 @@ internal static class Program
                     FillTable(tableIndex);
                     tableIndex++;
                 }
+            }
+
+            int flowIndex = 0;
+            while (flowIndex < _flows.Count)
+            {
+                FillFlow(flowIndex);
+                flowIndex++;
             }
 
             var diagnostics = new List<DiagnosticRecord>();
@@ -434,7 +711,16 @@ internal static class Program
             {
                 ScriptKind = (int)_source.ScriptKind,
                 SymbolCount = _source.SymbolCount,
+                IsBound = _source.IsBound(),
                 GlobalExports = _globalExports,
+                SourceSymbol = sourceSymbol,
+                SourceLocals = sourceLocals,
+                ExternalModuleIndicator = externalModuleIndicator,
+                CommonJSModuleIndicator = commonJSModuleIndicator,
+                ModuleAugmentations = moduleAugmentations,
+                PatternAmbientModules = patternAmbientModules,
+                ExternalNodes = _externalNodes,
+                Flows = _flows,
                 Nodes = _nodes,
                 Tables = _tables,
                 Symbols = _symbols,
@@ -494,9 +780,84 @@ internal static class Program
                 OwnerKind = ownerKind,
                 OwnerOrdinal = ownerOrdinal,
                 OwnerSymbol = ownerSymbol,
+                NodeOwners = [],
+                MemberOwners = [],
+                ExportOwners = [],
                 Entries = [],
             });
             return id;
+        }
+
+        private int? InternFlow(FlowNode? flow)
+        {
+            if (flow is null)
+            {
+                return null;
+            }
+
+            if (_flowIds.TryGetValue(flow, out int existing))
+            {
+                return existing;
+            }
+
+            int id = _flows.Count;
+            _flowIds[flow] = id;
+            _flowRefs.Add(flow);
+            _flows.Add(new FlowRecord { Id = id });
+            return id;
+        }
+
+        private List<int?>? InternFlowList(FlowList? list)
+        {
+            if (list is null)
+            {
+                return null;
+            }
+
+            var result = new List<int?>();
+            while (list is not null)
+            {
+                result.Add(InternFlow(list.Flow));
+                list = list.Next;
+            }
+
+            return result;
+        }
+
+        private void FillFlow(int index)
+        {
+            FlowNode flow = _flowRefs[index];
+            var record = new FlowRecord
+            {
+                Id = index,
+                Flags = unchecked((uint)flow.Flags),
+                Antecedent = InternFlow(flow.Antecedent),
+                Antecedents = InternFlowList(flow.Antecedents),
+            };
+            if (flow.Node is { } node)
+            {
+                record.Node = DescribeNode(node);
+                if ((flow.Flags & FlowFlags.SwitchClause) != 0)
+                {
+                    FlowSwitchClauseData data = node.AsFlowSwitchClauseData();
+                    if (data.SwitchStatement is { } switchStatement)
+                    {
+                        record.SwitchStatement = DescribeNode(switchStatement);
+                    }
+
+                    record.ClauseStart = data.ClauseStart;
+                    record.ClauseEnd = data.ClauseEnd;
+                }
+
+                if ((flow.Flags & FlowFlags.ReduceLabel) != 0)
+                {
+                    FlowReduceLabelData data = node.AsFlowReduceLabelData();
+                    record.ReduceTarget = InternFlow(data.Target);
+                    record.ReduceAntecedents = InternFlowList(data.Antecedents);
+                }
+            }
+
+            _flows[index] = record;
         }
 
         private void FillSymbol(int index)
@@ -522,7 +883,17 @@ internal static class Program
                 : null;
             record.Parent = InternSymbol(symbol.Parent());
             record.Members = InternTable(symbol.Members(), "members", null, index);
+            if (record.Members is not null)
+            {
+                _tables[record.Members.Value].MemberOwners.Add(index);
+            }
+
             record.Exports = InternTable(symbol.Exports(), "exports", null, index);
+            if (record.Exports is not null)
+            {
+                _tables[record.Exports.Value].ExportOwners.Add(index);
+            }
+
             record.ExportSymbol = InternSymbol(symbol.ExportSymbol());
         }
 
@@ -542,9 +913,34 @@ internal static class Program
 
         private NodeDescriptor DescribeNode(Node node)
         {
-            int? ordinal = _nodeOrdinals.TryGetValue(node, out int index) ? index : null;
+            int? ordinal = null;
+            int nodeId;
+            if (_nodeOrdinals.TryGetValue(node, out int index))
+            {
+                ordinal = index;
+                nodeId = index;
+            }
+            else
+            {
+                if (!_externalNodeIds.TryGetValue(node, out nodeId))
+                {
+                    nodeId = _collected.Count + _externalNodeRefs.Count;
+                    _externalNodeIds[node] = nodeId;
+                    _externalNodeRefs.Add(node);
+                    _externalNodes.Add(new ExternalNodeRecord
+                    {
+                        Id = nodeId,
+                        Kind = (int)node.Kind,
+                        KindName = node.KindString(),
+                        Pos = node.Pos(),
+                        End = node.End(),
+                    });
+                }
+            }
+
             return new NodeDescriptor
             {
+                NodeId = nodeId,
                 NodeOrdinal = ordinal,
                 Kind = (int)node.Kind,
                 KindName = node.KindString(),
@@ -585,7 +981,7 @@ internal static class Program
             return "__#p" + stableId.ToString(CultureInfo.InvariantCulture) + name[at..];
         }
 
-        private static DiagnosticRecord DescribeDiagnostic(Diagnostic diagnostic)
+        private DiagnosticRecord DescribeDiagnostic(Diagnostic diagnostic)
         {
             var messageArgs = new List<string>();
             string[]? rawArgs = diagnostic.MessageArgs();
@@ -629,6 +1025,20 @@ internal static class Program
                 Source = diagnostic.Source(),
                 MessageKey = diagnostic.MessageKey().Value,
                 Message = diagnostic.Localize(null),
+                MessageText = diagnostic.MessageText(),
+                File = diagnostic.File() is { } file ? DescribeNode(file.AsNode()) : null,
+                ReportsUnnecessary = diagnostic.ReportsUnnecessary(),
+                ReportsDeprecated = diagnostic.ReportsDeprecated(),
+                SkippedOnNoEmit = diagnostic.SkippedOnNoEmit(),
+                RepopulateInfo = diagnostic.RepopulateInfo() is { } repopulateInfo
+                    ? new RepopulateDiagnosticRecord
+                    {
+                        Kind = (int)repopulateInfo.Kind,
+                        ModuleReference = repopulateInfo.ModuleReference,
+                        Mode = (int)repopulateInfo.Mode,
+                        PackageName = repopulateInfo.PackageName,
+                    }
+                    : null,
                 MessageArgs = messageArgs,
                 MessageChain = messageChain,
                 RelatedInformation = related,
@@ -642,7 +1052,16 @@ internal static class Program
     {
         internal int ScriptKind { get; init; }
         internal int SymbolCount { get; init; }
+        internal bool IsBound { get; init; }
         internal int? GlobalExports { get; init; }
+        internal int? SourceSymbol { get; init; }
+        internal int? SourceLocals { get; init; }
+        internal NodeDescriptor? ExternalModuleIndicator { get; init; }
+        internal NodeDescriptor? CommonJSModuleIndicator { get; init; }
+        internal List<ModuleAugmentationRecord>? ModuleAugmentations { get; init; }
+        internal List<PatternAmbientModuleRecord>? PatternAmbientModules { get; init; }
+        internal List<ExternalNodeRecord> ExternalNodes { get; init; } = [];
+        internal List<FlowRecord> Flows { get; init; } = [];
         internal List<NodeRecord> Nodes { get; init; } = [];
         internal List<TableRecord> Tables { get; init; } = [];
         internal List<SymbolRecord> Symbols { get; init; } = [];
@@ -666,6 +1085,15 @@ internal static class Program
         internal int? LocalSymbol { get; init; }
         internal int? Locals { get; init; }
         internal int? NextContainer { get; init; }
+        internal NodeDescriptor? NextContainerNode { get; init; }
+        internal bool FlowNodeSlot { get; init; }
+        internal int? FlowNode { get; init; }
+        internal bool EndFlowNodeSlot { get; init; }
+        internal int? EndFlowNode { get; init; }
+        internal bool ReturnFlowNodeSlot { get; init; }
+        internal int? ReturnFlowNode { get; init; }
+        internal bool FallthroughFlowNodeSlot { get; init; }
+        internal int? FallthroughFlowNode { get; init; }
     }
 
     private sealed class TableRecord
@@ -674,6 +1102,10 @@ internal static class Program
         internal string OwnerKind { get; init; } = string.Empty;
         internal int? OwnerOrdinal { get; init; }
         internal int? OwnerSymbol { get; init; }
+        internal bool GlobalExports { get; set; }
+        internal List<int> NodeOwners { get; init; } = [];
+        internal List<int> MemberOwners { get; init; } = [];
+        internal List<int> ExportOwners { get; init; } = [];
         internal List<TableEntryRecord> Entries { get; init; } = [];
     }
 
@@ -699,11 +1131,56 @@ internal static class Program
 
     private sealed class NodeDescriptor
     {
+        internal int NodeId { get; init; }
         internal int? NodeOrdinal { get; init; }
         internal int Kind { get; init; }
         internal string KindName { get; init; } = string.Empty;
         internal int Pos { get; init; }
         internal int End { get; init; }
+    }
+
+    private sealed class ExternalNodeRecord
+    {
+        internal int Id { get; init; }
+        internal int Kind { get; init; }
+        internal string KindName { get; init; } = string.Empty;
+        internal int Pos { get; init; }
+        internal int End { get; init; }
+    }
+
+    private sealed class ModuleAugmentationRecord
+    {
+        internal NodeDescriptor? Node { get; init; }
+        internal string Text { get; init; } = string.Empty;
+    }
+
+    private sealed class PatternAmbientModuleRecord
+    {
+        internal string PatternText { get; init; } = string.Empty;
+        internal int StarIndex { get; init; }
+        internal int? Symbol { get; init; }
+    }
+
+    private sealed class RepopulateDiagnosticRecord
+    {
+        internal int Kind { get; init; }
+        internal string ModuleReference { get; init; } = string.Empty;
+        internal int Mode { get; init; }
+        internal string PackageName { get; init; } = string.Empty;
+    }
+
+    private sealed class FlowRecord
+    {
+        internal int Id { get; init; }
+        internal uint Flags { get; init; }
+        internal NodeDescriptor? Node { get; set; }
+        internal int? Antecedent { get; set; }
+        internal List<int?>? Antecedents { get; set; }
+        internal NodeDescriptor? SwitchStatement { get; set; }
+        internal int? ClauseStart { get; set; }
+        internal int? ClauseEnd { get; set; }
+        internal int? ReduceTarget { get; set; }
+        internal List<int?>? ReduceAntecedents { get; set; }
     }
 
     private sealed class DiagnosticRecord
@@ -715,6 +1192,12 @@ internal static class Program
         internal string Source { get; init; } = string.Empty;
         internal string MessageKey { get; init; } = string.Empty;
         internal string Message { get; init; } = string.Empty;
+        internal string MessageText { get; init; } = string.Empty;
+        internal NodeDescriptor? File { get; init; }
+        internal bool ReportsUnnecessary { get; init; }
+        internal bool ReportsDeprecated { get; init; }
+        internal bool SkippedOnNoEmit { get; init; }
+        internal RepopulateDiagnosticRecord? RepopulateInfo { get; init; }
         internal List<string> MessageArgs { get; init; } = [];
         internal List<DiagnosticRecord> MessageChain { get; init; } = [];
         internal List<DiagnosticRecord> RelatedInformation { get; init; } = [];

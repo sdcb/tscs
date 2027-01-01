@@ -16,22 +16,33 @@ import (
 	"time"
 )
 
+const probeSchemaVersion = 3
+
 type nodeRecord struct {
-	Ordinal         int    `json:"ordinal"`
-	Depth           int    `json:"depth"`
-	ChildIndex      int    `json:"childIndex"`
-	Kind            int    `json:"kind"`
-	KindName        string `json:"kindName"`
-	Pos             int    `json:"pos"`
-	End             int    `json:"end"`
-	Flags           uint32 `json:"flags"`
-	DeclarationSlot bool   `json:"declarationSlot"`
-	ExportableSlot  bool   `json:"exportableSlot"`
-	LocalsSlot      bool   `json:"localsSlot"`
-	Symbol          *int   `json:"symbol"`
-	LocalSymbol     *int   `json:"localSymbol"`
-	Locals          *int   `json:"locals"`
-	NextContainer   *int   `json:"nextContainer"`
+	Ordinal                 int             `json:"ordinal"`
+	Depth                   int             `json:"depth"`
+	ChildIndex              int             `json:"childIndex"`
+	Kind                    int             `json:"kind"`
+	KindName                string          `json:"kindName"`
+	Pos                     int             `json:"pos"`
+	End                     int             `json:"end"`
+	Flags                   uint32          `json:"flags"`
+	DeclarationSlot         bool            `json:"declarationSlot"`
+	ExportableSlot          bool            `json:"exportableSlot"`
+	LocalsSlot              bool            `json:"localsSlot"`
+	Symbol                  *int            `json:"symbol"`
+	LocalSymbol             *int            `json:"localSymbol"`
+	Locals                  *int            `json:"locals"`
+	NextContainer           *int            `json:"nextContainer"`
+	NextContainerNode       *nodeDescriptor `json:"nextContainerNode"`
+	FlowNodeSlot            bool            `json:"flowNodeSlot"`
+	FlowNode                *int            `json:"flowNode"`
+	EndFlowNodeSlot         bool            `json:"endFlowNodeSlot"`
+	EndFlowNode             *int            `json:"endFlowNode"`
+	ReturnFlowNodeSlot      bool            `json:"returnFlowNodeSlot"`
+	ReturnFlowNode          *int            `json:"returnFlowNode"`
+	FallthroughFlowNodeSlot bool            `json:"fallthroughFlowNodeSlot"`
+	FallthroughFlowNode     *int            `json:"fallthroughFlowNode"`
 }
 
 type tableEntryRecord struct {
@@ -40,19 +51,63 @@ type tableEntryRecord struct {
 }
 
 type tableRecord struct {
-	ID           int                `json:"id"`
-	OwnerKind    string             `json:"ownerKind"`
-	OwnerOrdinal *int               `json:"ownerOrdinal"`
-	OwnerSymbol  *int               `json:"ownerSymbol"`
-	Entries      []tableEntryRecord `json:"entries"`
+	ID            int                `json:"id"`
+	OwnerKind     string             `json:"ownerKind"`
+	OwnerOrdinal  *int               `json:"ownerOrdinal"`
+	OwnerSymbol   *int               `json:"ownerSymbol"`
+	GlobalExports bool               `json:"globalExports"`
+	NodeOwners    []int              `json:"nodeOwners"`
+	MemberOwners  []int              `json:"memberOwners"`
+	ExportOwners  []int              `json:"exportOwners"`
+	Entries       []tableEntryRecord `json:"entries"`
 }
 
 type nodeDescriptor struct {
+	NodeID      int    `json:"nodeId"`
 	NodeOrdinal *int   `json:"nodeOrdinal"`
 	Kind        int    `json:"kind"`
 	KindName    string `json:"kindName"`
 	Pos         int    `json:"pos"`
 	End         int    `json:"end"`
+}
+
+type externalNodeRecord struct {
+	ID       int    `json:"id"`
+	Kind     int    `json:"kind"`
+	KindName string `json:"kindName"`
+	Pos      int    `json:"pos"`
+	End      int    `json:"end"`
+}
+
+type moduleAugmentationRecord struct {
+	Node *nodeDescriptor `json:"node"`
+	Text string          `json:"text"`
+}
+
+type patternAmbientModuleRecord struct {
+	PatternText string `json:"patternText"`
+	StarIndex   int    `json:"starIndex"`
+	Symbol      *int   `json:"symbol"`
+}
+
+type repopulateDiagnosticRecord struct {
+	Kind            int    `json:"kind"`
+	ModuleReference string `json:"moduleReference"`
+	Mode            int    `json:"mode"`
+	PackageName     string `json:"packageName"`
+}
+
+type flowRecord struct {
+	ID                int             `json:"id"`
+	Flags             uint32          `json:"flags"`
+	Node              *nodeDescriptor `json:"node"`
+	Antecedent        *int            `json:"antecedent"`
+	Antecedents       []*int          `json:"antecedents"`
+	SwitchStatement   *nodeDescriptor `json:"switchStatement"`
+	ClauseStart       *int            `json:"clauseStart"`
+	ClauseEnd         *int            `json:"clauseEnd"`
+	ReduceTarget      *int            `json:"reduceTarget"`
+	ReduceAntecedents []*int          `json:"reduceAntecedents"`
 }
 
 type symbolRecord struct {
@@ -69,32 +124,48 @@ type symbolRecord struct {
 }
 
 type diagnosticRecord struct {
-	Code               int                `json:"code"`
-	Pos                int                `json:"pos"`
-	End                int                `json:"end"`
-	Category           int                `json:"category"`
-	Source             string             `json:"source"`
-	MessageKey         string             `json:"messageKey"`
-	Message            string             `json:"message"`
-	MessageArgs        []string           `json:"messageArgs"`
-	MessageChain       []diagnosticRecord `json:"messageChain"`
-	RelatedInformation []diagnosticRecord `json:"relatedInformation"`
+	Code               int                         `json:"code"`
+	Pos                int                         `json:"pos"`
+	End                int                         `json:"end"`
+	Category           int                         `json:"category"`
+	Source             string                      `json:"source"`
+	MessageKey         string                      `json:"messageKey"`
+	Message            string                      `json:"message"`
+	MessageText        string                      `json:"messageText"`
+	File               *nodeDescriptor             `json:"file"`
+	ReportsUnnecessary bool                        `json:"reportsUnnecessary"`
+	ReportsDeprecated  bool                        `json:"reportsDeprecated"`
+	SkippedOnNoEmit    bool                        `json:"skippedOnNoEmit"`
+	RepopulateInfo     *repopulateDiagnosticRecord `json:"repopulateInfo"`
+	MessageArgs        []string                    `json:"messageArgs"`
+	MessageChain       []diagnosticRecord          `json:"messageChain"`
+	RelatedInformation []diagnosticRecord          `json:"relatedInformation"`
 }
 
 type probeResponse struct {
-	ID              int64              `json:"id"`
-	OK              bool               `json:"ok"`
-	Stage           string             `json:"stage"`
-	ErrorKind       string             `json:"errorKind"`
-	ErrorType       string             `json:"errorType"`
-	Message         string             `json:"message"`
-	ScriptKind      int                `json:"scriptKind"`
-	SymbolCount     int                `json:"symbolCount"`
-	GlobalExports   *int               `json:"globalExports"`
-	Nodes           []nodeRecord       `json:"nodes"`
-	Tables          []tableRecord      `json:"tables"`
-	Symbols         []symbolRecord     `json:"symbols"`
-	BindDiagnostics []diagnosticRecord `json:"bindDiagnostics"`
+	SchemaVersion           int                          `json:"schemaVersion"`
+	ID                      int64                        `json:"id"`
+	OK                      bool                         `json:"ok"`
+	Stage                   string                       `json:"stage"`
+	ErrorKind               string                       `json:"errorKind"`
+	ErrorType               string                       `json:"errorType"`
+	Message                 string                       `json:"message"`
+	IsBound                 bool                         `json:"isBound"`
+	ScriptKind              int                          `json:"scriptKind"`
+	SymbolCount             int                          `json:"symbolCount"`
+	GlobalExports           *int                         `json:"globalExports"`
+	SourceSymbol            *int                         `json:"sourceSymbol"`
+	SourceLocals            *int                         `json:"sourceLocals"`
+	ExternalModuleIndicator *nodeDescriptor              `json:"externalModuleIndicator"`
+	CommonJSModuleIndicator *nodeDescriptor              `json:"commonJSModuleIndicator"`
+	ModuleAugmentations     []moduleAugmentationRecord   `json:"moduleAugmentations"`
+	PatternAmbientModules   []patternAmbientModuleRecord `json:"patternAmbientModules"`
+	ExternalNodes           []externalNodeRecord         `json:"externalNodes"`
+	Flows                   []flowRecord                 `json:"flows"`
+	Nodes                   []nodeRecord                 `json:"nodes"`
+	Tables                  []tableRecord                `json:"tables"`
+	Symbols                 []symbolRecord               `json:"symbols"`
+	BindDiagnostics         []diagnosticRecord           `json:"bindDiagnostics"`
 }
 
 type probeFailure struct {
@@ -108,17 +179,22 @@ type probeReply struct {
 }
 
 type probeSummary struct {
-	Status            string `json:"status"`
-	ErrorClass        string `json:"errorClass,omitempty"`
-	ErrorStage        string `json:"errorStage,omitempty"`
-	ErrorType         string `json:"errorType,omitempty"`
-	Message           string `json:"message,omitempty"`
-	ScriptKind        int    `json:"scriptKind"`
-	SourceSymbolCount int    `json:"sourceSymbolCount"`
-	NodeCount         int    `json:"nodeCount"`
-	TableCount        int    `json:"tableCount"`
-	SymbolRecordCount int    `json:"symbolRecordCount"`
-	DiagnosticCount   int    `json:"diagnosticCount"`
+	Status                    string `json:"status"`
+	ErrorClass                string `json:"errorClass,omitempty"`
+	ErrorStage                string `json:"errorStage,omitempty"`
+	ErrorType                 string `json:"errorType,omitempty"`
+	Message                   string `json:"message,omitempty"`
+	ScriptKind                int    `json:"scriptKind"`
+	SourceSymbolCount         int    `json:"sourceSymbolCount"`
+	NodeCount                 int    `json:"nodeCount"`
+	TableCount                int    `json:"tableCount"`
+	SymbolRecordCount         int    `json:"symbolRecordCount"`
+	DiagnosticCount           int    `json:"diagnosticCount"`
+	ExternalNodeCount         int    `json:"externalNodeCount"`
+	ModuleAugmentationCount   int    `json:"moduleAugmentationCount"`
+	PatternAmbientModuleCount int    `json:"patternAmbientModuleCount"`
+	FlowCount                 int    `json:"flowCount"`
+	FlowSlotCount             int    `json:"flowSlotCount"`
 }
 
 type limitedBuffer struct {
@@ -340,11 +416,21 @@ func (p *probeClient) complete(id int64, timeout time.Duration, prior *probeFail
 		}}
 	}
 	var response probeResponse
-	if err := json.Unmarshal([]byte(line), &response); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&response); err != nil {
 		stderr := p.reset(true)
 		return probeReply{Failure: &probeFailure{
 			Class:  p.name + "_protocol",
 			Detail: withStderr("invalid response JSON: "+err.Error(), stderr),
+		}}
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		stderr := p.reset(true)
+		return probeReply{Failure: &probeFailure{
+			Class:  p.name + "_protocol",
+			Detail: withStderr("probe response contained trailing JSON data", stderr),
 		}}
 	}
 	if response.ID != id {
@@ -354,12 +440,34 @@ func (p *probeClient) complete(id int64, timeout time.Duration, prior *probeFail
 			Detail: withStderr(fmt.Sprintf("response id mismatch: got %d, want %d", response.ID, id), stderr),
 		}}
 	}
+	if response.SchemaVersion != probeSchemaVersion {
+		stderr := p.reset(true)
+		return probeReply{Failure: &probeFailure{
+			Class:  p.name + "_protocol",
+			Detail: withStderr(fmt.Sprintf("response schema version mismatch: got %d, want %d", response.SchemaVersion, probeSchemaVersion), stderr),
+		}}
+	}
 	if response.OK {
-		if response.Nodes == nil || response.Tables == nil || response.Symbols == nil || response.BindDiagnostics == nil {
+		if response.Nodes == nil || response.Tables == nil || response.Symbols == nil ||
+			response.BindDiagnostics == nil || response.ExternalNodes == nil || response.Flows == nil {
 			stderr := p.reset(true)
 			return probeReply{Failure: &probeFailure{
 				Class:  p.name + "_protocol",
 				Detail: withStderr("successful response omitted a required array", stderr),
+			}}
+		}
+		if !response.IsBound {
+			stderr := p.reset(true)
+			return probeReply{Failure: &probeFailure{
+				Class:  p.name + "_protocol",
+				Detail: withStderr("successful response is not marked bound", stderr),
+			}}
+		}
+		if err := validateSnapshot(&response); err != nil {
+			stderr := p.reset(true)
+			return probeReply{Failure: &probeFailure{
+				Class:  p.name + "_protocol",
+				Detail: withStderr("invalid snapshot graph: "+err.Error(), stderr),
 			}}
 		}
 		return probeReply{Response: &response}
@@ -403,14 +511,35 @@ func formatProbeError(response probeResponse) string {
 
 func summarizeProbe(reply probeReply, name string) probeSummary {
 	if reply.Response != nil && reply.Response.OK {
+		flowSlots := 0
+		for index := range reply.Response.Nodes {
+			node := reply.Response.Nodes[index]
+			if node.FlowNodeSlot {
+				flowSlots++
+			}
+			if node.EndFlowNodeSlot {
+				flowSlots++
+			}
+			if node.ReturnFlowNodeSlot {
+				flowSlots++
+			}
+			if node.FallthroughFlowNodeSlot {
+				flowSlots++
+			}
+		}
 		return probeSummary{
-			Status:            "ok",
-			ScriptKind:        reply.Response.ScriptKind,
-			SourceSymbolCount: reply.Response.SymbolCount,
-			NodeCount:         len(reply.Response.Nodes),
-			TableCount:        len(reply.Response.Tables),
-			SymbolRecordCount: len(reply.Response.Symbols),
-			DiagnosticCount:   len(reply.Response.BindDiagnostics),
+			Status:                    "ok",
+			ScriptKind:                reply.Response.ScriptKind,
+			SourceSymbolCount:         reply.Response.SymbolCount,
+			NodeCount:                 len(reply.Response.Nodes),
+			TableCount:                len(reply.Response.Tables),
+			SymbolRecordCount:         len(reply.Response.Symbols),
+			DiagnosticCount:           len(reply.Response.BindDiagnostics),
+			ExternalNodeCount:         len(reply.Response.ExternalNodes),
+			ModuleAugmentationCount:   len(reply.Response.ModuleAugmentations),
+			PatternAmbientModuleCount: len(reply.Response.PatternAmbientModules),
+			FlowCount:                 len(reply.Response.Flows),
+			FlowSlotCount:             flowSlots,
 		}
 	}
 	if reply.Response != nil && reply.Failure != nil {
