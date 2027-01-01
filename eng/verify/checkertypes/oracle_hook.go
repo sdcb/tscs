@@ -424,7 +424,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(lines, runPrimitiveTypeOracle()...)
+	return append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -434,6 +434,7 @@ func initializePrimitiveOracle(c *Checker) {
 	c.enumLiteralTypes = make(map[EnumLiteralKey]*Type)
 	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
 	c.unionTypes = make(map[CacheHashKey]*Type)
+	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -717,4 +718,159 @@ func runPrimitiveTypeOracle() []string {
 
 func unionTypeAsType(union *UnionType) *Type {
 	return (*Type)(unsafe.Pointer(union))
+}
+
+func oracleSign(value int) string {
+	if value < 0 {
+		return "-1"
+	}
+	if value > 0 {
+		return "1"
+	}
+	return "0"
+}
+
+func runUnionTypeOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(c)
+	emit("union.init.cacheSize", len(c.unionTypes))
+	emit("union.boolean.cacheIdentity", c.getUnionType([]*Type{c.regularFalseType, c.regularTrueType}) == c.booleanType)
+	emit("union.boolean.reversedIdentity", c.getUnionType([]*Type{c.regularTrueType, c.regularFalseType}) == c.booleanType)
+	emit("union.empty.nilNever", c.getUnionType(nil) == c.neverType)
+	emit("union.empty.sliceNever", c.getUnionType([]*Type{}) == c.neverType)
+	emit("union.single.identity", c.getUnionType([]*Type{c.stringType}) == c.stringType)
+	emit("union.never.only", c.getUnionType([]*Type{c.neverType}) == c.neverType)
+	emit("union.never.removed", c.getUnionType([]*Type{c.stringType, c.neverType}) == c.stringType)
+
+	sA := c.getStringLiteralType("a")
+	sB := c.getStringLiteralType("b")
+	n10 := c.getNumberLiteralType(10)
+	n2 := c.getNumberLiteralType(2)
+	bigTen := c.getBigIntLiteralType(jsnum.PseudoBigInt{Base10Value: "10"})
+	bigNegTwo := c.getBigIntLiteralType(jsnum.PseudoBigInt{Negative: true, Base10Value: "2"})
+	combinedInput := []*Type{sB, n10, sA, n2, bigTen, bigNegTwo, c.regularFalseType, c.regularTrueType}
+	combined := c.getUnionType(combinedInput)
+	combinedTypes := combined.Types()
+	emit("union.combined.count", len(combinedTypes))
+	emit("union.combined.flags", uint32(combined.flags))
+	emit("union.combined.objectFlags", uint32(combined.objectFlags))
+	for index, constituent := range combinedTypes {
+		emit(fmt.Sprintf("union.combined.%d.id", index), uint32(constituent.id))
+		emit(fmt.Sprintf("union.combined.%d.flags", index), uint32(constituent.flags))
+	}
+	combinedInput[0] = c.neverType
+	emit("union.combined.ownsArray", combined.Types()[0] == sA)
+	combinedReversed := []*Type{c.regularTrueType, c.regularFalseType, bigNegTwo, bigTen, n2, n10, sA, sB}
+	emit("union.combined.reversedIdentity", c.getUnionType(combinedReversed) == combined)
+	emit("union.combined.duplicateIdentity", c.getUnionType([]*Type{sA, n2, sA, c.regularFalseType, bigTen, bigNegTwo, sB, n10, n2}) == combined)
+	emit("union.duplicate.single", c.getUnionType([]*Type{sA, sA}) == sA)
+
+	inner := c.getUnionType([]*Type{sA, n2})
+	flattened := c.getUnionType([]*Type{inner, bigTen, c.regularFalseType})
+	flattenedDirect := c.getUnionType([]*Type{sA, n2, bigTen, c.regularFalseType})
+	emit("union.flatten.identity", flattened == flattenedDirect)
+	emit("union.flatten.count", len(flattened.Types()))
+
+	emit("union.redundant.stringFirst", c.getUnionType([]*Type{c.stringType, sA}) == c.stringType)
+	emit("union.redundant.stringLast", c.getUnionType([]*Type{sA, c.stringType}) == c.stringType)
+	emit("union.redundant.number", c.getUnionType([]*Type{c.numberType, n10}) == c.numberType)
+	emit("union.redundant.bigint", c.getUnionType([]*Type{c.bigintType, bigTen}) == c.bigintType)
+	uniqueForUnion := c.newUniqueESSymbolType(ast.NewSymbol(), "u")
+	emit("union.redundant.uniqueSymbol", c.getUnionType([]*Type{c.esSymbolType, uniqueForUnion}) == c.esSymbolType)
+	freshA := c.getFreshTypeOfLiteralType(sA)
+	emit("union.redundant.freshRegular", c.getUnionType([]*Type{sA, freshA}) == sA)
+	emit("union.redundant.freshFirst", c.getUnionType([]*Type{freshA, sA}) == sA)
+	emit("union.redundant.booleanFresh", c.getUnionType([]*Type{c.regularFalseType, c.falseType}) == c.regularFalseType)
+
+	withoutMissing := c.getUnionType([]*Type{c.undefinedType, c.stringType})
+	withMissing := c.getUnionType([]*Type{c.missingType, c.undefinedType, c.stringType})
+	emit("union.missing.identity", withMissing == withoutMissing)
+	emit("union.missing.count", len(withMissing.Types()))
+	emit("union.missing.firstUndefined", withMissing.Types()[0] == c.undefinedType)
+
+	emit("union.absorb.any", c.getUnionType([]*Type{c.stringType, c.anyType}) == c.anyType)
+	emit("union.absorb.unknown", c.getUnionType([]*Type{c.unknownType, c.numberType}) == c.unknownType)
+	emit("union.absorb.autoAny", c.getUnionType([]*Type{c.stringType, c.autoType}) == c.anyType)
+	emit("union.absorb.wildcard", c.getUnionType([]*Type{c.stringType, c.wildcardType}) == c.wildcardType)
+	emit("union.absorb.error", c.getUnionType([]*Type{c.errorType, c.stringType}) == c.errorType)
+
+	noReduction := c.getUnionTypeEx([]*Type{c.anyType, c.stringType}, UnionReductionNone, nil, nil)
+	emit("union.noReduction.anyKept", len(noReduction.Types()) == 2)
+	emit("union.noReduction.firstAny", noReduction.Types()[0] == c.anyType)
+	emit("union.noReduction.neverStillDropped", c.getUnionTypeEx([]*Type{c.stringType, c.neverType}, UnionReductionNone, nil, nil) == c.stringType)
+
+	stringNumber := c.getUnionType([]*Type{c.stringType, c.numberType})
+	emit("union.stringNumber.flags", uint32(stringNumber.flags))
+	emit("union.stringNumber.objectFlags", uint32(stringNumber.objectFlags))
+	emit("union.stringNumber.count", len(stringNumber.Types()))
+	undefString := c.getUnionType([]*Type{c.undefinedType, c.stringType})
+	emit("union.undefString.objectFlags", uint32(undefString.objectFlags))
+	emit("union.undefString.flags", uint32(undefString.flags))
+	voidUndefined := c.getUnionType([]*Type{c.voidType, c.undefinedType})
+	emit("union.voidUndefined.objectFlags", uint32(voidUndefined.objectFlags))
+	emit("union.voidUndefined.count", len(voidUndefined.Types()))
+	stringNumberIntersection := c.newIntersectionType(ObjectFlagsNone, []*Type{c.stringType, c.numberType})
+	withIntersection := c.getUnionType([]*Type{c.stringType, stringNumberIntersection})
+	emit("union.intersection.objectFlags", uint32(withIntersection.objectFlags))
+	emit("union.intersection.count", len(withIntersection.Types()))
+
+	beforeCacheSize := len(c.unionTypes)
+	unionWithBoolean := c.getUnionType([]*Type{stringNumber, c.booleanType})
+	unionWithBooleanAgain := c.getUnionType([]*Type{c.booleanType, stringNumber})
+	emit("union.ofUnion.identity", unionWithBoolean == unionWithBooleanAgain)
+	emit("union.ofUnion.cacheSize", len(c.unionOfUnionTypes) - 0)
+	afterFirstCacheSize := len(c.unionTypes)
+	_ = c.getUnionType([]*Type{stringNumber, c.booleanType})
+	emit("union.cache.repeatStable", len(c.unionTypes) == afterFirstCacheSize)
+	_ = beforeCacheSize
+
+	var zeroKey CacheHashKey
+	listKey1 := getTypeListKey([]*Type{sA, n2})
+	listKey2 := getTypeListKey([]*Type{sA, n2})
+	listKeyOtherOrder := getTypeListKey([]*Type{n2, sA})
+	emptyKey := getTypeListKey([]*Type{})
+	nilKey := getTypeListKey(nil)
+	emit("key.zero", zeroKey.IsZero())
+	emit("key.emptyNotZero", emptyKey.IsZero())
+	emit("key.nilEmptySame", nilKey == emptyKey)
+	emit("key.listSame", listKey1 == listKey2)
+	emit("key.listOrderDiffers", listKey1 != listKeyOtherOrder)
+	emit("key.unionNilOriginDiffers", getUnionKey([]*Type{sA, n2}, nil, nil) != getUnionKey([]*Type{sA, n2}, stringNumber, nil))
+	aliasSymbol := ast.NewSymbol()
+	aliasArgs := []*Type{sA}
+	alias1 := &TypeAlias{symbol: aliasSymbol, typeArguments: aliasArgs}
+	alias2 := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{sA}}
+	aliasOther := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{n2}}
+	emit("key.aliasSame", getAliasKey(alias1) == getAliasKey(alias2))
+	emit("key.aliasArgsDiffer", getAliasKey(alias1) != getAliasKey(aliasOther))
+	emit("key.aliasNilDiffers", getAliasKey(nil) != getAliasKey(alias1))
+	emit("key.unionAliasSame", getUnionKey([]*Type{sA, n2}, nil, alias1) == getUnionKey([]*Type{sA, n2}, nil, alias2))
+
+	emit("compare.stringVsNumber", oracleSign(CompareTypes(sA, n2)))
+	emit("compare.stringValue", oracleSign(CompareTypes(sA, sB)))
+	emit("compare.stringValueReverse", oracleSign(CompareTypes(sB, sA)))
+	emit("compare.numberValue", oracleSign(CompareTypes(n2, n10)))
+	emit("compare.numberValueReverse", oracleSign(CompareTypes(n10, n2)))
+	emit("compare.bigintValue", oracleSign(CompareTypes(bigNegTwo, bigTen)))
+	emit("compare.booleanValue", oracleSign(CompareTypes(c.regularFalseType, c.regularTrueType)))
+	emit("compare.booleanReverse", oracleSign(CompareTypes(c.regularTrueType, c.regularFalseType)))
+	emit("compare.identity", oracleSign(CompareTypes(sA, sA)))
+	emit("compare.nullBeforeString", oracleSign(CompareTypes(nil, sA)))
+
+	loose := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(loose)
+	emit("union.loose.nullString", loose.getUnionType([]*Type{loose.nullType, loose.stringType}) == loose.stringType)
+	emit("union.loose.undefinedString", loose.getUnionType([]*Type{loose.undefinedType, loose.stringType}) == loose.stringType)
+	emit("union.loose.wideningPair", loose.getUnionType([]*Type{loose.undefinedWideningType, loose.nullWideningType}) == loose.nullWideningType)
+	emit("union.loose.nonWideningUndefined", loose.getUnionType([]*Type{loose.undefinedType, loose.missingType}) == loose.undefinedType)
+	emit("union.loose.wideningUndefinedWithMissing", loose.getUnionType([]*Type{loose.undefinedWideningType, loose.missingType}) == loose.undefinedType)
+	emit("union.loose.nullUndefined", loose.getUnionType([]*Type{loose.nullType, loose.undefinedType}) == loose.nullType)
+	emit("union.loose.wideningNullUndefined", loose.getUnionType([]*Type{loose.nullWideningType, loose.undefinedWideningType}) == loose.nullWideningType)
+
+	return lines
 }

@@ -20,6 +20,15 @@ This verifier exercises the checker type contract against the real
   enum number, and enum NaN interning caches, including matching-plain lookups.
 - Fresh/regular literal conversion, literal and unit guards, comparison base
   types, and self-contained literal/unique-symbol widening.
+- Primitive/literal union construction, stable `CompareTypes` ordering,
+  identity deduplication, union flattening, never/missing/nullable normalization,
+  redundant literal removal, `any`/`unknown`/wildcard/error absorption, strict
+  versus loose null handling, boolean union registration, and both union cache
+  layers with repeated-identity checks.
+- Shared `Checker.Links.CacheHashKey` and upstream key-builder byte streams for
+  type-list, alias, origin, and union caches. The shared 128-bit key is filled
+  with deterministic FNV-1a over those bytes until the external xxh3 digest is
+  available; cache equality and reference identity are verified against Go.
 - Value/type symbol links, lazy extra allocation, node links, nil aliases,
   `TypePredicate`, `IndexInfo`, and nil-versus-empty slice behavior.
 
@@ -56,9 +65,15 @@ extension points on the partial classes:
   property materialization) that depends on the mapper slice.
 - `Ast.EntityName`-backed JSX factory fields on `SourceFileLinks` and the
   evaluator-backed `EnumMemberLinks` model.
-- Union mapping branches in regular/fresh/widening/base-type helpers await the
-  union and mapper slices. Enum-like base resolution awaits declared enum symbol
-  links, and boolean-union cache registration awaits the union intern table.
+- Union mapping branches in regular/fresh/widening/base-type helpers still await
+  the general `MapType` and mapper slices. Enum-like base resolution awaits
+  declared enum symbol links.
+- `CompareTypes` object ordering, cross-file node ordering, template-literal
+  union matching, constrained-type-variable reduction, and subtype reduction
+  fail explicitly until their dependency slices are available.
+- Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
+  equivalence and cache identity are preserved, but raw digest words are not
+  expected to equal xxh3 output.
 - Composite primitive built-ins such as `stringOrNumberType`,
   `templateConstraintType`, anonymous objects, and signatures remain owned by
   their corresponding checker slices.

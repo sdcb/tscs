@@ -28,7 +28,7 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
-                "primitive singletons, literal interning, fresh/regular, widening, guards, and links.");
+                "primitive singletons, literal interning, fresh/regular, widening, unions, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -688,6 +688,197 @@ internal static class Program
         Emit("regular.boolean.false", ReferenceEquals(literals.GetRegularTypeOfLiteralType(literals.FalseType!), literals.RegularFalseType));
         Emit("regular.boolean.true", ReferenceEquals(literals.GetRegularTypeOfLiteralType(literals.TrueType!), literals.RegularTrueType));
 
+        literals = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        literals.InitializePrimitiveTypes();
+        Emit("union.init.cacheSize", literals.UnionTypes().Count());
+        Emit("union.boolean.cacheIdentity", ReferenceEquals(
+            literals.GetUnionType([literals.RegularFalseType!, literals.RegularTrueType!]),
+            literals.BooleanType));
+        Emit("union.boolean.reversedIdentity", ReferenceEquals(
+            literals.GetUnionType([literals.RegularTrueType!, literals.RegularFalseType!]),
+            literals.BooleanType));
+        Emit("union.empty.nilNever", ReferenceEquals(literals.GetUnionType(null), literals.NeverType));
+        Emit("union.empty.sliceNever", ReferenceEquals(literals.GetUnionType([]), literals.NeverType));
+        Emit("union.single.identity", ReferenceEquals(literals.GetUnionType([literals.StringType!]), literals.StringType));
+        Emit("union.never.only", ReferenceEquals(literals.GetUnionType([literals.NeverType!]), literals.NeverType));
+        Emit("union.never.removed", ReferenceEquals(literals.GetUnionType([literals.StringType!, literals.NeverType!]), literals.StringType));
+
+        Type unionSA = literals.GetStringLiteralType("a");
+        Type unionSB = literals.GetStringLiteralType("b");
+        Type unionN10 = literals.GetNumberLiteralType(new Number(10));
+        Type unionN2 = literals.GetNumberLiteralType(new Number(2));
+        Type unionBigTen = literals.GetBigIntLiteralType(new PseudoBigInt(false, "10"));
+        Type unionBigNegTwo = literals.GetBigIntLiteralType(new PseudoBigInt(true, "2"));
+        Type[] combinedInput =
+        [
+            unionSB, unionN10, unionSA, unionN2, unionBigTen, unionBigNegTwo,
+            literals.RegularFalseType!, literals.RegularTrueType!,
+        ];
+        Type combinedUnion = literals.GetUnionType(combinedInput);
+        Type[] combinedTypes = combinedUnion.Types()!;
+        Emit("union.combined.count", combinedTypes.Length);
+        Emit("union.combined.flags", (uint)combinedUnion.Flags());
+        Emit("union.combined.objectFlags", (uint)combinedUnion.ObjectFlags());
+        for (int index = 0; index < combinedTypes.Length; index++)
+        {
+            Emit($"union.combined.{index}.id", (uint)combinedTypes[index].Id().Value);
+            Emit($"union.combined.{index}.flags", (uint)combinedTypes[index].Flags());
+        }
+
+        combinedInput[0] = literals.NeverType!;
+        Emit("union.combined.ownsArray", ReferenceEquals(combinedUnion.Types()![0], unionSA));
+        Type[] combinedReversed =
+        [
+            literals.RegularTrueType!, literals.RegularFalseType!, unionBigNegTwo, unionBigTen,
+            unionN2, unionN10, unionSA, unionSB,
+        ];
+        Emit("union.combined.reversedIdentity", ReferenceEquals(literals.GetUnionType(combinedReversed), combinedUnion));
+        Emit("union.combined.duplicateIdentity", ReferenceEquals(
+            literals.GetUnionType(
+            [
+                unionSA, unionN2, unionSA, literals.RegularFalseType!, unionBigTen,
+                unionBigNegTwo, unionSB, unionN10, unionN2,
+            ]),
+            combinedUnion));
+        Emit("union.duplicate.single", ReferenceEquals(literals.GetUnionType([unionSA, unionSA]), unionSA));
+
+        Type innerUnion = literals.GetUnionType([unionSA, unionN2]);
+        Type flattenedUnion = literals.GetUnionType([innerUnion, unionBigTen, literals.RegularFalseType!]);
+        Type flattenedDirect = literals.GetUnionType([unionSA, unionN2, unionBigTen, literals.RegularFalseType!]);
+        Emit("union.flatten.identity", ReferenceEquals(flattenedUnion, flattenedDirect));
+        Emit("union.flatten.count", flattenedUnion.Types()!.Length);
+
+        Emit("union.redundant.stringFirst", ReferenceEquals(literals.GetUnionType([literals.StringType!, unionSA]), literals.StringType));
+        Emit("union.redundant.stringLast", ReferenceEquals(literals.GetUnionType([unionSA, literals.StringType!]), literals.StringType));
+        Emit("union.redundant.number", ReferenceEquals(literals.GetUnionType([literals.NumberType!, unionN10]), literals.NumberType));
+        Emit("union.redundant.bigint", ReferenceEquals(literals.GetUnionType([literals.BigIntType!, unionBigTen]), literals.BigIntType));
+        Type uniqueForUnion = literals.NewUniqueESSymbolType(Symbol.NewSymbol(), "u");
+        Emit("union.redundant.uniqueSymbol", ReferenceEquals(literals.GetUnionType([literals.ESSymbolType!, uniqueForUnion]), literals.ESSymbolType));
+        Type freshUnionSA = literals.GetFreshTypeOfLiteralType(unionSA);
+        Emit("union.redundant.freshRegular", ReferenceEquals(literals.GetUnionType([unionSA, freshUnionSA]), unionSA));
+        Emit("union.redundant.freshFirst", ReferenceEquals(literals.GetUnionType([freshUnionSA, unionSA]), unionSA));
+        Emit("union.redundant.booleanFresh", ReferenceEquals(
+            literals.GetUnionType([literals.RegularFalseType!, literals.FalseType!]),
+            literals.RegularFalseType));
+
+        Type withoutMissing = literals.GetUnionType([literals.UndefinedType!, literals.StringType!]);
+        Type withMissing = literals.GetUnionType([literals.MissingType!, literals.UndefinedType!, literals.StringType!]);
+        Emit("union.missing.identity", ReferenceEquals(withMissing, withoutMissing));
+        Emit("union.missing.count", withMissing.Types()!.Length);
+        Emit("union.missing.firstUndefined", ReferenceEquals(withMissing.Types()![0], literals.UndefinedType));
+
+        Emit("union.absorb.any", ReferenceEquals(literals.GetUnionType([literals.StringType!, literals.AnyType!]), literals.AnyType));
+        Emit("union.absorb.unknown", ReferenceEquals(literals.GetUnionType([literals.UnknownType!, literals.NumberType!]), literals.UnknownType));
+        Emit("union.absorb.autoAny", ReferenceEquals(literals.GetUnionType([literals.StringType!, literals.AutoType!]), literals.AnyType));
+        Emit("union.absorb.wildcard", ReferenceEquals(literals.GetUnionType([literals.StringType!, literals.WildcardType!]), literals.WildcardType));
+        Emit("union.absorb.error", ReferenceEquals(literals.GetUnionType([literals.ErrorType!, literals.StringType!]), literals.ErrorType));
+
+        Type noReduction = literals.GetUnionTypeEx(
+            [literals.AnyType!, literals.StringType!],
+            UnionReduction.None,
+            null,
+            null);
+        Emit("union.noReduction.anyKept", noReduction.Types()!.Length == 2);
+        Emit("union.noReduction.firstAny", ReferenceEquals(noReduction.Types()![0], literals.AnyType));
+        Emit("union.noReduction.neverStillDropped", ReferenceEquals(
+            literals.GetUnionTypeEx([literals.StringType!, literals.NeverType!], UnionReduction.None, null, null),
+            literals.StringType));
+
+        Type stringNumberUnion = literals.GetUnionType([literals.StringType!, literals.NumberType!]);
+        Emit("union.stringNumber.flags", (uint)stringNumberUnion.Flags());
+        Emit("union.stringNumber.objectFlags", (uint)stringNumberUnion.ObjectFlags());
+        Emit("union.stringNumber.count", stringNumberUnion.Types()!.Length);
+        Type undefinedStringUnion = literals.GetUnionType([literals.UndefinedType!, literals.StringType!]);
+        Emit("union.undefString.objectFlags", (uint)undefinedStringUnion.ObjectFlags());
+        Emit("union.undefString.flags", (uint)undefinedStringUnion.Flags());
+        Type voidUndefinedUnion = literals.GetUnionType([literals.VoidType!, literals.UndefinedType!]);
+        Emit("union.voidUndefined.objectFlags", (uint)voidUndefinedUnion.ObjectFlags());
+        Emit("union.voidUndefined.count", voidUndefinedUnion.Types()!.Length);
+        Type stringNumberIntersection = literals.NewIntersectionType(
+            ObjectFlags.None,
+            [literals.StringType!, literals.NumberType!]);
+        Type withIntersectionUnion = literals.GetUnionType([literals.StringType!, stringNumberIntersection]);
+        Emit("union.intersection.objectFlags", (uint)withIntersectionUnion.ObjectFlags());
+        Emit("union.intersection.count", withIntersectionUnion.Types()!.Length);
+
+        Type unionWithBoolean = literals.GetUnionType([stringNumberUnion, literals.BooleanType!]);
+        Type unionWithBooleanAgain = literals.GetUnionType([literals.BooleanType!, stringNumberUnion]);
+        Emit("union.ofUnion.identity", ReferenceEquals(unionWithBoolean, unionWithBooleanAgain));
+        Emit("union.ofUnion.cacheSize", literals.UnionOfUnionTypeCount());
+        int afterFirstUnionCacheSize = literals.UnionTypes().Count();
+        _ = literals.GetUnionType([stringNumberUnion, literals.BooleanType!]);
+        Emit("union.cache.repeatStable", literals.UnionTypes().Count() == afterFirstUnionCacheSize);
+
+        var zeroKey = default(CacheHashKey);
+        CacheHashKey listKey1 = Checker.GetTypeListKey([unionSA, unionN2]);
+        CacheHashKey listKey2 = Checker.GetTypeListKey([unionSA, unionN2]);
+        CacheHashKey listKeyOtherOrder = Checker.GetTypeListKey([unionN2, unionSA]);
+        CacheHashKey emptyKey = Checker.GetTypeListKey([]);
+        CacheHashKey nilKey = Checker.GetTypeListKey(null);
+        Emit("key.zero", zeroKey.IsZero());
+        Emit("key.emptyNotZero", emptyKey.IsZero());
+        Emit("key.nilEmptySame", nilKey == emptyKey);
+        Emit("key.listSame", listKey1 == listKey2);
+        Emit("key.listOrderDiffers", listKey1 != listKeyOtherOrder);
+        Emit("key.unionNilOriginDiffers",
+            Checker.GetUnionKey([unionSA, unionN2], null, null) !=
+            Checker.GetUnionKey([unionSA, unionN2], stringNumberUnion, null));
+        Symbol aliasSymbol = Symbol.NewSymbol();
+        Type[] unionAliasArgs = [unionSA];
+        var alias1 = new TypeAlias(aliasSymbol, unionAliasArgs);
+        var alias2 = new TypeAlias(aliasSymbol, [unionSA]);
+        var aliasOther = new TypeAlias(aliasSymbol, [unionN2]);
+        Emit("key.aliasSame", Checker.GetAliasKey(alias1) == Checker.GetAliasKey(alias2));
+        Emit("key.aliasArgsDiffer", Checker.GetAliasKey(alias1) != Checker.GetAliasKey(aliasOther));
+        Emit("key.aliasNilDiffers", Checker.GetAliasKey(null) != Checker.GetAliasKey(alias1));
+        Emit("key.unionAliasSame",
+            Checker.GetUnionKey([unionSA, unionN2], null, alias1) ==
+            Checker.GetUnionKey([unionSA, unionN2], null, alias2));
+
+        Emit("compare.stringVsNumber", Sign(literals.CompareTypes(unionSA, unionN2)));
+        Emit("compare.stringValue", Sign(literals.CompareTypes(unionSA, unionSB)));
+        Emit("compare.stringValueReverse", Sign(literals.CompareTypes(unionSB, unionSA)));
+        Emit("compare.numberValue", Sign(literals.CompareTypes(unionN2, unionN10)));
+        Emit("compare.numberValueReverse", Sign(literals.CompareTypes(unionN10, unionN2)));
+        Emit("compare.bigintValue", Sign(literals.CompareTypes(unionBigNegTwo, unionBigTen)));
+        Emit("compare.booleanValue", Sign(literals.CompareTypes(literals.RegularFalseType!, literals.RegularTrueType!)));
+        Emit("compare.booleanReverse", Sign(literals.CompareTypes(literals.RegularTrueType!, literals.RegularFalseType!)));
+        Emit("compare.identity", Sign(literals.CompareTypes(unionSA, unionSA)));
+        Emit("compare.nullBeforeString", Sign(literals.CompareTypes(null, unionSA)));
+
+        var looseChecker = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
+        looseChecker.InitializePrimitiveTypes();
+        Emit("union.loose.nullString", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullType!, looseChecker.StringType!]), looseChecker.StringType));
+        Emit("union.loose.undefinedString", ReferenceEquals(looseChecker.GetUnionType([looseChecker.UndefinedType!, looseChecker.StringType!]), looseChecker.StringType));
+        Emit("union.loose.wideningPair", ReferenceEquals(looseChecker.GetUnionType([looseChecker.UndefinedWideningType!, looseChecker.NullWideningType!]), looseChecker.NullWideningType));
+        Emit("union.loose.nonWideningUndefined", ReferenceEquals(looseChecker.GetUnionType([looseChecker.UndefinedType!, looseChecker.MissingType!]), looseChecker.UndefinedType));
+        Emit("union.loose.wideningUndefinedWithMissing", ReferenceEquals(looseChecker.GetUnionType([looseChecker.UndefinedWideningType!, looseChecker.MissingType!]), looseChecker.UndefinedType));
+        Emit("union.loose.nullUndefined", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullType!, looseChecker.UndefinedType!]), looseChecker.NullType));
+        Emit("union.loose.wideningNullUndefined", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullWideningType!, looseChecker.UndefinedWideningType!]), looseChecker.NullWideningType));
+
+        if (!DidPanic(() => _ = literals.GetUnionTypeEx([unionSA, unionN2], UnionReduction.Subtype, null, null)))
+        {
+            throw new InvalidDataException("Subtype union reduction must fail explicitly until the relation checker exists.");
+        }
+
+        Type templateForUnion = literals.NewIntrinsicType(TypeFlags.TemplateLiteral, "template");
+        if (!DidPanic(() => _ = literals.GetUnionType([templateForUnion, unionSA])))
+        {
+            throw new InvalidDataException("Template literal union reduction must fail explicitly until template matching exists.");
+        }
+
+        Type anonymous1 = literals.NewObjectType(ObjectFlags.Anonymous, null);
+        Type anonymous2 = literals.NewObjectType(ObjectFlags.Anonymous, null);
+        if (!DidPanic(() => _ = literals.CompareTypes(anonymous1, anonymous2)))
+        {
+            throw new InvalidDataException("Object type ordering must fail explicitly until symbol/mapper comparison exists.");
+        }
+
+        if (!DidPanic(() => _ = literals.CompareTypes(unionSA, looseChecker.StringType)))
+        {
+            throw new InvalidDataException("Comparing types from different checkers must fail.");
+        }
+
         return lines;
     }
 
@@ -703,6 +894,8 @@ internal static class Program
             return true;
         }
     }
+
+    private static int Sign(int value) => Math.Sign(value);
 
     private static string ResolveUpstreamInternal(string[] args)
     {

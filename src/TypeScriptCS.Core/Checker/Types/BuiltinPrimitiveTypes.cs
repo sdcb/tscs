@@ -126,13 +126,7 @@ internal partial class Checker
         RegularTrueType.AsLiteralType().FreshTypeData = TrueType;
         TrueType.AsLiteralType().FreshTypeData = TrueType;
 
-        // The boolean union has the exact canonical shape produced by getUnionType for
-        // the two boolean literals. Union cache registration is added by the union slice.
-        UnionType booleanUnion = NewUnionType(
-            ObjectFlags.PrimitiveUnion,
-            [RegularFalseType, RegularTrueType]).AsUnionType();
-        booleanUnion.FlagsValue |= TypeFlags.Boolean;
-        BooleanType = booleanUnion;
+        BooleanType = GetUnionType([RegularFalseType, RegularTrueType]);
 
         ESSymbolType = NewIntrinsicType(TypeFlags.ESSymbol, "symbol");
         VoidType = NewIntrinsicType(TypeFlags.Void, "void");
