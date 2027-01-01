@@ -31,14 +31,12 @@ internal static class Program
         {
             string upstreamRoot = ResolveUpstreamRoot(args);
             Fixture[] fixtures = BuildStrictFixtures();
-            Fixture[] deferredFixtures = BuildDeferredJSDocFixtures();
-            Fixture[] allFixtures = [.. fixtures, .. deferredFixtures];
-            List<OracleResponse> oracleResponses = await RunOracleAsync(upstreamRoot, allFixtures);
+            List<OracleResponse> oracleResponses = await RunOracleAsync(upstreamRoot, fixtures);
             Dictionary<string, OracleResponse> expectedById = oracleResponses.ToDictionary(
                 static response => response.Id,
                 StringComparer.Ordinal);
-            Require(expectedById.Count == allFixtures.Length,
-                $"Go oracle returned {expectedById.Count} unique responses for {allFixtures.Length} fixtures.");
+            Require(expectedById.Count == fixtures.Length,
+                $"Go oracle returned {expectedById.Count} unique responses for {fixtures.Length} fixtures.");
             VerifyOracleCoverage(expectedById);
 
             foreach (Fixture fixture in fixtures)
@@ -48,27 +46,12 @@ internal static class Program
                 CompareResponses(fixture.Id, expected, actual);
             }
 
-            foreach (Fixture fixture in deferredFixtures)
-            {
-                OracleResponse expected = expectedById[fixture.Id];
-                OracleResponse actual = ParseCSharp(fixture);
-                Require(
-                    expected.CommonJSModuleIndicator is not null,
-                    $"Expected the locked Go parser to report a JSDoc-reparsed CommonJS indicator for {fixture.Id}.");
-                Require(
-                    actual.CommonJSModuleIndicator is null,
-                    $"Deferred JSDoc fixture {fixture.Id} unexpectedly produced a CommonJS indicator; "
-                    + "move it to the strict Go differential set.");
-                OracleResponse expectedWithoutIndicator = CloneWithoutCommonJSIndicator(expected);
-                CompareResponses(fixture.Id + " (excluding JSDoc-reparsed indicator)", expectedWithoutIndicator, actual);
-            }
-
             VerifyRemovedPlaceholderPaths();
 
             await Console.Out.WriteLineAsync(
                 $"PASS commonjs: {fixtures.Length} strict Go-differential fixtures matched CommonJS indicators, "
-                + $"external-module gating, literal import collection, diagnostics, flags, and node identity; "
-                + $"{deferredFixtures.Length} documented WithJSDoc-reparse boundary fixtures verified.");
+                + $"external-module gating, literal and reparsed JSDoc import collection, diagnostics, flags, "
+                + "node-core module style, and node identity.");
             return 0;
         }
         catch (Exception exception)
@@ -101,6 +84,8 @@ internal static class Program
             new("upstream-cjs-await-reparse", "/a.cjs", "js", "await / 1 ; export {}; / ; require('x');", Force: true),
             new("upstream-mjs-await-regex", "/a.mjs", "js", "await /require(\"x\")/;", Force: true),
             new("upstream-ts-no-indicator", "/a.ts", "ts", "exports.x = 1; const y = require(\"x\");"),
+            new("jsdoc-hosted-type-require", "/a.js", "js", "/** @type {{ [require(\"x\")]: number }} */ var x;"),
+            new("jsdoc-satisfies-module-exports", "/a.js", "js", "/** @satisfies {any} */ module.exports = exports;"),
             new("first-require-before-exports", "/a.js", "js", "function f() { require(\"first\"); }\nexports.x = 1;"),
             new("first-exports-before-require", "/a.js", "js", "exports.x = 1;\nrequire(\"later\");"),
             new("require-zero-args", "/a.js", "js", "require();"),
@@ -137,6 +122,13 @@ internal static class Program
             new("js-utf8-offsets", "/a.js", "js", "/* 😀 */ require(\"模块\"); /* 前置 */ import(\"包\");"),
             new("js-jsdoc-require-param", "/a.js", "js", "/** @param {number} [x=require(\"doc-req\")] */ function f(x) {}"),
             new("js-jsdoc-import-type", "/a.js", "js", "/** @type {import(\"doc-imp\").Foo} */ var x;"),
+            new("js-jsdoc-import-named", "/a.js", "js", "/** @import { Foo } from \"pkg-named\" */\nconst value = 1;"),
+            new("js-jsdoc-import-namespace-relative", "/a.js", "js", "/** @import * as ns from \"./relative-pkg\" */\nconst value = 1;"),
+            new("js-jsdoc-import-default-node-core", "/a.js", "js", "/** @import Default from \"node:fs\" */\nconst value = 1;"),
+            new("js-jsdoc-import-unprefixed-core", "/a.js", "js", "/** @import * as fs from \"fs\" */\nconst value = 1;"),
+            new("js-jsdoc-import-multiple-tags", "/a.js", "js", "/**\n * @import { A } from \"pkg-a\"\n * @import { B } from \"pkg-b\"\n */\nconst value = 1;"),
+            new("js-jsdoc-import-empty-specifier", "/a.js", "js", "/** @import * as ns from \"\" */\nconst value = 1;"),
+            new("js-jsdoc-import-with-require", "/a.js", "js", "/** @import { A } from \"pkg-import\" */\nconst x = require(\"pkg-require\");"),
             new("js-nested-imports", "/a.js", "js", "foo(import(\"a\"), require(\"b\"));"),
             new("jsx-import-call", "/a.jsx", "jsx", "const p = import(\"jsx-pkg\");"),
             new("cjs-require-force", "/a.cjs", "js", "const r = require(\"cjs-pkg\");", Force: true),
@@ -145,15 +137,8 @@ internal static class Program
             new("js-require-and-import-type-order", "/a.js", "js", "type T = import(\"only-type\").Foo;\nconst r = require(\"also\");"),
             new("js-string-require-not-collected", "/a.js", "js", "const s = \"require('no')\";"),
             new("js-comment-require-not-collected", "/a.js", "js", "// require(\"no\")\n/* import(\"no\") */\nconst x = 1;"),
-        ];
-    }
-
-    private static Fixture[] BuildDeferredJSDocFixtures()
-    {
-        return
-        [
-            new("jsdoc-hosted-type-require", "/a.js", "js", "/** @type {{ [require(\"x\")]: number }} */ var x;"),
-            new("jsdoc-satisfies-module-exports", "/a.js", "js", "/** @satisfies {any} */ module.exports = exports;"),
+            new("ts-ambient-relative-import-excluded", "/a.ts", "ts", "declare module \"outer\" { import value from \"./inner\"; }"),
+            new("ts-ambient-nonrelative-import-collected", "/a.ts", "ts", "declare module \"outer\" { import value from \"pkg\"; }"),
         ];
     }
 
@@ -166,6 +151,8 @@ internal static class Program
         RequireIndicatorKind(expectedById, "module-exports-rhs-require-first", "CallExpression");
         RequireIndicatorKind(expectedById, "upstream-esm-blocks-exports", null);
         RequireIndicatorKind(expectedById, "upstream-await-import-meta", null);
+        RequireIndicatorKind(expectedById, "jsdoc-hosted-type-require", "CallExpression");
+        RequireIndicatorKind(expectedById, "jsdoc-satisfies-module-exports", "BinaryExpression");
 
         RequireImportTexts(expectedById, "upstream-require-call", ["x"]);
         RequireImportTexts(expectedById, "import-call-string", ["pkg"]);
@@ -184,6 +171,21 @@ internal static class Program
         RequireImportTexts(expectedById, "ts-dynamic-import", ["ts-pkg"]);
         RequireImportTexts(expectedById, "ts-require-not-collected", []);
         RequireImportTexts(expectedById, "upstream-jsdoc-multiline-type-function", ["x"]);
+        RequireImportTexts(expectedById, "jsdoc-hosted-type-require", ["x"]);
+        RequireImportTexts(expectedById, "jsdoc-satisfies-module-exports", []);
+        RequireImportTexts(expectedById, "js-jsdoc-import-named", ["pkg-named"]);
+        RequireImportTexts(expectedById, "js-jsdoc-import-namespace-relative", ["./relative-pkg"]);
+        RequireImportTexts(expectedById, "js-jsdoc-import-default-node-core", ["node:fs"]);
+        RequireImportTexts(expectedById, "js-jsdoc-import-unprefixed-core", ["fs"]);
+        RequireImportTexts(expectedById, "js-jsdoc-import-multiple-tags", ["pkg-a", "pkg-b"]);
+        RequireImportTexts(expectedById, "js-jsdoc-import-empty-specifier", []);
+        RequireImportTexts(expectedById, "js-jsdoc-import-with-require", ["pkg-import", "pkg-require", "pkg-require"]);
+        RequireImportTexts(expectedById, "ts-ambient-relative-import-excluded", []);
+        RequireImportTexts(expectedById, "ts-ambient-nonrelative-import-collected", ["pkg"]);
+
+        RequireUriStyle(expectedById, "js-jsdoc-import-default-node-core", 2);
+        RequireUriStyle(expectedById, "js-jsdoc-import-unprefixed-core", 1);
+        RequireUriStyle(expectedById, "js-jsdoc-import-named", 0);
     }
 
     private static void RequireIndicatorKind(
@@ -219,6 +221,18 @@ internal static class Program
             actualTexts.SequenceEqual(expectedTexts, StringComparer.Ordinal),
             $"Go oracle coverage check failed for {id}: expected imports [{string.Join(", ", expectedTexts)}], "
             + $"received [{string.Join(", ", actualTexts)}].");
+    }
+
+    private static void RequireUriStyle(
+        Dictionary<string, OracleResponse> expectedById,
+        string id,
+        int expected)
+    {
+        OracleResponse response = expectedById[id];
+        Require(
+            response.UsesUriStyleNodeCoreModules == expected,
+            $"Go oracle coverage check expected UsesUriStyleNodeCoreModules={expected} for {id}, "
+            + $"received {response.UsesUriStyleNodeCoreModules}.");
     }
 
     private static OracleResponse ParseCSharp(Fixture fixture)
@@ -319,6 +333,7 @@ internal static class Program
             Imports = imports,
             Flags = (uint)file.Flags,
             ScriptKind = (int)file.ScriptKind,
+            UsesUriStyleNodeCoreModules = (int)file.UsesUriStyleNodeCoreModules,
             Diagnostics = DiagnosticsToSnapshots(file.Diagnostics()),
             JSDiagnostics = DiagnosticsToSnapshots(file.JSDiagnostics()),
         };
@@ -368,21 +383,6 @@ internal static class Program
             Pos = diagnostic.Pos(),
             End = diagnostic.End(),
         }).ToArray();
-    }
-
-    private static OracleResponse CloneWithoutCommonJSIndicator(OracleResponse source)
-    {
-        return new OracleResponse
-        {
-            Id = source.Id,
-            CommonJSModuleIndicator = null,
-            ExternalModuleIndicator = source.ExternalModuleIndicator,
-            Imports = source.Imports,
-            Flags = source.Flags,
-            ScriptKind = source.ScriptKind,
-            Diagnostics = source.Diagnostics,
-            JSDiagnostics = source.JSDiagnostics,
-        };
     }
 
     private static void CompareResponses(string id, OracleResponse expected, OracleResponse actual)
@@ -654,6 +654,8 @@ internal static class Program
         public uint Flags { get; set; }
 
         public int ScriptKind { get; set; }
+
+        public int UsesUriStyleNodeCoreModules { get; set; }
 
         public DiagnosticSnapshot[] Diagnostics { get; set; } = [];
 

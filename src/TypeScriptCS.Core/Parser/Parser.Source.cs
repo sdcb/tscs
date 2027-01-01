@@ -688,24 +688,6 @@ internal partial class Parser
         return false;
     }
 
-    private static bool HasAmbientModifier(Node node)
-    {
-        if (node is not IModifiersBase { Modifiers.Nodes: { } modifiers })
-        {
-            return false;
-        }
-
-        foreach (Node? modifier in modifiers)
-        {
-            if (modifier?.Kind == Kind.DeclareKeyword)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private static Node? GetImportMetaIfNecessary(SourceFile sourceFile)
     {
         if ((sourceFile.Flags & NodeFlags.PossiblyContainsImportMeta) == 0)
@@ -771,31 +753,28 @@ internal partial class Parser
 
     private static void CollectModuleReferences(SourceFile file, Node node, bool inAmbientModule)
     {
-        if (node.Kind == Kind.JSImportDeclaration)
+        if (AstHelpers.IsAnyImportOrReExport(node))
         {
-            throw new NotSupportedException(
-                "Collecting external module references from a reparsed JSDoc JSImportDeclaration " +
-                "is not integrated in Parser.Source.");
-        }
-
-        if (IsAnyImportOrReExport(node))
-        {
-            Node? moduleNameExpr = GetExternalModuleName(node);
-            if (moduleNameExpr is StringLiteral stringLiteral && stringLiteral.Text.Length != 0)
+            Node? moduleNameExpr = AstHelpers.GetExternalModuleName(node);
+            if (moduleNameExpr is StringLiteral stringLiteral)
             {
                 string moduleName = stringLiteral.Text;
-                file.Imports = AppendNode(file.Imports, moduleNameExpr);
-                if (file.UsesUriStyleNodeCoreModules != Tristate.TSTrue && !file.IsDeclarationFile)
+                if (moduleName.Length != 0 &&
+                    (!inAmbientModule || !TsPathHelpers.IsExternalModuleNameRelative(moduleName)))
                 {
-                    if (moduleName.StartsWith("node:", StringComparison.Ordinal) &&
-                        !ExclusivelyPrefixedNodeCoreModules.Contains(moduleName))
+                    file.Imports = AppendNode(file.Imports, moduleNameExpr);
+                    if (file.UsesUriStyleNodeCoreModules != Tristate.TSTrue && !file.IsDeclarationFile)
                     {
-                        file.UsesUriStyleNodeCoreModules = Tristate.TSTrue;
-                    }
-                    else if (file.UsesUriStyleNodeCoreModules == Tristate.TSUnknown &&
-                        UnprefixedNodeCoreModules.Contains(moduleName))
-                    {
-                        file.UsesUriStyleNodeCoreModules = Tristate.TSFalse;
+                        if (moduleName.StartsWith("node:", StringComparison.Ordinal) &&
+                            !ExclusivelyPrefixedNodeCoreModules.Contains(moduleName))
+                        {
+                            file.UsesUriStyleNodeCoreModules = Tristate.TSTrue;
+                        }
+                        else if (file.UsesUriStyleNodeCoreModules == Tristate.TSUnknown &&
+                            UnprefixedNodeCoreModules.Contains(moduleName))
+                        {
+                            file.UsesUriStyleNodeCoreModules = Tristate.TSFalse;
+                        }
                     }
                 }
             }
@@ -803,13 +782,13 @@ internal partial class Parser
             return;
         }
 
-        if (node is not ModuleDeclaration moduleDeclaration || !IsAmbientModule(node))
+        if (node is not ModuleDeclaration moduleDeclaration || !AstHelpers.IsAmbientModule(node))
         {
             return;
         }
 
         if (!inAmbientModule &&
-            !HasAmbientModifier(node) &&
+            !AstHelpers.HasSyntacticModifier(node, ModifierFlags.Ambient) &&
             !file.IsDeclarationFile)
         {
             return;
@@ -822,7 +801,7 @@ internal partial class Parser
         }
 
         string nameText = GetTextOfNode(ambientModuleName);
-        if (file.ExternalModuleIndicator is not null ||
+        if (AstHelpers.IsExternalModule(file) ||
             (inAmbientModule && !TsPathHelpers.IsExternalModuleNameRelative(nameText)))
         {
             file.ModuleAugmentations = AppendNode(file.ModuleAugmentations, ambientModuleName);
@@ -838,38 +817,6 @@ internal partial class Parser
                 }
             }
         }
-    }
-
-    private static bool IsAnyImportOrReExport(Node node)
-    {
-        return node.Kind is Kind.ImportDeclaration or Kind.ImportEqualsDeclaration or Kind.ExportDeclaration;
-    }
-
-    private static Node? GetExternalModuleName(Node node)
-    {
-        switch (node)
-        {
-            case ImportDeclaration importDeclaration:
-                return importDeclaration.ModuleSpecifier;
-            case ExportDeclaration exportDeclaration:
-                return exportDeclaration.ModuleSpecifier;
-            case ImportEqualsDeclaration importEqualsDeclaration:
-                return importEqualsDeclaration.ModuleReference is ExternalModuleReference reference
-                    ? reference.Expression
-                    : null;
-            default:
-                throw new InvalidOperationException("Unhandled case in GetExternalModuleName.");
-        }
-    }
-
-    private static bool IsAmbientModule(Node node)
-    {
-        if (node is not ModuleDeclaration moduleDeclaration)
-        {
-            return false;
-        }
-
-        return moduleDeclaration.Name?.Kind == Kind.StringLiteral || moduleDeclaration.Keyword == Kind.GlobalKeyword;
     }
 
     private static string GetTextOfNode(Node? node)

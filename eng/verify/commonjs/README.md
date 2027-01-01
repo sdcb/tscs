@@ -17,15 +17,18 @@ compare:
 - rejection of CommonJS detection when another ES module indicator exists;
 - equivalent top-level-await reparsing and post-reparse fallback lookup;
 - the ordered literal `Imports` collected from `require(...)`, `import(...)`,
-  phase imports, and JavaScript literal `import(...)` type nodes;
+  phase imports, JavaScript literal `import(...)` type nodes, and reparsed
+  JSDoc `@import` declarations;
+- ambient-module relative import exclusion and URI-style node core module
+  classification;
 - file flags, script kind, parse diagnostics, and JavaScript diagnostics.
 
-The fixture set includes the upstream `TestCommonJSModuleIndicator` table
-except for the two cases whose indicator depends on the upstream hosted
-`WithJSDoc` tag reparser. Those two cases are checked separately as an explicit
-boundary: the Go parser reports an indicator, while the current C# slice returns
-`null` because `WithJSDoc` reparse remains outside this slice. All other
-fixtures are strict Go differential cases and fail on any metadata difference.
+The fixture set includes the full upstream `TestCommonJSModuleIndicator` table,
+including the hosted `@type` and `@satisfies` cases whose indicators depend on
+the merged JSDoc reparser. It also covers named, namespace, default, relative,
+empty, multiple-tag, node-core, and require-mixed reparsed JSDoc `@import`
+declarations. Every fixture is a strict Go differential case and fails on any
+metadata difference.
 
 The C# checks also verify node identity: a non-null CommonJS indicator must be
 the actual node instance in the final main tree, and every collected import

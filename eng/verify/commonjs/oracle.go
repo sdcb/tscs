@@ -41,14 +41,15 @@ type diagnosticSnapshot struct {
 }
 
 type oracleResponse struct {
-	ID                       string               `json:"id"`
-	CommonJSModuleIndicator *nodeSnapshot        `json:"commonJSModuleIndicator"`
-	ExternalModuleIndicator *nodeSnapshot        `json:"externalModuleIndicator"`
-	Imports                  []nodeSnapshot       `json:"imports"`
-	Flags                    uint32               `json:"flags"`
-	ScriptKind               int                  `json:"scriptKind"`
-	Diagnostics              []diagnosticSnapshot `json:"diagnostics"`
-	JSDiagnostics            []diagnosticSnapshot `json:"jsDiagnostics"`
+	ID                          string               `json:"id"`
+	CommonJSModuleIndicator     *nodeSnapshot        `json:"commonJSModuleIndicator"`
+	ExternalModuleIndicator     *nodeSnapshot        `json:"externalModuleIndicator"`
+	Imports                     []nodeSnapshot       `json:"imports"`
+	Flags                       uint32               `json:"flags"`
+	ScriptKind                  int                  `json:"scriptKind"`
+	UsesUriStyleNodeCoreModules int               `json:"usesUriStyleNodeCoreModules"`
+	Diagnostics                 []diagnosticSnapshot `json:"diagnostics"`
+	JSDiagnostics               []diagnosticSnapshot `json:"jsDiagnostics"`
 }
 
 func main() {
@@ -90,9 +91,10 @@ func runRequest(request oracleRequest) (oracleResponse, error) {
 	sourceFile := parser.ParseSourceFile(parseOptions, request.Source, kind)
 
 	result := oracleResponse{
-		ID:         request.ID,
-		Flags:      uint32(sourceFile.Flags),
-		ScriptKind: int(kind),
+		ID:                          request.ID,
+		Flags:                       uint32(sourceFile.Flags),
+		ScriptKind:                  int(kind),
+		UsesUriStyleNodeCoreModules: int(sourceFile.UsesUriStyleNodeCoreModules),
 	}
 	if sourceFile.CommonJSModuleIndicator != nil {
 		converted := convertNode(sourceFile.CommonJSModuleIndicator)
