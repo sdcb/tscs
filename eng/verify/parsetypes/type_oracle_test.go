@@ -19,10 +19,15 @@ type oracleCaseInput struct {
 }
 
 type oracleDiagnostic struct {
-	Code int    `json:"code"`
-	Pos  int    `json:"pos"`
-	End  int    `json:"end"`
-	Args []string `json:"args"`
+	Code               int                `json:"code"`
+	Category           int                `json:"category"`
+	Pos                int                `json:"pos"`
+	End                int                `json:"end"`
+	MessageKey         string             `json:"messageKey"`
+	MessageText        string             `json:"messageText"`
+	Args               []string           `json:"args"`
+	MessageChain       []oracleDiagnostic `json:"messageChain"`
+	RelatedInformation []oracleDiagnostic `json:"relatedInformation"`
 }
 
 type oracleList struct {
@@ -159,15 +164,7 @@ func TestTSCSTypeOracle(t *testing.T) {
 				TreeCount:                   treeCount,
 				ParentsValid:                parentsValid,
 			},
-			Diagnostics: make([]oracleDiagnostic, 0, len(p.diagnostics)),
-		}
-		for _, diagnostic := range p.diagnostics {
-			result.Diagnostics = append(result.Diagnostics, oracleDiagnostic{
-				Code: int(diagnostic.Code()),
-				Pos:  diagnostic.Pos(),
-				End:  diagnostic.End(),
-				Args: diagnostic.MessageArgs(),
-			})
+			Diagnostics: snapDiagnosticsOrEmpty(p.diagnostics),
 		}
 		results = append(results, result)
 	}
@@ -179,6 +176,34 @@ func TestTSCSTypeOracle(t *testing.T) {
 	if err := os.WriteFile(outputPath, outputBytes, 0o600); err != nil {
 		t.Fatalf("write output: %v", err)
 	}
+}
+
+func snapDiagnosticsOrEmpty(diagnostics []*ast.Diagnostic) []oracleDiagnostic {
+	if diagnostics == nil {
+		return []oracleDiagnostic{}
+	}
+	return snapDiagnostics(diagnostics)
+}
+
+func snapDiagnostics(diagnostics []*ast.Diagnostic) []oracleDiagnostic {
+	if diagnostics == nil {
+		return nil
+	}
+	result := make([]oracleDiagnostic, len(diagnostics))
+	for index, diagnostic := range diagnostics {
+		result[index] = oracleDiagnostic{
+			Code:               int(diagnostic.Code()),
+			Category:           int(diagnostic.Category()),
+			Pos:                diagnostic.Pos(),
+			End:                diagnostic.End(),
+			MessageKey:         string(diagnostic.MessageKey()),
+			MessageText:        diagnostic.MessageText(),
+			Args:               diagnostic.MessageArgs(),
+			MessageChain:       snapDiagnostics(diagnostic.MessageChain()),
+			RelatedInformation: snapDiagnostics(diagnostic.RelatedInformation()),
+		}
+	}
+	return result
 }
 
 func inspectOracleTree(node *ast.Node, parent *ast.Node, seen map[*ast.Node]bool) (int, bool) {

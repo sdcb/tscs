@@ -7,7 +7,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -17,16 +16,14 @@ namespace ParseTypesVerifier;
 internal static class Program
 {
     private const string UnsupportedMarker = "TSCS-UNSUPPORTED-PARSER-TYPES";
+    private const int CaseTimeoutSeconds = 5;
+    private const int GoOracleTimeoutSeconds = 60;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false,
     };
-
-    private static readonly Regex DiagnosticExceptionPattern = new(
-        @"\(TS(-?\d+) at UTF-8 bytes (-?\d+)\.\.(-?\d+)\)",
-        RegexOptions.CultureInvariant);
 
     private enum CaseMode
     {
@@ -286,6 +283,10 @@ internal static class Program
         new("import-type-assert-diagnostic", "import(\"x\", { assert: { type: \"json\" } })", CaseMode.Diagnostic),
         new("template-type-unclosed-span", "`a${string", CaseMode.Diagnostic),
         new("parenthesized-parameter-decorator-shape", "(@dec x: T) => U", CaseMode.Diagnostic),
+        new("function-multiple-diagnostics", "(x:) =>", CaseMode.Diagnostic),
+        new("object-multiple-missing-types", "{ x: ; y: ; }", CaseMode.Diagnostic),
+        new("conditional-multiple-missing-branches", "A extends B ? :", CaseMode.Diagnostic),
+        new("import-type-missing-outer-brace", "import(\"x\", { with: { type: \"json\" })", CaseMode.Diagnostic),
         new("unsupported-constructor-parameter-decorator", "new (@dec x: T) => U", CaseMode.Unsupported, Kind.ConstructorType),
     ];
 
@@ -302,6 +303,7 @@ internal static class Program
 
             int validCount = 0;
             int diagnosticCount = 0;
+            int diagnosticEntryCount = 0;
             int unsupportedCount = 0;
             for (int index = 0; index < Cases.Length; index++)
             {
@@ -312,30 +314,27 @@ internal static class Program
                     throw new InvalidDataException($"Oracle case order mismatch at {index}: {oracle.Name} != {testCase.Name}.");
                 }
 
-                CSharpResult actual = RunCSharpCase(testCase);
+                CSharpResult actual = await RunCSharpCaseWithTimeoutAsync(testCase);
                 switch (testCase.Mode)
                 {
                     case CaseMode.Valid:
                         Require(actual.Status == "ok", $"{testCase.Name}: C# parse failed: {actual.Message}");
                         Require(oracle.Diagnostics.Count == 0, $"{testCase.Name}: Go reported diagnostics for valid case.");
-                        Require(oracle.State.ParentsValid, $"{testCase.Name}: Go parent validation failed.");
-                        RequireJsonEqual(oracle.Node, actual.Node, $"{testCase.Name} AST");
-                        RequireJsonEqual(oracle.State, actual.State, $"{testCase.Name} parser state");
+                        Require(actual.Diagnostics.Count == 0, $"{testCase.Name}: C# reported diagnostics for valid case: {FormatDiagnostics(actual.Diagnostics)}");
+                        RequireParsedResultEqual(testCase.Name, oracle, actual);
                         validCount++;
                         break;
 
                     case CaseMode.Diagnostic:
-                        Require(actual.Status == "diagnostic", $"{testCase.Name}: expected diagnostic status, got {actual.Status}: {actual.Message}");
+                        Require(actual.Status == "ok", $"{testCase.Name}: C# parse failed: {actual.Message}");
                         Require(oracle.Diagnostics.Count != 0, $"{testCase.Name}: Go did not report a diagnostic.");
-                        OracleDiagnostic firstOracleDiagnostic = oracle.Diagnostics[0];
-                        DiagnosticSnapshot firstActualDiagnostic = actual.Diagnostic!;
                         Require(
-                            firstActualDiagnostic.Code == firstOracleDiagnostic.Code
-                            && firstActualDiagnostic.Pos == firstOracleDiagnostic.Pos
-                            && firstActualDiagnostic.End == firstOracleDiagnostic.End,
-                            $"{testCase.Name}: first diagnostic mismatch, Go=TS{firstOracleDiagnostic.Code}@{firstOracleDiagnostic.Pos}..{firstOracleDiagnostic.End}, "
-                            + $"C#=TS{firstActualDiagnostic.Code}@{firstActualDiagnostic.Pos}..{firstActualDiagnostic.End}.");
+                            actual.Diagnostics.Count != 0,
+                            $"{testCase.Name}: C# reported no diagnostics; Go={FormatDiagnostics(oracle.Diagnostics)}.");
+                        RequireJsonEqual(oracle.Diagnostics, actual.Diagnostics, $"{testCase.Name} ordered diagnostics");
+                        RequireParsedResultEqual(testCase.Name, oracle, actual);
                         diagnosticCount++;
+                        diagnosticEntryCount += oracle.Diagnostics.Count;
                         break;
 
                     case CaseMode.Unsupported:
@@ -350,8 +349,9 @@ internal static class Program
             }
 
             Console.WriteLine(
-                $"PASS Parser.Types: {validCount} Go-oracle AST/state comparisons (including UTF-8 offsets and parent identity), "
-                + $"{diagnosticCount} first-diagnostic comparisons, and {unsupportedCount} explicit unsupported boundaries.");
+                $"PASS Parser.Types: {validCount} clean Go-oracle AST/state comparisons, "
+                + $"{diagnosticCount} diagnostic recovery AST/state comparisons with {diagnosticEntryCount} ordered diagnostics "
+                + $"(codes, UTF-8 ranges, args, message identity, chains, related information), and {unsupportedCount} explicit unsupported boundaries.");
             return 0;
         }
         catch (Exception exception)
@@ -471,7 +471,7 @@ internal static class Program
 
             Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
             Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(GoOracleTimeoutSeconds));
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -479,7 +479,8 @@ internal static class Program
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
-                throw new TimeoutException("The Go oracle did not finish within 120 seconds.");
+                await process.WaitForExitAsync();
+                throw new TimeoutException($"The Go oracle did not finish within {GoOracleTimeoutSeconds} seconds.");
             }
 
             string stdout = await stdoutTask;
@@ -506,6 +507,23 @@ internal static class Program
         return value.Length <= maximumLength ? value : value[..maximumLength] + "...";
     }
 
+    private static async Task<CSharpResult> RunCSharpCaseWithTimeoutAsync(TestCase testCase)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(CaseTimeoutSeconds));
+        Task<CSharpResult> parseTask = Task.Run(() => RunCSharpCase(testCase));
+        Task completed = await Task.WhenAny(
+            parseTask,
+            Task.Delay(Timeout.InfiniteTimeSpan, timeout.Token));
+        if (!ReferenceEquals(completed, parseTask))
+        {
+            throw new TimeoutException(
+                $"C# parse for '{testCase.Name}' exceeded {CaseTimeoutSeconds} seconds; possible parser loop.");
+        }
+
+        timeout.Cancel();
+        return await parseTask;
+    }
+
     private static CSharpResult RunCSharpCase(TestCase testCase)
     {
         try
@@ -519,10 +537,12 @@ internal static class Program
             parser.NextToken();
             Node node = parser.ParseType();
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
+            List<DiagnosticSnapshot> diagnostics = SnapshotDiagnostics(parser.ParseDiagnostics);
             var result = new CSharpResult
             {
                 Status = "ok",
                 Node = SnapshotNode(node),
+                Diagnostics = diagnostics,
                 State = new StateSnapshot
                 {
                     Token = (int)(short)parser.Token,
@@ -546,26 +566,6 @@ internal static class Program
         catch (NotSupportedException exception) when (exception.Message.Contains(UnsupportedMarker, StringComparison.Ordinal))
         {
             return new CSharpResult { Status = "unsupported", Message = exception.Message };
-        }
-        catch (NotSupportedException exception)
-        {
-            Match match = DiagnosticExceptionPattern.Match(exception.Message);
-            if (!match.Success)
-            {
-                return new CSharpResult { Status = "exception", Message = exception.ToString() };
-            }
-
-            return new CSharpResult
-            {
-                Status = "diagnostic",
-                Message = exception.Message,
-                Diagnostic = new DiagnosticSnapshot
-                {
-                    Code = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
-                    Pos = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
-                    End = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture),
-                },
-            };
         }
         catch (Exception exception)
         {
@@ -981,7 +981,50 @@ internal static class Program
         };
     }
 
-    private static void RequireJsonEqual<T>(T expected, T? actual, string context)
+    private static List<DiagnosticSnapshot> SnapshotDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        return diagnostics.Select(SnapshotDiagnostic).ToList();
+    }
+
+    private static List<DiagnosticSnapshot>? SnapshotOptionalDiagnostics(Diagnostic[]? diagnostics)
+    {
+        return diagnostics is null ? null : diagnostics.Select(SnapshotDiagnostic).ToList();
+    }
+
+    private static DiagnosticSnapshot SnapshotDiagnostic(Diagnostic diagnostic)
+    {
+        return new DiagnosticSnapshot
+        {
+            Code = diagnostic.Code(),
+            Category = (int)diagnostic.Category(),
+            Pos = diagnostic.Pos(),
+            End = diagnostic.End(),
+            MessageKey = diagnostic.MessageKey().Value,
+            MessageText = diagnostic.MessageText(),
+            Args = diagnostic.MessageArgs(),
+            MessageChain = SnapshotOptionalDiagnostics(diagnostic.MessageChain()),
+            RelatedInformation = SnapshotOptionalDiagnostics(diagnostic.RelatedInformation()),
+        };
+    }
+
+    private static void RequireParsedResultEqual(string name, GoCaseResult oracle, CSharpResult actual)
+    {
+        Require(oracle.State.ParentsValid, $"{name}: Go parent validation failed.");
+        RequireJsonEqual(oracle.Node, actual.Node, $"{name} AST");
+        RequireJsonEqual(oracle.State, actual.State, $"{name} parser state");
+    }
+
+    private static string FormatDiagnostics(IEnumerable<OracleDiagnostic> diagnostics)
+    {
+        return string.Join(", ", diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+    }
+
+    private static string FormatDiagnostics(IEnumerable<DiagnosticSnapshot> diagnostics)
+    {
+        return string.Join(", ", diagnostics.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+    }
+
+    private static void RequireJsonEqual<TExpected, TActual>(TExpected expected, TActual actual, string context)
     {
         JsonNode? expectedNode = JsonSerializer.SerializeToNode(expected, JsonOptions);
         JsonNode? actualNode = JsonSerializer.SerializeToNode(actual, JsonOptions);
@@ -1018,22 +1061,33 @@ internal static class Program
         public string Message { get; set; } = "";
         public NodeSnapshot? Node { get; set; }
         public StateSnapshot? State { get; set; }
-        public DiagnosticSnapshot? Diagnostic { get; set; }
+        public List<DiagnosticSnapshot> Diagnostics { get; set; } = [];
     }
 
     private sealed class OracleDiagnostic
     {
         public int Code { get; set; }
+        public int Category { get; set; }
         public int Pos { get; set; }
         public int End { get; set; }
+        public string MessageKey { get; set; } = "";
+        public string MessageText { get; set; } = "";
         public string[]? Args { get; set; }
+        public List<OracleDiagnostic>? MessageChain { get; set; }
+        public List<OracleDiagnostic>? RelatedInformation { get; set; }
     }
 
     private sealed class DiagnosticSnapshot
     {
         public int Code { get; set; }
+        public int Category { get; set; }
         public int Pos { get; set; }
         public int End { get; set; }
+        public string MessageKey { get; set; } = "";
+        public string MessageText { get; set; } = "";
+        public string[]? Args { get; set; }
+        public List<DiagnosticSnapshot>? MessageChain { get; set; }
+        public List<DiagnosticSnapshot>? RelatedInformation { get; set; }
     }
 
     private sealed class StateSnapshot

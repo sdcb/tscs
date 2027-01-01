@@ -18,7 +18,7 @@ Comparisons cover:
 - Template literal types with unions, multiple and nested spans, conditional types, and function types.
 - Import types with `with` attribute clauses, quoted and unquoted names, multiple attributes, qualifiers, type arguments, and `typeof import(...)`.
 - UTF-8 byte ranges, node flags, token/template flags, list ranges, parser/factory state, identifier and node counts, and child-parent reference identity.
-- First reported diagnostic code and UTF-8 range for malformed input, including import assertions, template spans, type parameters, object members, mapped types, and parameter lists.
+- Complete ordered diagnostic sequences for malformed input, comparing code, category, UTF-8 range, message key/text, stringified arguments, message chains, and related information. Diagnostic fixtures also compare the recovered AST and final parser/scanner state with Go, including multi-error fixtures.
 - One explicit `NotSupportedException` boundary for constructor-type parameter decorators because the shared modifier slice does not yet integrate decorator expressions; the Go oracle confirms that fixture parses upstream.
 
 From the repository root, with the read-only upstream mirrored at `.reference/TypeScript/tsc/internal`:
@@ -29,3 +29,5 @@ dotnet run --project eng/verify/parsetypes/ParseTypesVerifier.csproj -c Release 
 ```
 
 Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`. Set `TSCS_GO1274` to an explicit Go 1.27.4 executable path if needed.
+
+Each C# type-parse invocation runs with a five-second watchdog so an accidental parser loop is reported as a case-specific timeout instead of hanging the verifier. The Go oracle subprocess is limited to 60 seconds and is terminated as a process tree on timeout.
