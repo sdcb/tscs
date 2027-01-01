@@ -1,0 +1,50 @@
+# Binder slice verification
+
+This verifier references the real `TypeScriptCS.Core` project, which compiles the
+Binder sources under `src/TypeScriptCS.Core/Binder/`. A narrow
+`InternalsVisibleTo("BinderVerifier")` is declared in `Binder/AssemblyInfo.cs`.
+The verifier builds a deterministic C# transcript and compares it line for line with a temporary Go harness compiled from
+the pinned upstream `internal/binder` package at microsoft/TypeScript v7.1.2
+(commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
+
+The temporary Go module is deleted after the run. The upstream directory is read
+only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`.
+
+## Coverage
+
+- All 65,536 signed `short` values passed through `GetContainerFlags`, plus the
+  conditional property, method/accessor, and block-parent classifications.
+- Narrowing-expression classification across optional chains, calls, element and
+  property accesses, assignments, comparisons, `typeof`, `instanceof`, `in`,
+  commas, parentheses, unary operators, and negative cases.
+- Flow-node allocation, loop/branch labels, condition/mutation/call/switch/reduce
+  construction, synthetic flow data, antecedent ordering/deduplication/reference
+  flags, list copying, and label finishing.
+- Symbol allocation/counting, declaration list identity, private-identifier symbol
+  names, value-declaration precedence, optional-member flags, function symbols,
+  signed numeric literals, statement conditions, and top-level logical expressions.
+- CommonJS type-export promotion order and flags, late-bound assignment declaration
+  appends, expando assignment records, active label/continue-target updates,
+  conditional-branch state restoration, break/continue flow transitions, and pure
+  property-parent, logical-assignment, generator, and eval/arguments predicates.
+- Declaration names for named, ambient-module, private, computed, signed-numeric, JSX,
+  and unnamed declaration forms; `declareSymbol` allocation/merge, replaceable-by-method
+  rules, variable/assignment merge exemptions, conflict diagnostics and related-info
+  ordering, default-export and enum conflicts, computed names, and missing names.
+
+The private-identifier check records the raw upstream UTF-8 bytes as hex because
+the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses
+U+00FE as documented by Core `Ast`, so the verifier checks that numeric mapping.
+
+## Run
+
+From the repository root:
+
+```powershell
+dotnet build eng/verify/binder/BinderVerifier.csproj -c Release -m:1 -nr:false
+dotnet eng/verify/binder/bin/Release/net11.0/BinderVerifier.dll `
+  --upstream ../upstream/tsc/internal/binder
+```
+
+Without `--upstream`, the verifier also checks the portable
+`.reference/TypeScript/tsc/internal/binder` layout used by repository documentation.

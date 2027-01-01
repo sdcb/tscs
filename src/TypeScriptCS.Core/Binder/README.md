@@ -1,0 +1,45 @@
+# Binder migration slice
+
+This directory is compiled directly into the real `TypeScriptCS.Core` assembly. It ports
+the self-contained foundation of `tsc/internal/binder/binder.go`
+from microsoft/TypeScript v7.1.2 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
+The upstream Go source is the only reference for this port; the files keep its Apache-2.0
+attribution and modification notices.
+
+The current slice covers:
+
+- `ContainerFlags` and `GetContainerFlags` for every upstream container classification.
+- Binder state, `ActiveLabel`, symbol allocation/counting, and single-declaration lists.
+- Flow-node and flow-list construction, label antecedents, reference/shared marking, and
+  the complete narrowing-expression predicate used by `CreateFlowCondition`.
+- private-identifier symbol names, `SetValueDeclaration`, optional-member flags, function
+  symbol detection, signed numeric literals, and statement/logical-expression helpers.
+- CommonJS type/namespace export promotion, late-bound assignment declarations, expando
+  assignment records, active label lookup/continue-target updates, conditional-branch state,
+  break/continue flow routing, and pure assignment/generator/eval-or-arguments predicates.
+- `DeclareSymbol`/`DeclareSymbolEx`, `AddDeclarationToSymbol`, `GetDeclarationName`,
+  `GetDisplayName`, declaration name resolution, replaceable-method merging, conflict flag
+  diagnostics, related-information ordering, and binder-local declaration diagnostic ranges.
+
+## Core contract
+
+This slice uses the real generated `Symbol`, `LocalSymbol`, `Locals`, `FlowNode`,
+`EndFlowNode`, `ReturnFlowNode`, and `FallthroughFlowNode` slots, the `SourceFile` binding
+state and diagnostics storage, `Ast.NewDiagnostic`, and `TypeScriptCS.Core.Arena<T>`.
+Upstream `Node.Expression`/optional-chain/parenthesis helpers now come from
+`Ast/ExpressionUtilities.cs`; Binder keeps no parallel copies of those helpers.
+
+The full `bind`/`bindContainer` path still needs these Core APIs:
+
+- `SourceFile.GlobalExports` for global symbol publication.
+- Shared AST utilities still used by the remaining binder: `GetLocals(Node)`,
+  `IsObjectLiteralOrClassExpressionMethodOrAccessor`, `GetImmediatelyInvokedFunctionExpression`,
+  `IsNullishCoalesce`, and `IsPrologueDirective`/`FindUseStrictPrologue`.
+- Core `Scanner.GetErrorRangeForNode`/`DeclarationNameToString` promotion and the eager-JSDoc
+  origin lookup for reparsed `satisfies` expressions. Declaration-name, modifier, and ordinary
+  declaration diagnostic-range translations currently live in `DeclarationHelpers.cs`.
+
+No stand-in storage or partial `bind` implementation is provided for those missing APIs.
+The included verifier references the real `TypeScriptCS.Core` project through the narrow
+`InternalsVisibleTo("BinderVerifier")` in `AssemblyInfo.cs` and compares this slice with
+the pinned upstream Go binder implementation.
