@@ -2,8 +2,10 @@
 // Upstream files: internal/checker/checker.go (instantiateType, active mapper
 // caches, substitutions, permissive/restrictive instantiations) and
 // internal/checker/mapper.go (composite mapping helpers).
-// Apache-2.0 modifications: ported eager reference, primitive/literal, union,
-// intersection, substitution, and cache paths. Deferred/object-node branches fail explicitly.
+// Apache-2.0 modifications: ported eager and deferred references, anonymous
+// object instantiation, index-info instantiation, primitive/literal, union,
+// intersection, substitution, and cache paths. Mapped-template, reverse-mapped,
+// and out-of-slice node branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -144,8 +146,7 @@ internal partial class Checker
                         "Reverse mapped type instantiation requires inference and mapper context.");
                 }
 
-                throw new InvalidOperationException(
-                    "Deferred, mapped, anonymous, or instantiation-expression object instantiation requires TypeNodes services.");
+                return GetObjectTypeInstantiation(type, mapper, alias);
             }
 
             return type;
@@ -227,16 +228,347 @@ internal partial class Checker
                 return GetSubstitutionType(baseType, constraint);
             }
 
-            if ((constraint.Flags() & TypeFlags.AnyOrUnknown) != 0)
+            if ((constraint.Flags() & TypeFlags.AnyOrUnknown) != 0 ||
+                IsTypeAssignableToRelation(
+                    GetRestrictiveInstantiation(baseType),
+                    GetRestrictiveInstantiation(constraint)))
             {
                 return baseType;
             }
 
-            throw new InvalidOperationException(
-                "Substitution assignability reduction requires the checker relation slice.");
+            if ((baseType.Flags() & TypeFlags.TypeVariable) != 0)
+            {
+                return GetSubstitutionType(baseType, constraint);
+            }
+
+            return GetIntersectionType([constraint, baseType]);
         }
 
         return type;
+    }
+
+    /// <summary>Builds the upstream instantiation key from arguments, alias, and single-signature marker.</summary>
+    internal static CacheHashKey GetTypeInstantiationKey(
+        Type[]? typeArguments,
+        TypeAlias? alias,
+        bool singleSignature)
+    {
+        var builder = new KeyBuilder();
+        builder.WriteTypes(typeArguments);
+        builder.WriteAlias(alias);
+        if (singleSignature)
+        {
+            builder.WriteByte((byte)'!');
+        }
+
+        return builder.Hash();
+    }
+
+    /// <summary>Instantiates a deferred, anonymous, mapped, or instantiation-expression object.</summary>
+    internal Type GetObjectTypeInstantiation(Type type, TypeMapper mapper, TypeAlias? alias)
+    {
+        Node? declaration;
+        if ((type.ObjectFlags() & ObjectFlags.Reference) != 0)
+        {
+            declaration = type.AsTypeReference()!.Node;
+        }
+        else if ((type.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0)
+        {
+            declaration = type.AsInstantiationExpressionType().Node;
+        }
+        else
+        {
+            Node[]? declarations = type.SymbolValue?.Declarations();
+            declaration = declarations is { Length: > 0 } ? declarations[0] : null;
+        }
+
+        if (declaration is null)
+        {
+            throw new InvalidOperationException(
+                "Object type instantiation requires a declaration node.");
+        }
+
+        TypeNodeLinks links = TypeNodeLinks.Get(declaration);
+        Type? target;
+        if ((type.ObjectFlags() & ObjectFlags.Reference) != 0)
+        {
+            target = links.ResolvedType;
+        }
+        else if ((type.ObjectFlags() & ObjectFlags.Instantiated) != 0)
+        {
+            target = type.Target();
+        }
+        else
+        {
+            target = type;
+        }
+
+        if (target is null)
+        {
+            throw new InvalidOperationException(
+                "Deferred type reference instantiation requires a resolved target type.");
+        }
+
+        Type[]? typeParameters = links.GetOuterTypeParameters();
+        if (typeParameters is null)
+        {
+            throw new InvalidOperationException(
+                "Object type instantiation requires cached outer type parameters from TypeNode resolution.");
+        }
+
+        if (typeParameters.Length == 0)
+        {
+            return type;
+        }
+
+        ObjectType sourceObject = type.AsObjectType()
+            ?? throw new InvalidCastException("Invalid type cast");
+        var typeArguments = new Type[typeParameters.Length];
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            typeArguments[index] = MapTypeWithCompositeMapper(
+                typeParameters[index],
+                sourceObject.Mapper,
+                mapper) ?? throw new InvalidOperationException(
+                "Object type argument mapping returned null.");
+        }
+
+        TypeAlias? newAlias = alias ?? InstantiateTypeAlias(type.AliasValue, mapper);
+        ObjectType targetObject = target.AsObjectType()
+            ?? throw new InvalidCastException("Invalid type cast");
+        bool singleSignature = (type.ObjectFlags() & ObjectFlags.SingleSignatureType) != 0;
+        CacheHashKey key = GetTypeInstantiationKey(typeArguments, newAlias, singleSignature);
+        if (targetObject.Instantiations is null)
+        {
+            targetObject.Instantiations = new Dictionary<CacheHashKey, Type>();
+            if (!IsInDistributiveContext(declaration))
+            {
+                targetObject.Instantiations[
+                    GetTypeInstantiationKey(typeParameters, target.AliasValue, false)] = target;
+            }
+        }
+
+        if (!targetObject.Instantiations.TryGetValue(key, out Type? result))
+        {
+            TypeMapper newMapper = NewTypeMapper(typeParameters, typeArguments);
+            if (singleSignature)
+            {
+                newMapper = CombineTypeMappers(newMapper, mapper)
+                    ?? throw new InvalidOperationException("Combined mapper is null.");
+            }
+
+            if ((target.ObjectFlags() & ObjectFlags.Reference) != 0)
+            {
+                result = CreateDeferredTypeReference(
+                    type.Target()!,
+                    type.AsTypeReference()!.Node!,
+                    newMapper,
+                    newAlias);
+            }
+            else if ((target.ObjectFlags() & ObjectFlags.Mapped) != 0)
+            {
+                throw new InvalidOperationException(
+                    "Mapped type instantiation requires mapped template and modifier resolution.");
+            }
+            else
+            {
+                result = InstantiateAnonymousType(target, newMapper, newAlias);
+            }
+
+            targetObject.Instantiations[key] = result;
+            if ((result.Flags() & TypeFlags.ObjectFlagsType) != 0 &&
+                (result.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) == 0)
+            {
+                bool resultCouldContain = AnyTypeMatches(typeArguments, CouldContainTypeVariables);
+                if ((result.ObjectFlags() &
+                     (ObjectFlags.Mapped | ObjectFlags.Anonymous | ObjectFlags.Reference)) != 0)
+                {
+                    result.ObjectFlagsValue |= ObjectFlags.CouldContainTypeVariablesComputed |
+                        (resultCouldContain ? ObjectFlags.CouldContainTypeVariables : ObjectFlags.None);
+                }
+                else if (!resultCouldContain)
+                {
+                    result.ObjectFlagsValue |= ObjectFlags.CouldContainTypeVariablesComputed;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Creates the instantiated anonymous or mapped object shell with target and mapper.</summary>
+    internal Type InstantiateAnonymousType(Type type, TypeMapper mapper, TypeAlias? alias)
+    {
+        Type result = NewObjectType(
+            (type.ObjectFlags() &
+             ~(ObjectFlags.CouldContainTypeVariablesComputed | ObjectFlags.CouldContainTypeVariables)) |
+            ObjectFlags.Instantiated,
+            type.SymbolValue);
+        switch (type.ObjectFlags() & (ObjectFlags.Mapped | ObjectFlags.InstantiationExpressionType))
+        {
+            case var mappedFlags when (mappedFlags & ObjectFlags.Mapped) != 0:
+                result.AsMappedType().Declaration = type.AsMappedType().Declaration;
+                Type originalTypeParameter = GetTypeParameterFromMappedType(type);
+                Type freshTypeParameter = CloneTypeParameter(originalTypeParameter);
+                result.AsMappedType().TypeParameterData = freshTypeParameter;
+                mapper = CombineTypeMappers(
+                    NewSimpleTypeMapper(originalTypeParameter, freshTypeParameter),
+                    mapper) ?? throw new InvalidOperationException("Combined mapper is null.");
+                freshTypeParameter.AsTypeParameter().Mapper = mapper;
+                break;
+            case var expressionFlags when (expressionFlags & ObjectFlags.InstantiationExpressionType) != 0:
+                result.AsInstantiationExpressionType().Node = type.AsInstantiationExpressionType().Node;
+                break;
+        }
+
+        alias ??= InstantiateTypeAlias(type.AliasValue, mapper);
+        result.AliasValue = alias;
+        if (alias?.TypeArguments() is { Length: > 0 } aliasArguments)
+        {
+            result.ObjectFlagsValue |= GetPropagatingFlagsOfTypes(aliasArguments, TypeFlags.None);
+        }
+
+        ObjectType data = result.AsObjectType()
+            ?? throw new InvalidCastException("Invalid type cast");
+        data.TargetData = type;
+        data.Mapper = mapper;
+        return result;
+    }
+
+    /// <summary>Creates a deferred type reference carrying a node, mapper, and optional alias.</summary>
+    internal Type CreateDeferredTypeReference(
+        Type target,
+        Node node,
+        TypeMapper? mapper,
+        TypeAlias? alias)
+    {
+        if (alias is null)
+        {
+            alias = GetAliasForTypeNode(node);
+            if (alias is not null && mapper is not null)
+            {
+                alias = new TypeAlias(alias.Symbol(), InstantiateTypes(alias.TypeArguments(), mapper));
+            }
+        }
+
+        Type type = NewObjectType(ObjectFlags.Reference, target.SymbolValue);
+        type.AliasValue = alias;
+        TypeReference data = type.AsTypeReference()!;
+        data.TargetData = target;
+        data.Mapper = mapper;
+        data.Node = node;
+        return type;
+    }
+
+    /// <summary>Returns the declared type parameter for a mapped type using cached or declaration links.</summary>
+    private Type GetTypeParameterFromMappedType(Type type)
+    {
+        MappedType mapped = type.AsMappedType();
+        if (mapped.TypeParameterData is null)
+        {
+            Node? parameterNode = mapped.Declaration?.TypeParameter;
+            Symbol? symbol = parameterNode is TypeParameterDeclaration declaration
+                ? declaration.Symbol
+                : null;
+            if (symbol is null)
+            {
+                throw new InvalidOperationException(
+                    "Mapped type instantiation requires a declared type-parameter symbol.");
+            }
+
+            mapped.TypeParameterData = GetDeclaredTypeOfTypeParameter(symbol);
+        }
+
+        return mapped.TypeParameterData;
+    }
+
+    /// <summary>Detects distributive conditional contexts without performing name resolution.</summary>
+    private bool IsInDistributiveContext(Node node)
+    {
+        for (Node? current = node; current is not null && !IsStatementNode(current); current = current.Parent)
+        {
+            if (current.Kind == Kind.ConditionalType)
+            {
+                Node? checkType = NodeCasts.AsConditionalTypeNode(current).CheckType;
+                if (IsSimpleIdentifierTypeReference(checkType))
+                {
+                    throw new InvalidOperationException(
+                        "Distributive object instantiation requires symbol resolution for its check type.");
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSimpleIdentifierTypeReference(Node? node) =>
+        node is { Kind: Kind.TypeReference } &&
+        ((TypeReferenceNode)node).TypeName is { Kind: Kind.Identifier } &&
+        ((TypeReferenceNode)node).TypeArguments is null;
+
+    /// <summary>Allocates index information in upstream field order.</summary>
+    internal IndexInfo NewIndexInfo(
+        Type keyType,
+        Type valueType,
+        bool isReadonly,
+        Node? declaration,
+        Node[]? components)
+    {
+        IndexInfo info = IndexInfo.NewIndexInfo(keyType, valueType, isReadonly, declaration);
+        info.Components = components;
+        return info;
+    }
+
+    /// <summary>Instantiates only an index signature's value type, preserving key and metadata.</summary>
+    internal IndexInfo InstantiateIndexInfo(IndexInfo info, TypeMapper mapper)
+    {
+        Type? newValueType = InstantiateType(info.ValueTypeData, mapper);
+        if (ReferenceEquals(newValueType, info.ValueTypeData))
+        {
+            return info;
+        }
+
+        if (newValueType is null || info.KeyTypeData is null)
+        {
+            throw new InvalidOperationException(
+                "Index info instantiation requires non-null key and instantiated value types.");
+        }
+
+        return NewIndexInfo(
+            info.KeyTypeData,
+            newValueType,
+            info.IsReadonlyData,
+            info.DeclarationData,
+            info.Components);
+    }
+
+    /// <summary>Instantiates an index-info slice, preserving slice identity when unchanged.</summary>
+    internal IndexInfo[]? InstantiateIndexInfos(IndexInfo[]? indexInfos, TypeMapper mapper)
+    {
+        if (indexInfos is null)
+        {
+            return null;
+        }
+
+        for (int index = 0; index < indexInfos.Length; index++)
+        {
+            IndexInfo info = indexInfos[index];
+            IndexInfo mapped = InstantiateIndexInfo(info, mapper);
+            if (!ReferenceEquals(mapped, info))
+            {
+                var result = new IndexInfo[indexInfos.Length];
+                Array.Copy(indexInfos, 0, result, 0, index);
+                result[index] = mapped;
+                for (int rest = index + 1; rest < indexInfos.Length; rest++)
+                {
+                    result[rest] = InstantiateIndexInfo(indexInfos[rest], mapper);
+                }
+
+                return result;
+            }
+        }
+
+        return indexInfos;
     }
 
     /// <summary>Creates a normalized tuple-aware type reference for instantiated arguments.</summary>

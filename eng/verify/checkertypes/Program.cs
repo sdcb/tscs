@@ -1524,11 +1524,27 @@ internal static class Program
             (genericSubstitution.ObjectFlags() & ObjectFlags.IsGenericTypeComputed) != 0 &&
             (genericSubstitution.ObjectFlags() & ObjectFlags.IsGenericType) != 0);
 
+        Type substitutionRelationNever = instChecker.NewSubstitutionType(
+            instChecker.StringType!,
+            instChecker.NumberType!);
+        Emit("instantiate.substitution.relationNever", ReferenceEquals(
+            instChecker.InstantiateType(
+                substitutionRelationNever,
+                Checker.NewSimpleTypeMapper(instC, instChecker.NumberType)),
+            instChecker.NeverType));
+        Type substitutionRelationBase = instChecker.NewSubstitutionType(
+            instChecker.StringType!,
+            instChecker.StringType!);
+        Emit("instantiate.substitution.relationBase", ReferenceEquals(
+            instChecker.InstantiateType(
+                substitutionRelationBase,
+                Checker.NewSimpleTypeMapper(instC, instChecker.NumberType)),
+            instChecker.StringType));
         if (!DidPanic(() => _ = instChecker.InstantiateType(
                 instChecker.NewSubstitutionType(instA, instChecker.StringType!),
-                Checker.NewSimpleTypeMapper(instA, instChecker.NumberType))))
+                Checker.NewSimpleTypeMapper(instA, instB))))
         {
-            throw new InvalidDataException("Relation-dependent substitution instantiation must fail explicitly.");
+            throw new InvalidDataException("Type-variable substitution relation must fail explicitly until type-parameter relations exist.");
         }
 
         Type indexForInstantiation = instChecker.NewIndexType(instA, IndexFlags.None);
@@ -2280,6 +2296,531 @@ internal static class Program
                 false)))
         {
             throw new InvalidDataException("Tuple normalization requiring general indexed access must fail explicitly.");
+        }
+
+        var instWorker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(instWorker);
+        Type workerA = instWorker.NewTypeParameter(null);
+        Type workerB = instWorker.NewTypeParameter(null);
+        Type workerC = instWorker.NewTypeParameter(null);
+        TypeMapper workerAB = Checker.NewTypeMapper(
+            [workerA, workerB],
+            [instWorker.StringType!, instWorker.NumberType!]);
+
+        Type reqOptTarget = instWorker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Optional)],
+            false);
+        Type rawReqOpt = instWorker.CreateTypeReference(reqOptTarget, [workerA, workerB]);
+        uint workerCountBefore = instWorker.TotalInstantiationCount;
+        Type instReqOpt = instWorker.InstantiateType(rawReqOpt, workerAB)!;
+        Emit("instantiate.tupleOpt.distinct", !ReferenceEquals(instReqOpt, rawReqOpt));
+        Emit("instantiate.tupleOpt.target", ReferenceEquals(instReqOpt.Target(), reqOptTarget));
+        Emit("instantiate.tupleOpt.delta", instWorker.TotalInstantiationCount - workerCountBefore);
+        Emit("instantiate.tupleOpt.argCount", instWorker.GetTypeArguments(instReqOpt)!.Length);
+        Emit("instantiate.tupleOpt.arg0", ReferenceEquals(
+            instWorker.GetTypeArguments(instReqOpt)![0],
+            instWorker.StringType));
+        Emit("instantiate.tupleOpt.arg1Union", ReferenceEquals(
+            instWorker.GetTypeArguments(instReqOpt)![1],
+            instWorker.GetUnionType([instWorker.NumberType!, instWorker.UndefinedType!])));
+        Emit("instantiate.tupleOpt.repeatIdentity", ReferenceEquals(
+            instWorker.InstantiateType(rawReqOpt, workerAB),
+            instReqOpt));
+        Emit("instantiate.tupleOpt.unchangedIdentity", ReferenceEquals(
+            instWorker.InstantiateType(rawReqOpt, Checker.NewSimpleTypeMapper(workerC, instWorker.BooleanType)),
+            rawReqOpt));
+
+        Type singleTarget = instWorker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required)],
+            false);
+        Type singleParam = singleTarget.AsTupleType().TypeParameters()![0];
+        Type singleInst = instWorker.InstantiateType(
+            singleTarget,
+            Checker.NewSimpleTypeMapper(singleParam, instWorker.StringType))!;
+        Emit("instantiate.tupleTarget.distinct", !ReferenceEquals(singleInst, singleTarget));
+        Emit("instantiate.tupleTarget.kind", (byte)singleInst.Kind());
+        Emit("instantiate.tupleTarget.objectFlags", (uint)singleInst.ObjectFlags());
+        Emit("instantiate.tupleTarget.target", ReferenceEquals(singleInst.Target(), singleTarget));
+        Emit("instantiate.tupleTarget.arg0", ReferenceEquals(
+            instWorker.GetTypeArguments(singleInst)![0],
+            instWorker.StringType));
+
+        Type rawExtraTuple = instWorker.CreateTypeReference(singleTarget, [workerA, workerB]);
+        Type instExtraTuple = instWorker.InstantiateType(rawExtraTuple, workerAB)!;
+        Emit("instantiate.tupleExtra.argCount", instWorker.GetTypeArguments(instExtraTuple)!.Length);
+        Emit("instantiate.tupleExtra.arg0", ReferenceEquals(
+            instWorker.GetTypeArguments(instExtraTuple)![0],
+            instWorker.StringType));
+        Emit("instantiate.tupleExtra.arg1", ReferenceEquals(
+            instWorker.GetTypeArguments(instExtraTuple)![1],
+            instWorker.NumberType));
+        Emit("instantiate.tupleExtra.elementsCount", instWorker.GetElementTypes(instExtraTuple)!.Length);
+        Emit("instantiate.tupleExtra.element0", ReferenceEquals(
+            instWorker.GetElementTypes(instExtraTuple)![0],
+            instWorker.StringType));
+
+        Type workerArrayNumber = instWorker.CreateTypeReference(
+            instWorker.GlobalArrayType!,
+            [instWorker.NumberType!]);
+        Type workerArrayString = instWorker.CreateTypeReference(
+            instWorker.GlobalArrayType!,
+            [instWorker.StringType!]);
+        Type workerArrayUnion = instWorker.GetUnionType([workerArrayString, workerArrayNumber]);
+        Type reqVariadicTarget = instWorker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Variadic)],
+            false);
+        Type rawVariadicTuple = instWorker.CreateTypeReference(reqVariadicTarget, [workerA, workerB]);
+        TypeMapper workerToVariadic = Checker.NewTypeMapper(
+            [workerA, workerB],
+            [instWorker.BooleanType!, workerArrayUnion]);
+        Type instVariadicTuple = instWorker.InstantiateType(rawVariadicTuple, workerToVariadic)!;
+        Emit("instantiate.tupleVariadic.isUnion", instVariadicTuple.IsUnion());
+        Emit("instantiate.tupleVariadic.memberCount", instVariadicTuple.Types()!.Length);
+        Emit("instantiate.tupleVariadic.cachedIdentity", ReferenceEquals(
+            instVariadicTuple,
+            instWorker.CreateNormalizedTupleTypeEx(
+                reqVariadicTarget,
+                [instWorker.BooleanType!, workerArrayUnion],
+                ObjectFlags.None)));
+        Type instVariadicFirst = instVariadicTuple.Types()![0];
+        Type instVariadicSecond = instVariadicTuple.Types()![1];
+        Emit("instantiate.tupleVariadic.sharedTarget", ReferenceEquals(
+            instVariadicFirst.TargetTupleType(),
+            instVariadicSecond.TargetTupleType()));
+        Emit("instantiate.tupleVariadic.firstHead", ReferenceEquals(
+            instWorker.GetTypeArguments(instVariadicFirst)![0],
+            instWorker.BooleanType));
+        Emit("instantiate.tupleVariadic.firstRest", ReferenceEquals(
+            instWorker.GetTypeArguments(instVariadicFirst)![1],
+            instWorker.NumberType));
+        Emit("instantiate.tupleVariadic.secondRest", ReferenceEquals(
+            instWorker.GetTypeArguments(instVariadicSecond)![1],
+            instWorker.StringType));
+
+        Type tupleRefA = instWorker.CreateTypeReference(singleTarget, [workerA]);
+        Type tupleRefB = instWorker.CreateTypeReference(singleTarget, [workerB]);
+        Type tupleUnion = instWorker.GetUnionType([tupleRefA, tupleRefB]);
+        Type instTupleUnion = instWorker.InstantiateType(tupleUnion, workerAB)!;
+        Type expectedTupleNumber = instWorker.CreateTypeReference(singleTarget, [instWorker.NumberType!]);
+        Type expectedTupleString = instWorker.CreateTypeReference(singleTarget, [instWorker.StringType!]);
+        Type expectedTupleUnion = instWorker.GetUnionType([expectedTupleString, expectedTupleNumber]);
+        Emit("instantiate.tupleUnion.identity", ReferenceEquals(instTupleUnion, expectedTupleUnion));
+        Emit("instantiate.tupleUnion.memberCount", instTupleUnion.Types()!.Length);
+        Emit("instantiate.tupleUnion.firstNumber", ReferenceEquals(
+            instTupleUnion.Types()![0],
+            expectedTupleNumber));
+        Emit("instantiate.tupleUnion.secondString", ReferenceEquals(
+            instTupleUnion.Types()![1],
+            expectedTupleString));
+
+        Symbol keyAliasSymbol = Symbol.NewSymbol();
+        var keyAliasA = new TypeAlias(keyAliasSymbol, [workerA]);
+        var keyAliasB = new TypeAlias(keyAliasSymbol, [workerB]);
+        Emit("instantiate.key.same", Checker.GetTypeInstantiationKey([workerA, workerB], keyAliasA, false) ==
+            Checker.GetTypeInstantiationKey([workerA, workerB], keyAliasA, false));
+        Emit("instantiate.key.argOrder", Checker.GetTypeInstantiationKey([workerA, workerB], keyAliasA, false) !=
+            Checker.GetTypeInstantiationKey([workerB, workerA], keyAliasA, false));
+        Emit("instantiate.key.alias", Checker.GetTypeInstantiationKey([workerA], keyAliasA, false) !=
+            Checker.GetTypeInstantiationKey([workerA], keyAliasB, false));
+        Emit("instantiate.key.singleSignature", Checker.GetTypeInstantiationKey([workerA], null, false) !=
+            Checker.GetTypeInstantiationKey([workerA], null, true));
+        Emit("instantiate.key.nilAlias", Checker.GetTypeInstantiationKey([workerA], null, false) ==
+            Checker.GetTypeInstantiationKey([workerA], null, false));
+
+        var instNodeFactory = new NodeFactory();
+        Node indexDeclaration = instNodeFactory.NewIdentifier("indexDeclaration");
+        Node indexComponent1 = instNodeFactory.NewIdentifier("component1");
+        Node indexComponent2 = instNodeFactory.NewIdentifier("component2");
+        Node[] indexComponents = [indexComponent1, indexComponent2];
+        IndexInfo indexOriginal = instWorker.NewIndexInfo(
+            workerA,
+            workerB,
+            true,
+            indexDeclaration,
+            indexComponents);
+        indexOriginal.IndexSymbol = Symbol.NewSymbol();
+        Emit("instantiate.index.sameWhenKeyMapped", ReferenceEquals(
+            instWorker.InstantiateIndexInfo(
+                indexOriginal,
+                Checker.NewSimpleTypeMapper(workerA, instWorker.StringType)),
+            indexOriginal));
+        IndexInfo indexChanged = instWorker.InstantiateIndexInfo(
+            indexOriginal,
+            Checker.NewSimpleTypeMapper(workerB, instWorker.NumberType));
+        Emit("instantiate.index.changed", !ReferenceEquals(indexChanged, indexOriginal));
+        Emit("instantiate.index.keyUnchanged", ReferenceEquals(indexChanged.KeyType(), workerA));
+        Emit("instantiate.index.valueMapped", ReferenceEquals(indexChanged.ValueType(), instWorker.NumberType));
+        Emit("instantiate.index.readonly", indexChanged.IsReadonly());
+        Emit("instantiate.index.declaration", ReferenceEquals(indexChanged.Declaration(), indexDeclaration));
+        Emit("instantiate.index.componentsIdentity", ReferenceEquals(indexChanged.Components, indexComponents));
+        Emit("instantiate.index.indexSymbolNil", indexChanged.IndexSymbol is null);
+        IndexInfo indexOther = instWorker.NewIndexInfo(
+            workerA,
+            workerC,
+            false,
+            null,
+            null);
+        IndexInfo[] indexList = [indexOriginal, indexOther];
+        IndexInfo[] changedIndexInfos = instWorker.InstantiateIndexInfos(indexList, workerAB)!;
+        Emit("instantiate.indexList.changedSlice", !ReferenceEquals(changedIndexInfos, indexList));
+        Emit("instantiate.indexList.firstChanged", !ReferenceEquals(changedIndexInfos[0], indexOriginal));
+        Emit("instantiate.indexList.firstValue", ReferenceEquals(changedIndexInfos[0].ValueType(), instWorker.NumberType));
+        Emit("instantiate.indexList.secondSame", ReferenceEquals(changedIndexInfos[1], indexOther));
+        Emit("instantiate.indexList.originalUnchanged", ReferenceEquals(indexList[0], indexOriginal));
+        Emit("instantiate.indexList.unchangedSlice", ReferenceEquals(
+            instWorker.InstantiateIndexInfos(
+                indexList,
+                Checker.NewSimpleTypeMapper(instWorker.StringType, instWorker.NumberType)),
+            indexList));
+        Emit("instantiate.indexList.nil", instWorker.InstantiateIndexInfos(null, workerAB) is null);
+        IndexInfo[] emptyIndexInfos = [];
+        IndexInfo[]? emptyIndexInfosResult = instWorker.InstantiateIndexInfos(emptyIndexInfos, workerAB);
+        Emit("instantiate.indexList.emptyNonNil",
+            emptyIndexInfosResult is not null && emptyIndexInfosResult.Length == 0);
+
+        Node workerDeferredNode = instNodeFactory.NewIdentifier("deferredReference");
+        Type workerDeferredTarget = instWorker.NewObjectType(ObjectFlags.Interface, null);
+        TypeMapper workerDeferredMapper = Checker.NewSimpleTypeMapper(workerA, instWorker.StringType);
+        TypeAlias workerDeferredAlias = new(keyAliasSymbol, [workerB]);
+        Type workerDeferredCreated = instWorker.CreateDeferredTypeReference(
+            workerDeferredTarget,
+            workerDeferredNode,
+            workerDeferredMapper,
+            workerDeferredAlias);
+        TypeReference workerDeferredData = workerDeferredCreated.AsTypeReference()!;
+        Emit("instantiate.deferred.kind", (byte)workerDeferredCreated.Kind());
+        Emit("instantiate.deferred.objectFlags", (uint)workerDeferredCreated.ObjectFlags());
+        Emit("instantiate.deferred.target", ReferenceEquals(workerDeferredData.TargetData, workerDeferredTarget));
+        Emit("instantiate.deferred.node", ReferenceEquals(workerDeferredData.Node, workerDeferredNode));
+        Emit("instantiate.deferred.mapper", ReferenceEquals(workerDeferredData.Mapper, workerDeferredMapper));
+        Emit("instantiate.deferred.alias", ReferenceEquals(workerDeferredCreated.AliasValue, workerDeferredAlias));
+        Node workerDeferredPlainNode = instNodeFactory.NewIdentifier("deferredPlain");
+        workerDeferredPlainNode.Parent = instNodeFactory.NewIdentifier("deferredParent");
+        Type workerDeferredPlain = instWorker.CreateDeferredTypeReference(
+            workerDeferredTarget,
+            workerDeferredPlainNode,
+            workerDeferredMapper,
+            null);
+        Emit("instantiate.deferred.plainAliasNil", workerDeferredPlain.AliasValue is null);
+        Emit("instantiate.deferred.plainNode", ReferenceEquals(
+            workerDeferredPlain.AsTypeReference()!.Node,
+            workerDeferredPlainNode));
+
+        var instObject = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        InitializeTupleOracle(instObject);
+        Type objTpA = instObject.NewTypeParameter(null);
+        Type objTpB = instObject.NewTypeParameter(null);
+        TypeMapper objMapperAString = Checker.NewSimpleTypeMapper(objTpA, instObject.StringType);
+        var objFactory = new NodeFactory();
+
+        Node noOuterDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol noOuterSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "noOuterAnon");
+        noOuterSymbol.SetDeclarations([noOuterDecl]);
+        Type noOuterObject = instObject.NewObjectType(ObjectFlags.Anonymous, noOuterSymbol);
+        instObject.TypeNodeLinks.Get(noOuterDecl).SetOuterTypeParameters(instObject, Array.Empty<Type>());
+        Emit("instantiate.anonymousNoOuter.identity", ReferenceEquals(
+            instObject.InstantiateType(noOuterObject, objMapperAString),
+            noOuterObject));
+        Emit("instantiate.anonymousNoOuter.computedFlag",
+            (noOuterObject.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) != 0);
+        Emit("instantiate.anonymousNoOuter.instantiationsNil",
+            noOuterObject.AsObjectType()!.Instantiations is null);
+
+        Node anonDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol anonSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "anonObject");
+        anonSymbol.SetDeclarations([anonDecl]);
+        Type anonObject = instObject.NewObjectType(ObjectFlags.Anonymous, anonSymbol);
+        instObject.TypeNodeLinks.Get(anonDecl).SetOuterTypeParameters(instObject, [objTpA]);
+        Type anonResult = instObject.InstantiateType(anonObject, objMapperAString)!;
+        Emit("instantiate.anonymous.distinct", !ReferenceEquals(anonResult, anonObject));
+        Emit("instantiate.anonymous.kind", (byte)anonResult.Kind());
+        Emit("instantiate.anonymous.flags", (uint)anonResult.Flags());
+        Emit("instantiate.anonymous.objectFlags", (uint)anonResult.ObjectFlags());
+        Emit("instantiate.anonymous.symbol", ReferenceEquals(anonResult.Symbol(), anonSymbol));
+        Emit("instantiate.anonymous.target", ReferenceEquals(anonResult.Target(), anonObject));
+        Emit("instantiate.anonymous.mapperDistinct", !ReferenceEquals(
+            anonResult.AsObjectType()!.Mapper,
+            objMapperAString));
+        Emit("instantiate.anonymous.mapperA", ReferenceEquals(
+            anonResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.anonymous.mapperB", ReferenceEquals(
+            anonResult.AsObjectType()!.Mapper!.Map(objTpB),
+            objTpB));
+        Emit("instantiate.anonymous.aliasNil", anonResult.AliasValue is null);
+        Emit("instantiate.anonymous.cacheCount", anonObject.AsObjectType()!.Instantiations!.Count);
+        Emit("instantiate.anonymous.repeatIdentity", ReferenceEquals(
+            instObject.InstantiateType(anonObject, objMapperAString),
+            anonResult));
+        Emit("instantiate.anonymous.identityCache", ReferenceEquals(
+            instObject.InstantiateType(anonObject, Checker.NewSimpleTypeMapper(objTpA, objTpA)),
+            anonObject));
+        Emit("instantiate.anonymous.identityKeepsCount", anonObject.AsObjectType()!.Instantiations!.Count);
+        TypeMapper objMapperANumber = Checker.NewSimpleTypeMapper(objTpA, instObject.NumberType);
+        Type anonNumberResult = instObject.InstantiateType(anonObject, objMapperANumber)!;
+        Emit("instantiate.anonymous.distinctNumber", !ReferenceEquals(anonNumberResult, anonResult));
+        Emit("instantiate.anonymous.numberArg", ReferenceEquals(
+            anonNumberResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.NumberType));
+        Emit("instantiate.anonymous.countAfterNumber", anonObject.AsObjectType()!.Instantiations!.Count);
+        Type anonVariableResult = instObject.InstantiateType(
+            anonObject,
+            Checker.NewSimpleTypeMapper(objTpA, objTpB))!;
+        Emit("instantiate.anonymous.variableFlag",
+            (anonVariableResult.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) != 0 &&
+            (anonVariableResult.ObjectFlags() & ObjectFlags.CouldContainTypeVariables) != 0);
+        Type anonIndirectResult = instObject.InstantiateType(
+            anonVariableResult,
+            Checker.NewSimpleTypeMapper(objTpB, instObject.NumberType))!;
+        Emit("instantiate.anonymous.instantiatedPath", ReferenceEquals(
+            anonIndirectResult,
+            anonNumberResult));
+        Emit("instantiate.anonymous.countAfterIndirect",
+            anonObject.AsObjectType()!.Instantiations!.Count);
+
+        Node aliasDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol aliasObjectSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "aliasedObject");
+        aliasObjectSymbol.SetDeclarations([aliasDecl]);
+        Type aliasObject = instObject.NewObjectType(ObjectFlags.Anonymous, aliasObjectSymbol);
+        Symbol inputAliasSymbol = instObject.NewSymbol(SymbolFlags.TypeAlias, "InputAlias");
+        aliasObject.AliasValue = new TypeAlias(inputAliasSymbol, [objTpA]);
+        instObject.TypeNodeLinks.Get(aliasDecl).SetOuterTypeParameters(instObject, [objTpA]);
+        Type aliasInstantiated = instObject.InstantiateType(aliasObject, objMapperAString)!;
+        Emit("instantiate.anonymousAlias.distinct", !ReferenceEquals(aliasInstantiated.AliasValue, aliasObject.AliasValue));
+        Emit("instantiate.anonymousAlias.symbol", ReferenceEquals(
+            aliasInstantiated.AliasValue!.Symbol(),
+            inputAliasSymbol));
+        Emit("instantiate.anonymousAlias.arg", ReferenceEquals(
+            aliasInstantiated.AliasValue!.TypeArguments()![0],
+            instObject.StringType));
+        Emit("instantiate.anonymousAlias.cacheCount", aliasObject.AsObjectType()!.Instantiations!.Count);
+
+        Node overrideDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol overrideSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "overrideObject");
+        overrideSymbol.SetDeclarations([overrideDecl]);
+        Type overrideObject = instObject.NewObjectType(ObjectFlags.Anonymous, overrideSymbol);
+        instObject.TypeNodeLinks.Get(overrideDecl).SetOuterTypeParameters(instObject, [objTpA]);
+        Symbol overrideAliasSymbol = instObject.NewSymbol(SymbolFlags.TypeAlias, "OverrideAlias");
+        var overrideAlias = new TypeAlias(overrideAliasSymbol, [objTpA]);
+        Type overrideResult = instObject.InstantiateTypeWithAlias(
+            overrideObject,
+            objMapperAString,
+            overrideAlias)!;
+        Emit("instantiate.anonymousOverride.aliasIdentity", ReferenceEquals(
+            overrideResult.AliasValue,
+            overrideAlias));
+        Emit("instantiate.anonymousOverride.aliasArgUnmapped", ReferenceEquals(
+            overrideResult.AliasValue!.TypeArguments()![0],
+            objTpA));
+        Emit("instantiate.anonymousOverride.cacheCount", overrideObject.AsObjectType()!.Instantiations!.Count);
+
+        Node propagatingDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol propagatingSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "propagatingObject");
+        propagatingSymbol.SetDeclarations([propagatingDecl]);
+        Type propagatingObject = instObject.NewObjectType(ObjectFlags.Anonymous, propagatingSymbol);
+        propagatingObject.AliasValue = new TypeAlias(overrideAliasSymbol, [instObject.UndefinedWideningType!]);
+        instObject.TypeNodeLinks.Get(propagatingDecl).SetOuterTypeParameters(instObject, [objTpA]);
+        Type propagatingResult = instObject.InstantiateType(propagatingObject, objMapperAString)!;
+        Emit("instantiate.anonymousAlias.propagatingFlag",
+            (propagatingResult.ObjectFlags() & ObjectFlags.ContainsWideningType) != 0);
+
+        Node expressionNode = objFactory.NewIdentifier("instantiationExpression");
+        Symbol expressionSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "instantiationExpression");
+        expressionSymbol.SetDeclarations([expressionNode]);
+        Type expressionObject = instObject.NewObjectType(
+            ObjectFlags.Anonymous | ObjectFlags.InstantiationExpressionType,
+            expressionSymbol);
+        expressionObject.AsInstantiationExpressionType().Node = expressionNode;
+        instObject.TypeNodeLinks.Get(expressionNode).SetOuterTypeParameters(instObject, [objTpA]);
+        Type expressionResult = instObject.InstantiateType(expressionObject, objMapperAString)!;
+        Emit("instantiate.expression.distinct", !ReferenceEquals(expressionResult, expressionObject));
+        Emit("instantiate.expression.kind", (byte)expressionResult.Kind());
+        Emit("instantiate.expression.objectFlags", (uint)expressionResult.ObjectFlags());
+        Emit("instantiate.expression.node", ReferenceEquals(
+            expressionResult.AsInstantiationExpressionType().Node,
+            expressionNode));
+        Emit("instantiate.expression.target", ReferenceEquals(expressionResult.Target(), expressionObject));
+        Emit("instantiate.expression.mapperA", ReferenceEquals(
+            expressionResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.expression.repeatIdentity", ReferenceEquals(
+            instObject.InstantiateType(expressionObject, objMapperAString),
+            expressionResult));
+        Emit("instantiate.expression.cacheCount", expressionObject.AsObjectType()!.Instantiations!.Count);
+
+        Node workerDeferredInstDecl = objFactory.NewIdentifier("deferredInstantiationNode");
+        workerDeferredInstDecl.Parent = objFactory.NewIdentifier("deferredInstantiationParent");
+        Type workerDeferredInstTarget = instObject.NewObjectType(ObjectFlags.Interface, null);
+        TypeNodeLinks workerDeferredInstLinks = instObject.TypeNodeLinks.Get(workerDeferredInstDecl);
+        workerDeferredInstLinks.ResolvedType = workerDeferredInstTarget;
+        workerDeferredInstLinks.SetOuterTypeParameters(instObject, [objTpA]);
+        Type workerDeferredInstInput = instObject.CreateDeferredTypeReference(
+            workerDeferredInstTarget,
+            workerDeferredInstDecl,
+            null,
+            null);
+        Type workerDeferredInstResult = instObject.InstantiateType(
+            workerDeferredInstInput,
+            objMapperAString)!;
+        Emit("instantiate.deferredObject.distinct", !ReferenceEquals(
+            workerDeferredInstResult,
+            workerDeferredInstInput));
+        Emit("instantiate.deferredObject.kind", (byte)workerDeferredInstResult.Kind());
+        Emit("instantiate.deferredObject.objectFlags", (uint)workerDeferredInstResult.ObjectFlags());
+        Emit("instantiate.deferredObject.target", ReferenceEquals(
+            workerDeferredInstResult.Target(),
+            workerDeferredInstTarget));
+        Emit("instantiate.deferredObject.mapperA", ReferenceEquals(
+            workerDeferredInstResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.deferredObject.aliasNil", workerDeferredInstResult.AliasValue is null);
+        Emit("instantiate.deferredObject.repeatIdentity", ReferenceEquals(
+            instObject.InstantiateType(workerDeferredInstInput, objMapperAString),
+            workerDeferredInstResult));
+        Emit("instantiate.deferredObject.cacheCount",
+            workerDeferredInstTarget.AsObjectType()!.Instantiations!.Count);
+
+        Node workerDeferredRefDecl = objFactory.NewIdentifier("deferredReferenceObjectNode");
+        workerDeferredRefDecl.Parent = objFactory.NewIdentifier("deferredReferenceObjectParent");
+        Type workerDeferredRefOrigin = instObject.NewObjectType(ObjectFlags.Interface, null);
+        workerDeferredRefOrigin.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type workerDeferredRefTarget = instObject.CreateTypeReference(
+            workerDeferredRefOrigin,
+            [objTpB]);
+        TypeNodeLinks workerDeferredRefLinks = instObject.TypeNodeLinks.Get(workerDeferredRefDecl);
+        workerDeferredRefLinks.ResolvedType = workerDeferredRefTarget;
+        workerDeferredRefLinks.SetOuterTypeParameters(instObject, [objTpA]);
+        Type workerDeferredRefInput = instObject.CreateDeferredTypeReference(
+            workerDeferredRefTarget,
+            workerDeferredRefDecl,
+            null,
+            null);
+        Type workerDeferredRefResult = instObject.InstantiateType(
+            workerDeferredRefInput,
+            objMapperAString)!;
+        TypeReference workerDeferredRefData = workerDeferredRefResult.AsTypeReference()!;
+        Emit("instantiate.deferredReferenceObject.distinct", !ReferenceEquals(
+            workerDeferredRefResult,
+            workerDeferredRefInput));
+        Emit("instantiate.deferredReferenceObject.kind", (byte)workerDeferredRefResult.Kind());
+        Emit("instantiate.deferredReferenceObject.objectFlags", (uint)workerDeferredRefResult.ObjectFlags());
+        Emit("instantiate.deferredReferenceObject.target", ReferenceEquals(
+            workerDeferredRefData.TargetData,
+            workerDeferredRefTarget));
+        Emit("instantiate.deferredReferenceObject.node", ReferenceEquals(
+            workerDeferredRefData.Node,
+            workerDeferredRefDecl));
+        Emit("instantiate.deferredReferenceObject.mapperA", ReferenceEquals(
+            workerDeferredRefData.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.deferredReferenceObject.argsNil",
+            workerDeferredRefData.ResolvedTypeArguments is null);
+        Emit("instantiate.deferredReferenceObject.aliasNil",
+            workerDeferredRefResult.AliasValue is null);
+        Emit("instantiate.deferredReferenceObject.repeatIdentity", ReferenceEquals(
+            instObject.InstantiateType(workerDeferredRefInput, objMapperAString),
+            workerDeferredRefResult));
+        Emit("instantiate.deferredReferenceObject.cacheCount",
+            workerDeferredRefTarget.AsObjectType()!.Instantiations!.Count);
+
+        MappedTypeNode mappedTypeDeclaration = NodeCasts.AsMappedTypeNode(
+            objFactory.NewMappedTypeNode(null, null, null, null, null, null));
+        Type mappedOriginalParameter = instObject.NewTypeParameter(
+            instObject.NewSymbol(SymbolFlags.TypeParameter, "P"));
+        Type mappedSource = instObject.NewObjectType(ObjectFlags.Mapped, null);
+        mappedSource.AsMappedType().Declaration = mappedTypeDeclaration;
+        mappedSource.AsMappedType().TypeParameterData = mappedOriginalParameter;
+        Type mappedInstantiated = instObject.InstantiateAnonymousType(
+            mappedSource,
+            objMapperAString,
+            null);
+        Type mappedFreshParameter = mappedInstantiated.AsMappedType().TypeParameterData!;
+        Emit("instantiate.anonymousMapped.distinct", !ReferenceEquals(mappedInstantiated, mappedSource));
+        Emit("instantiate.anonymousMapped.kind", (byte)mappedInstantiated.Kind());
+        Emit("instantiate.anonymousMapped.objectFlags", (uint)mappedInstantiated.ObjectFlags());
+        Emit("instantiate.anonymousMapped.declaration", ReferenceEquals(
+            mappedInstantiated.AsMappedType().Declaration,
+            mappedTypeDeclaration));
+        Emit("instantiate.anonymousMapped.target", ReferenceEquals(
+            mappedInstantiated.Target(),
+            mappedSource));
+        Emit("instantiate.anonymousMapped.freshDistinct", !ReferenceEquals(
+            mappedFreshParameter,
+            mappedOriginalParameter));
+        Emit("instantiate.anonymousMapped.freshSymbol", ReferenceEquals(
+            mappedFreshParameter.Symbol(),
+            mappedOriginalParameter.Symbol()));
+        Emit("instantiate.anonymousMapped.freshTarget", ReferenceEquals(
+            mappedFreshParameter.AsTypeParameter().TargetData,
+            mappedOriginalParameter));
+        Emit("instantiate.anonymousMapped.freshMapper", ReferenceEquals(
+            mappedFreshParameter.AsTypeParameter().Mapper,
+            mappedInstantiated.AsObjectType()!.Mapper));
+        Emit("instantiate.anonymousMapped.outerMap", ReferenceEquals(
+            mappedInstantiated.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.anonymousMapped.innerMap", ReferenceEquals(
+            mappedInstantiated.AsObjectType()!.Mapper!.Map(mappedOriginalParameter),
+            mappedFreshParameter));
+        Emit("instantiate.anonymousMapped.sourceUnchanged", ReferenceEquals(
+            mappedSource.AsMappedType().TypeParameterData,
+            mappedOriginalParameter));
+
+        Node mappedFallbackParameterNode = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("P"),
+            null,
+            null,
+            null);
+        Symbol mappedFallbackParameterSymbol = instObject.NewSymbol(
+            SymbolFlags.TypeParameter,
+            "P");
+        ((TypeParameterDeclaration)mappedFallbackParameterNode).Symbol = mappedFallbackParameterSymbol;
+        MappedTypeNode mappedFallbackDeclaration = NodeCasts.AsMappedTypeNode(
+            objFactory.NewMappedTypeNode(
+                null,
+                mappedFallbackParameterNode,
+                null,
+                null,
+                null,
+                null));
+        Type mappedFallbackSource = instObject.NewObjectType(ObjectFlags.Mapped, null);
+        mappedFallbackSource.AsMappedType().Declaration = mappedFallbackDeclaration;
+        Type mappedFallbackResult = instObject.InstantiateAnonymousType(
+            mappedFallbackSource,
+            objMapperAString,
+            null);
+        Type mappedFallbackOriginal = mappedFallbackSource.AsMappedType().TypeParameterData!;
+        Type mappedFallbackFresh = mappedFallbackResult.AsMappedType().TypeParameterData!;
+        Emit("instantiate.anonymousMapped.fallbackCached", mappedFallbackOriginal is not null);
+        Emit("instantiate.anonymousMapped.fallbackSymbol", ReferenceEquals(
+            mappedFallbackOriginal!.Symbol(),
+            mappedFallbackParameterSymbol));
+        Emit("instantiate.anonymousMapped.fallbackFreshTarget", ReferenceEquals(
+            mappedFallbackFresh.AsTypeParameter().TargetData,
+            mappedFallbackOriginal));
+        Emit("instantiate.anonymousMapped.fallbackOuterMap", ReferenceEquals(
+            mappedFallbackResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+
+        Node missingOuterDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol missingOuterSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "missingOuter");
+        missingOuterSymbol.SetDeclarations([missingOuterDecl]);
+        Type missingOuterObject = instObject.NewObjectType(ObjectFlags.Anonymous, missingOuterSymbol);
+        if (!DidPanic(() => _ = instObject.InstantiateType(missingOuterObject, objMapperAString)))
+        {
+            throw new InvalidDataException("Object instantiation without cached outer type parameters must fail explicitly.");
+        }
+
+        Symbol workerMappedSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "workerMapped");
+        workerMappedSymbol.SetDeclarations([mappedTypeDeclaration]);
+        Type workerMappedSource = instObject.NewObjectType(ObjectFlags.Mapped, workerMappedSymbol);
+        workerMappedSource.AsMappedType().Declaration = mappedTypeDeclaration;
+        workerMappedSource.AsMappedType().TypeParameterData = mappedOriginalParameter;
+        instObject.TypeNodeLinks.Get(mappedTypeDeclaration).SetOuterTypeParameters(instObject, [objTpA]);
+        if (!DidPanic(() => _ = instObject.InstantiateType(workerMappedSource, objMapperAString)))
+        {
+            throw new InvalidDataException("Mapped type instantiation through the worker must fail explicitly until mapped templates are ported.");
         }
 
         return lines;

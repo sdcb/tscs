@@ -55,10 +55,21 @@ This verifier exercises the checker type contract against the real
 - Mapper kinds (`Simple`, `Array`, `ArrayToSingle`, `Deferred`, `Function`,
   `Merged`, `Composite`), factories, prepend/append mapping, non-distributed
   mapping, and mapper cache composition.
-- Eager type-reference, union/intersection, union-alias, tuple-reference, and
-  substitution instantiation; NoInfer and generic substitution caching;
-  `CouldContainTypeVariables`; active mapper recursion caches and counters;
-  permissive/restrictive instantiation caches; generic object/index flags.
+- Eager type-reference, union/intersection, union-alias, tuple-reference, tuple
+  target, optional/rest normalization, variadic tuple distribution, and
+  substitution instantiation; primitive/literal substitution assignability
+  reduction to the base type or intersection; NoInfer and generic substitution
+  caching; `CouldContainTypeVariables`; active mapper recursion caches and
+  counters; permissive/restrictive instantiation caches; generic object/index
+  flags.
+- Object instantiation for anonymous object shells, instantiation-expression
+  objects, deferred references, and directly instantiated mapped shells:
+  outer-parameter mapping through composite mappers, target/mapper/alias links,
+  identity cache prepopulation, instantiation key byte streams, cache reuse,
+  propagating alias flags, and deferred target/node/mapper/alias creation.
+- `IndexInfo` single and list instantiation, preserving key types, readonly and
+  declaration identity, component slices, nil-versus-empty lists, and rejecting
+  stale synthetic index symbols on newly instantiated entries.
 - Shared `Checker.Links.CacheHashKey` and upstream key-builder byte streams for
   type-list, alias, origin, union, and intersection caches. The shared 128-bit key is filled
   with deterministic FNV-1a over those bytes until the external xxh3 digest is
@@ -88,15 +99,14 @@ after the run.
 The following members require types owned by later checker slices and remain
 extension points on the partial classes:
 
-- The `Type.Mapper()` accessor and mapper-dependent conditional/object
+- The `Type.Mapper()` accessor used by conditional and mapped-template
   factories; mapper storage already exists on `ValueSymbolLinks`, `ObjectType`,
   `LazyState`, `TypeParameter`, and `ConditionalType`.
 - `CacheHashKey`-backed instantiation maps on `TypeAliasLinks` and
   `ConditionalRoot`; `ObjectType.Instantiations` is implemented.
-- `Signature`-backed structured-type extras, signature accessors, interface
-  declared signatures, `SignatureLinks`, and `NewAnonymousType`.
-- Lazy member resolution (`StructuredType.Properties`, member lookup, and lazy
-  property materialization) that depends on the mapper slice.
+- `NewAnonymousType`, structured member resolution, property/signature lookup,
+  and lazy instantiated-symbol materialization remain owned by later checker
+  slices. Signature extras, instantiation, and `SignatureLinks` are complete.
 - `Ast.EntityName`-backed JSX factory fields on `SourceFileLinks` and the
   evaluator-backed `EnumMemberLinks` model.
 - Remaining widening and comparison base-type union branches await mapper and
@@ -111,19 +121,25 @@ extension points on the partial classes:
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those
   slices are available.
-- Deferred type references, TypeNodes-backed object shapes, AST constraint/
-  default type-node resolution, mapped/generic-tuple/template/string-mapping/
-  indexed-access/conditional base constraints, and reconstruction of changed
-  indexed-access variables fail explicitly until their owning slices are
-  present. Signature construction remains with the independent
-  `Checker/Signatures` slice.
-- Inference mapper contexts, deferred/mapped/anonymous object type
-  instantiation, tuple normalization branches that need general indexed-access
-  interning or structured assignability, the 10,000-element tuple diagnostic,
-  and the 100,000-element union cross-product diagnostic fail explicitly until
-  their dependency slices exist. Index, indexed-access, template,
-  string-mapping, conditional instantiation, relation-dependent substitution
-  reduction, and instantiation-depth diagnostics also remain explicit failures.
+- Deferred reference creation and instantiation work when the node's
+  `TypeNodeLinks` already contains its resolved target and outer type
+  parameters. Discovering outer type parameters, filtering them by syntactic
+  references, resolving bound type-alias metadata, and distributive conditional
+  context symbol lookup remain TypeNodes-owned and fail explicitly when absent.
+  Mapped-target instantiation through the worker still fails because mapped
+  template/modifier resolution is incomplete; the anonymous mapped shell helper
+  is implemented and directly verified. Reverse-mapped inference, conditional
+  instantiations, array/tuple template mapped instantiations, AST constraint/
+  default resolution, and mapped/generic-tuple/template/string-mapping/
+  indexed-access base constraints also fail explicitly.
+- Tuple normalization branches that need general indexed-access interning or
+  structured assignability, the 10,000-element tuple diagnostic, and the
+  100,000-element union cross-product diagnostic fail explicitly until their
+  dependency slices exist. Index, indexed-access, template-literal,
+  string-mapping, and conditional instantiation remain explicit failures.
+  Substitution relation reduction supports primitive/literal relations;
+  type-variable and structured-object relation fallback still fails explicitly.
+  Instantiation-depth diagnostics remain explicit failures.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not
   expected to equal xxh3 output.
