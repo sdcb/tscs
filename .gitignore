@@ -1,5 +1,5 @@
 artifacts/
-scratch/
+.scratch/
 **/bin/
 **/obj/
 .vs/
