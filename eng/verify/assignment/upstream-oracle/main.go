@@ -1,7 +1,8 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream paths: internal/parser/parser.go, internal/ast/ast.go, internal/ast/ast_generated.go.
 // Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: serializes expression subtrees from the locked Go parser for assignment-slice verification.
+// Apache-2.0 modifications: serializes expression subtrees and ordered production diagnostics
+// from the locked Go parser for assignment-slice verification.
 
 package main
 
@@ -28,8 +29,15 @@ type oracleRequest struct {
 }
 
 type oracleResult struct {
-	Name       string         `json:"name"`
-	Expression map[string]any `json:"expression,omitempty"`
+	Name        string             `json:"name"`
+	Expression  map[string]any     `json:"expression,omitempty"`
+	Diagnostics []oracleDiagnostic `json:"diagnostics"`
+}
+
+type oracleDiagnostic struct {
+	Code int `json:"code"`
+	Pos  int `json:"pos"`
+	End  int `json:"end"`
 }
 
 func main() {
@@ -80,9 +88,27 @@ func runCase(testCase oracleCase) (oracleResult, error) {
 		return oracleResult{}, fmt.Errorf("expression statement has no expression")
 	}
 
+	expressionEnd := expression.End()
+	diagnostics := make([]oracleDiagnostic, 0)
+	for _, diagnostic := range sourceFile.Diagnostics() {
+		diagnosticPos := diagnostic.Pos()
+		diagnosticEnd := diagnostic.End()
+		// The C# verifier calls the expression entry directly. Ignore statement-level
+		// diagnostics for a trailing token that the expression entry does not consume.
+		if diagnosticPos > expressionEnd || (diagnosticPos == expressionEnd && diagnosticEnd != diagnosticPos) {
+			continue
+		}
+		diagnostics = append(diagnostics, oracleDiagnostic{
+			Code: int(diagnostic.Code()),
+			Pos:  diagnosticPos - baseOffset,
+			End:  diagnosticEnd - baseOffset,
+		})
+	}
+
 	return oracleResult{
-		Name:       testCase.Name,
-		Expression: snapshotNode(expression, baseOffset).(map[string]any),
+		Name:        testCase.Name,
+		Expression:  snapshotNode(expression, baseOffset).(map[string]any),
+		Diagnostics: diagnostics,
 	}, nil
 }
 

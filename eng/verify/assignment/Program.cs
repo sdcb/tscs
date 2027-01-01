@@ -1,7 +1,8 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream paths: internal/parser/parser.go, internal/parser/parser_test.go, internal/ast/ast.go, internal/ast/ast_generated.go.
 // Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: verifies the C# assignment-expression slice against the locked Go parser and real AST nodes.
+// Apache-2.0 modifications: verifies the C# assignment-expression slice, including ordered
+// production diagnostics, UTF-8 ranges, deduplication, and recovery, against the locked Go parser.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -27,7 +28,8 @@ internal static class Program
         bool GeneratorWrapper = false,
         bool YieldContext = false,
         bool DirectEntry = false,
-        bool InjectedEntry = true);
+        bool InjectedEntry = true,
+        bool ExpectDiagnostics = false);
 
     private sealed class OracleCaseRequest
     {
@@ -81,9 +83,10 @@ internal static class Program
             }
 
             int directCaseCount = cases.Count(static item => item.DirectEntry);
+            int diagnosticCaseCount = cases.Count(static item => item.ExpectDiagnostics);
 
             await Console.Out.WriteLineAsync(
-                $"PASS assignment parser: {cases.Count} Go-oracle AST comparisons ({directCaseCount} direct-entry), direct variable initialization, context/flag restoration, arrow disambiguation, async lookahead, and rewind/cache checks");
+                $"PASS assignment parser: {cases.Count} Go-oracle AST comparisons ({directCaseCount} direct-entry, {diagnosticCaseCount} diagnostic/recovery), direct variable initialization, context/flag restoration, arrow disambiguation, async lookahead, and rewind/cache checks");
             return 0;
         }
         catch (Exception exception)
@@ -163,6 +166,12 @@ internal static class Program
             new("arrow_async_jsdoc_deprecated", "/** @deprecated */ async x => x", DirectEntry: true),
             new("arrow_async_line_break_not_arrow", "async\nx", DirectEntry: true),
             new("assignment_arrow_rhs_comma", "x = y => y, z", DirectEntry: true),
+            new("diagnostic_assignment_missing_rhs", "a =", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
+            new("diagnostic_assignment_missing_rhs_utf8", "α = ", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
+            new("diagnostic_conditional_missing_colon", "a ? b", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
+            new("diagnostic_conditional_missing_false", "a ? b :", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
+            new("diagnostic_comma_missing_operand_recovery", "a = , b ?", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
+            new("diagnostic_arrow_missing_body", "x =>", DirectEntry: true, InjectedEntry: false, ExpectDiagnostics: true),
         ];
     }
 
@@ -182,7 +191,17 @@ internal static class Program
                 $"Go oracle case order mismatch at index {index}.");
 
             JsonElement expectedExpression = result.GetProperty("expression");
+            JsonElement expectedDiagnostics = result.GetProperty("diagnostics");
             Require(testCase.DirectEntry || testCase.InjectedEntry, $"Case {testCase.Name} has no verification entry.");
+
+            if (testCase.ExpectDiagnostics)
+            {
+                Require(expectedDiagnostics.GetArrayLength() > 0, $"Go oracle produced no diagnostics for {testCase.Name}.");
+            }
+            else
+            {
+                Require(expectedDiagnostics.GetArrayLength() == 0, $"Go oracle produced unexpected diagnostics for {testCase.Name}.");
+            }
 
             if (testCase.InjectedEntry)
             {
@@ -194,10 +213,13 @@ internal static class Program
                 }
 
                 parser.NextToken();
+                NodeFlags initialContextFlags = parser.ContextFlags;
                 AssignmentExpressionParseDependencies dependencies = CreateDependencies();
                 Node actual = parser.ParseExpression(dependencies);
                 AssertTree(actual);
                 AssertMatchesOracle($"{testCase.Name} (injected)", actual, expectedExpression);
+                AssertDiagnostics($"{testCase.Name} (injected)", parser, expectedDiagnostics, testCase.ExpectDiagnostics);
+                Require(parser.ContextFlags == initialContextFlags, $"{testCase.Name} (injected): context flags were not restored.");
             }
 
             if (testCase.DirectEntry)
@@ -212,9 +234,12 @@ internal static class Program
                     }
 
                     directParser.NextToken();
+                    NodeFlags initialContextFlags = directParser.ContextFlags;
                     Node direct = directParser.ParseExpression();
                     AssertTree(direct);
                     AssertMatchesOracle($"{testCase.Name} (direct)", direct, expectedExpression);
+                    AssertDiagnostics($"{testCase.Name} (direct)", directParser, expectedDiagnostics, testCase.ExpectDiagnostics);
+                    Require(directParser.ContextFlags == initialContextFlags, $"{testCase.Name} (direct): context flags were not restored.");
                 }
                 catch (Exception exception) when (exception is not InvalidDataException || !exception.Message.Contains("differs from Go oracle", StringComparison.Ordinal))
                 {
@@ -234,6 +259,42 @@ internal static class Program
             $"{label} differs from Go oracle.{Environment.NewLine}"
             + $"Go: {expectedNode?.ToJsonString()}{Environment.NewLine}"
             + $"C#: {actualNode?.ToJsonString()}");
+    }
+
+    private static void AssertDiagnostics(
+        string label,
+        Parser parser,
+        JsonElement expectedDiagnostics,
+        bool expectsDiagnostics)
+    {
+        Require(!parser.HasParseError, $"{label}: FinishNode must clear the pending parse error.");
+        Require(parser.ParsingContexts == ParsingContexts.None, $"{label}: parsing contexts were not restored.");
+        var actualDiagnostics = new List<Dictionary<string, object?>>(parser.ParseDiagnostics.Count);
+        foreach (Diagnostic diagnostic in parser.ParseDiagnostics)
+        {
+            actualDiagnostics.Add(new Dictionary<string, object?>
+            {
+                ["code"] = diagnostic.Code(),
+                ["pos"] = diagnostic.Pos(),
+                ["end"] = diagnostic.End(),
+            });
+        }
+
+        JsonNode? expectedNode = JsonNode.Parse(expectedDiagnostics.GetRawText());
+        JsonNode? actualNode = JsonNode.Parse(JsonSerializer.Serialize(actualDiagnostics));
+        Require(
+            JsonNode.DeepEquals(expectedNode, actualNode),
+            $"{label} diagnostics differ from Go oracle.{Environment.NewLine}"
+            + $"Go: {expectedNode?.ToJsonString()}{Environment.NewLine}"
+            + $"C#: {actualNode?.ToJsonString()}");
+        if (expectsDiagnostics)
+        {
+            Require(parser.ParseDiagnostics.Count > 0, $"{label}: expected production diagnostics.");
+        }
+        else
+        {
+            Require(parser.ParseDiagnostics.Count == 0, $"{label}: unexpected production diagnostics.");
+        }
     }
 
     private static void VerifyContextFlags()
