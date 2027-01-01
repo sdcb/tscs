@@ -1,0 +1,16 @@
+{
+  "assemblyName": "TextWriterVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "printer/textwriter.go",
+    "printer/emittextwriter.go",
+    "printer/singlelinestringwriter.go",
+    "printer/semicolon_writer.go",
+    "printer/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
