@@ -1,0 +1,5 @@
+.scratch/
+bin/
+artifacts/
+GraphCorpusProbe/bin/
+GraphCorpusProbe/obj/

@@ -8,3 +8,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("ProgramGraphVerifier")]
+[assembly: InternalsVisibleTo("GraphCorpusProbe")]
