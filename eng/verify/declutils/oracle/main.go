@@ -9,17 +9,22 @@ import (
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 )
 
 type nodeSpec struct {
 	Kind                     int         `json:"kind"`
 	Text                     string      `json:"text"`
+	SourceText               string      `json:"sourceText"`
 	Flags                    uint32      `json:"flags"`
+	TokenFlags               uint32      `json:"tokenFlags"`
 	BoolValue                bool        `json:"boolValue"`
 	HasSymbol                bool        `json:"hasSymbol"`
 	Keyword                  int         `json:"keyword"`
 	ScriptKind               int         `json:"scriptKind"`
+	Pos                      *int        `json:"pos"`
+	End                      *int        `json:"end"`
 	ExternalModuleStatement  *int        `json:"externalModuleStatement"`
 	CommonJSModuleStatement  *int        `json:"commonJsModuleStatement"`
 	Fields                   []*nodeSpec `json:"fields"`
@@ -109,11 +114,11 @@ func buildNode(factory *ast.NodeFactory, spec *nodeSpec, path string, paths map[
 	case ast.KindPrivateIdentifier:
 		node = factory.NewPrivateIdentifier(spec.Text)
 	case ast.KindStringLiteral:
-		node = factory.NewStringLiteral(spec.Text, ast.TokenFlagsNone)
+		node = factory.NewStringLiteral(spec.Text, ast.TokenFlags(spec.TokenFlags))
 	case ast.KindNumericLiteral:
-		node = factory.NewNumericLiteral(spec.Text, ast.TokenFlagsNone)
+		node = factory.NewNumericLiteral(spec.Text, ast.TokenFlags(spec.TokenFlags))
 	case ast.KindBigIntLiteral:
-		node = factory.NewBigIntLiteral(spec.Text, ast.TokenFlagsNone)
+		node = factory.NewBigIntLiteral(spec.Text, ast.TokenFlags(spec.TokenFlags))
 	case ast.KindNoSubstitutionTemplateLiteral:
 		node = factory.NewNoSubstitutionTemplateLiteral(spec.Text, ast.TokenFlagsNone)
 	case ast.KindQualifiedName:
@@ -121,9 +126,11 @@ func buildNode(factory *ast.NodeFactory, spec *nodeSpec, path string, paths map[
 	case ast.KindComputedPropertyName:
 		node = factory.NewComputedPropertyName(field(0))
 	case ast.KindSourceFile:
-		node = factory.NewSourceFile(ast.SourceFileParseOptions{}, "", list(), nil)
+		node = factory.NewSourceFile(ast.SourceFileParseOptions{}, spec.SourceText, list(), nil)
 	case ast.KindBlock:
 		node = factory.NewBlock(list(), false)
+	case ast.KindExpressionStatement:
+		node = factory.NewExpressionStatement(field(0))
 	case ast.KindVariableStatement:
 		node = factory.NewVariableStatement(modifiers(), field(0))
 	case ast.KindVariableDeclaration:
@@ -245,6 +252,9 @@ func buildNode(factory *ast.NodeFactory, spec *nodeSpec, path string, paths map[
 	}
 
 	node.Flags = ast.NodeFlags(spec.Flags)
+	if spec.Pos != nil && spec.End != nil {
+		node.Loc = core.NewTextRange(*spec.Pos, *spec.End)
+	}
 	if spec.HasSymbol {
 		declarationData := node.DeclarationData()
 		if declarationData == nil {
@@ -295,6 +305,19 @@ func evaluate(req request, paths map[string]*ast.Node) string {
 	switch req.Operation {
 	case "IsAccessExpression":
 		return boolValue(ast.IsAccessExpression(target))
+	case "IsNullishCoalesce":
+		return boolValue(ast.IsNullishCoalesce(target))
+	case "IsObjectLiteralOrClassExpressionMethodOrAccessor":
+		return boolValue(ast.IsObjectLiteralOrClassExpressionMethodOrAccessor(target))
+	case "IsPrologueDirective":
+		return boolValue(ast.IsPrologueDirective(target))
+	case "FindUseStrictPrologue":
+		sourceFile := target.AsSourceFile()
+		var statements []*ast.Node
+		if sourceFile.Statements != nil {
+			statements = sourceFile.Statements.Nodes
+		}
+		return nodeValue(binder.FindUseStrictPrologue(sourceFile, statements))
 	case "IsPropertyNameLiteral":
 		return boolValue(ast.IsPropertyNameLiteral(target))
 	case "IsMemberName":

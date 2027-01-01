@@ -12,7 +12,11 @@
     "ast/symbol.go",
     "ast/symbolflags.go",
     "ast/utilities.go",
-    "core/scriptkind.go"
+    "binder/binder.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "scanner/scanner.go",
+    "scanner/utilities.go"
   ],
   "needsGo": true,
   "arguments": [

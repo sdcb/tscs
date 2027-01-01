@@ -1,11 +1,13 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// tsc/internal/ast/ast.go and tsc/internal/ast/utilities.go.
+// tsc/internal/ast/ast.go, tsc/internal/ast/utilities.go, tsc/internal/binder/binder.go, and tsc/internal/scanner/utilities.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated declaration-name, binding-name, module-name, declaration-file, and namespace helpers to C# for TypeScriptCS.
+// Apache-2.0 modifications: translated declaration-name, binding-name, module-name, declaration-file, namespace, nullish-coalescing, and prologue helpers to C# for TypeScriptCS.
 
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using TypeScriptCS.Scanner;
+using ScannerClass = TypeScriptCS.Scanner.Scanner;
 
 [assembly: InternalsVisibleTo("DeclUtilsVerifier")]
 
@@ -38,6 +40,126 @@ internal static partial class Ast
     internal static bool IsAccessExpression(Node node)
     {
         return node.Kind is Kind.PropertyAccessExpression or Kind.ElementAccessExpression;
+    }
+
+    /// <summary>Determines whether a node is a question-question coalescing binary expression.</summary>
+    internal static bool IsNullishCoalesce(Node node)
+    {
+        return node.Kind == Kind.BinaryExpression &&
+            ((BinaryExpression)node).OperatorToken!.Kind == Kind.QuestionQuestionToken;
+    }
+
+    /// <summary>Determines whether a node is a method or accessor directly owned by an object literal or class expression.</summary>
+    internal static bool IsObjectLiteralOrClassExpressionMethodOrAccessor(Node node)
+    {
+        return IsMethodOrAccessor(node) &&
+            node.Parent!.Kind is Kind.ObjectLiteralExpression or Kind.ClassExpression;
+    }
+
+    /// <summary>Determines whether a node is an expression statement whose expression is a string literal.</summary>
+    internal static bool IsPrologueDirective(Node node)
+    {
+        return node.Kind == Kind.ExpressionStatement &&
+            ((ExpressionStatement)node).Expression!.Kind == Kind.StringLiteral;
+    }
+
+    /// <summary>Finds the first leading <c>"use strict"</c> or <c>'use strict'</c> prologue directive.</summary>
+    internal static Node? FindUseStrictPrologue(SourceFile sourceFile, Node[]? statements)
+    {
+        if (statements is null)
+        {
+            return null;
+        }
+
+        foreach (var statement in statements)
+        {
+            if (IsPrologueDirective(statement))
+            {
+                if (IsUseStrictPrologueDirective(sourceFile, statement))
+                {
+                    return statement;
+                }
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsUseStrictPrologueDirective(SourceFile sourceFile, Node node)
+    {
+        var nodeText = GetSourceTextOfNodeFromSourceFile(sourceFile, ((ExpressionStatement)node).Expression!, false);
+        return nodeText is "\"use strict\"" or "'use strict'";
+    }
+
+    private static string GetSourceTextOfNodeFromSourceFile(SourceFile sourceFile, Node node, bool includeTrivia)
+    {
+        if (node.Pos() == node.End() && node.Pos() >= 0 && node.Kind != Kind.EndOfFile)
+        {
+            return string.Empty;
+        }
+
+        var pos = node.Pos();
+        if (!includeTrivia)
+        {
+            pos = ScannerClass.SkipTrivia(sourceFile.Text, pos);
+        }
+
+        var bytes = ScannerUTF8.Encode(sourceFile.Text);
+        if (pos < 0 || node.End() < pos || node.End() > bytes.Length)
+        {
+            throw new InvalidOperationException("Source text range is outside the source file.");
+        }
+
+        var text = ScannerUTF8.Decode(bytes.AsSpan(pos, node.End() - pos));
+        if (IsJSDocTypeExpressionOrChild(node))
+        {
+            text = ScannerClass.NormalizeJSDocTypeSourceText(text);
+        }
+
+        if ((node.Flags & NodeFlags.ReparserTransformedLiteral) != 0)
+        {
+            if (IsStringLiteral(node))
+            {
+                var quote = (((StringLiteral)node).TokenFlags & TokenFlags.SingleQuote) != 0 ? "'" : "\"";
+                return quote + text + quote;
+            }
+
+            if (IsIdentifier(node))
+            {
+                return ((Identifier)node).Text;
+            }
+
+            throw new InvalidOperationException("Unexpected reparser-transformed node kind.");
+        }
+
+        return text;
+    }
+
+    private static bool IsJSDocTypeExpressionOrChild(Node node)
+    {
+        if (IsJSDocTypeExpression(node))
+        {
+            return true;
+        }
+
+        if ((node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) == 0)
+        {
+            return false;
+        }
+
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (IsTypeNodeKind(current.Kind))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Determines whether a node is a literal that can directly name a property.</summary>

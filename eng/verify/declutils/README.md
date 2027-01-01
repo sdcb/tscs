@@ -1,8 +1,10 @@
 # Declaration utilities verification
 
 Source: microsoft/TypeScript v7.1.2 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`),
-`.reference/TypeScript/tsc/internal/ast/ast.go` and
-`.reference/TypeScript/tsc/internal/ast/utilities.go`. Licensed under the
+`.reference/TypeScript/tsc/internal/ast/ast.go`,
+`.reference/TypeScript/tsc/internal/ast/utilities.go`,
+`.reference/TypeScript/tsc/internal/binder/binder.go`, and
+`.reference/TypeScript/tsc/internal/scanner/utilities.go`. Licensed under the
 Apache License, Version 2.0; modified for TypeScriptCS.
 
 `DeclUtilsVerifier` verifies `src/TypeScriptCS.Core/Ast/DeclarationUtilities.cs`
@@ -25,6 +27,10 @@ Covered behavior includes:
   symbol-bearing JavaScript assignments;
 - binding patterns, assignment targets, destructuring, object/array literal
   elements, rest indicators, and declaration containers;
+- nullish-coalescing expressions, object-literal/class-expression method and
+  accessor ownership, prologue expression statements, and `use strict`
+  prologue lookup, including leading trivia, UTF-8 byte offsets, quoted and
+  escaped spellings, early non-prologue termination, and reparsed literals;
 - entity-name, property-name, quoted-access, and bindable static-name helpers;
 - ambient, global-scope, external-module, CommonJS, JSON, import/export,
   import-equals, import-type, and namespace declaration helpers;
@@ -62,5 +68,5 @@ documented by `TypeScriptCS.Ast.Symbol` without changing either implementation.
 
 This verifier uses deterministic model graphs rather than parser-generated
 programs. General statement/expression classification, JSDoc declaration maps,
-write-access classification outside `GetDeclarationFromName`, and checker-side
-scope utilities remain outside this slice.
+write-access classification outside `GetDeclarationFromName`, Scanner public
+helper promotion, and checker-side scope utilities remain outside this slice.

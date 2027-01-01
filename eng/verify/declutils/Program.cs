@@ -16,7 +16,11 @@ internal sealed class NodeSpec
 
     public string? Text { get; set; }
 
+    public string? SourceText { get; set; }
+
     public uint Flags { get; set; }
+
+    public uint TokenFlags { get; set; }
 
     public bool BoolValue { get; set; }
 
@@ -25,6 +29,10 @@ internal sealed class NodeSpec
     public int Keyword { get; set; }
 
     public int ScriptKind { get; set; }
+
+    public int? Pos { get; set; }
+
+    public int? End { get; set; }
 
     public int? ExternalModuleStatement { get; set; }
 
@@ -185,14 +193,15 @@ internal static class Program
         {
             Kind.Identifier => factory.NewIdentifier(spec.Text ?? string.Empty),
             Kind.PrivateIdentifier => factory.NewPrivateIdentifier(spec.Text ?? string.Empty),
-            Kind.StringLiteral => factory.NewStringLiteral(spec.Text ?? string.Empty, TokenFlags.None),
-            Kind.NumericLiteral => factory.NewNumericLiteral(spec.Text ?? string.Empty, TokenFlags.None),
-            Kind.BigIntLiteral => factory.NewBigIntLiteral(spec.Text ?? string.Empty, TokenFlags.None),
+            Kind.StringLiteral => factory.NewStringLiteral(spec.Text ?? string.Empty, (TokenFlags)spec.TokenFlags),
+            Kind.NumericLiteral => factory.NewNumericLiteral(spec.Text ?? string.Empty, (TokenFlags)spec.TokenFlags),
+            Kind.BigIntLiteral => factory.NewBigIntLiteral(spec.Text ?? string.Empty, (TokenFlags)spec.TokenFlags),
             Kind.NoSubstitutionTemplateLiteral => factory.NewNoSubstitutionTemplateLiteral(spec.Text ?? string.Empty, TokenFlags.None),
             Kind.QualifiedName => factory.NewQualifiedName(Field(0), Field(1)),
             Kind.ComputedPropertyName => factory.NewComputedPropertyName(Field(0)),
-            Kind.SourceFile => factory.NewSourceFile(default, string.Empty, List(), null),
+            Kind.SourceFile => factory.NewSourceFile(default, spec.SourceText ?? string.Empty, List(), null),
             Kind.Block => factory.NewBlock(List(), false),
+            Kind.ExpressionStatement => factory.NewExpressionStatement(Field(0)),
             Kind.VariableStatement => factory.NewVariableStatement(Modifiers(), Field(0)),
             Kind.VariableDeclaration => factory.NewVariableDeclaration(Field(0), null, Field(1), Field(2)),
             Kind.VariableDeclarationList => factory.NewVariableDeclarationList(List(), (NodeFlags)spec.Flags),
@@ -256,6 +265,11 @@ internal static class Program
         };
 
         node.Flags = (NodeFlags)spec.Flags;
+        if (spec.Pos is int pos && spec.End is int end)
+        {
+            node.Loc = new TextRange(pos, end);
+        }
+
         if (spec.HasSymbol)
         {
             var declarationData = NodeAccessors.DeclarationData(node)
@@ -307,6 +321,10 @@ internal static class Program
         switch (request.Operation)
         {
             case "IsAccessExpression": return Bool(Ast.IsAccessExpression(target));
+            case "IsNullishCoalesce": return Bool(Ast.IsNullishCoalesce(target));
+            case "IsObjectLiteralOrClassExpressionMethodOrAccessor": return Bool(Ast.IsObjectLiteralOrClassExpressionMethodOrAccessor(target));
+            case "IsPrologueDirective": return Bool(Ast.IsPrologueDirective(target));
+            case "FindUseStrictPrologue": return NodeValue(Ast.FindUseStrictPrologue((SourceFile)target, NodeAccessors.Statements(target)));
             case "IsPropertyNameLiteral": return Bool(Ast.IsPropertyNameLiteral(target));
             case "IsMemberName": return Bool(Ast.IsMemberName(target));
             case "IsEntityName": return Bool(Ast.IsEntityName(target));

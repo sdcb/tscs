@@ -1,5 +1,6 @@
 // Apache-2.0 modifications: model-based fixtures shared by the C# implementation and the Go factory oracle.
 
+using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 
@@ -10,11 +11,15 @@ internal static class Fixtures
     private static NodeSpec N(
         Kind kind,
         string? text = null,
+        string? sourceText = null,
         uint flags = 0,
+        uint tokenFlags = 0,
         bool boolValue = false,
         bool hasSymbol = false,
         int keyword = 0,
         int scriptKind = 0,
+        int? pos = null,
+        int? end = null,
         int? externalModuleStatement = null,
         int? commonJsModuleStatement = null,
         NodeSpec?[]? fields = null,
@@ -25,11 +30,15 @@ internal static class Fixtures
         {
             Kind = (int)kind,
             Text = text,
+            SourceText = sourceText,
             Flags = flags,
+            TokenFlags = tokenFlags,
             BoolValue = boolValue,
             HasSymbol = hasSymbol,
             Keyword = keyword,
             ScriptKind = scriptKind,
+            Pos = pos,
+            End = end,
             ExternalModuleStatement = externalModuleStatement,
             CommonJsModuleStatement = commonJsModuleStatement,
             Fields = fields,
@@ -110,6 +119,46 @@ internal static class Fixtures
             });
         }
 
+        int Utf8ByteIndex(string source, string token)
+        {
+            int index = source.IndexOf(token, StringComparison.Ordinal);
+            if (index < 0)
+            {
+                throw new InvalidOperationException("Fixture source does not contain token: " + token);
+            }
+
+            return Encoding.UTF8.GetByteCount(source[..index]);
+        }
+
+        NodeSpec StringStatement(
+            string source,
+            string rawToken,
+            string decodedText,
+            uint flags = 0,
+            uint tokenFlags = 0,
+            bool includeTriviaFromStart = false)
+        {
+            int tokenPos = Utf8ByteIndex(source, rawToken);
+            int tokenEnd = tokenPos + Encoding.UTF8.GetByteCount(rawToken);
+            return N(
+                Kind.ExpressionStatement,
+                fields:
+                [
+                    N(
+                        Kind.StringLiteral,
+                        text: decodedText,
+                        flags: flags,
+                        tokenFlags: tokenFlags,
+                        pos: includeTriviaFromStart ? 0 : tokenPos,
+                        end: tokenEnd),
+                ]);
+        }
+
+        NodeSpec SourceFileWithText(string source, params NodeSpec?[] statements)
+        {
+            return N(Kind.SourceFile, sourceText: source, list: statements);
+        }
+
         NodeSpec identifier = Id("name");
         Add("predicate-identifier-property-name-literal", identifier, "IsPropertyNameLiteral");
         Add("predicate-identifier-property-name", identifier, "IsPropertyName");
@@ -122,6 +171,113 @@ internal static class Fixtures
         Add("predicate-identifier-declaration-binding-element", identifier, "IsDeclarationBindingElement");
         Add("predicate-identifier-binding-pattern", identifier, "IsBindingPattern");
         Add("predicate-identifier-module-export-name-default", identifier, "ModuleExportNameIsDefault");
+
+        Add("predicate-nullish-coalesce", Binary(Id("left"), Kind.QuestionQuestionToken, Id("right")), "IsNullishCoalesce");
+        Add("predicate-nullish-coalesce-logical-or", Binary(Id("left"), Kind.BarBarToken, Id("right")), "IsNullishCoalesce");
+        Add("predicate-nullish-coalesce-assignment", Binary(Id("left"), Kind.QuestionQuestionEqualsToken, Id("right")), "IsNullishCoalesce");
+        Add("predicate-nullish-coalesce-identifier", identifier, "IsNullishCoalesce");
+
+        NodeSpec objectLiteralMethod = ObjectLiteral(N(Kind.MethodDeclaration, fields: [Id("method")]));
+        Add("predicate-object-method-owner", objectLiteralMethod, "IsObjectLiteralOrClassExpressionMethodOrAccessor", "$l0");
+        NodeSpec objectLiteralGetAccessor = ObjectLiteral(N(Kind.GetAccessor, fields: [Id("getter")]));
+        Add("predicate-object-get-accessor-owner", objectLiteralGetAccessor, "IsObjectLiteralOrClassExpressionMethodOrAccessor", "$l0");
+        NodeSpec classExpressionSetter = N(
+            Kind.ClassExpression,
+            fields: [null],
+            list: [N(Kind.SetAccessor, fields: [Id("setter")])]);
+        Add("predicate-class-expression-set-accessor-owner", classExpressionSetter, "IsObjectLiteralOrClassExpressionMethodOrAccessor", "$l0");
+        NodeSpec classDeclarationMethod = N(
+            Kind.ClassDeclaration,
+            fields: [Id("C")],
+            list: [N(Kind.MethodDeclaration, fields: [Id("method")])]);
+        Add("predicate-class-declaration-method-not-owner", classDeclarationMethod, "IsObjectLiteralOrClassExpressionMethodOrAccessor", "$l0");
+        NodeSpec objectLiteralProperty = ObjectLiteral(PropertyDecl(Id("property")));
+        Add("predicate-object-property-not-method", objectLiteralProperty, "IsObjectLiteralOrClassExpressionMethodOrAccessor", "$l0");
+        Add(
+            "predicate-source-file-method-not-owner",
+            N(Kind.SourceFile, list: [N(Kind.MethodDeclaration, fields: [Id("method")])]),
+            "IsObjectLiteralOrClassExpressionMethodOrAccessor",
+            "$l0");
+
+        NodeSpec prologueStringStatement = N(Kind.ExpressionStatement, fields: [Str("use strict")]);
+        Add("predicate-prologue-string", prologueStringStatement, "IsPrologueDirective");
+        Add("predicate-prologue-numeric", N(Kind.ExpressionStatement, fields: [Num("1")]), "IsPrologueDirective");
+        Add("predicate-prologue-parenthesized-string", N(Kind.ExpressionStatement, fields: [N(Kind.ParenthesizedExpression, fields: [Str("use strict")])]), "IsPrologueDirective");
+        Add("predicate-prologue-string-direct", Str("use strict"), "IsPrologueDirective");
+
+        const string doubleStrictSource = "\"use strict\";";
+        Add(
+            "use-strict-double-quoted",
+            SourceFileWithText(doubleStrictSource, StringStatement(doubleStrictSource, "\"use strict\"", "use strict")),
+            "FindUseStrictPrologue");
+        const string singleStrictSource = "'use strict';";
+        Add(
+            "use-strict-single-quoted",
+            SourceFileWithText(singleStrictSource, StringStatement(singleStrictSource, "'use strict'", "use strict")),
+            "FindUseStrictPrologue");
+        const string escapedStrictSource = "\"use\\u0020strict\";";
+        Add(
+            "use-strict-escaped-not-matching",
+            SourceFileWithText(escapedStrictSource, StringStatement(escapedStrictSource, "\"use\\u0020strict\"", "use strict")),
+            "FindUseStrictPrologue");
+        const string otherDirectiveSource = "\"not strict\";";
+        Add(
+            "use-strict-other-directive",
+            SourceFileWithText(otherDirectiveSource, StringStatement(otherDirectiveSource, "\"not strict\"", "not strict")),
+            "FindUseStrictPrologue");
+        const string twoDirectivesSource = "\"first\"; \"use strict\";";
+        Add(
+            "use-strict-second-directive",
+            SourceFileWithText(
+                twoDirectivesSource,
+                StringStatement(twoDirectivesSource, "\"first\"", "first"),
+                StringStatement(twoDirectivesSource, "\"use strict\"", "use strict")),
+            "FindUseStrictPrologue");
+        const string afterCodeSource = "foo(); \"use strict\";";
+        Add(
+            "use-strict-after-nonprologue",
+            SourceFileWithText(
+                afterCodeSource,
+                N(Kind.ExpressionStatement, fields: [N(Kind.CallExpression, fields: [Id("foo")], list: [])]),
+                StringStatement(afterCodeSource, "\"use strict\"", "use strict")),
+            "FindUseStrictPrologue");
+        const string leadingCommentSource = "/* leading */ \"use strict\";";
+        Add(
+            "use-strict-after-leading-comment",
+            SourceFileWithText(
+                leadingCommentSource,
+                StringStatement(leadingCommentSource, "\"use strict\"", "use strict", includeTriviaFromStart: true)),
+            "FindUseStrictPrologue");
+        const string utf8CommentSource = "/*\u524D\u7F6E*/ \"use strict\";";
+        Add(
+            "use-strict-after-utf8-comment",
+            SourceFileWithText(
+                utf8CommentSource,
+                StringStatement(utf8CommentSource, "\"use strict\"", "use strict", includeTriviaFromStart: true)),
+            "FindUseStrictPrologue");
+        Add("use-strict-empty-statements", SourceFileWithText(string.Empty), "FindUseStrictPrologue");
+        const string reparserSource = "use strict;";
+        Add(
+            "use-strict-reparser-double-quoted",
+            SourceFileWithText(
+                reparserSource,
+                StringStatement(
+                    reparserSource,
+                    "use strict",
+                    "use strict",
+                    flags: (uint)NodeFlags.ReparserTransformedLiteral)),
+            "FindUseStrictPrologue");
+        Add(
+            "use-strict-reparser-single-quoted",
+            SourceFileWithText(
+                reparserSource,
+                StringStatement(
+                    reparserSource,
+                    "use strict",
+                    "use strict",
+                    flags: (uint)NodeFlags.ReparserTransformedLiteral,
+                    tokenFlags: (uint)TokenFlags.SingleQuote)),
+            "FindUseStrictPrologue");
 
         NodeSpec stringLiteral = Str("hello");
         Add("predicate-string-property-name-literal", stringLiteral, "IsPropertyNameLiteral");
