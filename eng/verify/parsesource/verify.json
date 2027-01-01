@@ -1,10 +1,24 @@
 {
+  "assemblyName": "ParseSourceVerifier",
   "needsUpstream": true,
   "upstreamMode": "internal",
   "upstreamFiles": [
     "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/nodeflags.go",
     "ast/parseoptions.go",
-    "parser/parser.go"
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "parser/references.go",
+    "parser/types.go",
+    "parser/utilities.go"
+  ],
+  "upstreamDirectories": [
+    "bundled/libs"
   ],
   "needsGo": true,
   "supportsAot": false

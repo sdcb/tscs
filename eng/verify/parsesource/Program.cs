@@ -14,9 +14,19 @@ namespace ParseSourceVerifier;
 
 internal static class Program
 {
-    private static readonly SourceFileParserDependencies Dependencies = new(
-        ParseSourceElementsSubset,
-        ParseStatementSubset);
+    private static readonly string[] WholeUpstreamFiles =
+    [
+        "lib.d.ts",
+        "lib.es6.d.ts",
+        "lib.es2016.d.ts",
+        "lib.es2017.full.d.ts",
+        "lib.es2019.d.ts",
+        "lib.es2020.full.d.ts",
+        "lib.es2021.full.d.ts",
+        "lib.es2023.d.ts",
+        "lib.webworker.iterable.d.ts",
+        "lib.esnext.full.d.ts",
+    ];
 
     private static readonly OracleFixture[] OracleFixtures =
     [
@@ -59,6 +69,45 @@ internal static class Program
         Fixture("identifier-ts", "abc;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("unicode-identifier-ts", "é;", CoreScriptKind.TS, "/oracle/input.ts"),
         Fixture("await-identifier-script", "await;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("var-empty", "var x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("let-initializer", "let x = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("const-binary", "const x = 1 + 2 * 3;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("var-list", "var a, b = 2, c;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("let-list", "let x = 1, y = 2;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("const-conditional", "const x = 1 ? 2 : 3;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("comma-expression", "1, 2, 3;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("nested-assignment", "let x = y = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("array-binding", "var [a, b] = x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("nested-array-binding", "let [a, [b], ...c] = x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("object-binding", "var {a, b: c, ...rest} = x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("literal-object-binding", "const { 'key': value } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("js-variable", "var answer = 42;", CoreScriptKind.JS, "/oracle/input.js"),
+        Fixture("missing-semicolon", "1 2", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("identifier-missing-semicolon", "foo bar;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("scanner-hex-error", "0x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("invalid-reference", "/// <reference />\n;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("invalid-resolution", "/// <reference types='node' resolution-mode='bad' />\n;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("type-predicate-missing-semicolon", "is x", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("labeled-empty", "label: ;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("labeled-expression", "label: 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("using-declaration", "using resource = value;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("await-using-declaration", "await using resource = value;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("variable-asi", "let x = 1\nlet y = 2", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("leading-comment-missing-semicolon", "/* lead */ 1 2", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("const-without-name", "const", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("var-without-name", "var", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("module-missing-semicolon", "module 1", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("declare-missing-semicolon", "declare x;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("object-binding-defaults", "const {a = 1, 'x': y} = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("using-list", "using a = x, b = y;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("compound-assignment", "let x = 1; x += 2; x **= 3;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("logical-arithmetic", "const x = a + b * c - d / 2;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("array-binding-elision", "var [a = 1, , ...rest] = source;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("typed-variable-number", "let x: number = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("typed-variable-union", "const value: string | number = 1;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("typed-variable-array", "var items: number[] = values;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("typed-variable-function", "let callback: (value: string) => number = handler;", CoreScriptKind.TS, "/oracle/input.ts"),
+        Fixture("typed-variable-object", "let value: { name: string } = source;", CoreScriptKind.TS, "/oracle/input.ts"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -66,11 +115,13 @@ internal static class Program
         try
         {
             string upstreamInternal = UpstreamOracle.ResolveUpstreamInternal(args);
+            OracleFixture[] fixtures = BuildOracleFixtures(upstreamInternal);
             var checks = new Checks();
             RunDirectChecks(checks);
-            await RunOracleChecksAsync(checks, upstreamInternal);
+            await RunOracleChecksAsync(checks, upstreamInternal, fixtures);
             await Console.Out.WriteLineAsync(
-                $"PASS {checks.Count} Parser.Source checks across {OracleFixtures.Length} Go-oracle fixtures and explicit unsupported paths");
+                $"PASS {checks.Count} Parser.Source checks across {fixtures.Length} Go-oracle fixtures " +
+                $"(including {WholeUpstreamFiles.Length} locked upstream whole files) and explicit unsupported paths");
             return 0;
         }
         catch (Exception exception)
@@ -91,6 +142,28 @@ internal static class Program
         return new OracleFixture(name, text, (int)scriptKind, fileName, force, jsx);
     }
 
+    private static OracleFixture[] BuildOracleFixtures(string upstreamInternal)
+    {
+        var fixtures = new List<OracleFixture>(OracleFixtures);
+        string libsDirectory = Path.Combine(upstreamInternal, "bundled", "libs");
+        foreach (string fileName in WholeUpstreamFiles)
+        {
+            string path = Path.Combine(libsDirectory, fileName);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"Locked upstream whole file not found: {path}");
+            }
+
+            fixtures.Add(Fixture(
+                "whole:" + fileName,
+                File.ReadAllText(path),
+                CoreScriptKind.TS,
+                "/oracle/bundled/libs/" + fileName));
+        }
+
+        return fixtures.ToArray();
+    }
+
     private static SourceFileParseOptions CreateOptions(OracleFixture fixture)
     {
         return new SourceFileParseOptions
@@ -105,15 +178,12 @@ internal static class Program
         };
     }
 
-    private static SourceFile ParseFixture(
-        OracleFixture fixture,
-        SourceFileParserDependencies? dependencies = null)
+    private static SourceFile ParseFixture(OracleFixture fixture)
     {
         return Parser.ParseSourceFile(
             CreateOptions(fixture),
             fixture.Text,
-            (CoreScriptKind)fixture.ScriptKind,
-            dependencies ?? Dependencies);
+            (CoreScriptKind)fixture.ScriptKind);
     }
 
     private static void RunDirectChecks(Checks checks)
@@ -130,6 +200,8 @@ internal static class Program
         VerifyPragmasAndDirectives(checks);
         VerifyJSDocLazyFlags(checks);
         VerifyIdentifiers(checks);
+        VerifyProductionStatements(checks);
+        VerifyDiagnostics(checks);
         VerifyExplicitUnsupportedPaths(checks);
     }
 
@@ -466,35 +538,137 @@ internal static class Program
         checks.Equal(1, awaitIdentifier.IdentifierCount, "await identifier count");
     }
 
+    private static void VerifyProductionStatements(Checks checks)
+    {
+        SourceFile variable = ParseFixture(OracleFixtures[39]);
+        Node variableStatement = variable.Statements!.Nodes![0];
+        checks.Equal(Kind.VariableStatement, variableStatement.Kind, "var statement kind");
+        checks.Equal(new TextRange(0, 6), variableStatement.Loc, "var statement range");
+        checks.Equal(Kind.VariableDeclarationList, ((VariableStatement)variableStatement).DeclarationList!.Kind, "var list kind");
+        checkpoint(variable, "var-empty");
+
+        SourceFile letInitializer = ParseFixture(OracleFixtures[40]);
+        var letNode = (VariableStatement)letInitializer.Statements!.Nodes![0];
+        Node[] letDeclarations = ((VariableDeclarationList)letNode.DeclarationList!).Declarations!.Nodes!;
+        checks.Equal(1, letDeclarations.Length, "let declaration count");
+        checks.Equal(Kind.Identifier, ((VariableDeclaration)letDeclarations[0]).Name!.Kind, "let binding name kind");
+        checks.Equal(Kind.NumericLiteral, ((VariableDeclaration)letDeclarations[0]).Initializer!.Kind, "let initializer kind");
+        checkpoint(letInitializer, "let-initializer");
+
+        SourceFile binary = ParseFixture(OracleFixtures[41]);
+        var binaryDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)binary.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        var binaryExpression = (BinaryExpression)binaryDeclaration.Initializer!;
+        checks.Equal(Kind.PlusToken, binaryExpression.OperatorToken!.Kind, "binary root operator");
+        checks.Equal(Kind.AsteriskToken, ((BinaryExpression)binaryExpression.Right!).OperatorToken!.Kind, "binary multiplication precedence");
+        checkpoint(binary, "const-binary");
+
+        SourceFile list = ParseFixture(OracleFixtures[42]);
+        Node[] declarations = ((VariableDeclarationList)((VariableStatement)list.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes!;
+        checks.Equal(3, declarations.Length, "variable declaration list count");
+        checks.Equal("b", ((Identifier)((VariableDeclaration)declarations[1]).Name!).Text, "second variable name");
+        checkpoint(list, "var-list");
+
+        SourceFile conditional = ParseFixture(OracleFixtures[44]);
+        var conditionalDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)conditional.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        checks.Equal(Kind.ConditionalExpression, conditionalDeclaration.Initializer!.Kind, "conditional initializer kind");
+        checkpoint(conditional, "const-conditional");
+
+        SourceFile comma = ParseFixture(OracleFixtures[45]);
+        checks.Equal(Kind.BinaryExpression, ((ExpressionStatement)comma.Statements!.Nodes![0]).Expression!.Kind, "comma expression kind");
+        checkpoint(comma, "comma-expression");
+
+        SourceFile assignment = ParseFixture(OracleFixtures[46]);
+        var assignmentDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)assignment.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        var assignmentExpression = (BinaryExpression)assignmentDeclaration.Initializer!;
+        checks.Equal(Kind.EqualsToken, assignmentExpression.OperatorToken!.Kind, "assignment operator token");
+        checks.Equal(Kind.Identifier, assignmentExpression.Left!.Kind, "assignment left identifier");
+        checks.Equal(Kind.NumericLiteral, assignmentExpression.Right!.Kind, "assignment right literal");
+        checkpoint(assignment, "nested-assignment");
+
+        SourceFile arrayBinding = ParseFixture(OracleFixtures[47]);
+        var arrayBindingDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)arrayBinding.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        checks.Equal(Kind.ArrayBindingPattern, arrayBindingDeclaration.Name!.Kind, "array binding pattern kind");
+        checks.Equal(2, ((BindingPattern)arrayBindingDeclaration.Name).Elements!.Nodes!.Length, "array binding element count");
+        checkpoint(arrayBinding, "array-binding");
+
+        SourceFile nestedBinding = ParseFixture(OracleFixtures[48]);
+        var nestedDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)nestedBinding.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        Node[] nestedElements = ((BindingPattern)nestedDeclaration.Name!).Elements!.Nodes!;
+        checks.Equal(3, nestedElements.Length, "nested binding element count");
+        checks.Equal(Kind.ArrayBindingPattern, ((BindingElement)nestedElements[1]).Name!.Kind, "nested array binding kind");
+        checks.True(((BindingElement)nestedElements[2]).DotDotDotToken is not null, "rest binding token");
+        checkpoint(nestedBinding, "nested-array-binding");
+
+        SourceFile objectBinding = ParseFixture(OracleFixtures[49]);
+        var objectDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)objectBinding.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        checks.Equal(Kind.ObjectBindingPattern, objectDeclaration.Name!.Kind, "object binding pattern kind");
+        Node[] objectElements = ((BindingPattern)objectDeclaration.Name).Elements!.Nodes!;
+        checks.Equal(3, objectElements.Length, "object binding element count");
+        checks.Equal(Kind.Identifier, ((BindingElement)objectElements[1]).PropertyName!.Kind, "renamed binding property kind");
+        checkpoint(objectBinding, "object-binding");
+
+        SourceFile literalBinding = ParseFixture(OracleFixtures[50]);
+        var literalDeclaration = (VariableDeclaration)((VariableDeclarationList)((VariableStatement)literalBinding.Statements!.Nodes![0]).DeclarationList!).Declarations!.Nodes![0];
+        Node literalElement = ((BindingPattern)literalDeclaration.Name!).Elements!.Nodes![0];
+        checks.Equal(Kind.StringLiteral, ((BindingElement)literalElement).PropertyName!.Kind, "literal binding property kind");
+        checkpoint(literalBinding, "literal-object-binding");
+
+        SourceFile jsVariable = ParseFixture(OracleFixtures[51]);
+        checks.Equal(NodeFlags.JavaScriptFile, jsVariable.Statements!.Nodes![0].Flags, "JS variable statement flag");
+        checkpoint(jsVariable, "js-variable");
+
+        void checkpoint(SourceFile file, string label)
+        {
+            CheckTree(file, checks, label);
+        }
+    }
+
+    private static void VerifyDiagnostics(Checks checks)
+    {
+        SourceFile missingSemicolon = ParseFixture(OracleFixtures[52]);
+        Diagnostic[] missingDiagnostics = missingSemicolon.Diagnostics()!;
+        checks.Equal(1, missingDiagnostics.Length, "missing semicolon diagnostic count");
+        checks.Equal(1005, missingDiagnostics[0].Code(), "missing semicolon diagnostic code");
+        checks.Equal(new TextRange(2, 3), missingDiagnostics[0].Loc(), "missing semicolon diagnostic range");
+        checks.Same(missingSemicolon, missingDiagnostics[0].File(), "missing semicolon diagnostic file");
+        checks.True(
+            (missingSemicolon.Statements!.Nodes![0].Flags & NodeFlags.ThisNodeHasError) != 0,
+            "missing semicolon marks first statement with error");
+        CheckTree(missingSemicolon, checks, "missing-semicolon");
+
+        SourceFile identifierMissing = ParseFixture(OracleFixtures[53]);
+        checks.True(identifierMissing.Diagnostics() is { Length: 1 }, "identifier missing semicolon diagnostic count");
+        checks.Same(identifierMissing, identifierMissing.Diagnostics()![0].File(), "identifier diagnostic file");
+
+        SourceFile scannerError = ParseFixture(OracleFixtures[54]);
+        checks.True(scannerError.Diagnostics() is { Length: 1 }, "scanner error diagnostic count");
+        checks.Same(scannerError, scannerError.Diagnostics()![0].File(), "scanner error diagnostic file");
+
+        SourceFile invalidReference = ParseFixture(OracleFixtures[55]);
+        Diagnostic[] referenceDiagnostics = invalidReference.Diagnostics()!;
+        checks.Equal(1, referenceDiagnostics.Length, "invalid reference diagnostic count");
+        checks.Equal(1084, referenceDiagnostics[0].Code(), "invalid reference diagnostic code");
+        checks.Same(invalidReference, referenceDiagnostics[0].File(), "invalid reference diagnostic file");
+
+        SourceFile invalidResolution = ParseFixture(OracleFixtures[56]);
+        Diagnostic[] resolutionDiagnostics = invalidResolution.Diagnostics()!;
+        checks.Equal(1, resolutionDiagnostics.Length, "invalid resolution diagnostic count");
+        checks.Equal(1453, resolutionDiagnostics[0].Code(), "invalid resolution diagnostic code");
+        checks.Same(invalidResolution, resolutionDiagnostics[0].File(), "invalid resolution diagnostic file");
+
+        SourceFile typePredicate = ParseFixture(OracleFixtures[57]);
+        Diagnostic[] predicateDiagnostics = typePredicate.Diagnostics()!;
+        checks.Equal(1, predicateDiagnostics.Length, "type predicate diagnostic count");
+        checks.Equal(1228, predicateDiagnostics[0].Code(), "type predicate diagnostic code");
+        checks.Equal(new TextRange(0, 3), predicateDiagnostics[0].Loc(), "type predicate diagnostic range");
+    }
+
     private static void VerifyExplicitUnsupportedPaths(Checks checks)
     {
-        OracleFixture defaultDependencyFixture = Fixture("default-deps", string.Empty, CoreScriptKind.TS, "/oracle/input.ts");
-        NotSupportedException defaultFailure = checks.Throws<NotSupportedException>(
-            () => Parser.ParseSourceFile(
-                CreateOptions(defaultDependencyFixture),
-                defaultDependencyFixture.Text,
-                CoreScriptKind.TS),
-            "default ParseSourceFile rejects missing list parser");
-        checks.Contains(defaultFailure.Message, "ParseListIndex", "default list dependency message");
-
         NotSupportedException isolatedFailure = checks.Throws<NotSupportedException>(
             () => Parser.ParseIsolatedEntityName("name"),
-            "default ParseIsolatedEntityName rejects missing entity parser");
-        checks.Contains(isolatedFailure.Message, "ParseEntityName", "default entity dependency message");
-
-        var entityDependencies = new SourceFileParserDependencies(ParseSourceElementsSubset, ParseStatementSubset)
-        {
-            ParseEntityName = ParseEntityNameSubset,
-        };
-        Node? entity = Parser.ParseIsolatedEntityName("name", entityDependencies);
-        checks.True(entity is not null, "isolated entity-name entry returns parsed entity");
-        checks.Equal(Kind.Identifier, entity!.Kind, "isolated entity-name kind");
-        checks.Equal(new TextRange(0, 4), entity.Loc, "isolated entity-name range");
-        checks.Equal("name", ((Identifier)entity).Text, "isolated entity-name text");
-        checks.Null(entity.Parent, "isolated entity name remains unparented");
-        checks.Null(
-            Parser.ParseIsolatedEntityName("name;", entityDependencies),
-            "isolated entity-name entry rejects trailing tokens");
+            "ParseIsolatedEntityName explicitly rejects unavailable entity-name slice");
+        checks.Contains(isolatedFailure.Message, "ParseEntityName", "isolated entity unsupported message");
 
         OracleFixture jsonNonEmpty = Fixture("json-nonempty", "true", CoreScriptKind.JSON, "/oracle/input.json");
         NotSupportedException jsonFailure = checks.Throws<NotSupportedException>(
@@ -506,28 +680,8 @@ internal static class Program
             CreateOptions(OracleFixtures[18]),
             OracleFixtures[18].Text,
             CoreScriptKind.JSON);
-        checks.Equal(new TextRange(0, 2), defaultJson.Loc, "empty JSON works without statement dependencies");
-        checks.Null(defaultJson.Statements!.Nodes, "default JSON parse has nil statements");
-
-        OracleFixture invalidReference = Fixture(
-            "invalid-reference",
-            "/// <reference />\n;",
-            CoreScriptKind.TS,
-            "/oracle/input.ts");
-        NotSupportedException referenceFailure = checks.Throws<NotSupportedException>(
-            () => ParseFixture(invalidReference),
-            "invalid reference pragma routes through current diagnostic boundary");
-        checks.Contains(referenceFailure.Message, "TS1084", "invalid reference diagnostic code");
-
-        OracleFixture invalidResolution = Fixture(
-            "invalid-resolution",
-            "/// <reference types='node' resolution-mode='bad' />\n;",
-            CoreScriptKind.TS,
-            "/oracle/input.ts");
-        NotSupportedException resolutionFailure = checks.Throws<NotSupportedException>(
-            () => ParseFixture(invalidResolution),
-            "invalid resolution-mode routes through current diagnostic boundary");
-        checks.Contains(resolutionFailure.Message, "TS1453", "invalid resolution-mode diagnostic code");
+        checks.Equal(new TextRange(0, 2), defaultJson.Loc, "empty JSON parses through production entry");
+        checks.Null(defaultJson.Statements!.Nodes, "production JSON parse has nil statements");
 
         OracleFixture jsJSDoc = Fixture("js-jsdoc", "/** docs */\n;", CoreScriptKind.JS, "/oracle/input.js");
         NotSupportedException jsJSDocFailure = checks.Throws<NotSupportedException>(
@@ -549,39 +703,62 @@ internal static class Program
             force: true);
         NotSupportedException reparseFailure = checks.Throws<NotSupportedException>(
             () => ParseFixture(forcedAwait),
-            "top-level await reparse reaches the current diagnostic boundary");
-        checks.Contains(reparseFailure.Message, "TS1109", "top-level await reparse diagnostic code");
+            "top-level await reparse explicitly rejects unavailable unary expression slice");
+        checks.Contains(
+            reparseFailure.Message,
+            "ParseUnaryExpressionOrHigher is not integrated",
+            "top-level await unsupported slice message");
 
         InvalidOperationException unknownKind = checks.Throws<InvalidOperationException>(
-            () => Parser.ParseSourceFile(default, string.Empty, CoreScriptKind.Unknown, Dependencies),
+            () => Parser.ParseSourceFile(default, string.Empty, CoreScriptKind.Unknown),
             "unknown ScriptKind rejected");
         checks.Contains(unknownKind.Message, "ScriptKind must be specified when parsing source file", "unknown kind message");
 
-        int diagnosticCalls = 0;
-        int javaScriptDiagnosticCalls = 0;
-        var instrumented = new SourceFileParserDependencies(ParseSourceElementsSubset, ParseStatementSubset)
-        {
-            AttachDiagnostics = (parser, file) => diagnosticCalls++,
-            AttachJavaScriptDiagnostics = (parser, file) => javaScriptDiagnosticCalls++,
-        };
-        _ = ParseFixture(OracleFixtures[0], instrumented);
-        checks.Equal(1, diagnosticCalls, "TS finish invokes diagnostics attachment once");
-        checks.Equal(0, javaScriptDiagnosticCalls, "TS finish does not invoke JavaScript diagnostics");
-        _ = ParseFixture(OracleFixtures[12], instrumented);
-        checks.Equal(2, diagnosticCalls, "JS finish invokes common diagnostics attachment once");
-        checks.Equal(1, javaScriptDiagnosticCalls, "JS finish invokes JavaScript diagnostics attachment once");
+        OracleFixture blockStatement = Fixture("block-statement", "{}", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException blockFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(blockStatement),
+            "block statement branch is explicitly unsupported");
+        checks.Contains(blockFailure.Message, "ParseStatement branch", "block statement unsupported message");
+
+        OracleFixture ifStatement = Fixture("if-statement", "if (1);", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException ifFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(ifStatement),
+            "if statement branch is explicitly unsupported");
+        checks.Contains(ifFailure.Message, "ParseStatement branch", "if statement unsupported message");
+
+        OracleFixture callExpression = Fixture("call-expression", "foo();", CoreScriptKind.TS, "/oracle/input.ts");
+        NotSupportedException callFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(callExpression),
+            "call expression explicitly rejects unavailable left-hand-side parser");
+        checks.Contains(callFailure.Message, "ParseLeftHandSideExpressionOrHigher is not integrated", "call unsupported message");
+
+        OracleFixture computedBinding = Fixture(
+            "computed-binding",
+            "const { [key]: value } = source;",
+            CoreScriptKind.TS,
+            "/oracle/input.ts");
+        NotSupportedException computedBindingFailure = checks.Throws<NotSupportedException>(
+            () => ParseFixture(computedBinding),
+            "computed binding property explicitly rejects unavailable expression integration");
+        checks.Contains(
+            computedBindingFailure.Message,
+            "computed property names without expression-parser integration",
+            "computed binding unsupported message");
     }
 
-    private static async Task RunOracleChecksAsync(Checks checks, string upstreamInternal)
+    private static async Task RunOracleChecksAsync(
+        Checks checks,
+        string upstreamInternal,
+        IReadOnlyList<OracleFixture> fixtures)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         string[] expectedOutputs = await UpstreamOracle.RunAsync(
-            OracleFixtures,
+            fixtures,
             upstreamInternal,
             timeout.Token);
-        for (int index = 0; index < OracleFixtures.Length; index++)
+        for (int index = 0; index < fixtures.Count; index++)
         {
-            OracleFixture fixture = OracleFixtures[index];
+            OracleFixture fixture = fixtures[index];
             SourceFile actualFile = ParseFixture(fixture);
             JsonNode expected = JsonNode.Parse(expectedOutputs[index])
                 ?? throw new InvalidDataException($"Oracle returned null for {fixture.Name}.");
@@ -589,135 +766,6 @@ internal static class Program
             JsonDiff.RequireEqual(expected, actual, fixture.Name);
             checks.Count++;
         }
-    }
-
-    private static Node[]? ParseSourceElementsSubset(
-        Parser parser,
-        ParsingContext kind,
-        Func<Parser, int, Node> parseElement)
-    {
-        if (kind != ParsingContext.SourceElements)
-        {
-            throw new NotSupportedException($"Verifier list dependency only supports SourceElements, not {kind}.");
-        }
-
-        var list = new List<Node>();
-        for (int index = 0; parser.Token != Kind.EndOfFile; index++)
-        {
-            if (!CanStartSupportedStatement(parser))
-            {
-                throw new NotSupportedException(
-                    $"Verifier dependency does not implement statement token {parser.Token}.");
-            }
-
-            list.Add(parseElement(parser, index));
-        }
-
-        return list.Count == 0 ? null : list.ToArray();
-    }
-
-    private static bool CanStartSupportedStatement(Parser parser)
-    {
-        Kind token = parser.Token;
-        return token is Kind.SemicolonToken
-            or Kind.NumericLiteral
-            or Kind.BigIntLiteral
-            or Kind.StringLiteral
-            or Kind.RegularExpressionLiteral
-            or Kind.NoSubstitutionTemplateLiteral
-            or Kind.TrueKeyword
-            or Kind.FalseKeyword
-            or Kind.NullKeyword
-            || parser.IsIdentifier();
-    }
-
-    private static Node ParseStatementSubset(Parser parser)
-    {
-        if (parser.Token == Kind.SemicolonToken)
-        {
-            return ParseEmptyStatementSubset(parser);
-        }
-
-        if (parser.Token is Kind.TrueKeyword or Kind.FalseKeyword or Kind.NullKeyword)
-        {
-            return ParseExpressionStatementSubset(parser, parser.ParseKeywordExpression);
-        }
-
-        if (parser.Token is Kind.NumericLiteral or Kind.BigIntLiteral or Kind.StringLiteral
-            or Kind.RegularExpressionLiteral or Kind.NoSubstitutionTemplateLiteral)
-        {
-            return ParseExpressionStatementSubset(parser, parser.ParseLiteralExpression);
-        }
-
-        if (parser.IsIdentifier() || parser.Token == Kind.AwaitKeyword)
-        {
-            return ParseExpressionStatementSubset(
-                parser,
-                () => parser.ParseIdentifierWithDiagnostic(
-                    TypeScriptCS.Diagnostics.DiagnosticMessages.ExpressionExpected,
-                    privateIdentifierDiagnosticMessage: null));
-        }
-
-        throw new NotSupportedException($"Verifier dependency does not implement statement token {parser.Token}.");
-    }
-
-    private static Node ParseEntityNameSubset(
-        Parser parser,
-        bool allowReservedWords,
-        bool allowPrivateName,
-        TypeScriptCS.Diagnostics.Message? diagnosticMessage)
-    {
-        if (!allowReservedWords || allowPrivateName || diagnosticMessage is not null)
-        {
-            throw new NotSupportedException("Verifier entity-name dependency only implements the isolated entry arguments.");
-        }
-
-        return parser.ParseIdentifier();
-    }
-
-    private static Node ParseEmptyStatementSubset(Parser parser)
-    {
-        int pos = parser.NodePos();
-        JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
-        parser.ParseExpected(Kind.SemicolonToken);
-        Node result = parser.FinishNode(parser.Factory.NewEmptyStatement(), pos);
-        parser.WithJSDoc(result, jsdoc);
-        return result;
-    }
-
-    private static Node ParseExpressionStatementSubset(Parser parser, Func<Node> parseExpression)
-    {
-        int pos = parser.NodePos();
-        JSDocScannerInfo jsdoc = parser.GetJSDocScannerInfo();
-        Node expression = parseExpression();
-        if (!TryParseSemicolonSubset(parser))
-        {
-            throw new NotSupportedException(
-                "Missing-semicolon diagnostics are not supported by the verifier dependency.");
-        }
-
-        Node result = parser.FinishNode(parser.Factory.NewExpressionStatement(expression), pos);
-        parser.WithJSDoc(result, jsdoc);
-        return result;
-    }
-
-    private static bool TryParseSemicolonSubset(Parser parser)
-    {
-        bool canParseSemicolon = parser.Token == Kind.SemicolonToken
-            || parser.Token == Kind.CloseBraceToken
-            || parser.Token == Kind.EndOfFile
-            || parser.HasPrecedingLineBreak();
-        if (!canParseSemicolon)
-        {
-            return false;
-        }
-
-        if (parser.Token == Kind.SemicolonToken)
-        {
-            parser.NextToken();
-        }
-
-        return true;
     }
 
     private static void CheckTree(SourceFile file, Checks checks, string label)
@@ -783,6 +831,9 @@ internal static class Program
             ["checkJsDirective"] = file.CheckJsDirective is null
                 ? null
                 : BuildCheckJsDirective(file.CheckJsDirective),
+            ["diagnostics"] = BuildDiagnostics(file.Diagnostics()),
+            ["jsDiagnostics"] = BuildDiagnostics(file.JSDiagnostics()),
+            ["jsdocDiagnostics"] = BuildDiagnostics(file.JSDocDiagnostics()),
             ["nodes"] = BuildNodes(file),
         };
         return result;
@@ -947,6 +998,42 @@ internal static class Program
             ["kind"] = (int)directive.Range.Kind,
             ["hasTrailingNewLine"] = directive.Range.HasTrailingNewLine,
         };
+    }
+
+    private static JsonArray? BuildDiagnostics(Diagnostic[]? diagnostics)
+    {
+        if (diagnostics is null)
+        {
+            return null;
+        }
+
+        var result = new JsonArray();
+        foreach (Diagnostic diagnostic in diagnostics)
+        {
+            JsonArray? messageArgs = null;
+            if (diagnostic.MessageArgs() is { } args)
+            {
+                messageArgs = [];
+                foreach (string arg in args)
+                {
+                    messageArgs.Add(arg);
+                }
+            }
+
+            result.Add(new JsonObject
+            {
+                ["code"] = diagnostic.Code(),
+                ["category"] = (int)diagnostic.Category(),
+                ["pos"] = diagnostic.Pos(),
+                ["end"] = diagnostic.End(),
+                ["source"] = diagnostic.Source(),
+                ["messageKey"] = diagnostic.MessageKey().Value,
+                ["messageArgs"] = messageArgs,
+                ["file"] = diagnostic.File()?.FileName.AsString(),
+            });
+        }
+
+        return result;
     }
 
     private sealed class Checks

@@ -17,137 +17,11 @@ using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 
 namespace TypeScriptCS.Parser;
 
-/// <summary>
-/// Parses the elements of a source-element list, returning the possibly-null backing array
-/// produced by the upstream node-slice arena.
-/// </summary>
-/// <param name="parser">The active parser.</param>
-/// <param name="kind">The syntactic list being parsed.</param>
-/// <param name="parseElement">Parses the element at the supplied zero-based list index.</param>
-/// <returns>The parsed nodes, or <see langword="null"/> for the upstream nil slice.</returns>
-internal delegate Node[]? SourceFileParseListIndex(
-    Parser parser,
-    ParsingContext kind,
-    Func<Parser, int, Node> parseElement);
-
-/// <summary>Parses one statement using the current parser and scanner state.</summary>
-/// <param name="parser">The active parser.</param>
-/// <returns>The parsed statement node.</returns>
-internal delegate Node SourceFileParseStatement(Parser parser);
-
-/// <summary>Parses an entity name for the isolated entity-name entry point.</summary>
-/// <param name="parser">The active parser.</param>
-/// <param name="allowReservedWords">Whether identifier names may contain reserved words.</param>
-/// <param name="allowPrivateName">Whether private identifiers are accepted at the right of a dot.</param>
-/// <param name="diagnosticMessage">An optional diagnostic supplied for the initial identifier.</param>
-/// <returns>The entity name node.</returns>
-internal delegate Node SourceFileParseEntityName(
-    Parser parser,
-    bool allowReservedWords,
-    bool allowPrivateName,
-    Message? diagnosticMessage);
-
-/// <summary>Runs the complete upstream <c>withJSDoc</c> behavior for one node.</summary>
-/// <param name="parser">The active parser.</param>
-/// <param name="node">The node receiving JSDoc metadata.</param>
-/// <param name="info">The JSDoc trivia flags captured for the node's first token.</param>
-/// <returns>The parsed JSDoc nodes, or <see langword="null"/> when JSDoc is lazy or absent.</returns>
-internal delegate Node[]? SourceFileAttachJSDoc(Parser parser, Node node, JSDocScannerInfo info);
-
-/// <summary>Attaches parser-owned parse and JSDoc diagnostics to a completed source file.</summary>
-/// <param name="parser">The parser that produced the file.</param>
-/// <param name="file">The completed source file.</param>
-internal delegate void SourceFileAttachDiagnostics(Parser parser, SourceFile file);
-
-/// <summary>Attaches JavaScript-only diagnostics after external-module references are collected.</summary>
-/// <param name="parser">The parser that produced the file.</param>
-/// <param name="file">The completed source file.</param>
-internal delegate void SourceFileAttachJavaScriptDiagnostics(Parser parser, SourceFile file);
-
-/// <summary>Finds the first CommonJS module indicator in a JavaScript parse tree.</summary>
-/// <param name="node">The root node to traverse.</param>
-/// <returns>The first matching node, or <see langword="null"/>.</returns>
-internal delegate Node? SourceFileFindCommonJSModuleIndicator(Node node);
-
-/// <summary>
-/// Supplies the sibling parser slices that <see cref="Parser.ParseSourceFile"/> invokes but that
-/// belong to separate migration ownership areas.
-/// </summary>
-internal sealed class SourceFileParserDependencies
-{
-    private static readonly SourceFileParserDependencies DefaultInstance = new(
-        UnsupportedParseListIndex,
-        UnsupportedParseStatement);
-
-    /// <summary>Initializes the required source-file parsing delegates.</summary>
-    /// <param name="parseListIndex">Parses source-element lists.</param>
-    /// <param name="parseStatement">Parses one statement.</param>
-    internal SourceFileParserDependencies(
-        SourceFileParseListIndex parseListIndex,
-        SourceFileParseStatement parseStatement)
-    {
-        ParseListIndex = parseListIndex ?? throw new ArgumentNullException(nameof(parseListIndex));
-        ParseStatement = parseStatement ?? throw new ArgumentNullException(nameof(parseStatement));
-    }
-
-    /// <summary>Gets the default dependency set whose grammar delegates explicitly reject unsupported work.</summary>
-    internal static SourceFileParserDependencies Default => DefaultInstance;
-
-    /// <summary>Gets the source-element list parser.</summary>
-    internal SourceFileParseListIndex ParseListIndex { get; }
-
-    /// <summary>Gets the statement parser used by each top-level element.</summary>
-    internal SourceFileParseStatement ParseStatement { get; }
-
-    /// <summary>Gets the optional entity-name parser used by <see cref="Parser.ParseIsolatedEntityName"/>.</summary>
-    internal SourceFileParseEntityName ParseEntityName { get; init; } = UnsupportedParseEntityName;
-
-    /// <summary>Gets the optional complete upstream <c>withJSDoc</c> implementation.</summary>
-    internal SourceFileAttachJSDoc? WithJSDoc { get; init; }
-
-    /// <summary>Gets the optional callback invoked at the upstream diagnostic attachment point in <c>finishSourceFile</c>.</summary>
-    internal SourceFileAttachDiagnostics? AttachDiagnostics { get; init; }
-
-    /// <summary>Gets the optional callback invoked at the upstream JavaScript-only JSDoc diagnostic attachment point.</summary>
-    internal SourceFileAttachJavaScriptDiagnostics? AttachJavaScriptDiagnostics { get; init; }
-
-    /// <summary>Gets the optional callback that locates a CommonJS module indicator in the final tree.</summary>
-    internal SourceFileFindCommonJSModuleIndicator? FindCommonJSModuleIndicator { get; init; }
-
-    private static Node[]? UnsupportedParseListIndex(
-        Parser parser,
-        ParsingContext kind,
-        Func<Parser, int, Node> parseElement)
-    {
-        throw new NotSupportedException(
-            "Source-element list parsing is not integrated in Parser.Source. " +
-            "Pass SourceFileParserDependencies.ParseListIndex from the list-parser slice.");
-    }
-
-    private static Node UnsupportedParseStatement(Parser parser)
-    {
-        throw new NotSupportedException(
-            "Statement parsing is not integrated in Parser.Source. " +
-            "Pass SourceFileParserDependencies.ParseStatement from the statement and expression slices.");
-    }
-
-    private static Node UnsupportedParseEntityName(
-        Parser parser,
-        bool allowReservedWords,
-        bool allowPrivateName,
-        Message? diagnosticMessage)
-    {
-        throw new NotSupportedException(
-            "Entity-name parsing is not integrated in Parser.Source. " +
-            "Pass SourceFileParserDependencies.ParseEntityName from the expression and type parser slices.");
-    }
-}
-
 internal partial class Parser
 {
     private const string JSDocNotIntegrated =
         "Eager JSDoc parsing is not integrated in Parser.Source. " +
-        "Pass SourceFileParserDependencies.WithJSDoc from the JSDoc parser slice.";
+        "The JSDoc parser slice is required for this input.";
 
     private static readonly HashSet<string> UnprefixedNodeCoreModules = new(StringComparer.Ordinal)
     {
@@ -217,15 +91,12 @@ internal partial class Parser
     };
 
     private SourceFileParseOptions _sourceFileParseOptions;
-    private SourceFileParserDependencies _sourceFileDependencies = SourceFileParserDependencies.Default;
-    private List<Node>? _reparseList;
     private readonly List<int> _possibleAwaitSpans = [];
     private readonly List<(Node Parent, Node[] JsDocs)> _jsdocInfos = [];
     private readonly List<Node> _reparsedClones = [];
     private readonly List<Diagnostic> _parseDiagnostics = [];
-
-    /// <summary>Gets the parse diagnostics recorded by source-file reparsing.</summary>
-    internal IReadOnlyList<Diagnostic> ParseDiagnostics => _parseDiagnostics;
+    private readonly List<Diagnostic> _jsDiagnostics = [];
+    private readonly List<Diagnostic> _jsdocDiagnostics = [];
 
     /// <summary>
     /// Parses a source file and returns the completed real <see cref="SourceFile"/> node.
@@ -233,16 +104,11 @@ internal partial class Parser
     /// <param name="opts">The upstream source-file parse options.</param>
     /// <param name="sourceText">The source text whose offsets are measured in UTF-8 bytes.</param>
     /// <param name="scriptKind">The source script kind.</param>
-    /// <param name="dependencies">
-    /// Delegates supplied by the list, statement, and expression parser slices. When omitted, parsing
-    /// any syntax that reaches those slices throws <see cref="NotSupportedException"/>.
-    /// </param>
     /// <returns>The completed source file.</returns>
     internal static SourceFile ParseSourceFile(
         SourceFileParseOptions opts,
         string sourceText,
-        ScriptKind scriptKind,
-        SourceFileParserDependencies? dependencies = null)
+        ScriptKind scriptKind)
     {
         if (scriptKind == ScriptKind.Unknown)
         {
@@ -253,9 +119,10 @@ internal partial class Parser
         var parser = new Parser
         {
             _sourceFileParseOptions = opts,
-            _sourceFileDependencies = dependencies ?? SourceFileParserDependencies.Default,
         };
         parser.InitializeState(sourceText, scriptKind);
+        parser.Scanner.SetOnError(parser.RecordScanError);
+        parser.InitializeEntryParserHooks();
         parser.NextToken();
         if (scriptKind == ScriptKind.JSON)
         {
@@ -269,24 +136,12 @@ internal partial class Parser
     /// Parses an isolated entity name and returns <see langword="null"/> unless the entire text was consumed.
     /// </summary>
     /// <param name="text">The entity-name text.</param>
-    /// <param name="dependencies">Delegates containing the entity-name parser.</param>
-    /// <returns>The entity name, or <see langword="null"/> when trailing tokens remain.</returns>
-    internal static Node? ParseIsolatedEntityName(
-        string text,
-        SourceFileParserDependencies? dependencies = null)
+    /// <returns>The entity name when the entity-name parser slice is integrated.</returns>
+    internal static Node? ParseIsolatedEntityName(string text)
     {
-        var parser = new Parser
-        {
-            _sourceFileDependencies = dependencies ?? SourceFileParserDependencies.Default,
-        };
-        parser.InitializeState(text, ScriptKind.JS);
-        parser.NextToken();
-        Node entityName = parser._sourceFileDependencies.ParseEntityName(
-            parser,
-            allowReservedWords: true,
-            allowPrivateName: false,
-            diagnosticMessage: null);
-        return parser.Token == Kind.EndOfFile ? entityName : null;
+        throw new NotSupportedException(
+            "ParseEntityName is not integrated in Parser.Entry. " +
+            "ParseIsolatedEntityName remains explicitly unsupported until that parser slice is available.");
     }
 
     /// <summary>Parses the supported JSON source-file entry path.</summary>
@@ -330,8 +185,7 @@ internal partial class Parser
         }
 
         int pos = NodePos();
-        Node[]? statements = _sourceFileDependencies.ParseListIndex(
-            this,
+        Node[]? statements = ParseListIndex(
             ParsingContext.SourceElements,
             static (parser, index) => parser.ParseToplevelStatement(index));
         int end = NodePos();
@@ -343,10 +197,10 @@ internal partial class Parser
             throw new InvalidOperationException("Expected end of file token from scanner.");
         }
 
-        if (_reparseList is { Count: > 0 })
+        if (ReparseList is { Count: > 0 })
         {
-            statements = AppendNodes(statements, _reparseList);
-            _reparseList = null;
+            statements = AppendNodes(statements, ReparseList);
+            ReparseList = null;
         }
 
         Node node = FinishNode(
@@ -381,7 +235,7 @@ internal partial class Parser
         CollectExternalModuleReferences(result);
         if ((node.Flags & NodeFlags.JavaScriptFile) != 0)
         {
-            _sourceFileDependencies.AttachJavaScriptDiagnostics?.Invoke(this, result);
+            result.SetJSDiagnostics(AttachFileToDiagnostics(_jsDiagnostics, result));
         }
 
         return result;
@@ -399,14 +253,8 @@ internal partial class Parser
         result.CommentDirectives = directives.Count == 0 ? null : directives.ToArray();
         result.Pragmas = GetCommentPragmas(Factory, SourceText);
         ProcessPragmasIntoFields(result);
-        if (_parseDiagnostics.Count != 0 && _sourceFileDependencies.AttachDiagnostics is null)
-        {
-            throw new NotSupportedException(
-                "Attaching recorded parse diagnostics to SourceFile requires " +
-                "SourceFileParserDependencies.AttachDiagnostics; mainline SourceFile diagnostic setters are not integrated yet.");
-        }
-
-        _sourceFileDependencies.AttachDiagnostics?.Invoke(this, result);
+        result.SetDiagnostics(AttachFileToDiagnostics(_parseDiagnostics, result));
+        result.SetJSDocDiagnostics(AttachFileToDiagnostics(_jsdocDiagnostics, result));
         result.IsDeclarationFile = isDeclarationFile;
         result.LanguageVariant = LanguageVariant;
         result.ScriptKind = ScriptKind;
@@ -447,9 +295,8 @@ internal partial class Parser
     internal Node ParseToplevelStatement(int index)
     {
         StatementHasAwaitIdentifier = false;
-        Node statement = _sourceFileDependencies.ParseStatement(this)
-            ?? throw new InvalidOperationException("The statement parser returned null.");
-        index += _reparseList?.Count ?? 0;
+        Node statement = ParseStatement();
+        index += ReparseList?.Count ?? 0;
         if (StatementHasAwaitIdentifier && (statement.Flags & NodeFlags.AwaitContext) == 0)
         {
             if (_possibleAwaitSpans.Count == 0 || _possibleAwaitSpans[^1] != index)
@@ -505,8 +352,7 @@ internal partial class Parser
             while (Token != Kind.EndOfFile)
             {
                 int startPos = Scanner.TokenFullStart();
-                Node statement = _sourceFileDependencies.ParseStatement(this)
-                    ?? throw new InvalidOperationException("The statement parser returned null.");
+                Node statement = ParseStatement();
                 statements.Add(statement);
                 if (startPos == Scanner.TokenFullStart())
                 {
@@ -568,17 +414,6 @@ internal partial class Parser
     /// <returns>The parsed JSDoc nodes, or <see langword="null"/>.</returns>
     internal Node[]? WithJSDoc(Node node, JSDocScannerInfo info)
     {
-        if (_sourceFileDependencies.WithJSDoc is { } attachJSDoc)
-        {
-            Node[]? attached = attachJSDoc(this, node, info);
-            if (attached is { Length: > 0 })
-            {
-                _jsdocInfos.Add((node, attached));
-            }
-
-            return attached;
-        }
-
         if ((info & JSDocScannerInfo.HasJSDoc) == 0)
         {
             return null;
@@ -603,14 +438,9 @@ internal partial class Parser
 
     private Node? FindCommonJSModuleIndicator(Node node)
     {
-        if (_sourceFileDependencies.FindCommonJSModuleIndicator is { } find)
-        {
-            return find(node);
-        }
-
         throw new NotSupportedException(
-            "CommonJS module-indicator detection is not integrated in Parser.Source. " +
-            "Pass SourceFileParserDependencies.FindCommonJSModuleIndicator from the JavaScript analysis slice.");
+            "CommonJS module-indicator detection is not integrated in Parser.Entry. " +
+            "This JavaScript analysis slice is required after reparsing top-level await.");
     }
 
     private Dictionary<Node, Node[]?>? CreateJSDocCache()
@@ -638,6 +468,29 @@ internal partial class Parser
                 _parseDiagnostics.Add(diagnostic);
             }
         }
+    }
+
+    private static Diagnostic[]? AttachFileToDiagnostics(List<Diagnostic> diagnostics, SourceFile file)
+    {
+        if (diagnostics.Count == 0)
+        {
+            return null;
+        }
+
+        Diagnostic[] result = diagnostics.ToArray();
+        foreach (Diagnostic diagnostic in result)
+        {
+            diagnostic.SetFile(file);
+            if (diagnostic.RelatedInformation() is { } related)
+            {
+                foreach (Diagnostic relatedDiagnostic in related)
+                {
+                    relatedDiagnostic.SetFile(file);
+                }
+            }
+        }
+
+        return result;
     }
 
     private static Node[]? AppendNodes(Node[]? nodes, List<Node> additional)
@@ -1259,7 +1112,7 @@ internal partial class Parser
                     }
                     else
                     {
-                        ParseErrorAtRange(pragma.TextRange, DiagnosticMessages.InvalidReferenceDirectiveSyntax);
+                        ReportParseErrorAtRange(pragma.TextRange, DiagnosticMessages.InvalidReferenceDirectiveSyntax);
                     }
 
                     break;
@@ -1299,7 +1152,9 @@ internal partial class Parser
             return ModuleKind.CommonJS;
         }
 
-        ParseErrorAt(pos, end, DiagnosticMessages.XResolutionModeShouldBeEitherRequireOrImport);
+        ReportParseErrorAtRange(
+            new TextRange(pos, end),
+            DiagnosticMessages.XResolutionModeShouldBeEitherRequireOrImport);
         return ModuleKind.None;
     }
 

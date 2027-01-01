@@ -93,6 +93,17 @@ type oracleCheckJs struct {
 	HasTrailingNewLine bool `json:"hasTrailingNewLine"`
 }
 
+type oracleDiagnostic struct {
+	Code        int      `json:"code"`
+	Category    int      `json:"category"`
+	Pos         int      `json:"pos"`
+	End         int      `json:"end"`
+	Source      string   `json:"source"`
+	MessageKey  string   `json:"messageKey"`
+	MessageArgs []string `json:"messageArgs"`
+	File        *string  `json:"file"`
+}
+
 type oracleOutput struct {
 	Kind                        int                       `json:"kind"`
 	Pos                         int                       `json:"pos"`
@@ -117,6 +128,9 @@ type oracleOutput struct {
 	TypeReferenceDirectives     []oracleFileReference     `json:"typeReferenceDirectives"`
 	LibReferenceDirectives      []oracleFileReference     `json:"libReferenceDirectives"`
 	CheckJsDirective            *oracleCheckJs            `json:"checkJsDirective"`
+	Diagnostics                 []oracleDiagnostic        `json:"diagnostics"`
+	JSDiagnostics               []oracleDiagnostic        `json:"jsDiagnostics"`
+	JSDocDiagnostics            []oracleDiagnostic        `json:"jsdocDiagnostics"`
 	Nodes                       []oracleNode              `json:"nodes"`
 }
 
@@ -164,6 +178,9 @@ func buildOutput(source *ast.SourceFile) oracleOutput {
 		ReferencedFiles:             buildFileReferences(source.ReferencedFiles),
 		TypeReferenceDirectives:     buildFileReferences(source.TypeReferenceDirectives),
 		LibReferenceDirectives:      buildFileReferences(source.LibReferenceDirectives),
+		Diagnostics:                 buildDiagnostics(source.Diagnostics()),
+		JSDiagnostics:               buildDiagnostics(source.JSDiagnostics()),
+		JSDocDiagnostics:            buildDiagnostics(source.JSDocDiagnostics()),
 	}
 	if source.Statements != nil {
 		result.StatementsPos = source.Statements.Pos()
@@ -293,6 +310,31 @@ func buildFileReferences(items []*ast.FileReference) []oracleFileReference {
 			FileName:       item.FileName,
 			ResolutionMode: int(item.ResolutionMode),
 			Preserve:       item.Preserve,
+		})
+	}
+	return result
+}
+
+func buildDiagnostics(items []*ast.Diagnostic) []oracleDiagnostic {
+	if items == nil {
+		return nil
+	}
+	result := make([]oracleDiagnostic, 0, len(items))
+	for _, item := range items {
+		var file *string
+		if item.File() != nil {
+			name := item.File().FileName().AsString()
+			file = &name
+		}
+		result = append(result, oracleDiagnostic{
+			Code:        int(item.Code()),
+			Category:    int(item.Category()),
+			Pos:         item.Pos(),
+			End:         item.End(),
+			Source:      item.Source(),
+			MessageKey:  string(item.MessageKey()),
+			MessageArgs: item.MessageArgs(),
+			File:        file,
 		})
 	}
 	return result
