@@ -41,7 +41,8 @@ internal static class Program
             VerifyOracleCases(cases, responses);
 
             await Console.Out.WriteLineAsync(
-                $"PASS {cases.Count} Go-oracle template AST comparisons, UTF-8 offsets, raw text, flags, parent identity, tagged absorption, callback order, and explicit missing-seam failures");
+                $"PASS {cases.Count} Go-oracle template AST/diagnostic comparisons, UTF-8 offsets, raw text, flags, "
+                + "parent identity, tagged absorption, callback order, recovery tokens, and explicit missing-seam failures");
             return 0;
         }
         catch (Exception exception)
@@ -125,6 +126,9 @@ internal static class Program
             new("expr-leading-trivia", "  `a${x}b`  ", DriverKind.Expression),
             new("expr-trailing-comment", """`a${x}b` /*after*/  """, DriverKind.Expression),
             new("expr-disallow-in", """`a${x in y}b`""", DriverKind.ForDisallowIn),
+            new("expr-missing-close-brace", """`a${x;""", DriverKind.Expression, RequireNoDiagnostics: false, ExpectedEndToken: Kind.SemicolonToken),
+            new("expr-invalid-escape", """`a\unicode${x}b`""", DriverKind.Expression, RequireNoDiagnostics: false),
+            new("expr-invalid-escape-missing-brace", """`a\unicode${x;""", DriverKind.Expression, RequireNoDiagnostics: false, ExpectedEndToken: Kind.SemicolonToken),
             new("expr-js", """`a${x}b`""", DriverKind.Expression, ScriptKindName: "js"),
             new("expr-tsx", """`a${x}b`""", DriverKind.Expression, ScriptKindName: "tsx"),
 
@@ -135,6 +139,8 @@ internal static class Program
             new("type-unicode-comments", "`前${ /*lead*/ T }後`", DriverKind.TemplateType),
             new("type-trailing-space", "`a${T}b`   ", DriverKind.TemplateType),
             new("type-escape-raw", """`\n${T}\r\n`""", DriverKind.TemplateType),
+            new("type-invalid-escape", """`a\unicode${T}b`""", DriverKind.TemplateType, RequireNoDiagnostics: false),
+            new("type-missing-close-brace", """`a${T;""", DriverKind.TemplateType, RequireNoDiagnostics: false, ExpectedEndToken: Kind.SemicolonToken),
 
             new("tagged-no-sub", """tag`hello`""", DriverKind.Tagged),
             new("tagged-spans", """tag`a${x}b${y}c`""", DriverKind.Tagged),
@@ -215,7 +221,7 @@ internal static class Program
                 _ => throw new ArgumentOutOfRangeException(nameof(item), item.Driver, "Unsupported template driver."),
             };
 
-            Require(parser.Token == Kind.EndOfFile,
+            Require(parser.Token == (item.ExpectedEndToken ?? Kind.EndOfFile),
                 $"Unexpected next token for {item.Id}: expected EndOfFile, received {parser.Token}.");
             bool tagged = item.Driver is DriverKind.Tagged or DriverKind.OptionalTagged or DriverKind.GenericTagged;
             Require(jsCalls == (tagged ? 1 : 0),
@@ -236,10 +242,56 @@ internal static class Program
             }
 
             int prefixBytes = Encoding.UTF8.GetByteCount(prefix);
+            CompareOracleDiagnostics(item, response.Diagnostics, parser.ParseDiagnostics, prefixBytes);
             CanonicalNode expected = FromOracle(response.Root!);
             CanonicalNode actual = FromActual(actualNode, prefixBytes);
             CompareCanonical(expected, actual, item.Id, "root");
         }
+    }
+
+    private static void CompareOracleDiagnostics(
+        OracleCase item,
+        List<OracleDiagnostic> expected,
+        IReadOnlyList<Diagnostic> actual,
+        int prefixBytes)
+    {
+        Require(
+            expected.Count == actual.Count,
+            $"{item.Id}: diagnostic count mismatch; Go=[{string.Join(", ", expected.Select(FormatOracleDiagnostic))}], "
+                + $"C#=[{string.Join(", ", actual.Select(FormatActualDiagnostic))}].");
+
+        int sourceBytes = Encoding.UTF8.GetByteCount(item.Source);
+        for (int diagnosticIndex = 0; diagnosticIndex < expected.Count; diagnosticIndex++)
+        {
+            OracleDiagnostic go = expected[diagnosticIndex];
+            Diagnostic csharp = actual[diagnosticIndex];
+            Require(
+                go.Pos >= prefixBytes && go.End >= go.Pos && go.End <= prefixBytes + sourceBytes,
+                $"{item.Id}: oracle diagnostic {diagnosticIndex} range {go.Pos}..{go.End} lies outside the template source.");
+            int expectedPos = go.Pos - prefixBytes;
+            int expectedEnd = go.End - prefixBytes;
+            Require(
+                csharp.Code() == go.Code,
+                $"{item.Id}: diagnostic {diagnosticIndex} code mismatch; Go={go.Code}, C#={csharp.Code()}.");
+            Require(
+                csharp.Pos() == expectedPos && csharp.End() == expectedEnd,
+                $"{item.Id}: diagnostic {diagnosticIndex} range mismatch; "
+                    + $"Go={expectedPos}..{expectedEnd}, C#={csharp.Pos()}..{csharp.End()}.");
+            Require(
+                string.Equals(csharp.ToString(), go.Message, StringComparison.Ordinal),
+                $"{item.Id}: diagnostic {diagnosticIndex} message mismatch; Go='{go.Message}', C#='{csharp}'.");
+            Require(csharp.File() is null, $"{item.Id}: diagnostic {diagnosticIndex} unexpectedly attached a source file.");
+        }
+    }
+
+    private static string FormatOracleDiagnostic(OracleDiagnostic diagnostic)
+    {
+        return $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End} {diagnostic.Message}";
+    }
+
+    private static string FormatActualDiagnostic(Diagnostic diagnostic)
+    {
+        return $"TS{diagnostic.Code()}@{diagnostic.Pos()}..{diagnostic.End()} {diagnostic}";
     }
 
     private static void VerifyDirectBehavior()
@@ -249,7 +301,7 @@ internal static class Program
         VerifyDirectTaggedTemplates();
         VerifyFactoryIdentityAndUnparse();
         VerifyMissingIntegrationSeams();
-        VerifyDiagnosticRejectionPaths();
+        VerifyDiagnosticRecordingAndRecovery();
         VerifyRawTextAndUtf8Offsets();
     }
 
@@ -490,19 +542,62 @@ internal static class Program
             "ParseType returned null");
     }
 
-    private static void VerifyDiagnosticRejectionPaths()
+    private static void VerifyDiagnosticRecordingAndRecovery()
     {
         Parser missingBrace = CreateParser("`a${x b`");
         missingBrace.ParseExpressionAllowInHook = () => ParseExpressionAllowIn(missingBrace);
-        ExpectNotSupported(
-            () => missingBrace.ParseTemplateExpression(false),
-            "Parser diagnostics are not integrated yet");
+        Node missingRoot = missingBrace.ParseTemplateExpression(false);
+        Require(missingBrace.Token == Kind.Identifier, "missing interpolation brace did not preserve the offending token");
+        Require(missingBrace.ParsingContexts == ParsingContexts.None, "missing interpolation brace leaked parsing contexts");
+        Diagnostic missingDiagnostic = RequireSingleDiagnostic(missingBrace, "missing interpolation brace");
+        Require(missingDiagnostic.Code() == 1005, "missing interpolation brace did not report TS1005");
+        Require(missingDiagnostic.Loc() == new TextRange(6, 7), "missing interpolation brace diagnostic range mismatch");
+        Require(missingDiagnostic.ToString() == "'}' expected.", $"missing interpolation brace diagnostic message mismatch: {missingDiagnostic}");
+        Require(
+            missingRoot.Loc == new TextRange(0, 5),
+            $"missing interpolation brace root range mismatch: {missingRoot.Loc.Pos}..{missingRoot.Loc.End}");
+        var missingTemplate = (TemplateExpression)missingRoot;
+        Require(missingTemplate.TemplateSpans?.Nodes is { Length: 1 }, "missing interpolation brace span count mismatch");
+        Require(
+            missingTemplate.TemplateSpans!.Nodes![0] is TemplateSpan
+            {
+                Literal: TemplateTail { Text: "", RawText: "", Loc: { Pos: 5, End: 5 } },
+            },
+            "missing interpolation brace did not build the upstream synthetic template tail");
+        var missingTail = (TemplateTail)((TemplateSpan)missingTemplate.TemplateSpans!.Nodes![0]).Literal!;
+        Require((missingTail.Flags & NodeFlags.ThisNodeHasError) != 0, "missing interpolation brace did not mark the recovery tail");
 
         Parser invalidEscape = CreateParser("`a\\unicode${x}b`");
         invalidEscape.ParseExpressionAllowInHook = () => ParseExpressionAllowIn(invalidEscape);
-        ExpectNotSupported(
-            () => invalidEscape.ParseTemplateExpression(false),
-            "Parser diagnostics are not integrated yet");
+        Node invalidRoot = invalidEscape.ParseTemplateExpression(false);
+        Require(invalidEscape.Token == Kind.EndOfFile, "invalid template escape did not recover to EOF");
+        Require(invalidEscape.ParsingContexts == ParsingContexts.None, "invalid template escape leaked parsing contexts");
+        Diagnostic invalidDiagnostic = RequireSingleDiagnostic(invalidEscape, "invalid template escape");
+        Require(invalidDiagnostic.Code() == 1125, "invalid template escape did not report TS1125");
+        Require(invalidDiagnostic.Loc() == new TextRange(4, 4), "invalid template escape diagnostic range mismatch");
+        Require(invalidDiagnostic.ToString() == "Hexadecimal digit expected.", $"invalid template escape diagnostic message mismatch: {invalidDiagnostic}");
+        Require(invalidRoot.Loc == new TextRange(0, 16), $"invalid template escape root range mismatch: {invalidRoot.Loc}");
+        var invalidTemplate = (TemplateExpression)invalidRoot;
+        var invalidHead = (TemplateHead)invalidTemplate.Head!;
+        Require((invalidHead.TemplateFlags & TokenFlags.ContainsInvalidEscape) != 0, "invalid template escape flag was not preserved");
+        Require((invalidHead.Flags & NodeFlags.ThisNodeHasError) != 0, "invalid template escape did not mark the template head");
+        Require(invalidHead.Loc == new TextRange(0, 12), $"invalid template head range mismatch: {invalidHead.Loc}");
+
+        Parser combined = CreateParser("`a\\unicode${x;");
+        combined.ParseExpressionAllowInHook = () => ParseExpressionAllowIn(combined);
+        Node combinedRoot = combined.ParseTemplateExpression(false);
+        Require(combined.Token == Kind.SemicolonToken, "combined template diagnostics did not stop at the recovery token");
+        Require(combined.ParsingContexts == ParsingContexts.None, "combined template diagnostics leaked parsing contexts");
+        Require(combined.ParseDiagnostics.Count == 2, $"combined template diagnostic count mismatch: {combined.ParseDiagnostics.Count}");
+        Diagnostic first = combined.ParseDiagnostics[0];
+        Diagnostic second = combined.ParseDiagnostics[1];
+        Require(
+            first.Code() == 1125 && first.Loc() == new TextRange(4, 4) && first.ToString() == "Hexadecimal digit expected.",
+            $"combined template first diagnostic mismatch: TS{first.Code()}@{first.Loc()} {first}");
+        Require(
+            second.Code() == 1005 && second.Loc() == new TextRange(13, 14) && second.ToString() == "'}' expected.",
+            $"combined template second diagnostic mismatch: TS{second.Code()}@{second.Loc()} {second}");
+        Require(combinedRoot.Loc == new TextRange(0, 13), $"combined template root range mismatch: {combinedRoot.Loc}");
     }
 
     private static void VerifyRawTextAndUtf8Offsets()
@@ -1124,6 +1219,14 @@ internal static class Program
         throw new InvalidDataException($"Expected {typeof(TException).Name} containing `{messageFragment}`.");
     }
 
+    private static Diagnostic RequireSingleDiagnostic(Parser parser, string label)
+    {
+        Require(
+            parser.ParseDiagnostics.Count == 1,
+            $"{label}: expected one diagnostic, actual count is {parser.ParseDiagnostics.Count}.");
+        return parser.ParseDiagnostics[0];
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition)
@@ -1147,7 +1250,8 @@ internal static class Program
         string Source,
         DriverKind Driver,
         bool RequireNoDiagnostics = true,
-        string ScriptKindName = "ts");
+        string ScriptKindName = "ts",
+        Kind? ExpectedEndToken = null);
 
     private sealed class OracleRequest
     {
@@ -1176,6 +1280,8 @@ internal static class Program
         public int Pos { get; set; }
 
         public int End { get; set; }
+
+        public string Message { get; set; } = string.Empty;
     }
 
     private sealed class OracleNode

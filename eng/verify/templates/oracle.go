@@ -27,9 +27,10 @@ type oracleRequest struct {
 }
 
 type oracleDiagnostic struct {
-	Code int `json:"code"`
-	Pos  int `json:"pos"`
-	End  int `json:"end"`
+	Code    int    `json:"code"`
+	Pos     int    `json:"pos"`
+	End     int    `json:"end"`
+	Message string `json:"message"`
 }
 
 type oracleResponse struct {
@@ -112,9 +113,10 @@ func runRequest(request oracleRequest) (oracleResponse, error) {
 	convertedDiagnostics := make([]oracleDiagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
 		convertedDiagnostics = append(convertedDiagnostics, oracleDiagnostic{
-			Code: int(diagnostic.Code()),
-			Pos:  diagnostic.Pos(),
-			End:  diagnostic.End(),
+			Code:    int(diagnostic.Code()),
+			Pos:     diagnostic.Pos(),
+			End:     diagnostic.End(),
+			Message: diagnostic.String(),
 		})
 	}
 
