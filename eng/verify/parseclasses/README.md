@@ -47,15 +47,16 @@ adds the oracle without modifying any file in the upstream tree. Go runs with
 `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, `GOPROXY=off`, `GOSUMDB=off`, and
 `GOFLAGS=-mod=readonly`. Set `TSCS_GO1274` to an explicit Go 1.27.4 executable if needed.
 
-The comparison covers 38 valid syntax cases with exact AST trees, UTF-8 byte
+The comparison covers 43 valid syntax cases with exact AST trees, UTF-8 byte
 offsets, node/modifier/token flags, list positions, parent identity, scanner
 state, parser context, identifier/node/text counts, and tree counts. Cases include
 empty classes, semicolon elements, fields, definite-assignment and optional
 postfix tokens, field initializers, modifiers, ambient members, export await
 context, simple, qualified, generic, and multiple heritage clauses, method and
-constructor signatures and bodies, static blocks, index-signature signatures,
-class and method type parameters, non-empty and initialized parameters, return type predicates,
-non-computed property-name forms, contextual keyword names, ASI field separators,
+constructor signatures and bodies, accessors with signatures and bodies, static
+blocks, index-signature signatures, class and method type parameters, non-empty
+and initialized parameters, return type predicates, literal, private, and computed
+property/method/accessor names, contextual keyword names, ASI field separators,
 static async generator methods, combined member modifiers, `await` class names,
 class expressions with `implements` disambiguation, JSDoc flag attachment, and
 non-ASCII UTF-8 source.
@@ -66,9 +67,8 @@ diagnostic code, UTF-8 start/end range, recovered AST, scanner/parser state, nod
 counters, and final token. They include missing braces, missing property separators,
 an invalid call after a type annotation, initializer recovery, and a two-diagnostic
 case that verifies ordered accumulation and recovery. No exception-based diagnostic
-assertions remain. Five boundary cases confirm that valid upstream syntax requiring an unavailable
-production branch fails explicitly in C#: class accessors through the type-member
-accessor helper, computed property/method/accessor names, and decorators.
+assertions remain. One boundary case confirms that valid upstream decorator syntax
+requiring an unavailable production branch fails explicitly in C#.
 
 Build and run from the repository root:
 
@@ -78,5 +78,5 @@ dotnet build eng/verify/parseclasses/ParseClassesVerifier.csproj -c Release -m:1
 dotnet eng/verify/parseclasses/bin/Release/net11.0/ParseClassesVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-Remaining neighboring-slice work includes computed property-name expressions in
-`Parser.Types`, class accessor body/semicolon handling, and decorators.
+Remaining neighboring-slice work is decorator parsing through the shared modifier
+slice.

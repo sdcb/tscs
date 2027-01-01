@@ -146,7 +146,7 @@ internal static class Program
             int unsupportedCount = cases.Count(testCase => testCase.Mode == CaseMode.Unsupported);
             await Console.Out.WriteLineAsync(
                 $"PASS Parser.Classes: {validCount} clean Go-oracle AST/state comparisons (UTF-8 offsets, flags, parent identity), "
-                + $"{diagnosticCount} full diagnostic-sequence/recovery parses, and {unsupportedCount} explicit neighboring-slice boundaries.");
+                + $"{diagnosticCount} full diagnostic-sequence/recovery parses, and explicit neighboring-slice boundary cases: {unsupportedCount}.");
             return 0;
         }
         catch (Exception exception)
@@ -230,6 +230,8 @@ internal static class Program
             Valid("class-method-body", "class C { m(): void {} }"),
             Valid("class-method-body-statement", "class C { m(): void { ; } }"),
             Valid("class-method-property-question", "class C { m?(): void; p?: T; }"),
+            Valid("class-accessors", "class C { get value(): string; set value(): void; }"),
+            Valid("class-accessor-bodies", "class C { get value(): number { ; } set value(): void { ; } }"),
             Valid("class-constructor-signatures", "class C { constructor(); \"constructor\"(): void; }"),
             Valid("class-constructor-body", "class C { constructor() {} }"),
             Valid("class-static-block", "class C { static {} }"),
@@ -237,6 +239,9 @@ internal static class Program
             Valid("class-property-name-forms", "class C { #priv: number; \"str\": boolean; 123: any; 1n: T; }"),
             Valid("class-contextual-keyword-names", "class C { static; get; set; async; readonly; public; }"),
             Valid("class-complex-field-type", "class C { value: A.B<C, D>[]; }"),
+            Valid("class-computed-property", "class C { [key]!: string; }"),
+            Valid("class-computed-method", "class C { [key](): void; }"),
+            Valid("class-computed-accessors", "class C { get [key](): string; set [key](): void; }"),
             Valid("class-static-async-generator-method", "class C { static async *m(): void; }"),
             Valid("class-member-modifier-combination", "class C { protected override readonly x?: T; }"),
             Valid("class-asi-field-separator", "class C { x: T\n y: U }"),
@@ -261,10 +266,6 @@ internal static class Program
             DiagnosticCase("diagnostic-initializer-separator", "class C { x = 1 y = 2 }"),
             DiagnosticCase("diagnostic-multiple-missing-separators", "class C { x: number y: string z = 1 }", minimumDiagnostics: 2),
 
-            Unsupported("unsupported-accessors", "class C { get value(): string; set value(): void; }", "accessor bodies in type members"),
-            Unsupported("unsupported-computed-property", "class C { [key]!: string; }", "computed property names"),
-            Unsupported("unsupported-computed-method", "class C { [key](): void; }", "computed property names"),
-            Unsupported("unsupported-computed-accessors", "class C { get [key](): string; set [key](): void; }", "computed property names"),
             Unsupported("unsupported-decorator", "class C { @dec x: T; }", "Decorator expressions"),
         ];
     }
