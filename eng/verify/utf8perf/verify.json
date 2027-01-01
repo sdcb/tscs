@@ -1,0 +1,14 @@
+{
+  "assemblyName": "Utf8PerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "scanner/scanner.go",
+    "scanner/scanner_test.go",
+    "stringutil/util.go",
+    "stringutil/util_test.go"
+  ],
+  "needsGo": false,
+  "supportsAot": true
+}

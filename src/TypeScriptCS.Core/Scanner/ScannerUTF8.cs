@@ -2,7 +2,9 @@
 // tsc/internal/scanner and Go unicode/utf8 semantics.
 // Apache-2.0 modifications for TypeScriptCS.
 
+using System.Buffers;
 using System.Text;
+using System.Text.Unicode;
 
 namespace TypeScriptCS.Scanner;
 
@@ -15,18 +17,46 @@ internal static class ScannerUTF8
 
     private static readonly UTF8Encoding UTF8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
-    /// <summary>Encodes text as UTF-8 bytes and replaces invalid UTF-16 sequences with U+FFFD.</summary>
+    /// <summary>
+    /// Encodes text as UTF-8 bytes and replaces invalid UTF-16 sequences with U+FFFD.
+    /// ASCII text is copied directly into an uninitialized right-sized byte array
+    /// before falling back to the general encoder.
+    /// </summary>
     internal static byte[] Encode(string text)
     {
-        return text.Length == 0 ? [] : UTF8.GetBytes(text);
+        if (text.Length == 0)
+        {
+            return [];
+        }
+
+        if (Ascii.IsValid(text.AsSpan()))
+        {
+            byte[] ascii = GC.AllocateUninitializedArray<byte>(text.Length);
+            OperationStatus status = Ascii.FromUtf16(text.AsSpan(), ascii, out int written);
+            if (status == OperationStatus.Done && written == ascii.Length)
+            {
+                return ascii;
+            }
+        }
+
+        return UTF8.GetBytes(text);
     }
 
-    /// <summary>Decodes UTF-8 bytes using Go's one-byte invalid-sequence replacement convention.</summary>
+    /// <summary>
+    /// Decodes UTF-8 bytes using Go's one-byte invalid-sequence replacement convention.
+    /// Valid UTF-8 avoids intermediate character buffers; invalid input retains the
+    /// rune-by-rune Go replacement fallback.
+    /// </summary>
     internal static string Decode(ReadOnlySpan<byte> bytes)
     {
         if (bytes.IsEmpty)
         {
             return string.Empty;
+        }
+
+        if (Utf8.IsValid(bytes))
+        {
+            return UTF8.GetString(bytes);
         }
 
         StringBuilder result = new(bytes.Length);

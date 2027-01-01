@@ -1,0 +1,9 @@
+<!--
+  Apache-2.0 modifications: grants Utf8PerfVerifier build-scoped access to the
+  real internal ScannerUTF8 contract without changing production project files.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="Utf8PerfVerifier" />
+  </ItemGroup>
+</Project>
