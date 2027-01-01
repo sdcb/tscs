@@ -14,8 +14,10 @@ expressions, JavaScript declaration diagnostics, and UTF-8 byte offsets.
 
 The verifier uses the unique `TypeDeclsVerifier` assembly identity and checks production parser
 paths directly. Every valid fixture is compared with the real Go AST and parser state, including
-speculative node counts; diagnostic fixtures compare the first Go parser or JavaScript diagnostic
-code and UTF-8 byte span, including `TS1477` for `A<B>.C`.
+speculative node counts; diagnostic fixtures compare every Go parser and JavaScript diagnostic code
+and UTF-8 byte span in order, including `TS1477` for `A<B>.C`, plus the recovered AST and full parser
+state. JavaScript declaration diagnostics are aggregated from the separate parser and JS diagnostic
+storages to match the Go oracle while preserving Go's `HasParseError` behavior.
 
 From the repository root:
 

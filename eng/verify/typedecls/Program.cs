@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -18,10 +17,6 @@ namespace TypeDeclsVerifier;
 
 internal static class Program
 {
-    private static readonly Regex DiagnosticExceptionPattern = new(
-        @"^Parser diagnostics are not integrated yet \(TS(\d+) at UTF-8 bytes (\d+)\.\.(\d+)\):",
-        RegexOptions.CultureInvariant);
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -49,7 +44,7 @@ internal static class Program
         internal string Message { get; init; } = "";
         internal Snapshot? Node { get; init; }
         internal StateSnapshot? State { get; init; }
-        internal DiagnosticSnapshot? Diagnostic { get; init; }
+        internal List<DiagnosticSnapshot> Diagnostics { get; init; } = [];
     }
 
     private sealed class OracleCaseResult
@@ -250,7 +245,7 @@ internal static class Program
             await Console.Out.WriteLineAsync(
                 "PASS type declarations: "
                 + $"{validCount} Go-oracle AST/state comparisons (ASCII and UTF-8 byte offsets, modifiers, JSDoc flags, type parameters, type literals, interface members, heritage clauses, parent identity), "
-                + $"{diagnosticCount} first-diagnostic comparisons, "
+                + $"{diagnosticCount} diagnostic-sequence and recovery-state comparisons, "
                 + "and direct production parser entry checks.");
             return 0;
         }
@@ -333,52 +328,39 @@ internal static class Program
             parser.NextToken();
             Node node = ParseDeclarationForVerification(parser);
             Require(node.Parent is null, $"{fixture.Name}: standalone root parent");
-            Require(parser.Token == Kind.EndOfFile, $"{fixture.Name}: parser must finish at EOF, got {parser.Token}");
-            int utf8Length = Encoding.UTF8.GetByteCount(fixture.Source);
-            Require(parser.Scanner.TokenStart() == utf8Length, $"{fixture.Name}: EOF UTF-8 offset");
+            if (fixture.Mode == CaseMode.Valid)
+            {
+                Require(parser.Token == Kind.EndOfFile, $"{fixture.Name}: parser must finish at EOF, got {parser.Token}");
+                int utf8Length = Encoding.UTF8.GetByteCount(fixture.Source);
+                Require(parser.Scanner.TokenStart() == utf8Length, $"{fixture.Name}: EOF UTF-8 offset");
+            }
+
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
+            StateSnapshot state = new()
+            {
+                Token = (int)(short)parser.Token,
+                ScannerTokenStart = parser.Scanner.TokenStart(),
+                ScannerTokenEnd = parser.Scanner.TokenEnd(),
+                ScannerTokenFullStart = parser.Scanner.TokenFullStart(),
+                TokenFlags = (long)parser.Scanner.TokenFlags(),
+                SourceFlags = (long)parser.SourceFlags,
+                ContextFlags = (long)parser.ContextFlags,
+                HasParseError = parser.HasParseError,
+                StatementHasAwaitIdentifier = parser.StatementHasAwaitIdentifier,
+                IdentifierCount = parser.IdentifierCount,
+                NodeCount = parser.Factory.NodeCount(),
+                TextCount = parser.Factory.TextCount(),
+                TreeCount = treeCount,
+                ParentsValid = true,
+            };
+            List<DiagnosticSnapshot> diagnostics = SnapshotDiagnostics(parser, fixture.Source);
 
             return new CSharpResult
             {
                 Status = "ok",
                 Node = SnapshotNode(node),
-                State = new StateSnapshot
-                {
-                    Token = (int)(short)parser.Token,
-                    ScannerTokenStart = parser.Scanner.TokenStart(),
-                    ScannerTokenEnd = parser.Scanner.TokenEnd(),
-                    ScannerTokenFullStart = parser.Scanner.TokenFullStart(),
-                    TokenFlags = (long)parser.Scanner.TokenFlags(),
-                    SourceFlags = (long)parser.SourceFlags,
-                    ContextFlags = (long)parser.ContextFlags,
-                    HasParseError = parser.HasParseError,
-                    StatementHasAwaitIdentifier = parser.StatementHasAwaitIdentifier,
-                    IdentifierCount = parser.IdentifierCount,
-                    NodeCount = parser.Factory.NodeCount(),
-                    TextCount = parser.Factory.TextCount(),
-                    TreeCount = treeCount,
-                    ParentsValid = true,
-                },
-            };
-        }
-        catch (NotSupportedException exception)
-        {
-            Match match = DiagnosticExceptionPattern.Match(exception.Message);
-            if (!match.Success)
-            {
-                return new CSharpResult { Status = "exception", Message = exception.ToString() };
-            }
-
-            return new CSharpResult
-            {
-                Status = "diagnostic",
-                Message = exception.Message,
-                Diagnostic = new DiagnosticSnapshot
-                {
-                    Code = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
-                    Pos = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
-                    End = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture),
-                },
+                State = state,
+                Diagnostics = diagnostics,
             };
         }
         catch (Exception exception)
@@ -436,6 +418,30 @@ internal static class Program
         {
             parser.ContextFlags = saveContextFlags;
         }
+    }
+
+    private static List<DiagnosticSnapshot> SnapshotDiagnostics(Parser parser, string sourceText)
+    {
+        var sourceFile = (SourceFile)parser.Factory.NewSourceFile(
+            default,
+            sourceText,
+            statements: null,
+            endOfFileToken: null);
+        parser.FinishSourceFile(sourceFile, isDeclarationFile: false);
+        IEnumerable<Diagnostic> diagnostics = sourceFile.Diagnostics() ?? [];
+        if (sourceFile.JSDiagnostics() is { } jsDiagnostics)
+        {
+            diagnostics = diagnostics.Concat(jsDiagnostics);
+        }
+
+        return diagnostics
+            .Select(diagnostic => new DiagnosticSnapshot
+            {
+                Code = diagnostic.Code(),
+                Pos = diagnostic.Pos(),
+                End = diagnostic.End(),
+            })
+            .ToList();
     }
 
     private static int ValidateTree(Node node, Node? expectedParent, HashSet<Node> seen)
@@ -903,37 +909,62 @@ internal static class Program
     private static void VerifyOracleResults(List<CSharpResult> csharpResults, List<OracleCaseResult> oracleResults)
     {
         Require(oracleResults.Count == csharpResults.Count, "oracle result count");
+        var failures = new List<string>();
         for (int index = 0; index < Fixtures.Length; index++)
         {
             Fixture fixture = Fixtures[index];
             CSharpResult actual = csharpResults[index];
             OracleCaseResult oracle = oracleResults[index];
-            Require(string.Equals(oracle.Name, fixture.Name, StringComparison.Ordinal), $"oracle case order mismatch at {index}");
-
-            switch (fixture.Mode)
+            try
             {
-                case CaseMode.Valid:
-                    Require(actual.Status == "ok", $"{fixture.Name}: C# parse failed: {actual.Message}");
-                    Require(oracle.Diagnostics.Count == 0, $"{fixture.Name}: Go reported {oracle.Diagnostics.Count} diagnostics");
-                    Require(oracle.State.ParentsValid, $"{fixture.Name}: Go parent validation failed");
-                    RequireJsonEqual(oracle.Node, actual.Node, $"{fixture.Name} AST");
-                    RequireJsonEqual(oracle.State, actual.State, $"{fixture.Name} parser state");
-                    break;
+                Require(string.Equals(oracle.Name, fixture.Name, StringComparison.Ordinal), $"oracle case order mismatch at {index}");
+                VerifyOracleResult(fixture, actual, oracle);
+            }
+            catch (InvalidDataException exception)
+            {
+                failures.Add(exception.Message);
+            }
+        }
 
-                case CaseMode.Diagnostic:
-                    Require(actual.Status == "diagnostic", $"{fixture.Name}: expected diagnostic status, got {actual.Status}: {actual.Message}");
-                    Require(oracle.Diagnostics.Count != 0, $"{fixture.Name}: Go did not report a diagnostic");
-                    DiagnosticSnapshot actualDiagnostic = actual.Diagnostic!;
-                    OracleDiagnostic oracleDiagnostic = oracle.Diagnostics[0];
+        Require(failures.Count == 0, $"Go-oracle mismatches ({failures.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    private static void VerifyOracleResult(Fixture fixture, CSharpResult actual, OracleCaseResult oracle)
+    {
+        switch (fixture.Mode)
+        {
+            case CaseMode.Valid:
+                Require(actual.Status == "ok", $"{fixture.Name}: C# parse failed: {actual.Message}");
+                Require(oracle.Diagnostics.Count == 0, $"{fixture.Name}: Go reported {oracle.Diagnostics.Count} diagnostics");
+                Require(actual.Diagnostics.Count == 0, $"{fixture.Name}: C# reported {actual.Diagnostics.Count} diagnostics");
+                Require(oracle.State.ParentsValid, $"{fixture.Name}: Go parent validation failed");
+                RequireJsonEqual(oracle.Node, actual.Node, $"{fixture.Name} AST");
+                RequireJsonEqual(oracle.State, actual.State, $"{fixture.Name} parser state");
+                break;
+
+            case CaseMode.Diagnostic:
+                Require(actual.Status == "ok", $"{fixture.Name}: C# parse failed during diagnostic recovery: {actual.Message}");
+                Require(oracle.Diagnostics.Count != 0, $"{fixture.Name}: Go did not report a diagnostic");
+                Require(
+                    actual.Diagnostics.Count == oracle.Diagnostics.Count,
+                    $"{fixture.Name}: diagnostic count mismatch, Go={oracle.Diagnostics.Count}, C#={actual.Diagnostics.Count}");
+                for (int diagnosticIndex = 0; diagnosticIndex < oracle.Diagnostics.Count; diagnosticIndex++)
+                {
+                    OracleDiagnostic oracleDiagnostic = oracle.Diagnostics[diagnosticIndex];
+                    DiagnosticSnapshot actualDiagnostic = actual.Diagnostics[diagnosticIndex];
                     Require(
                         actualDiagnostic.Code == oracleDiagnostic.Code
                         && actualDiagnostic.Pos == oracleDiagnostic.Pos
                         && actualDiagnostic.End == oracleDiagnostic.End,
-                        $"{fixture.Name}: first diagnostic mismatch, Go=TS{oracleDiagnostic.Code}@{oracleDiagnostic.Pos}..{oracleDiagnostic.End}, "
-                        + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}; {actual.Message}");
-                    break;
+                        $"{fixture.Name}: diagnostic {diagnosticIndex} mismatch, "
+                        + $"Go=TS{oracleDiagnostic.Code}@{oracleDiagnostic.Pos}..{oracleDiagnostic.End}, "
+                        + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}");
+                }
 
-            }
+                Require(oracle.State.ParentsValid, $"{fixture.Name}: Go parent validation failed");
+                RequireJsonEqual(oracle.Node, actual.Node, $"{fixture.Name} recovered AST");
+                RequireJsonEqual(oracle.State, actual.State, $"{fixture.Name} recovery parser state");
+                break;
         }
     }
 
