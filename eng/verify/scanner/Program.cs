@@ -72,7 +72,19 @@ internal sealed record CaseResult(
 internal static class Program
 {
     private const int MaxDisplayedDifferences = 20;
-    private const string Usage = "Usage: ScannerVerifier [--inputs <dir>] [--reference <dir>] [--artifacts <dir>]";
+    private const string Usage = "Usage: ScannerVerifier [--inputs <dir>] [--reference <dir>] [--artifacts <dir>] [--self-test]";
+
+    private static readonly string[] CommittedScannerCases =
+    [
+        "all-keywords",
+        "binary-marker",
+        "jsx-variant",
+        "jsx-vs-standard",
+        "keywords-and-punctuation",
+        "literal-flags-and-jsdoc",
+        "trivia-and-conflict",
+        "unicode-utf8-offsets",
+    ];
 
     private static int Main(string[] args)
     {
@@ -84,9 +96,16 @@ internal static class Program
                 Console.WriteLine("  --inputs <dir>     directory containing raw scanner input files");
                 Console.WriteLine("  --reference <dir>  directory containing Go scanner token snapshots");
                 Console.WriteLine("  --artifacts <dir>  oracle artifacts root with inputs/scanner and reference/go/scanner");
+                Console.WriteLine("  --self-test        run raw-byte and failure-detection regression checks");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--self-test")
+            {
+                RunSelfTest();
                 return 0;
             }
 
+            bool enforceCommittedInventory = args.Length == 0;
             (string inputDirectory, string referenceDirectory) = ParseArguments(args);
             string[] referencePaths = Directory.GetFiles(referenceDirectory, "*.json", SearchOption.TopDirectoryOnly)
                 .OrderBy(static path => Path.GetFileName(path), StringComparer.Ordinal)
@@ -94,6 +113,10 @@ internal static class Program
             if (referencePaths.Length == 0)
             {
                 throw new InvalidDataException($"No scanner reference snapshots found in {referenceDirectory}.");
+            }
+            if (enforceCommittedInventory)
+            {
+                EnsureCommittedCaseInventory(referencePaths);
             }
 
             int passed = 0;
@@ -141,12 +164,13 @@ internal static class Program
             if (failed == 0 && errors == 0)
             {
                 Console.WriteLine(FormattableString.Invariant($"PASS {passed} scanner cases ({passedTokens} tokens)"));
-                return 0;
             }
-
-            Console.WriteLine(FormattableString.Invariant(
-                $"FAILED: {passed} passed, {failed} failed, {errors} errors ({total} cases)"));
-            return 1;
+            else
+            {
+                Console.WriteLine(FormattableString.Invariant(
+                    $"FAILED: {passed} passed, {failed} failed, {errors} errors ({total} cases)"));
+            }
+            return GetExitCode(failed, errors);
         }
         catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -229,7 +253,11 @@ internal static class Program
             throw new FileNotFoundException($"Input file not found for {document.InputName}: {inputPath}", inputPath);
         }
         byte[] inputBytes = File.ReadAllBytes(inputPath);
+        return VerifyDocument(document, inputBytes);
+    }
 
+    private static CaseResult VerifyDocument(ReferenceDocument document, byte[] inputBytes)
+    {
         var differences = new List<Difference>();
         byte[] actualInputSha256 = SHA256.HashData(inputBytes);
         if (!document.InputSha256.AsSpan().SequenceEqual(actualInputSha256))
@@ -673,6 +701,113 @@ internal static class Program
             "latest-standard" => ScriptTarget.LatestStandard,
             _ => throw new InvalidDataException($"$.options.target: unknown script target \"{value}\"."),
         };
+    }
+
+    private static void EnsureCommittedCaseInventory(string[] referencePaths)
+    {
+        var available = referencePaths
+            .Select(static path => Path.GetFileNameWithoutExtension(path))
+            .ToHashSet(StringComparer.Ordinal);
+        string[] missing = CommittedScannerCases
+            .Where(name => !available.Contains(name))
+            .ToArray();
+        if (missing.Length != 0)
+        {
+            throw new InvalidDataException(
+                $"Committed scanner snapshot inventory is missing: {string.Join(", ", missing)}.");
+        }
+    }
+
+    private static void RunSelfTest()
+    {
+        byte[] rawBytes = [0xFF];
+        ReferenceDocument expected = CreateInvalidByteSelfTestDocument(rawBytes);
+
+        CaseResult rawResult = VerifyDocument(expected, rawBytes);
+        if (!rawResult.Passed || rawResult.ScannedTokenCount != expected.Tokens.Length)
+        {
+            Difference first = rawResult.Differences.Count > 0
+                ? rawResult.Differences[0]
+                : new Difference("/tokens", "two tokens", rawResult.ScannedTokenCount.ToString(CultureInfo.InvariantCulture));
+            throw new InvalidDataException(
+                $"Scanner raw-byte self-test failed at {first.Path}: expected {first.Expected}, actual {first.Actual}.");
+        }
+
+        byte[] degradedBytes = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(rawBytes));
+        CaseResult degradedResult = VerifyDocument(expected, degradedBytes);
+        ExpectSelfTestDifference(
+            degradedResult,
+            "/inputSha256",
+            FormatHex(expected.InputSha256),
+            FormatHex(SHA256.HashData(degradedBytes)));
+        ExpectSelfTestDifference(degradedResult, "/tokens/0/end", "1", "3");
+        ExpectSelfTestDifference(degradedResult, "/tokens/0/textHex", "ff", "efbfbd");
+        ExpectSelfTestDifference(degradedResult, "/tokens/1/fullStart", "1", "3");
+        ExpectSelfTestDifference(degradedResult, "/tokens/1/pos", "1", "3");
+        ExpectSelfTestDifference(degradedResult, "/tokens/1/end", "1", "3");
+        if (degradedResult.Differences.Count != 6)
+        {
+            throw new InvalidDataException(FormattableString.Invariant(
+                $"Scanner degraded-string self-test expected 6 differences, found {degradedResult.Differences.Count}."));
+        }
+
+        if (GetExitCode(0, 0) != 0 || GetExitCode(1, 0) != 1 || GetExitCode(0, 1) != 1)
+        {
+            throw new InvalidDataException("Scanner verifier exit-code mapping regressed.");
+        }
+
+        Console.WriteLine("PASS scanner verifier self-test (raw byte fidelity, degraded string detection, exit code)");
+    }
+
+    private static ReferenceDocument CreateInvalidByteSelfTestDocument(byte[] rawBytes)
+    {
+        return new ReferenceDocument(
+            InputName: "invalid-byte-selftest.bin",
+            InputSha256: SHA256.HashData(rawBytes),
+            Options: new ReferenceOptions(LanguageVariant.Standard, ScriptTarget.ESNext, SkipTrivia: true),
+            Tokens:
+            [
+                new ReferenceToken(
+                    Index: 0,
+                    FullStart: 0,
+                    Pos: 0,
+                    End: 1,
+                    Kind: (int)Kind.NonTextFileMarkerTrivia,
+                    KindName: GetKindName(Kind.NonTextFileMarkerTrivia),
+                    Flags: 0,
+                    TextBytes: [0xFF],
+                    ValueBytes: [],
+                    Diagnostics: [new DiagnosticRecord(DiagnosticMessages.FileAppearsToBeBinary.Code, 0, 0)]),
+                new ReferenceToken(
+                    Index: 1,
+                    FullStart: 1,
+                    Pos: 1,
+                    End: 1,
+                    Kind: (int)Kind.EndOfFile,
+                    KindName: GetKindName(Kind.EndOfFile),
+                    Flags: 0,
+                    TextBytes: [],
+                    ValueBytes: [],
+                    Diagnostics: []),
+            ]);
+    }
+
+    private static void ExpectSelfTestDifference(CaseResult result, string path, string expected, string actual)
+    {
+        foreach (Difference difference in result.Differences)
+        {
+            if (difference.Path == path && difference.Expected == expected && difference.Actual == actual)
+            {
+                return;
+            }
+        }
+        throw new InvalidDataException(
+            $"Scanner self-test did not report {path}: expected {expected}, actual {actual}.");
+    }
+
+    private static int GetExitCode(int failed, int errors)
+    {
+        return failed == 0 && errors == 0 ? 0 : 1;
     }
 
     // Pass raw input bytes directly and copy token text bytes before the next scan,
