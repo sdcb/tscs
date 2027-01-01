@@ -43,5 +43,6 @@ real Core assembly, NuGet packing, and win-x64 NativeAOT publishing against all
 
 `BundledEmbeddedResources` validates embedded byte lengths and SHA-256 digests
 on first access. The `NOEMBED` compile symbol selects executable-directory
-lookup for unpackaged layouts. The shared `Vfs` fallback wrapper is intentionally
-left for integration once the Core `Vfs` and `Tspath` contracts are present.
+lookup for unpackaged layouts. The Core `Vfs` and `TsPath` contracts now exist,
+but the shared `Vfs` fallback wrapper and `WrapFS` delegation are not integrated
+yet, so embedded and executable-directory lookups remain separate.
