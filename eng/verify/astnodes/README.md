@@ -19,6 +19,10 @@ worktree together with `Program.cs`. It reads the upstream Go
 - the hand-written `SourceFile.VisitEachChild`/`VisitSourceFile` integration,
   its top-level statement and EOF hooks, required-child failures, metadata
   copying, and `SourceFile.Clone` dispatch through the `Node` interface;
+- complete generated binder/flow/locals layout: `Symbol`, `LocalSymbol`,
+  `Locals`, `NextContainer`, `FlowNode`, `EndFlowNode`, `ReturnFlowNode`, and
+  `FallthroughFlowNode` properties on real interfaces/classes, including the
+  generated `SourceFile` binder-field partial and clone non-copy semantics;
 - runtime behavior for all 167 token kinds, TokenFlags masks, hook timing,
   `NewNode`/`textCount` counts, multi-kind validation, list/array traversal,
   early stop, and JSDoc name-first/type-first ordering.

@@ -15,6 +15,7 @@ internal static class Program
         "CoreNodeFactory.g.cs",
         "CoreNodeGuards.g.cs",
         "AstNodeInterfaces.g.cs",
+        "SourceFileBinderFields.g.cs",
     ];
 
     public static int Main(string[] args)
@@ -32,13 +33,16 @@ internal static class Program
             string go = Normalize(File.ReadAllText(Path.Combine(upstream, "ast_generated.go")));
             string types = File.ReadAllText(Path.Combine(generatedDirectory, "CoreNodeTypes.g.cs"));
             string factory = File.ReadAllText(Path.Combine(generatedDirectory, "CoreNodeFactory.g.cs"));
+            string interfaces = File.ReadAllText(Path.Combine(generatedDirectory, "AstNodeInterfaces.g.cs"));
+            string sourceFileBinder = File.ReadAllText(Path.Combine(generatedDirectory, "SourceFileBinderFields.g.cs"));
             VerifyFactorySignatures(go, factory);
             VerifyFactoryBodies(go, factory);
             VerifyForEachChildOrder(go, types);
             VerifyUpdateAndCloneSignatures(go, factory, types);
             VerifyVisitEachChildMetadata(go, types);
+            VerifyBinderFlowLayout(types, interfaces, sourceFileBinder);
             VerifyRuntimeBehavior();
-            Console.WriteLine("PASS 194 factories, 167 updates, 192 clones, 167 ForEachChild/VisitEachChild orders, and runtime visitor/reuse semantics");
+            Console.WriteLine("PASS 194 factories, 167 updates, 192 clones, 167 ForEachChild/VisitEachChild orders, binder/flow/locals layout, and runtime semantics");
             return 0;
         }
         catch (Exception exception)
@@ -391,6 +395,99 @@ internal static class Program
         }
     }
 
+    private static void VerifyBinderFlowLayout(string types, string interfaces, string sourceFileBinder)
+    {
+        foreach (string generated in new[] { types, interfaces, sourceFileBinder })
+        {
+            if (generated.Contains("Deferred fields requiring unported Go types", StringComparison.Ordinal))
+            {
+                throw new InvalidDataException("Generated AST still contains deferred binder/flow/locals fields.");
+            }
+        }
+
+        RequireInterfaceMembers(interfaces, "IDeclarationBase", "Symbol? Symbol { get; set; }");
+        RequireInterfaceMembers(interfaces, "IExportableBase", "Symbol? LocalSymbol { get; set; }");
+        RequireInterfaceMembers(
+            interfaces,
+            "ILocalsContainerBase",
+            "SymbolTable? Locals { get; set; }",
+            "Node? NextContainer { get; set; }");
+        RequireInterfaceMembers(interfaces, "IFlowNodeBase", "FlowNode? FlowNode { get; set; }");
+        RequireInterfaceMembers(interfaces, "IBodyBase", "FlowNode? EndFlowNode { get; set; }");
+        RequireInterfaceMembers(interfaces, "ICaseOrDefaultClauseBase", "FlowNode? FallthroughFlowNode { get; set; }");
+
+        RequireClassMembers(types, "Identifier", "FlowNode? FlowNode { get; set; }");
+        RequireClassMembers(
+            types,
+            "VariableDeclaration",
+            "Symbol? Symbol { get; set; }",
+            "Symbol? LocalSymbol { get; set; }");
+        RequireClassMembers(
+            types,
+            "ForStatement",
+            "FlowNode? FlowNode { get; set; }",
+            "SymbolTable? Locals { get; set; }",
+            "Node? NextContainer { get; set; }");
+        RequireClassMembers(
+            types,
+            "FunctionDeclaration",
+            "FlowNode? FlowNode { get; set; }",
+            "Symbol? Symbol { get; set; }",
+            "Symbol? LocalSymbol { get; set; }",
+            "SymbolTable? Locals { get; set; }",
+            "Node? NextContainer { get; set; }",
+            "FlowNode? EndFlowNode { get; set; }",
+            "FlowNode? ReturnFlowNode { get; set; }");
+        RequireClassMembers(types, "CaseClause", "FlowNode? FallthroughFlowNode { get; set; }");
+        RequireClassMembers(types, "DefaultClause", "FlowNode? FallthroughFlowNode { get; set; }");
+        if (!sourceFileBinder.Contains("internal sealed partial class SourceFile", StringComparison.Ordinal)
+            || !sourceFileBinder.Contains("public Symbol? Symbol { get; set; }", StringComparison.Ordinal)
+            || !sourceFileBinder.Contains("public SymbolTable? Locals { get; set; }", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("SourceFile binder fields partial is incomplete.");
+        }
+    }
+
+    private static void RequireInterfaceMembers(string text, string interfaceName, params string[] members)
+    {
+        var match = Regex.Match(
+            text,
+            @"(?ms)^internal interface " + Regex.Escape(interfaceName) + @"[^\n]*\n\{\n(.*?)^\}",
+            RegexOptions.CultureInvariant);
+        if (!match.Success)
+        {
+            throw new InvalidDataException($"Missing interface {interfaceName}.");
+        }
+
+        foreach (string member in members)
+        {
+            if (!match.Groups[1].Value.Contains(member, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Interface {interfaceName} is missing '{member}'.");
+            }
+        }
+    }
+
+    private static void RequireClassMembers(string text, string className, params string[] members)
+    {
+        var match = Regex.Match(
+            text,
+            @"(?ms)^internal partial class " + Regex.Escape(className) + @" : [^\n]+\n\{\n(.*?)^\}",
+            RegexOptions.CultureInvariant);
+        if (!match.Success)
+        {
+            throw new InvalidDataException($"Missing class {className}.");
+        }
+
+        foreach (string member in members)
+        {
+            if (!match.Groups[1].Value.Contains(member, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Class {className} is missing '{member}'.");
+            }
+        }
+    }
+
     private static string FromVisitMethod(string name) => name switch
     {
         "VisitNodeWithHooks" => "visitNode",
@@ -518,6 +615,7 @@ internal static class Program
         VerifyUpdateAndCloneRuntime(factory);
         VerifyVisitorRuntime(factory);
         VerifySourceFileVisitorRuntime(factory);
+        VerifyBinderFlowLayoutRuntime(factory);
     }
 
     private static void VerifyUpdateAndCloneRuntime(NodeFactory factory)
@@ -900,6 +998,78 @@ internal static class Program
         Check(!ReferenceEquals(cloned, source) && ReferenceEquals(cloned.Statements, statements), "SourceFile Clone through Node interface");
         Check(ReferenceEquals(cloned.EndOfFileToken, endOfFile) && ReferenceEquals(cloned.Imports, imports), "SourceFile Clone shares children and metadata");
         Check(cloned.Text == source.Text && cloned.Flags == source.Flags && cloned.Loc == source.Loc, "SourceFile Clone copies core fields");
+    }
+
+    private static void VerifyBinderFlowLayoutRuntime(NodeFactory factory)
+    {
+        Symbol symbol = Symbol.NewSymbol();
+        SymbolTable table = SymbolTable.NewSymbolTable();
+        var identifier = Require<Identifier>(factory.NewIdentifier("name"));
+        var identifierFlow = new FlowNode { Node = identifier };
+        identifier.FlowNode = identifierFlow;
+        IFlowNodeBase flowBase = identifier;
+        Check(ReferenceEquals(flowBase.FlowNode, identifierFlow), "Identifier FlowNode interface slot");
+        var identifierClone = Require<Identifier>(identifier.Clone(factory));
+        Check(identifierClone.FlowNode is null, "Clone does not copy binder FlowNode slot");
+
+        var variable = Require<VariableDeclaration>(
+            factory.NewVariableDeclaration(identifier, null, null, null));
+        variable.Symbol = symbol;
+        variable.LocalSymbol = symbol;
+        IDeclarationBase declarationBase = variable;
+        IExportableBase exportableBase = variable;
+        Check(ReferenceEquals(declarationBase.Symbol, symbol), "DeclarationBase Symbol slot");
+        Check(ReferenceEquals(exportableBase.LocalSymbol, symbol), "ExportableBase LocalSymbol slot");
+
+        var block = Require<Block>(factory.NewBlock(factory.NewNodeList(Array.Empty<Node>()), true));
+        block.Locals = table;
+        block.NextContainer = identifier;
+        ILocalsContainerBase localsBase = block;
+        Check(ReferenceEquals(localsBase.Locals, table) && ReferenceEquals(localsBase.NextContainer, identifier), "LocalsContainerBase slots");
+
+        var parameter = Require<ParameterDeclaration>(
+            factory.NewParameterDeclaration(null, null, identifier, null, null, null));
+        var parameters = factory.NewNodeList(new Node[] { parameter });
+        var function = Require<FunctionDeclaration>(
+            factory.NewFunctionDeclaration(null, null, identifier, null, parameters, null, null, block));
+        var functionFlow = new FlowNode { Node = function };
+        var endFlow = new FlowNode();
+        var returnFlow = new FlowNode();
+        function.FlowNode = functionFlow;
+        function.Symbol = symbol;
+        function.LocalSymbol = symbol;
+        function.Locals = table;
+        function.NextContainer = identifier;
+        function.EndFlowNode = endFlow;
+        function.ReturnFlowNode = returnFlow;
+        IFunctionLikeWithBodyBase functionBase = function;
+        IFlowNodeBase functionFlowBase = function;
+        IBodyBase bodyBase = function;
+        ILocalsContainerBase functionLocals = function;
+        Check(ReferenceEquals(functionBase.EndFlowNode, endFlow), "FunctionLike EndFlowNode slot");
+        Check(ReferenceEquals(functionFlowBase.FlowNode, functionFlow), "FunctionDeclaration FlowNode slot");
+        Check(ReferenceEquals(bodyBase.Body, block) && ReferenceEquals(bodyBase.EndFlowNode, endFlow), "BodyBase EndFlowNode slot");
+        Check(ReferenceEquals(functionLocals.Locals, table) && ReferenceEquals(functionLocals.NextContainer, identifier), "Function locals slots");
+        Check(ReferenceEquals(function.Symbol, symbol) && ReferenceEquals(function.LocalSymbol, symbol) && ReferenceEquals(function.ReturnFlowNode, returnFlow), "FunctionDeclaration binder fields");
+
+        var caseClause = Require<CaseClause>(
+            factory.NewCaseClause(identifier, factory.NewNodeList(Array.Empty<Node>())));
+        var fallthroughFlow = new FlowNode();
+        caseClause.FallthroughFlowNode = fallthroughFlow;
+        ICaseOrDefaultClauseBase clauseBase = caseClause;
+        Check(ReferenceEquals(clauseBase.FallthroughFlowNode, fallthroughFlow), "CaseOrDefaultClauseBase FallthroughFlowNode slot");
+
+        var source = Require<SourceFile>(
+            factory.NewSourceFile(default, "", factory.NewNodeList(Array.Empty<Node>()), factory.NewToken(Kind.EndOfFile)));
+        source.Symbol = symbol;
+        source.Locals = table;
+        source.NextContainer = identifier;
+        declarationBase = source;
+        localsBase = source;
+        Check(ReferenceEquals(declarationBase.Symbol, symbol), "SourceFile Symbol slot");
+        Check(ReferenceEquals(localsBase.Locals, table) && ReferenceEquals(localsBase.NextContainer, identifier), "SourceFile locals slots");
+        var sourceClone = Require<SourceFile>(((Node)source).Clone(factory));
+        Check(sourceClone.Symbol is null && sourceClone.Locals is null, "SourceFile Clone does not copy binder slots");
     }
 
     private static bool IsExpectedToken(Kind kind, Node token) => kind switch

@@ -13,6 +13,7 @@ internal static class CSharpNodeEmitter
     public const string NodeTypesFileName = "CoreNodeTypes.g.cs";
     public const string FactoryFileName = "CoreNodeFactory.g.cs";
     public const string GuardsFileName = "CoreNodeGuards.g.cs";
+    public const string SourceFileBinderFileName = "SourceFileBinderFields.g.cs";
 
     private static readonly string[] ParserCoreNodeNames =
     [
@@ -99,6 +100,7 @@ internal static class CSharpNodeEmitter
             [NodeTypesFileName] = RenderNodeTypes(context, nodes, batch),
             [FactoryFileName] = RenderFactory(context, nodes, batch),
             [GuardsFileName] = RenderGuards(context, nodes, batch),
+            [SourceFileBinderFileName] = RenderSourceFileBinderFields(context, batch),
         };
         return rendered;
     }
@@ -134,27 +136,10 @@ internal static class CSharpNodeEmitter
             }
 
             text.Append("\n{\n");
-            var deferred = new List<string>();
             foreach (var field in baseStructure.Fields)
             {
                 var mapped = context.MapType(field.GoType);
-                if (mapped is null)
-                {
-                    deferred.Add($"{PascalMember(field.Name)} ({field.GoType})");
-                    continue;
-                }
-
                 AppendInterfaceProperty(text, mapped, PascalMember(field.Name), mapped == "AtomicUInt32");
-            }
-
-            if (deferred.Count > 0)
-            {
-                if (baseStructure.Fields.Count != deferred.Count)
-                {
-                    text.Append('\n');
-                }
-
-                text.Append($"    // Deferred fields requiring unported Go types: {string.Join(", ", deferred)}.\n");
             }
 
             text.Append("}\n");
@@ -179,29 +164,12 @@ internal static class CSharpNodeEmitter
             bases.AddRange(implemented);
             text.Append($"internal partial class {node.Name} : {string.Join(", ", bases)}\n{{\n");
 
-            var deferred = new List<string>();
             var emittedFields = new List<FieldDefinition>();
             foreach (var field in node.EffectiveFields)
             {
                 var mapped = context.MapType(field.GoType);
-                if (mapped is null)
-                {
-                    deferred.Add($"{PascalMember(field.Name)} ({field.GoType})");
-                    continue;
-                }
-
                 emittedFields.Add(field);
                 AppendConcreteProperty(text, mapped, PascalMember(field.Name), mapped == "AtomicUInt32");
-            }
-
-            if (deferred.Count > 0)
-            {
-                if (emittedFields.Count > 0)
-                {
-                    text.Append('\n');
-                }
-
-                text.Append($"    // Deferred fields requiring unported Go types: {string.Join(", ", deferred)}.\n");
             }
 
             if (node.DelegatedChildren is not null)
@@ -212,7 +180,7 @@ internal static class CSharpNodeEmitter
                         $"Node '{node.Name}' uses unsupported hand-written child traversal '{node.DelegatedChildren}'.");
                 }
 
-                if (emittedFields.Count > 0 || deferred.Count > 0)
+                if (emittedFields.Count > 0)
                 {
                     text.Append('\n');
                 }
@@ -221,7 +189,7 @@ internal static class CSharpNodeEmitter
             }
             else if (node.Children.Count > 0)
             {
-                if (emittedFields.Count > 0 || deferred.Count > 0)
+                if (emittedFields.Count > 0)
                 {
                     text.Append('\n');
                 }
@@ -232,7 +200,6 @@ internal static class CSharpNodeEmitter
             if (node.VisitEachChild is not null)
             {
                 if (emittedFields.Count > 0
-                    || deferred.Count > 0
                     || node.Children.Count > 0
                     || node.DelegatedChildren is not null)
                 {
@@ -243,7 +210,6 @@ internal static class CSharpNodeEmitter
             }
 
             if (emittedFields.Count > 0
-                || deferred.Count > 0
                 || node.Children.Count > 0
                 || node.DelegatedChildren is not null)
             {
@@ -255,6 +221,34 @@ internal static class CSharpNodeEmitter
             text.Append("}\n");
         }
 
+        return text.ToString();
+    }
+
+    private static string RenderSourceFileBinderFields(EmitContext context, string batch)
+    {
+        var sourceFile = context.Schema.Nodes.Single(node => node.Name == "SourceFile");
+        var binderFields = sourceFile.EffectiveFields
+            .Where(field => field.Name is "Symbol" or "Locals")
+            .ToList();
+        if (binderFields.Count != 2 || binderFields[0].Name != "Symbol" || binderFields[1].Name != "Locals")
+        {
+            throw new GeneratorException("SourceFile binder field schema changed.");
+        }
+
+        var text = new StringBuilder();
+        AppendHeader(text, "SourceFile binder field slice", batch);
+        text.Append("namespace TypeScriptCS.Ast;\n\n");
+        text.Append("internal sealed partial class SourceFile\n{\n");
+        foreach (var field in binderFields)
+        {
+            AppendConcreteProperty(
+                text,
+                context.MapType(field.GoType),
+                PascalMember(field.Name),
+                atomic: false);
+        }
+
+        text.Append("}\n");
         return text.ToString();
     }
 
@@ -417,12 +411,6 @@ internal static class CSharpNodeEmitter
         foreach (var parameter in constructor.Parameters)
         {
             var mappedType = context.MapType(parameter.GoType);
-            if (mappedType is null)
-            {
-                throw new GeneratorException(
-                    $"Constructor {constructor.Name} uses unsupported parameter type '{parameter.GoType}'.");
-            }
-
             var csharpName = EscapeIdentifier(parameter.Name);
             if (!parameterMap.TryAdd(parameter.Name, csharpName))
             {
@@ -724,9 +712,7 @@ internal static class CSharpNodeEmitter
         var bindings = new List<ParameterBinding>();
         foreach (var parameter in constructor.Parameters)
         {
-            string mappedType = context.MapType(parameter.GoType)
-                ?? throw new GeneratorException(
-                    $"Constructor {constructor.Name} uses unsupported parameter type '{parameter.GoType}'.");
+            string mappedType = context.MapType(parameter.GoType);
             bool isRuntimeKind = ReferenceEquals(parameter, runtimeKindParameter);
             string? fieldName = null;
             if (!isRuntimeKind && !fieldsByParameter.TryGetValue(parameter.Name, out fieldName))
@@ -846,12 +832,6 @@ internal static class CSharpNodeEmitter
             }
 
             var mapped = context.MapType(field.GoType);
-            if (mapped is null)
-            {
-                throw new GeneratorException(
-                    $"Child field '{fieldName}' on {node.Name} has deferred type '{field.GoType}'.");
-            }
-
             var property = PascalMember(fieldName);
             switch (child.Visitor)
             {
@@ -1135,7 +1115,7 @@ internal static class CSharpNodeEmitter
 
         public bool IsEmittedBatchCandidate(string nodeName) => _selectedNodeNames.Contains(nodeName);
 
-        public string? MapType(string goType)
+        public string MapType(string goType)
         {
             switch (goType)
             {
@@ -1160,8 +1140,12 @@ internal static class CSharpNodeEmitter
                     return "string[]?";
                 case "[]*Node":
                     return "Node[]?";
-                case "*FlowNode" or "*Symbol" or "SymbolTable":
-                    return null;
+                case "*FlowNode":
+                    return "FlowNode?";
+                case "*Symbol":
+                    return "Symbol?";
+                case "SymbolTable":
+                    return "SymbolTable?";
             }
 
             if (goType.EndsWith("SyntaxKind", StringComparison.Ordinal))

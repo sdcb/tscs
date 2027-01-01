@@ -50,7 +50,10 @@ input or usage error; exit code `1` reports generated output drift.
   `NewToken` dispatch;
 - `CoreNodeGuards.g.cs`: the slice's node-based `Is*` guards in the existing
   `Ast` partial class, excluding the 52 Kind-only predicates already owned by
-  `KindPredicates.cs`.
+  `KindPredicates.cs`;
+- `SourceFileBinderFields.g.cs`: the two binder slots (`Symbol` and `Locals`)
+  inherited by the hand-written `SourceFile` partial from `DeclarationBase`
+  and `LocalsContainerBase`.
 
 The current `parser-core` batch covers all 192 generated concrete nodes (the
 complete generated set other than hand-written `SourceFile`): tokens, literals,
@@ -60,9 +63,11 @@ imports/exports, JSX, and JSDoc. It emits 194 `New*` constructors, 167
 197 node-based predicates. `JSDocParameterOrPropertyTag` uses its exact
 `IsNameFirst`-dependent hand-written traversal order from `ast.go`.
 
-Binder-owned fields typed as `*FlowNode`, `*Symbol`, or `SymbolTable` are
-listed in generated comments as deferred until those real contracts exist in
-the main project; no placeholder types or properties are emitted.
+All binder/flow/locals fields typed as `*FlowNode`, `*Symbol`, `SymbolTable`,
+and their base interfaces are generated against the real mainline contracts;
+no deferred field markers remain. The hand-written `SourceFile` receives its
+two missing binder slots through the generated partial rather than editing the
+hand-written partial files.
 `CommentDirective` and `CommentRange` are not part of the AST generator because
 the Scanner slice owns them.
 
@@ -109,9 +114,7 @@ The emitter consumes schema entries rather than the Go files directly. A node
 class must:
 
 1. derive from `Node`, call the protected constructor, and expose PascalCase
-   properties for every resolved effective field while retaining Go field
-   order (the current parser-core batch defers only binder/flow fields whose
-   `*FlowNode`, `*Symbol`, or `SymbolTable` contracts are not yet ported);
+   properties for every effective field while retaining Go field order;
 2. receive its `Kind` only through `NodeFactory.NewNode` so `OnCreate` fires
    after fields are populated and `Loc` starts at `(-1, -1)`;
 3. preserve reference identity in `New*`, `Update*`, `Clone`, and `NodeList`
@@ -132,18 +135,12 @@ project contracts:
 - the generated Go `Kind` name table through `KindExtensions.ToGoString`;
 - `System.Action<T>` and `System.Threading.Interlocked` from the framework;
 - the existing `Ast.KindPredicates` methods used by factory kind validation
-  (`IsTokenKind`, `IsKeywordExpressionKind`, and `IsKeywordTypeKind`).
+  (`IsTokenKind`, `IsKeywordExpressionKind`, and `IsKeywordTypeKind`);
+- `Symbol`, `FlowNode`, and `SymbolTable` for declaration, flow, and
+  locals-container fields and interfaces.
 
-`SourceFile`, shared node accessors/casts, and `SubtreeFacts` additionally
-need:
-
-- `Symbol`, `FlowNode`, and `SymbolTable` types used by declaration, flow, and
-  locals-container base fields;
-- `SourceFileParseOptions`, diagnostics, path, span-map, and source-file cache
-  types referenced by the hand-written `SourceFile` fields;
-- the lazy node-ID utility that assigns IDs through
-  `Node.GetCachedId`/`Node.TrySetCachedId`;
-- ownership decisions for `SubtreeFacts` cache semantics and the Go-only
-  `sync`/atomic caches in `SourceFile` before that hand-written node is emitted.
-
-No stub for those contracts is committed with this slice.
+The remaining generator gaps are shared node accessors/casts (`As*`),
+`IterChildren`, and `SubtreeFacts`. `SourceFile` behavior, diagnostics,
+path/span-map metadata, caches, and `CommentDirective`/`CommentRange` remain
+hand-written mainline or Scanner-owned files and are not generated here; only
+its `Symbol` and `Locals` binder slots are generated from the schema.

@@ -18,9 +18,8 @@ internal partial class Token : Node
 
 internal partial class Identifier : Node, IPrimaryExpressionBase, IFlowNodeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public string Text { get; set; } = "";
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -40,11 +39,10 @@ internal partial class PrivateIdentifier : Node, IPrimaryExpressionBase
 
 internal partial class QualifiedName : Node, IFlowNodeBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Left { get; set; }
     public Node? Right { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -125,7 +123,7 @@ internal partial class Decorator : Node, ICompositeBase
 
 internal partial class EmptyStatement : Node, IStatementBase
 {
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+    public FlowNode? FlowNode { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -135,12 +133,11 @@ internal partial class EmptyStatement : Node, IStatementBase
 
 internal partial class IfStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? ThenStatement { get; set; }
     public Node? ElseStatement { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -173,11 +170,10 @@ internal partial class IfStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class DoStatement : Node, IIterationStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Statement { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -206,11 +202,10 @@ internal partial class DoStatement : Node, IIterationStatementBase, ICompositeBa
 
 internal partial class WhileStatement : Node, IIterationStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Statement { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -239,14 +234,14 @@ internal partial class WhileStatement : Node, IIterationStatementBase, IComposit
 
 internal partial class ForStatement : Node, IIterationStatementBase, ILocalsContainerBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Statement { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Initializer { get; set; }
     public Node? Condition { get; set; }
     public Node? Incrementor { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -283,14 +278,14 @@ internal partial class ForStatement : Node, IIterationStatementBase, ILocalsCont
 
 internal partial class ForInOrOfStatement : Node, IStatementBase, ILocalsContainerBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? AwaitModifier { get; set; }
     public Node? Initializer { get; set; }
     public Node? Expression { get; set; }
     public Node? Statement { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -327,9 +322,8 @@ internal partial class ForInOrOfStatement : Node, IStatementBase, ILocalsContain
 
 internal partial class BreakStatement : Node, IStatementBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Label { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -354,9 +348,8 @@ internal partial class BreakStatement : Node, IStatementBase
 
 internal partial class ContinueStatement : Node, IStatementBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Label { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -381,10 +374,9 @@ internal partial class ContinueStatement : Node, IStatementBase
 
 internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -409,11 +401,10 @@ internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class WithStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? Statement { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -442,11 +433,10 @@ internal partial class WithStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class SwitchStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? CaseBlock { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -475,11 +465,10 @@ internal partial class SwitchStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class CaseBlock : Node, ILocalsContainerBase, ICompositeBase
 {
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public NodeList? Clauses { get; set; }
-
-    // Deferred fields requiring unported Go types: Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -512,10 +501,9 @@ internal partial class CaseBlock : Node, ILocalsContainerBase, ICompositeBase
 internal partial class CaseClause : Node, ICaseOrDefaultClauseBase, ICompositeBase
 {
     public NodeList? Statements { get; set; }
+    public FlowNode? FallthroughFlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FallthroughFlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -552,9 +540,8 @@ internal partial class CaseClause : Node, ICaseOrDefaultClauseBase, ICompositeBa
 internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, ICompositeBase
 {
     public NodeList? Statements { get; set; }
+    public FlowNode? FallthroughFlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
-
-    // Deferred fields requiring unported Go types: FallthroughFlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -586,10 +573,9 @@ internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, IComposit
 
 internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -614,12 +600,11 @@ internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class TryStatement : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? TryBlock { get; set; }
     public Node? CatchClause { get; set; }
     public Node? FinallyBlock { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -652,12 +637,11 @@ internal partial class TryStatement : Node, IStatementBase, ICompositeBase
 
 internal partial class CatchClause : Node, ILocalsContainerBase, ICompositeBase
 {
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? VariableDeclaration { get; set; }
     public Node? Block { get; set; }
-
-    // Deferred fields requiring unported Go types: Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -686,7 +670,7 @@ internal partial class CatchClause : Node, ILocalsContainerBase, ICompositeBase
 
 internal partial class DebuggerStatement : Node, IStatementBase
 {
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+    public FlowNode? FlowNode { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -696,10 +680,9 @@ internal partial class DebuggerStatement : Node, IStatementBase
 
 internal partial class LabeledStatement : Node, IStatementBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Label { get; set; }
     public Node? Statement { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -728,9 +711,8 @@ internal partial class LabeledStatement : Node, IStatementBase
 
 internal partial class ExpressionStatement : Node, IStatementBase
 {
+    public FlowNode? FlowNode { get; set; }
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -755,12 +737,12 @@ internal partial class ExpressionStatement : Node, IStatementBase
 
 internal partial class Block : Node, IStatementBase, ILocalsContainerBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public NodeList? Statements { get; set; }
     public bool MultiLine { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -792,11 +774,10 @@ internal partial class Block : Node, IStatementBase, ILocalsContainerBase, IComp
 
 internal partial class VariableStatement : Node, IStatementBase, IModifiersBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? DeclarationList { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -832,13 +813,13 @@ internal partial class VariableStatement : Node, IStatementBase, IModifiersBase,
 
 internal partial class VariableDeclaration : Node, IDeclarationBase, IExportableBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
     public Node? ExclamationToken { get; set; }
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -941,6 +922,7 @@ internal partial class BindingPattern : Node, ICompositeBase
 
 internal partial class ParameterDeclaration : Node, IDeclarationBase, IModifiersBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? DotDotDotToken { get; set; }
@@ -948,8 +930,6 @@ internal partial class ParameterDeclaration : Node, IDeclarationBase, IModifiers
     public Node? QuestionToken { get; set; }
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1001,13 +981,14 @@ internal partial class ParameterDeclaration : Node, IDeclarationBase, IModifiers
 
 internal partial class BindingElement : Node, IDeclarationBase, IExportableBase, IFlowNodeBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? DotDotDotToken { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol), FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1044,9 +1025,9 @@ internal partial class BindingElement : Node, IDeclarationBase, IExportableBase,
 
 internal partial class MissingDeclaration : Node, IStatementBase, IDeclarationBase, IModifiersBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1078,7 +1059,11 @@ internal partial class MissingDeclaration : Node, IStatementBase, IDeclarationBa
 
 internal partial class FunctionDeclaration : Node, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, IFunctionLikeWithBodyBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -1086,10 +1071,10 @@ internal partial class FunctionDeclaration : Node, IStatementBase, IDeclarationB
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), ReturnFlowNode (*FlowNode).
+    public FlowNode? ReturnFlowNode { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1163,15 +1148,17 @@ internal partial class FunctionDeclaration : Node, IStatementBase, IDeclarationB
 
 internal partial class ClassDeclaration : Node, IStatementBase, IDeclarationBase, IClassLikeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? HeritageClauses { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1240,15 +1227,16 @@ internal partial class ClassDeclaration : Node, IStatementBase, IDeclarationBase
 
 internal partial class ClassExpression : Node, IPrimaryExpressionBase, IDeclarationBase, IClassLikeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? HeritageClauses { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1351,13 +1339,14 @@ internal partial class HeritageClause : Node, ICompositeBase
 
 internal partial class InterfaceDeclaration : Node, ITypeSyntaxBase, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? HeritageClauses { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1426,13 +1415,15 @@ internal partial class InterfaceDeclaration : Node, ITypeSyntaxBase, IStatementB
 
 internal partial class TypeAliasDeclaration : Node, ITypeSyntaxBase, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ILocalsContainerBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public Node? Type { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1491,13 +1482,12 @@ internal partial class TypeAliasDeclaration : Node, ITypeSyntaxBase, IStatementB
 
 internal partial class EnumMember : Node, IDeclarationBase, INamedMemberBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1526,12 +1516,13 @@ internal partial class EnumMember : Node, IDeclarationBase, INamedMemberBase, IC
 
 internal partial class EnumDeclaration : Node, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1578,10 +1569,9 @@ internal partial class EnumDeclaration : Node, IStatementBase, IDeclarationBase,
 
 internal partial class ModuleBlock : Node, IStatementBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public NodeList? Statements { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1613,7 +1603,7 @@ internal partial class ModuleBlock : Node, IStatementBase, ICompositeBase
 
 internal partial class NotEmittedStatement : Node, IStatementBase
 {
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+    public FlowNode? FlowNode { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -1623,7 +1613,7 @@ internal partial class NotEmittedStatement : Node, IStatementBase
 
 internal partial class NotEmittedTypeElement : Node, ITypeElementBase, IDeclarationBase
 {
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
+    public Symbol? Symbol { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -1633,13 +1623,13 @@ internal partial class NotEmittedTypeElement : Node, ITypeElementBase, IDeclarat
 
 internal partial class ImportDeclaration : Node, IStatementBase, IModifiersBase, ICompositeBase, IDeclarationBase
 {
+    public FlowNode? FlowNode { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
+    public Symbol? Symbol { get; set; }
     public Node? ImportClause { get; set; }
     public Node? ModuleSpecifier { get; set; }
     public Node? Attributes { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1716,9 +1706,9 @@ internal partial class ExternalModuleReference : Node
 
 internal partial class NamespaceImport : Node, IDeclarationBase, IExportableBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1776,13 +1766,13 @@ internal partial class NamedImports : Node, ICompositeBase
 
 internal partial class ExportAssignment : Node, IStatementBase, IDeclarationBase, IModifiersBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public bool IsExportEquals { get; set; }
     public Node? Type { get; set; }
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1822,10 +1812,10 @@ internal partial class ExportAssignment : Node, IStatementBase, IDeclarationBase
 
 internal partial class NamespaceExportDeclaration : Node, ITypeSyntaxBase, IStatementBase, IDeclarationBase, IModifiersBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1861,9 +1851,8 @@ internal partial class NamespaceExportDeclaration : Node, ITypeSyntaxBase, IStat
 
 internal partial class NamespaceExport : Node, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1921,12 +1910,12 @@ internal partial class NamedExports : Node, ICompositeBase
 
 internal partial class ExportSpecifier : Node, IDeclarationBase, IExportableBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public bool IsTypeOnly { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -1955,13 +1944,13 @@ internal partial class ExportSpecifier : Node, IDeclarationBase, IExportableBase
 
 internal partial class CallSignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, IFunctionLikeBase
 {
+    public Symbol? Symbol { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2008,13 +1997,13 @@ internal partial class CallSignatureDeclaration : Node, ITypeElementBase, ITypeS
 
 internal partial class ConstructSignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, IFunctionLikeBase
 {
+    public Symbol? Symbol { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2061,7 +2050,9 @@ internal partial class ConstructSignatureDeclaration : Node, ITypeElementBase, I
 
 internal partial class ConstructorDeclaration : Node, IClassElementBase, IDeclarationBase, IModifiersBase, IFunctionLikeWithBodyBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2069,9 +2060,9 @@ internal partial class ConstructorDeclaration : Node, IClassElementBase, IDeclar
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), ReturnFlowNode (*FlowNode).
+    public FlowNode? ReturnFlowNode { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2137,9 +2128,11 @@ internal partial class ConstructorDeclaration : Node, IClassElementBase, IDeclar
 
 internal partial class GetAccessorDeclaration : Node, IAccessorDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2147,9 +2140,9 @@ internal partial class GetAccessorDeclaration : Node, IAccessorDeclarationBase
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2219,9 +2212,11 @@ internal partial class GetAccessorDeclaration : Node, IAccessorDeclarationBase
 
 internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2229,9 +2224,9 @@ internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2301,14 +2296,14 @@ internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
 
 internal partial class IndexSignatureDeclaration : Node, ITypeElementBase, IClassElementBase, ITypeSyntaxBase, IDeclarationBase, IModifiersBase, IFunctionLikeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2355,16 +2350,16 @@ internal partial class IndexSignatureDeclaration : Node, ITypeElementBase, IClas
 
 internal partial class MethodSignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, INamedMemberBase, IFunctionLikeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2430,9 +2425,11 @@ internal partial class MethodSignatureDeclaration : Node, ITypeElementBase, ITyp
 
 internal partial class MethodDeclaration : Node, IClassElementBase, IObjectLiteralElementBase, IDeclarationBase, INamedMemberBase, IFunctionLikeWithBodyBase, IFlowNodeBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2440,9 +2437,9 @@ internal partial class MethodDeclaration : Node, IClassElementBase, IObjectLiter
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2520,13 +2517,12 @@ internal partial class MethodDeclaration : Node, IClassElementBase, IObjectLiter
 
 internal partial class PropertySignatureDeclaration : Node, ITypeElementBase, ITypeSyntaxBase, IDeclarationBase, INamedMemberBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2574,14 +2570,13 @@ internal partial class PropertySignatureDeclaration : Node, ITypeElementBase, IT
 
 internal partial class PropertyDeclaration : Node, IClassElementBase, IDeclarationBase, INamedMemberBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2629,7 +2624,7 @@ internal partial class PropertyDeclaration : Node, IClassElementBase, IDeclarati
 
 internal partial class SemicolonClassElement : Node, IClassElementBase, IDeclarationBase
 {
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
+    public Symbol? Symbol { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -2639,12 +2634,13 @@ internal partial class SemicolonClassElement : Node, IClassElementBase, IDeclara
 
 internal partial class ClassStaticBlockDeclaration : Node, IClassElementBase, IDeclarationBase, IModifiersBase, ILocalsContainerBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Body { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), ReturnFlowNode (*FlowNode).
+    public FlowNode? ReturnFlowNode { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2688,7 +2684,7 @@ internal partial class OmittedExpression : Node, IExpressionBase
 
 internal partial class KeywordExpression : Node, IExpressionBase, IFlowNodeBase
 {
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+    public FlowNode? FlowNode { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -2746,8 +2742,7 @@ internal partial class NoSubstitutionTemplateLiteral : Node, IExpressionBase, IT
     public TokenFlags TokenFlags { get; set; }
     public string RawText { get; set; } = "";
     public TokenFlags TemplateFlags { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
+    public Symbol? Symbol { get; set; }
 
     public override Node? Clone(NodeFactoryCoercible f)
     {
@@ -2757,14 +2752,13 @@ internal partial class NoSubstitutionTemplateLiteral : Node, IExpressionBase, IT
 
 internal partial class BinaryExpression : Node, IExpressionBase, IDeclarationBase, IModifiersBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Left { get; set; }
     public Node? Type { get; set; }
     public Node? OperatorToken { get; set; }
     public Node? Right { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2894,7 +2888,9 @@ internal partial class YieldExpression : Node, IExpressionBase
 
 internal partial class ArrowFunction : Node, IExpressionBase, IDeclarationBase, IModifiersBase, IFunctionLikeWithBodyBase, IFlowNodeBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2902,10 +2898,10 @@ internal partial class ArrowFunction : Node, IExpressionBase, IDeclarationBase, 
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? EqualsGreaterThanToken { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2975,7 +2971,9 @@ internal partial class ArrowFunction : Node, IExpressionBase, IDeclarationBase, 
 
 internal partial class FunctionExpression : Node, IPrimaryExpressionBase, IDeclarationBase, IModifiersBase, IFunctionLikeWithBodyBase, IFlowNodeBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
@@ -2983,10 +2981,11 @@ internal partial class FunctionExpression : Node, IPrimaryExpressionBase, IDecla
     public Node? FullSignature { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode), FlowNode (*FlowNode), ReturnFlowNode (*FlowNode).
+    public FlowNode? ReturnFlowNode { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3166,12 +3165,11 @@ internal partial class ConditionalExpression : Node, IExpressionBase, IComposite
 
 internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3204,12 +3202,11 @@ internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, I
 
 internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public Node? ArgumentExpression { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3242,13 +3239,12 @@ internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IF
 
 internal partial class CallExpression : Node, ILeftHandSideExpressionBase, IDeclarationBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public NodeList? TypeArguments { get; set; }
     public NodeList? Arguments { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3349,11 +3345,10 @@ internal partial class NewExpression : Node, IPrimaryExpressionBase, ICompositeB
 
 internal partial class MetaProperty : Node, IPrimaryExpressionBase, IFlowNodeBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Kind KeywordToken { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3603,11 +3598,10 @@ internal partial class ArrayLiteralExpression : Node, IPrimaryExpressionBase, IC
 
 internal partial class ObjectLiteralExpression : Node, IPrimaryExpressionBase, IDeclarationBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public NodeList? Properties { get; set; }
     public bool MultiLine { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3639,9 +3633,8 @@ internal partial class ObjectLiteralExpression : Node, IPrimaryExpressionBase, I
 
 internal partial class SpreadAssignment : Node, IObjectLiteralElementBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3666,14 +3659,13 @@ internal partial class SpreadAssignment : Node, IObjectLiteralElementBase, IDecl
 
 internal partial class PropertyAssignment : Node, IObjectLiteralElementBase, IDeclarationBase, INamedMemberBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3721,6 +3713,7 @@ internal partial class PropertyAssignment : Node, IObjectLiteralElementBase, IDe
 
 internal partial class ShorthandPropertyAssignment : Node, IObjectLiteralElementBase, IDeclarationBase, INamedMemberBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
@@ -3728,8 +3721,6 @@ internal partial class ShorthandPropertyAssignment : Node, IObjectLiteralElement
     public Node? Type { get; set; }
     public Node? EqualsToken { get; set; }
     public Node? ObjectAssignmentInitializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -3983,13 +3974,12 @@ internal partial class IntersectionTypeNode : Node, IUnionOrIntersectionTypeNode
 
 internal partial class ConditionalTypeNode : Node, ITypeNodeBase, ILocalsContainerBase
 {
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public Node? CheckType { get; set; }
     public Node? ExtendsType { get; set; }
     public Node? TrueType { get; set; }
     public Node? FalseType { get; set; }
-
-    // Deferred fields requiring unported Go types: Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4378,6 +4368,8 @@ internal partial class TypeQueryNode : Node, INodeWithTypeArgumentsBase
 
 internal partial class MappedTypeNode : Node, ITypeNodeBase, IDeclarationBase, ILocalsContainerBase
 {
+    public Symbol? Symbol { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public Node? ReadonlyToken { get; set; }
     public Node? TypeParameter { get; set; }
@@ -4385,8 +4377,6 @@ internal partial class MappedTypeNode : Node, ITypeNodeBase, IDeclarationBase, I
     public Node? QuestionToken { get; set; }
     public Node? Type { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4438,9 +4428,8 @@ internal partial class MappedTypeNode : Node, ITypeNodeBase, IDeclarationBase, I
 
 internal partial class TypeLiteralNode : Node, ITypeNodeBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public NodeList? Members { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4504,12 +4493,11 @@ internal partial class TupleTypeNode : Node, ITypeNodeBase
 
 internal partial class NamedTupleMember : Node, ITypeNodeBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public Node? DotDotDotToken { get; set; }
     public Node? Name { get; set; }
     public Node? QuestionToken { get; set; }
     public Node? Type { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4621,14 +4609,14 @@ internal partial class ParenthesizedTypeNode : Node, ITypeNodeBase
 
 internal partial class FunctionTypeNode : Node, IFunctionOrConstructorTypeNodeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4675,14 +4663,14 @@ internal partial class FunctionTypeNode : Node, IFunctionOrConstructorTypeNodeBa
 
 internal partial class ConstructorTypeNode : Node, IFunctionOrConstructorTypeNodeBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
     public Node? FullSignature { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), Locals (SymbolTable).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -4941,10 +4929,9 @@ internal partial class JsxElement : Node, IPrimaryExpressionBase, ICompositeBase
 
 internal partial class JsxAttributes : Node, IPrimaryExpressionBase, IDeclarationBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public NodeList? Properties { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -5152,11 +5139,10 @@ internal partial class JsxClosingFragment : Node, IExpressionBase
 
 internal partial class JsxAttribute : Node, IDeclarationBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Node? Name { get; set; }
     public Node? Initializer { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -5185,9 +5171,8 @@ internal partial class JsxAttribute : Node, IDeclarationBase, ICompositeBase
 
 internal partial class JsxSpreadAttribute : Node, IObjectLiteralElementBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public Node? Expression { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6324,11 +6309,10 @@ internal partial class JSDocTypedefTag : Node, IJSDocTagBase
 
 internal partial class JSDocSignature : Node, IJSDocTypeBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? Parameters { get; set; }
     public Node? Type { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6400,16 +6384,19 @@ internal partial class JSDocNameReference : Node, ITypeNodeBase
 
 internal partial class ModuleDeclaration : Node, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ILocalsContainerBase, IBodyBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
+    public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
+    public FlowNode? EndFlowNode { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Kind Keyword { get; set; }
     public Node? Name { get; set; }
     public Node? Attributes { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol), Locals (SymbolTable), EndFlowNode (*FlowNode).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6453,13 +6440,14 @@ internal partial class ModuleDeclaration : Node, IStatementBase, IDeclarationBas
 
 internal partial class ImportEqualsDeclaration : Node, IStatementBase, IDeclarationBase, IExportableBase, IModifiersBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public bool IsTypeOnly { get; set; }
     public Node? Name { get; set; }
     public Node? ModuleReference { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6499,14 +6487,14 @@ internal partial class ImportEqualsDeclaration : Node, IStatementBase, IDeclarat
 
 internal partial class ExportDeclaration : Node, IStatementBase, IDeclarationBase, IModifiersBase, ICompositeBase
 {
+    public FlowNode? FlowNode { get; set; }
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public bool IsTypeOnly { get; set; }
     public Node? ExportClause { get; set; }
     public Node? ModuleSpecifier { get; set; }
     public Node? Attributes { get; set; }
-
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode), Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6598,12 +6586,12 @@ internal partial class ImportTypeNode : Node, INodeWithTypeArgumentsBase
 
 internal partial class ImportClause : Node, IDeclarationBase, IExportableBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public Kind PhaseModifier { get; set; }
     public Node? Name { get; set; }
     public Node? NamedBindings { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6632,12 +6620,12 @@ internal partial class ImportClause : Node, IDeclarationBase, IExportableBase, I
 
 internal partial class ImportSpecifier : Node, IDeclarationBase, IExportableBase, ICompositeBase
 {
+    public Symbol? Symbol { get; set; }
+    public Symbol? LocalSymbol { get; set; }
     public AtomicUInt32 Facts { get; } = new();
     public bool IsTypeOnly { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol), LocalSymbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6754,13 +6742,12 @@ internal partial class JSDocLinkCode : Node, IJSDocCommentBase
 
 internal partial class TypeParameterDeclaration : Node, ITypeSyntaxBase, IDeclarationBase, IModifiersBase
 {
+    public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? Constraint { get; set; }
     public Node? Expression { get; set; }
     public Node? DefaultType { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -6838,10 +6825,9 @@ internal partial class SyntheticReferenceExpression : Node, IExpressionBase
 
 internal partial class JSDocTypeLiteral : Node, IJSDocTypeBase, IDeclarationBase
 {
+    public Symbol? Symbol { get; set; }
     public Node[]? JSDocPropertyTags { get; set; }
     public bool IsArrayType { get; set; }
-
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
 
     public override bool ForEachChild(Visitor visitor)
     {

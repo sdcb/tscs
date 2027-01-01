@@ -56,12 +56,12 @@ internal interface IJSDocTypeBase : ITypeNodeBase
 
 internal interface IDeclarationBase
 {
-    // Deferred fields requiring unported Go types: Symbol (*Symbol).
+    Symbol? Symbol { get; set; }
 }
 
 internal interface IExportableBase
 {
-    // Deferred fields requiring unported Go types: LocalSymbol (*Symbol).
+    Symbol? LocalSymbol { get; set; }
 }
 
 internal interface IModifiersBase
@@ -71,14 +71,13 @@ internal interface IModifiersBase
 
 internal interface ILocalsContainerBase
 {
+    SymbolTable? Locals { get; set; }
     Node? NextContainer { get; set; }
-
-    // Deferred fields requiring unported Go types: Locals (SymbolTable).
 }
 
 internal interface IFlowNodeBase
 {
-    // Deferred fields requiring unported Go types: FlowNode (*FlowNode).
+    FlowNode? FlowNode { get; set; }
 }
 
 internal interface ICompositeBase
@@ -102,8 +101,7 @@ internal interface IBodyBase
 {
     Node? AsteriskToken { get; set; }
     Node? Body { get; set; }
-
-    // Deferred fields requiring unported Go types: EndFlowNode (*FlowNode).
+    FlowNode? EndFlowNode { get; set; }
 }
 
 internal interface IFunctionLikeWithBodyBase : IFunctionLikeBase, IBodyBase
@@ -174,8 +172,7 @@ internal interface IJSDocTagBase
 internal interface ICaseOrDefaultClauseBase
 {
     NodeList? Statements { get; set; }
-
-    // Deferred fields requiring unported Go types: FallthroughFlowNode (*FlowNode).
+    FlowNode? FallthroughFlowNode { get; set; }
 }
 
 internal interface IJSDocCommentBase
