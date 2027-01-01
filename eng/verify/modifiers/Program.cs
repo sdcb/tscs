@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -43,7 +44,24 @@ internal static class Program
         bool Flag2 = false,
         bool Flag3 = false,
         NodeFlags ContextFlags = NodeFlags.None,
-        bool HasParseError = false);
+        bool HasParseError = false,
+        bool RealDecoratorOracle = false);
+
+    private sealed record DecoratorOracleInput(
+        string Name,
+        string Source,
+        bool Flag1,
+        bool Flag2,
+        bool Flag3,
+        uint ContextFlags,
+        bool HasParseError);
+
+    private sealed class DecoratorOracleResult
+    {
+        public string Name { get; set; } = string.Empty;
+        public string Output { get; set; } = string.Empty;
+        public string Error { get; set; } = string.Empty;
+    }
 
     private readonly record struct ScannedToken(short Kind, int FullStart, bool PrecedingLineBreak);
 
@@ -60,14 +78,17 @@ internal static class Program
         {
             string internalDirectory = ResolveInternalDirectory(args);
             CaseSpec[] cases = CreateCases();
+            CaseSpec[] extractedCases = cases.Where(static testCase => !testCase.RealDecoratorOracle).ToArray();
+            CaseSpec[] decoratorCases = cases.Where(static testCase => testCase.RealDecoratorOracle).ToArray();
             VerifyDirectBehavior();
 
-            string oracleSource = BuildOracleSource(internalDirectory, cases);
+            string oracleSource = BuildOracleSource(internalDirectory, extractedCases);
             string goOutput = await RunGoOracleAsync(internalDirectory, oracleSource);
-            VerifyDifferentialOutput(cases, goOutput);
+            VerifyDifferentialOutput(extractedCases, goOutput);
+            await VerifyRealDecoratorDifferentialAsync(internalDirectory, decoratorCases);
 
             await Console.Out.WriteLineAsync(
-                $"PASS {cases.Length} Go differential cases and direct C# modifier invariant checks");
+                $"PASS {cases.Length} Go differential cases ({decoratorCases.Length} real upstream decorator cases) and direct C# modifier invariant checks");
             return 0;
         }
         catch (Exception exception)
@@ -133,7 +154,8 @@ internal static class Program
             bool flag2 = false,
             bool flag3 = false,
             NodeFlags contextFlags = NodeFlags.None,
-            bool hasParseError = false)
+            bool hasParseError = false,
+            bool realDecoratorOracle = false)
         {
             cases.Add(new CaseSpec(
                 name,
@@ -144,7 +166,8 @@ internal static class Program
                 flag2,
                 flag3,
                 contextFlags,
-                hasParseError));
+                hasParseError,
+                realDecoratorOracle));
         }
 
         Add("pm-export-default-class", "export default class C", ModifierOperation.ParseModifiers);
@@ -229,6 +252,19 @@ internal static class Program
         Add("pme-double-static-property", "static static foo", ModifierOperation.ParseModifiersEx, flag1: true);
         Add("pme-all-options-class", "export default class C", ModifierOperation.ParseModifiersEx, flag1: true, flag2: true, flag3: true);
         Add("pme-context-and-error", "export default class C", ModifierOperation.ParseModifiersEx, contextFlags: NodeFlags.AwaitContext | NodeFlags.YieldContext, hasParseError: true);
+        Add("pme-decorator-leading", "@dec class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-trailing-after-export", "export @dec class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-after-export-default", "export default @dec class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-before-export-default", "@dec export default class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-multiple-and-call", "@first @second.member @factory(1, \"x\") class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-type-arguments", "@factory<string>(1) class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-computed-boundary", "@dec [computed]()", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-before-and-after-export", "@before export @after class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-stop-after-trailing-modifier", "export @dec default @late class C", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-utf8", "/*é*/ @外层(\"值\") class 类型", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
+        Add("pme-decorator-permit-const", "@dec const enum E", ModifierOperation.ParseModifiersEx, flag1: true, flag2: true, realDecoratorOracle: true);
+        Add("pme-decorator-context-error", "@dec class C", ModifierOperation.ParseModifiersEx, flag1: true, contextFlags: NodeFlags.AwaitContext | NodeFlags.YieldContext, hasParseError: true, realDecoratorOracle: true);
+        Add("pme-decorator-invalid-target-token", "@dec x", ModifierOperation.ParseModifiersEx, flag1: true, realDecoratorOracle: true);
 
         Add("tpm-duplicate-static", "static foo", ModifierOperation.TryParseModifier, flag1: true);
         Add("tpm-stop-static-block", "static { }", ModifierOperation.TryParseModifier, flag3: true);
@@ -440,40 +476,47 @@ internal static class Program
         Require((uint)AstHelpers.ModifierToFlag(Kind.ExportKeyword) == (uint)ModifierFlags.Export, "modifier mapping guard");
 
         var atParser = CreateParser("@dec class C");
-        bool threwAt = false;
-        try
-        {
-            atParser.ParseModifiersEx(
-                allowDecorators: true,
-                permitConstAsModifier: false,
-                stopOnStartOfClassStaticBlock: false);
-        }
-        catch (NotSupportedException exception)
-        {
-            threwAt = exception.Message.Contains("Decorator expressions", StringComparison.Ordinal);
-        }
-
-        Require(threwAt, "decorator boundary must fail explicitly");
-        Require(atParser.Token == Kind.AtToken && atParser.NodePos() == 0, "decorator boundary preserves current token");
+        int decoratorNodeCountBefore = atParser.Factory.NodeCount();
+        ModifierList? atList = atParser.ParseModifiersEx(
+            allowDecorators: true,
+            permitConstAsModifier: false,
+            stopOnStartOfClassStaticBlock: false);
+        Node[] atNodes = atList?.Nodes
+            ?? throw new InvalidDataException("ParseModifiersEx returned no decorator nodes.");
+        Require(atNodes.Length == 1 && atNodes[0] is Decorator, "leading decorator kind");
+        var parsedDecorator = (Decorator)atNodes[0];
+        Require(
+            atList!.Loc == new TextRange(0, 4)
+                && parsedDecorator.Loc == new TextRange(0, 4)
+                && parsedDecorator.Expression is Identifier { Text: "dec" } decoratorExpression
+                && decoratorExpression.Loc == new TextRange(1, 4)
+                && ReferenceEquals(decoratorExpression.Parent, parsedDecorator)
+                && atList.ModifierFlags == ModifierFlags.Decorator
+                && atParser.Token == Kind.ClassKeyword
+                && atParser.NodePos() == 4
+                && atParser.Factory.NodeCount() == decoratorNodeCountBefore + 2,
+            "leading decorator list, range, flags, identity, and stop token");
 
         var trailingAtParser = CreateParser("export @dec class C");
-        bool threwTrailingAt = false;
-        try
-        {
-            trailingAtParser.ParseModifiersEx(
-                allowDecorators: true,
-                permitConstAsModifier: false,
-                stopOnStartOfClassStaticBlock: false);
-        }
-        catch (NotSupportedException exception)
-        {
-            threwTrailingAt = exception.Message.Contains("Decorator expressions", StringComparison.Ordinal);
-        }
-
-        Require(threwTrailingAt, "trailing decorator boundary must fail explicitly");
+        int trailingNodeCountBefore = trailingAtParser.Factory.NodeCount();
+        ModifierList? trailingAtList = trailingAtParser.ParseModifiersEx(
+            allowDecorators: true,
+            permitConstAsModifier: false,
+            stopOnStartOfClassStaticBlock: false);
+        Node[] trailingAtNodes = trailingAtList?.Nodes
+            ?? throw new InvalidDataException("ParseModifiersEx returned no trailing decorator nodes.");
         Require(
-            trailingAtParser.Token == Kind.AtToken && trailingAtParser.NodePos() == 6,
-            "trailing decorator boundary after leading modifier");
+            trailingAtNodes.Length == 2
+                && trailingAtNodes[0].Kind == Kind.ExportKeyword
+                && trailingAtNodes[1] is Decorator
+                && trailingAtNodes[0].Loc == new TextRange(0, 6)
+                && trailingAtNodes[1].Loc == new TextRange(6, 11)
+                && trailingAtList!.Loc == new TextRange(0, 11)
+                && trailingAtList.ModifierFlags == (ModifierFlags.Export | ModifierFlags.Decorator)
+                && trailingAtParser.Token == Kind.ClassKeyword
+                && trailingAtParser.NodePos() == 11
+                && trailingAtParser.Factory.NodeCount() == trailingNodeCountBefore + 3,
+            "trailing decorator after leading export modifier");
     }
 
     private static Parser CreateParser(string source)
@@ -520,6 +563,137 @@ internal static class Program
                 throw new InvalidDataException(
                     $"Modifier mismatch for {spec.Name} ({spec.Source.Replace("\n", "\\n", StringComparison.Ordinal)}):{Environment.NewLine}"
                     + $"  oracle: {lines[index]}{Environment.NewLine}  actual: {actual}");
+            }
+        }
+    }
+
+    private static async Task VerifyRealDecoratorDifferentialAsync(
+        string internalDirectory,
+        CaseSpec[] decoratorCases)
+    {
+        Require(decoratorCases.Length > 0, "real upstream decorator differential cases are required");
+        string oracleSourcePath = Path.Combine(
+            Directory.GetCurrentDirectory(),
+            "eng",
+            "verify",
+            "modifiers",
+            "decorators_oracle_test.go");
+        Require(File.Exists(oracleSourcePath), "real upstream decorator oracle source is missing");
+        string tscRoot = Directory.GetParent(internalDirectory)?.FullName
+            ?? throw new InvalidDataException("Could not resolve the upstream tsc root.");
+        string scratchRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".scratch"));
+        string temporaryDirectory = Path.Combine(
+            scratchRoot,
+            "verify-modifiers-decorators-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(temporaryDirectory);
+        try
+        {
+            string inputPath = Path.Combine(temporaryDirectory, "input.json");
+            string outputPath = Path.Combine(temporaryDirectory, "output.json");
+            string overlayPath = Path.Combine(temporaryDirectory, "overlay.json");
+            string emptyTestPath = Path.Combine(temporaryDirectory, "parser_test.go");
+            var jsonOptions = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            };
+            var inputs = decoratorCases.Select(static spec => new DecoratorOracleInput(
+                spec.Name,
+                spec.Source,
+                spec.Flag1,
+                spec.Flag2,
+                spec.Flag3,
+                (uint)spec.ContextFlags,
+                spec.HasParseError)).ToArray();
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            await File.WriteAllTextAsync(inputPath, JsonSerializer.Serialize(inputs, jsonOptions), utf8);
+            await File.WriteAllTextAsync(emptyTestPath, "package parser_test\n", utf8);
+
+            string parserDirectory = Path.Combine(internalDirectory, "parser");
+            var replacements = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [Path.Combine(parserDirectory, "parser_test.go")] = emptyTestPath,
+                [Path.Combine(parserDirectory, "zz_tscs_modifiers_decorators_oracle_test.go")] = oracleSourcePath,
+            };
+            await File.WriteAllTextAsync(
+                overlayPath,
+                JsonSerializer.Serialize(new Dictionary<string, object> { ["Replace"] = replacements }, jsonOptions),
+                utf8);
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "go",
+                WorkingDirectory = tscRoot,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("test");
+            startInfo.ArgumentList.Add("-overlay");
+            startInfo.ArgumentList.Add(overlayPath);
+            startInfo.ArgumentList.Add("-run");
+            startInfo.ArgumentList.Add("^TestTSCSModifierDecoratorOracle$");
+            startInfo.ArgumentList.Add("-count=1");
+            startInfo.ArgumentList.Add("./internal/parser");
+            startInfo.Environment["CGO_ENABLED"] = "0";
+            startInfo.Environment["GO111MODULE"] = "on";
+            startInfo.Environment["GOTOOLCHAIN"] = "go1.27.4";
+            startInfo.Environment["GOWORK"] = "off";
+            startInfo.Environment["GOPROXY"] = "off";
+            startInfo.Environment["GOFLAGS"] = "-mod=readonly";
+            startInfo.Environment["TSCS_MODIFIER_DECORATOR_ORACLE_INPUT"] = inputPath;
+            startInfo.Environment["TSCS_MODIFIER_DECORATOR_ORACLE_OUTPUT"] = outputPath;
+
+            using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Failed to start the real upstream decorator oracle.");
+            }
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                throw new TimeoutException("The real upstream decorator oracle did not finish within 60 seconds.");
+            }
+
+            string stdout = await stdoutTask;
+            string stderr = await stderrTask;
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Real upstream decorator oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}{stdout}");
+            }
+
+            Require(File.Exists(outputPath), "real upstream decorator oracle emitted no output");
+            string json = await File.ReadAllTextAsync(outputPath, Encoding.UTF8);
+            List<DecoratorOracleResult> results = JsonSerializer.Deserialize<List<DecoratorOracleResult>>(json, jsonOptions)
+                ?? throw new InvalidDataException("Real upstream decorator oracle returned no results.");
+            Require(results.Count == decoratorCases.Length, "real upstream decorator result count");
+            for (int index = 0; index < decoratorCases.Length; index++)
+            {
+                CaseSpec spec = decoratorCases[index];
+                DecoratorOracleResult oracle = results[index];
+                Require(oracle.Name == spec.Name, $"decorator oracle order for {spec.Name}");
+                Require(string.IsNullOrEmpty(oracle.Error), $"decorator oracle failure for {spec.Name}: {oracle.Error}");
+                string actual = ExecuteCase(spec);
+                Require(
+                    string.Equals(oracle.Output, actual, StringComparison.Ordinal),
+                    $"Decorator modifier mismatch for {spec.Name}:{Environment.NewLine}  oracle: {oracle.Output}{Environment.NewLine}  actual: {actual}");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(temporaryDirectory))
+            {
+                Directory.Delete(temporaryDirectory, recursive: true);
             }
         }
     }

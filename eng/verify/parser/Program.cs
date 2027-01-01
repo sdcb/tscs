@@ -258,6 +258,12 @@ internal static class Program
         "<T>café;",
         "`é${café}`;",
         "café.名;",
+        "(@dec class C {});",
+        "(@dec() class { @member field = 1; });",
+        "(@ns.dec<string>(1) class C { method(@arg x: number) {} });",
+        "(@outer(class { @inner m(@p x: number) {} }) class C {});",
+        "(@dec class C { @member [computed](): number { return 1; } });",
+        "(@dec class C { constructor(@inject(\"x\") public readonly value: string) {} });",
     ];
 
     // Parenthesized object literals are parsed through ParsePrimaryExpression so computed
@@ -1111,20 +1117,30 @@ internal static class Program
                 && typedJsxParser.Token == Kind.EndOfFile,
             "TSX type arguments and attribute expression through primary integration");
 
-        (ScriptKind Kind, string Source, string Expected, string Context)[] unsupportedCases =
-        [
-            (ScriptKind.TS, "@dec x", "Decorated expression", "decorated expression"),
-        ];
-        foreach ((ScriptKind kind, string source, string expected, string context) in unsupportedCases)
-        {
-            var parser = new Parser();
-            parser.InitializeState(source, kind);
-            parser.NextToken();
-            RequireNotSupported(
-                () => { _ = parser.ParseExpressionAllowInWithPrimaryDependencies(); },
-                expected,
-                context);
-        }
+        const string decoratedSource = "@dec() class C { @member method(@arg value: number) {} }";
+        var decoratedParser = new Parser();
+        decoratedParser.InitializeState(decoratedSource, ScriptKind.TS);
+        Require(decoratedParser.NextToken() == Kind.AtToken, "decorated expression primary token");
+        Node decoratedNode = decoratedParser.ParseExpressionAllowInWithPrimaryDependencies();
+        Require(
+            decoratedNode is ClassExpression
+            {
+                Modifiers.Nodes: [Decorator { Expression: CallExpression } classDecorator],
+                Members.Nodes: [MethodDeclaration
+                {
+                    Modifiers.Nodes: [Decorator methodDecorator],
+                    Parameters.Nodes: [ParameterDeclaration { Modifiers.Nodes: [Decorator parameterDecorator] }]
+                } method]
+            }
+                && ReferenceEquals(classDecorator, decoratedNode is ClassExpression expression ? expression.Modifiers!.Nodes![0] : null)
+                && ReferenceEquals(classDecorator.Parent, decoratedNode)
+                && ReferenceEquals(methodDecorator.Parent, method)
+                && ReferenceEquals(parameterDecorator.Parent, method.Parameters!.Nodes![0])
+                && decoratedNode.Loc == new TextRange(0, Encoding.UTF8.GetByteCount(decoratedSource))
+                && decoratedParser.Token == Kind.EndOfFile
+                && decoratedParser.ParseDiagnostics.Count == 0
+                && decoratedParser.JSDiagnostics.Count == 0,
+            "decorated class expression through primary integration");
     }
 
     private static void VerifyArrowBlockBodies()
@@ -1588,6 +1604,8 @@ internal static class Program
             new("type assertion in arrow body", ScriptKind.TS, "(alpha) => <T>alpha", CompareAst: true, ExpectEndOfFile: true),
             new("ordered new-chain and element diagnostics", ScriptKind.TS, "new Foo?.bar + a[]", CompareAst: true, ExpectEndOfFile: true),
             new("ordered private-identifier diagnostics", ScriptKind.TS, "a?.#p.b?.#q", CompareAst: true, ExpectEndOfFile: true),
+            new("decorated expression invalid target", ScriptKind.TS, "(@dec (1))", CompareAst: true, ExpectEndOfFile: true),
+            new("decorated class missing body", ScriptKind.TS, "(@dec class)", CompareAst: true, ExpectEndOfFile: true),
         ];
 
         string requestJson = JsonSerializer.Serialize(cases.Select(static item => new
@@ -2891,29 +2909,6 @@ internal static class Program
         {
             throw new InvalidDataException(message);
         }
-    }
-
-    private static NotSupportedException RequireNotSupported(Action action, string expectedFragment, string context)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(expectedFragment, StringComparison.Ordinal),
-                $"{context}: expected NotSupportedException containing '{expectedFragment}', got '{exception.Message}'.");
-            return exception;
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidDataException(
-                $"{context}: expected NotSupportedException containing '{expectedFragment}', got {exception.GetType().Name}: {exception.Message}");
-        }
-
-        throw new InvalidDataException(
-            $"{context}: expected NotSupportedException containing '{expectedFragment}', but parsing succeeded.");
     }
 
     private static void CompareHex(string expectedText, long actual, string context)
