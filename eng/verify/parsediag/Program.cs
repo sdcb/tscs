@@ -392,6 +392,7 @@ internal static class Program
     private static JSRollbackProbe ObserveJSRollbackProbe()
     {
         Parser parser = NewParser("x?: T", ScriptKind.JS);
+        Require(parser.ParseTypeHook is null, "JavaScript rollback fixture must use the default ParseType path");
         parser.NextToken();
         Node parameter = parser.ParseParameterEx(false, true)
             ?? throw new InvalidOperationException("JavaScript parameter fixture did not parse.");
