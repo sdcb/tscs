@@ -168,17 +168,26 @@ func captureWholeFile(source *ast.SourceFile) wholeFileSnapshot {
 			result.ReparsedClones = append(result.ReparsedClones, captureNode(clone, -1, nil))
 		}
 	}
-	for index, statement := range source.Statements.Nodes {
-		if jsdocs := statement.JSDoc(source); jsdocs != nil {
-			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry(fmt.Sprintf("statement:%d", index), jsdocs))
-		}
-	}
-	if source.EndOfFileToken != nil {
-		if jsdocs := source.EndOfFileToken.JSDoc(source); jsdocs != nil {
-			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry("eof", jsdocs))
-		}
-	}
+	collectJSDocEntries(source, source.AsNode(), "root", &result)
 	return result
+}
+
+func collectJSDocEntries(source *ast.SourceFile, node *ast.Node, path string, result *wholeFileSnapshot) {
+	if node.Flags&ast.NodeFlagsHasJSDoc != 0 {
+		if jsdocs := node.JSDoc(source); jsdocs != nil {
+			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry(path, jsdocs))
+		}
+	}
+	childIndex := 0
+	node.ForEachChild(func(child *ast.Node) bool {
+		childPath := fmt.Sprintf("%d", childIndex)
+		if path != "root" {
+			childPath = path + "." + childPath
+		}
+		collectJSDocEntries(source, child, childPath, result)
+		childIndex++
+		return false
+	})
 }
 
 func captureWholeFileDiagnostics(diagnostics []*ast.Diagnostic) []diagnosticSnapshot {

@@ -442,18 +442,7 @@ internal static class Program
                 JsdocDiagnostics = CaptureDiagnostics(file.JSDocDiagnostics(), nonNilWhenEmpty: false),
             };
 
-            if (file.Statements?.Nodes is { } statements)
-            {
-                for (int index = 0; index < statements.Length; index++)
-                {
-                    CaptureJSDocEntry(file, statements[index], $"statement:{index}", wholeFile.JsdocEntries, fixture.Name);
-                }
-            }
-
-            if (file.EndOfFileToken is not null)
-            {
-                CaptureJSDocEntry(file, file.EndOfFileToken, "eof", wholeFile.JsdocEntries, fixture.Name);
-            }
+            CollectJSDocEntries(file, file, "root", wholeFile.JsdocEntries, fixture.Name);
 
             results.Add(new OracleResponse
             {
@@ -499,6 +488,33 @@ internal static class Program
         SourceFile result = node.AsSourceFile();
         parser.FinishSourceFile(result, isDeclarationFile: false);
         return result;
+    }
+
+    private static void CollectJSDocEntries(
+        SourceFile file,
+        Node node,
+        string path,
+        List<JSDocEntrySnapshot> entries,
+        string fixtureName)
+    {
+        if ((node.Flags & NodeFlags.HasJSDoc) != 0)
+        {
+            CaptureJSDocEntry(file, node, path, entries, fixtureName);
+        }
+
+        int childIndex = 0;
+        node.ForEachChild(child =>
+        {
+            string childPath = childIndex.ToString(CultureInfo.InvariantCulture);
+            if (path != "root")
+            {
+                childPath = path + "." + childPath;
+            }
+
+            CollectJSDocEntries(file, child, childPath, entries, fixtureName);
+            childIndex++;
+            return false;
+        });
     }
 
     private static void CaptureJSDocEntry(

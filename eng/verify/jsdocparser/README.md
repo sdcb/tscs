@@ -3,7 +3,7 @@
 Apache-2.0 modifications: independent verification harness for the TypeScriptCS JSDoc parser slice.
 The implementation under test is derived only from microsoft/TypeScript v7.1.2 Go sources at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`, especially
-`.reference/TypeScript/tsc/internal/parser/jsdoc.go` and `parser/parser.go`.
+`.reference/TypeScript/tsc/internal/parser/jsdoc.go`, `parser/reparser.go`, and `parser/parser.go`.
 
 The verifier links the real `TypeScriptCS.Core` project and uses the exact
 `InternalsVisibleTo("JSDocParserVerifier")` grant. It builds a throwaway Go module outside the repository,
@@ -23,8 +23,11 @@ consecutive comments, `@type`, `@param`, `@returns`, nested object properties, o
 inline links, `@see`, `@template`, `@typedef`, `@callback`, `@overload`, `@import`, and malformed-comment
 diagnostics. Whole-file JS and TS scenarios additionally run the production `Parser.ParseSourceFile` entry and
 compare the complete AST, parse flags, UTF-8 offsets, source counts, JSDoc cache entries (including lazy TS and
-eager `@see`/link cases, variable statements/declarations, trailing-EOF JSDoc), JSDoc diagnostics, and reparse
-counts against the Go parser.
+eager `@see`/link cases, variable statements/declarations, trailing-EOF JSDoc), reparse clone trees, actual
+parent kinds, JSDoc diagnostics, and reparse counts against the Go parser. Re-parsing fixtures cover hosted
+`@type`, `@param`, `@returns`, `@this`, `@template`, `@satisfies`, visibility and override modifiers,
+`@implements`, and `@extends` mutations plus unhosted `@typedef`, namespaced declarations, `@callback`,
+`@overload`, `@import`, and `import()` types in typedefs.
 
 ## Wiring into the source parser
 
@@ -34,15 +37,25 @@ parses JavaScript and TypeScript `@see`/link comments, sets `HasJSDoc` and depre
 `(node, jsdocs)` in `_jsdocInfos`, and returns the same array instance stored in the source cache. It reuses the
 mainline `ParseDiagnostics` storage and `Mark`/`Rewind`/`LookAhead` state handling through `Parser.Diagnostics`.
 `Parser.Variables.ApplyVariableJSDoc` now delegates directly to this production `WithJSDoc` path for variable
-statements and individual variable declarations.
+statements and individual variable declarations. For JavaScript, `WithJSDoc` invokes the ported `reparseTags`
+pass before recording `_jsdocInfos`, preserving upstream occurrence order and node identity.
 
-The remaining integration work is deliberately outside this source-method change:
+The reparsing port in `Parser/JSDoc/Parser.JSDoc.Reparser.Core.cs` and `Parser.JSDoc.Reparser.Hosted.cs` includes
+upstream hosted and unhosted tag handling, deep-clone visitors, transformed identifiers, signature and type
+literal rebuilding, JSDoc comment cloning, template type parameter collection, modifiers, heritage clauses, and
+JSDoc namespace wrapping. Every top-level clone and mutation updates parents, flags, locations, and the mainline
+CommonJS indicator in upstream order.
 
-1. Once the JavaScript reparser slice exists, invoke upstream `reparseTags(node, jsdocs)` in the JavaScript branch
-   of `Parser.Source.WithJSDoc` before recording `_jsdocInfos`. That separate pass hosts type/parameter/returns/
-   template tags on JavaScript AST nodes and creates unhosted `@typedef`, `@callback`, and `@import`
-   declarations. The whole-file fixtures here use expression statements, imports, and variable declarations for
-   which that upstream pass performs no mutation, so they isolate eager parsing, attachment, counts, and
-   diagnostics.
-2. Template-literal JSDoc types remain constrained by the existing `Parser.Types` slice. No unsupported path is
+Known neighboring boundaries and verification accommodations:
+
+1. `Parser.Source.CollectExternalModuleReferences` still rejects reparsed `JSImportDeclaration` nodes and literal
+   import types in JavaScript files. For the five `@import`/`import()` fixtures in this verifier, the C# side
+   runs the real parser through `FinishSourceFile` without that final collector so the generated AST, clones,
+   flags, parents, counts, cache, and diagnostics can still be compared with Go. The production
+   `ParseSourceFile` entry remains unmodified and will accept these files once the collector owner lands it.
+2. Other `parse-js` probe failures belong to neighboring unsupported gates: CommonJS indicator checks,
+   literal/external module reference collection, import attributes, decorators, and one residual
+   `CheckJSSyntax` call site. Four additional `parse-js` mismatches are the pre-existing TypeScript-syntax-in-
+   JavaScript diagnostic ordering/flag cases, not JSDoc reparsing.
+3. Template-literal JSDoc types remain constrained by the existing `Parser.Types` slice. No unsupported path is
    replaced with synthetic output in this verifier.
