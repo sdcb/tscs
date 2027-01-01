@@ -13,7 +13,7 @@ using TokenFlagSet = TypeScriptCS.Ast.TokenFlags;
 namespace TypeScriptCS.Scanner;
 
 /// <summary>Reports a diagnostic at a UTF-8 byte position with optional message arguments.</summary>
-public delegate void ErrorCallback(Message diagnostic, int start, int length, params object?[] args);
+public delegate void ErrorCallback(Message diagnostic, int start, int length, params object?[]? args);
 
 internal enum IdentifierVariant : int
 {
@@ -93,6 +93,8 @@ public partial class Scanner
     private bool _skipTrivia = true;
     private ErrorCallback? _onError;
     private ScannerState _state;
+    private readonly Dictionary<string, string> _numberCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _hexNumberCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _hexDigitCache = new(StringComparer.Ordinal);
 
     /// <summary>Initializes a scanner with trivia skipping enabled.</summary>
@@ -115,6 +117,8 @@ public partial class Scanner
     /// <summary>Resets all scanner configuration and token state while retaining reusable digit caches.</summary>
     public void Reset()
     {
+        _numberCache.Clear();
+        _hexNumberCache.Clear();
         _hexDigitCache.Clear();
         _text = string.Empty;
         _utf8Text = [];
@@ -353,9 +357,9 @@ public partial class Scanner
         ErrorAt(diagnostic, _state.Pos, 0);
     }
 
-    private void ErrorAt(Message diagnostic, int pos, int length, params object?[] args)
+    private void ErrorAt(Message diagnostic, int pos, int length, params object?[]? args)
     {
-        _onError?.Invoke(diagnostic, pos, length, args);
+        _onError?.Invoke(diagnostic, pos, length, args is { Length: > 0 } ? args : null);
     }
 
     internal ScriptTarget LanguageVersion()
