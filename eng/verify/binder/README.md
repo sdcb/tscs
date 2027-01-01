@@ -2,7 +2,8 @@
 
 This verifier references the real `TypeScriptCS.Core` project, which compiles the
 Binder sources under `src/TypeScriptCS.Core/Binder/`. A narrow
-`InternalsVisibleTo("BinderVerifier")` is declared in `Binder/AssemblyInfo.cs`.
+`InternalsVisibleTo("BinderVerifier")` is declared in
+`src/TypeScriptCS.Core/Binder/AssemblyInfo.cs`.
 The verifier builds a deterministic C# transcript and compares it line for line with a temporary Go harness compiled from
 the pinned upstream `internal/binder` package at microsoft/TypeScript v7.1.2
 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
@@ -35,6 +36,13 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   dual local/export symbol identity, alias placement, static versus instance tables,
   anonymous declarations, enum flags, function-type wrapper symbols, and type-parameter
   declarations in call-signature, conditional-infer, and anonymous scopes.
+- Actual `BindSourceFile` execution on five simple TypeScript files: global/function locals,
+  function-first ordering, container chains, identifier and return flow slots, parameter
+  scopes, external-module dual local/export symbols, repeated-bind stability, and duplicate
+  var/let, let/let, and function-first declaration diagnostics. The Go oracle parses source
+  text with the pinned upstream parser; the C# side constructs equivalent real AST nodes with
+  the production `NodeFactory` because the mainline source-file statement parser is still
+  being integrated.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

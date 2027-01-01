@@ -23,6 +23,10 @@ The current slice covers:
 - Module/class/source-file member routing, dual local/export symbols, aliases, anonymous
   declarations, block-scoped binding, const/regular enum flags, function-type wrapper
   symbols, and type-parameter binding in ordinary and conditional-infer scopes.
+- Real `BindSourceFile` entry with one-shot binding, pooled binder reset, `Bind` dispatch,
+  container save/restore and chain construction, function-first statement ordering,
+  variable/parameter/identifier/ordinary-function binding, identifier and return flow
+  slots, strict-mode checks, and duplicate-declaration diagnostics for simple TS files.
 
 ## Core contract
 
@@ -32,18 +36,21 @@ state and diagnostics storage, `Ast.NewDiagnostic`, and `TypeScriptCS.Core.Arena
 Upstream `Node.Expression`/optional-chain/parenthesis helpers now come from
 `Ast/ExpressionUtilities.cs`; Binder keeps no parallel copies of those helpers.
 
-The full `bind`/`bindContainer` path still needs these Core APIs:
+Remaining binder coverage still needs:
 
-- `SourceFile.GlobalExports` for global symbol publication.
 - Shared AST utilities still used by the remaining binder:
-  `IsObjectLiteralOrClassExpressionMethodOrAccessor`, `GetImmediatelyInvokedFunctionExpression`,
-  `IsNullishCoalesce`, and `IsPrologueDirective`/`FindUseStrictPrologue`.
+  `IsObjectLiteralOrClassExpressionMethodOrAccessor`, `IsNullishCoalesce`, and
+  `IsPrologueDirective`/`FindUseStrictPrologue`.
 - Core `Scanner.GetErrorRangeForNode`/`DeclarationNameToString` promotion and the eager-JSDoc
   origin lookup for reparsed `satisfies` expressions. Declaration-name, modifier, and ordinary
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
+- Binding slices not yet ported: JavaScript/CommonJS/expando deferred binding, classes,
+  properties/methods/accessors, modules, import/export declarations, loop/if/try/switch/labeled
+  control flow, conditional/logical/optional-chain flow, and JSDoc type-alias deferral.
 
-No stand-in storage or partial `bind` implementation is provided for those missing APIs.
+Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
+incorrect symbol or flow graph.
 The included verifier references the real `TypeScriptCS.Core` project through the narrow
 `InternalsVisibleTo("BinderVerifier")` in `AssemblyInfo.cs` and compares this slice with
 the pinned upstream Go binder implementation.

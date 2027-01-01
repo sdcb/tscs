@@ -38,7 +38,7 @@ internal sealed class ActiveLabel
 internal sealed partial class Binder
 {
     internal SourceFile? File = null;
-    internal Func<Node, bool>? BindFunc = null;
+    internal Func<Node?, bool>? BindFunc = null;
     internal FlowNode? UnreachableFlow = null;
 
     internal Node? Container = null;
@@ -70,6 +70,49 @@ internal sealed partial class Binder
     internal List<ExpandoAssignmentInfo>? ExpandoAssignments = null;
 
     internal bool SeenCommonJSModuleIndicator = false;
+
+    /// <summary>Initializes a reusable binder and binds its traversal callback once.</summary>
+    internal Binder()
+    {
+        BindFunc = Bind;
+    }
+
+    /// <summary>Restores the zero binding state while retaining the cached traversal delegate.</summary>
+    internal void Reset()
+    {
+        var bindFunc = BindFunc;
+        File = null;
+        UnreachableFlow = null;
+        Container = null;
+        ThisContainer = null;
+        BlockScopeContainer = null;
+        LastContainer = null;
+        CurrentFlow = null;
+        CurrentBreakTarget = null;
+        CurrentContinueTarget = null;
+        CurrentReturnTarget = null;
+        CurrentTrueTarget = null;
+        CurrentFalseTarget = null;
+        CurrentExceptionTarget = null;
+        PreSwitchCaseFlow = null;
+        ActiveLabelList = null;
+        EmitFlags = NodeFlags.None;
+        SeenThisKeyword = false;
+        HasExplicitReturn = false;
+        HasFlowEffects = false;
+        InAssignmentPattern = false;
+        SeenParseError = false;
+        SymbolCount = 0;
+        NotConstEnumOnlyModules = new Set<Symbol>();
+        SymbolWithDataArena = default;
+        SymbolExtraArena = new SymbolExtraArena();
+        FlowNodeArena = default;
+        FlowListArena = default;
+        SingleDeclarationsArena = default;
+        ExpandoAssignments = null;
+        SeenCommonJSModuleIndicator = false;
+        BindFunc = bindFunc;
+    }
 
     /// <summary>Creates a new symbol, assigns its flags and name in upstream order, and increments the symbol count.</summary>
     internal Symbol NewSymbol(SymbolFlags flags, string name)

@@ -321,6 +321,22 @@ internal sealed partial class Binder
         return AstTools.NewDiagnostic(File, GetErrorRangeForNode(File!, node), message, args);
     }
 
+    /// <summary>Reports a diagnostic at the node's declaration error range.</summary>
+    internal void ErrorOnNode(Node node, Message message, params object?[]? args)
+    {
+        AddDiagnostic(CreateDiagnosticForNode(node, message, args));
+    }
+
+    /// <summary>Reports a diagnostic at the first token starting at the node's position.</summary>
+    internal void ErrorOnFirstToken(Node node, Message message, params object?[]? args)
+    {
+        AddDiagnostic(AstTools.NewDiagnostic(
+            File,
+            GetRangeOfTokenAtPosition(File!, node.Pos()),
+            message,
+            args));
+    }
+
     private void AddDiagnostic(Diagnostic diagnostic)
     {
         var existing = File!.BindDiagnostics();

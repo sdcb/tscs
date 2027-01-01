@@ -14,7 +14,7 @@ using AstTools = TypeScriptCS.Ast.Ast;
 
 namespace BinderVerifier;
 
-internal static class Program
+internal static partial class Program
 {
     private static int Main(string[] args)
     {
@@ -202,7 +202,7 @@ internal static class Program
             .Split('\n', StringSplitOptions.None);
     }
 
-    private sealed class TranscriptBuilder
+    private sealed partial class TranscriptBuilder
     {
         private readonly NodeFactory _factory = new();
         private readonly StringBuilder _output = new();
@@ -226,6 +226,7 @@ internal static class Program
             WriteAdditionalHelpers();
             WriteDeclareSymbol();
             WriteScopeBinding();
+            WriteBoundFiles();
             return _output.ToString();
         }
 

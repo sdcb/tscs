@@ -14,6 +14,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/parser"
 )
 
 type oracleTrees struct {
@@ -129,6 +130,7 @@ func RunOracle(w io.Writer) {
 	writeAdditionalHelpers(w, f, trees)
 	writeDeclareSymbol(w, f, trees)
 	writeScopeBinding(w, f)
+	writeBoundFiles(w)
 }
 
 func writePrivateIdentifierName(w io.Writer) {
@@ -1550,4 +1552,194 @@ func writeScopeBinding(w io.Writer, f *ast.NodeFactory) {
 			anonymousParam.Symbol() == anonymousSymbol,
 		)
 	}
+}
+
+func boundFlowText(flow *ast.FlowNode) string {
+	if flow == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d", uint32(flow.Flags))
+}
+
+func boundLocalsText(table ast.SymbolTable) string {
+	if table == nil {
+		return "-"
+	}
+	var parts []string
+	for key, symbol := range table.All() {
+		parts = append(parts, key+":"+fmt.Sprintf("%d", uint32(symbol.Flags())))
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, ";")
+}
+
+func boundSymbolText(symbol *ast.Symbol) string {
+	if symbol == nil {
+		return "-"
+	}
+	return fmt.Sprintf(
+		"%d:%s:decl=%d:parent=%t:exports=%s:members=%s",
+		uint32(symbol.Flags()),
+		binderHex(symbol.Name()),
+		len(symbol.Declarations()),
+		symbol.Parent() != nil,
+		boundLocalsText(symbol.Exports()),
+		boundLocalsText(symbol.Members()),
+	)
+}
+
+func boundChainText(file *ast.SourceFile) string {
+	var parts []string
+	for current := file.AsNode(); current != nil; {
+		label := fmt.Sprintf("%d", int(current.Kind))
+		if name := current.Name(); name != nil && ast.IsIdentifier(name) {
+			label += ":" + name.Text()
+		}
+		parts = append(parts, label)
+		data := current.LocalsContainerData()
+		if data == nil {
+			break
+		}
+		current = data.NextContainer
+	}
+	return strings.Join(parts, ">")
+}
+
+func writeBoundFile(w io.Writer, label, text string) {
+	file := parser.ParseSourceFile(ast.SourceFileParseOptions{}, text, core.ScriptKindTS)
+	BindSourceFile(file)
+	symbolCountAfterFirstBind := file.SymbolCount
+	diagnosticCountAfterFirstBind := len(file.BindDiagnostics())
+	BindSourceFile(file)
+	repeatedBindStable := file.SymbolCount == symbolCountAfterFirstBind &&
+		len(file.BindDiagnostics()) == diagnosticCountAfterFirstBind
+	fileNode := file.AsNode()
+	fmt.Fprintf(
+		w,
+		"bound-file\t%s\tflags=%d\tbound=%t\trepeated=%t\tsymbolCount=%d\tlocals=%s\tchain=%s\tsymbol=%s\tdiags=%d\n",
+		label,
+		uint32(fileNode.Flags),
+		file.IsBound(),
+		repeatedBindStable,
+		file.SymbolCount,
+		boundLocalsText(fileNode.Locals()),
+		boundChainText(file),
+		boundSymbolText(file.Symbol),
+		len(file.BindDiagnostics()),
+	)
+
+	for statementIndex, statement := range file.Statements.Nodes {
+		if statement.Kind == ast.KindVariableStatement && statement.AsVariableStatement().DeclarationList != nil {
+			declarationList := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
+			if declarationList.Declarations != nil {
+				for declarationIndex, declaration := range declarationList.Declarations.Nodes {
+					name := declaration.Name()
+					if name == nil || !ast.IsIdentifier(name) {
+						continue
+					}
+					initFlow := "-"
+					if init := declaration.Initializer(); init != nil && ast.IsIdentifier(init) {
+						initFlow = boundFlowText(init.AsIdentifier().FlowNode)
+					}
+					symbol := declaration.Symbol()
+					fmt.Fprintf(
+						w,
+						"bound-var\t%s\t%d.%d\tname=%s\tsymbol=%s\ttable=%t\tlocal=%s\tstmtFlow=%s\tnameFlow=%s\tinitFlow=%s\n",
+						label,
+						statementIndex,
+						declarationIndex,
+						name.Text(),
+						boundSymbolText(symbol),
+						symbol != nil && fileNode.Locals().Get(name.Text()) == symbol,
+						boundSymbolText(declaration.LocalSymbol()),
+						boundFlowText(statement.AsVariableStatement().FlowNode),
+						boundFlowText(name.AsIdentifier().FlowNode),
+						initFlow,
+					)
+				}
+			}
+		} else if statement.Kind == ast.KindFunctionDeclaration {
+			fn := statement.AsFunctionDeclaration()
+			name := fn.Name()
+			var paramParts []string
+			for _, parameter := range fn.Parameters.Nodes {
+				paramName := parameter.Name()
+				if paramName != nil && ast.IsIdentifier(paramName) {
+					paramParts = append(paramParts, fmt.Sprintf(
+						"%s:%s:%s",
+						paramName.Text(),
+						boundSymbolText(parameter.AsNode().Symbol()),
+						boundFlowText(paramName.AsIdentifier().FlowNode),
+					))
+				}
+			}
+			bodyData := fn.AsNode().BodyData()
+			returnParts := []string{}
+			if bodyData != nil && bodyData.Body != nil && bodyData.Body.Kind == ast.KindBlock {
+				for _, bodyStatement := range bodyData.Body.AsBlock().Statements.Nodes {
+					if bodyStatement.Kind == ast.KindReturnStatement {
+						ret := bodyStatement.AsReturnStatement()
+						exprFlow := "-"
+						if ret.Expression != nil && ast.IsIdentifier(ret.Expression) {
+							exprFlow = boundFlowText(ret.Expression.AsIdentifier().FlowNode)
+						}
+						returnParts = append(returnParts, fmt.Sprintf(
+							"flow=%s:expr=%s",
+							boundFlowText(ret.FlowNode),
+							exprFlow,
+						))
+					}
+				}
+			}
+			fmt.Fprintf(
+				w,
+				"bound-func\t%s\t%d\tname=%s\tflags=%d\tnameFlow=%s\tsymbol=%s\tlocal=%s\tlocals=%s\tendFlow=%s\tparams=%s\treturns=%s\n",
+				label,
+				statementIndex,
+				name.Text(),
+				uint32(statement.Flags),
+				boundFlowText(name.AsIdentifier().FlowNode),
+				boundSymbolText(statement.Symbol()),
+				boundSymbolText(statement.LocalSymbol()),
+				boundLocalsText(fn.AsNode().Locals()),
+				boundFlowText(bodyData.EndFlowNode),
+				strings.Join(paramParts, ","),
+				strings.Join(returnParts, ","),
+			)
+		}
+	}
+
+	for _, diagnostic := range file.BindDiagnostics() {
+		args := "-"
+		if len(diagnostic.MessageArgs()) != 0 {
+			args = strings.Join(diagnostic.MessageArgs(), ",")
+		}
+		fmt.Fprintf(
+			w,
+			"bound-diag\t%s\t%d\tpos=%d\tend=%d\targs=%s\n",
+			label,
+			diagnostic.Code(),
+			diagnostic.Pos(),
+			diagnostic.End(),
+			args,
+		)
+	}
+}
+
+func writeBoundFiles(w io.Writer) {
+	writeBoundFile(
+		w,
+		"global-scopes",
+		"var x = 1;\nlet y = x;\nfunction f() {}\nfunction f(a) { return a; }",
+	)
+	writeBoundFile(
+		w,
+		"external-exports",
+		"export var x = 1;\nexport function f() {}",
+	)
+	writeBoundFile(w, "duplicate-var-let", "var x = 1;\nlet x = 2;")
+	writeBoundFile(w, "duplicate-let-let", "let a = 1;\nlet a = 2;")
+	writeBoundFile(w, "function-first-conflict", "let f = 1;\nfunction f() {}")
 }
