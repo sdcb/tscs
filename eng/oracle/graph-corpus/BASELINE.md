@@ -60,3 +60,30 @@ This harness compares the source-loading Program stage. It does not compare
 binding, checker diagnostics, emit, or incremental updates. Both probes run the
 loader single-threaded to keep task collection deterministic while preserving
 the upstream processedFiles order.
+
+## Optional full-program binding result
+
+The explicit -Bind mode was run after the strict graph comparison passed. It
+selected every file in the real Program snapshot, including project sources,
+resolved node_modules declarations, and Bundled standard-library files, and
+bound each file through the reused bind-corpus Go/C# probes.
+
+Reproduce:
+
+    pwsh eng/oracle/graph-corpus/run-graph-corpus.ps1 -Bind -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>' -Upstream .reference/TypeScript/tsc/internal
+
+| Corpus | Files | Project/external files | Bundled lib files | Go bound | C# bound | Exact pass | Explicit gaps | Unexpected | Nodes | Symbol tables | Symbols | Bind diagnostics |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vue | 307 | 259 | 48 | 307 | 307 | 307 | 0 | 0 | 470271 | 24483 | 84318 | 0 |
+| hono | 331 | 266 | 65 | 331 | 331 | 331 | 0 | 0 | 375626 | 24952 | 78263 | 0 |
+
+All 638 file outcomes passed strict node binding, symbol-table, symbol record,
+and bind-diagnostic comparison. There were no timeouts, crashes, protocol
+failures, mismatches, skipped files, or explicit C# binding gaps on the locked
+corpora. Both real binders produced zero bind diagnostics for these files, and
+the compared diagnostics arrays matched exactly.
+
+Production gaps recorded by this run: none. The wrapper still classifies and
+records any future C# NotSupportedException at stage bind as an explicit gap
+instead of skipping it. Checker state, cross-file type-checking, emit, and
+incremental updates remain outside this optional binding mode.

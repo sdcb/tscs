@@ -91,3 +91,10 @@ diagnostics, processed source file order, path keys, script kinds, library
 classification, and every module resolution result. Direct checks cover cycle
 components, dependency order, path and package deduplication, bundled resources,
 noResolve, config diagnostics, and explicit stage failures.
+
+The locked graph-corpus harness in eng/oracle/graph-corpus keeps the strict
+source-loading comparison as its default mode. Its explicit -Bind option
+reuses the existing bind-corpus probes to bind every file in the verified
+Program file list and compare per-file symbol tables and bind diagnostics.
+ProgramGraph itself remains the source-loading stage and does not invoke the
+binder.

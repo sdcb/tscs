@@ -44,3 +44,7 @@ Run from the repository root with the cached offline Go 1.27.4 toolchain:
 
 The verifier sets GOWORK=off, GOPROXY=off, and GOSUMDB=off and never modifies the
 upstream tree.
+
+The separate locked graph-corpus harness in eng/oracle/graph-corpus keeps this
+graph comparison strict by default and adds an explicit optional -Bind mode for
+per-file binding differentials over the complete real Program file set.

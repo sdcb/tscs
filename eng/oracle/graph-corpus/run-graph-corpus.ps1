@@ -12,6 +12,9 @@ param(
     [string]$ReportDir = '',
     [int]$MaxDiffs = 20,
     [int]$TimeoutSeconds = 180,
+    [switch]$Bind,
+    [int]$BindTimeoutSeconds = 30,
+    [int]$BindMaxFieldDiffs = 20,
     [switch]$SkipManifestCheck,
     [switch]$SkipBuild
 )
@@ -72,25 +75,26 @@ $csProbeDir = Join-Path $graphCorpusRoot 'GraphCorpusProbe/bin/Release/net11.0'
 $csAppHost = Join-Path $csProbeDir ('GraphCorpusProbe' + $exeSuffix)
 $csDll = Join-Path $csProbeDir 'GraphCorpusProbe.dll'
 
-if (-not $SkipBuild) {
-    if (-not $Upstream) {
-        $siblingUpstream = Join-Path $repoRoot '../upstream/tsc'
-        if (Test-Path -LiteralPath $siblingUpstream -PathType Container) {
-            $Upstream = $siblingUpstream
-        }
-        else {
-            $Upstream = Get-DefaultUpstream
-        }
-    }
-    $resolvedUpstream = Resolve-UserPath $Upstream
-    $upstreamLeaf = [System.IO.Path]::GetFileName($resolvedUpstream.TrimEnd('\', '/'))
-    $upstreamPath = if ($upstreamLeaf -ieq 'internal' -and
-        (Test-Path -LiteralPath (Join-Path $resolvedUpstream 'compiler/fileloader.go') -PathType Leaf)) {
-        [System.IO.Path]::GetFullPath((Join-Path $resolvedUpstream '..'))
+if (-not $Upstream) {
+    $siblingUpstream = Join-Path $repoRoot '../upstream/tsc'
+    if (Test-Path -LiteralPath $siblingUpstream -PathType Container) {
+        $Upstream = $siblingUpstream
     }
     else {
-        $resolvedUpstream
+        $Upstream = Get-DefaultUpstream
     }
+}
+$resolvedUpstream = Resolve-UserPath $Upstream
+$upstreamLeaf = [System.IO.Path]::GetFileName($resolvedUpstream.TrimEnd('\', '/'))
+$upstreamPath = if ($upstreamLeaf -ieq 'internal' -and
+    (Test-Path -LiteralPath (Join-Path $resolvedUpstream 'compiler/fileloader.go') -PathType Leaf)) {
+    [System.IO.Path]::GetFullPath((Join-Path $resolvedUpstream '..'))
+}
+else {
+    $resolvedUpstream
+}
+
+if (-not $SkipBuild) {
     & (Join-Path $oracleRoot 'scripts/verify-upstream.ps1') -Upstream $upstreamPath -Quiet
 
     $goInfo = Get-Go127 -Explicit $Go
@@ -208,4 +212,21 @@ foreach ($label in $selectedLabels) {
 
 [string[]]$nativeArguments = $runArguments.ToArray()
 & $coordinator @nativeArguments
+$graphExitCode = $LASTEXITCODE
+if ($graphExitCode -ne 0 -or -not $Bind) {
+    exit $graphExitCode
+}
+
+$bindArguments = @{
+    Corpus = $Corpus
+    Upstream = $upstreamPath
+    Go = $Go
+    ReportDir = $reportRoot
+    TimeoutSeconds = $BindTimeoutSeconds
+    MaxFieldDiffs = $BindMaxFieldDiffs
+    SkipBuild = [bool]$SkipBuild
+}
+if ($roots.ContainsKey('vue')) { $bindArguments.VueRoot = $roots['vue'] }
+if ($roots.ContainsKey('hono')) { $bindArguments.HonoRoot = $roots['hono'] }
+& (Join-Path $graphCorpusRoot 'run-graph-bind.ps1') @bindArguments
 exit $LASTEXITCODE

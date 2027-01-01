@@ -69,3 +69,54 @@ upstream checkout. It never modifies the upstream tree.
 The harness records explicit probe failures with ok=false and errorKind instead
 of manufacturing a passing snapshot. See BASELINE.md for the observed locked
 corpus results and the first repaired gap.
+
+## Optional full-program binding differential
+
+Pass -Bind to run an explicit second phase after the unchanged strict graph
+comparison succeeds:
+
+    pwsh eng/oracle/graph-corpus/run-graph-corpus.ps1 -Bind -VueRoot '<vue-work-root>' -HonoRoot '<hono-work-root>' -Upstream .reference/TypeScript/tsc/internal
+
+Without -Bind, the runner performs only the original graph snapshot comparison
+and exits with the graph coordinator status. With -Bind, the runner:
+
+- reads the exact ordered file list from the successful Go Program graph
+  snapshot and verifies it against the C# graph snapshot;
+- maps <ROOT>/... entries to the locked project trees (including resolved
+  external package declarations) and bundled:///libs/... entries to the
+  read-only upstream bundled library files;
+- hashes every mapped file into two exact SHA256 manifests per corpus, one for
+  project/external files and one for bundled standard-library files;
+- builds the existing eng/oracle/bind-corpus Go probe, C# probe, and
+  diff-binder coordinator from their unchanged sources, redirecting all build
+  output into eng/oracle/graph-corpus/bin and .scratch;
+- runs the reused bind-corpus coordinator over every manifest entry and writes
+  per-file JSON Lines results plus aggregate summaries.
+
+Each binding outcome compares binding success, per-file symbol counts, global
+exports, every node binding slot/link, all local/module/member/export symbol
+tables in entry order, symbol flags/names/declarations/parents/table links, and
+bind diagnostics including arguments, chains, and related information. The
+runner requires one outcome for every graph file and rejects missing or
+duplicate outcomes, so no file is skipped.
+
+Outputs in the report directory:
+
+- <label>.bind.jsonl: one full bind-corpus outcome per file;
+- <label>.bind-coordinator-summary.json: the reused coordinator summary;
+- <label>.bind-summary.json: graph-corpus classification with exact counts and
+  grouped production gaps;
+- bind-summary.json: combined result for all selected corpora.
+
+An exact match is status pass. A C# NotSupportedException reported by the real
+binder probe at stage bind is recorded as an explicit production gap with its
+class, error type, message, and count; it is never reported as a pass or
+omitted. Go failures, transport failures (timeout, crash, protocol), mismatches,
+and other C# exceptions are unexpected failures and make the optional mode exit
+nonzero. With zero unexpected failures, the mode returns zero even when
+explicit gaps are recorded, while preserving the gap counts in the summary.
+
+The reused bind-corpus probe parses and binds each selected physical file
+through the real parser and BindSourceFile entry. The file set and contents come
+from the actual Go/C# Program graph snapshots; checker state, cross-file
+type-checking, and emit remain outside this mode.
