@@ -9,7 +9,7 @@ deterministic JSON files by default:
   manifest (raw file SHA-256, declaration lines, imports, and status for each record).
 - `upstream.lock.json`: the compact committed summary (upstream revision, aggregate source
   hash and statistics, and per-package hash, status, file/function/method counts and
-  internal dependency count).
+  production-code counts, lines, internal dependency count).
 
 The inventory covers `.go` files only. Non-Go fixtures and assets remain covered by the
 upstream commit recorded in the lock.
@@ -50,6 +50,11 @@ ignored generator packages. Package statistics distinguish test files (`_test.go
 generated files (the standard `// Code generated ... DO NOT EDIT.` header), build-ignored
 files (`//go:build ignore`), and production files (neither test nor build-ignored). Function
 counts cover top-level function declarations and methods; function literals are excluded.
+`productionCodeFiles`, `productionLines`, `productionFunctions`,
+`productionFunctionDeclarations`, `productionMethods`, and `productionExportedFunctions`
+cover only non-test, non-build-ignored, non-generated source. `productionFunctions` includes
+methods, while the other two fields split free functions from methods. Platform build
+constraints other than `ignore` remain production source.
 
 Package dependencies aggregate imports across all package files and split them into
 `internal` (relative package IDs), `module` (other imports in this Go module), `external`,
@@ -57,7 +62,8 @@ and `standardLibrary` (using the Go convention that a dot in the first path segm
 a non-standard import; cgo's `C` is grouped with toolchain imports). Self-imports are kept
 in per-file `imports` and omitted from package dependency edges. Full dependency lists and
 all remaining package statistics live in the detailed manifest; the lock only carries the
-internal dependency count per package.
+internal dependency count plus compact production-code file, line, function, declaration,
+and method counts per package.
 
 `sha256` on each file hashes its raw bytes. Each package `sourceHash` and the upstream
 `sourceHash` hash the sorted sequence of `UTF-8(path) + NUL + lowercase-file-sha256 + LF`

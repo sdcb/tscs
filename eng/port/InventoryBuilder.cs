@@ -617,6 +617,16 @@ internal static class InventoryBuilder
             {
                 stats.TestFileFunctions += file.Functions.Count;
             }
+
+            if (!file.Test && !file.Generated && !file.BuildIgnored)
+            {
+                stats.ProductionCodeFiles++;
+                stats.ProductionLines += file.Lines;
+                stats.ProductionFunctions += file.Functions.Count;
+                stats.ProductionFunctionDeclarations += file.Functions.Count(function => function.Kind == "function");
+                stats.ProductionMethods += file.Functions.Count(function => function.Kind == "method");
+                stats.ProductionExportedFunctions += file.Functions.Count(function => function.Exported);
+            }
         }
 
         return stats;
@@ -630,15 +640,21 @@ internal static class InventoryBuilder
             var stats = package.Stats;
             totals.Files += stats.Files;
             totals.ProductionFiles += stats.ProductionFiles;
+            totals.ProductionCodeFiles += stats.ProductionCodeFiles;
             totals.TestFiles += stats.TestFiles;
             totals.GeneratedFiles += stats.GeneratedFiles;
             totals.BuildIgnoredFiles += stats.BuildIgnoredFiles;
             totals.Bytes += stats.Bytes;
             totals.Lines += stats.Lines;
+            totals.ProductionLines += stats.ProductionLines;
             totals.Functions += stats.Functions;
             totals.FunctionDeclarations += stats.FunctionDeclarations;
             totals.Methods += stats.Methods;
+            totals.ProductionFunctions += stats.ProductionFunctions;
+            totals.ProductionFunctionDeclarations += stats.ProductionFunctionDeclarations;
+            totals.ProductionMethods += stats.ProductionMethods;
             totals.ExportedFunctions += stats.ExportedFunctions;
+            totals.ProductionExportedFunctions += stats.ProductionExportedFunctions;
             totals.TestFileFunctions += stats.TestFileFunctions;
             totals.InternalDependencyEdges += package.Dependencies.Internal.Count;
         }
@@ -664,6 +680,11 @@ internal static class InventoryBuilder
         Functions = package.Stats.Functions,
         Methods = package.Stats.Methods,
         InternalDependencyCount = package.Dependencies.Internal.Count,
+        ProductionCodeFiles = package.Stats.ProductionCodeFiles,
+        ProductionLines = package.Stats.ProductionLines,
+        ProductionFunctions = package.Stats.ProductionFunctions,
+        ProductionFunctionDeclarations = package.Stats.ProductionFunctionDeclarations,
+        ProductionMethods = package.Stats.ProductionMethods,
     };
 
     private static string FunctionKey(FunctionInventory function) =>

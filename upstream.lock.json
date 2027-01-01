@@ -13,15 +13,21 @@
       "packages": 104,
       "files": 5215,
       "productionFiles": 568,
+      "productionCodeFiles": 534,
       "testFiles": 4644,
       "generatedFiles": 35,
       "buildIgnoredFiles": 3,
       "bytes": 29397786,
       "lines": 1197606,
+      "productionLines": 281636,
       "functions": 22610,
       "functionDeclarations": 10999,
       "methods": 11611,
+      "productionFunctions": 13331,
+      "productionFunctionDeclarations": 4085,
+      "productionMethods": 9246,
       "exportedFunctions": 13422,
+      "productionExportedFunctions": 4621,
       "testFileFunctions": 6925,
       "internalDependencyEdges": 955
     }
@@ -42,7 +48,12 @@
         "files": 28,
         "functions": 560,
         "methods": 349,
-        "internalDependencyCount": 46
+        "internalDependencyCount": 46,
+        "productionCodeFiles": 7,
+        "productionLines": 10328,
+        "productionFunctions": 405,
+        "productionFunctionDeclarations": 65,
+        "productionMethods": 340
       },
       {
         "id": "api/encoder",
@@ -51,7 +62,12 @@
         "files": 8,
         "functions": 121,
         "methods": 32,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 3,
+        "productionLines": 1548,
+        "productionFunctions": 72,
+        "productionFunctionDeclarations": 43,
+        "productionMethods": 29
       },
       {
         "id": "api/requestfilesystem",
@@ -60,7 +76,12 @@
         "files": 7,
         "functions": 214,
         "methods": 65,
-        "internalDependencyCount": 9
+        "internalDependencyCount": 9,
+        "productionCodeFiles": 3,
+        "productionLines": 1258,
+        "productionFunctions": 75,
+        "productionFunctionDeclarations": 13,
+        "productionMethods": 62
       },
       {
         "id": "api/wasmreactor",
@@ -69,7 +90,12 @@
         "files": 3,
         "functions": 37,
         "methods": 33,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 2,
+        "productionLines": 450,
+        "productionFunctions": 35,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 33
       },
       {
         "id": "ast",
@@ -78,7 +104,12 @@
         "files": 28,
         "functions": 2312,
         "methods": 1534,
-        "internalDependencyCount": 13
+        "internalDependencyCount": 13,
+        "productionCodeFiles": 18,
+        "productionLines": 10718,
+        "productionFunctions": 860,
+        "productionFunctionDeclarations": 506,
+        "productionMethods": 354
       },
       {
         "id": "astnav",
@@ -87,7 +118,12 @@
         "files": 3,
         "functions": 37,
         "methods": 0,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 1,
+        "productionLines": 859,
+        "productionFunctions": 21,
+        "productionFunctionDeclarations": 21,
+        "productionMethods": 0
       },
       {
         "id": "binder",
@@ -96,7 +132,12 @@
         "files": 4,
         "functions": 197,
         "methods": 159,
-        "internalDependencyCount": 10
+        "internalDependencyCount": 10,
+        "productionCodeFiles": 3,
+        "productionLines": 3588,
+        "productionFunctions": 196,
+        "productionFunctionDeclarations": 37,
+        "productionMethods": 159
       },
       {
         "id": "bundled",
@@ -105,7 +146,12 @@
         "files": 7,
         "functions": 35,
         "methods": 19,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 3,
+        "productionLines": 279,
+        "productionFunctions": 28,
+        "productionFunctionDeclarations": 9,
+        "productionMethods": 19
       },
       {
         "id": "checker",
@@ -114,7 +160,12 @@
         "files": 30,
         "functions": 3050,
         "methods": 2621,
-        "internalDependencyCount": 28
+        "internalDependencyCount": 28,
+        "productionCodeFiles": 26,
+        "productionLines": 62759,
+        "productionFunctions": 3013,
+        "productionFunctionDeclarations": 393,
+        "productionMethods": 2620
       },
       {
         "id": "collections",
@@ -123,7 +174,12 @@
         "files": 10,
         "functions": 98,
         "methods": 74,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 7,
+        "productionLines": 857,
+        "productionFunctions": 85,
+        "productionFunctionDeclarations": 11,
+        "productionMethods": 74
       },
       {
         "id": "compiler",
@@ -132,7 +188,12 @@
         "files": 19,
         "functions": 429,
         "methods": 315,
-        "internalDependencyCount": 38
+        "internalDependencyCount": 38,
+        "productionCodeFiles": 14,
+        "productionLines": 7295,
+        "productionFunctions": 370,
+        "productionFunctionDeclarations": 64,
+        "productionMethods": 306
       },
       {
         "id": "contentmapper",
@@ -141,7 +202,12 @@
         "files": 8,
         "functions": 144,
         "methods": 85,
-        "internalDependencyCount": 12
+        "internalDependencyCount": 12,
+        "productionCodeFiles": 5,
+        "productionLines": 1970,
+        "productionFunctions": 87,
+        "productionFunctionDeclarations": 23,
+        "productionMethods": 64
       },
       {
         "id": "core",
@@ -150,7 +216,12 @@
         "files": 30,
         "functions": 197,
         "methods": 93,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 20,
+        "productionLines": 2215,
+        "productionFunctions": 177,
+        "productionFunctionDeclarations": 93,
+        "productionMethods": 84
       },
       {
         "id": "debug",
@@ -159,7 +230,12 @@
         "files": 2,
         "functions": 19,
         "methods": 2,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 1,
+        "productionLines": 61,
+        "productionFunctions": 5,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 0
       },
       {
         "id": "diagnostics",
@@ -168,7 +244,12 @@
         "files": 7,
         "functions": 34,
         "methods": 10,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 2,
+        "productionLines": 177,
+        "productionFunctions": 15,
+        "productionFunctionDeclarations": 6,
+        "productionMethods": 9
       },
       {
         "id": "diagnosticwriter",
@@ -177,7 +258,12 @@
         "files": 1,
         "functions": 41,
         "methods": 14,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 1,
+        "productionLines": 615,
+        "productionFunctions": 41,
+        "productionFunctionDeclarations": 27,
+        "productionMethods": 14
       },
       {
         "id": "evaluator",
@@ -186,7 +272,12 @@
         "files": 1,
         "functions": 5,
         "methods": 0,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 1,
+        "productionLines": 168,
+        "productionFunctions": 5,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 0
       },
       {
         "id": "execute",
@@ -195,7 +286,12 @@
         "files": 2,
         "functions": 34,
         "methods": 20,
-        "internalDependencyCount": 23
+        "internalDependencyCount": 23,
+        "productionCodeFiles": 2,
+        "productionLines": 1288,
+        "productionFunctions": 34,
+        "productionFunctionDeclarations": 14,
+        "productionMethods": 20
       },
       {
         "id": "execute/build",
@@ -204,7 +300,12 @@
         "files": 10,
         "functions": 123,
         "methods": 110,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 6,
+        "productionLines": 2544,
+        "productionFunctions": 99,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 97
       },
       {
         "id": "execute/incremental",
@@ -213,7 +314,12 @@
         "files": 16,
         "functions": 223,
         "methods": 158,
-        "internalDependencyCount": 19
+        "internalDependencyCount": 19,
+        "productionCodeFiles": 11,
+        "productionLines": 3711,
+        "productionFunctions": 188,
+        "productionFunctionDeclarations": 38,
+        "productionMethods": 150
       },
       {
         "id": "execute/tsc",
@@ -222,7 +328,12 @@
         "files": 9,
         "functions": 81,
         "methods": 35,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 7,
+        "productionLines": 1365,
+        "productionFunctions": 50,
+        "productionFunctionDeclarations": 38,
+        "productionMethods": 12
       },
       {
         "id": "execute/tsctests",
@@ -231,7 +342,12 @@
         "files": 14,
         "functions": 243,
         "methods": 95,
-        "internalDependencyCount": 24
+        "internalDependencyCount": 24,
+        "productionCodeFiles": 5,
+        "productionLines": 1602,
+        "productionFunctions": 97,
+        "productionFunctionDeclarations": 12,
+        "productionMethods": 85
       },
       {
         "id": "execute/watchmanager",
@@ -240,7 +356,12 @@
         "files": 3,
         "functions": 40,
         "methods": 23,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 2,
+        "productionLines": 514,
+        "productionFunctions": 27,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 22
       },
       {
         "id": "format",
@@ -249,7 +370,12 @@
         "files": 15,
         "functions": 248,
         "methods": 58,
-        "internalDependencyCount": 11
+        "internalDependencyCount": 11,
+        "productionCodeFiles": 10,
+        "productionLines": 4272,
+        "productionFunctions": 236,
+        "productionFunctionDeclarations": 178,
+        "productionMethods": 58
       },
       {
         "id": "fourslash",
@@ -258,7 +384,12 @@
         "files": 6,
         "functions": 310,
         "methods": 240,
-        "internalDependencyCount": 30
+        "internalDependencyCount": 30,
+        "productionCodeFiles": 5,
+        "productionLines": 8051,
+        "productionFunctions": 308,
+        "productionFunctionDeclarations": 68,
+        "productionMethods": 240
       },
       {
         "id": "fourslash/tests",
@@ -267,7 +398,12 @@
         "files": 4398,
         "functions": 4659,
         "methods": 0,
-        "internalDependencyCount": 13
+        "internalDependencyCount": 13,
+        "productionCodeFiles": 0,
+        "productionLines": 0,
+        "productionFunctions": 0,
+        "productionFunctionDeclarations": 0,
+        "productionMethods": 0
       },
       {
         "id": "fourslash/tests/util",
@@ -276,7 +412,12 @@
         "files": 1,
         "functions": 10,
         "methods": 0,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 1,
+        "productionLines": 1580,
+        "productionFunctions": 10,
+        "productionFunctionDeclarations": 10,
+        "productionMethods": 0
       },
       {
         "id": "fswatch",
@@ -285,7 +426,12 @@
         "files": 32,
         "functions": 516,
         "methods": 206,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 21,
+        "productionLines": 5885,
+        "productionFunctions": 264,
+        "productionFunctionDeclarations": 99,
+        "productionMethods": 165
       },
       {
         "id": "glob",
@@ -294,7 +440,12 @@
         "files": 2,
         "functions": 17,
         "methods": 10,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 353,
+        "productionFunctions": 15,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 10
       },
       {
         "id": "ipc",
@@ -303,7 +454,12 @@
         "files": 14,
         "functions": 100,
         "methods": 61,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 9,
+        "productionLines": 1092,
+        "productionFunctions": 51,
+        "productionFunctionDeclarations": 19,
+        "productionMethods": 32
       },
       {
         "id": "jsnum",
@@ -312,7 +468,12 @@
         "files": 7,
         "functions": 73,
         "methods": 21,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 3,
+        "productionLines": 626,
+        "productionFunctions": 41,
+        "productionFunctionDeclarations": 20,
+        "productionMethods": 21
       },
       {
         "id": "json",
@@ -321,7 +482,12 @@
         "files": 1,
         "functions": 12,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 99,
+        "productionFunctions": 12,
+        "productionFunctionDeclarations": 12,
+        "productionMethods": 0
       },
       {
         "id": "jsonrpc",
@@ -330,7 +496,12 @@
         "files": 2,
         "functions": 20,
         "methods": 15,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 2,
+        "productionLines": 287,
+        "productionFunctions": 20,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 15
       },
       {
         "id": "locale",
@@ -339,7 +510,12 @@
         "files": 1,
         "functions": 5,
         "methods": 1,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 40,
+        "productionFunctions": 5,
+        "productionFunctionDeclarations": 4,
+        "productionMethods": 1
       },
       {
         "id": "ls",
@@ -348,7 +524,12 @@
         "files": 44,
         "functions": 1074,
         "methods": 395,
-        "internalDependencyCount": 37
+        "internalDependencyCount": 37,
+        "productionCodeFiles": 39,
+        "productionLines": 31616,
+        "productionFunctions": 1053,
+        "productionFunctionDeclarations": 669,
+        "productionMethods": 384
       },
       {
         "id": "ls/autoimport",
@@ -357,7 +538,12 @@
         "files": 17,
         "functions": 215,
         "methods": 126,
-        "internalDependencyCount": 37
+        "internalDependencyCount": 37,
+        "productionCodeFiles": 10,
+        "productionLines": 5474,
+        "productionFunctions": 190,
+        "productionFunctionDeclarations": 72,
+        "productionMethods": 118
       },
       {
         "id": "ls/change",
@@ -366,7 +552,12 @@
         "files": 4,
         "functions": 69,
         "methods": 48,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 3,
+        "productionLines": 1598,
+        "productionFunctions": 68,
+        "productionFunctionDeclarations": 20,
+        "productionMethods": 48
       },
       {
         "id": "ls/lsconv",
@@ -375,7 +566,12 @@
         "files": 3,
         "functions": 53,
         "methods": 29,
-        "internalDependencyCount": 13
+        "internalDependencyCount": 13,
+        "productionCodeFiles": 2,
+        "productionLines": 701,
+        "productionFunctions": 39,
+        "productionFunctionDeclarations": 15,
+        "productionMethods": 24
       },
       {
         "id": "ls/lsutil",
@@ -384,7 +580,12 @@
         "files": 11,
         "functions": 126,
         "methods": 11,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 8,
+        "productionLines": 2077,
+        "productionFunctions": 90,
+        "productionFunctionDeclarations": 82,
+        "productionMethods": 8
       },
       {
         "id": "lsp",
@@ -393,7 +594,12 @@
         "files": 21,
         "functions": 219,
         "methods": 144,
-        "internalDependencyCount": 30
+        "internalDependencyCount": 30,
+        "productionCodeFiles": 5,
+        "productionLines": 3290,
+        "productionFunctions": 156,
+        "productionFunctionDeclarations": 20,
+        "productionMethods": 136
       },
       {
         "id": "lsp/lsproto",
@@ -402,7 +608,12 @@
         "files": 10,
         "functions": 909,
         "methods": 835,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 5,
+        "productionLines": 1070,
+        "productionFunctions": 63,
+        "productionFunctionDeclarations": 36,
+        "productionMethods": 27
       },
       {
         "id": "lsp/lspwatcher",
@@ -411,7 +622,12 @@
         "files": 2,
         "functions": 49,
         "methods": 21,
-        "internalDependencyCount": 9
+        "internalDependencyCount": 9,
+        "productionCodeFiles": 1,
+        "productionLines": 621,
+        "productionFunctions": 24,
+        "productionFunctionDeclarations": 10,
+        "productionMethods": 14
       },
       {
         "id": "module",
@@ -420,7 +636,12 @@
         "files": 8,
         "functions": 206,
         "methods": 117,
-        "internalDependencyCount": 13
+        "internalDependencyCount": 13,
+        "productionCodeFiles": 5,
+        "productionLines": 3427,
+        "productionFunctions": 154,
+        "productionFunctionDeclarations": 43,
+        "productionMethods": 111
       },
       {
         "id": "modulespecifiers",
@@ -429,7 +650,12 @@
         "files": 6,
         "functions": 82,
         "methods": 17,
-        "internalDependencyCount": 11
+        "internalDependencyCount": 11,
+        "productionCodeFiles": 5,
+        "productionLines": 2345,
+        "productionFunctions": 55,
+        "productionFunctionDeclarations": 55,
+        "productionMethods": 0
       },
       {
         "id": "nativepath",
@@ -438,7 +664,12 @@
         "files": 11,
         "functions": 22,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 7,
+        "productionLines": 312,
+        "productionFunctions": 11,
+        "productionFunctionDeclarations": 11,
+        "productionMethods": 0
       },
       {
         "id": "nodebuilder",
@@ -447,7 +678,12 @@
         "files": 1,
         "functions": 0,
         "methods": 0,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 1,
+        "productionLines": 79,
+        "productionFunctions": 0,
+        "productionFunctionDeclarations": 0,
+        "productionMethods": 0
       },
       {
         "id": "osutil",
@@ -456,7 +692,12 @@
         "files": 5,
         "functions": 8,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 5,
+        "productionLines": 92,
+        "productionFunctions": 8,
+        "productionFunctionDeclarations": 8,
+        "productionMethods": 0
       },
       {
         "id": "outputpaths",
@@ -465,7 +706,12 @@
         "files": 3,
         "functions": 37,
         "methods": 9,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 2,
+        "productionLines": 335,
+        "productionFunctions": 27,
+        "productionFunctionDeclarations": 22,
+        "productionMethods": 5
       },
       {
         "id": "packagejson",
@@ -474,7 +720,12 @@
         "files": 11,
         "functions": 64,
         "methods": 41,
-        "internalDependencyCount": 10
+        "internalDependencyCount": 10,
+        "productionCodeFiles": 6,
+        "productionLines": 739,
+        "productionFunctions": 46,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 41
       },
       {
         "id": "parser",
@@ -483,7 +734,12 @@
         "files": 7,
         "functions": 542,
         "methods": 473,
-        "internalDependencyCount": 13
+        "internalDependencyCount": 13,
+        "productionCodeFiles": 6,
+        "productionLines": 9272,
+        "productionFunctions": 525,
+        "productionFunctionDeclarations": 52,
+        "productionMethods": 473
       },
       {
         "id": "pprof",
@@ -492,7 +748,12 @@
         "files": 2,
         "functions": 10,
         "methods": 3,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 1,
+        "productionLines": 201,
+        "productionFunctions": 9,
+        "productionFunctionDeclarations": 6,
+        "productionMethods": 3
       },
       {
         "id": "printer",
@@ -501,7 +762,12 @@
         "files": 20,
         "functions": 887,
         "methods": 702,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 17,
+        "productionLines": 11835,
+        "productionFunctions": 777,
+        "productionFunctionDeclarations": 75,
+        "productionMethods": 702
       },
       {
         "id": "project",
@@ -510,7 +776,12 @@
         "files": 48,
         "functions": 667,
         "methods": 452,
-        "internalDependencyCount": 37
+        "internalDependencyCount": 37,
+        "productionCodeFiles": 23,
+        "productionLines": 10931,
+        "productionFunctions": 512,
+        "productionFunctionDeclarations": 79,
+        "productionMethods": 433
       },
       {
         "id": "project/ata",
@@ -519,7 +790,12 @@
         "files": 9,
         "functions": 32,
         "methods": 14,
-        "internalDependencyCount": 17
+        "internalDependencyCount": 17,
+        "productionCodeFiles": 4,
+        "productionLines": 1451,
+        "productionFunctions": 27,
+        "productionFunctionDeclarations": 13,
+        "productionMethods": 14
       },
       {
         "id": "project/background",
@@ -528,7 +804,12 @@
         "files": 2,
         "functions": 5,
         "methods": 3,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 56,
+        "productionFunctions": 4,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 3
       },
       {
         "id": "project/dirty",
@@ -537,7 +818,12 @@
         "files": 9,
         "functions": 65,
         "methods": 58,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 8,
+        "productionLines": 739,
+        "productionFunctions": 62,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 57
       },
       {
         "id": "project/logging",
@@ -546,7 +832,12 @@
         "files": 4,
         "functions": 36,
         "methods": 28,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 3,
+        "productionLines": 330,
+        "productionFunctions": 34,
+        "productionFunctionDeclarations": 6,
+        "productionMethods": 28
       },
       {
         "id": "pseudochecker",
@@ -555,7 +846,12 @@
         "files": 3,
         "functions": 72,
         "methods": 42,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 3,
+        "productionLines": 1124,
+        "productionFunctions": 72,
+        "productionFunctionDeclarations": 30,
+        "productionMethods": 42
       },
       {
         "id": "repo",
@@ -564,7 +860,12 @@
         "files": 1,
         "functions": 2,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 52,
+        "productionFunctions": 2,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 0
       },
       {
         "id": "scanner",
@@ -573,7 +874,12 @@
         "files": 5,
         "functions": 169,
         "methods": 104,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 4,
+        "productionLines": 4416,
+        "productionFunctions": 161,
+        "productionFunctionDeclarations": 57,
+        "productionMethods": 104
       },
       {
         "id": "semver",
@@ -582,7 +888,12 @@
         "files": 4,
         "functions": 40,
         "methods": 8,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 2,
+        "productionLines": 712,
+        "productionFunctions": 25,
+        "productionFunctionDeclarations": 17,
+        "productionMethods": 8
       },
       {
         "id": "sourcemap",
@@ -591,7 +902,12 @@
         "files": 8,
         "functions": 99,
         "methods": 41,
-        "internalDependencyCount": 6
+        "internalDependencyCount": 6,
+        "productionCodeFiles": 6,
+        "productionLines": 1114,
+        "productionFunctions": 52,
+        "productionFunctionDeclarations": 14,
+        "productionMethods": 38
       },
       {
         "id": "spanmap",
@@ -600,7 +916,12 @@
         "files": 3,
         "functions": 70,
         "methods": 27,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 1,
+        "productionLines": 741,
+        "productionFunctions": 36,
+        "productionFunctionDeclarations": 9,
+        "productionMethods": 27
       },
       {
         "id": "stringutil",
@@ -609,7 +930,12 @@
         "files": 9,
         "functions": 51,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 5,
+        "productionLines": 680,
+        "productionFunctions": 49,
+        "productionFunctionDeclarations": 49,
+        "productionMethods": 0
       },
       {
         "id": "symlinks",
@@ -618,7 +944,12 @@
         "files": 3,
         "functions": 27,
         "methods": 12,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 1,
+        "productionLines": 147,
+        "productionFunctions": 13,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 12
       },
       {
         "id": "testrunner",
@@ -627,7 +958,12 @@
         "files": 11,
         "functions": 44,
         "methods": 20,
-        "internalDependencyCount": 19
+        "internalDependencyCount": 19,
+        "productionCodeFiles": 5,
+        "productionLines": 1210,
+        "productionFunctions": 38,
+        "productionFunctionDeclarations": 18,
+        "productionMethods": 20
       },
       {
         "id": "testutil",
@@ -636,7 +972,12 @@
         "files": 1,
         "functions": 4,
         "methods": 0,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 1,
+        "productionLines": 99,
+        "productionFunctions": 4,
+        "productionFunctionDeclarations": 4,
+        "productionMethods": 0
       },
       {
         "id": "testutil/autoimporttestutil",
@@ -645,7 +986,12 @@
         "files": 1,
         "functions": 52,
         "methods": 45,
-        "internalDependencyCount": 6
+        "internalDependencyCount": 6,
+        "productionCodeFiles": 1,
+        "productionLines": 614,
+        "productionFunctions": 52,
+        "productionFunctionDeclarations": 7,
+        "productionMethods": 45
       },
       {
         "id": "testutil/baseline",
@@ -654,7 +1000,12 @@
         "files": 2,
         "functions": 7,
         "methods": 0,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 2,
+        "productionLines": 190,
+        "productionFunctions": 7,
+        "productionFunctionDeclarations": 7,
+        "productionMethods": 0
       },
       {
         "id": "testutil/contentmappertest",
@@ -663,7 +1014,12 @@
         "files": 21,
         "functions": 54,
         "methods": 31,
-        "internalDependencyCount": 9
+        "internalDependencyCount": 9,
+        "productionCodeFiles": 20,
+        "productionLines": 1451,
+        "productionFunctions": 43,
+        "productionFunctionDeclarations": 19,
+        "productionMethods": 24
       },
       {
         "id": "testutil/emittestutil",
@@ -672,7 +1028,12 @@
         "files": 1,
         "functions": 1,
         "methods": 0,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 1,
+        "productionLines": 29,
+        "productionFunctions": 1,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 0
       },
       {
         "id": "testutil/filefixture",
@@ -681,7 +1042,12 @@
         "files": 1,
         "functions": 10,
         "methods": 8,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 1,
+        "productionLines": 74,
+        "productionFunctions": 10,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 8
       },
       {
         "id": "testutil/fixtures",
@@ -690,7 +1056,12 @@
         "files": 1,
         "functions": 0,
         "methods": 0,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 1,
+        "productionLines": 16,
+        "productionFunctions": 0,
+        "productionFunctionDeclarations": 0,
+        "productionMethods": 0
       },
       {
         "id": "testutil/fsbaselineutil",
@@ -699,7 +1070,12 @@
         "files": 1,
         "functions": 6,
         "methods": 5,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 1,
+        "productionLines": 183,
+        "productionFunctions": 6,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 5
       },
       {
         "id": "testutil/harnessutil",
@@ -708,7 +1084,12 @@
         "files": 5,
         "functions": 111,
         "methods": 53,
-        "internalDependencyCount": 28
+        "internalDependencyCount": 28,
+        "productionCodeFiles": 5,
+        "productionLines": 2655,
+        "productionFunctions": 111,
+        "productionFunctionDeclarations": 58,
+        "productionMethods": 53
       },
       {
         "id": "testutil/jstest",
@@ -717,7 +1098,12 @@
         "files": 1,
         "functions": 5,
         "methods": 0,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 1,
+        "productionLines": 95,
+        "productionFunctions": 5,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 0
       },
       {
         "id": "testutil/lsptestutil",
@@ -726,7 +1112,12 @@
         "files": 1,
         "functions": 15,
         "methods": 13,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 1,
+        "productionLines": 326,
+        "productionFunctions": 15,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 13
       },
       {
         "id": "testutil/parsetestutil",
@@ -735,7 +1126,12 @@
         "files": 1,
         "functions": 5,
         "methods": 0,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 1,
+        "productionLines": 88,
+        "productionFunctions": 5,
+        "productionFunctionDeclarations": 5,
+        "productionMethods": 0
       },
       {
         "id": "testutil/projecttestutil",
@@ -744,7 +1140,12 @@
         "files": 3,
         "functions": 49,
         "methods": 40,
-        "internalDependencyCount": 15
+        "internalDependencyCount": 15,
+        "productionCodeFiles": 1,
+        "productionLines": 330,
+        "productionFunctions": 21,
+        "productionFunctionDeclarations": 9,
+        "productionMethods": 12
       },
       {
         "id": "testutil/race",
@@ -753,7 +1154,12 @@
         "files": 2,
         "functions": 0,
         "methods": 0,
-        "internalDependencyCount": 0
+        "internalDependencyCount": 0,
+        "productionCodeFiles": 2,
+        "productionLines": 14,
+        "productionFunctions": 0,
+        "productionFunctionDeclarations": 0,
+        "productionMethods": 0
       },
       {
         "id": "testutil/stringtestutil",
@@ -762,7 +1168,12 @@
         "files": 1,
         "functions": 1,
         "methods": 0,
-        "internalDependencyCount": 1
+        "internalDependencyCount": 1,
+        "productionCodeFiles": 1,
+        "productionLines": 51,
+        "productionFunctions": 1,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 0
       },
       {
         "id": "testutil/tsbaseline",
@@ -771,7 +1182,12 @@
         "files": 8,
         "functions": 37,
         "methods": 5,
-        "internalDependencyCount": 20
+        "internalDependencyCount": 20,
+        "productionCodeFiles": 8,
+        "productionLines": 1412,
+        "productionFunctions": 37,
+        "productionFunctionDeclarations": 32,
+        "productionMethods": 5
       },
       {
         "id": "tracing",
@@ -780,7 +1196,12 @@
         "files": 2,
         "functions": 27,
         "methods": 14,
-        "internalDependencyCount": 6
+        "internalDependencyCount": 6,
+        "productionCodeFiles": 1,
+        "productionLines": 768,
+        "productionFunctions": 20,
+        "productionFunctionDeclarations": 6,
+        "productionMethods": 14
       },
       {
         "id": "transformers",
@@ -789,7 +1210,12 @@
         "files": 5,
         "functions": 59,
         "methods": 24,
-        "internalDependencyCount": 6
+        "internalDependencyCount": 6,
+        "productionCodeFiles": 5,
+        "productionLines": 1020,
+        "productionFunctions": 59,
+        "productionFunctionDeclarations": 35,
+        "productionMethods": 24
       },
       {
         "id": "transformers/declarations",
@@ -798,7 +1224,12 @@
         "files": 5,
         "functions": 188,
         "methods": 122,
-        "internalDependencyCount": 14
+        "internalDependencyCount": 14,
+        "productionCodeFiles": 5,
+        "productionLines": 4373,
+        "productionFunctions": 188,
+        "productionFunctionDeclarations": 66,
+        "productionMethods": 122
       },
       {
         "id": "transformers/estransforms",
@@ -807,7 +1238,12 @@
         "files": 17,
         "functions": 407,
         "methods": 336,
-        "internalDependencyCount": 8
+        "internalDependencyCount": 8,
+        "productionCodeFiles": 17,
+        "productionLines": 11276,
+        "productionFunctions": 407,
+        "productionFunctionDeclarations": 71,
+        "productionMethods": 336
       },
       {
         "id": "transformers/inliners",
@@ -816,7 +1252,12 @@
         "files": 1,
         "functions": 3,
         "methods": 1,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 1,
+        "productionLines": 102,
+        "productionFunctions": 3,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 1
       },
       {
         "id": "transformers/jsxtransforms",
@@ -825,7 +1266,12 @@
         "files": 1,
         "functions": 48,
         "methods": 38,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 1,
+        "productionLines": 1209,
+        "productionFunctions": 48,
+        "productionFunctionDeclarations": 10,
+        "productionMethods": 38
       },
       {
         "id": "transformers/moduletransforms",
@@ -834,7 +1280,12 @@
         "files": 5,
         "functions": 124,
         "methods": 102,
-        "internalDependencyCount": 10
+        "internalDependencyCount": 10,
+        "productionCodeFiles": 5,
+        "productionLines": 3132,
+        "productionFunctions": 124,
+        "productionFunctionDeclarations": 22,
+        "productionMethods": 102
       },
       {
         "id": "transformers/tstransforms",
@@ -843,7 +1294,12 @@
         "files": 9,
         "functions": 182,
         "methods": 151,
-        "internalDependencyCount": 17
+        "internalDependencyCount": 17,
+        "productionCodeFiles": 7,
+        "productionLines": 3555,
+        "productionFunctions": 142,
+        "productionFunctionDeclarations": 27,
+        "productionMethods": 115
       },
       {
         "id": "transpile",
@@ -852,7 +1308,12 @@
         "files": 5,
         "functions": 12,
         "methods": 5,
-        "internalDependencyCount": 9
+        "internalDependencyCount": 9,
+        "productionCodeFiles": 2,
+        "productionLines": 254,
+        "productionFunctions": 8,
+        "productionFunctionDeclarations": 3,
+        "productionMethods": 5
       },
       {
         "id": "tsoptions",
@@ -861,7 +1322,12 @@
         "files": 31,
         "functions": 340,
         "methods": 93,
-        "internalDependencyCount": 28
+        "internalDependencyCount": 28,
+        "productionCodeFiles": 15,
+        "productionLines": 4786,
+        "productionFunctions": 211,
+        "productionFunctionDeclarations": 124,
+        "productionMethods": 87
       },
       {
         "id": "tsoptions/tsoptionstest",
@@ -870,7 +1336,12 @@
         "files": 2,
         "functions": 4,
         "methods": 0,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 2,
+        "productionLines": 51,
+        "productionFunctions": 4,
+        "productionFunctionDeclarations": 4,
+        "productionMethods": 0
       },
       {
         "id": "tspath",
@@ -879,7 +1350,12 @@
         "files": 19,
         "functions": 375,
         "methods": 133,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 12,
+        "productionLines": 3297,
+        "productionFunctions": 293,
+        "productionFunctionDeclarations": 160,
+        "productionMethods": 133
       },
       {
         "id": "vfs",
@@ -888,7 +1364,12 @@
         "files": 4,
         "functions": 21,
         "methods": 10,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 2,
+        "productionLines": 275,
+        "productionFunctions": 12,
+        "productionFunctionDeclarations": 2,
+        "productionMethods": 10
       },
       {
         "id": "vfs/cachedvfs",
@@ -897,7 +1378,12 @@
         "files": 2,
         "functions": 25,
         "methods": 14,
-        "internalDependencyCount": 5
+        "internalDependencyCount": 5,
+        "productionCodeFiles": 1,
+        "productionLines": 151,
+        "productionFunctions": 15,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 14
       },
       {
         "id": "vfs/internal",
@@ -906,7 +1392,12 @@
         "files": 1,
         "functions": 11,
         "methods": 7,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 1,
+        "productionLines": 183,
+        "productionFunctions": 11,
+        "productionFunctionDeclarations": 4,
+        "productionMethods": 7
       },
       {
         "id": "vfs/iovfs",
@@ -915,7 +1406,12 @@
         "files": 2,
         "functions": 15,
         "methods": 13,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 1,
+        "productionLines": 213,
+        "productionFunctions": 14,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 13
       },
       {
         "id": "vfs/osvfs",
@@ -924,7 +1420,12 @@
         "files": 6,
         "functions": 31,
         "methods": 14,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 3,
+        "productionLines": 305,
+        "productionFunctions": 24,
+        "productionFunctionDeclarations": 10,
+        "productionMethods": 14
       },
       {
         "id": "vfs/trackingvfs",
@@ -933,7 +1434,12 @@
         "files": 1,
         "functions": 11,
         "methods": 11,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 1,
+        "productionLines": 69,
+        "productionFunctions": 11,
+        "productionFunctionDeclarations": 0,
+        "productionMethods": 11
       },
       {
         "id": "vfs/vfsmatch",
@@ -942,7 +1448,12 @@
         "files": 6,
         "functions": 81,
         "methods": 24,
-        "internalDependencyCount": 7
+        "internalDependencyCount": 7,
+        "productionCodeFiles": 2,
+        "productionLines": 925,
+        "productionFunctions": 38,
+        "productionFunctionDeclarations": 17,
+        "productionMethods": 21
       },
       {
         "id": "vfs/vfsmock",
@@ -951,7 +1462,12 @@
         "files": 3,
         "functions": 24,
         "methods": 22,
-        "internalDependencyCount": 3
+        "internalDependencyCount": 3,
+        "productionCodeFiles": 1,
+        "productionLines": 20,
+        "productionFunctions": 1,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 0
       },
       {
         "id": "vfs/vfstest",
@@ -960,7 +1476,12 @@
         "files": 2,
         "functions": 58,
         "methods": 28,
-        "internalDependencyCount": 4
+        "internalDependencyCount": 4,
+        "productionCodeFiles": 1,
+        "productionLines": 680,
+        "productionFunctions": 39,
+        "productionFunctionDeclarations": 11,
+        "productionMethods": 28
       },
       {
         "id": "vfs/wrapvfs",
@@ -969,13 +1490,18 @@
         "files": 1,
         "functions": 12,
         "methods": 11,
-        "internalDependencyCount": 2
+        "internalDependencyCount": 2,
+        "productionCodeFiles": 1,
+        "productionLines": 124,
+        "productionFunctions": 12,
+        "productionFunctionDeclarations": 1,
+        "productionMethods": 11
       }
     ]
   },
   "artifact": {
     "path": "artifacts/upstream-inventory.json",
-    "sha256": "34b703796c0ad23aaeb837a5f83bc230cad7bd0005860bc39be375eb93c9f5cc",
-    "bytes": 9507840
+    "sha256": "b393da10afa07ed63564609ddf6c542517b503b4e224e8c97eeeb22f09ef66da",
+    "bytes": 9531361
   }
 }

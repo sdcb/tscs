@@ -8,15 +8,21 @@ internal sealed class InventoryStats
     public int Packages { get; set; }
     public int Files { get; set; }
     public int ProductionFiles { get; set; }
+    public int ProductionCodeFiles { get; set; }
     public int TestFiles { get; set; }
     public int GeneratedFiles { get; set; }
     public int BuildIgnoredFiles { get; set; }
     public long Bytes { get; set; }
     public long Lines { get; set; }
+    public long ProductionLines { get; set; }
     public int Functions { get; set; }
     public int FunctionDeclarations { get; set; }
     public int Methods { get; set; }
+    public int ProductionFunctions { get; set; }
+    public int ProductionFunctionDeclarations { get; set; }
+    public int ProductionMethods { get; set; }
     public int ExportedFunctions { get; set; }
+    public int ProductionExportedFunctions { get; set; }
     public int TestFileFunctions { get; set; }
     public int InternalDependencyEdges { get; set; }
 }
@@ -25,15 +31,21 @@ internal sealed class PackageStats
 {
     public int Files { get; set; }
     public int ProductionFiles { get; set; }
+    public int ProductionCodeFiles { get; set; }
     public int TestFiles { get; set; }
     public int GeneratedFiles { get; set; }
     public int BuildIgnoredFiles { get; set; }
     public long Bytes { get; set; }
     public long Lines { get; set; }
+    public long ProductionLines { get; set; }
     public int Functions { get; set; }
     public int FunctionDeclarations { get; set; }
     public int Methods { get; set; }
+    public int ProductionFunctions { get; set; }
+    public int ProductionFunctionDeclarations { get; set; }
+    public int ProductionMethods { get; set; }
     public int ExportedFunctions { get; set; }
+    public int ProductionExportedFunctions { get; set; }
     public int TestFileFunctions { get; set; }
 }
 
@@ -67,6 +79,11 @@ internal sealed class LockPackage
     public int Functions { get; set; }
     public int Methods { get; set; }
     public int InternalDependencyCount { get; set; }
+    public int ProductionCodeFiles { get; set; }
+    public long ProductionLines { get; set; }
+    public int ProductionFunctions { get; set; }
+    public int ProductionFunctionDeclarations { get; set; }
+    public int ProductionMethods { get; set; }
 }
 
 internal sealed class LockUpstream

@@ -232,9 +232,12 @@ internal static class Program
                 CultureInfo.InvariantCulture,
                 $"upstream={result.Lock.Upstream.Tag}@{result.Lock.Upstream.Commit} "
                 + $"packages={stats.Packages} files={stats.Files} (production={stats.ProductionFiles}, "
+                + $"productionCode={stats.ProductionCodeFiles}, "
                 + $"test={stats.TestFiles}, generated={stats.GeneratedFiles}, ignored={stats.BuildIgnoredFiles}) "
                 + $"functions={stats.Functions} (declarations={stats.FunctionDeclarations}, "
-                + $"methods={stats.Methods}) bytes={stats.Bytes} lines={stats.Lines} "
+                + $"methods={stats.Methods}) productionFunctions={stats.ProductionFunctions} "
+                + $"(declarations={stats.ProductionFunctionDeclarations}, methods={stats.ProductionMethods}) "
+                + $"bytes={stats.Bytes} lines={stats.Lines} productionLines={stats.ProductionLines} "
                 + $"internalEdges={stats.InternalDependencyEdges}"));
         Console.WriteLine(
             $"sourceHash={result.Lock.Upstream.SourceHash} lock={lockPath} "

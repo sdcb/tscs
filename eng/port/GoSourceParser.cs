@@ -294,6 +294,11 @@ internal static class GoSourceParser
 
     private static bool NeedsSpace(GoToken previous, GoToken current)
     {
+        if (previous.Text == "," && current.Text != "]")
+        {
+            return true;
+        }
+
         var previousWord = previous.Kind == GoTokenKind.Identifier;
         var currentWord = current.Kind == GoTokenKind.Identifier;
         if (previousWord && currentWord)
