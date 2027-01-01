@@ -34,7 +34,8 @@ internal partial class ValueSymbolLinks
     /// <summary>Target symbol for an alias-like value symbol.</summary>
     internal Symbol? Target;
 
-    // TypeMapper is added by the mapper slice.
+    /// <summary>Instantiation mapper for value symbol links.</summary>
+    internal TypeMapper? Mapper;
 
     /// <summary>Lazily allocated extra type links.</summary>
     internal ValueSymbolExtra? Extra;

@@ -29,7 +29,7 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
                 "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, " +
-                "type references, type parameters, guards, and links.");
+                "type references, type parameters, mappers, instantiation, substitutions, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -1242,6 +1242,299 @@ internal static class Program
         if (!DidPanic(() => _ = parameters.GetActualTypeVariable(changedIndexed)))
         {
             throw new InvalidDataException("Reconstructing a changed indexed-access type variable must fail until indexed-access interning exists.");
+        }
+
+        var mapperChecker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        mapperChecker.InitializePrimitiveTypes();
+        Type mapTpA = mapperChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type mapTpB = mapperChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type mapTpC = mapperChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type mapTpThis = mapperChecker.NewTypeParameter(Symbol.NewSymbol());
+        mapTpThis.AsTypeParameter().IsThisTypeData = true;
+
+        TypeMapper simpleMapper = Checker.NewSimpleTypeMapper(mapTpA, mapperChecker.StringType);
+        Emit("mapper.simple.kind", (byte)simpleMapper.Kind());
+        Emit("mapper.simple.mapped", ReferenceEquals(simpleMapper.Map(mapTpA), mapperChecker.StringType));
+        Emit("mapper.simple.unmapped", ReferenceEquals(simpleMapper.Map(mapTpB), mapTpB));
+        Emit("mapper.simple.thisOnlyFalse", simpleMapper.MapsThisOnly());
+        TypeMapper simpleThis = Checker.NewSimpleTypeMapper(mapTpThis, mapperChecker.NumberType);
+        Emit("mapper.simple.thisOnlyTrue", simpleThis.MapsThisOnly());
+
+        TypeMapper arrayMapper = Checker.NewTypeMapper([mapTpA, mapTpB], [mapperChecker.StringType!, mapperChecker.NumberType!]);
+        Emit("mapper.array.kind", (byte)arrayMapper.Kind());
+        Emit("mapper.array.first", ReferenceEquals(arrayMapper.Map(mapTpA), mapperChecker.StringType));
+        Emit("mapper.array.second", ReferenceEquals(arrayMapper.Map(mapTpB), mapperChecker.NumberType));
+        Emit("mapper.array.unmapped", ReferenceEquals(arrayMapper.Map(mapTpC), mapTpC));
+        Emit("mapper.array.thisOnlyFalse", arrayMapper.MapsThisOnly());
+        Emit("mapper.singleFactory.kind", (byte)Checker.NewTypeMapper([mapTpA], [mapperChecker.StringType!]).Kind());
+        Emit("mapper.arrayThisOnly", Checker.NewArrayTypeMapper([mapTpThis], [mapperChecker.NumberType!]).MapsThisOnly());
+
+        TypeMapper arraySingle = Checker.NewArrayToSingleTypeMapper([mapTpA, mapTpB], mapperChecker.UnknownType);
+        Emit("mapper.arrayToSingle.kind", (byte)arraySingle.Kind());
+        Emit("mapper.arrayToSingle.first", ReferenceEquals(arraySingle.Map(mapTpA), mapperChecker.UnknownType));
+        Emit("mapper.arrayToSingle.second", ReferenceEquals(arraySingle.Map(mapTpB), mapperChecker.UnknownType));
+        Emit("mapper.arrayToSingle.unmapped", ReferenceEquals(arraySingle.Map(mapTpC), mapTpC));
+        Emit("mapper.arrayToSingle.thisOnly", Checker.NewArrayToSingleTypeMapper([mapTpThis], mapperChecker.UnknownType).MapsThisOnly());
+
+        int deferredCalls = 0;
+        TypeMapper deferredMapper = Checker.NewDeferredTypeMapper(
+            [mapTpA],
+            new Func<Type?>?[]
+            {
+                () =>
+                {
+                    deferredCalls++;
+                    return mapperChecker.NumberType;
+                },
+            });
+        Emit("mapper.deferred.kind", (byte)deferredMapper.Kind());
+        Emit("mapper.deferred.unmappedNoCall", ReferenceEquals(deferredMapper.Map(mapTpB), mapTpB) && deferredCalls == 0);
+        Emit("mapper.deferred.first", ReferenceEquals(deferredMapper.Map(mapTpA), mapperChecker.NumberType) && deferredCalls == 1);
+        Emit("mapper.deferred.reevaluates", ReferenceEquals(deferredMapper.Map(mapTpA), mapperChecker.NumberType) && deferredCalls == 2);
+        Emit("mapper.deferred.thisOnly", Checker.NewDeferredTypeMapper(
+            [mapTpThis],
+            new Func<Type?>?[] { () => mapperChecker.UnknownType }).MapsThisOnly());
+
+        TypeMapper functionMapper = Checker.NewFunctionTypeMapper(
+            type => ReferenceEquals(type, mapTpA) ? mapperChecker.StringType : type);
+        Emit("mapper.function.kind", (byte)functionMapper.Kind());
+        Emit("mapper.function.mapped", ReferenceEquals(functionMapper.Map(mapTpA), mapperChecker.StringType));
+        Emit("mapper.function.unmapped", ReferenceEquals(functionMapper.Map(mapTpB), mapTpB));
+
+        TypeMapper mapperAB = Checker.NewSimpleTypeMapper(mapTpA, mapTpB);
+        TypeMapper mapperBString = Checker.NewSimpleTypeMapper(mapTpB, mapperChecker.StringType);
+        TypeMapper mergedMapper = Checker.NewMergedTypeMapper(mapperAB, mapperBString);
+        Emit("mapper.merged.kind", (byte)mergedMapper.Kind());
+        Emit("mapper.merged.chain", ReferenceEquals(mergedMapper.Map(mapTpA), mapperChecker.StringType));
+        Emit("mapper.merged.unmapped", ReferenceEquals(mergedMapper.Map(mapTpC), mapTpC));
+        Emit("mapper.merged.thisOnly", mergedMapper.MapsThisOnly());
+        Emit("mapper.mergeNil", ReferenceEquals(Checker.MergeTypeMappers(null, mapperBString), mapperBString));
+
+        Type mapperNumberStringUnion = mapperChecker.GetUnionType([mapperChecker.NumberType!, mapperChecker.StringType!]);
+        TypeMapper mapperAUnion = Checker.NewSimpleTypeMapper(
+            mapTpA,
+            mapperChecker.GetUnionType([mapTpB, mapperChecker.NumberType!]));
+        TypeMapper mapperBStr = Checker.NewSimpleTypeMapper(mapTpB, mapperChecker.StringType);
+        TypeMapper compositeMapper = mapperChecker.CombineTypeMappers(mapperAUnion, mapperBStr)!;
+        Emit("mapper.composite.kind", (byte)compositeMapper.Kind());
+        Emit("mapper.composite.mapped", ReferenceEquals(compositeMapper.Map(mapTpA), mapperNumberStringUnion));
+        Emit("mapper.composite.unmapped", ReferenceEquals(compositeMapper.Map(mapTpC), mapTpC));
+        Emit("mapper.combineNil", ReferenceEquals(mapperChecker.CombineTypeMappers(null, mapperBStr), mapperBStr));
+        Emit("mapper.mapWithComposite.changed", ReferenceEquals(
+            mapperChecker.MapTypeWithCompositeMapper(mapTpA, mapperAUnion, mapperBStr),
+            mapperNumberStringUnion));
+        Emit("mapper.mapWithComposite.unchanged", ReferenceEquals(
+            mapperChecker.MapTypeWithCompositeMapper(mapTpC, mapperAUnion, mapperBStr),
+            mapTpC));
+
+        TypeMapper baseMapper = Checker.NewSimpleTypeMapper(mapTpA, mapTpB);
+        TypeMapper prependedMapper = Checker.PrependTypeMapping(mapTpA, mapTpC, baseMapper);
+        TypeMapper appendedMapper = Checker.AppendTypeMapping(baseMapper, mapTpA, mapTpC);
+        Emit("mapper.prepend.kind", (byte)prependedMapper.Kind());
+        Emit("mapper.prepend.newWins", ReferenceEquals(prependedMapper.Map(mapTpA), mapTpC));
+        Emit("mapper.append.kind", (byte)appendedMapper.Kind());
+        Emit("mapper.append.oldWins", ReferenceEquals(appendedMapper.Map(mapTpA), mapTpB));
+        Emit("mapper.prependNil", Checker.PrependTypeMapping(mapTpA, mapTpC, null).Kind() == TypeMapperKind.Simple);
+        Emit("mapper.appendNil", Checker.AppendTypeMapping(null, mapTpA, mapTpC).Kind() == TypeMapperKind.Simple);
+
+        Type mapTpDistributed = mapperChecker.NewTypeParameter(null);
+        mapTpDistributed.AsTypeParameter().Constraint = mapperChecker.StringType;
+        mapTpDistributed.AsTypeParameter().IsDistributed = true;
+        TypeMapper mapperStringNumber = Checker.NewSimpleTypeMapper(mapperChecker.StringType, mapperChecker.NumberType);
+        Emit("mapper.nonDistributedMapped", ReferenceEquals(
+            Checker.GetMappedType(mapTpDistributed, mapperStringNumber),
+            mapperChecker.NumberType));
+
+        var instChecker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        instChecker.InitializePrimitiveTypes();
+        Type instA = instChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type instB = instChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type instC = instChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type instD = instChecker.NewTypeParameter(Symbol.NewSymbol());
+        Emit("contain.primitive", instChecker.CouldContainTypeVariables(instChecker.StringType!));
+        Emit("contain.typeParameter", instChecker.CouldContainTypeVariables(instA));
+        Type containedUnion = instChecker.GetUnionType([instA, instChecker.NumberType!]);
+        Emit("contain.union", instChecker.CouldContainTypeVariables(containedUnion));
+        Emit("contain.unionCachedFlag",
+            (containedUnion.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) != 0 &&
+            (containedUnion.ObjectFlags() & ObjectFlags.CouldContainTypeVariables) != 0);
+        Type plainUnion = instChecker.GetUnionType([instChecker.StringType!, instChecker.NumberType!]);
+        Emit("contain.plainUnion", instChecker.CouldContainTypeVariables(plainUnion));
+        Emit("contain.plainUnionCachedFlag",
+            (plainUnion.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) != 0 &&
+            (plainUnion.ObjectFlags() & ObjectFlags.CouldContainTypeVariables) == 0);
+        Type containTarget = instChecker.NewObjectType(ObjectFlags.Interface, null);
+        containTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type containRef = instChecker.CreateTypeReference(containTarget, [instA, instChecker.StringType!]);
+        Emit("contain.reference", instChecker.CouldContainTypeVariables(containRef));
+        Type containPlainRef = instChecker.CreateTypeReference(containTarget, [instChecker.StringType!, instChecker.NumberType!]);
+        Emit("contain.plainReference", instChecker.CouldContainTypeVariables(containPlainRef));
+
+        TypeMapper mapperAString = Checker.NewSimpleTypeMapper(instA, instChecker.StringType);
+        TypeMapper mapperABPair = Checker.NewTypeMapper([instA, instB], [instChecker.StringType!, instChecker.NumberType!]);
+        Emit("instantiate.parameter", ReferenceEquals(instChecker.InstantiateType(instA, mapperAString), instChecker.StringType));
+        Emit("instantiate.parameterUnmapped", ReferenceEquals(instChecker.InstantiateType(instB, mapperAString), instB));
+        uint totalBeforePrimitive = instChecker.TotalInstantiationCount;
+        Emit("instantiate.primitive", ReferenceEquals(instChecker.InstantiateType(instChecker.StringType!, mapperAString), instChecker.StringType));
+        Emit("instantiate.primitiveNoCount", instChecker.TotalInstantiationCount == totalBeforePrimitive);
+        Emit("instantiate.noMapper", ReferenceEquals(instChecker.InstantiateType(instA, null), instA));
+
+        Type instantiationTarget = instChecker.NewObjectType(ObjectFlags.Interface, Symbol.NewSymbol());
+        instantiationTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type instantiationInput = instChecker.CreateTypeReference(instantiationTarget, [instA, instB]);
+        Type instantiationResult = instChecker.InstantiateType(instantiationInput, mapperABPair)!;
+        Emit("instantiate.ref.distinct", !ReferenceEquals(instantiationResult, instantiationInput));
+        Emit("instantiate.ref.target", ReferenceEquals(instantiationResult.Target(), instantiationTarget));
+        Emit("instantiate.ref.args0", ReferenceEquals(instChecker.GetTypeArguments(instantiationResult)![0], instChecker.StringType));
+        Emit("instantiate.ref.args1", ReferenceEquals(instChecker.GetTypeArguments(instantiationResult)![1], instChecker.NumberType));
+        Emit("instantiate.ref.originalArgs", ReferenceEquals(instChecker.GetTypeArguments(instantiationInput)![0], instA));
+        Emit("instantiate.ref.repeatIdentity", ReferenceEquals(instChecker.InstantiateType(instantiationInput, mapperABPair), instantiationResult));
+        Emit("instantiate.ref.unchangedIdentity", ReferenceEquals(
+            instChecker.InstantiateType(instantiationInput, Checker.NewSimpleTypeMapper(instC, instChecker.StringType)),
+            instantiationInput));
+
+        Type[] argumentList = [instA, instChecker.StringType!];
+        Type[]? unchangedArguments = instChecker.InstantiateTypes(argumentList, Checker.NewSimpleTypeMapper(instC, instChecker.StringType));
+        Emit("instantiate.list.unchangedSameSlice", ReferenceEquals(unchangedArguments, argumentList));
+        Type[]? changedArguments = instChecker.InstantiateTypes(argumentList, mapperAString);
+        Emit("instantiate.list.changedNewSlice", !ReferenceEquals(changedArguments, argumentList));
+        Emit("instantiate.list.originalUnchanged", ReferenceEquals(argumentList[0], instA) && ReferenceEquals(changedArguments![0], instChecker.StringType));
+        Emit("instantiate.list.nil", instChecker.InstantiateTypes(null, mapperAString) is null);
+        Type[] emptyArguments = [];
+        Type[]? emptyArgumentsResult = instChecker.InstantiateTypes(emptyArguments, mapperAString);
+        Emit("instantiate.list.emptySame", ReferenceEquals(emptyArgumentsResult, emptyArguments) && emptyArgumentsResult!.Length == 0);
+        Symbol instantiationAliasSymbol = Symbol.NewSymbol();
+        var instantiationAliasInput = new TypeAlias(instantiationAliasSymbol, [instA]);
+        TypeAlias? instantiationAlias = instChecker.InstantiateTypeAlias(instantiationAliasInput, mapperAString);
+        Emit("instantiate.alias.symbol", ReferenceEquals(instantiationAlias!.Symbol(), instantiationAliasSymbol));
+        Emit("instantiate.alias.arg", ReferenceEquals(instantiationAlias.TypeArguments()![0], instChecker.StringType));
+        Emit("instantiate.alias.nil", instChecker.InstantiateTypeAlias(null, mapperAString) is null);
+
+        Type stringNumberCore = instChecker.GetUnionType([instChecker.StringType!, instChecker.NumberType!]);
+        Type unionWithVariable = instChecker.GetUnionType([instA, instChecker.NumberType!]);
+        Emit("instantiate.union.changedCore", ReferenceEquals(instChecker.InstantiateType(unionWithVariable, mapperAString), stringNumberCore));
+        Emit("instantiate.union.unchanged", ReferenceEquals(
+            instChecker.InstantiateType(unionWithVariable, Checker.NewSimpleTypeMapper(instC, instChecker.StringType)),
+            unionWithVariable));
+        Type unionAliasInput = instChecker.GetUnionTypeEx([instA, instChecker.NumberType!], UnionReduction.Literal, instantiationAliasInput, null);
+        Type unionAliasResult = instChecker.InstantiateType(unionAliasInput, mapperAString)!;
+        Emit("instantiate.unionAlias.symbol", ReferenceEquals(unionAliasResult.Alias()!.Symbol(), instantiationAliasSymbol));
+        Emit("instantiate.unionAlias.arg", ReferenceEquals(unionAliasResult.Alias()!.TypeArguments()![0], instChecker.StringType));
+        Emit("instantiate.unionAlias.types",
+            unionAliasResult.Types()!.Length == stringNumberCore.Types()!.Length &&
+            ReferenceEquals(unionAliasResult.Types()![0], stringNumberCore.Types()![0]) &&
+            ReferenceEquals(unionAliasResult.Types()![1], stringNumberCore.Types()![1]));
+        Type plainUnionAliasInput = instChecker.GetUnionTypeEx([instChecker.StringType!, instChecker.NumberType!], UnionReduction.Literal, instantiationAliasInput, null);
+        Type plainUnionAliasResult = instChecker.InstantiateType(plainUnionAliasInput, mapperAString)!;
+        Emit("instantiate.unionAliasOnly.distinct", !ReferenceEquals(plainUnionAliasResult, plainUnionAliasInput));
+        Emit("instantiate.unionAliasOnly.symbol", ReferenceEquals(plainUnionAliasResult.Alias()!.Symbol(), instantiationAliasSymbol));
+        Emit("instantiate.unionAliasOnly.arg", ReferenceEquals(plainUnionAliasResult.Alias()!.TypeArguments()![0], instChecker.StringType));
+
+        Type rawValueIntersection = instChecker.NewIntersectionType(ObjectFlags.None, [instA, instChecker.StringType!]);
+        Emit("instantiate.intersection.toLiteral", ReferenceEquals(instChecker.InstantiateType(rawValueIntersection, mapperAString), instChecker.StringType));
+        Emit("instantiate.intersection.unchanged", ReferenceEquals(
+            instChecker.InstantiateType(rawValueIntersection, Checker.NewSimpleTypeMapper(instC, instChecker.StringType)),
+            rawValueIntersection));
+        TypeMapper mapperANumber = Checker.NewSimpleTypeMapper(instA, instChecker.NumberType);
+        Emit("instantiate.intersection.toNever", ReferenceEquals(instChecker.InstantiateType(rawValueIntersection, mapperANumber), instChecker.NeverType));
+
+        Type valueTupleTarget = instChecker.NewObjectType(ObjectFlags.Tuple, null);
+        valueTupleTarget.AsTupleType()!.CombinedFlags = ElementFlags.Required;
+        valueTupleTarget.AsTupleType()!.ElementInfosData = [new TupleElementInfo(ElementFlags.Required)];
+        valueTupleTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type tupleInputRef = instChecker.CreateTypeReference(valueTupleTarget, [instA]);
+        Type tupleResultRef = instChecker.InstantiateType(tupleInputRef, mapperAString)!;
+        Emit("instantiate.tuple.mapped", ReferenceEquals(instChecker.GetTypeArguments(tupleResultRef)![0], instChecker.StringType));
+        Emit("instantiate.tuple.target", ReferenceEquals(tupleResultRef.TargetTupleType(), valueTupleTarget.AsTupleType()));
+
+        Type substitutionAny = instChecker.NewSubstitutionType(instA, instChecker.AnyType!);
+        Emit("instantiate.substitution.any", ReferenceEquals(instChecker.InstantiateType(substitutionAny, mapperAString), instChecker.StringType));
+        Type substitutionUnknown = instChecker.NewSubstitutionType(instA, instChecker.UnknownType!);
+        Emit("instantiate.substitution.unknown", ReferenceEquals(instChecker.InstantiateType(substitutionUnknown, mapperAString), instChecker.StringType));
+        TypeMapper mapperAToB = Checker.NewSimpleTypeMapper(instA, instB);
+        Type substitutionNoInfer = instChecker.NewSubstitutionType(instA, instChecker.UnknownType!);
+        Type? substitutionNoInferResult = instChecker.InstantiateType(substitutionNoInfer, mapperAToB);
+        Type directNoInfer = instChecker.GetOrCreateSubstitutionType(instB, instChecker.UnknownType!);
+        Emit("instantiate.substitution.noInferIdentity", ReferenceEquals(substitutionNoInferResult, directNoInfer));
+        Emit("instantiate.substitution.noInferBase", ReferenceEquals(substitutionNoInferResult!.AsSubstitutionType().BaseType(), instB));
+        Emit("instantiate.substitution.noInferConstraint", ReferenceEquals(substitutionNoInferResult.AsSubstitutionType().SubstConstraint(), instChecker.UnknownType));
+        Type substitutionGeneric = instChecker.NewSubstitutionType(instA, instC);
+        TypeMapper mapperABToCD = Checker.NewTypeMapper([instA, instC], [instB, instD]);
+        Type? substitutionGenericResult = instChecker.InstantiateType(substitutionGeneric, mapperABToCD);
+        Type directGenericSubstitution = instChecker.GetSubstitutionType(instB, instD);
+        Emit("instantiate.substitution.genericIdentity", ReferenceEquals(substitutionGenericResult, directGenericSubstitution));
+        Emit("instantiate.substitution.genericBase", ReferenceEquals(substitutionGenericResult!.AsSubstitutionType().BaseType(), instB));
+        Emit("instantiate.substitution.genericConstraint", ReferenceEquals(substitutionGenericResult.AsSubstitutionType().SubstConstraint(), instD));
+        Emit("substitution.vacuousUnknown", ReferenceEquals(instChecker.GetSubstitutionType(instB, instChecker.UnknownType!), instB));
+        Emit("substitution.vacuousSame", ReferenceEquals(instChecker.GetSubstitutionType(instB, instB), instB));
+        Emit("substitution.vacuousAnyBase", ReferenceEquals(instChecker.GetSubstitutionType(instChecker.AnyType!, instChecker.StringType!), instChecker.AnyType));
+        Emit("substitution.cacheCount", instChecker.SubstitutionTypeCount());
+
+        var instantiationCacheChecker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        instantiationCacheChecker.InitializePrimitiveTypes();
+        Type cacheTp = instantiationCacheChecker.NewTypeParameter(null);
+        Type cacheTarget = instantiationCacheChecker.NewObjectType(ObjectFlags.Interface, null);
+        cacheTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type cacheRef = instantiationCacheChecker.CreateTypeReference(cacheTarget, [cacheTp, cacheTp]);
+        TypeMapper cacheMapper = Checker.NewSimpleTypeMapper(cacheTp, instantiationCacheChecker.StringType);
+        uint counterBefore = instantiationCacheChecker.TotalInstantiationCount;
+        Type cacheResult = instantiationCacheChecker.InstantiateType(cacheRef, cacheMapper)!;
+        Emit("cache.totalDelta", instantiationCacheChecker.TotalInstantiationCount - counterBefore);
+        Emit("cache.resultArgs",
+            ReferenceEquals(instantiationCacheChecker.GetTypeArguments(cacheResult)![0], instantiationCacheChecker.StringType) &&
+            ReferenceEquals(instantiationCacheChecker.GetTypeArguments(cacheResult)![1], instantiationCacheChecker.StringType));
+        uint counterAfterFirst = instantiationCacheChecker.TotalInstantiationCount;
+        _ = instantiationCacheChecker.InstantiateType(cacheRef, cacheMapper);
+        Emit("cache.repeatDelta", instantiationCacheChecker.TotalInstantiationCount - counterAfterFirst);
+        instantiationCacheChecker.ClearActiveMapperCaches();
+        Emit("cache.clearPreservesCount", instantiationCacheChecker.TotalInstantiationCount - counterAfterFirst == 2);
+
+        Type constrainedForMappers = instChecker.NewTypeParameter(Symbol.NewSymbol());
+        constrainedForMappers.AsTypeParameter().Constraint = instChecker.StringType;
+        Type permissiveInstantiation = instChecker.GetPermissiveInstantiation(constrainedForMappers);
+        Emit("instantiate.permissive.wildcard", ReferenceEquals(permissiveInstantiation, instChecker.WildcardType));
+        Emit("instantiate.permissive.cached", ReferenceEquals(instChecker.GetPermissiveInstantiation(constrainedForMappers), permissiveInstantiation));
+        Emit("instantiate.permissive.primitive", ReferenceEquals(instChecker.GetPermissiveInstantiation(instChecker.StringType!), instChecker.StringType));
+        Type restrictiveInstantiation = instChecker.GetRestrictiveInstantiation(constrainedForMappers);
+        Emit("instantiate.restrictive.distinct", !ReferenceEquals(restrictiveInstantiation, constrainedForMappers));
+        Emit("instantiate.restrictive.typeParameter", (restrictiveInstantiation.Flags() & TypeFlags.TypeParameter) != 0);
+        Emit("instantiate.restrictive.symbol", ReferenceEquals(restrictiveInstantiation.Symbol(), constrainedForMappers.Symbol()));
+        Emit("instantiate.restrictive.unconstrained", restrictiveInstantiation.AsTypeParameter().Constraint is null);
+        Emit("instantiate.restrictive.cached", ReferenceEquals(instChecker.GetRestrictiveInstantiation(constrainedForMappers), restrictiveInstantiation));
+        Emit("instantiate.restrictive.resultCached", ReferenceEquals(instChecker.GetRestrictiveInstantiation(restrictiveInstantiation), restrictiveInstantiation));
+        Emit("instantiate.restrictive.baseNil", instChecker.GetBaseConstraintOfType(restrictiveInstantiation) is null);
+        Type unconstrainedForMappers = instChecker.NewTypeParameter(null);
+        Emit("instantiate.restrictive.noConstraint", ReferenceEquals(instChecker.GetRestrictiveInstantiation(unconstrainedForMappers), unconstrainedForMappers));
+        Emit("instantiate.restrictive.primitive", ReferenceEquals(instChecker.GetRestrictiveInstantiation(instChecker.StringType!), instChecker.StringType));
+
+        Type genericUnionCheck = instChecker.GetUnionType([constrainedForMappers, instChecker.StringType!]);
+        Emit("generic.parameter", instChecker.IsGenericType(constrainedForMappers));
+        Emit("generic.string", instChecker.IsGenericType(instChecker.StringType!));
+        Emit("generic.union", instChecker.IsGenericType(genericUnionCheck));
+        Emit("generic.unionComputed",
+            (genericUnionCheck.ObjectFlags() & ObjectFlags.IsGenericTypeComputed) != 0 &&
+            (genericUnionCheck.ObjectFlags() & ObjectFlags.IsGenericType) != 0);
+        Emit("generic.plainUnion", instChecker.IsGenericType(plainUnion));
+        Emit("generic.plainUnionNoFlags",
+            (plainUnion.ObjectFlags() & ObjectFlags.IsGenericTypeComputed) != 0 &&
+            (plainUnion.ObjectFlags() & ObjectFlags.IsGenericType) == 0);
+        Type genericSubstitution = instChecker.NewSubstitutionType(constrainedForMappers, instChecker.StringType!);
+        Emit("generic.substitution", instChecker.IsGenericType(genericSubstitution));
+        Emit("generic.substitutionFlags",
+            (genericSubstitution.ObjectFlags() & ObjectFlags.IsGenericTypeComputed) != 0 &&
+            (genericSubstitution.ObjectFlags() & ObjectFlags.IsGenericType) != 0);
+
+        if (!DidPanic(() => _ = instChecker.InstantiateType(
+                instChecker.NewSubstitutionType(instA, instChecker.StringType!),
+                Checker.NewSimpleTypeMapper(instA, instChecker.NumberType))))
+        {
+            throw new InvalidDataException("Relation-dependent substitution instantiation must fail explicitly.");
+        }
+
+        Type indexForInstantiation = instChecker.NewIndexType(instA, IndexFlags.None);
+        if (!DidPanic(() => _ = instChecker.InstantiateType(indexForInstantiation, mapperAString)))
+        {
+            throw new InvalidDataException("Index type instantiation must fail explicitly until index caching exists.");
         }
 
         return lines;

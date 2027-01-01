@@ -30,7 +30,8 @@ internal partial class ObjectType : StructuredType
     /// <summary>Target of an instantiated type.</summary>
     internal Type? TargetData;
 
-    // TypeMapper is added by the mapper slice.
+    /// <summary>Instantiation mapper for this object type.</summary>
+    internal TypeMapper? Mapper;
 
     /// <summary>Per-origin instantiation cache keyed by serialized type argument IDs.</summary>
     internal Dictionary<CacheHashKey, Type>? Instantiations;
@@ -59,7 +60,8 @@ internal partial class LazyState
     /// <summary>Resolved member layout.</summary>
     internal MemberLayout? Layout;
 
-    // TypeMapper is added by the mapper slice.
+    /// <summary>Instantiation mapper used for lazy members.</summary>
+    internal TypeMapper? Mapper;
 
     /// <summary>Base types used while resolving lazy members.</summary>
     internal Type[]? BaseTypes;
@@ -354,7 +356,8 @@ internal partial class TypeParameter : ConstrainedType
     /// <summary>Target type for an instantiated type parameter.</summary>
     internal Type? TargetData;
 
-    // TypeMapper is added by the mapper slice.
+    /// <summary>Mapper for an instantiated type parameter.</summary>
+    internal TypeMapper? Mapper;
 
     /// <summary>Whether this parameter is the special this type.</summary>
     internal bool IsThisTypeData;
@@ -510,7 +513,11 @@ internal partial class ConditionalType : ConstrainedType
     /// <summary>Resolved constraint of a distributive conditional type.</summary>
     internal Type? ResolvedConstraintOfDistributive;
 
-    // Mapper and combinedMapper are added by the mapper slice.
+    /// <summary>Instantiation mapper.</summary>
+    internal TypeMapper? Mapper;
+
+    /// <summary>Combined mapper used for inferred true-branch checks.</summary>
+    internal TypeMapper? CombinedMapper;
 
     internal ConditionalRoot? Root() => RootData;
 

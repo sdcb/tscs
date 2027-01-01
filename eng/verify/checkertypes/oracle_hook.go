@@ -424,7 +424,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...)
+	return append(append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...), runMapperInstantiationOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -436,6 +436,8 @@ func initializePrimitiveOracle(c *Checker) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -479,6 +481,9 @@ func initializePrimitiveOracle(c *Checker) {
 	c.emptyStringType = c.getStringLiteralType("")
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+	c.restrictiveMapper = newFunctionTypeMapper(c.restrictiveMapperWorker)
+	c.permissiveMapper = newFunctionTypeMapper(c.permissiveMapperWorker)
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
 }
 
 func runPrimitiveTypeOracle() []string {
@@ -1183,6 +1188,264 @@ func runReferenceAndParameterOracle() []string {
 	emit("tp.unionBaseCacheIdentity", uCore.AsUnionType().resolvedBaseConstraint == uCore)
 	indexedUnchanged := p.newIndexedAccessType(p.stringType, p.numberType, AccessFlagsNone)
 	emit("tp.actualIndexedUnchanged", p.getActualTypeVariable(indexedUnchanged) == indexedUnchanged)
+
+	return lines
+}
+
+func runMapperInstantiationOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(c)
+	tpA := c.newTypeParameter(ast.NewSymbol())
+	tpB := c.newTypeParameter(ast.NewSymbol())
+	tpC := c.newTypeParameter(ast.NewSymbol())
+	tpThis := c.newTypeParameter(ast.NewSymbol())
+	tpThis.AsTypeParameter().isThisType = true
+
+	simple := newSimpleTypeMapper(tpA, c.stringType)
+	emit("mapper.simple.kind", uint8(simple.Kind()))
+	emit("mapper.simple.mapped", simple.Map(tpA) == c.stringType)
+	emit("mapper.simple.unmapped", simple.Map(tpB) == tpB)
+	emit("mapper.simple.thisOnlyFalse", simple.MapsThisOnly())
+	simpleThis := newSimpleTypeMapper(tpThis, c.numberType)
+	emit("mapper.simple.thisOnlyTrue", simpleThis.MapsThisOnly())
+
+	arrayMapper := newTypeMapper([]*Type{tpA, tpB}, []*Type{c.stringType, c.numberType})
+	emit("mapper.array.kind", uint8(arrayMapper.Kind()))
+	emit("mapper.array.first", arrayMapper.Map(tpA) == c.stringType)
+	emit("mapper.array.second", arrayMapper.Map(tpB) == c.numberType)
+	emit("mapper.array.unmapped", arrayMapper.Map(tpC) == tpC)
+	emit("mapper.array.thisOnlyFalse", arrayMapper.MapsThisOnly())
+	emit("mapper.singleFactory.kind", uint8(newTypeMapper([]*Type{tpA}, []*Type{c.stringType}).Kind()))
+	emit("mapper.arrayThisOnly", newArrayTypeMapper([]*Type{tpThis}, []*Type{c.numberType}).MapsThisOnly())
+
+	arraySingle := newArrayToSingleTypeMapper([]*Type{tpA, tpB}, c.unknownType)
+	emit("mapper.arrayToSingle.kind", uint8(arraySingle.Kind()))
+	emit("mapper.arrayToSingle.first", arraySingle.Map(tpA) == c.unknownType)
+	emit("mapper.arrayToSingle.second", arraySingle.Map(tpB) == c.unknownType)
+	emit("mapper.arrayToSingle.unmapped", arraySingle.Map(tpC) == tpC)
+	emit("mapper.arrayToSingle.thisOnly", newArrayToSingleTypeMapper([]*Type{tpThis}, c.unknownType).MapsThisOnly())
+
+	deferredCalls := 0
+	deferred := newDeferredTypeMapper([]*Type{tpA}, []func() *Type{
+		func() *Type { deferredCalls++; return c.numberType },
+	})
+	emit("mapper.deferred.kind", uint8(deferred.Kind()))
+	emit("mapper.deferred.unmappedNoCall", deferred.Map(tpB) == tpB && deferredCalls == 0)
+	emit("mapper.deferred.first", deferred.Map(tpA) == c.numberType && deferredCalls == 1)
+	emit("mapper.deferred.reevaluates", deferred.Map(tpA) == c.numberType && deferredCalls == 2)
+	emit("mapper.deferred.thisOnly", newDeferredTypeMapper([]*Type{tpThis}, []func() *Type{func() *Type { return c.unknownType }}).MapsThisOnly())
+
+	functionMapper := newFunctionTypeMapper(func(t *Type) *Type {
+		if t == tpA {
+			return c.stringType
+		}
+		return t
+	})
+	emit("mapper.function.kind", uint8(functionMapper.Kind()))
+	emit("mapper.function.mapped", functionMapper.Map(tpA) == c.stringType)
+	emit("mapper.function.unmapped", functionMapper.Map(tpB) == tpB)
+
+	mAB := newSimpleTypeMapper(tpA, tpB)
+	mBString := newSimpleTypeMapper(tpB, c.stringType)
+	merged := newMergedTypeMapper(mAB, mBString)
+	emit("mapper.merged.kind", uint8(merged.Kind()))
+	emit("mapper.merged.chain", merged.Map(tpA) == c.stringType)
+	emit("mapper.merged.unmapped", merged.Map(tpC) == tpC)
+	emit("mapper.merged.thisOnly", merged.MapsThisOnly())
+	emit("mapper.mergeNil", mergeTypeMappers(nil, mBString) == mBString)
+
+	uNumberString := c.getUnionType([]*Type{c.numberType, c.stringType})
+	mAUnion := newSimpleTypeMapper(tpA, c.getUnionType([]*Type{tpB, c.numberType}))
+	mBStr := newSimpleTypeMapper(tpB, c.stringType)
+	composite := c.combineTypeMappers(mAUnion, mBStr)
+	emit("mapper.composite.kind", uint8(composite.Kind()))
+	emit("mapper.composite.mapped", composite.Map(tpA) == uNumberString)
+	emit("mapper.composite.unmapped", composite.Map(tpC) == tpC)
+	emit("mapper.combineNil", c.combineTypeMappers(nil, mBStr) == mBStr)
+	emit("mapper.mapWithComposite.changed", c.mapTypeWithCompositeMapper(tpA, mAUnion, mBStr) == uNumberString)
+	emit("mapper.mapWithComposite.unchanged", c.mapTypeWithCompositeMapper(tpC, mAUnion, mBStr) == tpC)
+
+	baseMapper := newSimpleTypeMapper(tpA, tpB)
+	prepended := prependTypeMapping(tpA, tpC, baseMapper)
+	appended := appendTypeMapping(baseMapper, tpA, tpC)
+	emit("mapper.prepend.kind", uint8(prepended.Kind()))
+	emit("mapper.prepend.newWins", prepended.Map(tpA) == tpC)
+	emit("mapper.append.kind", uint8(appended.Kind()))
+	emit("mapper.append.oldWins", appended.Map(tpA) == tpB)
+	emit("mapper.prependNil", prependTypeMapping(tpA, tpC, nil).Kind() == TypeMapperKindSimple)
+	emit("mapper.appendNil", appendTypeMapping(nil, tpA, tpC).Kind() == TypeMapperKindSimple)
+
+	tpDistributed := c.newTypeParameter(nil)
+	tpDistributed.AsTypeParameter().constraint = c.stringType
+	tpDistributed.AsTypeParameter().isDistributed = true
+	mStringNumber := newSimpleTypeMapper(c.stringType, c.numberType)
+	emit("mapper.nonDistributedMapped", getMappedType(tpDistributed, mStringNumber) == c.numberType)
+
+	inst := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(inst)
+	iA := inst.newTypeParameter(ast.NewSymbol())
+	iB := inst.newTypeParameter(ast.NewSymbol())
+	iC := inst.newTypeParameter(ast.NewSymbol())
+	iD := inst.newTypeParameter(ast.NewSymbol())
+	emit("contain.primitive", inst.couldContainTypeVariables(inst.stringType))
+	emit("contain.typeParameter", inst.couldContainTypeVariables(iA))
+	uContained := inst.getUnionType([]*Type{iA, inst.numberType})
+	emit("contain.union", inst.couldContainTypeVariables(uContained))
+	emit("contain.unionCachedFlag", uContained.objectFlags&ObjectFlagsCouldContainTypeVariablesComputed != 0 && uContained.objectFlags&ObjectFlagsCouldContainTypeVariables != 0)
+	uPlain := inst.getUnionType([]*Type{inst.stringType, inst.numberType})
+	emit("contain.plainUnion", inst.couldContainTypeVariables(uPlain))
+	emit("contain.plainUnionCachedFlag", uPlain.objectFlags&ObjectFlagsCouldContainTypeVariablesComputed != 0 && uPlain.objectFlags&ObjectFlagsCouldContainTypeVariables == 0)
+	containTarget := inst.newObjectType(ObjectFlagsInterface, nil)
+	containTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	containRef := inst.createTypeReference(containTarget, []*Type{iA, inst.stringType})
+	emit("contain.reference", inst.couldContainTypeVariables(containRef))
+	containPlainRef := inst.createTypeReference(containTarget, []*Type{inst.stringType, inst.numberType})
+	emit("contain.plainReference", inst.couldContainTypeVariables(containPlainRef))
+
+	mAString := newSimpleTypeMapper(iA, inst.stringType)
+	mABPair := newTypeMapper([]*Type{iA, iB}, []*Type{inst.stringType, inst.numberType})
+	emit("instantiate.parameter", inst.instantiateType(iA, mAString) == inst.stringType)
+	emit("instantiate.parameterUnmapped", inst.instantiateType(iB, mAString) == iB)
+	totalBeforePrimitive := inst.TotalInstantiationCount
+	emit("instantiate.primitive", inst.instantiateType(inst.stringType, mAString) == inst.stringType)
+	emit("instantiate.primitiveNoCount", inst.TotalInstantiationCount == totalBeforePrimitive)
+	emit("instantiate.noMapper", inst.instantiateType(iA, nil) == iA)
+
+	refTarget := inst.newObjectType(ObjectFlagsInterface, ast.NewSymbol())
+	refTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	refInput := inst.createTypeReference(refTarget, []*Type{iA, iB})
+	refInst := inst.instantiateType(refInput, mABPair)
+	emit("instantiate.ref.distinct", refInst != refInput)
+	emit("instantiate.ref.target", refInst.Target() == refTarget)
+	emit("instantiate.ref.args0", inst.getTypeArguments(refInst)[0] == inst.stringType)
+	emit("instantiate.ref.args1", inst.getTypeArguments(refInst)[1] == inst.numberType)
+	emit("instantiate.ref.originalArgs", inst.getTypeArguments(refInput)[0] == iA)
+	emit("instantiate.ref.repeatIdentity", inst.instantiateType(refInput, mABPair) == refInst)
+	emit("instantiate.ref.unchangedIdentity", inst.instantiateType(refInput, newSimpleTypeMapper(iC, inst.stringType)) == refInput)
+
+	argsList := []*Type{iA, inst.stringType}
+	argsUnchanged := inst.instantiateTypes(argsList, newSimpleTypeMapper(iC, inst.stringType))
+	emit("instantiate.list.unchangedSameSlice", &argsUnchanged[0] == &argsList[0])
+	argsChanged := inst.instantiateTypes(argsList, mAString)
+	emit("instantiate.list.changedNewSlice", &argsChanged[0] != &argsList[0])
+	emit("instantiate.list.originalUnchanged", argsList[0] == iA && argsChanged[0] == inst.stringType)
+	emit("instantiate.list.nil", inst.instantiateTypes(nil, mAString) == nil)
+	emptyArgs := []*Type{}
+	emptyArgsResult := inst.instantiateTypes(emptyArgs, mAString)
+	emit("instantiate.list.emptySame", emptyArgsResult != nil && len(emptyArgsResult) == 0)
+	aliasSymbol := ast.NewSymbol()
+	aliasInput := &TypeAlias{symbol: aliasSymbol, typeArguments: []*Type{iA}}
+	aliasInst := inst.instantiateTypeAlias(aliasInput, mAString)
+	emit("instantiate.alias.symbol", aliasInst.Symbol() == aliasSymbol)
+	emit("instantiate.alias.arg", aliasInst.TypeArguments()[0] == inst.stringType)
+	emit("instantiate.alias.nil", inst.instantiateTypeAlias(nil, mAString) == nil)
+
+	uStringNumberCore := inst.getUnionType([]*Type{inst.stringType, inst.numberType})
+	unionWithVariable := inst.getUnionType([]*Type{iA, inst.numberType})
+	emit("instantiate.union.changedCore", inst.instantiateType(unionWithVariable, mAString) == uStringNumberCore)
+	emit("instantiate.union.unchanged", inst.instantiateType(unionWithVariable, newSimpleTypeMapper(iC, inst.stringType)) == unionWithVariable)
+	unionAliasInput := inst.getUnionTypeEx([]*Type{iA, inst.numberType}, UnionReductionLiteral, aliasInput, nil)
+	unionAliasInst := inst.instantiateType(unionAliasInput, mAString)
+	emit("instantiate.unionAlias.symbol", unionAliasInst.Alias().Symbol() == aliasSymbol)
+	emit("instantiate.unionAlias.arg", unionAliasInst.Alias().TypeArguments()[0] == inst.stringType)
+	emit("instantiate.unionAlias.types",
+		len(unionAliasInst.Types()) == len(uStringNumberCore.Types()) &&
+			unionAliasInst.Types()[0] == uStringNumberCore.Types()[0] &&
+			unionAliasInst.Types()[1] == uStringNumberCore.Types()[1])
+	plainUnionAliasInput := inst.getUnionTypeEx([]*Type{inst.stringType, inst.numberType}, UnionReductionLiteral, aliasInput, nil)
+	plainUnionAliasInst := inst.instantiateType(plainUnionAliasInput, mAString)
+	emit("instantiate.unionAliasOnly.distinct", plainUnionAliasInst != plainUnionAliasInput)
+	emit("instantiate.unionAliasOnly.symbol", plainUnionAliasInst.Alias().Symbol() == aliasSymbol)
+	emit("instantiate.unionAliasOnly.arg", plainUnionAliasInst.Alias().TypeArguments()[0] == inst.stringType)
+
+	rawIntersection := inst.newIntersectionType(ObjectFlagsNone, []*Type{iA, inst.stringType})
+	emit("instantiate.intersection.toLiteral", inst.instantiateType(rawIntersection, mAString) == inst.stringType)
+	emit("instantiate.intersection.unchanged", inst.instantiateType(rawIntersection, newSimpleTypeMapper(iC, inst.stringType)) == rawIntersection)
+	mANumber := newSimpleTypeMapper(iA, inst.numberType)
+	emit("instantiate.intersection.toNever", inst.instantiateType(rawIntersection, mANumber) == inst.neverType)
+
+	valueTuple := inst.newObjectType(ObjectFlagsTuple, nil)
+	valueTuple.AsTupleType().combinedFlags = ElementFlagsRequired
+	valueTuple.AsTupleType().elementInfos = []TupleElementInfo{{flags: ElementFlagsRequired}}
+	valueTuple.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	tupleInput := inst.createTypeReference(valueTuple, []*Type{iA})
+	tupleInst := inst.instantiateType(tupleInput, mAString)
+	emit("instantiate.tuple.mapped", inst.getTypeArguments(tupleInst)[0] == inst.stringType)
+	emit("instantiate.tuple.target", tupleInst.TargetTupleType() == valueTuple.AsTupleType())
+
+	subAny := inst.newSubstitutionType(iA, inst.anyType)
+	emit("instantiate.substitution.any", inst.instantiateType(subAny, mAString) == inst.stringType)
+	subUnknown := inst.newSubstitutionType(iA, inst.unknownType)
+	emit("instantiate.substitution.unknown", inst.instantiateType(subUnknown, mAString) == inst.stringType)
+	mAToB := newSimpleTypeMapper(iA, iB)
+	subNoInfer := inst.newSubstitutionType(iA, inst.unknownType)
+	subNoInferResult := inst.instantiateType(subNoInfer, mAToB)
+	directNoInfer := inst.getOrCreateSubstitutionType(iB, inst.unknownType)
+	emit("instantiate.substitution.noInferIdentity", subNoInferResult == directNoInfer)
+	emit("instantiate.substitution.noInferBase", subNoInferResult.AsSubstitutionType().BaseType() == iB)
+	emit("instantiate.substitution.noInferConstraint", subNoInferResult.AsSubstitutionType().SubstConstraint() == inst.unknownType)
+	subGeneric := inst.newSubstitutionType(iA, iC)
+	mABToCD := newTypeMapper([]*Type{iA, iC}, []*Type{iB, iD})
+	subGenericResult := inst.instantiateType(subGeneric, mABToCD)
+	directGeneric := inst.getSubstitutionType(iB, iD)
+	emit("instantiate.substitution.genericIdentity", subGenericResult == directGeneric)
+	emit("instantiate.substitution.genericBase", subGenericResult.AsSubstitutionType().BaseType() == iB)
+	emit("instantiate.substitution.genericConstraint", subGenericResult.AsSubstitutionType().SubstConstraint() == iD)
+	emit("substitution.vacuousUnknown", inst.getSubstitutionType(iB, inst.unknownType) == iB)
+	emit("substitution.vacuousSame", inst.getSubstitutionType(iB, iB) == iB)
+	emit("substitution.vacuousAnyBase", inst.getSubstitutionType(inst.anyType, inst.stringType) == inst.anyType)
+	emit("substitution.cacheCount", len(inst.substitutionTypes))
+
+	mapperCacheChecker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(mapperCacheChecker)
+	cTp := mapperCacheChecker.newTypeParameter(nil)
+	cTarget := mapperCacheChecker.newObjectType(ObjectFlagsInterface, nil)
+	cTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+	cRef := mapperCacheChecker.createTypeReference(cTarget, []*Type{cTp, cTp})
+	cMapper := newSimpleTypeMapper(cTp, mapperCacheChecker.stringType)
+	counterBefore := mapperCacheChecker.TotalInstantiationCount
+	cResult := mapperCacheChecker.instantiateType(cRef, cMapper)
+	emit("cache.totalDelta", mapperCacheChecker.TotalInstantiationCount-counterBefore)
+	emit("cache.resultArgs", mapperCacheChecker.getTypeArguments(cResult)[0] == mapperCacheChecker.stringType && mapperCacheChecker.getTypeArguments(cResult)[1] == mapperCacheChecker.stringType)
+	counterAfterFirst := mapperCacheChecker.TotalInstantiationCount
+	_ = mapperCacheChecker.instantiateType(cRef, cMapper)
+	emit("cache.repeatDelta", mapperCacheChecker.TotalInstantiationCount-counterAfterFirst)
+	mapperCacheChecker.clearActiveMapperCaches()
+	emit("cache.clearPreservesCount", mapperCacheChecker.TotalInstantiationCount-counterAfterFirst == 2)
+
+	tpConstrained := inst.newTypeParameter(ast.NewSymbol())
+	tpConstrained.AsTypeParameter().constraint = inst.stringType
+	permissive := inst.getPermissiveInstantiation(tpConstrained)
+	emit("instantiate.permissive.wildcard", permissive == inst.wildcardType)
+	emit("instantiate.permissive.cached", inst.getPermissiveInstantiation(tpConstrained) == permissive)
+	emit("instantiate.permissive.primitive", inst.getPermissiveInstantiation(inst.stringType) == inst.stringType)
+	restrictive := inst.getRestrictiveInstantiation(tpConstrained)
+	emit("instantiate.restrictive.distinct", restrictive != tpConstrained)
+	emit("instantiate.restrictive.typeParameter", restrictive.flags&TypeFlagsTypeParameter != 0)
+	emit("instantiate.restrictive.symbol", restrictive.Symbol() == tpConstrained.Symbol())
+	emit("instantiate.restrictive.unconstrained", restrictive.AsTypeParameter().constraint == nil)
+	emit("instantiate.restrictive.cached", inst.getRestrictiveInstantiation(tpConstrained) == restrictive)
+	emit("instantiate.restrictive.resultCached", inst.getRestrictiveInstantiation(restrictive) == restrictive)
+	emit("instantiate.restrictive.baseNil", inst.getBaseConstraintOfType(restrictive) == nil)
+	tpNoConstraint := inst.newTypeParameter(nil)
+	emit("instantiate.restrictive.noConstraint", inst.getRestrictiveInstantiation(tpNoConstraint) == tpNoConstraint)
+	emit("instantiate.restrictive.primitive", inst.getRestrictiveInstantiation(inst.stringType) == inst.stringType)
+
+	uGenericCheck := inst.getUnionType([]*Type{tpConstrained, inst.stringType})
+	emit("generic.parameter", inst.isGenericType(tpConstrained))
+	emit("generic.string", inst.isGenericType(inst.stringType))
+	emit("generic.union", inst.isGenericType(uGenericCheck))
+	emit("generic.unionComputed", uGenericCheck.objectFlags&ObjectFlagsIsGenericTypeComputed != 0 && uGenericCheck.objectFlags&ObjectFlagsIsGenericType != 0)
+	emit("generic.plainUnion", inst.isGenericType(uPlain))
+	emit("generic.plainUnionNoFlags", uPlain.objectFlags&ObjectFlagsIsGenericTypeComputed != 0 && uPlain.objectFlags&ObjectFlagsIsGenericType == 0)
+	subGenericCheck := inst.newSubstitutionType(tpConstrained, inst.stringType)
+	emit("generic.substitution", inst.isGenericType(subGenericCheck))
+	emit("generic.substitutionFlags", subGenericCheck.objectFlags&ObjectFlagsIsGenericTypeComputed != 0 && subGenericCheck.objectFlags&ObjectFlagsIsGenericType != 0)
 
 	return lines
 }

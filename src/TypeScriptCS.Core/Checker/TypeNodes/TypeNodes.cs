@@ -19,8 +19,6 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    private Dictionary<(TypeId BaseId, TypeId ConstraintId), Type>? _typeNodeSubstitutionTypes;
-
     /// <summary>Resolves the type annotation attached to a declaration node when one is present.</summary>
     internal Type? TryGetTypeFromTypeNode(Node node)
     {
@@ -431,26 +429,6 @@ internal partial class Checker
 
     private static bool IsUnaryTupleTypeNode(Node node) =>
         AstApi.IsTupleTypeNode(node) && NodeCasts.AsTupleTypeNode(node).Elements?.Nodes is [ _ ];
-
-    private Type GetSubstitutionType(Type baseType, Type constraint)
-    {
-        if ((constraint.Flags() & (TypeFlags.Any | TypeFlags.Unknown)) != 0 ||
-            ReferenceEquals(constraint, baseType) ||
-            (baseType.Flags() & TypeFlags.Any) != 0)
-        {
-            return baseType;
-        }
-
-        var key = (baseType.Id(), constraint.Id());
-        _typeNodeSubstitutionTypes ??= new Dictionary<(TypeId, TypeId), Type>();
-        if (!_typeNodeSubstitutionTypes.TryGetValue(key, out Type? cached))
-        {
-            cached = NewSubstitutionType(baseType, constraint);
-            _typeNodeSubstitutionTypes[key] = cached;
-        }
-
-        return cached;
-    }
 
     private static bool IsStatementNode(Node node)
     {

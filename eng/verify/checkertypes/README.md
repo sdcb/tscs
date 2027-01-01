@@ -41,6 +41,13 @@ This verifier exercises the checker type contract against the real
   constraints, distributed parameters, this-type predicates, actual type
   variables, and minimum type-argument counts through the shared
   `Checker/Signatures` helper contract.
+- Mapper kinds (`Simple`, `Array`, `ArrayToSingle`, `Deferred`, `Function`,
+  `Merged`, `Composite`), factories, prepend/append mapping, non-distributed
+  mapping, and mapper cache composition.
+- Eager type-reference, union/intersection, union-alias, tuple-reference, and
+  substitution instantiation; NoInfer and generic substitution caching;
+  `CouldContainTypeVariables`; active mapper recursion caches and counters;
+  permissive/restrictive instantiation caches; generic object/index flags.
 - Shared `Checker.Links.CacheHashKey` and upstream key-builder byte streams for
   type-list, alias, origin, union, and intersection caches. The shared 128-bit key is filled
   with deterministic FNV-1a over those bytes until the external xxh3 digest is
@@ -70,11 +77,11 @@ after the run.
 The following members require types owned by later checker slices and remain
 extension points on the partial classes:
 
-- `TypeMapper`-backed fields and `Type.Mapper()`, including mapper fields on
-  `ValueSymbolLinks`, `ObjectType`, `LazyState`, `TypeParameter`, and
-  `ConditionalType`, plus mapper-dependent conditional/reference factories.
-- `CacheHashKey`-backed instantiation maps on `TypeAliasLinks`, `ObjectType`,
-  and `ConditionalRoot`.
+- The `Type.Mapper()` accessor and mapper-dependent conditional/object
+  factories; mapper storage already exists on `ValueSymbolLinks`, `ObjectType`,
+  `LazyState`, `TypeParameter`, and `ConditionalType`.
+- `CacheHashKey`-backed instantiation maps on `TypeAliasLinks` and
+  `ConditionalRoot`; `ObjectType.Instantiations` is implemented.
 - `Signature`-backed structured-type extras, signature accessors, interface
   declared signatures, `SignatureLinks`, and `NewAnonymousType`.
 - Lazy member resolution (`StructuredType.Properties`, member lookup, and lazy
@@ -91,12 +98,17 @@ extension points on the partial classes:
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those
   slices are available.
-- Deferred type references, mapper instantiation, permissive/restrictive mapper
-  caches, AST constraint/default type-node resolution, mapped/generic-tuple/
-  template/string-mapping/indexed-access/conditional base constraints, and
-  reconstruction of changed indexed-access variables fail explicitly until
-  their owning slices are present. Signature construction remains with the
-  independent `Checker/Signatures` slice.
+- Deferred type references, TypeNodes-backed object shapes, AST constraint/
+  default type-node resolution, mapped/generic-tuple/template/string-mapping/
+  indexed-access/conditional base constraints, and reconstruction of changed
+  indexed-access variables fail explicitly until their owning slices are
+  present. Signature construction remains with the independent
+  `Checker/Signatures` slice.
+- Inference mapper contexts, deferred/mapped/anonymous object type
+  instantiation, normalized tuple element instantiation, index/
+  indexed-access/template/string-mapping/conditional instantiation, relation-
+  dependent substitution reduction, and instantiation-depth diagnostics fail
+  explicitly until their dependency slices exist.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not
   expected to equal xxh3 output.
