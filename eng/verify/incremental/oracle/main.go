@@ -1,0 +1,329 @@
+// Apache-2.0 modifications of microsoft/TypeScript v7.1.2
+// (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
+// Differential oracle over the real read-only upstream Go implementation.
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+	tsjson "github.com/microsoft/TypeScript/tsc/internal/json"
+	"github.com/microsoft/TypeScript/tsc/internal/tsoptions"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+)
+
+type oracleRequest struct {
+	ID                 string          `json:"id"`
+	Kind               string          `json:"kind"`
+	Text               string          `json:"text"`
+	HashWithText       bool            `json:"hashWithText"`
+	Payload            string          `json:"payload"`
+	BuildInfoDirectory string          `json:"buildInfoDirectory"`
+	CaseSensitive      bool            `json:"caseSensitive"`
+	Options            map[string]bool `json:"options"`
+	QueryPaths         []string        `json:"queryPaths"`
+}
+
+type oracleResponse struct {
+	ID     string          `json:"id"`
+	Output string          `json:"output,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
+}
+
+type pathMappingSummary struct {
+	Key    string   `json:"key"`
+	Values []string `json:"values"`
+}
+
+type optionSummary struct {
+	PathsKeys                      []string             `json:"pathsKeys"`
+	PathValues                     []pathMappingSummary `json:"pathValues"`
+	RootDirs                       []string             `json:"rootDirs"`
+	TypeRoots                      []string             `json:"typeRoots"`
+	PathsBasePath                  string               `json:"pathsBasePath"`
+	Types                          []string             `json:"types"`
+	CustomConditions               []string             `json:"customConditions"`
+	ModuleSuffixes                 []string             `json:"moduleSuffixes"`
+	Lib                            []string             `json:"lib"`
+	Composite                      core.Tristate        `json:"composite"`
+	Incremental                    core.Tristate        `json:"incremental"`
+	Declaration                    core.Tristate        `json:"declaration"`
+	DeclarationMap                 core.Tristate        `json:"declarationMap"`
+	EmitDeclarationOnly            core.Tristate        `json:"emitDeclarationOnly"`
+	NoEmit                         core.Tristate        `json:"noEmit"`
+	SourceMap                      core.Tristate        `json:"sourceMap"`
+	InlineSourceMap                core.Tristate        `json:"inlineSourceMap"`
+	Strict                         core.Tristate        `json:"strict"`
+	IsolatedModules                core.Tristate        `json:"isolatedModules"`
+	Module                         int                  `json:"module"`
+	Target                         int                  `json:"target"`
+	Jsx                            int                  `json:"jsx"`
+	ModuleResolution               int                  `json:"moduleResolution"`
+	ModuleDetection                int                  `json:"moduleDetection"`
+	NewLine                        int                  `json:"newLine"`
+	OutDir                         string               `json:"outDir"`
+	DeclarationDir                 string               `json:"declarationDir"`
+	RootDir                        string               `json:"rootDir"`
+	OutFile                        string               `json:"outFile"`
+	TsBuildInfoFile                string               `json:"tsBuildInfoFile"`
+}
+
+type rootFileSummary struct {
+	Path               string `json:"path"`
+	RootFileName       string `json:"rootFileName"`
+	HasInfo            bool   `json:"hasInfo"`
+	Version            string `json:"version"`
+	Signature          string `json:"signature"`
+	AffectsGlobalScope bool   `json:"affectsGlobalScope"`
+	ImpliedNodeFormat  int    `json:"impliedNodeFormat"`
+}
+
+type rootQuerySummary struct {
+	Path               string `json:"path"`
+	HasRoot            bool   `json:"hasRoot"`
+	HasInfo            bool   `json:"hasInfo"`
+	FileName           string `json:"fileName"`
+	Version            string `json:"version"`
+	Signature          string `json:"signature"`
+	AffectsGlobalScope bool   `json:"affectsGlobalScope"`
+	ImpliedNodeFormat  int    `json:"impliedNodeFormat"`
+}
+
+type rootInfoSummary struct {
+	Roots   []rootFileSummary  `json:"roots"`
+	Queries []rootQuerySummary `json:"queries"`
+}
+
+func main() {
+	var requests []oracleRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&requests); err != nil {
+		fatalf("decode requests: %v", err)
+	}
+
+	responses := make([]oracleResponse, 0, len(requests))
+	for _, request := range requests {
+		responses = append(responses, run(request))
+	}
+
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(responses); err != nil {
+		fatalf("encode responses: %v", err)
+	}
+}
+
+func run(request oracleRequest) oracleResponse {
+	response := oracleResponse{ID: request.ID}
+	switch request.Kind {
+	case "hash":
+		response.Output = incremental.ComputeHash(request.Text, request.HashWithText)
+	case "canonicalize":
+		var buildInfo incremental.BuildInfo
+		must(tsjson.Unmarshal([]byte(request.Payload), &buildInfo))
+		data, err := tsjson.Marshal(&buildInfo)
+		must(err)
+		response.Output = string(data)
+	case "options":
+		buildInfo := decodeBuildInfo(request.Payload)
+		directory := tspath.RootedDirectoryPathFromNormalized(request.BuildInfoDirectory)
+		response.Data = mustJSON(summarizeOptions(buildInfo.GetCompilerOptions(directory)))
+	case "emitKind":
+		options := newOptions(request.Options)
+		response.Output = strconv.FormatUint(uint64(incremental.GetFileEmitKind(options)), 10)
+	case "isEmitPending":
+		buildInfo := decodeBuildInfo(request.Payload)
+		directory := tspath.RootedDirectoryPathFromNormalized(request.BuildInfoDirectory)
+		resolved := tsoptions.NewParsedCommandLine(
+			newOptions(request.Options),
+			nil,
+			nil,
+			tspath.RootedDirectoryPathFromNormalized("/project"),
+			tspath.CaseSensitive,
+		)
+		response.Output = strconv.FormatBool(buildInfo.IsEmitPending(resolved, directory))
+	case "rootInfo":
+		buildInfo := decodeBuildInfo(request.Payload)
+		directory := tspath.RootedDirectoryPathFromNormalized(request.BuildInfoDirectory)
+		caseSensitivity := tspath.CaseInsensitive
+		if request.CaseSensitive {
+			caseSensitivity = tspath.CaseSensitive
+		}
+		response.Data = mustJSON(summarizeRoots(buildInfo, directory, caseSensitivity, request.QueryPaths))
+	case "version":
+		response.Output = core.Version()
+	default:
+		fatalf("unknown request kind %q", request.Kind)
+	}
+	return response
+}
+
+func decodeBuildInfo(payload string) *incremental.BuildInfo {
+	var buildInfo incremental.BuildInfo
+	must(tsjson.Unmarshal([]byte(payload), &buildInfo))
+	return &buildInfo
+}
+
+func newOptions(values map[string]bool) *core.CompilerOptions {
+	options := &core.CompilerOptions{}
+	for name, value := range values {
+		tristate := core.TSFalse
+		if value {
+			tristate = core.TSTrue
+		}
+		switch name {
+		case "sourceMap":
+			options.SourceMap = tristate
+		case "inlineSourceMap":
+			options.InlineSourceMap = tristate
+		case "declaration":
+			options.Declaration = tristate
+		case "declarationMap":
+			options.DeclarationMap = tristate
+		case "emitDeclarationOnly":
+			options.EmitDeclarationOnly = tristate
+		case "composite":
+			options.Composite = tristate
+		case "noEmit":
+			options.NoEmit = tristate
+		default:
+			fatalf("unknown option override %q", name)
+		}
+	}
+	return options
+}
+
+func summarizeOptions(options *core.CompilerOptions) optionSummary {
+	summary := optionSummary{
+		RootDirs:            cloneStrings(rootDirectoryStrings(options.RootDirs)),
+		TypeRoots:           cloneStrings(rootDirectoryStrings(options.TypeRoots)),
+		PathsBasePath:       options.PathsBasePath.AsString(),
+		Types:               cloneStrings(options.Types),
+		CustomConditions:    cloneStrings(options.CustomConditions),
+		ModuleSuffixes:      cloneStrings(options.ModuleSuffixes),
+		Lib:                 cloneStrings(options.Lib),
+		Composite:           options.Composite,
+		Incremental:         options.Incremental,
+		Declaration:         options.Declaration,
+		DeclarationMap:      options.DeclarationMap,
+		EmitDeclarationOnly: options.EmitDeclarationOnly,
+		NoEmit:              options.NoEmit,
+		SourceMap:           options.SourceMap,
+		InlineSourceMap:     options.InlineSourceMap,
+		Strict:              options.Strict,
+		IsolatedModules:     options.IsolatedModules,
+		Module:              int(options.Module),
+		Target:              int(options.Target),
+		Jsx:                 int(options.Jsx),
+		ModuleResolution:    int(options.ModuleResolution),
+		ModuleDetection:     int(options.ModuleDetection),
+		NewLine:             int(options.NewLine),
+		OutDir:              options.OutDir.AsString(),
+		DeclarationDir:      options.DeclarationDir.AsString(),
+		RootDir:             options.RootDir.AsString(),
+		OutFile:             options.OutFile.AsString(),
+		TsBuildInfoFile:     options.TsBuildInfoFile.AsString(),
+	}
+	if options.Paths != nil {
+		summary.PathsKeys = make([]string, 0)
+		summary.PathValues = make([]pathMappingSummary, 0)
+		for key := range options.Paths.Keys() {
+			summary.PathsKeys = append(summary.PathsKeys, key)
+			values := options.Paths.GetOrZero(key)
+			summary.PathValues = append(summary.PathValues, pathMappingSummary{
+				Key:    key,
+				Values: cloneStrings(values),
+			})
+		}
+	}
+	return summary
+}
+
+func summarizeRoots(
+	buildInfo *incremental.BuildInfo,
+	directory tspath.RootedDirectoryPath,
+	caseSensitivity tspath.CaseSensitivity,
+	queryPaths []string,
+) rootInfoSummary {
+	reader := buildInfo.GetBuildInfoRootInfoReader(directory, caseSensitivity)
+	summary := rootInfoSummary{
+		Roots:   make([]rootFileSummary, 0),
+		Queries: make([]rootQuerySummary, 0, len(queryPaths)),
+	}
+	for path := range reader.Roots() {
+		info, _ := reader.GetBuildInfoFileInfo(path)
+		entry := rootFileSummary{
+			Path:         path.AsString(),
+			RootFileName: reader.RootFileName(path).AsString(),
+			HasInfo:      info != nil,
+		}
+		if info != nil {
+			fileInfo := info.GetFileInfo()
+			entry.Version = fileInfo.Version()
+			entry.Signature = fileInfo.Signature()
+			entry.AffectsGlobalScope = fileInfo.AffectsGlobalScope()
+			entry.ImpliedNodeFormat = int(fileInfo.ImpliedNodeFormat())
+		}
+		summary.Roots = append(summary.Roots, entry)
+	}
+	for _, query := range queryPaths {
+		path := caseSensitivity.PathKey(tspath.RootedPathFromNormalized(query))
+		info, fileName := reader.GetBuildInfoFileInfo(path)
+		entry := rootQuerySummary{
+			Path:      path.AsString(),
+			HasRoot:   reader.HasRoot(path),
+			HasInfo:   info != nil,
+			FileName:  fileName.AsString(),
+		}
+		if info != nil {
+			fileInfo := info.GetFileInfo()
+			entry.Version = fileInfo.Version()
+			entry.Signature = fileInfo.Signature()
+			entry.AffectsGlobalScope = fileInfo.AffectsGlobalScope()
+			entry.ImpliedNodeFormat = int(fileInfo.ImpliedNodeFormat())
+		}
+		summary.Queries = append(summary.Queries, entry)
+	}
+	return summary
+}
+
+func rootDirectoryStrings(values []tspath.RootedDirectoryPath) []string {
+	if values == nil {
+		return nil
+	}
+	result := make([]string, len(values))
+	for index, value := range values {
+		result[index] = value.AsString()
+	}
+	return result
+}
+
+func cloneStrings(values []string) []string {
+	if values == nil {
+		return nil
+	}
+	result := make([]string, len(values))
+	copy(result, values)
+	return result
+}
+
+func mustJSON(value any) json.RawMessage {
+	data, err := json.Marshal(value)
+	must(err)
+	return data
+}
+
+func must(err error) {
+	if err != nil {
+		fatalf("%v", err)
+	}
+}
+
+func fatalf(format string, arguments ...any) {
+	_, _ = fmt.Fprintf(os.Stderr, format+"\n", arguments...)
+	os.Exit(1)
+}

@@ -1,0 +1,25 @@
+{
+  "assemblyName": "IncrementalVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "core/version.go",
+    "diagnostics/diagnostics.go",
+    "execute/incremental/buildInfo.go",
+    "execute/incremental/buildinfotosnapshot.go",
+    "execute/incremental/snapshot.go",
+    "execute/incremental/referencemap.go",
+    "execute/incremental/programtosnapshot.go",
+    "tsoptions/options_generated.go",
+    "tsoptions/parsedcommandline.go",
+    "tspath/pathkey.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
