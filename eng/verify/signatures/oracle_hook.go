@@ -9,9 +9,12 @@ package checker
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 )
 
 func tscsSigDidPanic(work func()) (panicked bool) {
@@ -446,5 +449,495 @@ func RunTSCSSignatureOracle() []string {
 	emit("helper.typeArity.zero.zero", extraChecker.hasCorrectTypeArgumentArity(second, typeArguments0))
 	emit("helper.typeArity.zero.one", extraChecker.hasCorrectTypeArgumentArity(second, typeArguments1))
 
+	tscsSigEmitParameterOracle(emit, factory, makeSymbol)
+
 	return lines
+}
+
+func tscsSigEmitParameterOracle(emit func(string, any), factory *ast.NodeFactory, makeSymbol func(string) *ast.Symbol) {
+	c := &Checker{}
+	c.compilerOptions = &core.CompilerOptions{}
+	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
+	c.initializeClosures()
+	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
+	c.errorType = c.newIntrinsicType(TypeFlagsAny, "error")
+	c.unknownType = c.newIntrinsicType(TypeFlagsUnknown, "unknown")
+	c.undefinedType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
+	c.stringType = c.newIntrinsicType(TypeFlagsString, "string")
+	c.numberType = c.newIntrinsicType(TypeFlagsNumber, "number")
+	c.voidType = c.newIntrinsicType(TypeFlagsVoid, "void")
+	c.neverType = c.newIntrinsicType(TypeFlagsNever, "never")
+	voidType := c.voidType
+	stringType := c.stringType
+	numberType := c.numberType
+	unionVoidString := c.newUnionType(ObjectFlagsNone, []*Type{voidType, stringType})
+
+	makeParameter := func(name string, t *Type, valueDeclaration *ast.Node) *ast.Symbol {
+		symbol := makeSymbol(name)
+		symbol.SetFlags(ast.SymbolFlagsFunctionScopedVariable)
+		symbol.SetValueDeclaration(valueDeclaration)
+		if t != nil {
+			c.valueSymbolLinks.Get(symbol).resolvedType = t
+		}
+		return symbol
+	}
+	newSignature := func(parameters []*ast.Symbol, flags SignatureFlags, minArgumentCount int) *Signature {
+		return c.newSignature(flags, nil, nil, nil, parameters, nil, nil, minArgumentCount)
+	}
+	makeTuple := func(typeArguments []*Type, elementInfos []TupleElementInfo, fixedLength int, minLength int, combinedFlags ElementFlags) *Type {
+		target := c.newObjectType(ObjectFlagsTuple|ObjectFlagsReference, nil)
+		targetData := target.AsTupleType()
+		targetData.target = target
+		targetData.resolvedTypeArguments = typeArguments
+		targetData.elementInfos = elementInfos
+		targetData.fixedLength = fixedLength
+		targetData.minLength = minLength
+		targetData.combinedFlags = combinedFlags
+		reference := c.newObjectType(ObjectFlagsReference, nil)
+		referenceData := reference.AsTypeReference()
+		referenceData.target = target
+		referenceData.resolvedTypeArguments = typeArguments
+		members := ast.NewSymbolTable()
+		for index := 0; index < len(typeArguments) && index < fixedLength; index++ {
+			propertyFlags := ast.SymbolFlagsProperty
+			if elementInfos[index].flags&ElementFlagsOptional != 0 {
+				propertyFlags |= ast.SymbolFlagsOptional
+			}
+			property := c.newSymbolEx(propertyFlags, strconv.Itoa(index), ast.CheckFlagsNone)
+			c.valueSymbolLinks.Get(property).resolvedType = typeArguments[index]
+			members.Set(property.Name(), property)
+		}
+		reference.objectFlags |= ObjectFlagsMembersResolved
+		reference.AsStructuredType().members = members
+		return reference
+	}
+	requiredInfos := func(count int) []TupleElementInfo {
+		infos := make([]TupleElementInfo, count)
+		for index := range count {
+			infos[index] = TupleElementInfo{flags: ElementFlagsRequired}
+		}
+		return infos
+	}
+
+	noParameters := newSignature(nil, SignatureFlagsNone, 0)
+	fixedThree := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("b", stringType, nil),
+		makeParameter("c", numberType, nil),
+	}, SignatureFlagsNone, 0)
+	nonTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("rest", numberType, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	fixedTuple := makeTuple([]*Type{stringType, numberType}, requiredInfos(2), 2, 2, ElementFlagsRequired)
+	fixedTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("rest", fixedTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	restTuple := makeTuple(
+		[]*Type{stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRest}},
+		1,
+		1,
+		ElementFlagsRequired|ElementFlagsRest,
+	)
+	variableTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("rest", restTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	variadicTuple := makeTuple(
+		[]*Type{stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsVariadic}},
+		1,
+		1,
+		ElementFlagsRequired|ElementFlagsVariadic,
+	)
+	variadicTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("rest", variadicTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	optionalRestTuple := makeTuple(
+		[]*Type{stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsOptional}, {flags: ElementFlagsRest}},
+		1,
+		0,
+		ElementFlagsOptional|ElementFlagsRest,
+	)
+	optionalVariableTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("rest", optionalRestTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	emptyTuple := makeTuple(nil, nil, 0, 0, ElementFlagsNone)
+	emptyTupleRest := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("rest", emptyTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	emptyRestSignature := newSignature(nil, SignatureFlagsHasRestParameter, 0)
+
+	emit("paramCount.nil", c.getParameterCount(noParameters))
+	emit("paramCount.fixed", c.getParameterCount(fixedThree))
+	emit("paramCount.nonTupleRest", c.getParameterCount(nonTupleRest))
+	emit("paramCount.fixedTupleRest", c.getParameterCount(fixedTupleRest))
+	emit("paramCount.variableTupleRest", c.getParameterCount(variableTupleRest))
+	emit("paramCount.variadicTupleRest", c.getParameterCount(variadicTupleRest))
+	emit("paramCount.optionalVariableRest", c.getParameterCount(optionalVariableTupleRest))
+	emit("paramCount.emptyTupleRest", c.getParameterCount(emptyTupleRest))
+	emit("paramCount.restNilThrows", tscsSigDidPanic(func() { _ = c.getParameterCount(emptyRestSignature) }))
+
+	emit("effectiveRest.none", c.hasEffectiveRestParameter(noParameters))
+	emit("effectiveRest.nonTuple", c.hasEffectiveRestParameter(nonTupleRest))
+	emit("effectiveRest.fixedTuple", c.hasEffectiveRestParameter(fixedTupleRest))
+	emit("effectiveRest.restTuple", c.hasEffectiveRestParameter(variableTupleRest))
+	emit("effectiveRest.variadicTuple", c.hasEffectiveRestParameter(variadicTupleRest))
+	emit("effectiveRest.restNilThrows", tscsSigDidPanic(func() { _ = c.hasEffectiveRestParameter(emptyRestSignature) }))
+
+	minNonVoid := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("b", stringType, nil),
+	}, SignatureFlagsNone, 2)
+	emit("minArg.nonVoid", c.getMinArgumentCount(minNonVoid))
+	emit("minArg.nonVoid.cached", minNonVoid.resolvedMinArgumentCount)
+	minIntValue := newSignature(nil, SignatureFlagsNone, -2147483648)
+	emit("minArg.intMin", c.getMinArgumentCount(minIntValue))
+	emit("minArg.intMin.cached", minIntValue.resolvedMinArgumentCount)
+
+	trimVoid := newSignature([]*ast.Symbol{
+		makeParameter("a", voidType, nil),
+		makeParameter("b", stringType, nil),
+		makeParameter("c", voidType, nil),
+	}, SignatureFlagsNone, 3)
+	emit("minArg.trimFixed", c.getMinArgumentCount(trimVoid))
+	emit("minArg.trimFixed.cached", trimVoid.resolvedMinArgumentCount)
+	c.valueSymbolLinks.Get(trimVoid.Parameters()[1]).resolvedType = voidType
+	emit("minArg.trimFixed.reusesCache", c.getMinArgumentCount(trimVoid))
+	emit("minArg.trimFixed.voidRecompute", c.getMinArgumentCountEx(trimVoid, MinArgumentCountFlagsVoidIsNonOptional))
+	emit("minArg.trimFixed.cacheRetained", trimVoid.resolvedMinArgumentCount)
+
+	trimUnion := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("b", unionVoidString, nil),
+	}, SignatureFlagsNone, 2)
+	emit("minArg.trimVoidUnion", c.getMinArgumentCount(trimUnion))
+
+	voidNonOptional := newSignature([]*ast.Symbol{
+		makeParameter("a", voidType, nil),
+		makeParameter("b", stringType, nil),
+		makeParameter("c", voidType, nil),
+	}, SignatureFlagsNone, 3)
+	emit("minArg.voidNonOptional.first", c.getMinArgumentCountEx(voidNonOptional, MinArgumentCountFlagsVoidIsNonOptional))
+	emit("minArg.voidNonOptional.notCached", voidNonOptional.resolvedMinArgumentCount)
+	emit("minArg.voidNonOptional.normal", c.getMinArgumentCount(voidNonOptional))
+	emit("minArg.voidNonOptional.nowCached", voidNonOptional.resolvedMinArgumentCount)
+	c.valueSymbolLinks.Get(voidNonOptional.Parameters()[1]).resolvedType = voidType
+	emit("minArg.voidNonOptional.afterMutation", c.getMinArgumentCountEx(voidNonOptional, MinArgumentCountFlagsVoidIsNonOptional))
+	emit("minArg.voidNonOptional.cacheAfterMutation", voidNonOptional.resolvedMinArgumentCount)
+
+	untypedWeak := newSignature([]*ast.Symbol{
+		makeParameter("a", numberType, nil),
+		makeParameter("b", stringType, nil),
+	}, SignatureFlagsIsUntypedSignatureInJSFile, 2)
+	emit("minArg.untyped.weak", c.getMinArgumentCount(untypedWeak))
+	emit("minArg.untyped.weakNotCached", untypedWeak.resolvedMinArgumentCount)
+	emit("minArg.untyped.strong", c.getMinArgumentCountEx(untypedWeak, MinArgumentCountFlagsStrongArityForUntypedJS))
+	emit("minArg.untyped.strongCached", untypedWeak.resolvedMinArgumentCount)
+
+	requiredPrefixTuple := makeTuple(
+		[]*Type{numberType, stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRequired}, {flags: ElementFlagsOptional}},
+		2,
+		2,
+		ElementFlagsRequired|ElementFlagsOptional,
+	)
+	untypedTuple := newSignature([]*ast.Symbol{
+		makeParameter("rest", requiredPrefixTuple, nil),
+	}, SignatureFlagsHasRestParameter|SignatureFlagsIsUntypedSignatureInJSFile, 0)
+	emit("minArg.untypedTuple.weak", c.getMinArgumentCount(untypedTuple))
+	emit("minArg.untypedTuple.cached", untypedTuple.resolvedMinArgumentCount)
+
+	voidPrefixTuple := makeTuple(
+		[]*Type{voidType, voidType, stringType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRequired}, {flags: ElementFlagsOptional}},
+		2,
+		2,
+		ElementFlagsRequired|ElementFlagsOptional,
+	)
+	tupleVoidTrim := newSignature([]*ast.Symbol{
+		makeParameter("rest", voidPrefixTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	emit("minArg.tupleVoidTrim", c.getMinArgumentCount(tupleVoidTrim))
+	emit("minArg.tupleVoidTrim.cached", tupleVoidTrim.resolvedMinArgumentCount)
+
+	voidThenStringTuple := makeTuple(
+		[]*Type{voidType, stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRequired}, {flags: ElementFlagsOptional}},
+		2,
+		2,
+		ElementFlagsRequired|ElementFlagsOptional,
+	)
+	tupleStopsAtString := newSignature([]*ast.Symbol{
+		makeParameter("rest", voidThenStringTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	emit("minArg.tupleStopsAtString", c.getMinArgumentCount(tupleStopsAtString))
+
+	fixedRequiredTuple := makeTuple(
+		[]*Type{numberType, stringType},
+		requiredInfos(2),
+		2,
+		2,
+		ElementFlagsRequired,
+	)
+	tupleFixedRequired := newSignature([]*ast.Symbol{
+		makeParameter("rest", fixedRequiredTuple, nil),
+	}, SignatureFlagsHasRestParameter, 0)
+	emit("minArg.tupleFixedRequired", c.getMinArgumentCount(tupleFixedRequired))
+
+	optionalFirstTuple := makeTuple(
+		[]*Type{numberType, stringType},
+		[]TupleElementInfo{{flags: ElementFlagsOptional}, {flags: ElementFlagsRequired}},
+		2,
+		1,
+		ElementFlagsRequired|ElementFlagsOptional,
+	)
+	tupleOptionalFirst := newSignature([]*ast.Symbol{
+		makeParameter("rest", optionalFirstTuple, nil),
+	}, SignatureFlagsHasRestParameter, 1)
+	emit("minArg.tupleOptionalFirst", c.getMinArgumentCount(tupleOptionalFirst))
+	emit("minArg.tupleOptionalFirst.voidFlag", c.getMinArgumentCountEx(tupleOptionalFirst, MinArgumentCountFlagsVoidIsNonOptional))
+
+	nonTupleRestVoid := newSignature([]*ast.Symbol{
+		makeParameter("a", voidType, nil),
+		makeParameter("b", voidType, nil),
+		makeParameter("rest", numberType, nil),
+	}, SignatureFlagsHasRestParameter, 2)
+	emit("minArg.nonTupleRestVoid", c.getMinArgumentCount(nonTupleRestVoid))
+
+	typeNode := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+	dotToken := factory.NewToken(ast.KindDotDotDotToken)
+	questionToken := factory.NewToken(ast.KindQuestionToken)
+	labeledRestSymbol := makeParameter("restSym", restTuple, nil)
+	labeledTupleNode := factory.NewNamedTupleMember(nil, factory.NewIdentifier("labeled"), nil, typeNode)
+	emit("paramName.fixed", c.getParameterNameAtPosition(fixedThree, 1))
+	emit("paramName.nonTupleRest", c.getParameterNameAtPosition(nonTupleRest, 1))
+	emit("paramName.nonTupleRest.overFixed", c.getParameterNameAtPosition(nonTupleRest, 4))
+	emit("paramName.tupleRequiredFromParam", c.getParameterNameAtPosition(fixedTupleRest, 1))
+	emit("paramName.tupleRequiredFromRest", c.getParameterNameAtPosition(fixedTupleRest, 2))
+	emit("paramName.tupleLabeledNode", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsRequired, labeledDeclaration: labeledTupleNode}, labeledRestSymbol, 0))
+	labeledParamNode := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("paramLabel"), nil, nil, nil)
+	emit("paramName.tupleLabeledParam", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsRequired, labeledDeclaration: labeledParamNode}, nil, 0))
+	emit("paramName.tupleNullRest", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsRequired}, nil, 3))
+	emit("paramName.tupleNoDeclName", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsRest}, makeParameter("restNoDecl", restTuple, nil), 2))
+	emit("paramName.tupleRestFromParam", c.getParameterNameAtPosition(variableTupleRest, 1))
+	emit("paramName.tupleVariableRestFromParam", c.getParameterNameAtPosition(variableTupleRest, 2))
+	optionalNamedRest := newSignature([]*ast.Symbol{
+		makeParameter("rest", restTuple, factory.NewParameterDeclaration(nil, dotToken, factory.NewIdentifier("optRest"), nil, nil, nil)),
+	}, SignatureFlagsHasRestParameter, 0)
+	emit("paramName.tupleOptionalLabel", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsOptional}, optionalNamedRest.Parameters()[0], 1))
+
+	xBindingName := factory.NewIdentifier("x")
+	zBindingName := factory.NewIdentifier("z")
+	xBinding := factory.NewBindingElement(nil, nil, xBindingName, nil)
+	zBinding := factory.NewBindingElement(dotToken, nil, zBindingName, nil)
+	arrayPattern := factory.NewBindingPattern(ast.KindArrayBindingPattern, factory.NewNodeList([]*ast.Node{xBinding, zBinding}))
+	restArrayParam := factory.NewParameterDeclaration(nil, dotToken, arrayPattern, nil, nil, nil)
+	restArraySymbol := makeParameter("restArray", restTuple, restArrayParam)
+	emit("tupleLabelFromBinding.paramFixed", c.getTupleElementLabelFromBindingElement(restArrayParam, 0, ElementFlagsRequired))
+	emit("tupleLabelFromBinding.paramRest", c.getTupleElementLabelFromBindingElement(restArrayParam, 1, ElementFlagsRest))
+	emit("tupleLabelFromBinding.paramRestFixed", c.getTupleElementLabelFromBindingElement(restArrayParam, 1, ElementFlagsRequired))
+	emit("tupleLabelFromBinding.arrayRestParam", c.getTupleElementLabel(TupleElementInfo{flags: ElementFlagsRequired}, restArraySymbol, 0))
+
+	plainParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("p"), nil, nil, nil)
+	dottedParam := factory.NewParameterDeclaration(nil, dotToken, factory.NewIdentifier("dotted"), nil, nil, nil)
+	emit("tupleLabelFromBinding.plainRequired", c.getTupleElementLabelFromBindingElement(plainParam, 4, ElementFlagsRequired))
+	emit("tupleLabelFromBinding.plainOptional", c.getTupleElementLabelFromBindingElement(plainParam, 4, ElementFlagsOptional))
+	emit("tupleLabelFromBinding.plainRest", c.getTupleElementLabelFromBindingElement(plainParam, 4, ElementFlagsRest))
+	emit("tupleLabelFromBinding.plainVariadic", c.getTupleElementLabelFromBindingElement(plainParam, 4, ElementFlagsVariadic))
+	emit("tupleLabelFromBinding.dottedRequired", c.getTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlagsRequired))
+	emit("tupleLabelFromBinding.dottedRest", c.getTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlagsRest))
+	emit("tupleLabelFromBinding.dottedVariadic", c.getTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlagsVariadic))
+
+	numericParamName := factory.NewNumericLiteral("1", 0)
+	nonIdentifierParam := factory.NewParameterDeclaration(nil, nil, numericParamName, nil, nil, nil)
+	emit("tupleLabelFromBinding.nonIdentifier", c.getTupleElementLabelFromBindingElement(nonIdentifierParam, 7, ElementFlagsRequired))
+	namelessParam := factory.NewParameterDeclaration(nil, nil, nil, nil, nil, nil)
+	emit("tupleLabelFromBinding.noName", c.getTupleElementLabelFromBindingElement(namelessParam, 2, ElementFlagsRequired))
+	nonRestArrayPattern := factory.NewBindingPattern(ast.KindArrayBindingPattern, factory.NewNodeList([]*ast.Node{xBinding}))
+	nonRestArrayParam := factory.NewParameterDeclaration(nil, nil, nonRestArrayPattern, nil, nil, nil)
+	emit("tupleLabelFromBinding.arrayNoRest", c.getTupleElementLabelFromBindingElement(nonRestArrayParam, 6, ElementFlagsRequired))
+	nonBindingElement := factory.NewOmittedExpression()
+	arrayWithHole := factory.NewBindingPattern(ast.KindArrayBindingPattern, factory.NewNodeList([]*ast.Node{nonBindingElement}))
+	holeRestParam := factory.NewParameterDeclaration(nil, dotToken, arrayWithHole, nil, nil, nil)
+	emit("tupleLabelFromBinding.arrayHole", c.getTupleElementLabelFromBindingElement(holeRestParam, 0, ElementFlagsRequired))
+
+	validNamedTuple := factory.NewNamedTupleMember(nil, factory.NewIdentifier("named"), nil, typeNode)
+	invalidParamName := factory.NewParameterDeclaration(nil, nil, arrayPattern, nil, nil, nil)
+	validParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("valid"), nil, nil, nil)
+	plainIdentifier := factory.NewIdentifier("ident")
+	emit("tupleLabel.validNamed", ast.IsNamedTupleMember(validNamedTuple))
+	emit("tupleLabel.validParam", ast.IsParameterDeclaration(validParam) && validParam.Name() != nil && ast.IsIdentifier(validParam.Name()))
+	emit("tupleLabel.invalidArrayParam", c.isValidDeclarationForTupleLabel(invalidParamName))
+	emit("tupleLabel.invalidIdentifier", c.isValidDeclarationForTupleLabel(plainIdentifier))
+
+	fixedDeclSymbol := makeParameter("fixedDecl", numberType, validParam)
+	invalidFixedDeclSymbol := makeParameter("invalidFixedDecl", numberType, invalidParamName)
+	namedDeclSymbol := makeParameter("namedDecl", numberType, validNamedTuple)
+	noDeclFixedSymbol := makeParameter("noDecl", numberType, nil)
+	nameable := newSignature([]*ast.Symbol{fixedDeclSymbol, invalidFixedDeclSymbol, namedDeclSymbol, noDeclFixedSymbol}, SignatureFlagsNone, 0)
+	emit("nameable.fixedParam", c.getNameableDeclarationAtPosition(nameable, 0) == validParam)
+	emit("nameable.fixedArrayPattern", c.getNameableDeclarationAtPosition(nameable, 1) == nil)
+	emit("nameable.fixedNamedTuple", c.getNameableDeclarationAtPosition(nameable, 2) == validNamedTuple)
+	emit("nameable.fixedNoDeclaration", c.getNameableDeclarationAtPosition(nameable, 3) == nil)
+	emit("nameable.outOfRange", c.getNameableDeclarationAtPosition(nameable, 7) == nil)
+	nameableNonTupleRest := newSignature([]*ast.Symbol{makeParameter("rest", numberType, validParam)}, SignatureFlagsHasRestParameter, 0)
+	emit("nameable.nonTupleRestParam", c.getNameableDeclarationAtPosition(nameableNonTupleRest, 0) == validParam)
+	nameableNonTupleInvalid := newSignature([]*ast.Symbol{makeParameter("rest", numberType, invalidParamName)}, SignatureFlagsHasRestParameter, 0)
+	emit("nameable.nonTupleRestInvalid", c.getNameableDeclarationAtPosition(nameableNonTupleInvalid, 0) == nil)
+	labeledTuple := makeTuple(
+		[]*Type{numberType, stringType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired, labeledDeclaration: validNamedTuple}, {flags: ElementFlagsRequired}},
+		2,
+		2,
+		ElementFlagsRequired,
+	)
+	nameableTuple := newSignature([]*ast.Symbol{makeParameter("rest", labeledTuple, validParam)}, SignatureFlagsHasRestParameter, 0)
+	emit("nameable.tupleLabeled", c.getNameableDeclarationAtPosition(nameableTuple, 0) == validNamedTuple)
+	emit("nameable.tupleUnlabeledIgnoresRestParam", c.getNameableDeclarationAtPosition(nameableTuple, 1) == nil)
+	emit("nameable.tupleOutOfRange", c.getNameableDeclarationAtPosition(nameableTuple, 5) == nil)
+
+	sourceExact := newSignature([]*ast.Symbol{makeParameter("a", numberType, nil), makeParameter("b", stringType, nil)}, SignatureFlagsNone, 2)
+	targetExact := newSignature([]*ast.Symbol{makeParameter("x", numberType, nil), makeParameter("y", stringType, nil)}, SignatureFlagsNone, 2)
+	sourceOneMin1 := newSignature([]*ast.Symbol{makeParameter("a", numberType, nil)}, SignatureFlagsNone, 1)
+	targetTwoMin2 := newSignature([]*ast.Symbol{makeParameter("x", numberType, nil), makeParameter("y", stringType, nil)}, SignatureFlagsNone, 2)
+	sourceTwoMin2 := newSignature([]*ast.Symbol{makeParameter("a", numberType, nil), makeParameter("b", stringType, nil)}, SignatureFlagsNone, 2)
+	targetOneMin1 := newSignature([]*ast.Symbol{makeParameter("x", numberType, nil)}, SignatureFlagsNone, 1)
+	sourceRestMin0 := newSignature([]*ast.Symbol{makeParameter("rest", numberType, nil)}, SignatureFlagsHasRestParameter, 0)
+	emit("matching.exact", c.isMatchingSignature(sourceExact, targetExact, false))
+	emit("matching.countDiff", c.isMatchingSignature(sourceOneMin1, targetTwoMin2, false))
+	emit("matching.partialFewer", c.isMatchingSignature(sourceOneMin1, targetTwoMin2, true))
+	emit("matching.partialMore", c.isMatchingSignature(sourceTwoMin2, targetOneMin1, true))
+	emit("matching.restDiff", c.isMatchingSignature(sourceRestMin0, targetExact, false))
+	emit("matching.restDiffPartial", c.isMatchingSignature(sourceRestMin0, targetExact, true))
+	tupleRestAsTwo := newSignature([]*ast.Symbol{makeParameter("rest", fixedTuple, nil)}, SignatureFlagsHasRestParameter, 2)
+	emit("matching.tupleRestMatchesFixed", c.isMatchingSignature(tupleRestAsTwo, targetExact, false))
+
+	initExpr := factory.NewNumericLiteral("0", 0)
+	thisParam := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("this"), nil, nil, nil)
+	reqA := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("a"), nil, nil, nil)
+	reqB := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("b"), nil, nil, nil)
+	optB := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("b"), questionToken, nil, nil)
+	initB := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("b"), nil, nil, initExpr)
+	restParam := factory.NewParameterDeclaration(nil, dotToken, factory.NewIdentifier("rest"), nil, nil, nil)
+	twoRequired := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{reqA, reqB}), nil)
+	optionalSecond := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{reqA, optB}), nil)
+	initializedSecond := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{reqA, initB}), nil)
+	restTarget := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{reqA, restParam}), nil)
+	thisAndRequired := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{thisParam, reqA}), nil)
+	thisOnly := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{thisParam}), nil)
+	noTargetParams := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList(nil), nil)
+	zeroSignature := newSignature(nil, SignatureFlagsNone, 0)
+	oneSignature := newSignature([]*ast.Symbol{makeParameter("a", numberType, nil)}, SignatureFlagsNone, 0)
+	twoSignature := newSignature([]*ast.Symbol{makeParameter("a", numberType, nil), makeParameter("b", stringType, nil)}, SignatureFlagsNone, 0)
+	restSignature := newSignature([]*ast.Symbol{makeParameter("rest", numberType, nil)}, SignatureFlagsHasRestParameter, 0)
+	emit("arity.twoRequired.zero", c.isAritySmaller(zeroSignature, twoRequired))
+	emit("arity.twoRequired.one", c.isAritySmaller(oneSignature, twoRequired))
+	emit("arity.twoRequired.two", c.isAritySmaller(twoSignature, twoRequired))
+	emit("arity.twoRequired.rest", c.isAritySmaller(restSignature, twoRequired))
+	emit("arity.optionalSecond.zero", c.isAritySmaller(zeroSignature, optionalSecond))
+	emit("arity.optionalSecond.one", c.isAritySmaller(oneSignature, optionalSecond))
+	emit("arity.initializedSecond.zero", c.isAritySmaller(zeroSignature, initializedSecond))
+	emit("arity.initializedSecond.one", c.isAritySmaller(oneSignature, initializedSecond))
+	emit("arity.restTarget.zero", c.isAritySmaller(zeroSignature, restTarget))
+	emit("arity.restTarget.one", c.isAritySmaller(oneSignature, restTarget))
+	emit("arity.thisAndRequired.zero", c.isAritySmaller(zeroSignature, thisAndRequired))
+	emit("arity.thisAndRequired.one", c.isAritySmaller(oneSignature, thisAndRequired))
+	emit("arity.thisOnly.zero", c.isAritySmaller(zeroSignature, thisOnly))
+	emit("arity.noParams.zero", c.isAritySmaller(zeroSignature, noTargetParams))
+	threeRequired := factory.NewCallSignatureDeclaration(nil, factory.NewNodeList([]*ast.Node{reqA, reqB, factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("c"), nil, nil, nil)}), nil)
+	emit("arity.tupleFixed.twoAgainstThree", c.isAritySmaller(twoSignature, threeRequired))
+	emit("arity.tupleVariadic.rest", c.isAritySmaller(newSignature([]*ast.Symbol{makeParameter("rest", variadicTuple, nil)}, SignatureFlagsHasRestParameter, 1), twoRequired))
+
+	sigA := c.newSignature(SignatureFlagsNone, factory.NewIdentifier("sigA"), nil, nil, nil, nil, nil, 0)
+	sigB := c.newSignature(SignatureFlagsNone, factory.NewIdentifier("sigB"), nil, nil, nil, nil, nil, 0)
+	sigC := c.newSignature(SignatureFlagsNone, factory.NewIdentifier("sigC"), nil, nil, nil, nil, nil, 0)
+	sigD := c.newSignature(SignatureFlagsNone, factory.NewIdentifier("sigD"), nil, nil, nil, nil, nil, 0)
+	sigLabel := func(candidate *Signature) string {
+		switch candidate {
+		case sigA:
+			return "A"
+		case sigB:
+			return "B"
+		case sigC:
+			return "C"
+		case sigD:
+			return "D"
+		default:
+			return "U"
+		}
+	}
+	someWithLog := func(signatures []*Signature, predicate func(*Signature) bool) (bool, string) {
+		var log strings.Builder
+		result := someSignature(signatures, func(candidate *Signature) bool {
+			log.WriteString(sigLabel(candidate))
+			return predicate(candidate)
+		})
+		return result, log.String()
+	}
+
+	result, visited := someWithLog(nil, func(*Signature) bool { return true })
+	emit("someSig.nil", result && visited == "")
+	emit("someSig.nilVisited", visited)
+	result, visited = someWithLog([]*Signature{}, func(*Signature) bool { return true })
+	emit("someSig.empty", result && visited == "")
+	emit("someSig.emptyVisited", visited)
+	result, visited = someWithLog([]*Signature{sigA, sigB, sigC}, func(candidate *Signature) bool { return candidate == sigB })
+	emit("someSig.second", result)
+	emit("someSig.secondVisited", visited)
+	result, visited = someWithLog([]*Signature{sigA, sigB}, func(*Signature) bool { return false })
+	emit("someSig.none", result)
+	emit("someSig.noneVisited", visited)
+	unionComposite := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	unionComposite.setComposite(c, &CompositeSignature{isUnion: true, signatures: []*Signature{sigA, sigB}})
+	result, visited = someWithLog([]*Signature{unionComposite, sigC}, func(candidate *Signature) bool { return candidate == sigB })
+	emit("someSig.unionChild", result)
+	emit("someSig.unionVisited", visited)
+	intersectionComposite := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	intersectionComposite.setComposite(c, &CompositeSignature{isUnion: false, signatures: []*Signature{sigA}})
+	result, visited = someWithLog([]*Signature{intersectionComposite, sigC}, func(candidate *Signature) bool { return candidate == intersectionComposite })
+	emit("someSig.intersectionOuter", result)
+	emit("someSig.intersectionVisited", visited)
+	result, visited = someWithLog([]*Signature{intersectionComposite}, func(candidate *Signature) bool { return candidate == sigA })
+	emit("someSig.intersectionChild", result)
+	emit("someSig.intersectionChildVisited", visited)
+	emptyUnionComposite := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	emptyUnionComposite.setComposite(c, &CompositeSignature{isUnion: true, signatures: []*Signature{}})
+	result, visited = someWithLog([]*Signature{emptyUnionComposite, sigC}, func(candidate *Signature) bool { return candidate == emptyUnionComposite })
+	emit("someSig.emptyUnionOuterIgnored", result)
+	emit("someSig.emptyUnionVisited", visited)
+	nestedInner := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	nestedInner.setComposite(c, &CompositeSignature{isUnion: true, signatures: []*Signature{sigA}})
+	nestedOuter := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	nestedOuter.setComposite(c, &CompositeSignature{isUnion: true, signatures: []*Signature{nestedInner}})
+	result, visited = someWithLog([]*Signature{nestedOuter}, func(candidate *Signature) bool { return candidate == sigA })
+	emit("someSig.nestedLeaf", result)
+	emit("someSig.nestedLeafVisited", visited)
+	result, visited = someWithLog([]*Signature{nestedOuter}, func(candidate *Signature) bool { return candidate == nestedInner })
+	emit("someSig.nestedComposite", result)
+	emit("someSig.nestedCompositeVisited", visited)
+
+	plainParameter := factory.NewParameterDeclaration(nil, nil, factory.NewIdentifier("p"), nil, nil, nil)
+	restParameterNode := factory.NewParameterDeclaration(nil, dotToken, factory.NewIdentifier("p"), nil, nil, nil)
+	bindingWithRest := factory.NewBindingElement(dotToken, nil, factory.NewIdentifier("b"), nil)
+	bindingPlain := factory.NewBindingElement(nil, nil, factory.NewIdentifier("b"), nil)
+	namedTupleRest := factory.NewNamedTupleMember(dotToken, factory.NewIdentifier("n"), nil, typeNode)
+	namedTuplePlain := factory.NewNamedTupleMember(nil, factory.NewIdentifier("n"), nil, typeNode)
+	jsxRest := factory.NewJsxExpression(dotToken, nil)
+	jsxPlain := factory.NewJsxExpression(nil, nil)
+	emit("dotdot.parameterFalse", hasDotDotDotToken(plainParameter))
+	emit("dotdot.parameterTrue", hasDotDotDotToken(restParameterNode))
+	emit("dotdot.bindingFalse", hasDotDotDotToken(bindingPlain))
+	emit("dotdot.bindingTrue", hasDotDotDotToken(bindingWithRest))
+	emit("dotdot.namedTupleFalse", hasDotDotDotToken(namedTuplePlain))
+	emit("dotdot.namedTupleTrue", hasDotDotDotToken(namedTupleRest))
+	emit("dotdot.jsxFalse", hasDotDotDotToken(jsxPlain))
+	emit("dotdot.jsxTrue", hasDotDotDotToken(jsxRest))
+	emit("dotdot.identifier", hasDotDotDotToken(plainIdentifier))
+	emit("dotdot.questionToken", hasDotDotDotToken(questionToken))
 }

@@ -28,7 +28,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker signatures: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover flags, IDs, lazy extras, structured signatures, " +
-                "links, rest/optional helpers, and type-argument arity.");
+                "links, rest/optional helpers, type-argument arity, resolved parameter counts, " +
+                "minimum argument caching, tuple labels, matching arity, and composite signatures.");
             return 0;
         }
         catch (Exception exception) when (
@@ -606,6 +607,540 @@ internal static class Program
         Emit("helper.typeArity.three.four", extraChecker.HasCorrectTypeArgumentArity(threeParamSignature, typeArguments4));
         Emit("helper.typeArity.zero.zero", extraChecker.HasCorrectTypeArgumentArity(second, typeArguments0));
         Emit("helper.typeArity.zero.one", extraChecker.HasCorrectTypeArgumentArity(second, typeArguments1));
+
+        lines.AddRange(BuildParameterHelperExpected());
+        return lines;
+    }
+
+    private static List<string> BuildParameterHelperExpected()
+    {
+        var lines = new List<string>();
+        void Emit(string key, object? value)
+        {
+            string text = value switch
+            {
+                bool boolean => boolean ? "true" : "false",
+                IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                _ => value?.ToString() ?? string.Empty,
+            };
+            lines.Add(key + "\t" + text);
+        }
+
+        var checker = new Checker();
+        checker.InitializePrimitiveTypes();
+        Type voidType = checker.VoidType!;
+        Type stringType = checker.StringType!;
+        Type numberType = checker.NumberType!;
+        Type unionVoidString = checker.NewUnionType(ObjectFlags.None, [voidType, stringType]);
+
+        Symbol MakeParameter(string name, Type? type, Node? valueDeclaration = null)
+        {
+            Symbol symbol = Symbol.NewSymbol();
+            symbol.SetFlags(SymbolFlags.FunctionScopedVariable);
+            symbol.SetName(name);
+            symbol.SetValueDeclaration(valueDeclaration);
+            if (type is not null)
+            {
+                checker.ValueSymbolLinks.Get(symbol).ResolvedType = type;
+            }
+
+            return symbol;
+        }
+
+        Signature NewSignature(
+            Symbol[]? parameters,
+            SignatureFlags flags = SignatureFlags.None,
+            int minArgumentCount = 0)
+        {
+            return checker.NewSignature(flags, null, null, null, parameters, null, null, minArgumentCount);
+        }
+
+        Type MakeTuple(
+            Type[] typeArguments,
+            TupleElementInfo[] elementInfos,
+            int fixedLength,
+            int minLength,
+            ElementFlags combinedFlags)
+        {
+            Type target = checker.NewObjectType(ObjectFlags.Tuple, null);
+            TupleType targetData = target.AsTupleType();
+            targetData.TargetData = target;
+            targetData.ResolvedTypeArguments = typeArguments;
+            targetData.ElementInfosData = elementInfos;
+            targetData.FixedLengthData = fixedLength;
+            targetData.MinLength = minLength;
+            targetData.CombinedFlags = combinedFlags;
+            Type reference = checker.NewObjectType(ObjectFlags.Reference, null);
+            TypeReference referenceData = reference.AsTypeReference()!;
+            referenceData.TargetData = target;
+            referenceData.ResolvedTypeArguments = typeArguments;
+            return reference;
+        }
+
+        TupleElementInfo[] RequiredInfos(int count) =>
+            Enumerable.Repeat(new TupleElementInfo(ElementFlags.Required), count).ToArray();
+
+        Signature noParameters = NewSignature(null);
+        Signature fixedThree = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("b", stringType), MakeParameter("c", numberType)]);
+        Signature nonTupleRest = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("rest", numberType)],
+            SignatureFlags.HasRestParameter);
+        Type fixedTuple = MakeTuple(
+            [stringType, numberType],
+            RequiredInfos(2),
+            2,
+            2,
+            ElementFlags.Required);
+        Signature fixedTupleRest = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("rest", fixedTuple)],
+            SignatureFlags.HasRestParameter);
+        Type restTuple = MakeTuple(
+            [stringType, numberType],
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Rest)],
+            1,
+            1,
+            ElementFlags.Required | ElementFlags.Rest);
+        Signature variableTupleRest = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("rest", restTuple)],
+            SignatureFlags.HasRestParameter);
+        Type variadicTuple = MakeTuple(
+            [stringType, numberType],
+            [new TupleElementInfo(ElementFlags.Required), new TupleElementInfo(ElementFlags.Variadic)],
+            1,
+            1,
+            ElementFlags.Required | ElementFlags.Variadic);
+        Signature variadicTupleRest = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("rest", variadicTuple)],
+            SignatureFlags.HasRestParameter);
+        Type optionalRestTuple = MakeTuple(
+            [stringType, numberType],
+            [new TupleElementInfo(ElementFlags.Optional), new TupleElementInfo(ElementFlags.Rest)],
+            1,
+            0,
+            ElementFlags.Optional | ElementFlags.Rest);
+        Signature optionalVariableTupleRest = NewSignature(
+            [MakeParameter("rest", optionalRestTuple)],
+            SignatureFlags.HasRestParameter);
+        Type emptyTuple = MakeTuple([], [], 0, 0, ElementFlags.None);
+        Signature emptyTupleRest = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("rest", emptyTuple)],
+            SignatureFlags.HasRestParameter);
+        Signature emptyRestSignature = NewSignature(null, SignatureFlags.HasRestParameter);
+
+        Emit("paramCount.nil", checker.GetParameterCount(noParameters));
+        Emit("paramCount.fixed", checker.GetParameterCount(fixedThree));
+        Emit("paramCount.nonTupleRest", checker.GetParameterCount(nonTupleRest));
+        Emit("paramCount.fixedTupleRest", checker.GetParameterCount(fixedTupleRest));
+        Emit("paramCount.variableTupleRest", checker.GetParameterCount(variableTupleRest));
+        Emit("paramCount.variadicTupleRest", checker.GetParameterCount(variadicTupleRest));
+        Emit("paramCount.optionalVariableRest", checker.GetParameterCount(optionalVariableTupleRest));
+        Emit("paramCount.emptyTupleRest", checker.GetParameterCount(emptyTupleRest));
+        Emit("paramCount.restNilThrows", DidThrow(() => checker.GetParameterCount(emptyRestSignature)));
+
+        Emit("effectiveRest.none", checker.HasEffectiveRestParameter(noParameters));
+        Emit("effectiveRest.nonTuple", checker.HasEffectiveRestParameter(nonTupleRest));
+        Emit("effectiveRest.fixedTuple", checker.HasEffectiveRestParameter(fixedTupleRest));
+        Emit("effectiveRest.restTuple", checker.HasEffectiveRestParameter(variableTupleRest));
+        Emit("effectiveRest.variadicTuple", checker.HasEffectiveRestParameter(variadicTupleRest));
+        Emit("effectiveRest.restNilThrows", DidThrow(() => checker.HasEffectiveRestParameter(emptyRestSignature)));
+
+        Signature minNonVoid = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("b", stringType)],
+            minArgumentCount: 2);
+        Emit("minArg.nonVoid", checker.GetMinArgumentCount(minNonVoid));
+        Emit("minArg.nonVoid.cached", minNonVoid.ResolvedMinArgumentCountValue);
+        Signature minIntValue = NewSignature(null, minArgumentCount: int.MinValue);
+        Emit("minArg.intMin", checker.GetMinArgumentCount(minIntValue));
+        Emit("minArg.intMin.cached", minIntValue.ResolvedMinArgumentCountValue);
+
+        Signature trimVoid = NewSignature(
+            [MakeParameter("a", voidType), MakeParameter("b", stringType), MakeParameter("c", voidType)],
+            minArgumentCount: 3);
+        Emit("minArg.trimFixed", checker.GetMinArgumentCount(trimVoid));
+        Emit("minArg.trimFixed.cached", trimVoid.ResolvedMinArgumentCountValue);
+        checker.ValueSymbolLinks.Get(trimVoid.ParametersData![1]).ResolvedType = voidType;
+        Emit("minArg.trimFixed.reusesCache", checker.GetMinArgumentCount(trimVoid));
+        Emit("minArg.trimFixed.voidRecompute", checker.GetMinArgumentCountEx(trimVoid, MinArgumentCountFlags.VoidIsNonOptional));
+        Emit("minArg.trimFixed.cacheRetained", trimVoid.ResolvedMinArgumentCountValue);
+
+        Signature trimUnion = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("b", unionVoidString)],
+            minArgumentCount: 2);
+        Emit("minArg.trimVoidUnion", checker.GetMinArgumentCount(trimUnion));
+
+        Signature voidNonOptional = NewSignature(
+            [MakeParameter("a", voidType), MakeParameter("b", stringType), MakeParameter("c", voidType)],
+            minArgumentCount: 3);
+        Emit(
+            "minArg.voidNonOptional.first",
+            checker.GetMinArgumentCountEx(voidNonOptional, MinArgumentCountFlags.VoidIsNonOptional));
+        Emit("minArg.voidNonOptional.notCached", voidNonOptional.ResolvedMinArgumentCountValue);
+        Emit("minArg.voidNonOptional.normal", checker.GetMinArgumentCount(voidNonOptional));
+        Emit("minArg.voidNonOptional.nowCached", voidNonOptional.ResolvedMinArgumentCountValue);
+        checker.ValueSymbolLinks.Get(voidNonOptional.ParametersData![1]).ResolvedType = voidType;
+        Emit(
+            "minArg.voidNonOptional.afterMutation",
+            checker.GetMinArgumentCountEx(voidNonOptional, MinArgumentCountFlags.VoidIsNonOptional));
+        Emit("minArg.voidNonOptional.cacheAfterMutation", voidNonOptional.ResolvedMinArgumentCountValue);
+
+        Signature untypedWeak = NewSignature(
+            [MakeParameter("a", numberType), MakeParameter("b", stringType)],
+            SignatureFlags.IsUntypedSignatureInJSFile,
+            2);
+        Emit("minArg.untyped.weak", checker.GetMinArgumentCount(untypedWeak));
+        Emit("minArg.untyped.weakNotCached", untypedWeak.ResolvedMinArgumentCountValue);
+        Emit(
+            "minArg.untyped.strong",
+            checker.GetMinArgumentCountEx(untypedWeak, MinArgumentCountFlags.StrongArityForUntypedJS));
+        Emit("minArg.untyped.strongCached", untypedWeak.ResolvedMinArgumentCountValue);
+
+        Type requiredPrefixTuple = MakeTuple(
+            [numberType, stringType, numberType],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Optional),
+            ],
+            2,
+            2,
+            ElementFlags.Required | ElementFlags.Optional);
+        Signature untypedTuple = NewSignature(
+            [MakeParameter("rest", requiredPrefixTuple)],
+            SignatureFlags.HasRestParameter | SignatureFlags.IsUntypedSignatureInJSFile,
+            0);
+        Emit("minArg.untypedTuple.weak", checker.GetMinArgumentCount(untypedTuple));
+        Emit("minArg.untypedTuple.cached", untypedTuple.ResolvedMinArgumentCountValue);
+
+        Type voidPrefixTuple = MakeTuple(
+            [voidType, voidType, stringType],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Optional),
+            ],
+            2,
+            2,
+            ElementFlags.Required | ElementFlags.Optional);
+        Signature tupleVoidTrim = NewSignature(
+            [MakeParameter("rest", voidPrefixTuple)],
+            SignatureFlags.HasRestParameter,
+            0);
+        Emit("minArg.tupleVoidTrim", checker.GetMinArgumentCount(tupleVoidTrim));
+        Emit("minArg.tupleVoidTrim.cached", tupleVoidTrim.ResolvedMinArgumentCountValue);
+
+        Type voidThenStringTuple = MakeTuple(
+            [voidType, stringType, numberType],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Optional),
+            ],
+            2,
+            2,
+            ElementFlags.Required | ElementFlags.Optional);
+        Signature tupleStopsAtString = NewSignature(
+            [MakeParameter("rest", voidThenStringTuple)],
+            SignatureFlags.HasRestParameter,
+            0);
+        Emit("minArg.tupleStopsAtString", checker.GetMinArgumentCount(tupleStopsAtString));
+
+        Type fixedRequiredTuple = MakeTuple(
+            [numberType, stringType],
+            RequiredInfos(2),
+            2,
+            2,
+            ElementFlags.Required);
+        Signature tupleFixedRequired = NewSignature(
+            [MakeParameter("rest", fixedRequiredTuple)],
+            SignatureFlags.HasRestParameter,
+            0);
+        Emit("minArg.tupleFixedRequired", checker.GetMinArgumentCount(tupleFixedRequired));
+
+        Type optionalFirstTuple = MakeTuple(
+            [numberType, stringType],
+            [new TupleElementInfo(ElementFlags.Optional), new TupleElementInfo(ElementFlags.Required)],
+            2,
+            1,
+            ElementFlags.Required | ElementFlags.Optional);
+        Signature tupleOptionalFirst = NewSignature(
+            [MakeParameter("rest", optionalFirstTuple)],
+            SignatureFlags.HasRestParameter,
+            1);
+        Emit("minArg.tupleOptionalFirst", checker.GetMinArgumentCount(tupleOptionalFirst));
+        Emit(
+            "minArg.tupleOptionalFirst.voidFlag",
+            checker.GetMinArgumentCountEx(tupleOptionalFirst, MinArgumentCountFlags.VoidIsNonOptional));
+
+        Signature nonTupleRestVoid = NewSignature(
+            [MakeParameter("a", voidType), MakeParameter("b", voidType), MakeParameter("rest", numberType)],
+            SignatureFlags.HasRestParameter,
+            2);
+        Emit("minArg.nonTupleRestVoid", checker.GetMinArgumentCount(nonTupleRestVoid));
+
+        NodeFactory factory = new();
+        Node typeNode = factory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node dotToken = factory.NewToken(Kind.DotDotDotToken);
+
+        Symbol labeledRestSymbol = MakeParameter("restSym", restTuple);
+        Node labeledTupleNode = factory.NewNamedTupleMember(null, factory.NewIdentifier("labeled"), null, typeNode);
+        Emit("paramName.fixed", checker.GetParameterNameAtPosition(fixedThree, 1));
+        Emit("paramName.nonTupleRest", checker.GetParameterNameAtPosition(nonTupleRest, 1));
+        Emit(
+            "paramName.nonTupleRest.overFixed",
+            checker.GetParameterNameAtPosition(nonTupleRest, 4));
+        Emit(
+            "paramName.tupleRequiredFromParam",
+            checker.GetParameterNameAtPosition(fixedTupleRest, 1));
+        Emit(
+            "paramName.tupleRequiredFromRest",
+            checker.GetParameterNameAtPosition(fixedTupleRest, 2));
+        Emit(
+            "paramName.tupleLabeledNode",
+            checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Required, labeledTupleNode), labeledRestSymbol, 0));
+        Node labeledParamNode = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("paramLabel"), null, null, null);
+        Emit(
+            "paramName.tupleLabeledParam",
+            checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Required, labeledParamNode), null, 0));
+        Emit("paramName.tupleNullRest", checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Required), null, 3));
+        Emit(
+            "paramName.tupleNoDeclName",
+            checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Rest), MakeParameter("restNoDecl", restTuple), 2));
+        Emit(
+            "paramName.tupleRestFromParam",
+            checker.GetParameterNameAtPosition(variableTupleRest, 1));
+        Emit(
+            "paramName.tupleVariableRestFromParam",
+            checker.GetParameterNameAtPosition(variableTupleRest, 2));
+
+        Signature optionalNamedRest = NewSignature(
+            [MakeParameter("rest", restTuple, factory.NewParameterDeclaration(null, dotToken, factory.NewIdentifier("optRest"), null, null, null))],
+            SignatureFlags.HasRestParameter);
+        Emit(
+            "paramName.tupleOptionalLabel",
+            checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Optional), optionalNamedRest.ParametersData![0], 1));
+
+        Node xBindingName = factory.NewIdentifier("x");
+        Node zBindingName = factory.NewIdentifier("z");
+        Node xBinding = factory.NewBindingElement(null, null, xBindingName, null);
+        Node zBinding = factory.NewBindingElement(dotToken, null, zBindingName, null);
+        Node arrayPattern = factory.NewBindingPattern(Kind.ArrayBindingPattern, factory.NewNodeList([xBinding, zBinding]));
+        Node restArrayParam = factory.NewParameterDeclaration(null, dotToken, arrayPattern, null, null, null);
+        Symbol restArraySymbol = MakeParameter("restArray", restTuple, restArrayParam);
+        Emit(
+            "tupleLabelFromBinding.paramFixed",
+            checker.GetTupleElementLabelFromBindingElement(restArrayParam, 0, ElementFlags.Required));
+        Emit(
+            "tupleLabelFromBinding.paramRest",
+            checker.GetTupleElementLabelFromBindingElement(restArrayParam, 1, ElementFlags.Rest));
+        Emit(
+            "tupleLabelFromBinding.paramRestFixed",
+            checker.GetTupleElementLabelFromBindingElement(restArrayParam, 1, ElementFlags.Required));
+        Emit(
+            "tupleLabelFromBinding.arrayRestParam",
+            checker.GetTupleElementLabel(new TupleElementInfo(ElementFlags.Required), restArraySymbol, 0));
+
+        Node plainParam = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("p"), null, null, null);
+        Node dottedParam = factory.NewParameterDeclaration(null, dotToken, factory.NewIdentifier("dotted"), null, null, null);
+        Emit("tupleLabelFromBinding.plainRequired", checker.GetTupleElementLabelFromBindingElement(plainParam, 4, ElementFlags.Required));
+        Emit("tupleLabelFromBinding.plainOptional", checker.GetTupleElementLabelFromBindingElement(plainParam, 4, ElementFlags.Optional));
+        Emit("tupleLabelFromBinding.plainRest", checker.GetTupleElementLabelFromBindingElement(plainParam, 4, ElementFlags.Rest));
+        Emit("tupleLabelFromBinding.plainVariadic", checker.GetTupleElementLabelFromBindingElement(plainParam, 4, ElementFlags.Variadic));
+        Emit("tupleLabelFromBinding.dottedRequired", checker.GetTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlags.Required));
+        Emit("tupleLabelFromBinding.dottedRest", checker.GetTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlags.Rest));
+        Emit("tupleLabelFromBinding.dottedVariadic", checker.GetTupleElementLabelFromBindingElement(dottedParam, 5, ElementFlags.Variadic));
+
+        Node numericParamName = factory.NewNumericLiteral("1", 0);
+        Node nonIdentifierParam = factory.NewParameterDeclaration(null, null, numericParamName, null, null, null);
+        Emit("tupleLabelFromBinding.nonIdentifier", checker.GetTupleElementLabelFromBindingElement(nonIdentifierParam, 7, ElementFlags.Required));
+        Node namelessParam = factory.NewParameterDeclaration(null, null, null, null, null, null);
+        Emit("tupleLabelFromBinding.noName", checker.GetTupleElementLabelFromBindingElement(namelessParam, 2, ElementFlags.Required));
+        Node nonRestArrayPattern = factory.NewBindingPattern(Kind.ArrayBindingPattern, factory.NewNodeList([xBinding]));
+        Node nonRestArrayParam = factory.NewParameterDeclaration(null, null, nonRestArrayPattern, null, null, null);
+        Emit("tupleLabelFromBinding.arrayNoRest", checker.GetTupleElementLabelFromBindingElement(nonRestArrayParam, 6, ElementFlags.Required));
+        Node nonBindingElement = factory.NewOmittedExpression();
+        Node arrayWithHole = factory.NewBindingPattern(Kind.ArrayBindingPattern, factory.NewNodeList([nonBindingElement]));
+        Node holeRestParam = factory.NewParameterDeclaration(null, dotToken, arrayWithHole, null, null, null);
+        Emit("tupleLabelFromBinding.arrayHole", checker.GetTupleElementLabelFromBindingElement(holeRestParam, 0, ElementFlags.Required));
+
+        Node validNamedTuple = factory.NewNamedTupleMember(null, factory.NewIdentifier("named"), null, typeNode);
+        Node invalidParamName = factory.NewParameterDeclaration(null, null, arrayPattern, null, null, null);
+        Node validParam = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("valid"), null, null, null);
+        Node plainIdentifier = factory.NewIdentifier("ident");
+        Emit("tupleLabel.validNamed", Checker.IsValidDeclarationForTupleLabel(validNamedTuple));
+        Emit("tupleLabel.validParam", Checker.IsValidDeclarationForTupleLabel(validParam));
+        Emit("tupleLabel.invalidArrayParam", Checker.IsValidDeclarationForTupleLabel(invalidParamName));
+        Emit("tupleLabel.invalidIdentifier", Checker.IsValidDeclarationForTupleLabel(plainIdentifier));
+
+        Symbol fixedDeclSymbol = MakeParameter("fixedDecl", numberType, validParam);
+        Symbol invalidFixedDeclSymbol = MakeParameter("invalidFixedDecl", numberType, invalidParamName);
+        Symbol namedDeclSymbol = MakeParameter("namedDecl", numberType, validNamedTuple);
+        Symbol noDeclFixedSymbol = MakeParameter("noDecl", numberType);
+        Signature nameable = NewSignature(
+            [fixedDeclSymbol, invalidFixedDeclSymbol, namedDeclSymbol, noDeclFixedSymbol]);
+        Emit("nameable.fixedParam", ReferenceEquals(checker.GetNameableDeclarationAtPosition(nameable, 0), validParam));
+        Emit("nameable.fixedArrayPattern", checker.GetNameableDeclarationAtPosition(nameable, 1) is null);
+        Emit("nameable.fixedNamedTuple", ReferenceEquals(checker.GetNameableDeclarationAtPosition(nameable, 2), validNamedTuple));
+        Emit("nameable.fixedNoDeclaration", checker.GetNameableDeclarationAtPosition(nameable, 3) is null);
+        Emit("nameable.outOfRange", checker.GetNameableDeclarationAtPosition(nameable, 7) is null);
+        Signature nameableNonTupleRest = NewSignature(
+            [MakeParameter("rest", numberType, validParam)],
+            SignatureFlags.HasRestParameter);
+        Emit("nameable.nonTupleRestParam", ReferenceEquals(checker.GetNameableDeclarationAtPosition(nameableNonTupleRest, 0), validParam));
+        Signature nameableNonTupleInvalid = NewSignature(
+            [MakeParameter("rest", numberType, invalidParamName)],
+            SignatureFlags.HasRestParameter);
+        Emit("nameable.nonTupleRestInvalid", checker.GetNameableDeclarationAtPosition(nameableNonTupleInvalid, 0) is null);
+        Type labeledTuple = MakeTuple(
+            [numberType, stringType],
+            [new TupleElementInfo(ElementFlags.Required, validNamedTuple), new TupleElementInfo(ElementFlags.Required)],
+            2,
+            2,
+            ElementFlags.Required);
+        Signature nameableTuple = NewSignature(
+            [MakeParameter("rest", labeledTuple, validParam)],
+            SignatureFlags.HasRestParameter);
+        Emit("nameable.tupleLabeled", ReferenceEquals(checker.GetNameableDeclarationAtPosition(nameableTuple, 0), validNamedTuple));
+        Emit("nameable.tupleUnlabeledIgnoresRestParam", checker.GetNameableDeclarationAtPosition(nameableTuple, 1) is null);
+        Emit("nameable.tupleOutOfRange", checker.GetNameableDeclarationAtPosition(nameableTuple, 5) is null);
+
+        Signature sourceExact = NewSignature([MakeParameter("a", numberType), MakeParameter("b", stringType)], minArgumentCount: 2);
+        Signature targetExact = NewSignature([MakeParameter("x", numberType), MakeParameter("y", stringType)], minArgumentCount: 2);
+        Signature sourceOneMin1 = NewSignature([MakeParameter("a", numberType)], minArgumentCount: 1);
+        Signature targetTwoMin2 = NewSignature([MakeParameter("x", numberType), MakeParameter("y", stringType)], minArgumentCount: 2);
+        Signature sourceTwoMin2 = NewSignature([MakeParameter("a", numberType), MakeParameter("b", stringType)], minArgumentCount: 2);
+        Signature targetOneMin1 = NewSignature([MakeParameter("x", numberType)], minArgumentCount: 1);
+        Signature sourceRestMin0 = NewSignature(
+            [MakeParameter("rest", numberType)],
+            SignatureFlags.HasRestParameter,
+            0);
+        Emit("matching.exact", checker.IsMatchingSignature(sourceExact, targetExact, false));
+        Emit("matching.countDiff", checker.IsMatchingSignature(sourceOneMin1, targetTwoMin2, false));
+        Emit("matching.partialFewer", checker.IsMatchingSignature(sourceOneMin1, targetTwoMin2, true));
+        Emit("matching.partialMore", checker.IsMatchingSignature(sourceTwoMin2, targetOneMin1, true));
+        Emit("matching.restDiff", checker.IsMatchingSignature(sourceRestMin0, targetExact, false));
+        Emit("matching.restDiffPartial", checker.IsMatchingSignature(sourceRestMin0, targetExact, true));
+        Signature tupleRestAsTwo = NewSignature([MakeParameter("rest", fixedTuple)], SignatureFlags.HasRestParameter, 2);
+        Emit("matching.tupleRestMatchesFixed", checker.IsMatchingSignature(tupleRestAsTwo, targetExact, false));
+
+        Node initExpr = factory.NewNumericLiteral("0", 0);
+        Node thisParam = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("this"), null, null, null);
+        Node reqA = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("a"), null, null, null);
+        Node reqB = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("b"), null, null, null);
+        Node optB = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("b"), factory.NewToken(Kind.QuestionToken), null, null);
+        Node initB = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("b"), null, null, initExpr);
+        Node restParam = factory.NewParameterDeclaration(null, dotToken, factory.NewIdentifier("rest"), null, null, null);
+        Node waitQuestion = factory.NewToken(Kind.QuestionToken);
+        Node twoRequired = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([reqA, reqB]), null);
+        Node optionalSecond = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([reqA, optB]), null);
+        Node initializedSecond = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([reqA, initB]), null);
+        Node restTarget = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([reqA, restParam]), null);
+        Node thisAndRequired = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([thisParam, reqA]), null);
+        Node thisOnly = factory.NewCallSignatureDeclaration(null, factory.NewNodeList([thisParam]), null);
+        Node noTargetParams = factory.NewCallSignatureDeclaration(null, factory.NewNodeList(null), null);
+        Signature zeroSignature = NewSignature(null);
+        Signature oneSignature = NewSignature([MakeParameter("a", numberType)]);
+        Signature twoSignature = NewSignature([MakeParameter("a", numberType), MakeParameter("b", stringType)]);
+        Signature restSignature = NewSignature([MakeParameter("rest", numberType)], SignatureFlags.HasRestParameter);
+        Emit("arity.twoRequired.zero", checker.IsAritySmaller(zeroSignature, twoRequired));
+        Emit("arity.twoRequired.one", checker.IsAritySmaller(oneSignature, twoRequired));
+        Emit("arity.twoRequired.two", checker.IsAritySmaller(twoSignature, twoRequired));
+        Emit("arity.twoRequired.rest", checker.IsAritySmaller(restSignature, twoRequired));
+        Emit("arity.optionalSecond.zero", checker.IsAritySmaller(zeroSignature, optionalSecond));
+        Emit("arity.optionalSecond.one", checker.IsAritySmaller(oneSignature, optionalSecond));
+        Emit("arity.initializedSecond.zero", checker.IsAritySmaller(zeroSignature, initializedSecond));
+        Emit("arity.initializedSecond.one", checker.IsAritySmaller(oneSignature, initializedSecond));
+        Emit("arity.restTarget.zero", checker.IsAritySmaller(zeroSignature, restTarget));
+        Emit("arity.restTarget.one", checker.IsAritySmaller(oneSignature, restTarget));
+        Emit("arity.thisAndRequired.zero", checker.IsAritySmaller(zeroSignature, thisAndRequired));
+        Emit("arity.thisAndRequired.one", checker.IsAritySmaller(oneSignature, thisAndRequired));
+        Emit("arity.thisOnly.zero", checker.IsAritySmaller(zeroSignature, thisOnly));
+        Emit("arity.noParams.zero", checker.IsAritySmaller(zeroSignature, noTargetParams));
+        Emit("arity.tupleFixed.twoAgainstThree", checker.IsAritySmaller(twoSignature, factory.NewCallSignatureDeclaration(null, factory.NewNodeList([reqA, reqB, factory.NewParameterDeclaration(null, null, factory.NewIdentifier("c"), null, null, null)]), null)));
+        Emit("arity.tupleVariadic.rest", checker.IsAritySmaller(NewSignature([MakeParameter("rest", variadicTuple)], SignatureFlags.HasRestParameter, 1), twoRequired));
+
+        Signature sigA = checker.NewSignature(SignatureFlags.None, factory.NewIdentifier("sigA"), null, null, null, null, null, 0);
+        Signature sigB = checker.NewSignature(SignatureFlags.None, factory.NewIdentifier("sigB"), null, null, null, null, null, 0);
+        Signature sigC = checker.NewSignature(SignatureFlags.None, factory.NewIdentifier("sigC"), null, null, null, null, null, 0);
+        Signature sigD = checker.NewSignature(SignatureFlags.None, factory.NewIdentifier("sigD"), null, null, null, null, null, 0);
+        string SigLabel(Signature candidate) =>
+            ReferenceEquals(candidate, sigA) ? "A" :
+            ReferenceEquals(candidate, sigB) ? "B" :
+            ReferenceEquals(candidate, sigC) ? "C" :
+            ReferenceEquals(candidate, sigD) ? "D" :
+            "U";
+        bool SomeWithLog(Signature[]? signatures, Func<Signature, bool> predicate, out string visited)
+        {
+            var log = new StringBuilder();
+            bool result = Checker.SomeSignature(signatures, candidate =>
+            {
+                log.Append(SigLabel(candidate));
+                return predicate(candidate);
+            });
+            visited = log.ToString();
+            return result;
+        }
+
+        Emit("someSig.nil", SomeWithLog(null, _ => true, out string someNilVisited) && someNilVisited == "");
+        Emit("someSig.nilVisited", someNilVisited);
+        Emit("someSig.empty", SomeWithLog([], _ => true, out string someEmptyVisited) && someEmptyVisited == "");
+        Emit("someSig.emptyVisited", someEmptyVisited);
+        bool someSecond = SomeWithLog([sigA, sigB, sigC], candidate => ReferenceEquals(candidate, sigB), out string someSecondVisited);
+        Emit("someSig.second", someSecond);
+        Emit("someSig.secondVisited", someSecondVisited);
+        bool someNone = SomeWithLog([sigA, sigB], _ => false, out string someNoneVisited);
+        Emit("someSig.none", someNone);
+        Emit("someSig.noneVisited", someNoneVisited);
+        Signature unionComposite = checker.NewSignature(SignatureFlags.None, null, null, null, null, null, null, 0);
+        var unionData = new CompositeSignature { IsUnionData = true, SignaturesData = [sigA, sigB] };
+        unionComposite.SetComposite(checker, unionData);
+        bool someUnion = SomeWithLog([unionComposite, sigC], candidate => ReferenceEquals(candidate, sigB), out string someUnionVisited);
+        Emit("someSig.unionChild", someUnion);
+        Emit("someSig.unionVisited", someUnionVisited);
+        Signature intersectionComposite = checker.NewSignature(SignatureFlags.None, null, null, null, null, null, null, 0);
+        var intersectionData = new CompositeSignature { IsUnionData = false, SignaturesData = [sigA] };
+        intersectionComposite.SetComposite(checker, intersectionData);
+        bool someIntersectionOuter = SomeWithLog([intersectionComposite, sigC], candidate => ReferenceEquals(candidate, intersectionComposite), out string someIntersectionVisited);
+        Emit("someSig.intersectionOuter", someIntersectionOuter);
+        Emit("someSig.intersectionVisited", someIntersectionVisited);
+        bool someIntersectionChild = SomeWithLog([intersectionComposite], candidate => ReferenceEquals(candidate, sigA), out string someIntersectionChildVisited);
+        Emit("someSig.intersectionChild", someIntersectionChild);
+        Emit("someSig.intersectionChildVisited", someIntersectionChildVisited);
+        Signature emptyUnionComposite = checker.NewSignature(SignatureFlags.None, null, null, null, null, null, null, 0);
+        var emptyUnionData = new CompositeSignature { IsUnionData = true, SignaturesData = [] };
+        emptyUnionComposite.SetComposite(checker, emptyUnionData);
+        bool someEmptyUnion = SomeWithLog([emptyUnionComposite, sigC], candidate => ReferenceEquals(candidate, emptyUnionComposite), out string someEmptyUnionVisited);
+        Emit("someSig.emptyUnionOuterIgnored", someEmptyUnion);
+        Emit("someSig.emptyUnionVisited", someEmptyUnionVisited);
+        Signature nestedInner = checker.NewSignature(SignatureFlags.None, null, null, null, null, null, null, 0);
+        nestedInner.SetComposite(checker, new CompositeSignature { IsUnionData = true, SignaturesData = [sigA] });
+        Signature nestedOuter = checker.NewSignature(SignatureFlags.None, null, null, null, null, null, null, 0);
+        nestedOuter.SetComposite(checker, new CompositeSignature { IsUnionData = true, SignaturesData = [nestedInner] });
+        bool someNestedLeaf = SomeWithLog([nestedOuter], candidate => ReferenceEquals(candidate, sigA), out string someNestedLeafVisited);
+        Emit("someSig.nestedLeaf", someNestedLeaf);
+        Emit("someSig.nestedLeafVisited", someNestedLeafVisited);
+        bool someNestedComposite = SomeWithLog([nestedOuter], candidate => ReferenceEquals(candidate, nestedInner), out string someNestedCompositeVisited);
+        Emit("someSig.nestedComposite", someNestedComposite);
+        Emit("someSig.nestedCompositeVisited", someNestedCompositeVisited);
+
+        Node plainParameter = factory.NewParameterDeclaration(null, null, factory.NewIdentifier("p"), null, null, null);
+        Node restParameterNode = factory.NewParameterDeclaration(null, dotToken, factory.NewIdentifier("p"), null, null, null);
+        Node bindingWithRest = factory.NewBindingElement(dotToken, null, factory.NewIdentifier("b"), null);
+        Node bindingPlain = factory.NewBindingElement(null, null, factory.NewIdentifier("b"), null);
+        Node namedTupleRest = factory.NewNamedTupleMember(dotToken, factory.NewIdentifier("n"), null, typeNode);
+        Node namedTuplePlain = factory.NewNamedTupleMember(null, factory.NewIdentifier("n"), null, typeNode);
+        Node jsxRest = factory.NewJsxExpression(dotToken, null);
+        Node jsxPlain = factory.NewJsxExpression(null, null);
+        Emit("dotdot.parameterFalse", Checker.HasDotDotDotToken(plainParameter));
+        Emit("dotdot.parameterTrue", Checker.HasDotDotDotToken(restParameterNode));
+        Emit("dotdot.bindingFalse", Checker.HasDotDotDotToken(bindingPlain));
+        Emit("dotdot.bindingTrue", Checker.HasDotDotDotToken(bindingWithRest));
+        Emit("dotdot.namedTupleFalse", Checker.HasDotDotDotToken(namedTuplePlain));
+        Emit("dotdot.namedTupleTrue", Checker.HasDotDotDotToken(namedTupleRest));
+        Emit("dotdot.jsxFalse", Checker.HasDotDotDotToken(jsxPlain));
+        Emit("dotdot.jsxTrue", Checker.HasDotDotDotToken(jsxRest));
+        Emit("dotdot.identifier", Checker.HasDotDotDotToken(plainIdentifier));
+        Emit("dotdot.questionToken", Checker.HasDotDotDotToken(waitQuestion));
 
         return lines;
     }

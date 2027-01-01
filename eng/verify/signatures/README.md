@@ -10,7 +10,11 @@ The differential transcript covers signature identity and wrapping counters,
 raw and public signature flags, lazy `SignatureExtra` allocation, predicate
 sentinel encoding, null-versus-empty slices, structured-type call and construct
 signature layouts, signature node links, rest and optional declaration helpers,
-minimum type-argument counts, and type-argument arity checks.
+minimum type-argument counts, type-argument arity checks, parameter counts,
+effective rest parameters, minimum argument-count caching and flags, tuple
+parameter labels, nameable declaration selection, signature matching and
+syntactic arity checks, composite signature traversal, and dot-dot-dot token
+detection.
 
 The Go oracle is built with a temporary `-overlay` file that adds
 `oracle_hook.go` to the upstream `checker` package only in the Go build's
@@ -34,9 +38,19 @@ The following upstream members depend on checker infrastructure owned by other
 slices and are intentionally not replaced with local stand-ins:
 
 - `Signature.mapper` and mapper-preserving `cloneSignature` wait for `TypeMapper`.
-- Tuple-aware `getParameterCount`, `getMinArgumentCountEx`, and
-  `hasEffectiveRestParameter` wait for the real `getTypeOfSymbol` / type-relation
-  slice.
+- Parameter helpers read already-resolved types from the real
+  `ValueSymbolLinks.ResolvedType` store. Lazy `getTypeOfSymbol` and
+  `getTypeOfParameter` resolution, including optionality insertion, waits for
+  the symbol/declaration type resolver slice; an unresolved parameter throws
+  `NotSupportedException` instead of guessing a type.
+- Arbitrary non-prefix rest positions, `getRestTypeAtPosition`,
+  `getRestOrAnyTypeAtPosition`, `getEffectiveRestType`, `getNonArrayRestType`,
+  and effective tuple slicing wait for indexed-access and array/tuple factory
+  support. `getMinArgumentCountEx` only reads required tuple prefix positions,
+  which are already present in resolved tuple type arguments.
+- `compareSignaturesRelated`, canonical or instantiated signatures, and
+  `combineUnionOrIntersectionMemberSignatures` wait for the type-relation,
+  `TypeMapper`, `newSymbolEx`, and array-creation slices.
 - `getSignatureFromDeclaration` waits for contextual typing, name resolution,
-  and declaration-to-type helpers.
+  declaration-to-type helpers, and AST symbol attachment.
 - `newCallSignature` waits for a checker-owned AST `NodeFactory`.
