@@ -705,6 +705,42 @@ internal static partial class StringUtil
         return length;
     }
 
+    private static byte[] EncodeUTF8Bytes(string s)
+    {
+        byte[] bytes = new byte[checked((int)GetUTF8ByteLength(s))];
+        int offset = 0;
+        for (int i = 0; i < s.Length;)
+        {
+            int rune = DecodeJSStringRuneAt(s, i, out int charCount);
+            int byteCount = GetRuneUTF8ByteCount(rune);
+            if (byteCount == 1)
+            {
+                bytes[offset] = (byte)rune;
+            }
+            else if (byteCount == 2)
+            {
+                bytes[offset] = (byte)(0xC0 | (rune >> 6));
+                bytes[offset + 1] = (byte)(0x80 | (rune & 0x3F));
+            }
+            else if (byteCount == 3)
+            {
+                bytes[offset] = (byte)(0xE0 | (rune >> 12));
+                bytes[offset + 1] = (byte)(0x80 | ((rune >> 6) & 0x3F));
+                bytes[offset + 2] = (byte)(0x80 | (rune & 0x3F));
+            }
+            else
+            {
+                bytes[offset] = (byte)(0xF0 | (rune >> 18));
+                bytes[offset + 1] = (byte)(0x80 | ((rune >> 12) & 0x3F));
+                bytes[offset + 2] = (byte)(0x80 | ((rune >> 6) & 0x3F));
+                bytes[offset + 3] = (byte)(0x80 | (rune & 0x3F));
+            }
+            offset += byteCount;
+            i += charCount;
+        }
+        return bytes;
+    }
+
     private static void AppendRune(StringBuilder builder, int rune)
     {
         if (rune < 0x10000)
