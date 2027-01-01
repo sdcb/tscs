@@ -1,0 +1,7 @@
+{
+  "assemblyName": "ScanCliVerifier",
+  "needsUpstream": false,
+  "needsRepo": true,
+  "needsGo": false,
+  "supportsAot": true
+}

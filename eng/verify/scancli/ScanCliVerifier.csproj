@@ -1,0 +1,20 @@
+<!--
+  Apache-2.0 modifications of microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
+  Process-level verifier for the lexical-preview CLI command.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>ScanCliVerifier</AssemblyName>
+    <RootNamespace>ScanCliVerifier</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TypeScriptCS.Cli/TypeScriptCS.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
