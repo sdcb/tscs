@@ -54,15 +54,19 @@ empty classes, semicolon elements, fields, definite-assignment and optional
 postfix tokens, field initializers, modifiers, ambient members, export await
 context, simple, qualified, generic, and multiple heritage clauses, method and
 constructor signatures and bodies, static blocks, index-signature signatures,
-class and method type
-parameters, non-empty and initialized parameters, return type predicates,
+class and method type parameters, non-empty and initialized parameters, return type predicates,
 non-computed property-name forms, contextual keyword names, ASI field separators,
 static async generator methods, combined member modifiers, `await` class names,
 class expressions with `implements` disambiguation, JSDoc flag attachment, and
 non-ASCII UTF-8 source.
 
-Five more cases compare the first parser diagnostic code and UTF-8 range. Five
-boundary cases confirm that valid upstream syntax requiring an unavailable
+Six diagnostic-recovery cases parse through completion and compare the complete
+production `Parser.ParseDiagnostics` sequence against Go in source order: every
+diagnostic code, UTF-8 start/end range, recovered AST, scanner/parser state, node
+counters, and final token. They include missing braces, missing property separators,
+an invalid call after a type annotation, initializer recovery, and a two-diagnostic
+case that verifies ordered accumulation and recovery. No exception-based diagnostic
+assertions remain. Five boundary cases confirm that valid upstream syntax requiring an unavailable
 production branch fails explicitly in C#: class accessors through the type-member
 accessor helper, computed property/method/accessor names, and decorators.
 

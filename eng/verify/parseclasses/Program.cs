@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
@@ -24,10 +23,6 @@ internal static class Program
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = false,
     };
-
-    private static readonly Regex DiagnosticExceptionPattern = new(
-        @"\(TS(-?\d+) at UTF-8 bytes (-?\d+)\.\.(-?\d+)\)",
-        RegexOptions.CultureInvariant);
 
     private enum CaseMode
     {
@@ -44,6 +39,7 @@ internal static class Program
         public bool Expression { get; init; }
         public Kind? RootKind { get; init; }
         public string? ExpectedMessageFragment { get; init; }
+        public int MinimumDiagnostics { get; init; } = 1;
     }
 
     private sealed record OracleInput(string Name, string Source, bool Expression);
@@ -134,7 +130,7 @@ internal static class Program
         public string Message { get; init; } = string.Empty;
         public SnapshotNode? Node { get; init; }
         public StateSnapshot? State { get; init; }
-        public DiagnosticSnapshot? Diagnostic { get; init; }
+        public List<DiagnosticSnapshot> Diagnostics { get; init; } = [];
     }
 
     private static async Task<int> Main(string[] args)
@@ -149,8 +145,8 @@ internal static class Program
             int diagnosticCount = cases.Count(testCase => testCase.Mode == CaseMode.Diagnostic);
             int unsupportedCount = cases.Count(testCase => testCase.Mode == CaseMode.Unsupported);
             await Console.Out.WriteLineAsync(
-                $"PASS Parser.Classes: {validCount} Go-oracle AST/state comparisons (UTF-8 offsets, flags, parent identity), "
-                + $"{diagnosticCount} first-diagnostic comparisons, and {unsupportedCount} explicit neighboring-slice boundaries.");
+                $"PASS Parser.Classes: {validCount} clean Go-oracle AST/state comparisons (UTF-8 offsets, flags, parent identity), "
+                + $"{diagnosticCount} full diagnostic-sequence/recovery parses, and {unsupportedCount} explicit neighboring-slice boundaries.");
             return 0;
         }
         catch (Exception exception)
@@ -258,36 +254,12 @@ internal static class Program
             Valid("class-index-signature", "class C { [key: string]: T; }"),
             Valid("class-constructor-parameters", "class C { constructor(x: T); }"),
 
-            new TestCase
-            {
-                Name = "diagnostic-missing-open-brace",
-                Source = "class C extends Base",
-                Mode = CaseMode.Diagnostic,
-            },
-            new TestCase
-            {
-                Name = "diagnostic-typed-property-separator",
-                Source = "class C { x: number y: string; }",
-                Mode = CaseMode.Diagnostic,
-            },
-            new TestCase
-            {
-                Name = "diagnostic-call-after-type-annotation",
-                Source = "class C { x: T (); }",
-                Mode = CaseMode.Diagnostic,
-            },
-            new TestCase
-            {
-                Name = "diagnostic-missing-close-brace",
-                Source = "class C { x: number",
-                Mode = CaseMode.Diagnostic,
-            },
-            new TestCase
-            {
-                Name = "diagnostic-initializer-separator",
-                Source = "class C { x = 1 y = 2 }",
-                Mode = CaseMode.Diagnostic,
-            },
+            DiagnosticCase("diagnostic-missing-open-brace", "class C extends Base"),
+            DiagnosticCase("diagnostic-typed-property-separator", "class C { x: number y: string; }"),
+            DiagnosticCase("diagnostic-call-after-type-annotation", "class C { x: T (); }"),
+            DiagnosticCase("diagnostic-missing-close-brace", "class C { x: number"),
+            DiagnosticCase("diagnostic-initializer-separator", "class C { x = 1 y = 2 }"),
+            DiagnosticCase("diagnostic-multiple-missing-separators", "class C { x: number y: string z = 1 }", minimumDiagnostics: 2),
 
             Unsupported("unsupported-accessors", "class C { get value(): string; set value(): void; }", "accessor bodies in type members"),
             Unsupported("unsupported-computed-property", "class C { [key]!: string; }", "computed property names"),
@@ -318,6 +290,23 @@ internal static class Program
             Mode = CaseMode.Unsupported,
             RootKind = Kind.ClassDeclaration,
             ExpectedMessageFragment = messageFragment,
+        };
+    }
+
+    private static TestCase DiagnosticCase(
+        string name,
+        string source,
+        bool expression = false,
+        int minimumDiagnostics = 1)
+    {
+        return new TestCase
+        {
+            Name = name,
+            Source = source,
+            Mode = CaseMode.Diagnostic,
+            Expression = expression,
+            RootKind = expression ? Kind.ClassExpression : Kind.ClassDeclaration,
+            MinimumDiagnostics = minimumDiagnostics,
         };
     }
 
@@ -500,8 +489,24 @@ internal static class Program
 
     private static void VerifyValid(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
     {
-        Require(actual.Status == "ok", $"{testCase.Name}: C# parse failed with {actual.Status}: {actual.Message}");
+        VerifyCompletedParse(testCase, expected, actual);
         Require(expected.Diagnostics.Count == 0, $"{testCase.Name}: Go reported diagnostics for a valid case.");
+        Require(actual.Diagnostics.Count == 0, $"{testCase.Name}: C# reported diagnostics for a valid case.");
+    }
+
+    private static void VerifyDiagnostic(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
+    {
+        VerifyCompletedParse(testCase, expected, actual);
+        Require(
+            expected.Diagnostics.Count >= testCase.MinimumDiagnostics,
+            $"{testCase.Name}: Go reported {expected.Diagnostics.Count} diagnostics, expected at least {testCase.MinimumDiagnostics}.");
+        Require(actual.Diagnostics.Count != 0, $"{testCase.Name}: C# did not record any parser diagnostics.");
+        VerifyDiagnosticsEqual(expected.Diagnostics, actual.Diagnostics, testCase.Name);
+    }
+
+    private static void VerifyCompletedParse(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
+    {
+        Require(actual.Status == "ok", $"{testCase.Name}: C# parse failed with {actual.Status}: {actual.Message}");
         Require(expected.State is not null && expected.State.ParentsValid, $"{testCase.Name}: Go parent validation failed.");
         Require(
             testCase.RootKind is not null
@@ -522,21 +527,28 @@ internal static class Program
         }
     }
 
-    private static void VerifyDiagnostic(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
+    private static void VerifyDiagnosticsEqual(
+        IReadOnlyList<OracleDiagnostic> expected,
+        IReadOnlyList<DiagnosticSnapshot> actual,
+        string caseName)
     {
+        string FormatExpected() => string.Join(", ", expected.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
+        string FormatActual() => string.Join(", ", actual.Select(diagnostic => $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}"));
         Require(
-            actual.Status == "diagnostic",
-            $"{testCase.Name}: expected diagnostic status, got {actual.Status}: {actual.Message}");
-        Require(expected.Diagnostics.Count != 0, $"{testCase.Name}: Go did not report a diagnostic.");
-        OracleDiagnostic firstOracleDiagnostic = expected.Diagnostics[0];
-        DiagnosticSnapshot firstActualDiagnostic = actual.Diagnostic
-            ?? throw new InvalidDataException($"{testCase.Name}: C# diagnostic snapshot is missing.");
-        Require(
-            firstActualDiagnostic.Code == firstOracleDiagnostic.Code
-                && firstActualDiagnostic.Pos == firstOracleDiagnostic.Pos
-                && firstActualDiagnostic.End == firstOracleDiagnostic.End,
-            $"{testCase.Name}: first diagnostic mismatch, Go=TS{firstOracleDiagnostic.Code}@{firstOracleDiagnostic.Pos}..{firstOracleDiagnostic.End}, "
-            + $"C#=TS{firstActualDiagnostic.Code}@{firstActualDiagnostic.Pos}..{firstActualDiagnostic.End}.");
+            expected.Count == actual.Count,
+            $"{caseName}: diagnostic count mismatch. Go=[{FormatExpected()}], C#=[{FormatActual()}]");
+        for (int index = 0; index < expected.Count; index++)
+        {
+            OracleDiagnostic expectedDiagnostic = expected[index];
+            DiagnosticSnapshot actualDiagnostic = actual[index];
+            Require(
+                actualDiagnostic.Code == expectedDiagnostic.Code
+                    && actualDiagnostic.Pos == expectedDiagnostic.Pos
+                    && actualDiagnostic.End == expectedDiagnostic.End,
+                $"{caseName}: diagnostic {index} mismatch. Go=TS{expectedDiagnostic.Code}@{expectedDiagnostic.Pos}..{expectedDiagnostic.End}, "
+                + $"C#=TS{actualDiagnostic.Code}@{actualDiagnostic.Pos}..{actualDiagnostic.End}. "
+                + $"Go=[{FormatExpected()}], C#=[{FormatActual()}]");
+        }
     }
 
     private static void VerifyUnsupported(TestCase testCase, OracleCaseResult expected, CSharpResult actual)
@@ -583,10 +595,19 @@ internal static class Program
             }
 
             int treeCount = ValidateTree(node, null, new HashSet<Node>(ReferenceEqualityComparer.Instance));
+            List<DiagnosticSnapshot> diagnostics = parser.ParseDiagnostics
+                .Select(diagnostic => new DiagnosticSnapshot
+                {
+                    Code = diagnostic.Code(),
+                    Pos = diagnostic.Pos(),
+                    End = diagnostic.End(),
+                })
+                .ToList();
             return new CSharpResult
             {
                 Status = "ok",
                 Node = CreateNodeSnapshot(node),
+                Diagnostics = diagnostics,
                 State = new StateSnapshot
                 {
                     Token = (int)(short)parser.Token,
@@ -609,22 +630,6 @@ internal static class Program
         }
         catch (NotSupportedException exception)
         {
-            Match diagnosticMatch = DiagnosticExceptionPattern.Match(exception.Message);
-            if (diagnosticMatch.Success)
-            {
-                return new CSharpResult
-                {
-                    Status = "diagnostic",
-                    Message = exception.Message,
-                    Diagnostic = new DiagnosticSnapshot
-                    {
-                        Code = int.Parse(diagnosticMatch.Groups[1].Value, CultureInfo.InvariantCulture),
-                        Pos = int.Parse(diagnosticMatch.Groups[2].Value, CultureInfo.InvariantCulture),
-                        End = int.Parse(diagnosticMatch.Groups[3].Value, CultureInfo.InvariantCulture),
-                    },
-                };
-            }
-
             return new CSharpResult { Status = "unsupported", Message = exception.Message };
         }
         catch (Exception exception)
