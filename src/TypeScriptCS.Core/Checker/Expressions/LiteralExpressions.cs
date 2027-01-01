@@ -1,7 +1,8 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: internal/checker/checker.go (checkExpressionEx,
 // checkExpressionWorker, checkParenthesizedExpression, checkPrefixUnaryExpression,
-// getUnaryResultType, and primitive initialization of numberOrBigIntType).
+// getTypeOfExpression, getQuickTypeOfExpression, getUnaryResultType, and primitive
+// initialization of numberOrBigIntType and typeofType).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported the type-only literal-expression slice over the
 // existing checker types and literal caches for TypeScriptCS. Diagnostic, tracing,
@@ -10,6 +11,7 @@
 using System;
 using TypeScriptCS.Ast;
 using TypeScriptCS.JsNum;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
 
@@ -18,31 +20,67 @@ internal partial class Checker
     /// <summary>Union of the number and bigint primitive types.</summary>
     internal Type? NumberOrBigIntType;
 
+    /// <summary>Union of the eight string literals produced by a typeof expression.</summary>
+    internal Type? TypeOfType;
+
     /// <summary>
     /// Initializes the composite primitive used by unary operators after the base primitive
     /// singletons have been created.
     /// </summary>
     internal void InitializeExpressionTypes()
     {
-        if (NumberOrBigIntType is not null)
+        if (NumberOrBigIntType is null)
         {
-            return;
+            NumberOrBigIntType = GetUnionType(
+            [
+                RequireInitializedType(NumberType, nameof(NumberType)),
+                RequireInitializedType(BigIntType, nameof(BigIntType)),
+            ]);
         }
 
-        NumberOrBigIntType = GetUnionType(
-        [
-            RequireInitializedType(NumberType, nameof(NumberType)),
-            RequireInitializedType(BigIntType, nameof(BigIntType)),
-        ]);
+        if (TypeOfType is null)
+        {
+            TypeOfType = GetUnionType(
+            [
+                GetStringLiteralType("bigint"),
+                GetStringLiteralType("boolean"),
+                GetStringLiteralType("function"),
+                GetStringLiteralType("number"),
+                GetStringLiteralType("object"),
+                GetStringLiteralType("string"),
+                GetStringLiteralType("symbol"),
+                GetStringLiteralType("undefined"),
+            ]);
+        }
     }
 
     /// <summary>Returns the type of an expression using normal check mode.</summary>
     internal Type CheckExpression(Node node) => CheckExpressionEx(node, CheckMode.Normal);
 
+    /// <summary>Returns the type of an expression and checks it using type-only mode when needed.</summary>
+    internal Type GetTypeOfExpression(Node node)
+    {
+        Type? quickType = GetQuickTypeOfExpression(node);
+        return quickType ?? CheckExpressionEx(node, CheckMode.TypeOnly);
+    }
+
+    /// <summary>Returns the quick type for literal and boolean expressions, or null otherwise.</summary>
+    internal Type? GetQuickTypeOfExpression(Node node)
+    {
+        _ = AstHelpers.SkipParentheses(node);
+        if (AstHelpers.IsLiteralKind(node.Kind) || node.Kind is Kind.TrueKeyword or Kind.FalseKeyword)
+        {
+            return CheckExpression(node);
+        }
+
+        return null;
+    }
+
     /// <summary>
-    /// Returns the type of a supported literal or unary expression. This slice preserves the
-    /// upstream result types, flags, fresh/regular identities, and evaluation order; diagnostic
-    /// reporting and later checker phases remain in their respective slices.
+    /// Returns the type of a supported literal, unary, conditional, typeof, non-null, or binary
+    /// primitive expression. This slice preserves upstream result types, flags, fresh/regular
+    /// identities, and evaluation order; diagnostic reporting and later checker phases remain
+    /// in their respective slices.
     /// </summary>
     internal Type CheckExpressionEx(Node node, CheckMode checkMode)
     {
@@ -59,6 +97,7 @@ internal partial class Checker
     private void RequireExpressionTypesInitialized()
     {
         _ = RequireInitializedType(NumberOrBigIntType, nameof(NumberOrBigIntType));
+        _ = RequireInitializedType(TypeOfType, nameof(TypeOfType));
         _ = RequireInitializedType(NumberType, nameof(NumberType));
         _ = RequireInitializedType(BigIntType, nameof(BigIntType));
         _ = RequireInitializedType(StringType, nameof(StringType));
@@ -93,9 +132,19 @@ internal partial class Checker
                 return CheckParenthesizedExpression(node, checkMode);
             case Kind.PrefixUnaryExpression:
                 return CheckPrefixUnaryExpression(node);
+            case Kind.PostfixUnaryExpression:
+                return CheckPostfixUnaryExpression(node);
+            case Kind.TypeOfExpression:
+                return CheckTypeOfExpression(node);
+            case Kind.NonNullExpression:
+                return CheckNonNullAssertion(node);
+            case Kind.ConditionalExpression:
+                return CheckConditionalExpression(node, checkMode);
+            case Kind.BinaryExpression:
+                return CheckBinaryExpression(node, checkMode);
             default:
                 throw new NotSupportedException(
-                    $"Expression kind '{node.Kind}' is outside Checker/Expressions literal slice.");
+                    $"Expression kind '{node.Kind}' is outside Checker/Expressions primitive slice.");
         }
     }
 
@@ -178,9 +227,13 @@ internal partial class Checker
 
                 return BooleanType!;
             }
+            case Kind.PlusPlusToken:
+            case Kind.MinusMinusToken:
+                _ = CheckNonNullType(operandType, operand);
+                return GetUnaryResultType(operandType);
             default:
                 throw new NotSupportedException(
-                    $"Prefix unary operator '{expression.Operator}' is outside Checker/Expressions literal slice.");
+                    $"Prefix unary operator '{expression.Operator}' is outside Checker/Expressions primitive slice.");
         }
     }
 

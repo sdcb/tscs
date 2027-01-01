@@ -9,14 +9,26 @@ passed directly to `Checker/Expressions` to compare against the pinned Go checke
 temporary overlay of the upstream package.
 
 The expression matrix covers null, string, no-substitution template, numeric, bigint,
-boolean, parenthesized, and prefix-unary expressions. It verifies type flags, object flags,
-type identity and allocation order, intrinsic names, literal values (including numeric bit
-patterns), fresh/regular links, signed zero, infinities, negative bigint values, and unary
-results for `+`, `-`, `~`, and `!` under strict and loose null checking.
+boolean, parenthesized, prefix/postfix update, conditional, `typeof`, non-null assertion, and
+primitive binary expressions. Binary coverage includes arithmetic, exponentiation, bitwise and
+shift operators, compound assignment result selection, relational and equality comparisons,
+logical `&&`/`||`, nullish coalescing `??`, assignment, and comma expressions. It verifies type
+flags, object flags, type identity and allocation order, intrinsic names, literal values
+(including numeric bit patterns), fresh/regular links, signed zero, infinities, negative bigint
+values, subtype-reduced conditional unions, non-nullable filtering, and unary results for
+`+`, `-`, `~`, `!`, `++`, and `--` under strict and loose null checking.
 
 The primitive-check matrix independently compares `MaybeTypeOfKind`,
-`IsTypeAssignableToKind`, `IsTypeAssignableTo`, `GetTypeFacts`, and `GetUnaryResultType` over
-primitive singletons, literal types, fresh/regular boolean literals, and primitive unions.
+`IsTypeAssignableToKind`, `IsTypeAssignableTo`, `GetTypeFacts`, `GetUnaryResultType`,
+`GetNonNullableType`, `GetNonNullableTypeIfNeeded`, `IsNullableType`, literal/comparison base
+mapping, and definitely-falsy/truthy filtering over primitive singletons, literal types,
+fresh/regular boolean literals, nullable unions, `typeof`'s eight-member union, and other
+primitive unions. It also checks the lazy `IsUnknownLikeUnionComputed` object-flag side effect
+of strict assignability.
+
+The oracle uses literal conditions without truthy diagnostics so the minimal checker harness
+does not require library-backed global object types. The production slice omits diagnostic
+callbacks while preserving branch checking order and the resulting types.
 
 The Go oracle is compiled offline with Go 1.27.4 (`GOPROXY=off`, `GOWORK=off`) using a
 temporary `-overlay` JSON file. The overlay adds the oracle hook to the upstream `checker`

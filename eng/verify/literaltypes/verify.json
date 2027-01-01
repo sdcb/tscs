@@ -16,6 +16,7 @@
     "checker/utilities.go",
     "core/languagevariant.go",
     "core/scriptkind.go",
+    "evaluator/evaluator.go",
     "parser/parser.go",
     "parser/utilities.go"
   ],

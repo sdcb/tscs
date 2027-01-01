@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/evaluator"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -26,6 +27,7 @@ func literalBool(value bool) string {
 }
 
 func initializeLiteralOracle(c *Checker) {
+	c.compilerOptions = &core.CompilerOptions{}
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
 	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
@@ -33,6 +35,8 @@ func initializeLiteralOracle(c *Checker) {
 	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
+	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -74,6 +78,20 @@ func initializeLiteralOracle(c *Checker) {
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
 	c.numberOrBigIntType = c.getUnionType([]*Type{c.numberType, c.bigintType})
+	c.typeofType = c.getUnionType([]*Type{
+		c.getStringLiteralType("bigint"),
+		c.getStringLiteralType("boolean"),
+		c.getStringLiteralType("function"),
+		c.getStringLiteralType("number"),
+		c.getStringLiteralType("object"),
+		c.getStringLiteralType("string"),
+		c.getStringLiteralType("symbol"),
+		c.getStringLiteralType("undefined"),
+	})
+	c.getGlobalPromiseType = func() *Type { return nil }
+	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
+	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
+	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
 	c.assignableRelation = &Relation{}
 	c.identityRelation = &Relation{}
 	c.comparableRelation = &Relation{}
@@ -185,6 +203,11 @@ func literalScene(c *Checker) []literalSceneEntry {
 		{"regularTrue", c.regularTrueType},
 		{"regularFalse", c.regularFalseType},
 		{"stringOrNumber", c.getUnionType([]*Type{c.stringType, c.numberType})},
+		{"typeof", c.typeofType},
+		{"stringOrNull", c.getUnionType([]*Type{c.stringType, c.nullType})},
+		{"helloOrNull", c.getUnionType([]*Type{c.getStringLiteralType("hello"), c.nullType})},
+		{"voidOrUndefined", c.getUnionType([]*Type{c.voidType, c.undefinedType})},
+		{"helloOrNullOrUndefined", c.getUnionType([]*Type{c.getStringLiteralType("hello"), c.nullType, c.undefinedType})},
 	}
 }
 
@@ -262,6 +285,22 @@ func RunLiteralTypesOracle(source string) ([]string, error) {
 		}
 		for _, entry := range scene {
 			emit("primitive."+mode.name+".unary."+entry.name, literalDescribeType(checker.getUnaryResultType(entry.type_)))
+		}
+		for _, entry := range scene {
+			emit("primitive."+mode.name+".base."+entry.name, literalDescribeType(checker.getBaseTypeOfLiteralType(entry.type_)))
+			emit("primitive."+mode.name+".comparisonbase."+entry.name, literalDescribeType(checker.getBaseTypeOfLiteralTypeForComparison(entry.type_)))
+			emit("primitive."+mode.name+".falsy."+entry.name, literalDescribeType(checker.extractDefinitelyFalsyTypes(entry.type_)))
+			emit("primitive."+mode.name+".truthy."+entry.name, literalDescribeType(checker.removeDefinitelyFalsyTypes(entry.type_)))
+		}
+		for _, entry := range scene {
+			if mode.strict && (entry.name == "any" || entry.name == "unknown") {
+				continue
+			}
+			emit("primitive."+mode.name+".nonnullable."+entry.name, literalDescribeType(checker.GetNonNullableType(entry.type_)))
+			emit("primitive."+mode.name+".nullable."+entry.name, literalBool(checker.IsNullableType(entry.type_)))
+		}
+		for _, entry := range scene {
+			emit("primitive."+mode.name+".nonnullableifneeded."+entry.name, literalDescribeType(checker.getNonNullableTypeIfNeeded(entry.type_)))
 		}
 		emit("primitive."+mode.name+".typeCount", checker.TypeCount)
 	}

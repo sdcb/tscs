@@ -154,6 +154,11 @@ internal partial class Checker
             return true;
         }
 
+        if (IsSimplePrimitiveAssignableTo(source, target))
+        {
+            return true;
+        }
+
         if ((source.Flags() & TypeFlags.Union) != 0)
         {
             Type[] types = source.Types() ?? [];
@@ -182,7 +187,7 @@ internal partial class Checker
             return false;
         }
 
-        return IsSimplePrimitiveAssignableTo(source, target);
+        return false;
     }
 
     private bool IsSimplePrimitiveAssignableTo(Type source, Type target)
@@ -196,6 +201,11 @@ internal partial class Checker
         {
             throw new NotSupportedException(
                 "Assignability for structured, enum, intersection, or instantiable types requires the relater slice.");
+        }
+
+        if (((sourceFlags | targetFlags) & ~TypeFlags.StructuredOrInstantiable) == 0)
+        {
+            return (targetFlags & TypeFlags.Union) != 0 && IsUnknownLikeUnionType(target);
         }
 
         if ((targetFlags & TypeFlags.Any) != 0 ||
@@ -238,6 +248,49 @@ internal partial class Checker
             return true;
         }
 
-        return (sourceFlags & TypeFlags.Any) != 0;
+        if ((sourceFlags & TypeFlags.Any) != 0)
+        {
+            return true;
+        }
+
+        _ = IsUnknownLikeUnionType(target);
+        return false;
+    }
+
+    /// <summary>
+    /// Lazily marks a strict primitive union with the upstream unknown-like computed bits.
+    /// Primitive unions contain no anonymous empty-object constituent, so only the flag side effect applies.
+    /// </summary>
+    internal bool IsUnknownLikeUnionType(Type type)
+    {
+        if (!StrictNullChecks || (type.Flags() & TypeFlags.Union) == 0)
+        {
+            return false;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.IsUnknownLikeUnionComputed) == 0)
+        {
+            type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnionComputed;
+            Type[] types = type.Types() ?? [];
+            bool hasEmptyObject = false;
+            for (int index = 0; index < types.Length; index++)
+            {
+                if ((types[index].Flags() & TypeFlags.Object) != 0)
+                {
+                    throw new NotSupportedException(
+                        "Unknown-like union detection with object constituents requires structured-type membership.");
+                }
+            }
+
+            if (types.Length >= 3 &&
+                (types[0].Flags() & TypeFlags.Undefined) != 0 &&
+                (types[1].Flags() & TypeFlags.Null) != 0 &&
+                hasEmptyObject)
+            {
+                type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnion;
+            }
+        }
+
+        return (type.ObjectFlags() & ObjectFlags.IsUnknownLikeUnion) != 0;
     }
 }

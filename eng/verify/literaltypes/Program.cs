@@ -83,6 +83,97 @@ internal static class Program
         "!~true;",
         "!~1n;",
         "!- -42;",
+        "false ? \"a\" : 2;",
+        "0 ? 1 : 2;",
+        "null ? 1 : 2;",
+        "0 ? true : false;",
+        "0 ? \"x\" : \"y\";",
+        "0 ? 1 : 1;",
+        "0 ? 1 : - -1;",
+        "0 ? \"x\" : -\"x\";",
+        "0 ? null : 2;",
+        "0 ? 42n : 1n;",
+        "0 ? (0 ? \"a\" : 1) : 2;",
+        "0 ? !0 : !1;",
+        "0 ? typeof 1 : 0;",
+        "typeof 1;",
+        "typeof \"x\";",
+        "typeof null;",
+        "typeof true;",
+        "typeof -1;",
+        "typeof 1n;",
+        "typeof (1 - -1);",
+        "0 ? typeof 42 : typeof 0;",
+        "null!;",
+        "1!;",
+        "42n!;",
+        "\"x\"!;",
+        "(0 ? null : 2)!;",
+        "((0 ? 1 : 2))!;",
+        "(0 ? null : null)!;",
+        "typeof 1!;",
+        "null!!;",
+        "++1;",
+        "--1;",
+        "++1n;",
+        "--1n;",
+        "1++;",
+        "1--;",
+        "1n++;",
+        "1n--;",
+        "1 + 2;",
+        "1 + \"x\";",
+        "\"x\" + 1;",
+        "true + \"x\";",
+        "1n + 2n;",
+        "1 - 2;",
+        "1n - 2n;",
+        "1 * 2;",
+        "1 ** 2;",
+        "1 / 0;",
+        "1 % 2;",
+        "1 << 2;",
+        "1 >> 2;",
+        "1 >>> 2;",
+        "1 | 2;",
+        "1 ^ 2;",
+        "1 & 2;",
+        "1 += 2;",
+        "1n -= 2n;",
+        "1 <<= 2;",
+        "1 < 2;",
+        "1 <= 2;",
+        "1 > 2;",
+        "1 >= 2;",
+        "1n < 2n;",
+        "1n >= 2n;",
+        "\"a\" < \"b\";",
+        "1 == 1;",
+        "1 === 1;",
+        "\"a\" != \"a\";",
+        "true === true;",
+        "null == null;",
+        "0 && 2;",
+        "\"\" && 2;",
+        "false && 2;",
+        "1 || 2;",
+        "0 || 2;",
+        "\"\" || \"x\";",
+        "1n || 2n;",
+        "true || 2;",
+        "null ?? 2;",
+        "1 ?? 2;",
+        "\"x\" ?? \"y\";",
+        "null ?? null;",
+        "1 &&= 2;",
+        "1 ||= 2;",
+        "null ??= 2;",
+        "1 = 2;",
+        "1, 2;",
+        "1 + 2 * 3;",
+        "typeof (0 ? 1 : \"x\");",
+        "0 ? (1 - 2) : (1 + 2);",
+        "0 ? (0 ? 1n : 2n) : 3n;",
     ];
 
     private static string ExpressionSource => string.Join('\n', ExpressionSourceLines) + "\n";
@@ -99,8 +190,9 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS literal expressions: {expected.Count} differential observations cover " +
-                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), signed numeric and bigint literals, " +
-                "fresh/regular identity, primitive kind checks, assignability, type facts, and unary results.");
+                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), literals, signed numbers and bigints, " +
+                "conditional/typeof/non-null/update/binary results, fresh/regular identity, non-nullable filtering, " +
+                "primitive kind checks, assignability, and type facts.");
             return 0;
         }
         catch (Exception exception)
@@ -278,6 +370,37 @@ internal static class Program
                 $"primitive.{modeName}.unary.{name}\t{DescribeType(checker.GetUnaryResultType(type))}");
         }
 
+        foreach ((string name, Type type) in scene)
+        {
+            lines.Add(
+                $"primitive.{modeName}.base.{name}\t{DescribeType(checker.GetBaseTypeOfLiteralTypeExpression(type))}");
+            lines.Add(
+                $"primitive.{modeName}.comparisonbase.{name}\t{DescribeType(checker.GetBaseTypeOfLiteralTypeForComparisonExpression(type))}");
+            lines.Add(
+                $"primitive.{modeName}.falsy.{name}\t{DescribeType(checker.ExtractDefinitelyFalsyTypes(type))}");
+            lines.Add(
+                $"primitive.{modeName}.truthy.{name}\t{DescribeType(checker.RemoveDefinitelyFalsyTypes(type))}");
+        }
+
+        foreach ((string name, Type type) in scene)
+        {
+            if (strict && (name == "any" || name == "unknown"))
+            {
+                continue;
+            }
+
+            lines.Add(
+                $"primitive.{modeName}.nonnullable.{name}\t{DescribeType(checker.GetNonNullableType(type))}");
+            lines.Add(
+                $"primitive.{modeName}.nullable.{name}\t{FormatBool(checker.IsNullableType(type))}");
+        }
+
+        foreach ((string name, Type type) in scene)
+        {
+            lines.Add(
+                $"primitive.{modeName}.nonnullableifneeded.{name}\t{DescribeType(checker.GetNonNullableTypeIfNeeded(type))}");
+        }
+
         lines.Add($"primitive.{modeName}.typeCount\t{checker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
     }
 
@@ -313,6 +436,15 @@ internal static class Program
             ("regularTrue", checker.RegularTrueType!),
             ("regularFalse", checker.RegularFalseType!),
             ("stringOrNumber", checker.GetUnionType([checker.StringType!, checker.NumberType!])),
+            ("typeof", checker.TypeOfType!),
+            ("stringOrNull", checker.GetUnionType([checker.StringType!, checker.NullType!])),
+            ("helloOrNull", checker.GetUnionType([checker.GetStringLiteralType("hello"), checker.NullType!])),
+            ("voidOrUndefined", checker.GetUnionType([checker.VoidType!, checker.UndefinedType!])),
+            ("helloOrNullOrUndefined", checker.GetUnionType([
+                checker.GetStringLiteralType("hello"),
+                checker.NullType!,
+                checker.UndefinedType!,
+            ])),
         ];
     }
 
