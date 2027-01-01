@@ -1,7 +1,8 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
-// Apache-2.0 modifications: C# list parsing, context decisions, recovery paths, and UTF-8 byte ranges.
+// Apache-2.0 modifications: C# list parsing, context decisions, recovery paths, UTF-8 byte ranges, and pooled list scratch storage.
 
+using System.Buffers;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
@@ -15,6 +16,156 @@ internal partial class Parser
     private static readonly Node[] MissingListNodes = new Node[0];
 
     /// <summary>
+    /// Builds an exact-length result array without exposing scratch storage shared through the array pool.
+    /// </summary>
+    private struct NodeListBuilder
+    {
+        private Node? _node0;
+        private Node? _node1;
+        private Node? _node2;
+        private Node? _node3;
+        private Node[]? _overflow;
+        private int _count;
+
+        public readonly int Count => _count;
+
+        public void Add(Node node)
+        {
+            if (_overflow is not null)
+            {
+                if (_count == _overflow.Length)
+                {
+                    Grow();
+                }
+
+                _overflow[_count++] = node;
+                return;
+            }
+
+            switch (_count)
+            {
+                case 0:
+                    _node0 = node;
+                    break;
+                case 1:
+                    _node1 = node;
+                    break;
+                case 2:
+                    _node2 = node;
+                    break;
+                case 3:
+                    _node3 = node;
+                    break;
+                default:
+                    Node[] overflow = ArrayPool<Node>.Shared.Rent(16);
+                    overflow[0] = _node0!;
+                    overflow[1] = _node1!;
+                    overflow[2] = _node2!;
+                    overflow[3] = _node3!;
+                    overflow[4] = node;
+                    _node0 = null;
+                    _node1 = null;
+                    _node2 = null;
+                    _node3 = null;
+                    _overflow = overflow;
+                    _count = 5;
+                    return;
+            }
+
+            _count++;
+        }
+
+        public readonly Node[]? ToArray()
+        {
+            if (_count == 0)
+            {
+                return null;
+            }
+
+            var result = new Node[_count];
+            if (_overflow is not null)
+            {
+                Array.Copy(_overflow, result, _count);
+                return result;
+            }
+
+            result[0] = _node0!;
+            if (_count > 1)
+            {
+                result[1] = _node1!;
+            }
+
+            if (_count > 2)
+            {
+                result[2] = _node2!;
+            }
+
+            if (_count > 3)
+            {
+                result[3] = _node3!;
+            }
+
+            return result;
+        }
+
+        public void ReturnBuffer()
+        {
+            Node[]? overflow = _overflow;
+            if (overflow is null)
+            {
+                return;
+            }
+
+            _overflow = null;
+            ArrayPool<Node>.Shared.Return(overflow, clearArray: true);
+        }
+
+        private void Grow()
+        {
+            Node[] current = _overflow!;
+            Node[] grown = ArrayPool<Node>.Shared.Rent(current.Length * 2);
+            Array.Copy(current, grown, _count);
+            _overflow = grown;
+            ArrayPool<Node>.Shared.Return(current, clearArray: true);
+        }
+    }
+
+    private interface IParseListElement
+    {
+        Node Parse(Parser parser, int index);
+    }
+
+    private readonly struct IndexedParseListElement : IParseListElement
+    {
+        private readonly Func<Parser, int, Node> _parseElement;
+
+        public IndexedParseListElement(Func<Parser, int, Node> parseElement)
+        {
+            _parseElement = parseElement;
+        }
+
+        public Node Parse(Parser parser, int index)
+        {
+            return _parseElement(parser, index);
+        }
+    }
+
+    private readonly struct UnindexedParseListElement : IParseListElement
+    {
+        private readonly Func<Parser, Node> _parseElement;
+
+        public UnindexedParseListElement(Func<Parser, Node> parseElement)
+        {
+            _parseElement = parseElement;
+        }
+
+        public Node Parse(Parser parser, int index)
+        {
+            return _parseElement(parser);
+        }
+    }
+
+    /// <summary>
     /// Stores nodes discovered while reparsing an element that must be propagated to an outer list.
     /// </summary>
     internal List<Node>? ReparseList;
@@ -24,50 +175,63 @@ internal partial class Parser
     /// </summary>
     internal Node[]? ParseListIndex(ParsingContext kind, Func<Parser, int, Node> parseElement)
     {
+        return ParseListIndexCore(kind, new IndexedParseListElement(parseElement));
+    }
+
+    private Node[]? ParseListIndexCore<TParseElement>(ParsingContext kind, TParseElement parseElement)
+        where TParseElement : struct, IParseListElement
+    {
         ParsingContexts saveParsingContexts = ParsingContexts;
         ParsingContexts |= (ParsingContexts)(1 << (int)kind);
         List<Node>? outerReparseList = ReparseList;
         ReparseList = null;
-        var list = new List<Node>(16);
-        for (int i = 0; !IsListTerminator(kind); i++)
+        var list = new NodeListBuilder();
+        try
         {
-            if (IsListElement(kind, false /*inErrorRecovery*/))
+            for (int i = 0; !IsListTerminator(kind); i++)
             {
-                Node elt = parseElement(this, list.Count);
-                if (ReparseList is { Count: > 0 })
+                if (IsListElement(kind, false /*inErrorRecovery*/))
                 {
-                    foreach (Node e in ReparseList)
+                    Node elt = parseElement.Parse(this, list.Count);
+                    if (ReparseList is { Count: > 0 })
                     {
-                        // Propagate @typedef type alias declarations outwards to a context that permits them.
-                        if ((AstHelpers.IsJSTypeAliasDeclaration(e) || AstHelpers.IsJSImportDeclaration(e))
-                            && kind != ParsingContext.SourceElements
-                            && kind != ParsingContext.BlockStatements)
+                        foreach (Node e in ReparseList)
                         {
-                            outerReparseList ??= [];
-                            outerReparseList.Add(e);
+                            // Propagate @typedef type alias declarations outwards to a context that permits them.
+                            if ((AstHelpers.IsJSTypeAliasDeclaration(e) || AstHelpers.IsJSImportDeclaration(e))
+                                && kind != ParsingContext.SourceElements
+                                && kind != ParsingContext.BlockStatements)
+                            {
+                                outerReparseList ??= [];
+                                outerReparseList.Add(e);
+                            }
+                            else
+                            {
+                                list.Add(e);
+                            }
                         }
-                        else
-                        {
-                            list.Add(e);
-                        }
+
+                        ReparseList = null;
                     }
 
-                    ReparseList = null;
+                    list.Add(elt);
+                    continue;
                 }
 
-                list.Add(elt);
-                continue;
+                if (AbortParsingListOrMoveToNextToken(kind))
+                {
+                    break;
+                }
             }
 
-            if (AbortParsingListOrMoveToNextToken(kind))
-            {
-                break;
-            }
+            ReparseList = outerReparseList;
+            ParsingContexts = saveParsingContexts;
+            return list.ToArray();
         }
-
-        ReparseList = outerReparseList;
-        ParsingContexts = saveParsingContexts;
-        return list.Count == 0 ? null : list.ToArray();
+        finally
+        {
+            list.ReturnBuffer();
+        }
     }
 
     /// <summary>
@@ -76,7 +240,7 @@ internal partial class Parser
     internal NodeList ParseList(ParsingContext kind, Func<Parser, Node> parseElement)
     {
         int pos = NodePos();
-        Node[]? nodes = ParseListIndex(kind, (p, _) => parseElement(p));
+        Node[]? nodes = ParseListIndexCore(kind, new UnindexedParseListElement(parseElement));
         return NewNodeList(new TextRange(pos, NodePos()), nodes);
     }
 
@@ -89,24 +253,58 @@ internal partial class Parser
         int pos = NodePos();
         ParsingContexts saveParsingContexts = ParsingContexts;
         ParsingContexts |= (ParsingContexts)(1 << (int)kind);
-        var list = new List<Node>(16);
-        while (true)
+        var list = new NodeListBuilder();
+        try
         {
-            if (IsListElement(kind, false /*inErrorRecovery*/))
+            while (true)
             {
-                int startPos = NodePos();
-                Node? element = parseElement(this);
-                if (element is null)
+                if (IsListElement(kind, false /*inErrorRecovery*/))
                 {
-                    ParsingContexts = saveParsingContexts;
-                    // Return null to indicate parseElement failed.
-                    return null;
-                }
+                    int startPos = NodePos();
+                    Node? element = parseElement(this);
+                    if (element is null)
+                    {
+                        ParsingContexts = saveParsingContexts;
+                        // Return null to indicate parseElement failed.
+                        return null;
+                    }
 
-                list.Add(element);
-                if (ParseOptional(Kind.CommaToken))
-                {
-                    // No need to check for a zero-length node since a comma was parsed.
+                    list.Add(element);
+                    if (ParseOptional(Kind.CommaToken))
+                    {
+                        // No need to check for a zero-length node since a comma was parsed.
+                        continue;
+                    }
+
+                    if (IsListTerminator(kind))
+                    {
+                        break;
+                    }
+
+                    // No comma was found and the list did not terminate; parse an expected comma for the diagnostic.
+                    if (Token != Kind.CommaToken && kind == ParsingContext.EnumMembers)
+                    {
+                        ParseErrorAtCurrentToken(DiagnosticMessages.AnEnumMemberNameMustBeFollowedByAOr);
+                    }
+                    else
+                    {
+                        ParseExpected(Kind.CommaToken);
+                    }
+
+                    // A non-line-breaking semicolon is accepted as a recovery delimiter for these two contexts.
+                    if ((kind == ParsingContext.ObjectLiteralMembers || kind == ParsingContext.ImportAttributes)
+                        && Token == Kind.SemicolonToken
+                        && !HasPrecedingLineBreak())
+                    {
+                        NextToken();
+                    }
+
+                    if (startPos == NodePos())
+                    {
+                        // The element consumed no tokens; consume one to prevent an infinite loop during recovery.
+                        NextToken();
+                    }
+
                     continue;
                 }
 
@@ -115,48 +313,21 @@ internal partial class Parser
                     break;
                 }
 
-                // No comma was found and the list did not terminate; parse an expected comma for the diagnostic.
-                if (Token != Kind.CommaToken && kind == ParsingContext.EnumMembers)
+                if (AbortParsingListOrMoveToNextToken(kind))
                 {
-                    ParseErrorAtCurrentToken(DiagnosticMessages.AnEnumMemberNameMustBeFollowedByAOr);
+                    break;
                 }
-                else
-                {
-                    ParseExpected(Kind.CommaToken);
-                }
-
-                // A non-line-breaking semicolon is accepted as a recovery delimiter for these two contexts.
-                if ((kind == ParsingContext.ObjectLiteralMembers || kind == ParsingContext.ImportAttributes)
-                    && Token == Kind.SemicolonToken
-                    && !HasPrecedingLineBreak())
-                {
-                    NextToken();
-                }
-
-                if (startPos == NodePos())
-                {
-                    // The element consumed no tokens; consume one to prevent an infinite loop during recovery.
-                    NextToken();
-                }
-
-                continue;
             }
 
-            if (IsListTerminator(kind))
-            {
-                break;
-            }
-
-            if (AbortParsingListOrMoveToNextToken(kind))
-            {
-                break;
-            }
+            ParsingContexts = saveParsingContexts;
+            return NewNodeList(
+                new TextRange(pos, NodePos()),
+                list.ToArray());
         }
-
-        ParsingContexts = saveParsingContexts;
-        return NewNodeList(
-            new TextRange(pos, NodePos()),
-            list.Count == 0 ? null : list.ToArray());
+        finally
+        {
+            list.ReturnBuffer();
+        }
     }
 
     /// <summary>

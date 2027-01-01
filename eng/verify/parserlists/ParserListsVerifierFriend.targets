@@ -1,0 +1,10 @@
+<!--
+  Apache-2.0 modifications: adds a build-scoped friend assembly attribute to the
+  TypeScriptCS.Core project reference so ParserListsVerifier can exercise the real
+  internal parser without changing production source or project files.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="ParserListsVerifier" />
+  </ItemGroup>
+</Project>

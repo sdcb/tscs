@@ -1,7 +1,10 @@
+<!-- Apache-2.0 modifications: verifier project wired to the real Core project with a build-scoped friend assembly. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>ParserListsVerifier</AssemblyName>
+    <RootNamespace>ParserListsVerifier</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -9,7 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/**/*.cs"
-             Exclude="../../../src/TypeScriptCS.Core/bin/**;../../../src/TypeScriptCS.Core/obj/**" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/ParserListsVerifierFriend.targets</AdditionalProperties>
+    </ProjectReference>
   </ItemGroup>
 </Project>

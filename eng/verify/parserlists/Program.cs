@@ -33,7 +33,7 @@ internal static class Program
                 + $"{terminatorMaskCount} terminator masks x 65536 Kinds, {stateCount} lookahead states, "
                 + $"{diagnosticCount} diagnostic contexts, {recoveryCount} recovery diagnostics, "
                 + $"{listCount} upstream list facts, "
-                + "9 engine/recovery-boundary invariants");
+                + "12 engine/recovery-boundary invariants");
             return 0;
         }
         catch (Exception exception)
@@ -683,6 +683,9 @@ internal static class Program
         VerifyMissingListSentinel();
         VerifyParseDelimitedListHookPrecedence();
         VerifySharedDiagnosticBoundaryRecordsError();
+        VerifyListResultStorage();
+        VerifyListFailureCleanup();
+        VerifyEmptyListAllocationBudgets();
     }
 
     private static void VerifyMissingContextGuard()
@@ -902,6 +905,285 @@ internal static class Program
         Require(abortDiagnostic.ToString() == "Argument expression expected.", $"List abort diagnostic message mismatch: {abortDiagnostic}.");
     }
 
+    private static void VerifyListResultStorage()
+    {
+        int[] indexedLengths = [1, 4, 5, 16, 17, 33];
+        foreach (int count in indexedLengths)
+        {
+            VerifyParseListIndexStorage(count);
+            VerifyDelimitedListStorage(count);
+        }
+
+        VerifyDelimitedListStorage(0);
+        VerifyParseListStorage();
+    }
+
+    private static void VerifyParseListIndexStorage(int count)
+    {
+        string source = RepeatIdentifiers(count, " ", string.Empty);
+        Parser firstParser = NewParserState(source, 0);
+        var firstIndices = new List<int>(count);
+        var firstSeen = new List<Node>(count);
+        Node[]? first = firstParser.ParseListIndex(
+            ParsingContext.SourceElements,
+            (current, index) =>
+            {
+                firstIndices.Add(index);
+                Node node = current.ParseIdentifier();
+                firstSeen.Add(node);
+                return node;
+            });
+
+        Require(first is not null && first.Length == count, $"ParseListIndex storage length mismatch for count {count}.");
+        Require(firstParser.Token == Kind.EndOfFile, $"ParseListIndex did not reach end of file for count {count}.");
+        Require(firstIndices.SequenceEqual(Enumerable.Range(0, count)), $"ParseListIndex callback indices changed for count {count}.");
+
+        Parser secondParser = NewParserState(source, 0);
+        var secondSeen = new List<Node>(count);
+        Node[]? second = secondParser.ParseListIndex(
+            ParsingContext.SourceElements,
+            (current, _) =>
+            {
+                Node node = current.ParseIdentifier();
+                secondSeen.Add(node);
+                return node;
+            });
+
+        Require(second is not null && second.Length == count, $"Second ParseListIndex storage length mismatch for count {count}.");
+        Require(!ReferenceEquals(first, second), $"ParseListIndex returned one shared array for count {count}.");
+        Node[] firstNodes = first!;
+        Node[] secondNodes = second!;
+        for (int index = 0; index < count; index++)
+        {
+            Require(ReferenceEquals(firstNodes[index], firstSeen[index]), $"ParseListIndex order or identity mismatch at {index} for count {count}.");
+            Require(ReferenceEquals(secondNodes[index], secondSeen[index]), $"Second ParseListIndex order or identity mismatch at {index} for count {count}.");
+            Require(!ReferenceEquals(firstNodes[index], secondNodes[index]), $"ParseListIndex reused an element array slot at {index} for count {count}.");
+            Require(((Identifier)firstNodes[index]).Text == "a", $"ParseListIndex element text mismatch at {index} for count {count}.");
+        }
+
+        Node replacement = firstParser.Factory.NewIdentifier("replacement");
+        firstNodes[0] = replacement;
+        Require(ReferenceEquals(secondNodes[0], secondSeen[0]), $"Mutating one ParseListIndex result changed another for count {count}.");
+    }
+
+    private static void VerifyDelimitedListStorage(int count)
+    {
+        string source = count == 0 ? ")" : RepeatIdentifiers(count, ", ", ")");
+        Parser firstParser = NewParserState(source, 0);
+        var firstSeen = new List<Node>(count);
+        NodeList? first = firstParser.ParseDelimitedListCore(
+            ParsingContext.ArgumentExpressions,
+            current =>
+            {
+                Node node = current.ParseIdentifier();
+                firstSeen.Add(node);
+                return node;
+            });
+
+        Require(first is not null, $"ParseDelimitedListCore returned null for a valid count {count} list.");
+        Require(firstParser.Token == Kind.CloseParenToken, $"ParseDelimitedListCore consumed its terminator for count {count}.");
+        if (count == 0)
+        {
+            Require(first!.Nodes is null, "ParseDelimitedListCore empty list must preserve a nil node slice as null.");
+            return;
+        }
+
+        Require(first!.Nodes is not null && first.Nodes.Length == count, $"ParseDelimitedListCore storage length mismatch for count {count}.");
+        Parser secondParser = NewParserState(source, 0);
+        var secondSeen = new List<Node>(count);
+        NodeList? second = secondParser.ParseDelimitedListCore(
+            ParsingContext.ArgumentExpressions,
+            current =>
+            {
+                Node node = current.ParseIdentifier();
+                secondSeen.Add(node);
+                return node;
+            });
+
+        Require(second is not null && second.Nodes is not null && second.Nodes.Length == count,
+            $"Second ParseDelimitedListCore storage length mismatch for count {count}.");
+        Require(!ReferenceEquals(first.Nodes, second!.Nodes), $"ParseDelimitedListCore shared a node array for count {count}.");
+        Node[] firstNodes = first.Nodes!;
+        Node[] secondNodes = second!.Nodes!;
+        for (int index = 0; index < count; index++)
+        {
+            Require(ReferenceEquals(firstNodes[index], firstSeen[index]), $"ParseDelimitedListCore order or identity mismatch at {index} for count {count}.");
+            Require(ReferenceEquals(secondNodes[index], secondSeen[index]), $"Second ParseDelimitedListCore order or identity mismatch at {index} for count {count}.");
+            Require(!ReferenceEquals(firstNodes[index], secondNodes[index]), $"ParseDelimitedListCore reused an element array slot at {index} for count {count}.");
+            Require(((Identifier)firstNodes[index]).Text == "a", $"ParseDelimitedListCore element text mismatch at {index} for count {count}.");
+        }
+
+        firstNodes[0] = firstParser.Factory.NewIdentifier("replacement");
+        Require(ReferenceEquals(secondNodes[0], secondSeen[0]), $"Mutating one ParseDelimitedListCore result changed another for count {count}.");
+    }
+
+    private static void VerifyParseListStorage()
+    {
+        Parser parser = NewParserState("a b c", 0);
+        var seen = new List<Node>(3);
+        NodeList result = parser.ParseList(
+            ParsingContext.SourceElements,
+            current =>
+            {
+                Node node = current.ParseIdentifier();
+                seen.Add(node);
+                return node;
+            });
+
+        Require(result.Nodes is not null && result.Nodes.Length == 3, "ParseList storage length mismatch.");
+        Node[] nodes = result.Nodes!;
+        for (int index = 0; index < seen.Count; index++)
+        {
+            Require(ReferenceEquals(nodes[index], seen[index]), $"ParseList order or identity mismatch at {index}.");
+            Require(((Identifier)nodes[index]).Text == ((char)('a' + index)).ToString(), $"ParseList element text mismatch at {index}.");
+        }
+
+        Parser emptyParser = NewParserState(string.Empty, 0);
+        NodeList empty = emptyParser.ParseList(ParsingContext.SourceElements, UnexpectedListElement);
+        Require(empty.Nodes is null, "ParseList empty list must preserve a nil node slice as null.");
+        Require(!ReferenceEquals(result, empty), "ParseList returned the same NodeList instance for distinct parses.");
+    }
+
+    private static void VerifyListFailureCleanup()
+    {
+        Parser thrownParser = NewParserState("a a a a a a", 0);
+        int calls = 0;
+        bool threw = false;
+        try
+        {
+            thrownParser.ParseListIndex(
+                ParsingContext.SourceElements,
+                (current, _) =>
+                {
+                    if (calls++ == 5)
+                    {
+                        throw new InvalidOperationException("expected list callback failure");
+                    }
+
+                    return current.ParseIdentifier();
+                });
+        }
+        catch (InvalidOperationException exception) when (exception.Message == "expected list callback failure")
+        {
+            threw = true;
+        }
+
+        Require(threw, "ParseListIndex did not propagate its element callback exception.");
+        Require(calls == 6, "ParseListIndex callback failure occurred at the wrong element.");
+
+        Parser nullParser = NewParserState("a, a, a, a, a, a)", 0);
+        int nullCalls = 0;
+        NodeList? failed = nullParser.ParseDelimitedListCore(
+            ParsingContext.ArgumentExpressions,
+            current =>
+            {
+                if (nullCalls++ == 5)
+                {
+                    return null;
+                }
+
+                return current.ParseIdentifier();
+            });
+
+        Require(failed is null, "ParseDelimitedListCore did not return null after a late element failure.");
+        Require(nullParser.ParsingContexts == ParsingContexts.None, "Late null delimited-list callback leaked parsing contexts.");
+        Node? recoveredNode = null;
+        NodeList? recovered = nullParser.ParseDelimitedListCore(
+            ParsingContext.ArgumentExpressions,
+            current => recoveredNode = current.ParseIdentifier());
+        Require(recovered?.Nodes is { Length: 1 } && recoveredNode is not null,
+            "Delimited-list recovery after a pooled scratch failure returned the wrong nodes.");
+        Require(ReferenceEquals(recovered!.Nodes![0], recoveredNode), "Recovered list node identity is unstable.");
+    }
+
+    private static void VerifyEmptyListAllocationBudgets()
+    {
+        const int warmupIterations = 256;
+        const int measuredIterations = 1024;
+        Func<Parser, int, Node> unexpectedIndexed = UnexpectedIndexedElement;
+        Func<Parser, Node> unexpectedList = UnexpectedListElement;
+        Func<Parser, Node?> unexpectedNullable = UnexpectedNullableElement;
+
+        Parser indexParser = NewParserState(string.Empty, 0);
+        for (int iteration = 0; iteration < warmupIterations; iteration++)
+        {
+            if (indexParser.ParseListIndex(ParsingContext.SourceElements, unexpectedIndexed) is not null)
+            {
+                throw new InvalidDataException("Empty ParseListIndex returned a non-null array.");
+            }
+        }
+
+        long indexBefore = GC.GetTotalAllocatedBytes(precise: true);
+        for (int iteration = 0; iteration < measuredIterations; iteration++)
+        {
+            if (indexParser.ParseListIndex(ParsingContext.SourceElements, unexpectedIndexed) is not null)
+            {
+                throw new InvalidDataException("Empty ParseListIndex returned a non-null array.");
+            }
+        }
+
+        long indexBytes = GC.GetTotalAllocatedBytes(precise: true) - indexBefore;
+        Require(
+            indexBytes <= measuredIterations * 16L,
+            $"Empty ParseListIndex allocated {indexBytes} bytes; expected no reserved list storage or callback closure.");
+
+        Parser listParser = NewParserState(string.Empty, 0);
+        for (int iteration = 0; iteration < warmupIterations; iteration++)
+        {
+            NodeList list = listParser.ParseList(ParsingContext.SourceElements, unexpectedList);
+            if (list.Nodes is not null)
+            {
+                throw new InvalidDataException("Empty ParseList returned non-null nodes.");
+            }
+        }
+
+        long listBefore = GC.GetTotalAllocatedBytes(precise: true);
+        for (int iteration = 0; iteration < measuredIterations; iteration++)
+        {
+            NodeList list = listParser.ParseList(ParsingContext.SourceElements, unexpectedList);
+            if (list.Nodes is not null)
+            {
+                throw new InvalidDataException("Empty ParseList returned non-null nodes.");
+            }
+        }
+
+        long listBytes = GC.GetTotalAllocatedBytes(precise: true) - listBefore;
+        Require(
+            listBytes <= measuredIterations * 64L,
+            $"Empty ParseList allocated {listBytes} bytes; expected only its NodeList result and no callback closure or reserved array.");
+
+        Parser delimitedParser = NewParserState(")", 0);
+        for (int iteration = 0; iteration < warmupIterations; iteration++)
+        {
+            NodeList? list = delimitedParser.ParseDelimitedListCore(ParsingContext.ArgumentExpressions, unexpectedNullable);
+            if (list is null || list.Nodes is not null)
+            {
+                throw new InvalidDataException("Empty ParseDelimitedListCore returned unexpected nodes.");
+            }
+        }
+
+        long delimitedBefore = GC.GetTotalAllocatedBytes(precise: true);
+        for (int iteration = 0; iteration < measuredIterations; iteration++)
+        {
+            NodeList? list = delimitedParser.ParseDelimitedListCore(ParsingContext.ArgumentExpressions, unexpectedNullable);
+            if (list is null || list.Nodes is not null)
+            {
+                throw new InvalidDataException("Empty ParseDelimitedListCore returned unexpected nodes.");
+            }
+        }
+
+        long delimitedBytes = GC.GetTotalAllocatedBytes(precise: true) - delimitedBefore;
+        Require(
+            delimitedBytes <= measuredIterations * 64L,
+            $"Empty ParseDelimitedListCore allocated {delimitedBytes} bytes; expected only its NodeList result and no reserved array.");
+
+        Console.Out.WriteLine(
+            "Empty-list allocation (1024 calls each): "
+            + $"ParseListIndex={indexBytes.ToString(CultureInfo.InvariantCulture)} B, "
+            + $"ParseList={listBytes.ToString(CultureInfo.InvariantCulture)} B, "
+            + $"ParseDelimitedListCore={delimitedBytes.ToString(CultureInfo.InvariantCulture)} B");
+    }
+
     private static void VerifyParseDelimitedListHookPrecedence()
     {
         Parser parser = NewParserState("var a;", 0);
@@ -920,6 +1202,43 @@ internal static class Program
             ReferenceEquals(declarationList.Declarations, sentinel),
             "ParseDelimitedListHook result did not override the default list implementation.");
         Require(parser.Token == Kind.Identifier, "Injected ParseDelimitedListHook semantics changed token advancement.");
+    }
+
+    private static string RepeatIdentifiers(int count, string separator, string suffix)
+    {
+        if (count == 0)
+        {
+            return suffix;
+        }
+
+        var builder = new StringBuilder();
+        for (int index = 0; index < count; index++)
+        {
+            if (index != 0)
+            {
+                builder.Append(separator);
+            }
+
+            builder.Append('a');
+        }
+
+        builder.Append(suffix);
+        return builder.ToString();
+    }
+
+    private static Node UnexpectedIndexedElement(Parser parser, int index)
+    {
+        throw new InvalidDataException("Indexed list element callback ran at a terminator.");
+    }
+
+    private static Node UnexpectedListElement(Parser parser)
+    {
+        throw new InvalidDataException("List element callback ran at a terminator.");
+    }
+
+    private static Node? UnexpectedNullableElement(Parser parser)
+    {
+        throw new InvalidDataException("Delimited list element callback ran at a terminator.");
     }
 
     private static Parser NewParserState(string source, int skipTokens)
