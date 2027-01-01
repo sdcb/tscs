@@ -1,0 +1,22 @@
+<!--
+  Derived from microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7), internal/module.
+  Apache-2.0 modifications for TypeScriptCS: standalone package resolution verifier.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>PackageResolutionVerifier</AssemblyName>
+    <RootNamespace>TypeScriptCS.Verify.PackageResolution</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+    <None Include="upstream-oracle/main.go" Link="upstream-oracle/main.go" />
+  </ItemGroup>
+</Project>

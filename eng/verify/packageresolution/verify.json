@@ -1,0 +1,27 @@
+{
+  "assemblyName": "PackageResolutionVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "tsc",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "module/cache.go",
+    "module/resolver.go",
+    "module/types.go",
+    "module/util.go",
+    "packagejson/cache.go",
+    "packagejson/expected.go",
+    "packagejson/exportsorimports.go",
+    "packagejson/jsonvalue.go",
+    "packagejson/packagejson.go",
+    "packagejson/validated.go"
+  ],
+  "upstreamDirectories": [
+    "module",
+    "packagejson",
+    "tspath",
+    "vfs"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}
