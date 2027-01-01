@@ -18,15 +18,16 @@ order, parent links, and diagnostic code/range/message in source order. Fixtures
 cover while, do-while, classic for, for-in, for-of, `for await`, `using` and
 `await using` initializers, multi-declaration lists, destructuring, including
 production object-binding property names and element renames, arrow
-expressions, trivia, UTF-8 offsets, deferred JSDoc flags, JavaScript file
-flags, ASI after a do-while condition, nested loops, missing closing
+expressions, trivia, UTF-8 offsets, deferred and eager JSDoc flags and nodes,
+JavaScript file flags, ASI after a do-while condition, nested loops, missing closing
 parentheses, a missing `for` semicolon, a missing `for await` `of` keyword, and
 the same-position diagnostic deduplication guard during recovery.
 
 The verifier also checks context-flag restoration, sentinel missing lists,
 reference identity and repeat-parse independence, parameterless dependency
 guards, missing hook failures, diagnostic recovery continuation to EOF, and
-eager JSDoc rejection.
+eager JSDoc attachment and cached node parity for TypeScript `@see` and
+JavaScript comments, including JSDoc diagnostics.
 Non-loop statements, expression labels, variables, and expressions go through
 the production `Parser.Entry.ParseStatement` path. Loop dependencies call the
 production assignment, binary, type, parameter, parameter-list, and property

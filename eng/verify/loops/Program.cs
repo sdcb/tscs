@@ -12,6 +12,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Parser;
+using TypeScriptCS.TsPath;
 
 namespace LoopsVerifier;
 
@@ -32,6 +33,8 @@ internal static class Program
         new("while-utf8-comments", "/* 前置 */\nwhile (café && 条件) { ; }"),
         new("while-jsdoc", "/** docs */\nwhile (x) ;"),
         new("while-jsdoc-deprecated", "/** @deprecated */\nwhile (x) ;"),
+        new("while-eager-jsdoc-see", "/** @see other */\nwhile (x) ;", EagerJSDoc: true),
+        new("while-eager-jsdoc-js", "/** docs */\nwhile (x) ;", ScriptKind.JS, EagerJSDoc: true),
         new("do-no-semicolon", "do ; while (x)"),
         new("do-semicolon", "do ; while (x);"),
         new("do-block", "do { ; } while (x < 1)"),
@@ -98,7 +101,7 @@ internal static class Program
 
             await Console.Out.WriteLineAsync(
                 $"PASS loops: {Fixtures.Length} Go-oracle AST comparisons, UTF-8 offsets, context restoration, "
-                + "diagnostic code/range/message/order recovery, missing-list identity, parent links, "
+                + "diagnostic code/range/message/order recovery, eager JSDoc nodes/diagnostics, missing-list identity, parent links, "
                 + "and explicit unsupported paths verified");
             return 0;
         }
@@ -152,7 +155,7 @@ internal static class Program
             ParserContext context = CreateParserContext(fixture.Source, fixture.ScriptKind);
             Parser parser = context.Parser;
             NodeFlags initialFlags = parser.ContextFlags;
-            var statements = new List<Snapshot>();
+            var parsedNodes = new List<Node>();
             NodeList statementList;
             try
             {
@@ -172,7 +175,7 @@ internal static class Program
                     foreach (Node statement in parsedStatements)
                     {
                         Require(statement.Parent is null, $"{fixture.Name}: top-level statement must have a null parent");
-                        statements.Add(Capture(statement, fixture.Name));
+                        parsedNodes.Add(statement);
                     }
                 }
             }
@@ -190,15 +193,82 @@ internal static class Program
             Require(parser.ContextFlags == initialFlags, $"{fixture.Name}: context flags were not restored after parsing");
             Require(parser.ParsingContexts == ParsingContexts.None, $"{fixture.Name}: parsing contexts were not restored");
             Require(!parser.StatementHasAwaitIdentifier, $"{fixture.Name}: unexpected await-identifier state");
+            int expectedJSDocInfoCount = fixture.EagerJSDoc ? parsedNodes.Count : 0;
+            Require(
+                parser.JSDocInfoCount == expectedJSDocInfoCount,
+                $"{fixture.Name}: expected {expectedJSDocInfoCount} eager JSDoc attachment entries, got {parser.JSDocInfoCount}");
+            List<OracleDiagnostic> jsDocDiagnostics = CaptureDiagnostics(parser.JSDocDiagnostics);
+            List<Snapshot>?[]? jsDocsByStatement = null;
+            if (fixture.EagerJSDoc)
+            {
+                SourceFile file = Parser.ParseSourceFile(
+                    CreateParseOptions(fixture.ScriptKind),
+                    fixture.Source,
+                    fixture.ScriptKind);
+                Node[] sourceStatements = file.Statements?.Nodes ?? [];
+                Require(
+                    sourceStatements.Length == parsedNodes.Count,
+                    $"{fixture.Name}: eager JSDoc source-file statement count mismatch");
+                jsDocsByStatement = new List<Snapshot>?[parsedNodes.Count];
+                for (int statementIndex = 0; statementIndex < parsedNodes.Count; statementIndex++)
+                {
+                    Node parsed = sourceStatements[statementIndex];
+                    Require(
+                        parsed.Kind == parsedNodes[statementIndex].Kind,
+                        $"{fixture.Name}: eager JSDoc source-file root kind mismatch");
+                    Require(
+                        (parsed.Flags & NodeFlags.HasJSDoc) != 0,
+                        $"{fixture.Name}: eager JSDoc statement must carry HasJSDoc");
+                    Node[]? docs = file.ResolveJSDoc(parsed);
+                    Require(docs is not null && docs.Length > 0, $"{fixture.Name}: eager JSDoc nodes");
+                    Node[] resolvedDocs = docs!;
+                    Require(ReferenceEquals(resolvedDocs, file.ResolveJSDoc(parsed)), $"{fixture.Name}: eager JSDoc cache identity");
+                    jsDocsByStatement[statementIndex] = resolvedDocs.Select(doc =>
+                    {
+                        Require(ReferenceEquals(doc.Parent, parsed), $"{fixture.Name}: eager JSDoc parent");
+                        return Capture(doc, fixture.Name);
+                    }).ToList();
+                }
+
+                IReadOnlyList<Diagnostic> fileJSDocDiagnostics = file.JSDocDiagnostics() ?? [];
+                List<OracleDiagnostic> fileDiagnostics = CaptureDiagnostics(fileJSDocDiagnostics);
+                Require(
+                    fileDiagnostics.SequenceEqual(jsDocDiagnostics),
+                    $"{fixture.Name}: direct and source-file JSDoc diagnostics differ");
+            }
+
+            var statements = new List<Snapshot>(parsedNodes.Count);
+            for (int statementIndex = 0; statementIndex < parsedNodes.Count; statementIndex++)
+            {
+                Snapshot snapshot = Capture(parsedNodes[statementIndex], fixture.Name);
+                if (jsDocsByStatement?[statementIndex] is { } jsDocs)
+                {
+                    snapshot = snapshot with { JsDocs = jsDocs };
+                }
+
+                statements.Add(snapshot);
+            }
+
             results.Add(new CSharpResult(
                 fixture,
                 statements,
                 parser.NodePos(),
                 eofRange.End,
-                CaptureDiagnostics(parser.ParseDiagnostics)));
+                CaptureDiagnostics(parser.ParseDiagnostics),
+                jsDocDiagnostics));
         }
 
         return results;
+    }
+
+    private static SourceFileParseOptions CreateParseOptions(ScriptKind scriptKind)
+    {
+        string fileName = scriptKind == ScriptKind.JS ? "/oracle/input.js" : "/oracle/input.ts";
+        return new SourceFileParseOptions
+        {
+            FileName = new RootedFilePath(fileName),
+            PathKey = new PathKey(fileName),
+        };
     }
 
     private static ParserContext CreateParserContext(
@@ -288,7 +358,7 @@ internal static class Program
         return missing;
     }
 
-    private static Snapshot Capture(Node node, string fixtureName)
+    private static Snapshot Capture(Node node, string fixtureName, List<Snapshot>? jsDocs = null)
     {
         string? text = node switch
         {
@@ -299,6 +369,10 @@ internal static class Program
             BigIntLiteral bigIntLiteral => bigIntLiteral.Text,
             RegularExpressionLiteral regularExpressionLiteral => regularExpressionLiteral.Text,
             NoSubstitutionTemplateLiteral templateLiteral => templateLiteral.Text,
+            JSDocText jsdocText => NodeAccessors.Text(jsdocText),
+            JSDocLink jsdocLink => NodeAccessors.Text(jsdocLink),
+            JSDocLinkCode jsdocLinkCode => NodeAccessors.Text(jsdocLinkCode),
+            JSDocLinkPlain jsdocLinkPlain => NodeAccessors.Text(jsdocLinkPlain),
             _ => null,
         };
         int tokenFlags = node switch
@@ -339,7 +413,8 @@ internal static class Program
             text,
             tokenFlags,
             listLoc,
-            children);
+            children,
+            jsDocs);
     }
 
     private static ListSnapshot CaptureList(NodeList list)
@@ -734,6 +809,25 @@ internal static class Program
             }
 
             Require(
+                oracle.JsDocDiagnostics.Count == csharp.JsDocDiagnostics.Count,
+                $"{csharp.Fixture.Name}: JSDoc diagnostic count mismatch; C#={csharp.JsDocDiagnostics.Count}, Go={oracle.JsDocDiagnostics.Count}");
+            for (int diagnosticIndex = 0; diagnosticIndex < oracle.JsDocDiagnostics.Count; diagnosticIndex++)
+            {
+                OracleDiagnostic expected = oracle.JsDocDiagnostics[diagnosticIndex];
+                OracleDiagnostic actual = csharp.JsDocDiagnostics[diagnosticIndex];
+                Require(
+                    expected.Code == actual.Code,
+                    $"{csharp.Fixture.Name}: JSDoc diagnostic {diagnosticIndex} code mismatch; C#={actual.Code}, Go={expected.Code}");
+                Require(
+                    expected.Pos == actual.Pos && expected.End == actual.End,
+                    $"{csharp.Fixture.Name}: JSDoc diagnostic {diagnosticIndex} range mismatch; "
+                        + $"C#={actual.Pos}..{actual.End}, Go={expected.Pos}..{expected.End}");
+                Require(
+                    string.Equals(expected.Message, actual.Message, StringComparison.Ordinal),
+                    $"{csharp.Fixture.Name}: JSDoc diagnostic {diagnosticIndex} message mismatch; C#='{actual.Message}', Go='{expected.Message}'");
+            }
+
+            Require(
                 oracle.Statements.Count == csharp.Statements.Count,
                 $"{csharp.Fixture.Name}: top-level statement count mismatch; C#={csharp.Statements.Count}, Go={oracle.Statements.Count}");
             Require(
@@ -846,12 +940,6 @@ internal static class Program
 
     private static void VerifyUnsupportedPaths()
     {
-        ParserContext eagerTsJSDocContext = CreateParserContext("/** @see other */\nwhile (x) ;", ScriptKind.TS);
-        ExpectNotSupported(() => eagerTsJSDocContext.ParseStatement(), "Eager JSDoc parsing is not integrated");
-
-        ParserContext eagerJsJSDocContext = CreateParserContext("/** docs */\nwhile (x) ;", ScriptKind.JS);
-        ExpectNotSupported(() => eagerJsJSDocContext.ParseStatement(), "Eager JSDoc parsing is not integrated");
-
         ParserContext missingListHookContext = CreateParserContext("for (let of xs) ;", ScriptKind.TS, wireMissingList: false);
         ExpectNotSupported(() => missingListHookContext.ParseStatement(), "CreateMissingList is not integrated yet");
     }
@@ -907,7 +995,11 @@ internal static class Program
         }
     }
 
-    private sealed record Fixture(string Name, string Source, ScriptKind ScriptKind = ScriptKind.TS);
+    private sealed record Fixture(
+        string Name,
+        string Source,
+        ScriptKind ScriptKind = ScriptKind.TS,
+        bool EagerJSDoc = false);
 
     private sealed record ListSnapshot(int Pos, int End, int Count, bool NodesNull);
 
@@ -919,13 +1011,15 @@ internal static class Program
         string? Text,
         int TokenFlags,
         ListSnapshot? ListLoc,
-        List<Snapshot> Children);
+        List<Snapshot> Children,
+        List<Snapshot>? JsDocs = null);
 
     private sealed record OracleResponse(
         List<Snapshot> Statements,
         int EofPos,
         int EofEnd,
-        List<OracleDiagnostic> Diagnostics);
+        List<OracleDiagnostic> Diagnostics,
+        List<OracleDiagnostic> JsDocDiagnostics);
 
     private sealed record OracleDiagnostic(
         int Code,
@@ -938,7 +1032,8 @@ internal static class Program
         List<Snapshot> Statements,
         int EofPos,
         int EofEnd,
-        List<OracleDiagnostic> Diagnostics);
+        List<OracleDiagnostic> Diagnostics,
+        List<OracleDiagnostic> JsDocDiagnostics);
 
     private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
 

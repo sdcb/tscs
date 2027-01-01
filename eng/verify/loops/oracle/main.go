@@ -36,13 +36,15 @@ type snapshot struct {
 	TokenFlags int           `json:"tokenFlags"`
 	ListLoc    *listSnapshot `json:"listLoc"`
 	Children   []*snapshot   `json:"children"`
+	JsDocs     []*snapshot   `json:"jsDocs"`
 }
 
 type response struct {
-	Statements  []*snapshot         `json:"statements"`
-	EofPos      int                 `json:"eofPos"`
-	EofEnd      int                 `json:"eofEnd"`
-	Diagnostics []diagnosticSnapshot `json:"diagnostics"`
+	Statements       []*snapshot         `json:"statements"`
+	EofPos           int                 `json:"eofPos"`
+	EofEnd           int                 `json:"eofEnd"`
+	Diagnostics      []diagnosticSnapshot `json:"diagnostics"`
+	JSDocDiagnostics []diagnosticSnapshot `json:"jsDocDiagnostics"`
 }
 
 type diagnosticSnapshot struct {
@@ -87,7 +89,7 @@ func run(item request) response {
 	source := parser.ParseSourceFile(opts, item.Source, scriptKind)
 	statements := make([]*snapshot, 0, len(source.Statements.Nodes))
 	for _, statement := range source.Statements.Nodes {
-		statements = append(statements, capture(statement))
+		statements = append(statements, captureWithJSDoc(statement, source))
 	}
 	diagnostics := make([]diagnosticSnapshot, 0)
 	for _, diagnostic := range source.Diagnostics() {
@@ -98,12 +100,33 @@ func run(item request) response {
 			Message: diagnostic.String(),
 		})
 	}
-	return response{
-		Statements:  statements,
-		EofPos:      source.EndOfFileToken.Pos(),
-		EofEnd:      source.EndOfFileToken.End(),
-		Diagnostics: diagnostics,
+	jsdocDiagnostics := make([]diagnosticSnapshot, 0)
+	for _, diagnostic := range source.JSDocDiagnostics() {
+		jsdocDiagnostics = append(jsdocDiagnostics, diagnosticSnapshot{
+			Code:    int(diagnostic.Code()),
+			Pos:     diagnostic.Pos(),
+			End:     diagnostic.End(),
+			Message: diagnostic.String(),
+		})
 	}
+	return response{
+		Statements:       statements,
+		EofPos:           source.EndOfFileToken.Pos(),
+		EofEnd:           source.EndOfFileToken.End(),
+		Diagnostics:      diagnostics,
+		JSDocDiagnostics: jsdocDiagnostics,
+	}
+}
+
+func captureWithJSDoc(node *ast.Node, source *ast.SourceFile) *snapshot {
+	result := capture(node)
+	if jsdocs := node.EagerJSDoc(source); jsdocs != nil {
+		result.JsDocs = make([]*snapshot, 0, len(jsdocs))
+		for _, doc := range jsdocs {
+			result.JsDocs = append(result.JsDocs, capture(doc))
+		}
+	}
+	return result
 }
 
 func capture(node *ast.Node) *snapshot {
@@ -120,7 +143,8 @@ func capture(node *ast.Node) *snapshot {
 		result.TokenFlags = int(literal.TokenFlags)
 	}
 	switch node.Kind {
-	case ast.KindIdentifier, ast.KindPrivateIdentifier:
+	case ast.KindIdentifier, ast.KindPrivateIdentifier,
+		ast.KindJSDocText, ast.KindJSDocLink, ast.KindJSDocLinkCode, ast.KindJSDocLinkPlain:
 		text := node.Text()
 		result.Text = &text
 	case ast.KindVariableDeclarationList:

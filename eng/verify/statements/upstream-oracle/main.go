@@ -20,8 +20,10 @@ type oracleRequest struct {
 }
 
 type oracleResponse struct {
-	Trees       [][]oracleNode       `json:"trees"`
-	Diagnostics [][]oracleDiagnostic `json:"diagnostics"`
+	Trees            [][]oracleNode       `json:"trees"`
+	Diagnostics      [][]oracleDiagnostic `json:"diagnostics"`
+	JsDocs           [][]oracleNode       `json:"jsDocs"`
+	JsDocDiagnostics [][]oracleDiagnostic `json:"jsDocDiagnostics"`
 }
 
 type oracleNode struct {
@@ -57,8 +59,10 @@ func main() {
 	}
 
 	response := oracleResponse{
-		Trees:       make([][]oracleNode, len(request.Sources)),
-		Diagnostics: make([][]oracleDiagnostic, len(request.Sources)),
+		Trees:            make([][]oracleNode, len(request.Sources)),
+		Diagnostics:      make([][]oracleDiagnostic, len(request.Sources)),
+		JsDocs:           make([][]oracleNode, len(request.Sources)),
+		JsDocDiagnostics: make([][]oracleDiagnostic, len(request.Sources)),
 	}
 	for index, sourceText := range request.Sources {
 		source := parser.ParseSourceFile(opts, sourceText, core.ScriptKindTS)
@@ -77,6 +81,25 @@ func main() {
 			})
 		}
 		response.Diagnostics[index] = items
+
+		jsdocs := make([]oracleNode, 0)
+		if len(source.Statements.Nodes) > 0 {
+			for _, doc := range source.Statements.Nodes[0].EagerJSDoc(source) {
+				walk(doc, &jsdocs)
+			}
+		}
+		response.JsDocs[index] = jsdocs
+
+		jsdocItems := make([]oracleDiagnostic, 0)
+		for _, diagnostic := range source.JSDocDiagnostics() {
+			jsdocItems = append(jsdocItems, oracleDiagnostic{
+				Pos:     diagnostic.Pos(),
+				End:     diagnostic.End(),
+				Code:    int(diagnostic.Code()),
+				Message: diagnostic.String(),
+			})
+		}
+		response.JsDocDiagnostics[index] = jsdocItems
 	}
 
 	if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {

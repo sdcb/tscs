@@ -29,6 +29,10 @@ and `Block.MultiLine`. Error fixtures compare every parser diagnostic's code,
 UTF-8 range, English message, and order, then compare the recovered first-statement
 AST with Go. A production branch that interrupts recovery after recording its
 diagnostic remains a reported failure rather than an accepted exception boundary.
+The eager `@see` return fixture additionally checks the direct parser's JSDoc
+attachment count, then resolves the cached JSDoc nodes through the production
+source-file path and compares the full eager JSDoc tree and JSDoc diagnostics
+with Go.
 
 Run from the repository root:
 
