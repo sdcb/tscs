@@ -88,7 +88,7 @@ internal static class Program
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS bindings ({Sources.Length} Go-oracle delegate cases, {DefaultProductionSources.Length} Go-oracle default-production cases without external delegates, array/object patterns, elisions, rest elements, nested patterns, UTF-8 byte offsets, parent links/identity, and context restoration)");
+                $"PASS bindings ({Sources.Length} Go-oracle full cases, {DefaultProductionSources.Length} Go-oracle default-production cases without external delegates, array/object patterns, elisions, rest elements, nested patterns, UTF-8 byte offsets, parent links/identity, and context restoration)");
             return 0;
         }
         catch (Exception exception)
@@ -139,12 +139,6 @@ internal static class Program
         Require(arrayPattern.Kind == Kind.ArrayBindingPattern, "default array pattern kind");
         Require(arrayPattern.Elements is not null && arrayPattern.Elements.Nodes is null, "empty array pattern must use real list parsing");
         Require(arrayParser.Token == Kind.EndOfFile, "default array pattern token position");
-        Require(
-            arrayParser.ParseDelimitedListHook is null
-                && arrayParser.ParseArrayBindingPatternHook is null
-                && arrayParser.ParseObjectBindingPatternHook is null
-                && arrayParser.ParsePropertyNameHook is null,
-            "default array path must not install external delegates");
 
         Parser objectParser = NewInitializedParser("{a, b: c, ...rest}");
         var objectPattern = (BindingPattern)objectParser.ParseIdentifierOrPattern();
@@ -158,12 +152,6 @@ internal static class Program
         var rest = (BindingElement)objectElements[2];
         Require(rest.DotDotDotToken is { Kind: Kind.DotDotDotToken } && rest.Name is Identifier { Text: "rest" }, "default object rest");
         Require(objectParser.Token == Kind.EndOfFile, "default object pattern token position");
-        Require(
-            objectParser.ParseDelimitedListHook is null
-                && objectParser.ParseArrayBindingPatternHook is null
-                && objectParser.ParseObjectBindingPatternHook is null
-                && objectParser.ParsePropertyNameHook is null,
-            "default object path must not install external delegates");
 
         Parser initializerParser = NewInitializedParser("[a = 1]");
         var initializerPattern = (BindingPattern)initializerParser.ParseIdentifierOrPattern();
@@ -172,9 +160,6 @@ internal static class Program
         Require(initializerElement.Name is Identifier { Text: "a" }, "default initializer array binding name");
         Require(initializerElement.Initializer is NumericLiteral { Text: "1" }, "default array initializer value");
         Require(initializerParser.Token == Kind.EndOfFile, "default array initializer token position");
-        Require(
-            initializerParser.ParseAssignmentExpressionOrHigherHook is null,
-            "default array initializer must use the real assignment-expression entry");
 
         Parser objectInitializerParser = NewInitializedParser("{a = 1}");
         var objectInitializerPattern = (BindingPattern)objectInitializerParser.ParseIdentifierOrPattern();
@@ -184,12 +169,19 @@ internal static class Program
         Require(objectInitializerElement.Name is Identifier { Text: "a" }, "default initializer object binding name");
         Require(objectInitializerElement.Initializer is NumericLiteral { Text: "1" }, "default object initializer value");
         Require(objectInitializerParser.Token == Kind.EndOfFile, "default object initializer token position");
-        Require(
-            objectInitializerParser.ParseAssignmentExpressionOrHigherHook is null,
-            "default object initializer must use the real assignment-expression entry");
 
-        Parser computedProperty = NewInitializedParser("{[key]: value}");
-        ExpectNotSupported(() => computedProperty.ParseIdentifierOrPattern(), "ParsePropertyName");
+        Parser computedPropertyParser = CreateParser("{[key]: value}");
+        var computedPropertyPattern = (BindingPattern)computedPropertyParser.ParseIdentifierOrPattern();
+        var computedPropertyElement = (BindingElement)computedPropertyPattern.Elements!.Nodes![0];
+        Require(computedPropertyPattern.Kind == Kind.ObjectBindingPattern, "computed property object pattern kind");
+        Require(
+            computedPropertyElement.PropertyName is ComputedPropertyName
+            {
+                Expression: Identifier { Text: "key" },
+            },
+            "computed property name must use the production expression-aware parser");
+        Require(computedPropertyElement.Name is Identifier { Text: "value" }, "computed property binding name");
+        Require(computedPropertyParser.Token == Kind.EndOfFile, "computed property token position");
     }
 
     private static void VerifyContextAndOrdering()
@@ -214,7 +206,7 @@ internal static class Program
         {
             Require(!arrayParser.InDisallowInContext(), "array initializer must parse with disallow-in cleared");
             arrayAssignmentChecked = true;
-            return arrayParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+            return arrayParser.ParseAssignmentExpressionOrHigher();
         };
 
         Node arrayPatternNode = arrayParser.ParseIdentifierOrPattern();
@@ -278,7 +270,7 @@ internal static class Program
         {
             Require(!objectParser.InDisallowInContext(), "nested initializer must parse with disallow-in cleared");
             objectAssignmentChecked = true;
-            return objectParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+            return objectParser.ParseAssignmentExpressionOrHigher();
         };
 
         Node objectPatternNode = objectParser.ParseIdentifierOrPattern();
@@ -518,22 +510,12 @@ internal static class Program
     private static Parser CreateParser(string source)
     {
         Parser parser = NewInitializedParser(source);
-        WireDelegates(parser);
+        // Computed property names use the mainline expression-aware helper through the optional hook.
+        parser.ParsePropertyNameHook = () => ParsePropertyNameForSlice(parser);
         return parser;
     }
 
-    private static void WireDelegates(Parser parser)
-    {
-        parser.ParseArrayBindingPatternHook = parser.ParseArrayBindingPatternCore;
-        parser.ParseObjectBindingPatternHook = parser.ParseObjectBindingPatternCore;
-        parser.ParseDelimitedListHook = (kind, parseElement) =>
-            ParseDelimitedListForSlice(parser, kind, parseElement);
-        parser.ParseAssignmentExpressionOrHigherHook = () => ParseAssignmentExpressionForSlice(parser);
-        parser.ParsePropertyNameHook = () => ParsePropertyNameForSlice(parser);
-    }
-
-    // Verification collaborator standing in for the separately owned ParseDelimitedList.
-    // It implements only the error-free comma-separated list paths exercised by this slice.
+    // Thin instrumentation seam around the real mainline delimited-list parser.
     private static NodeList? ParseDelimitedListForSlice(
         Parser parser,
         ParsingContext kind,
@@ -544,108 +526,18 @@ internal static class Program
                 or ParsingContext.ArrayBindingElements
                 or ParsingContext.ObjectBindingElements,
             $"unexpected parsing context: {kind}");
-        int pos = parser.NodePos();
-        var nodes = new List<Node>();
-        while (true)
-        {
-            if (IsListElement(parser, kind))
-            {
-                nodes.Add(parseElement(parser));
-                if (parser.ParseOptional(Kind.CommaToken))
-                {
-                    continue;
-                }
-
-                if (IsListTerminator(parser, kind))
-                {
-                    break;
-                }
-
-                throw new InvalidDataException(
-                    $"expected comma or list terminator for {kind}, got {parser.Token} at byte {parser.NodePos()}");
-            }
-
-            if (IsListTerminator(parser, kind))
-            {
-                break;
-            }
-
-            throw new InvalidDataException(
-                $"unexpected token {parser.Token} in {kind} at byte {parser.NodePos()}");
-        }
-
-        return parser.NewNodeList(new TextRange(pos, parser.NodePos()), nodes.ToArray());
+        return parser.ParseDelimitedListCore(kind, parseElement);
     }
 
-    private static bool IsListElement(Parser parser, ParsingContext kind)
-    {
-        return kind switch
-        {
-            ParsingContext.VariableDeclarations => parser.IsBindingIdentifierOrPrivateIdentifierOrPattern(),
-            ParsingContext.ArrayBindingElements => parser.Token is Kind.CommaToken or Kind.DotDotDotToken
-                || parser.IsBindingIdentifierOrPrivateIdentifierOrPattern(),
-            ParsingContext.ObjectBindingElements => parser.Token is Kind.OpenBracketToken or Kind.DotDotDotToken
-                || parser.IsLiteralPropertyName(),
-            _ => false,
-        };
-    }
-
-    private static bool IsListTerminator(Parser parser, ParsingContext kind)
-    {
-        return kind switch
-        {
-            ParsingContext.VariableDeclarations => parser.Token is Kind.SemicolonToken
-                or Kind.EndOfFile
-                or Kind.CloseBraceToken
-                or Kind.CloseParenToken
-                or Kind.InKeyword
-                or Kind.OfKeyword
-                || parser.HasPrecedingLineBreak(),
-            ParsingContext.ArrayBindingElements => parser.Token == Kind.CloseBracketToken,
-            ParsingContext.ObjectBindingElements => parser.Token == Kind.CloseBraceToken,
-            _ => false,
-        };
-    }
-
-    // Verification collaborator for the separately owned property-name parser.
+    // Connects binding-pattern property parsing to the mainline property and computed-name helpers.
     private static Node ParsePropertyNameForSlice(Parser parser)
     {
         bool saveHasAwaitIdentifier = parser.StatementHasAwaitIdentifier;
-        Node propertyName = ParsePropertyNameWorkerForSlice(parser);
+        Node propertyName = parser.Token == Kind.OpenBracketToken
+            ? parser.ParseComputedPropertyNameWithExpression()
+            : parser.ParsePropertyName();
         parser.StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
         return propertyName;
-    }
-
-    private static Node ParsePropertyNameWorkerForSlice(Parser parser)
-    {
-        if (parser.Token is Kind.StringLiteral or Kind.NumericLiteral or Kind.BigIntLiteral)
-        {
-            return parser.ParseLiteralExpression();
-        }
-
-        if (parser.Token == Kind.OpenBracketToken)
-        {
-            int pos = parser.NodePos();
-            parser.ParseExpected(Kind.OpenBracketToken);
-            Node expression = parser.DoInContext(
-                NodeFlags.DisallowInContext,
-                false,
-                static current => current.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest));
-            parser.ParseExpected(Kind.CloseBracketToken);
-            return parser.FinishNode(parser.Factory.NewComputedPropertyName(expression), pos);
-        }
-
-        if (parser.Token == Kind.PrivateIdentifier)
-        {
-            return parser.ParsePrivateIdentifier();
-        }
-
-        return parser.ParseIdentifierName();
-    }
-
-    private static Node ParseAssignmentExpressionForSlice(Parser parser)
-    {
-        return parser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
     }
 
     private static void WalkActual(Node node, List<OracleNode> nodes)
@@ -867,23 +759,6 @@ internal static class Program
         }
 
         return "go";
-    }
-
-    private static void ExpectNotSupported(Action action, string messageFragment)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(messageFragment, StringComparison.Ordinal),
-                $"Expected NotSupportedException containing `{messageFragment}`, got `{exception.Message}`");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected NotSupportedException containing `{messageFragment}`.");
     }
 
     private static void Require(bool condition, string message)

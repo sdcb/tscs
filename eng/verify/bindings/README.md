@@ -17,12 +17,14 @@ The default production path uses the real `ParseDelimitedListCore` parser and
 real assignment-expression entry, resolves array and object binding patterns
 without installing hooks, and parses literal, identifier, keyword, and
 private property names directly. Default initializers in array and object
-bindings therefore run through the production expression path. The verifier
-keeps all full Go differential cases with explicit expression and property
-partners, and also runs a separate set of Go differential cases through the
-default production path without any external delegates, including default
-initializers. Computed-property expressions and type annotations remain
-behind their separately owned hooks. The checks cover context clearing and
+bindings therefore run through the production expression path. All full Go
+differential cases use the production list, assignment, and binding paths;
+computed property names connect to the mainline expression-aware computed
+property helper through the optional `ParsePropertyNameHook`. A separate set
+of Go differential cases runs through the default production path without any
+external delegates, including default initializers. The verifier does not
+assert legacy not-implemented exceptions; parsed AST nodes are compared with
+the locked upstream Go parser. The checks cover context clearing and
 restoration, child identity, parent links, and compatibility with
 `ParseVariableDeclarationWorker`, `ParseIdentifierOrPattern`, and for-statement
 declaration lists.
