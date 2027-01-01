@@ -14,6 +14,38 @@ internal partial class Parser
 {
     private BinaryExpressionParseDependencies? _primaryBinaryDependencies;
     private AssignmentExpressionParseDependencies? _primaryAssignmentDependencies;
+    private ObjectLiteralParseDependencies? _primaryObjectLiteralDependencies;
+    private JsxParseDependencies? _primaryJsxDependencies;
+
+    /// <summary>
+    /// Gets JSX dependencies wired to the mainline expression, type-argument, and dotted-name parsers.
+    /// </summary>
+    private JsxParseDependencies PrimaryJsxDependencies =>
+        _primaryJsxDependencies ??= new JsxParseDependencies(
+            static parser => parser.ParseExpressionWithPrimaryDependencies(),
+            static parser => parser.ParseTypeArguments(),
+            static (parser, allowIdentifierNames, allowPrivateIdentifiers, allowUnicodeEscapeSequenceInIdentifierName) =>
+                parser.ParseRightSideOfDot(
+                    allowIdentifierNames,
+                    allowPrivateIdentifiers,
+                    allowUnicodeEscapeSequenceInIdentifierName));
+
+    /// <summary>
+    /// Gets object-literal dependencies wired to the mainline method and accessor parsers.
+    /// </summary>
+    private ObjectLiteralParseDependencies PrimaryObjectLiteralDependencies =>
+        _primaryObjectLiteralDependencies ??= new ObjectLiteralParseDependencies(
+            static (parser, pos, jsdoc, modifiers, kind, flags) =>
+                parser.ParseAccessorDeclaration(pos, jsdoc, modifiers, kind, flags),
+            static (parser, pos, jsdoc, modifiers, asteriskToken, name, postfixToken, diagnosticMessage) =>
+                parser.ParseMethodDeclaration(
+                    pos,
+                    jsdoc,
+                    modifiers,
+                    asteriskToken,
+                    name,
+                    postfixToken,
+                    diagnosticMessage));
 
     /// <summary>
     /// Gets the binary-expression dependencies wired to the real primary/unary parser and adjacent parser slices.
@@ -42,7 +74,7 @@ internal partial class Parser
             static parser => parser.IsStartOfExpression(),
             static parser => parser.IsStartOfStatement(),
             static parser => parser.ParseTypeParameters(),
-            static (parser, flags, allowAmbiguity) => parser.ParseParametersWorker(flags, allowAmbiguity),
+            static (parser, flags, allowAmbiguity) => parser.ParsePrimaryParametersWorker(flags, allowAmbiguity),
             static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
             static (parser, flags, diagnosticMessage) => parser.ParseFunctionBlock(flags, diagnosticMessage),
             static parser => parser.ParseModifiersForArrowFunction(),
@@ -55,6 +87,20 @@ internal partial class Parser
             static (parser, node) => parser.CheckPrimarySliceJSSyntax(node));
 
     /// <summary>
+    /// Delegates parameter-list parsing to the mainline type slice while allowing speculative
+    /// parenthesized-expression parsing to fall back when an object or array literal follows an opening parenthesis.
+    /// </summary>
+    private NodeList? ParsePrimaryParametersWorker(ParseFlags flags, bool allowAmbiguity)
+    {
+        if (!allowAmbiguity && (Token == Kind.OpenBraceToken || Token == Kind.OpenBracketToken))
+        {
+            return null;
+        }
+
+        return ParseParametersWorker(flags, allowAmbiguity);
+    }
+
+    /// <summary>
     /// Ensures the template/type/variable hooks resolve to the real parser methods unless explicitly overridden.
     /// </summary>
     private void EnsurePrimaryIntegrationHooks()
@@ -63,6 +109,10 @@ internal partial class Parser
         ParseExpressionAllowInHook ??= () => ParseExpressionAllowInWithPrimaryDependencies();
         CheckJSSyntaxHook ??= CheckPrimarySliceJSSyntax;
         ParseAssignmentExpressionOrHigherHook ??= () => ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
+        if (ReferenceEquals(JsxDependencies, JsxParseDependencies.Default))
+        {
+            JsxDependencies = PrimaryJsxDependencies;
+        }
     }
 
     /// <summary>
@@ -76,7 +126,7 @@ internal partial class Parser
             return ParseExpressionStartingWithTypeAssertion();
         }
 
-        return ParseExpression(PrimaryAssignmentDependencies);
+        return RejectUnintegratedDestructuringArrow(ParseExpression(PrimaryAssignmentDependencies));
     }
 
     /// <summary>
@@ -93,7 +143,7 @@ internal partial class Parser
                 static parser => parser.ParseExpressionWithPrimaryDependencies());
         }
 
-        return ParseExpressionAllowIn(PrimaryAssignmentDependencies);
+        return RejectUnintegratedDestructuringArrow(ParseExpressionAllowIn(PrimaryAssignmentDependencies));
     }
 
     /// <summary>
@@ -107,7 +157,23 @@ internal partial class Parser
             return ParseAssignmentExpressionStartingWithTypeAssertion();
         }
 
-        return ParseAssignmentExpressionOrHigher(PrimaryAssignmentDependencies);
+        return RejectUnintegratedDestructuringArrow(
+            ParseAssignmentExpressionOrHigher(PrimaryAssignmentDependencies));
+    }
+
+    /// <summary>
+    /// Fails explicitly when speculative arrow parsing fell back to a parenthesized expression
+    /// because the mainline parameter slice does not yet accept destructuring parameters.
+    /// </summary>
+    private Node RejectUnintegratedDestructuringArrow(Node expression)
+    {
+        if (Token == Kind.EqualsGreaterThanToken)
+        {
+            throw new NotSupportedException(
+                "Destructuring arrow function parameter parsing is not integrated through the mainline parameter slice.");
+        }
+
+        return expression;
     }
 
     /// <summary>
@@ -198,8 +264,7 @@ internal partial class Parser
             case Kind.OpenBracketToken:
                 return ParseArrayLiteralExpression();
             case Kind.OpenBraceToken:
-                throw new NotSupportedException(
-                    "Object literal parsing requires ParseObjectLiteralElement and related declaration helpers, which are not integrated yet.");
+                return ParseObjectLiteralExpression(PrimaryObjectLiteralDependencies);
             case Kind.AsyncKeyword:
                 // Async arrow functions are parsed earlier in ParseAssignmentExpressionOrHigher.
                 // `async [no LineTerminator here] function` starts an async function expression; otherwise it is an identifier.
@@ -208,17 +273,14 @@ internal partial class Parser
                     break;
                 }
 
-                throw new NotSupportedException(
-                    "Async function expression parsing requires ParseFunctionExpression, which is not integrated yet.");
+                return ParseFunctionExpression();
             case Kind.AtToken:
                 throw new NotSupportedException(
                     "Decorated expression parsing requires ParseDecoratedExpression, which is not integrated yet.");
             case Kind.ClassKeyword:
-                throw new NotSupportedException(
-                    "Class expression parsing requires ParseClassExpression, which is not integrated yet.");
+                return ParseClassExpression();
             case Kind.FunctionKeyword:
-                throw new NotSupportedException(
-                    "Function expression parsing requires ParseFunctionExpression, which is not integrated yet.");
+                return ParseFunctionExpression();
             case Kind.NewKeyword:
                 return ParseNewExpressionOrNewDotTarget();
             case Kind.SlashToken:
@@ -301,8 +363,12 @@ internal partial class Parser
             && Token == Kind.LessThanToken
             && LookAhead(current => current.NextTokenIsIdentifierOrKeywordOrGreaterThan()))
         {
-            throw new NotSupportedException(
-                "JSX element and fragment parsing requires ParseJsxElementOrSelfClosingElementOrFragment, which is not integrated yet.");
+            EnsurePrimaryIntegrationHooks();
+            return ParseJsxElementOrSelfClosingElementOrFragment(
+                inExpressionContext: true,
+                topInvalidNodePosition: -1,
+                openingTag: null,
+                mustBeUnary: false);
         }
 
         Node expression = ParseLeftHandSideExpressionOrHigher();
@@ -337,8 +403,12 @@ internal partial class Parser
             case Kind.LessThanToken:
                 if (LanguageVariant == CoreLanguageVariant.JSX)
                 {
-                    throw new NotSupportedException(
-                        "JSX element and fragment parsing requires ParseJsxElementOrSelfClosingElementOrFragment, which is not integrated yet.");
+                    EnsurePrimaryIntegrationHooks();
+                    return ParseJsxElementOrSelfClosingElementOrFragment(
+                        inExpressionContext: true,
+                        topInvalidNodePosition: -1,
+                        openingTag: null,
+                        mustBeUnary: true);
                 }
 
                 return ParseTypeAssertion();
@@ -438,6 +508,72 @@ internal partial class Parser
         ParseExpected(Kind.GreaterThanToken);
         Node expression = ParseSimpleUnaryExpression();
         return FinishNode(Factory.NewTypeAssertion(typeNode, expression), pos);
+    }
+
+    /// <summary>
+    /// Parses a function or generator expression using the mainline signature and function-block slices.
+    /// </summary>
+    internal Node ParseFunctionExpression()
+    {
+        EnsurePrimaryIntegrationHooks();
+        NodeFlags saveContextFlags = ContextFlags;
+        SetContextFlags(NodeFlags.DecoratorContext, false);
+        int pos = NodePos();
+        JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
+        ModifierList? modifiers = ParseModifiers();
+        ParseExpected(Kind.FunctionKeyword);
+        Node? asteriskToken = ParseOptionalToken(Kind.AsteriskToken);
+        bool isGenerator = asteriskToken is not null;
+        bool isAsync = ModifierListHasAsync(modifiers);
+        ParseFlags signatureFlags =
+            (isGenerator ? ParseFlags.Yield : ParseFlags.None)
+            | (isAsync ? ParseFlags.Await : ParseFlags.None);
+
+        Node? name;
+        switch (isGenerator, isAsync)
+        {
+            case (true, true):
+                name = DoInContext(
+                    NodeFlags.YieldContext | NodeFlags.AwaitContext,
+                    true,
+                    static parser => parser.ParseOptionalBindingIdentifier());
+                break;
+            case (true, false):
+                name = DoInContext(
+                    NodeFlags.YieldContext,
+                    true,
+                    static parser => parser.ParseOptionalBindingIdentifier());
+                break;
+            case (false, true):
+                name = DoInContext(
+                    NodeFlags.AwaitContext,
+                    true,
+                    static parser => parser.ParseOptionalBindingIdentifier());
+                break;
+            default:
+                name = ParseOptionalBindingIdentifier();
+                break;
+        }
+
+        NodeList? typeParameters = ParseTypeParameters();
+        NodeList? parameters = ParseParameters(signatureFlags);
+        Node? returnType = ParseReturnType(Kind.ColonToken, false /*isType*/);
+        Node body = ParseFunctionBlock(signatureFlags, null /*diagnosticMessage*/);
+        ContextFlags = saveContextFlags;
+        Node result = FinishNode(
+            Factory.NewFunctionExpression(
+                modifiers,
+                asteriskToken,
+                name,
+                typeParameters,
+                parameters,
+                returnType,
+                null /*fullSignature*/,
+                body),
+            pos);
+        _ = WithJSDoc(result, jsdoc);
+        _ = CheckPrimarySliceJSSyntax(result);
+        return result;
     }
 
     /// <summary>
