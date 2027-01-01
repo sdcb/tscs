@@ -1,0 +1,26 @@
+{
+  "assemblyName": "LSPSyntaxVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "project/overlayfs.go",
+    "project/filechange.go",
+    "project/snapshotfs.go",
+    "project/snapshot.go",
+    "project/parsecache.go",
+    "project/compilerhost.go",
+    "compiler/program.go",
+    "parser/parser.go",
+    "ls/diagnostics.go",
+    "ls/lsconv/converters.go",
+    "lsp/lsproto/lsp_generated.go",
+    "core/core.go",
+    "core/text.go",
+    "core/textchange.go",
+    "ast/diagnostic.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
