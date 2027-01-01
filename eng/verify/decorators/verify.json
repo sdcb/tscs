@@ -1,0 +1,32 @@
+{
+  "assemblyName": "DecoratorsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/kind_generated.go",
+    "ast/modifierflags.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "ast/tokenflags.go",
+    "ast/utilities.go",
+    "core/core.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "parser/parser.go",
+    "parser/types.go",
+    "parser/utilities.go",
+    "tspath/path.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/decorators_oracle_test.go"
+  ],
+  "supportsAot": false
+}

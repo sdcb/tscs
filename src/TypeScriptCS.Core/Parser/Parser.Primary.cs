@@ -175,8 +175,7 @@ internal partial class Parser
 
                 return ParseFunctionExpression();
             case Kind.AtToken:
-                throw new NotSupportedException(
-                    "Decorated expression parsing requires ParseDecoratedExpression, which is not integrated yet.");
+                return ParseDecoratedExpression();
             case Kind.ClassKeyword:
                 return ParseClassExpression();
             case Kind.FunctionKeyword:

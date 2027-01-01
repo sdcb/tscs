@@ -26,10 +26,6 @@ internal partial class Parser
     /// <summary>
     /// Parses a maximal contiguous sequence of modifiers within the supplied syntactic constraints.
     /// </summary>
-    /// <remarks>
-    /// Decorator parsing requires the expression parser, which is supplied by a separate parser slice.
-    /// Calling this method with decorators enabled at an <c>@</c> token stops explicitly at that boundary.
-    /// </remarks>
     internal ModifierList? ParseModifiersEx(
         bool allowDecorators,
         bool permitConstAsModifier,
@@ -51,13 +47,12 @@ internal partial class Parser
         {
             if (allowDecorators && Token == Kind.AtToken && !hasTrailingModifier)
             {
+                Node decorator = ParseDecorator();
+                list.Add(decorator);
                 if (hasLeadingModifier)
                 {
                     hasTrailingDecorator = true;
                 }
-
-                throw new NotSupportedException(
-                    "Decorator expressions require parser operations outside the modifiers slice.");
             }
             else
             {
