@@ -88,10 +88,20 @@ func initializeLiteralOracle(c *Checker) {
 		c.getStringLiteralType("symbol"),
 		c.getStringLiteralType("undefined"),
 	})
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.templateConstraintType = c.getUnionType([]*Type{
+		c.stringType,
+		c.numberType,
+		c.booleanType,
+		c.bigintType,
+		c.nullType,
+		c.undefinedType,
+	})
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
 	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
 	c.assignableRelation = &Relation{}
 	c.identityRelation = &Relation{}
 	c.comparableRelation = &Relation{}
@@ -213,7 +223,7 @@ func literalScene(c *Checker) []literalSceneEntry {
 
 // RunLiteralTypesOracle evaluates expression and primitive-check observations against the
 // locked upstream parser and checker. The source contains one expression statement per line.
-func RunLiteralTypesOracle(source string) ([]string, error) {
+func RunLiteralTypesOracle(source, contextSource, diagnosticSource, boundarySource string) ([]string, error) {
 	logicalFileName := "/oracle/literals.ts"
 	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
 	parseOptions := ast.SourceFileParseOptions{
@@ -253,6 +263,7 @@ func RunLiteralTypesOracle(source string) ([]string, error) {
 		for index, expression := range expressions {
 			typ := checker.checkExpression(expression)
 			emit(fmt.Sprintf("expr.%s.%02d", mode.name, index), literalDescribeType(typ))
+			emit(fmt.Sprintf("expr.%s.%02d.typeCount", mode.name, index), checker.TypeCount)
 		}
 		emit("expr."+mode.name+".typeCount", checker.TypeCount)
 	}
@@ -305,5 +316,248 @@ func RunLiteralTypesOracle(source string) ([]string, error) {
 		emit("primitive."+mode.name+".typeCount", checker.TypeCount)
 	}
 
+	contextLines, err := runLiteralContextOracle(contextSource)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, contextLines...)
+	for _, mode := range modes {
+		diagnosticLines, err := runLiteralDiagnosticsOracle(diagnosticSource, mode.strict)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, diagnosticLines...)
+	}
+	for _, mode := range modes {
+		boundaryLines, err := runLiteralBoundaryOracle(boundarySource, mode.strict)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, boundaryLines...)
+	}
+
+	return lines, nil
+}
+
+func runLiteralContextOracle(source string) ([]string, error) {
+	logicalFileName := "/oracle/context.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("context oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	if sourceFile.Statements == nil {
+		return nil, fmt.Errorf("context oracle source has no statement list")
+	}
+	statements := sourceFile.Statements.Nodes
+	if len(statements) != 21 {
+		return nil, fmt.Errorf("context oracle expected 21 statements, got %d", len(statements))
+	}
+	lines := make([]string, 0, 64)
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	checker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(checker)
+	initializers := make([]*ast.Node, 0, 6)
+	for index := 0; index < 6; index++ {
+		variableStatement := statements[index].AsVariableStatement()
+		declarationList := variableStatement.DeclarationList.AsVariableDeclarationList()
+		if declarationList.Declarations == nil || len(declarationList.Declarations.Nodes) == 0 {
+			return nil, fmt.Errorf("context variable %d has no declarations", index)
+		}
+		declaration := declarationList.Declarations.Nodes[0].AsVariableDeclaration()
+		if declaration.Type == nil || declaration.Initializer == nil {
+			return nil, fmt.Errorf("context variable %d lacks an annotation or initializer", index)
+		}
+		name := declaration.Name().AsIdentifier().Text
+		annotation := checker.getTypeFromTypeNode(declaration.Type)
+		direct := checker.checkExpression(declaration.Initializer)
+		contextual := checker.checkExpressionWithContextualType(declaration.Initializer, annotation, nil, CheckModeNormal)
+		emit("context."+name+".annotation", literalDescribeType(annotation))
+		emit("context."+name+".direct", literalDescribeType(direct))
+		emit("context."+name+".contextual", literalDescribeType(contextual))
+		initializers = append(initializers, declaration.Initializer.AsNode())
+	}
+
+	ceTemplate := initializers[4].AsConditionalExpression().WhenTrue
+	cfTemplate := initializers[5].AsBinaryExpression().Left
+	if ceTemplate == nil || ceTemplate.Kind != ast.KindTemplateExpression ||
+		cfTemplate == nil || cfTemplate.Kind != ast.KindTemplateExpression {
+		return nil, fmt.Errorf("context propagation templates were not parsed")
+	}
+	ceContext := checker.getContextualType(ceTemplate, ContextFlagsNone)
+	cfContext := checker.getContextualType(cfTemplate, ContextFlagsNone)
+	if ceContext == nil || cfContext == nil {
+		return nil, fmt.Errorf("context propagation template has no contextual type")
+	}
+	emit("context.ce.templateContext", literalDescribeType(ceContext))
+	emit("context.ce.templateType", literalDescribeType(checker.checkExpression(ceTemplate)))
+	emit("context.cf.templateContext", literalDescribeType(cfContext))
+	emit("context.cf.templateType", literalDescribeType(checker.checkExpression(cfTemplate)))
+
+	elementStatement := statements[6].AsExpressionStatement()
+	elementArgument := elementStatement.Expression.AsElementAccessExpression().ArgumentExpression
+	emit("context.template.elemental", literalDescribeType(checker.checkExpression(elementArgument)))
+	constExpression := statements[7].AsExpressionStatement().Expression.AsAsExpression().Expression
+	emit("context.template.constassert", literalDescribeType(checker.checkExpression(constExpression)))
+	assignmentTemplate := statements[12].AsExpressionStatement().Expression.AsBinaryExpression().Right
+	assignmentContext := checker.getContextualType(assignmentTemplate, ContextFlagsNone)
+	if assignmentContext == nil {
+		return nil, fmt.Errorf("assignment template has no contextual type")
+	}
+	emit("context.assignment.templateContext", literalDescribeType(assignmentContext))
+	emit("context.assignment.templateType", literalDescribeType(checker.checkExpression(assignmentTemplate)))
+
+	templateChecker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(templateChecker)
+	templateCases := []struct {
+		name        string
+		texts       []string
+		placeholder *Type
+	}{
+		{"p", []string{"p", ""}, templateChecker.numberType},
+		{"n", []string{"n", ""}, templateChecker.numberType},
+		{"u", []string{"", ""}, templateChecker.numberType},
+		{"v", []string{"v", ""}, templateChecker.stringType},
+		{"s", []string{"s", ""}, templateChecker.numberType},
+		{"empty", []string{"", ""}, templateChecker.numberType},
+		{"w", []string{"w", ""}, templateChecker.numberType},
+		{"b", []string{"b", ""}, templateChecker.numberType},
+	}
+	for offset, test := range templateCases {
+		statementIndex := 13 + (offset - 4)
+		if offset < 4 {
+			statementIndex = 8 + offset
+		}
+		statement := statements[statementIndex].AsExpressionStatement()
+		template := statement.Expression
+		direct := templateChecker.checkExpression(template)
+		contextualType := templateChecker.getTemplateLiteralType(test.texts, []*Type{test.placeholder})
+		contextual := templateChecker.checkExpressionWithContextualType(template, contextualType, nil, CheckModeNormal)
+		emit("context.template."+test.name+".direct", literalDescribeType(direct))
+		emit("context.template."+test.name+".contextualType", literalDescribeType(contextualType))
+		emit("context.template."+test.name+".contextual", literalDescribeType(contextual))
+	}
+	ciDeclaration := statements[17].AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0].AsVariableDeclaration()
+	ciTemplate := ciDeclaration.Initializer.AsBinaryExpression().Left
+	ciContext := checker.getContextualType(ciTemplate, ContextFlagsNone)
+	if ciContext == nil {
+		return nil, fmt.Errorf("ci template has no contextual type")
+	}
+	emit("context.ci.templateContext", literalDescribeType(ciContext))
+	emit("context.ci.templateType", literalDescribeType(checker.checkExpression(ciTemplate)))
+	cjDeclaration := statements[18].AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0].AsVariableDeclaration()
+	cjDirect := checker.checkExpression(cjDeclaration.Initializer)
+	cjContext := checker.getTypeFromTypeNode(cjDeclaration.Type)
+	cjContextual := checker.checkExpressionWithContextualType(cjDeclaration.Initializer, cjContext, nil, CheckModeNormal)
+	emit("context.cj.direct", literalDescribeType(cjDirect))
+	emit("context.cj.contextual", literalDescribeType(cjContextual))
+	mappedTemplateChecker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(mappedTemplateChecker)
+	mappedContext := mappedTemplateChecker.getTemplateLiteralType([]string{"w", ""}, []*Type{mappedTemplateChecker.numberType})
+	emit("context.template.mappedTruthy", literalBool(mappedTemplateChecker.hasTypeFacts(mappedContext, TypeFactsTruthy)))
+	emit("context.template.mappedFalsy", literalBool(mappedTemplateChecker.hasTypeFacts(mappedContext, TypeFactsFalsy)))
+	mixedConditional := statements[19].AsExpressionStatement().Expression.AsNode()
+	mixedLogical := statements[20].AsExpressionStatement().Expression.AsNode()
+	mixedConditionalType := mappedTemplateChecker.checkExpressionWithContextualType(mixedConditional, mappedContext, nil, CheckModeNormal)
+	mixedLogicalType := mappedTemplateChecker.checkExpressionWithContextualType(mixedLogical, mappedContext, nil, CheckModeNormal)
+	emit("context.template.mixedConditionalType", literalDescribeType(mappedContext))
+	emit("context.template.mixedConditional", literalDescribeType(mixedConditionalType))
+	emit("context.template.mixedLogical", literalDescribeType(mixedLogicalType))
+	emit("context.mappedTypeCount", mappedTemplateChecker.TypeCount)
+	emit("context.typeCount", templateChecker.TypeCount)
+	return lines, nil
+}
+
+func runLiteralDiagnosticsOracle(source string, strict bool) ([]string, error) {
+	logicalFileName := "/oracle/diagnostics.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("diagnostics oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	if sourceFile.Statements == nil {
+		return nil, fmt.Errorf("diagnostics oracle source has no statement list")
+	}
+	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(checker)
+	for _, statement := range sourceFile.Statements.Nodes {
+		checker.checkExpression(statement.AsExpressionStatement().Expression.AsNode())
+	}
+	modeName := "loose"
+	if strict {
+		modeName = "strict"
+	}
+	diagnostics := checker.diagnostics.GetDiagnostics()
+	lines := make([]string, 0, len(diagnostics)+1)
+	lines = append(lines, fmt.Sprintf("diagnostics.%s.count\t%d", modeName, len(diagnostics)))
+	for index, diagnostic := range diagnostics {
+		lines = append(lines, fmt.Sprintf(
+			"diagnostics.%s.%02d\t%d:%d:%d:%d",
+			modeName,
+			index,
+			diagnostic.Code(),
+			diagnostic.Pos(),
+			diagnostic.End(),
+			int(diagnostic.Category()),
+		))
+	}
+	return lines, nil
+}
+
+func runLiteralBoundaryOracle(source string, strict bool) ([]string, error) {
+	logicalFileName := "/oracle/boundary.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("boundary oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	if sourceFile.Statements == nil || len(sourceFile.Statements.Nodes) != 1 {
+		return nil, fmt.Errorf("boundary oracle source must contain one statement")
+	}
+	statement := sourceFile.Statements.Nodes[0]
+	if statement.Kind != ast.KindExpressionStatement {
+		return nil, fmt.Errorf("boundary oracle statement is not an expression statement")
+	}
+	template := statement.AsExpressionStatement().Expression.AsElementAccessExpression().ArgumentExpression
+	if template == nil || template.Kind != ast.KindTemplateExpression {
+		return nil, fmt.Errorf("boundary element access argument is not a template expression")
+	}
+	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(checker)
+	typ := checker.checkExpression(template)
+	diagnostics := checker.diagnostics.GetDiagnostics()
+	modeName := "loose"
+	if strict {
+		modeName = "strict"
+	}
+	lines := make([]string, 0, len(diagnostics)+2)
+	lines = append(lines, fmt.Sprintf("boundary.%s.type\t%s", modeName, literalDescribeType(typ)))
+	lines = append(lines, fmt.Sprintf("boundary.%s.diagnostics.count\t%d", modeName, len(diagnostics)))
+	for index, diagnostic := range diagnostics {
+		lines = append(lines, fmt.Sprintf(
+			"boundary.%s.diagnostic.%02d\t%d:%d:%d:%d",
+			modeName,
+			index,
+			diagnostic.Code(),
+			diagnostic.Pos(),
+			diagnostic.End(),
+			int(diagnostic.Category()),
+		))
+	}
 	return lines, nil
 }

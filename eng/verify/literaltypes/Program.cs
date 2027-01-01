@@ -174,9 +174,78 @@ internal static class Program
         "typeof (0 ? 1 : \"x\");",
         "0 ? (1 - 2) : (1 + 2);",
         "0 ? (0 ? 1n : 2n) : 3n;",
+        "`plain${1}`;",
+        "`sum${1 + 2}`;",
+        "`mix${\"a\" + 1}`;",
+        "`nested${`in${2}`}`;",
+        "`bits${1 << 3}`;",
+        "`paren${(1)}`;",
+        "`bool${true}`;",
+        "`big${1n}`;",
+        "`nullv${null}`;",
+        "`nonnull${1!}`;",
+        "`cond${0 ? 1 : 2}`;",
+        "`num${-\"x\"}`;",
+    ];
+
+    private static readonly string[] ContextSourceLines =
+    [
+        "const ca: \"a\" = \"a\";",
+        "const cb: \"a\" | \"b\" = \"a\";",
+        "const cc: string = \"a\";",
+        "const cd: \"a\" = 0 ? \"a\" : \"b\";",
+        "const ce: \"a\" = 0 ? `a${true}` : \"b\";",
+        "const cf: \"a\" = `a${true}` || \"b\";",
+        "0[`a${true}`];",
+        "`c${true}` as const;",
+        "`p${true}`;",
+        "`n${-\"x\"}`;",
+        "`u${0 ? 1 : 2}`;",
+        "`v${null}`;",
+        "\"g\" = `g${true}`;",
+        "`s${true + \"x\"}`;",
+        "`${true + \"x\"}`;",
+        "`w${0 ? - -1 : \"a\"}`;",
+        "`b${!- -1}`;",
+        "const ci: \"a\" = `i${true}` ?? \"b\";",
+        "const cj: \"j1\" = `j${1}`;",
+        "0 ? `w${-\"x\"}` : \"wa\";",
+        "`w${-\"x\"}` || \"wa\";",
+    ];
+
+    private static readonly string[] DiagnosticSourceLines =
+    [
+        "!2;",
+        "!null;",
+        "-null;",
+        "null - 1;",
+        "++1;",
+        "1++;",
+        "++true;",
+        "1 = 2;",
+        "1 += 2;",
+        "1 &&= 2;",
+        "true - false;",
+        "true & false;",
+        "+\"x\";",
+        "1 < 2;",
     ];
 
     private static string ExpressionSource => string.Join('\n', ExpressionSourceLines) + "\n";
+    private static string ContextSource => string.Join('\n', ContextSourceLines) + "\n";
+    private static string DiagnosticSource => string.Join('\n', DiagnosticSourceLines) + "\n";
+
+    private static string BoundarySource
+    {
+        get
+        {
+            const string conditionalUnion10 =
+                "0 ? \"a\" : 0 ? \"b\" : 0 ? \"c\" : 0 ? \"d\" : 0 ? \"e\" : " +
+                "0 ? \"f\" : 0 ? \"g\" : 0 ? \"h\" : 0 ? \"i\" : \"j\"";
+            string span = "${" + conditionalUnion10 + "}";
+            return "0[`" + string.Concat(span, span, span, span, span) + "`];\n";
+        }
+    }
 
     private static async Task<int> Main(string[] args)
     {
@@ -190,9 +259,10 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS literal expressions: {expected.Count} differential observations cover " +
-                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), literals, signed numbers and bigints, " +
-                "conditional/typeof/non-null/update/binary results, fresh/regular identity, non-nullable filtering, " +
-                "primitive kind checks, assignability, and type facts.");
+                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), template evaluation and literal types, " +
+                "contextual freshness, diagnostics with UTF-8 ranges, signed literals, conditional/typeof/non-null/update/binary " +
+                "results, the shared tuple/template cross-product boundary, non-nullable filtering, primitive kind checks, " +
+                "assignability, and type facts.");
             return 0;
         }
         catch (Exception exception)
@@ -280,6 +350,7 @@ internal static class Program
             {
                 Type type = checker.CheckExpression(expressions[index]);
                 lines.Add($"expr.{modeName}.{index:D2}\t{DescribeType(type)}");
+                lines.Add($"expr.{modeName}.{index:D2}.typeCount\t{checker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
             }
 
             lines.Add($"expr.{modeName}.typeCount\t{checker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
@@ -290,7 +361,256 @@ internal static class Program
             BuildPrimitiveExpected(lines, modeName, strict);
         }
 
+        BuildContextExpected(lines);
+        BuildDiagnosticExpected(lines);
+        BuildBoundaryExpected(lines);
         return lines;
+    }
+
+    private static void BuildContextExpected(List<string> lines)
+    {
+        SourceFile sourceFile = Parser.ParseSourceFile(default, ContextSource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Context matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException("Parsed context source has no statement list.");
+        if (statements.Length != ContextSourceLines.Length)
+        {
+            throw new InvalidDataException(
+                $"Expected {ContextSourceLines.Length} context statements, parsed {statements.Length}.");
+        }
+
+        Checker declarationChecker = CreateChecker(strict: true);
+        var initializers = new List<Node>();
+        for (int index = 0; index < 6; index++)
+        {
+            VariableStatement variableStatement = statements[index] as VariableStatement
+                ?? throw new InvalidDataException("Expected a context variable statement.");
+            VariableDeclarationList declarationList = variableStatement.DeclarationList as VariableDeclarationList
+                ?? throw new InvalidDataException("Variable statement has no declaration list.");
+            Node[] declarations = declarationList.Declarations?.Nodes
+                ?? throw new InvalidDataException("Variable declaration list is empty.");
+            VariableDeclaration declaration = declarations[0] as VariableDeclaration
+                ?? throw new InvalidDataException("Expected a variable declaration.");
+            Node typeNode = declaration.Type
+                ?? throw new InvalidDataException("Context variable has no type annotation.");
+            Node initializer = declaration.Initializer
+                ?? throw new InvalidDataException("Context variable has no initializer.");
+            Identifier name = declaration.Name as Identifier
+                ?? throw new InvalidDataException("Context variable name is not an identifier.");
+            Type annotationType = declarationChecker.GetTypeFromTypeNode(typeNode);
+            Type directType = declarationChecker.CheckExpression(initializer);
+            Type contextualType = declarationChecker.CheckExpressionWithContextualType(
+                initializer,
+                annotationType,
+                CheckMode.Normal);
+            lines.Add($"context.{name.Text}.annotation\t{DescribeType(annotationType)}");
+            lines.Add($"context.{name.Text}.direct\t{DescribeType(directType)}");
+            lines.Add($"context.{name.Text}.contextual\t{DescribeType(contextualType)}");
+            initializers.Add(initializer);
+        }
+
+        ConditionalExpression ce = (ConditionalExpression)initializers[4];
+        TemplateExpression ceTemplate = ce.WhenTrue as TemplateExpression
+            ?? throw new InvalidDataException("ce conditional branch is not a template expression.");
+        BinaryExpression cf = (BinaryExpression)initializers[5];
+        TemplateExpression cfTemplate = cf.Left as TemplateExpression
+            ?? throw new InvalidDataException("cf logical operand is not a template expression.");
+        Type ceContext = declarationChecker.GetContextualType(ceTemplate)
+            ?? throw new InvalidDataException("ce template has no contextual type.");
+        Type cfContext = declarationChecker.GetContextualType(cfTemplate)
+            ?? throw new InvalidDataException("cf template has no contextual type.");
+        lines.Add($"context.ce.templateContext\t{DescribeType(ceContext)}");
+        lines.Add($"context.ce.templateType\t{DescribeType(declarationChecker.CheckExpression(ceTemplate))}");
+        lines.Add($"context.cf.templateContext\t{DescribeType(cfContext)}");
+        lines.Add($"context.cf.templateType\t{DescribeType(declarationChecker.CheckExpression(cfTemplate))}");
+
+        ExpressionStatement elementStatement = (ExpressionStatement)statements[6];
+        ElementAccessExpression elementAccess = elementStatement.Expression as ElementAccessExpression
+            ?? throw new InvalidDataException("Expected an element-access context expression.");
+        Node elementArgument = elementAccess.ArgumentExpression
+            ?? throw new InvalidDataException("Element access has no argument expression.");
+        lines.Add($"context.template.elemental\t{DescribeType(declarationChecker.CheckExpression(elementArgument))}");
+
+        ExpressionStatement constStatement = (ExpressionStatement)statements[7];
+        AsExpression constAssertion = constStatement.Expression as AsExpression
+            ?? throw new InvalidDataException("Expected an as-const expression.");
+        Node constExpression = constAssertion.Expression
+            ?? throw new InvalidDataException("As expression has no expression operand.");
+        lines.Add($"context.template.constassert\t{DescribeType(declarationChecker.CheckExpression(constExpression))}");
+
+        ExpressionStatement assignmentStatement = (ExpressionStatement)statements[12];
+        BinaryExpression assignment = assignmentStatement.Expression as BinaryExpression
+            ?? throw new InvalidDataException("Expected an assignment context expression.");
+        Node assignmentTemplate = assignment.Right
+            ?? throw new InvalidDataException("Assignment expression has no right operand.");
+        Type assignmentContext = declarationChecker.GetContextualType(assignmentTemplate)
+            ?? throw new InvalidDataException("Assignment template has no contextual type.");
+        lines.Add($"context.assignment.templateContext\t{DescribeType(assignmentContext)}");
+        lines.Add($"context.assignment.templateType\t{DescribeType(declarationChecker.CheckExpression(assignmentTemplate))}");
+
+        Checker templateChecker = CreateChecker(strict: true);
+        (string Name, string[] Texts, Type Placeholder)[] templateCases =
+        [
+            ("p", ["p", ""], templateChecker.NumberType!),
+            ("n", ["n", ""], templateChecker.NumberType!),
+            ("u", ["", ""], templateChecker.NumberType!),
+            ("v", ["v", ""], templateChecker.StringType!),
+            ("s", ["s", ""], templateChecker.NumberType!),
+            ("empty", ["", ""], templateChecker.NumberType!),
+            ("w", ["w", ""], templateChecker.NumberType!),
+            ("b", ["b", ""], templateChecker.NumberType!),
+        ];
+        for (int offset = 0; offset < templateCases.Length; offset++)
+        {
+            int statementIndex = offset < 4 ? 8 + offset : 13 + (offset - 4);
+            ExpressionStatement statement = (ExpressionStatement)statements[statementIndex];
+            TemplateExpression template = statement.Expression as TemplateExpression
+                ?? throw new InvalidDataException("Expected a template-expression context case.");
+            Type directType = templateChecker.CheckExpression(template);
+            Type contextualType = templateChecker.GetTemplateLiteralType(
+                templateCases[offset].Texts,
+                [templateCases[offset].Placeholder]);
+            Type contextualResult = templateChecker.CheckExpressionWithContextualType(
+                template,
+                contextualType,
+                CheckMode.Normal);
+            lines.Add($"context.template.{templateCases[offset].Name}.direct\t{DescribeType(directType)}");
+            lines.Add($"context.template.{templateCases[offset].Name}.contextualType\t{DescribeType(contextualType)}");
+            lines.Add($"context.template.{templateCases[offset].Name}.contextual\t{DescribeType(contextualResult)}");
+        }
+
+        VariableStatement ciStatement = (VariableStatement)statements[17];
+        VariableDeclaration ciDeclaration = (VariableDeclaration)((VariableDeclarationList)ciStatement.DeclarationList!).Declarations!.Nodes![0];
+        BinaryExpression ciBinary = ciDeclaration.Initializer as BinaryExpression
+            ?? throw new InvalidDataException("ci initializer is not a binary expression.");
+        Node ciTemplate = ciBinary.Left
+            ?? throw new InvalidDataException("ci nullish-coalesce operand is missing.");
+        Type ciContext = declarationChecker.GetContextualType(ciTemplate)
+            ?? throw new InvalidDataException("ci template has no contextual type.");
+        lines.Add($"context.ci.templateContext\t{DescribeType(ciContext)}");
+        lines.Add($"context.ci.templateType\t{DescribeType(declarationChecker.CheckExpression(ciTemplate))}");
+
+        VariableStatement cjStatement = (VariableStatement)statements[18];
+        VariableDeclaration cjDeclaration = (VariableDeclaration)((VariableDeclarationList)cjStatement.DeclarationList!).Declarations!.Nodes![0];
+        Node cjInitializer = cjDeclaration.Initializer
+            ?? throw new InvalidDataException("cj initializer is missing.");
+        Type cjDirect = declarationChecker.CheckExpression(cjInitializer);
+        Type cjContext = declarationChecker.GetTypeFromTypeNode(
+            cjDeclaration.Type ?? throw new InvalidDataException("cj annotation is missing."));
+        Type cjContextual = declarationChecker.CheckExpressionWithContextualType(
+            cjInitializer,
+            cjContext,
+            CheckMode.Normal);
+        lines.Add($"context.cj.direct\t{DescribeType(cjDirect)}");
+        lines.Add($"context.cj.contextual\t{DescribeType(cjContextual)}");
+
+        Checker mappedTemplateChecker = CreateChecker(strict: true);
+        Type mappedContext = mappedTemplateChecker.GetTemplateLiteralType(
+            ["w", ""],
+            [mappedTemplateChecker.NumberType!]);
+        lines.Add($"context.template.mappedTruthy\t{FormatBool(mappedTemplateChecker.HasTypeFacts(mappedContext, TypeFacts.Truthy))}");
+        lines.Add($"context.template.mappedFalsy\t{FormatBool(mappedTemplateChecker.HasTypeFacts(mappedContext, TypeFacts.Falsy))}");
+        Node mixedConditional = ((ExpressionStatement)statements[19]).Expression!;
+        Node mixedLogical = ((ExpressionStatement)statements[20]).Expression!;
+        Type mixedConditionalType = mappedTemplateChecker.CheckExpressionWithContextualType(
+            mixedConditional,
+            mappedContext,
+            CheckMode.Normal);
+        Type mixedLogicalType = mappedTemplateChecker.CheckExpressionWithContextualType(
+            mixedLogical,
+            mappedContext,
+            CheckMode.Normal);
+        lines.Add($"context.template.mixedConditionalType\t{DescribeType(mappedContext)}");
+        lines.Add($"context.template.mixedConditional\t{DescribeType(mixedConditionalType)}");
+        lines.Add($"context.template.mixedLogical\t{DescribeType(mixedLogicalType)}");
+        lines.Add($"context.mappedTypeCount\t{mappedTemplateChecker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
+
+        lines.Add($"context.typeCount\t{templateChecker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    private static void BuildDiagnosticExpected(List<string> lines)
+    {
+        SourceFile sourceFile = Parser.ParseSourceFile(default, DiagnosticSource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Diagnostic matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException("Parsed diagnostic source has no statement list.");
+        if (statements.Length != DiagnosticSourceLines.Length)
+        {
+            throw new InvalidDataException(
+                $"Expected {DiagnosticSourceLines.Length} diagnostic statements, parsed {statements.Length}.");
+        }
+
+        (string ModeName, bool Strict)[] modes = [("strict", true), ("loose", false)];
+        foreach ((string modeName, bool strict) in modes)
+        {
+            Checker checker = CreateChecker(strict);
+            foreach (Node statement in statements)
+            {
+                ExpressionStatement expressionStatement = (ExpressionStatement)statement;
+                _ = checker.CheckExpression(
+                    expressionStatement.Expression
+                    ?? throw new InvalidDataException("Diagnostic expression statement is empty."));
+            }
+
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            lines.Add($"diagnostics.{modeName}.count\t{diagnostics.Length.ToString(CultureInfo.InvariantCulture)}");
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                Diagnostic diagnostic = diagnostics[index];
+                lines.Add(FormattableString.Invariant(
+                    $"diagnostics.{modeName}.{index:D2}\t{diagnostic.Code()}:{diagnostic.Pos()}:{diagnostic.End()}:{(int)diagnostic.Category()}"));
+            }
+        }
+    }
+
+    private static void BuildBoundaryExpected(List<string> lines)
+    {
+        SourceFile sourceFile = Parser.ParseSourceFile(default, BoundarySource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Boundary matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException("Parsed boundary source has no statement list.");
+        if (statements.Length != 1 || statements[0] is not ExpressionStatement { Expression: ElementAccessExpression elementAccess })
+        {
+            throw new InvalidDataException("Boundary source did not parse as an element-access expression.");
+        }
+
+        Node template = elementAccess.ArgumentExpression
+            ?? throw new InvalidDataException("Boundary element access has no template argument.");
+        if (template.Kind != Kind.TemplateExpression)
+        {
+            throw new InvalidDataException("Boundary element-access argument is not a template expression.");
+        }
+
+        (string ModeName, bool Strict)[] modes = [("strict", true), ("loose", false)];
+        foreach ((string modeName, bool strict) in modes)
+        {
+            Checker checker = CreateChecker(strict);
+            Type type = checker.CheckExpression(template);
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            lines.Add($"boundary.{modeName}.type\t{DescribeType(type)}");
+            lines.Add($"boundary.{modeName}.diagnostics.count\t{diagnostics.Length.ToString(CultureInfo.InvariantCulture)}");
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                Diagnostic diagnostic = diagnostics[index];
+                lines.Add(FormattableString.Invariant(
+                    $"boundary.{modeName}.diagnostic.{index:D2}\t{diagnostic.Code()}:{diagnostic.Pos()}:{diagnostic.End()}:{(int)diagnostic.Category()}"));
+            }
+        }
     }
 
     private static Checker CreateChecker(bool strict)
@@ -567,7 +887,13 @@ internal static class Program
                     ["GOWORK"] = "off",
                     ["GOPROXY"] = "off",
                 },
-                JsonSerializer.Serialize(new { source = ExpressionSource }));
+                JsonSerializer.Serialize(new
+                {
+                    source = ExpressionSource,
+                    contextSource = ContextSource,
+                    diagnosticSource = DiagnosticSource,
+                    boundarySource = BoundarySource,
+                }));
             return output.Replace("\r\n", "\n", StringComparison.Ordinal)
                 .TrimEnd('\n')
                 .Split('\n')
@@ -598,7 +924,10 @@ internal static class Program
         )
 
         type request struct {
-            Source string `json:"source"`
+            Source           string `json:"source"`
+            ContextSource    string `json:"contextSource"`
+            DiagnosticSource string `json:"diagnosticSource"`
+            BoundarySource   string `json:"boundarySource"`
         }
 
         func main() {
@@ -607,7 +936,7 @@ internal static class Program
                 fmt.Fprintln(os.Stderr, "decode request:", err)
                 os.Exit(2)
             }
-            lines, err := checker.RunLiteralTypesOracle(input.Source)
+            lines, err := checker.RunLiteralTypesOracle(input.Source, input.ContextSource, input.DiagnosticSource, input.BoundarySource)
             if err != nil {
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(2)

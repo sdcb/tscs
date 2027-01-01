@@ -2,14 +2,15 @@
 // Upstream files: internal/checker/checker.go (checkExpressionEx,
 // checkExpressionWorker, checkParenthesizedExpression, checkPrefixUnaryExpression,
 // getTypeOfExpression, getQuickTypeOfExpression, getUnaryResultType, and primitive
-// initialization of numberOrBigIntType and typeofType).
+// initialization of numberOrBigIntType, typeofType, and templateConstraintType).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported the type-only literal-expression slice over the
-// existing checker types and literal caches for TypeScriptCS. Diagnostic, tracing,
-// contextual-inference, and generic-call-instantiation work remains in its owning slices.
+// existing checker types and literal caches for TypeScriptCS. Tracing, generic-call
+// instantiation, and diagnostics outside the expression slice remain in their owning slices.
 
 using System;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using TypeScriptCS.JsNum;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 
@@ -52,6 +53,20 @@ internal partial class Checker
                 GetStringLiteralType("undefined"),
             ]);
         }
+
+        TemplateLiteralTypes ??= new Dictionary<CacheHashKey, Type>();
+        if (TemplateConstraintType is null)
+        {
+            TemplateConstraintType = GetUnionType(
+            [
+                RequireInitializedType(StringType, nameof(StringType)),
+                RequireInitializedType(NumberType, nameof(NumberType)),
+                RequireInitializedType(BooleanType, nameof(BooleanType)),
+                RequireInitializedType(BigIntType, nameof(BigIntType)),
+                RequireInitializedType(NullType, nameof(NullType)),
+                RequireInitializedType(UndefinedType, nameof(UndefinedType)),
+            ]);
+        }
     }
 
     /// <summary>Returns the type of an expression using normal check mode.</summary>
@@ -85,19 +100,33 @@ internal partial class Checker
     internal Type CheckExpressionEx(Node node, CheckMode checkMode)
     {
         ArgumentNullException.ThrowIfNull(node);
-        if (NumberOrBigIntType is null)
+        if (NumberOrBigIntType is null || TypeOfType is null || TemplateConstraintType is null)
         {
             InitializeExpressionTypes();
         }
 
         RequireExpressionTypesInitialized();
-        return CheckExpressionWorker(node, checkMode);
+        Node? saveCurrentNode = CurrentNode;
+        CurrentNode = node;
+        try
+        {
+            return CheckExpressionWorker(node, checkMode);
+        }
+        finally
+        {
+            CurrentNode = saveCurrentNode;
+        }
     }
 
     private void RequireExpressionTypesInitialized()
     {
         _ = RequireInitializedType(NumberOrBigIntType, nameof(NumberOrBigIntType));
         _ = RequireInitializedType(TypeOfType, nameof(TypeOfType));
+        _ = RequireInitializedType(TemplateConstraintType, nameof(TemplateConstraintType));
+        if (TemplateLiteralTypes is null)
+        {
+            throw new InvalidOperationException("Checker type 'TemplateLiteralTypes' is not initialized.");
+        }
         _ = RequireInitializedType(NumberType, nameof(NumberType));
         _ = RequireInitializedType(BigIntType, nameof(BigIntType));
         _ = RequireInitializedType(StringType, nameof(StringType));
@@ -142,6 +171,8 @@ internal partial class Checker
                 return CheckConditionalExpression(node, checkMode);
             case Kind.BinaryExpression:
                 return CheckBinaryExpression(node, checkMode);
+            case Kind.TemplateExpression:
+                return CheckTemplateExpression(node);
             default:
                 throw new NotSupportedException(
                     $"Expression kind '{node.Kind}' is outside Checker/Expressions primitive slice.");
@@ -203,17 +234,33 @@ internal partial class Checker
             case Kind.PlusToken:
             case Kind.MinusToken:
             case Kind.TildeToken:
-                // checkNonNullType and the symbol/bigint-plus diagnostics do not alter these
-                // upstream return types, which are selected solely by getUnaryResultType here.
+                _ = CheckNonNullType(operandType, operand);
+                if (MaybeTypeOfKindConsideringBaseConstraint(operandType, TypeFlags.ESSymbolLike))
+                {
+                    _ = Error(
+                        operand,
+                        DiagnosticMessages.The0OperatorCannotBeAppliedToTypeSymbol,
+                        TypeScriptCS.Scanner.Scanner.TokenToString(expression.Operator));
+                }
+
                 if (expression.Operator == Kind.PlusToken)
                 {
-                    _ = MaybeTypeOfKindConsideringBaseConstraint(operandType, TypeFlags.BigIntLike);
+                    if (MaybeTypeOfKindConsideringBaseConstraint(operandType, TypeFlags.BigIntLike))
+                    {
+                        _ = Error(
+                            operand,
+                            DiagnosticMessages.Operator0CannotBeAppliedToType1,
+                            TypeScriptCS.Scanner.Scanner.TokenToString(expression.Operator),
+                            DescribeTypeForDiagnostic(GetBaseTypeOfLiteralTypeExpression(operandType)));
+                    }
+
                     return NumberType!;
                 }
 
                 return GetUnaryResultType(operandType);
             case Kind.ExclamationToken:
             {
+                _ = CheckTruthinessOfType(operandType, operand);
                 TypeFacts facts = GetTypeFacts(operandType, TypeFacts.Truthy | TypeFacts.Falsy);
                 if (facts == TypeFacts.Truthy)
                 {
@@ -229,8 +276,22 @@ internal partial class Checker
             }
             case Kind.PlusPlusToken:
             case Kind.MinusMinusToken:
-                _ = CheckNonNullType(operandType, operand);
+            {
+                Type checkedType = CheckNonNullType(operandType, operand);
+                bool ok = CheckArithmeticOperandType(
+                    operand,
+                    checkedType,
+                    DiagnosticMessages.AnArithmeticOperandMustBeOfTypeAnyNumberBigintOrAnEnumType);
+                if (ok)
+                {
+                    _ = CheckReferenceExpression(
+                        operand,
+                        DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMustBeAVariableOrAPropertyAccess,
+                        DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMayNotBeAnOptionalPropertyAccess);
+                }
+
                 return GetUnaryResultType(operandType);
+            }
             default:
                 throw new NotSupportedException(
                     $"Prefix unary operator '{expression.Operator}' is outside Checker/Expressions primitive slice.");

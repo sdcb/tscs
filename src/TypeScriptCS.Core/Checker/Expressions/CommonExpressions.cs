@@ -5,12 +5,14 @@
 // checkTruthinessOfType, getUnaryResultType, extractDefinitelyFalsyTypes,
 // removeDefinitelyFalsyTypes, getDefinitelyFalsyPartOfType, and base literal helpers).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports the type-only conditional, typeof, non-null, unary-update,
-// and primitive binary-expression slice for TypeScriptCS. Diagnostics and object/relater
-// dependent branches remain explicit later-slice boundaries.
+// Apache-2.0 modifications: ports conditional, typeof, non-null, unary-update, and primitive
+// binary-expression typing with supported diagnostics for TypeScriptCS. TypeToString-rich and
+// object/relater-dependent diagnostics remain explicit later-slice boundaries.
 
 using System;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
 
@@ -38,7 +40,7 @@ internal partial class Checker
     /// diagnostics slice and do not change the returned type.
     /// </summary>
     private Type CheckTruthinessExpression(Node node, CheckMode checkMode) =>
-        CheckExpressionEx(node, checkMode);
+        CheckTruthinessOfType(CheckExpressionEx(node, checkMode), node);
 
     /// <summary>Ports upstream <c>checkTypeOfExpression</c>.</summary>
     internal Type CheckTypeOfExpression(Node node)
@@ -77,7 +79,19 @@ internal partial class Checker
             return SilentNeverType!;
         }
 
-        _ = CheckNonNullType(operandType, operand);
+        Type checkedType = CheckNonNullType(operandType, operand);
+        bool ok = CheckArithmeticOperandType(
+            operand,
+            checkedType,
+            DiagnosticMessages.AnArithmeticOperandMustBeOfTypeAnyNumberBigintOrAnEnumType);
+        if (ok)
+        {
+            _ = CheckReferenceExpression(
+                operand,
+                DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMustBeAVariableOrAPropertyAccess,
+                DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMayNotBeAnOptionalPropertyAccess);
+        }
+
         return GetUnaryResultType(operandType);
     }
 
@@ -105,6 +119,12 @@ internal partial class Checker
         Kind @operator = operatorToken.Kind;
         Type leftType = CheckExpressionEx(left, checkMode);
         Type rightType = CheckExpressionEx(right, checkMode);
+
+        if (AstHelpers.IsLogicalOrCoalescingBinaryOperator(@operator) &&
+            AstHelpers.IsLogicalBinaryOperator(@operator))
+        {
+            _ = CheckTruthinessOfType(leftType, left);
+        }
 
         switch (@operator)
         {
@@ -140,25 +160,48 @@ internal partial class Checker
                 rightType = CheckNonNullType(rightType, right);
                 if ((leftType.Flags() & TypeFlags.BooleanLike) != 0 &&
                     (rightType.Flags() & TypeFlags.BooleanLike) != 0 &&
-                    GetSuggestedBooleanOperator(@operator) != Kind.Unknown)
+                    GetSuggestedBooleanOperator(@operator) is Kind suggestedOperator and not Kind.Unknown)
                 {
+                    _ = Error(
+                        operatorToken,
+                        DiagnosticMessages.The0OperatorIsNotAllowedForBooleanTypesConsiderUsing1Instead,
+                        TypeScriptCS.Scanner.Scanner.TokenToString(@operator),
+                        TypeScriptCS.Scanner.Scanner.TokenToString(suggestedOperator));
                     return NumberType!;
                 }
 
+                bool leftOk = CheckArithmeticOperandType(
+                    left,
+                    leftType,
+                    DiagnosticMessages.TheLeftHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+                bool rightOk = CheckArithmeticOperandType(
+                    right,
+                    rightType,
+                    DiagnosticMessages.TheRightHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+
+                Type resultType;
                 if ((IsTypeAssignableToKind(leftType, TypeFlags.AnyOrUnknown) &&
                      IsTypeAssignableToKind(rightType, TypeFlags.AnyOrUnknown)) ||
                     (!MaybeTypeOfKind(leftType, TypeFlags.BigIntLike) &&
                      !MaybeTypeOfKind(rightType, TypeFlags.BigIntLike)))
                 {
-                    return NumberType!;
+                    resultType = NumberType!;
                 }
-
-                if (BothAreBigIntLike(leftType, rightType))
+                else if (BothAreBigIntLike(leftType, rightType))
                 {
-                    return BigIntType!;
+                    resultType = BigIntType!;
+                }
+                else
+                {
+                    resultType = ErrorType!;
                 }
 
-                return ErrorType!;
+                if (leftOk && rightOk)
+                {
+                    CheckAssignmentOperator(left, @operator, right, leftType, resultType);
+                }
+
+                return resultType;
             }
             case Kind.PlusToken:
             case Kind.PlusEqualsToken:
@@ -198,7 +241,17 @@ internal partial class Checker
                         : AnyType!;
                 }
 
-                return resultType ?? AnyType!;
+                if (resultType is null)
+                {
+                    return AnyType!;
+                }
+
+                if (@operator == Kind.PlusEqualsToken)
+                {
+                    CheckAssignmentOperator(left, @operator, right, leftType, resultType);
+                }
+
+                return resultType;
             }
             case Kind.LessThanToken:
             case Kind.GreaterThanToken:
@@ -238,6 +291,11 @@ internal partial class Checker
                     resultType = GetUnionType([ExtractDefinitelyFalsyTypes(t), rightType]);
                 }
 
+                if (@operator == Kind.AmpersandAmpersandEqualsToken)
+                {
+                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                }
+
                 return resultType;
             }
             case Kind.BarBarToken:
@@ -251,6 +309,11 @@ internal partial class Checker
                         GetNonNullableType(RemoveDefinitelyFalsyTypes(leftType)),
                         rightType,
                     ]);
+                }
+
+                if (@operator == Kind.BarBarEqualsToken)
+                {
+                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
                 }
 
                 return resultType;
@@ -268,9 +331,15 @@ internal partial class Checker
                     ]);
                 }
 
+                if (@operator == Kind.QuestionQuestionEqualsToken)
+                {
+                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                }
+
                 return resultType;
             }
             case Kind.EqualsToken:
+                CheckAssignmentOperator(left, @operator, right, leftType, rightType);
                 return rightType;
             case Kind.CommaToken:
                 return rightType;
@@ -415,12 +484,13 @@ internal partial class Checker
         var flattened = new System.Collections.Generic.List<Type>();
         FlattenPrimitiveUnion(types, flattened);
         bool includesVoid = false;
+        bool includesTemplateLiteral = false;
         for (int index = 0; index < flattened.Count; index++)
         {
             Type type = flattened[index];
             TypeFlags flags = type.Flags();
-            if ((flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Instantiable |
-                          TypeFlags.Enum | TypeFlags.EnumLiteral)) != 0)
+            if ((flags & (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.InstantiableNonPrimitive |
+                          TypeFlags.Index | TypeFlags.StringMapping | TypeFlags.Enum | TypeFlags.EnumLiteral)) != 0)
             {
                 throw new NotSupportedException(
                     "Subtype reduction for object, enum, intersection, or instantiable types requires the relater slice.");
@@ -430,6 +500,11 @@ internal partial class Checker
             {
                 includesVoid = true;
             }
+
+            if ((flags & TypeFlags.TemplateLiteral) != 0)
+            {
+                includesTemplateLiteral = true;
+            }
         }
 
         if (includesVoid)
@@ -437,7 +512,9 @@ internal partial class Checker
             flattened.RemoveAll(static type => (type.Flags() & TypeFlags.Undefined) != 0);
         }
 
-        return GetUnionType([.. flattened]);
+        return includesTemplateLiteral
+            ? GetTemplateMappedUnion([.. flattened])
+            : GetUnionType([.. flattened]);
     }
 
     private static void FlattenPrimitiveUnion(Type[] types, System.Collections.Generic.List<Type> result)

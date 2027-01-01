@@ -3,12 +3,13 @@
 // IsNullableType, getNonNullableTypeIfNeeded, getTypeWithFacts, getAdjustedTypeWithFacts,
 // filterType).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports non-nullable filtering and primitive type-fact filtering
-// for TypeScriptCS. Unknown-to-object adjustment and member-based fact resolution fail
-// explicitly until their object/intersection slices are integrated.
+// Apache-2.0 modifications: ports non-nullable filtering, primitive type-fact filtering, and
+// associated non-null diagnostics for TypeScriptCS. Unknown-to-object adjustment and
+// member-based fact resolution fail explicitly until their object/intersection slices arrive.
 
 using System;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 
 namespace TypeScriptCS.Checker;
 
@@ -17,15 +18,16 @@ internal partial class Checker
     /// <summary>Returns the type after the type-only non-null operand check.</summary>
     internal Type CheckNonNullType(Type type, Node node)
     {
-        _ = node;
         if (StrictNullChecks && (type.Flags() & TypeFlags.Unknown) != 0)
         {
+            _ = Error(node, DiagnosticMessages.ObjectIsOfTypeUnknown);
             return ErrorType!;
         }
 
         TypeFacts facts = GetTypeFacts(type, TypeFacts.IsUndefinedOrNull);
         if (facts != TypeFacts.None)
         {
+            ReportObjectPossiblyNullOrUndefinedError(node, facts);
             Type nonNullable = GetNonNullableType(type);
             if ((nonNullable.Flags() & (TypeFlags.Nullable | TypeFlags.Never)) != 0)
             {
@@ -36,6 +38,25 @@ internal partial class Checker
         }
 
         return type;
+    }
+
+    private void ReportObjectPossiblyNullOrUndefinedError(Node node, TypeFacts facts)
+    {
+        if (node.Kind == Kind.NullKeyword)
+        {
+            _ = Error(node, DiagnosticMessages.TheValue0CannotBeUsedHere, "null");
+            return;
+        }
+
+        bool isUndefined = (facts & TypeFacts.IsUndefined) != 0;
+        bool isNull = (facts & TypeFacts.IsNull) != 0;
+        _ = Error(
+            node,
+            isUndefined
+                ? (isNull
+                    ? DiagnosticMessages.ObjectIsPossiblyNullOrUndefined
+                    : DiagnosticMessages.ObjectIsPossiblyUndefined)
+                : DiagnosticMessages.ObjectIsPossiblyNull);
     }
 
     /// <summary>Ports upstream <c>GetNonNullableType</c> for primitive and primitive-union types.</summary>

@@ -21,7 +21,8 @@ internal partial class Checker
     private TypeFacts GetTypeFactsWorker(Type type, TypeFacts callerOnlyNeeds)
     {
         TypeFlags flags = type.Flags();
-        if ((flags & (TypeFlags.Intersection | TypeFlags.Instantiable)) != 0)
+        if ((flags & (TypeFlags.Intersection | TypeFlags.InstantiableNonPrimitive)) != 0 ||
+            (flags & (TypeFlags.Index | TypeFlags.StringMapping)) != 0)
         {
             throw new NotSupportedException(
                 "Intersection and instantiable type facts require constraint resolution.");

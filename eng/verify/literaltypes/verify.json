@@ -17,8 +17,13 @@
     "core/languagevariant.go",
     "core/scriptkind.go",
     "evaluator/evaluator.go",
+    "jsnum/jsnum.go",
+    "jsnum/pseudobigint.go",
+    "jsnum/string.go",
     "parser/parser.go",
-    "parser/utilities.go"
+    "parser/utilities.go",
+    "scanner/scanner.go",
+    "stringutil/util.go"
   ],
   "needsGo": true,
   "supportsAot": false

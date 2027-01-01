@@ -4,8 +4,8 @@
 // isTypeAssignableToKind) and internal/checker/relater.go (fresh-literal
 // normalization and primitive branches of isTypeRelatedTo/isSimpleTypeRelatedTo).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports the primitive and primitive-union relation subset needed by
-// literal expressions; structured and generic relation branches fail explicitly for later slices.
+// Apache-2.0 modifications: ports primitive kind predicates and unknown-like union flag state,
+// and routes assignability through the shared Checker/Relations pipeline.
 
 using System;
 using TypeScriptCS.Ast;
@@ -134,128 +134,11 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Returns whether a primitive or primitive-union source is assignable to a primitive target.
-    /// The fresh-literal normalization and relation checks preserve upstream ordering.
+    /// Returns whether a supported source is assignable to a supported target using the shared
+    /// checker relation pipeline, preserving normalization, union allocation, and cache effects.
     /// </summary>
-    internal bool IsTypeAssignableTo(Type source, Type target)
-    {
-        if (IsFreshLiteralType(source))
-        {
-            source = source.AsLiteralType().RegularTypeData!;
-        }
-
-        if (IsFreshLiteralType(target))
-        {
-            target = target.AsLiteralType().RegularTypeData!;
-        }
-
-        if (ReferenceEquals(source, target))
-        {
-            return true;
-        }
-
-        if (IsSimplePrimitiveAssignableTo(source, target))
-        {
-            return true;
-        }
-
-        if ((source.Flags() & TypeFlags.Union) != 0)
-        {
-            Type[] types = source.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (!IsTypeAssignableTo(types[index], target))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        if ((target.Flags() & TypeFlags.Union) != 0)
-        {
-            Type[] types = target.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (IsTypeAssignableTo(source, types[index]))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        return false;
-    }
-
-    private bool IsSimplePrimitiveAssignableTo(Type source, Type target)
-    {
-        TypeFlags sourceFlags = source.Flags();
-        TypeFlags targetFlags = target.Flags();
-        const TypeFlags unsupported =
-            TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Enum | TypeFlags.EnumLiteral |
-            TypeFlags.Instantiable | TypeFlags.TemplateLiteral | TypeFlags.StringMapping;
-        if ((sourceFlags & unsupported) != 0 || (targetFlags & unsupported) != 0)
-        {
-            throw new NotSupportedException(
-                "Assignability for structured, enum, intersection, or instantiable types requires the relater slice.");
-        }
-
-        if (((sourceFlags | targetFlags) & ~TypeFlags.StructuredOrInstantiable) == 0)
-        {
-            return (targetFlags & TypeFlags.Union) != 0 && IsUnknownLikeUnionType(target);
-        }
-
-        if ((targetFlags & TypeFlags.Any) != 0 ||
-            (sourceFlags & TypeFlags.Never) != 0 ||
-            ReferenceEquals(source, WildcardType))
-        {
-            return true;
-        }
-
-        if ((targetFlags & TypeFlags.Unknown) != 0)
-        {
-            return true;
-        }
-
-        if ((targetFlags & TypeFlags.Never) != 0)
-        {
-            return false;
-        }
-
-        if ((sourceFlags & TypeFlags.StringLike) != 0 && (targetFlags & TypeFlags.String) != 0 ||
-            (sourceFlags & TypeFlags.NumberLike) != 0 && (targetFlags & TypeFlags.Number) != 0 ||
-            (sourceFlags & TypeFlags.BigIntLike) != 0 && (targetFlags & TypeFlags.BigInt) != 0 ||
-            (sourceFlags & TypeFlags.BooleanLike) != 0 && (targetFlags & TypeFlags.Boolean) != 0 ||
-            (sourceFlags & TypeFlags.ESSymbolLike) != 0 && (targetFlags & TypeFlags.ESSymbol) != 0)
-        {
-            return true;
-        }
-
-        if ((sourceFlags & TypeFlags.Undefined) != 0 &&
-            ((!StrictNullChecks && (targetFlags & TypeFlags.UnionOrIntersection) == 0) ||
-             (targetFlags & (TypeFlags.Undefined | TypeFlags.Void)) != 0))
-        {
-            return true;
-        }
-
-        if ((sourceFlags & TypeFlags.Null) != 0 &&
-            ((!StrictNullChecks && (targetFlags & TypeFlags.UnionOrIntersection) == 0) ||
-             (targetFlags & TypeFlags.Null) != 0))
-        {
-            return true;
-        }
-
-        if ((sourceFlags & TypeFlags.Any) != 0)
-        {
-            return true;
-        }
-
-        _ = IsUnknownLikeUnionType(target);
-        return false;
-    }
+    internal bool IsTypeAssignableTo(Type source, Type target) =>
+        IsTypeAssignableToRelation(source, target);
 
     /// <summary>
     /// Lazily marks a strict primitive union with the upstream unknown-like computed bits.
