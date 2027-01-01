@@ -470,12 +470,18 @@ function New-DiscoveredProject {
     )
 
     $projectDirectory = [IO.Path]::GetDirectoryName($ProjectFile)
+    $projectText = [IO.File]::ReadAllText($ProjectFile)
+    $assemblyName = Get-JsonSetting -JsonText $projectText `
+        -Pattern '<AssemblyName>\s*([^<]+?)\s*</AssemblyName>'
+    if ([string]::IsNullOrWhiteSpace($assemblyName)) {
+        $assemblyName = [IO.Path]::GetFileNameWithoutExtension($ProjectFile)
+    }
     $project = [pscustomobject]@{
         Name = $Name
         ProjectPath = $ProjectPath
         ProjectFile = $ProjectFile
         ProjectDirectory = $projectDirectory
-        AssemblyName = [IO.Path]::GetFileNameWithoutExtension($ProjectFile)
+        AssemblyName = $assemblyName
         SourceKind = 'auto'
         ManifestPath = $null
         NeedsUpstream = $false
@@ -998,6 +1004,12 @@ function Get-ResultLine {
             Where-Object { $_.Length -gt 0 })
     if ($lines.Count -eq 0) {
         return ''
+    }
+    $summaryLine = $lines |
+        Where-Object { $_ -match '(?i)^(?:PASS(?:\s|:)|ALL PASSED|.*verification passed)' } |
+        Select-Object -First 1
+    if ($null -ne $summaryLine) {
+        return $summaryLine
     }
     return $lines[-1]
 }
