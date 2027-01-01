@@ -1,0 +1,19 @@
+{
+  "assemblyName": "TypeScriptTransformerTsStripVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/utilities.go",
+    "parser/parser.go",
+    "printer/printer.go",
+    "printer/emitcontext.go",
+    "transformers/transformer.go",
+    "transformers/modifiervisitor.go",
+    "transformers/tstransforms/typeeraser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

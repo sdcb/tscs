@@ -1,0 +1,23 @@
+<!--
+  Source: microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+  internal/transformers/tstransforms/typeeraser.go.
+  Apache-2.0 modifications for TypeScriptCS: standalone Go differential verifier
+  for the TypeScript type-erasure transformer.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>TypeScriptTransformerTsStripVerifier</AssemblyName>
+    <RootNamespace>TypeScriptTransformerTsStripVerifier</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+    <None Include="oracle/main.go" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
