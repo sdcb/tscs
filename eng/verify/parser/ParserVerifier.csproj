@@ -6,13 +6,10 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <CommentRangesSource Condition="'$(CommentRangesSource)' == '' and Exists('../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs')">../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs</CommentRangesSource>
-    <CommentRangesSource Condition="'$(CommentRangesSource)' == ''">../../../../jsdoc/src/TypeScriptCS.Core/Scanner/CommentRanges.cs</CommentRangesSource>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="../../../src/TypeScriptCS.Core/**/*.cs"
-             Exclude="../../../src/TypeScriptCS.Core/bin/**;../../../src/TypeScriptCS.Core/obj/**;../../../src/TypeScriptCS.Core/Scanner/CommentRanges.cs" />
-    <Compile Include="$(CommentRangesSource)" Link="Scanner/CommentRanges.cs" />
+             Exclude="../../../src/TypeScriptCS.Core/bin/**;../../../src/TypeScriptCS.Core/obj/**" />
   </ItemGroup>
 </Project>

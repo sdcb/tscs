@@ -2,8 +2,6 @@
 
 This verifier compiles the real mainline `TypeScriptCS.Core` sources together with `Parser/Types.cs`, `Parser/Utilities.cs`, and the parser context/decision slice. It exercises the real `Ast.Node`, `NodeFactory`, `CommentRange`, `Scanner`, `ScannerUTF8`, `Kind`, `NodeFlags`, `ScriptKind`, and `LanguageVariant` implementations rather than test doubles.
 
-The project first uses `src/TypeScriptCS.Core/Scanner/CommentRanges.cs` when present. Until the adjacent comment-range slice is merged, it reads the real implementation from the sibling `jsdoc` worktree; override that path with `-p:CommentRangesSource=<path>` when needed.
-
 The verifier parses upstream declarations, extracts the selected Go methods and functions into a temporary Go oracle, and compares:
 
 - All `ParseFlags` values and bit composition.
@@ -14,6 +12,7 @@ The verifier parses upstream declarations, extracts the selected Go methods and 
 - Update-expression behavior for both language variants.
 - The five parser context flags, setting/clearing flags, and `DoInContext` restoration across all 32 relevant flag combinations.
 - `GetJSDocCommentRanges` with real comment scanning, trailing-before-leading ordering, list reuse, JSDoc filtering, node-end boundaries, and non-ASCII UTF-8 byte offsets.
+- Parser initialization, UTF-8 scanner positioning, token advancement, mark/rewind/lookahead, JSDoc scanner flags, token-node creation, finish-node ranges/flags, and child-parent assignment.
 
 From the repository root:
 

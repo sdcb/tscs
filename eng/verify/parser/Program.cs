@@ -105,6 +105,7 @@ internal static class Program
             VerifyParseFlags();
             VerifyParsingContexts(Path.Combine(parserDirectory, "parser.go"));
             VerifyParserUtilities();
+            VerifyParserCore();
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
             string temporaryDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -283,6 +284,133 @@ internal static class Program
         AssertRanges(
             ParserUtilities.GetJSDocCommentRanges(factory, null, emojiNode, emojiText),
             (Kind.MultiLineCommentTrivia, 4, 10));
+    }
+
+    private static void VerifyParserCore()
+    {
+        (ScriptKind Kind, LanguageVariant Variant, NodeFlags Flags)[] initialStates =
+        [
+            (ScriptKind.TS, LanguageVariant.Standard, NodeFlags.None),
+            (ScriptKind.TSX, LanguageVariant.JSX, NodeFlags.None),
+            (ScriptKind.JS, LanguageVariant.JSX, NodeFlags.JavaScriptFile),
+            (ScriptKind.JSX, LanguageVariant.JSX, NodeFlags.JavaScriptFile),
+            (ScriptKind.JSON, LanguageVariant.JSX, NodeFlags.JavaScriptFile | NodeFlags.JsonFile),
+        ];
+        foreach ((ScriptKind kind, LanguageVariant variant, NodeFlags flags) in initialStates)
+        {
+            var initialized = new Parser();
+            initialized.InitializeState("", kind);
+            Require(initialized.ScriptKind == kind, $"ScriptKind for {kind}");
+            Require(initialized.LanguageVariant == variant, $"LanguageVariant for {kind}");
+            Require(initialized.ContextFlags == flags, $"ContextFlags for {kind}");
+            Require(initialized.Token == Kind.Unknown, $"initial token for {kind}");
+        }
+
+        bool rejectedUnknownKind = false;
+        try
+        {
+            new Parser().InitializeState(string.Empty, ScriptKind.Unknown);
+        }
+        catch (InvalidOperationException)
+        {
+            rejectedUnknownKind = true;
+        }
+
+        Require(rejectedUnknownKind, "InitializeState must reject ScriptKind.Unknown");
+
+        const string source = "  alpha\n12 \"x\"";
+        var parser = new Parser();
+        parser.InitializeState(source, ScriptKind.TS);
+        Require(parser.SourceText == source, "SourceText must preserve the supplied text");
+        Require(parser.Token == Kind.Unknown, "Token must start unknown");
+        Require(parser.NextToken() == Kind.Identifier, "first token kind");
+        Require(parser.NodePos() == 0, "first token full start");
+        Require(parser.Scanner.TokenStart() == 2, "first token UTF-8 start");
+        Require(parser.Scanner.TokenEnd() == 7, "first token UTF-8 end");
+        Require(parser.Scanner.TokenValue() == "alpha", "first token value");
+        Require(!parser.HasPrecedingLineBreak(), "first token line-break flag");
+
+        Require(parser.NextToken() == Kind.NumericLiteral, "second token kind");
+        Require(parser.NodePos() == 7, "second token full start");
+        Require(parser.Scanner.TokenStart() == 8, "second token UTF-8 start");
+        Require(parser.Scanner.TokenEnd() == 10, "second token UTF-8 end");
+        Require(parser.Scanner.TokenValue() == "12", "second token value");
+        Require(parser.HasPrecedingLineBreak(), "second token line-break flag");
+
+        Require(parser.NextToken() == Kind.StringLiteral, "third token kind");
+        Require(parser.NodePos() == 10, "third token full start");
+        Require(parser.Scanner.TokenStart() == 11, "third token UTF-8 start");
+        Require(parser.Scanner.TokenEnd() == 14, "third token UTF-8 end");
+        Require(parser.Scanner.TokenValue() == "x", "third token value");
+        Require(parser.NextToken() == Kind.EndOfFile, "final token kind");
+
+        var tokenParser = new Parser();
+        tokenParser.InitializeState("@ ;", ScriptKind.TS);
+        Require(tokenParser.NextToken() == Kind.AtToken, "at token");
+        tokenParser.ContextFlags = NodeFlags.AwaitContext;
+        Node atNode = tokenParser.ParseTokenNode();
+        Require(atNode.Kind == Kind.AtToken, "at node kind");
+        Require(atNode.Loc == new TextRange(0, 1), "at node range");
+        Require((atNode.Flags & NodeFlags.AwaitContext) != NodeFlags.None, "finished node context flags");
+        Require(tokenParser.Token == Kind.SemicolonToken, "token after at node");
+        tokenParser.ContextFlags = NodeFlags.None;
+        Node semicolonNode = tokenParser.ParseTokenNode();
+        Require(semicolonNode.Kind == Kind.SemicolonToken, "semicolon node kind");
+        Require(semicolonNode.Loc == new TextRange(1, 3), "semicolon node range includes leading trivia");
+        Require(tokenParser.Token == Kind.EndOfFile, "token after semicolon node");
+
+        Node left = tokenParser.Factory.NewIdentifier("left");
+        left.Loc = new TextRange(0, 4);
+        Node right = tokenParser.Factory.NewIdentifier("right");
+        right.Loc = new TextRange(5, 10);
+        Node qualifiedName = tokenParser.Factory.NewQualifiedName(left, right);
+        tokenParser.FinishNodeWithEnd(qualifiedName, 0, 10);
+        Require(qualifiedName.Loc == new TextRange(0, 10), "parent node range");
+        Require(ReferenceEquals(left.Parent, qualifiedName), "left child parent");
+        Require(ReferenceEquals(right.Parent, qualifiedName), "right child parent");
+
+        Node errorNode = tokenParser.Factory.NewToken(Kind.OpenBraceToken);
+        tokenParser.HasParseError = true;
+        tokenParser.FinishNodeWithEnd(errorNode, 11, 12);
+        Require((errorNode.Flags & NodeFlags.ThisNodeHasError) != NodeFlags.None, "parse-error node flag");
+        Require(!tokenParser.HasParseError, "parse-error flag is consumed by FinishNode");
+
+        parser.InitializeState("one + two", ScriptKind.TS);
+        Require(parser.NextToken() == Kind.Identifier, "lookahead initial token");
+        ParserState state = parser.Mark();
+        Require(parser.NextToken() == Kind.PlusToken, "marked plus token");
+        Require(parser.NextToken() == Kind.Identifier, "marked identifier token");
+        parser.Rewind(state);
+        Require(parser.Token == Kind.Identifier, "rewind token");
+        Require(parser.Scanner.TokenValue() == "one", "rewind scanner value");
+        Require(parser.Scanner.TokenStart() == 0, "rewind scanner start");
+        bool sawPlus = parser.LookAhead(current =>
+        {
+            current.NextToken();
+            return current.Token == Kind.PlusToken;
+        });
+        Require(sawPlus, "lookahead callback result");
+        Require(parser.Token == Kind.Identifier && parser.Scanner.TokenValue() == "one", "lookahead restores state");
+
+        parser.InitializeState("/** @deprecated @see x */\nvalue", ScriptKind.TS);
+        Require(parser.NextToken() == Kind.Identifier, "JSDoc-prefixed token");
+        Require(
+            parser.GetJSDocScannerInfo()
+                == (JSDocScannerInfo.HasJSDoc | JSDocScannerInfo.HasDeprecated | JSDocScannerInfo.HasSeeOrLink),
+            "JSDoc scanner information");
+        Require(parser.HasPrecedingLineBreak(), "JSDoc-prefixed line break");
+
+        bool threwExpectedDiagnostic = false;
+        try
+        {
+            parser.ParseExpected(Kind.OpenBraceToken);
+        }
+        catch (NotSupportedException exception)
+        {
+            threwExpectedDiagnostic = exception.Message.Contains("TS1005", StringComparison.Ordinal);
+        }
+
+        Require(threwExpectedDiagnostic, "parser errors must fail explicitly with diagnostic metadata");
     }
 
     private static void VerifyParsingContexts(string parserPath)

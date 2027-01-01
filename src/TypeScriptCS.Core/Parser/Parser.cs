@@ -2,8 +2,11 @@
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using CoreLanguageVariant = TypeScriptCS.Core.LanguageVariant;
 using CoreScriptKind = TypeScriptCS.Core.ScriptKind;
+using ScannerClass = TypeScriptCS.Scanner.Scanner;
+using ScannerStateAlias = TypeScriptCS.Scanner.ScannerState;
 
 namespace TypeScriptCS.Parser;
 
@@ -13,11 +16,302 @@ namespace TypeScriptCS.Parser;
 /// </summary>
 internal partial class Parser
 {
+    internal ScannerClass Scanner = ScannerClass.NewScanner();
+    internal NodeFactory Factory = new();
+    internal string SourceText = string.Empty;
     internal CoreScriptKind ScriptKind;
     internal CoreLanguageVariant LanguageVariant;
     internal Kind Token;
+    internal NodeFlags SourceFlags;
     internal NodeFlags ContextFlags;
     internal ParsingContexts ParsingContexts = TypeScriptCS.Parser.ParsingContexts.None;
+    internal bool StatementHasAwaitIdentifier;
+    internal bool HasDeprecatedTag;
+    internal bool HasParseError;
+    internal int IdentifierCount;
+    internal Node? CurrentParent;
+    internal Node? CommonJSModuleIndicator;
+    internal bool JSDocHasCommonJSConstruct;
+
+    /// <summary>
+    /// Resets the scanner and initializes parser state for the supplied source text.
+    /// Source-file parse options are added when the real SourceFile contract is integrated.
+    /// </summary>
+    internal void InitializeState(string sourceText, CoreScriptKind scriptKind)
+    {
+        if (scriptKind == CoreScriptKind.Unknown)
+        {
+            throw new InvalidOperationException("ScriptKind must be specified when parsing source text.");
+        }
+
+        Scanner.Reset();
+        SourceText = sourceText;
+        ScriptKind = scriptKind;
+        LanguageVariant = ParserUtilities.GetLanguageVariant(ScriptKind);
+        ContextFlags = ScriptKind switch
+        {
+            CoreScriptKind.JS or CoreScriptKind.JSX => NodeFlags.JavaScriptFile,
+            CoreScriptKind.JSON => NodeFlags.JavaScriptFile | NodeFlags.JsonFile,
+            _ => NodeFlags.None,
+        };
+        Scanner.SetText(SourceText);
+        Scanner.SetOnError(ScanError);
+        Scanner.SetLanguageVariant(LanguageVariant);
+    }
+
+    /// <summary>
+    /// Reports a scanner diagnostic through the parser error path.
+    /// </summary>
+    internal void ScanError(Message message, int start, int length, params object?[]? args)
+    {
+        ParseErrorAtRange(new TypeScriptCS.Core.TextRange(start, start + length), message, args);
+    }
+
+    /// <summary>
+    /// Reports a parser diagnostic at a UTF-8 byte range.
+    /// </summary>
+    internal void ParseErrorAt(int pos, int end, Message message, params object?[]? args)
+    {
+        ParseErrorAtRange(new TypeScriptCS.Core.TextRange(pos, end), message, args);
+    }
+
+    /// <summary>
+    /// Reports a parser diagnostic at the current scanner token range.
+    /// </summary>
+    internal void ParseErrorAtCurrentToken(Message message, params object?[]? args)
+    {
+        ParseErrorAtRange(Scanner.TokenRange(), message, args);
+    }
+
+    /// <summary>
+    /// Fails explicitly until AST diagnostic storage is integrated.
+    /// Error-free parsing never enters this path.
+    /// </summary>
+    internal void ParseErrorAtRange(TypeScriptCS.Core.TextRange loc, Message message, params object?[]? args)
+    {
+        object?[] formatArgs = args ?? [];
+        string text = formatArgs.Length == 0 ? message.Text : message.Format(formatArgs);
+        throw new NotSupportedException(
+            $"Parser diagnostics are not integrated yet (TS{message.Code} at UTF-8 bytes {loc.Pos}..{loc.End}): {text}");
+    }
+
+    /// <summary>
+    /// Captures a snapshot of the current parser and scanner state.
+    /// </summary>
+    internal ParserState Mark()
+    {
+        return new ParserState
+        {
+            ScannerState = Scanner.Mark(),
+            ContextFlags = ContextFlags,
+            StatementHasAwaitIdentifier = StatementHasAwaitIdentifier,
+            HasParseError = HasParseError,
+            CommonJSModuleIndicator = CommonJSModuleIndicator,
+            JSDocHasCommonJSConstruct = JSDocHasCommonJSConstruct,
+        };
+    }
+
+    /// <summary>
+    /// Restores parser and scanner state saved by Mark.
+    /// </summary>
+    internal void Rewind(ParserState state)
+    {
+        Scanner.Rewind(state.ScannerState);
+        Token = Scanner.Token();
+        ContextFlags = state.ContextFlags;
+        StatementHasAwaitIdentifier = state.StatementHasAwaitIdentifier;
+        HasParseError = state.HasParseError;
+        CommonJSModuleIndicator = state.CommonJSModuleIndicator;
+        JSDocHasCommonJSConstruct = state.JSDocHasCommonJSConstruct;
+    }
+
+    /// <summary>
+    /// Runs a speculative parser callback and restores the saved state afterward.
+    /// </summary>
+    internal bool LookAhead(Func<Parser, bool> callback)
+    {
+        ParserState state = Mark();
+        bool result = callback(this);
+        Rewind(state);
+        return result;
+    }
+
+    /// <summary>
+    /// Advances to the next scanner token, rejecting escaped keyword tokens.
+    /// </summary>
+    internal Kind NextToken()
+    {
+        if (Ast.Ast.IsKeyword(Token) && (Scanner.HasUnicodeEscape() || Scanner.HasExtendedUnicodeEscape()))
+        {
+            ParseErrorAtCurrentToken(DiagnosticMessages.KeywordsCannotContainEscapeCharacters);
+        }
+
+        Token = Scanner.Scan();
+        return Token;
+    }
+
+    /// <summary>
+    /// Advances to the next scanner token without validating escaped keywords.
+    /// </summary>
+    internal Kind NextTokenWithoutCheck()
+    {
+        Token = Scanner.Scan();
+        return Token;
+    }
+
+    /// <summary>
+    /// Advances using the JSDoc scanner token mode.
+    /// </summary>
+    internal Kind NextTokenJSDoc()
+    {
+        Token = Scanner.ScanJSDocToken();
+        return Token;
+    }
+
+    /// <summary>
+    /// Advances within a JSDoc comment using the comment-text token mode.
+    /// </summary>
+    internal Kind NextJSDocCommentTextToken(bool inBackticks)
+    {
+        Token = Scanner.ScanJSDocCommentTextToken(inBackticks);
+        return Token;
+    }
+
+    /// <summary>
+    /// Returns the UTF-8 byte position where the current token and leading trivia begin.
+    /// </summary>
+    internal int NodePos()
+    {
+        return Scanner.TokenFullStart();
+    }
+
+    /// <summary>
+    /// Returns whether a line break precedes the current token.
+    /// </summary>
+    internal bool HasPrecedingLineBreak()
+    {
+        return Scanner.HasPrecedingLineBreak();
+    }
+
+    /// <summary>
+    /// Returns JSDoc trivia information recorded by the scanner for the current token.
+    /// </summary>
+    internal JSDocScannerInfo GetJSDocScannerInfo()
+    {
+        if (!Scanner.HasPrecedingJSDocComment())
+        {
+            return JSDocScannerInfo.None;
+        }
+
+        JSDocScannerInfo info = JSDocScannerInfo.HasJSDoc;
+        if (Scanner.HasPrecedingJSDocWithDeprecatedTag())
+        {
+            info |= JSDocScannerInfo.HasDeprecated;
+        }
+
+        if (Scanner.HasPrecedingJSDocWithSeeOrLink())
+        {
+            info |= JSDocScannerInfo.HasSeeOrLink;
+        }
+
+        return info;
+    }
+
+    /// <summary>
+    /// Consumes the current token if it matches the requested kind.
+    /// </summary>
+    internal bool ParseOptional(Kind token)
+    {
+        if (Token == token)
+        {
+            NextToken();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Consumes an expected token and advances the scanner.
+    /// </summary>
+    internal bool ParseExpected(Kind kind)
+    {
+        return ParseExpectedWithDiagnostic(kind, null, shouldAdvance: true);
+    }
+
+    /// <summary>
+    /// Checks for an expected token without advancing the scanner.
+    /// </summary>
+    internal bool ParseExpectedWithoutAdvancing(Kind kind)
+    {
+        return ParseExpectedWithDiagnostic(kind, null, shouldAdvance: false);
+    }
+
+    /// <summary>
+    /// Checks for an expected token and optionally advances, reporting a specific or generic diagnostic on mismatch.
+    /// </summary>
+    internal bool ParseExpectedWithDiagnostic(Kind kind, Message? message, bool shouldAdvance)
+    {
+        if (Token == kind)
+        {
+            if (shouldAdvance)
+            {
+                NextToken();
+            }
+
+            return true;
+        }
+
+        if (message is not null)
+        {
+            ParseErrorAtCurrentToken(message);
+        }
+        else
+        {
+            ParseErrorAtCurrentToken(DiagnosticMessages.X0Expected, ScannerClass.TokenToString(kind));
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Consumes the current token and returns its parsed token node.
+    /// </summary>
+    internal Node ParseTokenNode()
+    {
+        int pos = NodePos();
+        Kind kind = Token;
+        NextToken();
+        return FinishNode(Factory.NewToken(kind), pos);
+    }
+
+    /// <summary>
+    /// Parses an optional token node.
+    /// </summary>
+    internal Node? ParseOptionalToken(Kind kind)
+    {
+        if (Token == kind)
+        {
+            return ParseTokenNode();
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Parses an expected token node and fails explicitly on a missing token.
+    /// </summary>
+    internal Node ParseExpectedToken(Kind kind)
+    {
+        Node? token = ParseOptionalToken(kind);
+        if (token is null)
+        {
+            ParseErrorAtCurrentToken(DiagnosticMessages.X0Expected, ScannerClass.TokenToString(kind));
+            token = FinishNode(Factory.NewToken(kind), NodePos());
+        }
+
+        return token;
+    }
 
     /// <summary>
     /// Determines whether the parser is processing a JavaScript file.
@@ -302,5 +596,59 @@ internal partial class Parser
     {
         return (short)Kind.FirstReservedWord <= (short)token
             && (short)token <= (short)Kind.LastReservedWord;
+    }
+
+    /// <summary>
+    /// Creates a node list with the supplied UTF-8 byte range.
+    /// </summary>
+    internal NodeList NewNodeList(TypeScriptCS.Core.TextRange loc, Node[]? nodes)
+    {
+        NodeList list = Factory.NewNodeList(nodes);
+        list.Loc = loc;
+        return list;
+    }
+
+    /// <summary>
+    /// Completes a node at the current scanner full-start position.
+    /// </summary>
+    internal Node FinishNode(Node node, int pos)
+    {
+        return FinishNodeWithEnd(node, pos, NodePos());
+    }
+
+    /// <summary>
+    /// Completes a node with explicit UTF-8 start and end offsets and applies parser flags and child parents.
+    /// </summary>
+    internal Node FinishNodeWithEnd(Node node, int pos, int end)
+    {
+        node.Loc = new TypeScriptCS.Core.TextRange(pos, end);
+        node.Flags |= ContextFlags;
+        if (HasParseError)
+        {
+            node.Flags |= NodeFlags.ThisNodeHasError;
+            HasParseError = false;
+        }
+
+        OverrideParentInImmediateChildren(node);
+        return node;
+    }
+
+    /// <summary>
+    /// Assigns the node as parent of each immediate child visited by its generated traversal.
+    /// </summary>
+    internal void OverrideParentInImmediateChildren(Node node)
+    {
+        CurrentParent = node;
+        node.ForEachChild(SetParentFromContext);
+        CurrentParent = null;
+    }
+
+    /// <summary>
+    /// Visitor callback used while finishing a node to assign its identity as the current child parent.
+    /// </summary>
+    internal bool SetParentFromContext(Node node)
+    {
+        node.Parent = CurrentParent;
+        return false;
     }
 }
