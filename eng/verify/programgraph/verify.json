@@ -1,0 +1,30 @@
+{
+  "assemblyName": "ProgramGraphVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "bundled/bundled.go",
+    "bundled/embed.go",
+    "bundled/embed_generated.go",
+    "compiler/fileloader.go",
+    "compiler/filesparser.go",
+    "compiler/host.go",
+    "compiler/program.go",
+    "module/resolver.go",
+    "module/types.go",
+    "module/util.go",
+    "tsoptions/enummaps.go",
+    "tsoptions/tsconfigparsing.go"
+  ],
+  "upstreamDirectories": [
+    "bundled/libs"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/main.go"
+  ],
+  "supportsAot": false
+}
