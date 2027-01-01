@@ -1,0 +1,21 @@
+{
+  "assemblyName": "LSPDocumentsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "project/overlayfs.go",
+    "project/filechange.go",
+    "project/overlayfs_test.go",
+    "lsp/lsproto/lsp_generated.go",
+    "ls/lsconv/linemap.go",
+    "ls/lsconv/converters.go",
+    "core/core.go",
+    "core/text.go",
+    "core/scriptkind.go",
+    "core/textchange.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
