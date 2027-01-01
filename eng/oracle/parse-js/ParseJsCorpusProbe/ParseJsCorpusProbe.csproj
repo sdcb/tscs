@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>ParseJsCorpusProbe</AssemblyName>
+    <RootNamespace>ParseJsCorpusProbe</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Reuse the existing probe protocol under this project's own assembly identity. -->
+    <Compile Include="../../parse-corpus/ParseCorpusProbe/Program.cs" Link="ParseCorpusProbe.Program.cs" />
+    <ProjectReference Include="../../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
