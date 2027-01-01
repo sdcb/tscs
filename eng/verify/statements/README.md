@@ -19,12 +19,16 @@ Block, `if`, and `with` statements reuse the shared
 `Parser.Primary.cs` bracket-matching implementation.
 The checks cover block and clause lists, ASI behavior, with-context flags,
 parent reference identity, block multiline state, deferred JSDoc flags, and the
-throw path integrating with Entry's missing-semicolon diagnostic flag.
+throw path integrating with Entry's missing-semicolon diagnostic recording,
+including the TS1005 code and range, offending-token recovery, and the
+`HasParseError` reset when the node finishes.
 
 The locked upstream Go parser provides structural parity for every AST node:
 kind, UTF-8 byte range, flags, token flags, literal text, relative parent kind,
-and `Block.MultiLine`. Error fixtures compare the first parser diagnostic's
-code, UTF-8 range, and English message.
+and `Block.MultiLine`. Error fixtures compare every parser diagnostic's code,
+UTF-8 range, English message, and order, then compare the recovered first-statement
+AST with Go. A production branch that interrupts recovery after recording its
+diagnostic remains a reported failure rather than an accepted exception boundary.
 
 Run from the repository root:
 

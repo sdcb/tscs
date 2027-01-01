@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -69,6 +68,7 @@ internal static class Program
         D(StatementEntry.Return, "return 1 2;"),
         D(StatementEntry.Try, "try { x; }"),
         D(StatementEntry.Switch, "switch (x) { case 1 break; }"),
+        D(StatementEntry.Throw, "throw 1 2;"),
         D(StatementEntry.Debugger, "debugger x;"),
     ];
 
@@ -76,10 +76,6 @@ internal static class Program
     {
         PropertyNameCaseInsensitive = true,
     };
-
-    private static readonly Regex DiagnosticExceptionPattern = new(
-        @"^Parser diagnostics are not integrated yet \(TS(?<code>-?\d+) at UTF-8 bytes (?<pos>-?\d+)\.\.(?<end>-?\d+)\): (?<message>.*)$",
-        RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     private static async Task<int> Main(string[] args)
     {
@@ -107,7 +103,8 @@ internal static class Program
 
             Console.Out.WriteLine(
                 $"PASS statements: {Sources.Length} direct-method Go-oracle AST comparisons ({verifiedNodeCount} nodes), "
-                + $"{DiagnosticSources.Length} Go-oracle diagnostic comparisons, and return/block/context/method integration checks");
+                + $"{DiagnosticSources.Length} Go-oracle diagnostic-sequence and recovered-AST comparisons, "
+                + "and return/block/context/method integration checks");
             return 0;
         }
         catch (Exception exception)
@@ -311,6 +308,16 @@ internal static class Program
             (throwDiagnostic.Flags & NodeFlags.ThisNodeHasError) != 0,
             "throw missing-semicolon path must integrate Entry diagnostic recording");
         Require(throwDiagnosticParser.Token == Kind.NumericLiteral, "throw diagnostic must preserve offending token");
+        Require(!throwDiagnosticParser.HasParseError, "finishing the throw statement must clear HasParseError");
+        Diagnostic throwMissingSemicolon = throwDiagnosticParser.ParseDiagnostics.Single();
+        Require(
+            throwMissingSemicolon.Code() == 1005
+                && throwMissingSemicolon.Pos() == 8
+                && throwMissingSemicolon.End() == 9
+                && throwMissingSemicolon.ToString() == "';' expected.",
+            $"throw missing-semicolon diagnostic: TS{throwMissingSemicolon.Code()} "
+                + $"[{throwMissingSemicolon.Pos()},{throwMissingSemicolon.End()})"
+                + $" {throwMissingSemicolon}");
 
         Parser eagerJsDoc = NewInitializedParser("/** @see Other */ return;");
         ExpectNotSupported(eagerJsDoc.ParseReturnStatement, "Eager JSDoc parsing");
@@ -367,6 +374,7 @@ internal static class Program
             Parser parser = CreateParser(source);
             Node statement = ParseByEntry(parser, fixture.Entry);
             Require(parser.Token == Kind.EndOfFile, $"direct {fixture.Entry} parser did not consume `{source}`");
+            Require(parser.ParseDiagnostics.Count == 0, $"valid source `{source}` produced C# diagnostics");
             Require(statement.Parent is null, $"direct statement parent must be null for `{source}`");
             AssertParentLinks(statement);
             var actual = new List<OracleNode>();
@@ -390,40 +398,102 @@ internal static class Program
 
     private static void VerifyDiagnosticParity(OracleResponse response, int diagnosticOffset)
     {
+        var failures = new List<string>();
         for (int index = 0; index < DiagnosticSources.Length; index++)
         {
             DiagnosticFixture fixture = DiagnosticSources[index];
             string source = fixture.Source;
             OracleDiagnostic[] expectedDiagnostics = response.Diagnostics[diagnosticOffset + index];
-            Require(expectedDiagnostics.Length > 0, $"Go oracle produced no diagnostic for `{source}`");
-            OracleDiagnostic expected = expectedDiagnostics[0];
-
-            Parser parser = CreateParser(source);
             try
             {
-                _ = ParseByEntry(parser, fixture.Entry);
-            }
-            catch (NotSupportedException exception)
-            {
-                Match match = DiagnosticExceptionPattern.Match(exception.Message);
-                Require(match.Success, $"unexpected diagnostic exception shape for `{source}`: {exception.Message}");
-                int actualCode = int.Parse(match.Groups["code"].Value, CultureInfo.InvariantCulture);
-                int actualPos = int.Parse(match.Groups["pos"].Value, CultureInfo.InvariantCulture);
-                int actualEnd = int.Parse(match.Groups["end"].Value, CultureInfo.InvariantCulture);
-                string actualMessage = match.Groups["message"].Value;
-                Require(
-                    actualCode == expected.Code
-                        && actualPos == expected.Pos
-                        && actualEnd == expected.End
-                        && actualMessage == expected.Message,
-                    $"diagnostic mismatch for `{source}`:{Environment.NewLine}"
-                    + $"Go=TS{expected.Code} [{expected.Pos},{expected.End}) {expected.Message}{Environment.NewLine}"
-                    + $"C#=TS{actualCode} [{actualPos},{actualEnd}) {actualMessage}");
-                continue;
-            }
+                Require(expectedDiagnostics.Length > 0, "Go oracle produced no diagnostic");
+                Parser parser = CreateParser(source);
+                Node? recovered = null;
+                NotSupportedException? recoveryFailure = null;
+                try
+                {
+                    recovered = ParseByEntry(parser, fixture.Entry);
+                }
+                catch (NotSupportedException exception)
+                {
+                    recoveryFailure = exception;
+                }
 
-            throw new InvalidDataException($"expected diagnostic for `{source}`, but C# parser completed without throwing");
+                OracleDiagnostic[] actualDiagnostics = parser.ParseDiagnostics
+                    .Select(diagnostic => new OracleDiagnostic(
+                        diagnostic.Pos(),
+                        diagnostic.End(),
+                        diagnostic.Code(),
+                        diagnostic.ToString()))
+                    .ToArray();
+                Require(
+                    actualDiagnostics.SequenceEqual(expectedDiagnostics),
+                    $"diagnostic sequence mismatch:{Environment.NewLine}"
+                    + $"Go={FormatDiagnostics(expectedDiagnostics)}{Environment.NewLine}"
+                    + $"C#={FormatDiagnostics(actualDiagnostics)}");
+
+                if (recoveryFailure is not null)
+                {
+                    throw new InvalidDataException($"parser recovery interrupted: {recoveryFailure.Message}");
+                }
+
+                OracleNode[] expectedTree = FirstStatementTree(response.Trees[diagnosticOffset + index], source);
+                CompareStatementTree(recovered!, expectedTree, source);
+            }
+            catch (InvalidDataException exception)
+            {
+                failures.Add($"`{source}` [{fixture.Entry}]: {exception.Message}");
+            }
         }
+
+        Require(
+            failures.Count == 0,
+            $"diagnostic recovery mismatches ({failures.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    private static OracleNode[] FirstStatementTree(OracleNode[] oracleTree, string source)
+    {
+        Require(oracleTree.Length >= 3, $"Go oracle tree too short for source `{source}`");
+        Require(oracleTree[0].Kind == (short)Kind.SourceFile, $"oracle tree must begin with SourceFile: {source}");
+        Require(oracleTree[^1].Kind == (short)Kind.EndOfFile, $"oracle tree must end with EndOfFile: {source}");
+        int end = 2;
+        while (end < oracleTree.Length - 1 && oracleTree[end].ParentKind != (short)Kind.SourceFile)
+        {
+            end++;
+        }
+
+        Require(end > 1, $"Go oracle produced no statement for `{source}`");
+        OracleNode[] expected = oracleTree[1..end];
+        Require(
+            expected[0].ParentKind == (short)Kind.SourceFile,
+            $"oracle statement must be parented by SourceFile for `{source}`");
+        expected[0] = expected[0] with { ParentKind = -1 };
+        return expected;
+    }
+
+    private static void CompareStatementTree(Node statement, OracleNode[] expected, string source)
+    {
+        Require(statement.Parent is null, $"direct statement parent must be null for `{source}`");
+        AssertParentLinks(statement);
+        var actual = new List<OracleNode>();
+        WalkActual(statement, actual);
+        Require(
+            actual.Count == expected.Length,
+            $"AST node count mismatch for `{source}`: Go={expected.Length}, C#={actual.Count}");
+        for (int index = 0; index < expected.Length; index++)
+        {
+            Require(
+                expected[index] == actual[index],
+                $"AST node {index} differs for `{source}`:{Environment.NewLine}Go={expected[index]}{Environment.NewLine}C#={actual[index]}");
+        }
+    }
+
+    private static string FormatDiagnostics(OracleDiagnostic[] diagnostics)
+    {
+        return diagnostics.Length == 0
+            ? "[]"
+            : "[" + string.Join(", ", diagnostics.Select(diagnostic =>
+                $"TS{diagnostic.Code}@{diagnostic.Pos}..{diagnostic.End}:{diagnostic.Message}")) + "]";
     }
 
     private static Parser NewInitializedParser(string source)
