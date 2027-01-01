@@ -8,6 +8,10 @@ normalization, `${configDir}` substitution, and recursive `extends` merging.
 It also launches the real upstream Go `tsoptions` package through
 `oracle/main.go` and compares normalized snapshots, including diagnostic codes,
 UTF-8 byte ranges, arguments, raw ordered JSON, and effective options. The C#
-checks use an in-memory `TypeScriptCS.Vfs.FS`; package-name `extends` and file
-discovery are outside this slice. Run with `pwsh eng/verify/run.ps1 -Name
-tsconfig -UpstreamRoot <path>` or pass `--upstream <tsc/internal>` directly.
+checks use an in-memory `TypeScriptCS.Vfs.FS` and exercise package-name
+`extends` through the production `Module.PackageResolution.DefaultResolver`,
+covering `package.json#tsconfig`, default package `tsconfig.json`, scoped
+subpaths, upward and nested `node_modules` lookup, missing packages, circular
+chains, multi-level overrides, and located diagnostics. File discovery remains
+outside this slice. Run with `pwsh eng/verify/run.ps1 -Name tsconfig
+-UpstreamRoot <path>` or pass `--upstream <tsc/internal>` directly.

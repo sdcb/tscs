@@ -241,7 +241,7 @@ internal static partial class ConfigOptionConversion
         }
 
         errors = diagnostics.ToArray();
-        return value.Count == 0 ? null : value.ToArray();
+        return value.Count == 0 ? Array.Empty<object?>() : value.ToArray();
     }
 
     internal static OrderedMap<string, object?>? ConvertObjectLiteralExpressionToJson(

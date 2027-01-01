@@ -134,6 +134,105 @@ internal static class GoOracle
                 ["/p/a/x.ts"] = "",
                 ["/p/b/x.ts"] = "",
             }),
+        new("source-package-extends-multilevel", "source", "/project/tsconfig.json", "/project",
+            """
+            {
+              "extends": "preset-base",
+              "compilerOptions": { "target": "es2022", "outDir": null }
+            }
+            """,
+            Files: new Dictionary<string, string>
+            {
+                ["/project/tsconfig.json"] = "{\"extends\":\"preset-base\",\"compilerOptions\":{\"target\":\"es2022\",\"outDir\":null}}",
+                ["/project/node_modules/preset-base/package.json"] =
+                    "{\"name\":\"preset-base\",\"tsconfig\":\"configs/base.json\"}",
+                ["/project/node_modules/preset-base/configs/base.json"] = """
+                    {
+                      "extends": ["../shared.json", "preset-root"],
+                      "compilerOptions": {
+                        "strict": true,
+                        "target": "es2020",
+                        "outDir": "dist",
+                        "rootDirs": ["src"],
+                        "paths": { "@/*": ["src/*"] }
+                      },
+                      "include": ["src/**/*"],
+                      "exclude": ["test"],
+                      "compileOnSave": true
+                    }
+                    """,
+                ["/project/node_modules/preset-base/shared.json"] =
+                    "{\"compilerOptions\":{\"jsx\":\"react\",\"noEmit\":true}}",
+                ["/project/node_modules/preset-root/tsconfig.json"] =
+                    "{\"compilerOptions\":{\"module\":\"commonjs\",\"target\":\"es5\"}}",
+                ["/project/index.ts"] = "",
+                ["/project/node_modules/preset-base/configs/src/a.ts"] = "",
+            }),
+        new("source-package-extends-scoped-subpath", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": \"@scope/presets/strict\" }",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/@scope/presets/package.json"] = "{\"name\":\"@scope/presets\"}",
+                ["/project/node_modules/@scope/presets/strict.json"] =
+                    "{\"compilerOptions\":{\"strict\":true,\"target\":\"es2021\"}}",
+                ["/project/index.ts"] = "",
+            }),
+        new("source-package-extends-nested-search", "source", "/project/apps/app/tsconfig.json", "/project/apps/app",
+            "{ \"extends\": [\"workspace-preset\", \"shared-config\"] }",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/workspace-preset/tsconfig.json"] =
+                    "{\"compilerOptions\":{\"jsx\":\"react-jsx\",\"target\":\"es2017\"}}",
+                ["/project/apps/app/node_modules/shared-config/package.json"] =
+                    "{\"name\":\"shared-config\",\"tsconfig\":\"base.json\"}",
+                ["/project/apps/app/node_modules/shared-config/base.json"] =
+                    "{\"extends\":\"leaf-preset\",\"compilerOptions\":{\"strict\":true,\"target\":\"es2020\",\"module\":\"esnext\"}}",
+                ["/project/apps/app/node_modules/leaf-preset/package.json"] = "{\"name\":\"leaf-preset\"}",
+                ["/project/apps/app/node_modules/leaf-preset/tsconfig.json"] =
+                    "{\"compilerOptions\":{\"noEmit\":false,\"moduleResolution\":\"classic\"}}",
+                ["/project/apps/app/node_modules/shared-config/node_modules/leaf-preset/package.json"] =
+                    "{\"name\":\"leaf-preset\"}",
+                ["/project/apps/app/node_modules/shared-config/node_modules/leaf-preset/tsconfig.json"] =
+                    "{\"compilerOptions\":{\"noEmit\":true,\"moduleResolution\":\"node16\"}}",
+                ["/project/apps/app/index.ts"] = "",
+            }),
+        new("source-package-extends-missing", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": \"missing-config-package\" }",
+            Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
+        new("source-package-extends-empty", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": \"\" }",
+            Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
+        new("source-package-extends-array-continues", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": [\"missing-config-package\", \"present-preset\"] }",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/present-preset/package.json"] =
+                    "{\"name\":\"present-preset\",\"tsconfig\":\"base.json\"}",
+                ["/project/node_modules/present-preset/base.json"] = "{\"compilerOptions\":{\"strict\":true}}",
+                ["/project/index.ts"] = "",
+            }),
+        new("source-package-extends-cycle", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": \"cycle-a\" }",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/cycle-a/package.json"] =
+                    "{\"name\":\"cycle-a\",\"tsconfig\":\"configs/a.json\"}",
+                ["/project/node_modules/cycle-a/configs/a.json"] = "{\"extends\":\"cycle-b\"}",
+                ["/project/node_modules/cycle-b/package.json"] =
+                    "{\"name\":\"cycle-b\",\"tsconfig\":\"b.json\"}",
+                ["/project/node_modules/cycle-b/b.json"] = "{\"extends\":\"cycle-a\"}",
+                ["/project/index.ts"] = "",
+            }),
+        new("source-package-extends-invalid-config", "source", "/project/tsconfig.json", "/project",
+            "{ \"extends\": \"invalid-preset\" }",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/invalid-preset/package.json"] =
+                    "{\"name\":\"invalid-preset\",\"tsconfig\":\"invalid.json\"}",
+                ["/project/node_modules/invalid-preset/invalid.json"] =
+                    "{\"compilerOptions\":{\"strict\":1}}",
+                ["/project/index.ts"] = "",
+            }),
         new("source-cycle", "source", "/p/tsconfig.json", "/p",
             "{\"extends\":\"./a.json\"}",
             Files: new Dictionary<string, string>
@@ -162,11 +261,34 @@ internal static class GoOracle
         new("source-null-enums", "source", "/project/tsconfig.json", "/project",
             "{\"compilerOptions\":{\"target\":null,\"module\":null}}",
             Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
+        new("source-null-array-elements", "source", "/project/tsconfig.json", "/project",
+            "{\"compilerOptions\":{\"lib\":[null],\"rootDirs\":[null]},\"files\":[null]}",
+            Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
+        new("source-inherited-paths-null", "source", "/project/tsconfig.json", "/project",
+            "{\"extends\":\"../base/tsconfig.json\",\"compilerOptions\":{\"paths\":null}}",
+            Files: new Dictionary<string, string>
+            {
+                ["/base/tsconfig.json"] = "{\"compilerOptions\":{\"paths\":{\"@/*\":[\"src/*\"]}}}",
+                ["/project/index.ts"] = "",
+            }),
         new("source-utf8", "source", "/project/tsconfig.json", "/project",
             "{\"compilerOptions\":{\"locale\":\"中文\",\"strict\":\"yes\"}}",
             Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
         new("raw-api", "raw", "/project/tsconfig.json", "/project", string.Empty,
             RawConfig: "{\"files\":[\"index.ts\"],\"compilerOptions\":{\"strict\":true},\"customSetting\":{\"enabled\":true},\"compileOnSave\":true}",
+            Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
+        new("raw-package-extends", "raw", "/project/tsconfig.json", "/project", string.Empty,
+            RawConfig: "{\"extends\":\"raw-preset\"}",
+            Files: new Dictionary<string, string>
+            {
+                ["/project/node_modules/raw-preset/package.json"] =
+                    "{\"name\":\"raw-preset\",\"tsconfig\":\"base.json\"}",
+                ["/project/node_modules/raw-preset/base.json"] =
+                    "{\"compilerOptions\":{\"strict\":true,\"target\":\"es2020\"}}",
+                ["/project/index.ts"] = "",
+            }),
+        new("raw-package-extends-missing", "raw", "/project/tsconfig.json", "/project", string.Empty,
+            RawConfig: "{\"extends\":\"missing-raw-package\"}",
             Files: new Dictionary<string, string> { ["/project/index.ts"] = "" }),
     ];
 

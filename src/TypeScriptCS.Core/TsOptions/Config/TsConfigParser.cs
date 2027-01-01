@@ -373,12 +373,12 @@ internal static class TsConfigParser
 
                 return result;
             }
-            case object?[] array:
+            case Array array when array.Rank == 1:
             {
                 var result = new object?[array.Length];
                 for (int index = 0; index < array.Length; index++)
                 {
-                    result[index] = NormalizeJsonValue(array[index]);
+                    result[index] = NormalizeJsonValue(array.GetValue(index));
                 }
 
                 return result;

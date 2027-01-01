@@ -6,6 +6,7 @@
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Module;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
 using TsPathUtil = TypeScriptCS.TsPath.TsPath;
@@ -156,9 +157,16 @@ internal static class ConfigExtends
             return extendedConfigPath;
         }
 
-        // Package-style extends resolution belongs to internal/module.ResolveConfig,
-        // which is outside this independent tsconfig slice. Preserve the upstream
-        // diagnostics returned when that resolver finds no configuration.
+        ResolvedModule? resolved = DefaultResolver.ResolveConfig(
+            extendedConfig,
+            basePath.ResolveFile("tsconfig.json"),
+            fs);
+        if (resolved is not null && resolved.IsResolved())
+        {
+            errors = [];
+            return resolved.ResolvedFileName;
+        }
+
         errors = extendedConfig.Length == 0
             ? [ConfigOptionConversion.CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic(
                 sourceFile,

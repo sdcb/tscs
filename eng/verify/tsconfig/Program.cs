@@ -32,7 +32,11 @@ internal static class Program
         Run("extends inheritance, explicit null, and spec rebasing", TestInheritance);
         Run("multiple extends and transitive inheritance order", TestMultipleExtends);
         Run("extension appending, missing file, and circular extends", TestExtendsErrors);
+        Run("package-name extends through node_modules and multi-level package.json fields", TestPackageExtends);
+        Run("package-name extends nested lookup, scoped subpaths, and upward search", TestPackageExtendsResolution);
+        Run("package-name extends missing packages, cycles, and diagnostics", TestPackageExtendsErrors);
         Run("empty and malformed extended configs plus inherited configDir", TestExtendedConfigEdgeCases);
+        Run("null array elements and explicit paths resets preserve upstream state", TestNullArraysAndPathReset);
         Run("null enum values are accepted", TestNullEnums);
         Run("raw API normalization and typed slices", TestRawApiNormalization);
 
@@ -402,6 +406,268 @@ internal static class Program
         Check(invalidArray.CompilerOptions.Strict.IsTrue(), "valid extends member still merges");
     }
 
+    private static void TestPackageExtends()
+    {
+        const string childText = """
+            {
+              "extends": "preset-base",
+              "compilerOptions": { "target": "es2022", "outDir": null }
+            }
+            """;
+        var fs = new TestFS(
+        [
+            Map("/project/tsconfig.json", childText),
+            Map("/project/node_modules/preset-base/package.json", """
+                { "name": "preset-base", "tsconfig": "configs/base.json" }
+                """),
+            Map("/project/node_modules/preset-base/configs/base.json", """
+                {
+                  "extends": ["../shared.json", "preset-root"],
+                  "compilerOptions": {
+                    "strict": true,
+                    "target": "es2020",
+                    "outDir": "dist",
+                    "rootDirs": ["src"],
+                    "paths": { "@/*": ["src/*"] }
+                  },
+                  "include": ["src/**/*"],
+                  "exclude": ["test"],
+                  "compileOnSave": true
+                }
+                """),
+            Map("/project/node_modules/preset-base/shared.json", """
+                { "compilerOptions": { "jsx": "react", "noEmit": true } }
+                """),
+            Map("/project/node_modules/preset-root/tsconfig.json", """
+                { "compilerOptions": { "module": "commonjs", "target": "es5" } }
+                """),
+        ]);
+        ParsedTsConfigResult result = ParseSource(childText, "/project/tsconfig.json", fs);
+        Equal(0, result.Errors.Length, "package-name extends chain should succeed");
+        Check(result.CompilerOptions.Strict.IsTrue(), "strict inherited through package tsconfig field");
+        Check(result.CompilerOptions.NoEmit.IsTrue(), "option from package-relative extended config is retained");
+        Equal(JsxEmit.React, result.CompilerOptions.Jsx, "jsx inherited from package-relative config");
+        Equal(ScriptTarget.ES2022, result.CompilerOptions.Target, "child target overrides package chain");
+        Equal(ModuleKind.CommonJS, result.CompilerOptions.Module, "default package tsconfig.json supplies module");
+        Equal(string.Empty, result.CompilerOptions.OutDir.AsString(), "explicit null clears package inherited outDir");
+        Equal(
+            "/project/node_modules/preset-base/configs/src",
+            result.CompilerOptions.RootDirs![0].AsString(),
+            "rootDirs stays relative to the defining package config");
+        Equal(
+            "/project/node_modules/preset-base/configs",
+            result.CompilerOptions.PathsBasePath.AsString(),
+            "paths base path comes from the defining package config");
+        OrderedMap<string, object?> raw = RequireMap(result.Raw, "raw");
+        Equal(
+            "node_modules/preset-base/configs/src/**/*",
+            RequireArray(raw.GetOrZero("include"), "include")[0],
+            "package include spec is rebased to the child config");
+        Equal(
+            "node_modules/preset-base/configs/test",
+            RequireArray(raw.GetOrZero("exclude"), "exclude")[0],
+            "package exclude spec is rebased to the child config");
+        Equal(true, raw.GetOrZero("compileOnSave"), "compileOnSave propagates through package levels");
+        Equal(
+            "/project/node_modules/preset-base/configs/base.json|" +
+            "/project/node_modules/preset-base/shared.json|" +
+            "/project/node_modules/preset-root/tsconfig.json",
+            string.Join('|', result.ExtendedSourceFiles!.Select(path => path.AsString())),
+            "all package and relative extended sources retain canonical identity");
+    }
+
+    private static void TestPackageExtendsResolution()
+    {
+        var scopedFs = new TestFS(
+        [
+            Map("/project/tsconfig.json", """
+                { "extends": "@scope/presets/strict" }
+                """),
+            Map("/project/node_modules/@scope/presets/package.json", """
+                { "name": "@scope/presets" }
+                """),
+            Map("/project/node_modules/@scope/presets/strict.json", """
+                { "compilerOptions": { "strict": true, "target": "es2021" } }
+                """),
+        ]);
+        ParsedTsConfigResult scoped = ParseSource(
+            "{ \"extends\": \"@scope/presets/strict\" }",
+            "/project/tsconfig.json",
+            scopedFs);
+        Equal(0, scoped.Errors.Length, "scoped package subpath should resolve an extensionless JSON config");
+        Check(scoped.CompilerOptions.Strict.IsTrue(), "scoped package config applies strict");
+        Equal(ScriptTarget.ES2021, scoped.CompilerOptions.Target, "scoped package config applies target");
+        Equal(
+            "/project/node_modules/@scope/presets/strict.json",
+            scoped.ExtendedSourceFiles![0].AsString(),
+            "scoped package config file identity");
+
+        const string childText = """
+            { "extends": ["workspace-preset", "shared-config"] }
+            """;
+        var nestedFs = new TestFS(
+        [
+            Map("/project/apps/app/tsconfig.json", childText),
+            Map("/project/node_modules/workspace-preset/tsconfig.json", """
+                { "compilerOptions": { "jsx": "react-jsx", "target": "es2017" } }
+                """),
+            Map("/project/apps/app/node_modules/shared-config/package.json", """
+                { "name": "shared-config", "tsconfig": "base.json" }
+                """),
+            Map("/project/apps/app/node_modules/shared-config/base.json", """
+                {
+                  "extends": "leaf-preset",
+                  "compilerOptions": { "strict": true, "target": "es2020", "module": "esnext" }
+                }
+                """),
+            Map("/project/apps/app/node_modules/leaf-preset/package.json", """
+                { "name": "leaf-preset" }
+                """),
+            Map("/project/apps/app/node_modules/leaf-preset/tsconfig.json", """
+                { "compilerOptions": { "noEmit": false, "moduleResolution": "classic" } }
+                """),
+            Map("/project/apps/app/node_modules/shared-config/node_modules/leaf-preset/package.json", """
+                { "name": "leaf-preset" }
+                """),
+            Map("/project/apps/app/node_modules/shared-config/node_modules/leaf-preset/tsconfig.json", """
+                { "compilerOptions": { "noEmit": true, "moduleResolution": "node16" } }
+                """),
+        ]);
+        ParsedTsConfigResult nested = ParseSource(childText, "/project/apps/app/tsconfig.json", nestedFs);
+        Equal(0, nested.Errors.Length, "nested package extends chain should succeed");
+        Equal(JsxEmit.ReactJSX, nested.CompilerOptions.Jsx, "package lookup searches ancestor node_modules");
+        Check(nested.CompilerOptions.Strict.IsTrue(), "nested package config applies strict");
+        Check(nested.CompilerOptions.NoEmit.IsTrue(), "nearest nested node_modules package is selected");
+        Equal(
+            ModuleResolutionKind.Node16,
+            nested.CompilerOptions.ModuleResolution,
+            "transitive package extends searches from the defining package directory");
+        Equal(ScriptTarget.ES2020, nested.CompilerOptions.Target, "middle package overrides its own extended target");
+        Equal(ModuleKind.ESNext, nested.CompilerOptions.Module, "middle package supplies module kind");
+    }
+
+    private static void TestPackageExtendsErrors()
+    {
+        const string missingText = "{ \"extends\": \"missing-config-package\" }";
+        ParsedTsConfigResult missing = ParseSource(
+            missingText,
+            "/project/tsconfig.json",
+            new TestFS([Map("/project/tsconfig.json", missingText)]));
+        Diagnostic missingDiagnostic = missing.Errors.Single(diagnostic => diagnostic.Code() == 6053);
+        Equal(
+            "/project/tsconfig.json",
+            missingDiagnostic.File()?.FileName.AsString(),
+            "missing package diagnostic keeps config file identity");
+        Equal("missing-config-package", missingDiagnostic.MessageArgs()?[0], "missing package argument");
+        Equal(
+            missingText.IndexOf("\"missing-config-package\"", StringComparison.Ordinal),
+            missingDiagnostic.Pos(),
+            "missing package diagnostic starts at the extends literal");
+        Equal(24, missingDiagnostic.Len(), "missing package diagnostic covers the quoted literal");
+
+        const string emptyText = "{ \"extends\": \"\" }";
+        ParsedTsConfigResult empty = ParseSource(
+            emptyText,
+            "/project/tsconfig.json",
+            new TestFS([Map("/project/tsconfig.json", emptyText)]));
+        Diagnostic emptyDiagnostic = empty.Errors.Single(diagnostic => diagnostic.Code() == 18051);
+        Equal("extends", emptyDiagnostic.MessageArgs()?[0], "empty package-name extends is rejected");
+        Equal(emptyText.IndexOf("\"\"", StringComparison.Ordinal), emptyDiagnostic.Pos(), "empty extends range");
+
+        const string continueText = "{ \"extends\": [\"missing-config-package\", \"present-preset\"] }";
+        var continueFs = new TestFS(
+        [
+            Map("/project/tsconfig.json", continueText),
+            Map("/project/node_modules/present-preset/package.json", """
+                { "name": "present-preset", "tsconfig": "base.json" }
+                """),
+            Map("/project/node_modules/present-preset/base.json", """
+                { "compilerOptions": { "strict": true } }
+                """),
+        ]);
+        ParsedTsConfigResult continued = ParseSource(continueText, "/project/tsconfig.json", continueFs);
+        Check(continued.Errors.Any(diagnostic => diagnostic.Code() == 6053), "missing array member reports TS6053");
+        Check(continued.CompilerOptions.Strict.IsTrue(), "later package member still merges after a missing member");
+        Equal(
+            "/project/node_modules/present-preset/base.json",
+            continued.ExtendedSourceFiles![0].AsString(),
+            "resolved array member is tracked");
+
+        const string cycleText = "{ \"extends\": \"cycle-a\" }";
+        var cycleFs = new TestFS(
+        [
+            Map("/project/tsconfig.json", cycleText),
+            Map("/project/node_modules/cycle-a/package.json", """
+                { "name": "cycle-a", "tsconfig": "configs/a.json" }
+                """),
+            Map("/project/node_modules/cycle-a/configs/a.json", """
+                { "extends": "cycle-b" }
+                """),
+            Map("/project/node_modules/cycle-b/package.json", """
+                { "name": "cycle-b", "tsconfig": "b.json" }
+                """),
+            Map("/project/node_modules/cycle-b/b.json", """
+                { "extends": "cycle-a" }
+                """),
+        ]);
+        ParsedTsConfigResult cycle = ParseSource(cycleText, "/project/tsconfig.json", cycleFs);
+        Diagnostic circularity = cycle.Errors.Single(diagnostic => diagnostic.Code() == 18000);
+        Equal(
+            "/project/node_modules/cycle-a/configs/a.json -> " +
+            "/project/node_modules/cycle-b/b.json -> " +
+            "/project/node_modules/cycle-a/configs/a.json",
+            circularity.MessageArgs()?[0],
+            "package cycle reports the canonical file chain");
+
+        const string invalidText = "{ \"extends\": \"invalid-preset\" }";
+        var invalidFs = new TestFS(
+        [
+            Map("/project/tsconfig.json", invalidText),
+            Map("/project/node_modules/invalid-preset/package.json", """
+                { "name": "invalid-preset", "tsconfig": "invalid.json" }
+                """),
+            Map("/project/node_modules/invalid-preset/invalid.json", """
+                { "compilerOptions": { "strict": 1 } }
+                """),
+        ]);
+        ParsedTsConfigResult invalid = ParseSource(invalidText, "/project/tsconfig.json", invalidFs);
+        Diagnostic strictError = invalid.Errors.Single(diagnostic => diagnostic.Code() == 5024);
+        Equal(
+            "/project/node_modules/invalid-preset/invalid.json",
+            strictError.File()?.FileName.AsString(),
+            "package config conversion diagnostic keeps package file identity");
+        Equal("strict", strictError.MessageArgs()?[0], "package config diagnostic option name");
+        Equal("boolean", strictError.MessageArgs()?[1], "package config diagnostic expected type");
+        Check(!invalid.CompilerOptions.Strict.IsTrue(), "invalid package option is not applied");
+
+        var rawFs = new TestFS(
+        [
+            Map("/project/node_modules/raw-preset/package.json", """
+                { "name": "raw-preset", "tsconfig": "base.json" }
+                """),
+            Map("/project/node_modules/raw-preset/base.json", """
+                { "compilerOptions": { "strict": true, "target": "es2020" } }
+                """),
+        ]);
+        ParsedTsConfigResult raw = TsConfigParser.ParseJsonConfigFileContentCore(
+            new Dictionary<string, object?> { ["extends"] = "raw-preset" },
+            new DefaultParseConfigHost(rawFs),
+            Dir("/project"),
+            File("/project/tsconfig.json"));
+        Equal(0, raw.Errors.Length, "raw JSON API also resolves package-name extends");
+        Check(raw.CompilerOptions.Strict.IsTrue(), "raw API package extends applies strict");
+        Equal(ScriptTarget.ES2020, raw.CompilerOptions.Target, "raw API package extends applies target");
+
+        ParsedTsConfigResult rawMissing = TsConfigParser.ParseJsonConfigFileContentCore(
+            new Dictionary<string, object?> { ["extends"] = "missing-raw-package" },
+            new DefaultParseConfigHost(new TestFS([])),
+            Dir("/project"),
+            File("/project/tsconfig.json"));
+        Diagnostic rawMissingDiagnostic = rawMissing.Errors.Single(diagnostic => diagnostic.Code() == 6053);
+        Check(rawMissingDiagnostic.File() is null, "raw API missing package diagnostic has no source file");
+        Equal("missing-raw-package", rawMissingDiagnostic.MessageArgs()?[0], "raw API missing package argument");
+    }
+
     private static void TestExtendedConfigEdgeCases()
     {
         var emptyFs = new TestFS(
@@ -456,11 +722,47 @@ internal static class Program
         Equal(ModuleKind.None, result.CompilerOptions.Module, "null module");
     }
 
+    private static void TestNullArraysAndPathReset()
+    {
+        const string nullArrays = """
+            {"compilerOptions":{"lib":[null],"rootDirs":[null]},"files":[null]}
+            """;
+        ParsedTsConfigResult arrays = ParseSource(
+            nullArrays,
+            "/project/tsconfig.json",
+            new TestFS([Map("/project/index.ts", string.Empty)]));
+        Equal(0, arrays.Errors.Length, "all-null array literals should parse without errors");
+        OrderedMap<string, object?> raw = RequireMap(arrays.Raw, "raw");
+        OrderedMap<string, object?> rawOptions = RequireMap(raw.GetOrZero("compilerOptions"), "raw options");
+        Equal(0, RequireArray(rawOptions.GetOrZero("lib"), "lib").Length, "all-null lib remains an empty array");
+        Equal(0, RequireArray(rawOptions.GetOrZero("rootDirs"), "rootDirs").Length, "all-null rootDirs remains an empty array");
+        Equal(0, RequireArray(raw.GetOrZero("files"), "files").Length, "all-null files remains an empty array");
+
+        const string childText = """
+            {"extends":"../base/tsconfig.json","compilerOptions":{"paths":null}}
+            """;
+        var pathsFs = new TestFS(
+        [
+            Map("/base/tsconfig.json", """
+                {"compilerOptions":{"paths":{"@/*":["src/*"]}}}
+                """),
+            Map("/project/tsconfig.json", childText),
+        ]);
+        ParsedTsConfigResult paths = ParseSource(childText, "/project/tsconfig.json", pathsFs);
+        Equal(0, paths.Errors.Length, "explicit null paths override should succeed");
+        Check(paths.CompilerOptions.Paths is null, "explicit null paths clears inherited mappings");
+        Equal(
+            "/base",
+            paths.CompilerOptions.PathsBasePath.AsString(),
+            "upstream retains the inherited paths base path on explicit null paths");
+    }
+
     private static void TestRawApiNormalization()
     {
         var input = new Dictionary<string, object?>
         {
             ["files"] = new string[] { "index.ts" },
+            ["customNumbers"] = new[] { 1, 2 },
             ["compilerOptions"] = new Dictionary<string, object?> { ["strict"] = true },
             ["customSetting"] = new Dictionary<string, object?> { ["enabled"] = true },
             ["compileOnSave"] = true,
@@ -474,8 +776,11 @@ internal static class Program
         Check(result.CompilerOptions.Strict.IsTrue(), "raw API strict option");
         Check(result.CompileOnSave, "raw API compileOnSave");
         OrderedMap<string, object?> raw = RequireMap(result.Raw, "raw");
-        Equal("compileOnSave|compilerOptions|customSetting|files", string.Join('|', raw.Entries().Select(entry => entry.Key)), "plain map keys are sorted by normalizeJsonValue");
+        Equal("compileOnSave|compilerOptions|customNumbers|customSetting|files", string.Join('|', raw.Entries().Select(entry => entry.Key)), "plain map keys are sorted by normalizeJsonValue");
         Equal(1, RequireArray(raw.GetOrZero("files"), "files").Length, "typed string array normalized");
+        object?[] customNumbers = RequireArray(raw.GetOrZero("customNumbers"), "customNumbers");
+        Equal(2, customNumbers.Length, "value-type array normalized to an object array");
+        Check(customNumbers[0] is int && (int)customNumbers[0]! == 1, "value-type array preserves element values");
         Check(raw.Has("customSetting"), "unknown root property preserved");
     }
 
