@@ -182,6 +182,11 @@ internal static class Cases
                     CaseSensitive = false,
                     FoldExisting = ["/home/repo/project/src"],
                     Desired = [Entry("/home/Repo/Project/Src/missing/a"), Entry("/home/repo/project/src/missing/b", true)],
+                    AllowedResolved =
+                    [
+                        [Entry("/home/Repo/Project/Src")],
+                        [Entry("/home/repo/project/src")],
+                    ],
                 },
             ],
             ReconcileCases =

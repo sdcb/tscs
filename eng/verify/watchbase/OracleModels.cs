@@ -124,6 +124,7 @@ internal sealed class DesiredCase
     public string[] Existing { get; set; } = [];
     public string[] FoldExisting { get; set; } = [];
     public BoolEntry[] Desired { get; set; } = [];
+    public BoolEntry[][]? AllowedResolved { get; set; }
 }
 
 internal sealed class DesiredResult

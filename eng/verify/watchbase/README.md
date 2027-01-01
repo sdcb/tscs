@@ -28,6 +28,12 @@ overlay view. The upstream tree is never modified. Differential cases cover:
   invalid-config retention/recovery, and global-scope expansion. Every rebuilt
   graph is compared with an independent full `ProgramGraphLoader` build.
 
+Go map iteration makes the retained original spelling non-unique only for the
+`case-insensitive-ancestor-dedup` desired-directory case. That case requires Go
+and C# to each match one of two literal singleton outcomes
+(`/home/Repo/Project/Src` or `/home/repo/project/src`). Every other Go
+differential sample remains exact JSON equality.
+
 Run only this verifier from the repository root:
 
 ```powershell

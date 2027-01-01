@@ -31,7 +31,7 @@ internal static class Program
             OracleOutput expected = await RunGoOracleAsync(upstreamInternal, oracleDirectory, input);
 
             RequireSame(expected.Fswatch, actual.Fswatch, "fswatch");
-            RequireSame(expected.WatchManager, actual.WatchManager, "watchmanager");
+            RequireSameWatchManager(expected.WatchManager, actual.WatchManager, input.DesiredCases);
             RequireSame(expected.Project, actual.Project, "project");
 
             CSharpOracle.RunDirectChecks();
@@ -74,6 +74,85 @@ internal static class Program
                 "Go: " + Shorten(expectedText) + Environment.NewLine +
                 "C#: " + Shorten(actualText));
         }
+    }
+
+    private static void RequireSameWatchManager(
+        WatchManagerOutput expected,
+        WatchManagerOutput actual,
+        DesiredCase[] desiredCases)
+    {
+        var allowedCases = desiredCases.Where(static testCase => testCase.AllowedResolved is not null).ToArray();
+        Require(
+            allowedCases.Length == 1 && allowedCases[0].Name == "case-insensitive-ancestor-dedup",
+            "Only the Go-unordered case-insensitive-ancestor-dedup case may use an allowed result set.");
+        Require(
+            expected.DesiredCases.Length == actual.DesiredCases.Length &&
+            expected.DesiredCases.Length == desiredCases.Length,
+            "Go differential desired-case count mismatch in watchmanager.");
+
+        for (int index = 0; index < desiredCases.Length; index++)
+        {
+            DesiredCase definition = desiredCases[index];
+            DesiredResult expectedResult = expected.DesiredCases[index];
+            DesiredResult actualResult = actual.DesiredCases[index];
+            Require(
+                expectedResult.Name == definition.Name && actualResult.Name == definition.Name,
+                $"Go differential desired-case name/order mismatch at index {index.ToString(CultureInfo.InvariantCulture)}.");
+            if (definition.AllowedResolved is null)
+            {
+                RequireSame(expectedResult, actualResult, $"watchmanager desired case {definition.Name}");
+            }
+            else
+            {
+                RequireAllowedDesiredResult(expectedResult, definition, "Go");
+                RequireAllowedDesiredResult(actualResult, definition, "C#");
+            }
+        }
+
+        var expectedRemaining = new WatchManagerOutput
+        {
+            DirSetCases = expected.DirSetCases,
+            ReconcileCases = expected.ReconcileCases,
+            AccumulatorCases = expected.AccumulatorCases,
+            IgnoreResults = expected.IgnoreResults,
+            CanWatchResults = expected.CanWatchResults,
+            RootLengths = expected.RootLengths,
+        };
+        var actualRemaining = new WatchManagerOutput
+        {
+            DirSetCases = actual.DirSetCases,
+            ReconcileCases = actual.ReconcileCases,
+            AccumulatorCases = actual.AccumulatorCases,
+            IgnoreResults = actual.IgnoreResults,
+            CanWatchResults = actual.CanWatchResults,
+            RootLengths = actual.RootLengths,
+        };
+        RequireSame(expectedRemaining, actualRemaining, "watchmanager non-desired results");
+    }
+
+    private static void RequireAllowedDesiredResult(
+        DesiredResult actual,
+        DesiredCase definition,
+        string origin)
+    {
+        string actualText = JsonSerializer.Serialize(actual, JsonOptions);
+        foreach (BoolEntry[] allowedResolved in definition.AllowedResolved!)
+        {
+            var allowedResult = new DesiredResult
+            {
+                Name = definition.Name,
+                Resolved = allowedResolved,
+            };
+            if (string.Equals(actualText, JsonSerializer.Serialize(allowedResult, JsonOptions), StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"{origin} desired case {definition.Name} did not match any strictly allowed result." + Environment.NewLine +
+            "Actual: " + Shorten(actualText) + Environment.NewLine +
+            "Allowed: " + Shorten(JsonSerializer.Serialize(definition.AllowedResolved, JsonOptions)));
     }
 
     private static string Shorten(string value)
