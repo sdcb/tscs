@@ -1,0 +1,15 @@
+{
+  "assemblyName": "MembersVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "core/scriptkind.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
