@@ -111,6 +111,295 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.Decorator, data);
     }
 
+    public Node NewEmptyStatement()
+    {
+        var data = new EmptyStatement();
+        return NewNode(Kind.EmptyStatement, data);
+    }
+
+    public Node NewIfStatement(Node? expression, Node? thenStatement, Node? elseStatement)
+    {
+        var data = new IfStatement();
+        data.Expression = expression;
+        data.ThenStatement = thenStatement;
+        data.ElseStatement = elseStatement;
+
+        return NewNode(Kind.IfStatement, data);
+    }
+
+    public Node NewDoStatement(Node? statement, Node? expression)
+    {
+        var data = new DoStatement();
+        data.Statement = statement;
+        data.Expression = expression;
+
+        return NewNode(Kind.DoStatement, data);
+    }
+
+    public Node NewWhileStatement(Node? expression, Node? statement)
+    {
+        var data = new WhileStatement();
+        data.Expression = expression;
+        data.Statement = statement;
+
+        return NewNode(Kind.WhileStatement, data);
+    }
+
+    public Node NewForStatement(Node? initializer, Node? condition, Node? incrementor, Node? statement)
+    {
+        var data = new ForStatement();
+        data.Initializer = initializer;
+        data.Condition = condition;
+        data.Incrementor = incrementor;
+        data.Statement = statement;
+
+        return NewNode(Kind.ForStatement, data);
+    }
+
+    public Node NewForInOrOfStatement(Kind kind, Node? awaitModifier, Node? initializer, Node? expression, Node? statement)
+    {
+        if (!(kind == Kind.ForInStatement || kind == Kind.ForOfStatement))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind), "Invalid node kind for ForInOrOfStatement");
+        }
+
+        var data = new ForInOrOfStatement();
+        data.AwaitModifier = awaitModifier;
+        data.Initializer = initializer;
+        data.Expression = expression;
+        data.Statement = statement;
+
+        return NewNode(kind, data);
+    }
+
+    public Node NewBreakStatement(Node? label)
+    {
+        var data = new BreakStatement();
+        data.Label = label;
+
+        return NewNode(Kind.BreakStatement, data);
+    }
+
+    public Node NewContinueStatement(Node? label)
+    {
+        var data = new ContinueStatement();
+        data.Label = label;
+
+        return NewNode(Kind.ContinueStatement, data);
+    }
+
+    public Node NewReturnStatement(Node? expression)
+    {
+        var data = new ReturnStatement();
+        data.Expression = expression;
+
+        return NewNode(Kind.ReturnStatement, data);
+    }
+
+    public Node NewWithStatement(Node? expression, Node? statement)
+    {
+        var data = new WithStatement();
+        data.Expression = expression;
+        data.Statement = statement;
+
+        return NewNode(Kind.WithStatement, data);
+    }
+
+    public Node NewSwitchStatement(Node? expression, Node? caseBlock)
+    {
+        var data = new SwitchStatement();
+        data.Expression = expression;
+        data.CaseBlock = caseBlock;
+
+        return NewNode(Kind.SwitchStatement, data);
+    }
+
+    public Node NewCaseBlock(NodeList? clauses)
+    {
+        var data = new CaseBlock();
+        data.Clauses = clauses;
+
+        return NewNode(Kind.CaseBlock, data);
+    }
+
+    public Node NewCaseClause(Node? expression, NodeList? statements)
+    {
+        var data = new CaseClause();
+        data.Expression = expression;
+        data.Statements = statements;
+
+        return NewNode(Kind.CaseClause, data);
+    }
+
+    public Node NewDefaultClause(NodeList? statements)
+    {
+        var data = new DefaultClause();
+        data.Statements = statements;
+
+        return NewNode(Kind.DefaultClause, data);
+    }
+
+    public Node NewThrowStatement(Node? expression)
+    {
+        var data = new ThrowStatement();
+        data.Expression = expression;
+
+        return NewNode(Kind.ThrowStatement, data);
+    }
+
+    public Node NewTryStatement(Node? tryBlock, Node? catchClause, Node? finallyBlock)
+    {
+        var data = new TryStatement();
+        data.TryBlock = tryBlock;
+        data.CatchClause = catchClause;
+        data.FinallyBlock = finallyBlock;
+
+        return NewNode(Kind.TryStatement, data);
+    }
+
+    public Node NewCatchClause(Node? variableDeclaration, Node? block)
+    {
+        var data = new CatchClause();
+        data.VariableDeclaration = variableDeclaration;
+        data.Block = block;
+
+        return NewNode(Kind.CatchClause, data);
+    }
+
+    public Node NewDebuggerStatement()
+    {
+        var data = new DebuggerStatement();
+        return NewNode(Kind.DebuggerStatement, data);
+    }
+
+    public Node NewLabeledStatement(Node? label, Node? statement)
+    {
+        var data = new LabeledStatement();
+        data.Label = label;
+        data.Statement = statement;
+
+        return NewNode(Kind.LabeledStatement, data);
+    }
+
+    public Node NewExpressionStatement(Node? expression)
+    {
+        var data = new ExpressionStatement();
+        data.Expression = expression;
+
+        return NewNode(Kind.ExpressionStatement, data);
+    }
+
+    public Node NewBlock(NodeList? statements, bool multiLine)
+    {
+        var data = new Block();
+        data.Statements = statements;
+        data.MultiLine = multiLine;
+
+        return NewNode(Kind.Block, data);
+    }
+
+    public Node NewVariableStatement(ModifierList? modifiers, Node? declarationList)
+    {
+        var data = new VariableStatement();
+        data.Modifiers = modifiers;
+        data.DeclarationList = declarationList;
+
+        return NewNode(Kind.VariableStatement, data);
+    }
+
+    public Node NewVariableDeclaration(Node? name, Node? exclamationToken, Node? typeNode, Node? initializer)
+    {
+        var data = new VariableDeclaration();
+        data.Name = name;
+        data.ExclamationToken = exclamationToken;
+        data.Type = typeNode;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.VariableDeclaration, data);
+    }
+
+    public Node NewVariableDeclarationList(NodeList? declarations, NodeFlags flags)
+    {
+        var data = new VariableDeclarationList();
+        data.Declarations = declarations;
+
+        var node = NewNode(Kind.VariableDeclarationList, data);
+        node.Flags = flags;
+        return node;
+    }
+
+    public Node NewBindingPattern(Kind kind, NodeList? elements)
+    {
+        if (!(kind == Kind.ObjectBindingPattern || kind == Kind.ArrayBindingPattern))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind), "Invalid node kind for BindingPattern");
+        }
+
+        var data = new BindingPattern();
+        data.Elements = elements;
+
+        return NewNode(kind, data);
+    }
+
+    public Node NewParameterDeclaration(ModifierList? modifiers, Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode, Node? initializer)
+    {
+        var data = new ParameterDeclaration();
+        data.Modifiers = modifiers;
+        data.DotDotDotToken = dotDotDotToken;
+        data.Name = name;
+        data.QuestionToken = questionToken;
+        data.Type = typeNode;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.Parameter, data);
+    }
+
+    public Node NewBindingElement(Node? dotDotDotToken, Node? propertyName, Node? name, Node? initializer)
+    {
+        var data = new BindingElement();
+        data.DotDotDotToken = dotDotDotToken;
+        data.PropertyName = propertyName;
+        data.Name = name;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.BindingElement, data);
+    }
+
+    public Node NewMissingDeclaration(ModifierList? modifiers)
+    {
+        var data = new MissingDeclaration();
+        data.Modifiers = modifiers;
+
+        return NewNode(Kind.MissingDeclaration, data);
+    }
+
+    public Node NewFunctionDeclaration(ModifierList? modifiers, Node? asteriskToken, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        var data = new FunctionDeclaration();
+        data.Modifiers = modifiers;
+        data.AsteriskToken = asteriskToken;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+        data.FullSignature = fullSignature;
+        data.Body = body;
+
+        return NewNode(Kind.FunctionDeclaration, data);
+    }
+
+    public Node NewClassDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
+    {
+        var data = new ClassDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.HeritageClauses = heritageClauses;
+        data.Members = members;
+
+        return NewNode(Kind.ClassDeclaration, data);
+    }
+
     public Node NewClassExpression(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
     {
         var data = new ClassExpression();
@@ -121,6 +410,319 @@ internal sealed partial class NodeFactory
         data.Members = members;
 
         return NewNode(Kind.ClassExpression, data);
+    }
+
+    public Node NewHeritageClause(Kind token, NodeList? types)
+    {
+        var data = new HeritageClause();
+        data.Token = token;
+        data.Types = types;
+
+        return NewNode(Kind.HeritageClause, data);
+    }
+
+    public Node NewInterfaceDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? heritageClauses, NodeList? members)
+    {
+        var data = new InterfaceDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.HeritageClauses = heritageClauses;
+        data.Members = members;
+
+        return NewNode(Kind.InterfaceDeclaration, data);
+    }
+
+    public Node NewTypeAliasDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, Node? typeNode)
+    {
+        var data = new TypeAliasDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.TypeAliasDeclaration, data);
+    }
+
+    public Node NewJSTypeAliasDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, Node? typeNode)
+    {
+        var data = new TypeAliasDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSTypeAliasDeclaration, data);
+    }
+
+    public Node NewEnumMember(Node? name, Node? initializer)
+    {
+        var data = new EnumMember();
+        data.Name = name;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.EnumMember, data);
+    }
+
+    public Node NewEnumDeclaration(ModifierList? modifiers, Node? name, NodeList? members)
+    {
+        var data = new EnumDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.Members = members;
+
+        return NewNode(Kind.EnumDeclaration, data);
+    }
+
+    public Node NewModuleBlock(NodeList? statements)
+    {
+        var data = new ModuleBlock();
+        data.Statements = statements;
+
+        return NewNode(Kind.ModuleBlock, data);
+    }
+
+    public Node NewNotEmittedStatement()
+    {
+        var data = new NotEmittedStatement();
+        return NewNode(Kind.NotEmittedStatement, data);
+    }
+
+    public Node NewNotEmittedTypeElement()
+    {
+        var data = new NotEmittedTypeElement();
+        return NewNode(Kind.NotEmittedTypeElement, data);
+    }
+
+    public Node NewImportDeclaration(ModifierList? modifiers, Node? importClause, Node? moduleSpecifier, Node? attributes)
+    {
+        var data = new ImportDeclaration();
+        data.Modifiers = modifiers;
+        data.ImportClause = importClause;
+        data.ModuleSpecifier = moduleSpecifier;
+        data.Attributes = attributes;
+
+        return NewNode(Kind.ImportDeclaration, data);
+    }
+
+    public Node NewJSImportDeclaration(ModifierList? modifiers, Node? importClause, Node? moduleSpecifier, Node? attributes)
+    {
+        var data = new ImportDeclaration();
+        data.Modifiers = modifiers;
+        data.ImportClause = importClause;
+        data.ModuleSpecifier = moduleSpecifier;
+        data.Attributes = attributes;
+
+        return NewNode(Kind.JSImportDeclaration, data);
+    }
+
+    public Node NewExternalModuleReference(Node? expression)
+    {
+        var data = new ExternalModuleReference();
+        data.Expression = expression;
+
+        return NewNode(Kind.ExternalModuleReference, data);
+    }
+
+    public Node NewNamespaceImport(Node? name)
+    {
+        var data = new NamespaceImport();
+        data.Name = name;
+
+        return NewNode(Kind.NamespaceImport, data);
+    }
+
+    public Node NewNamedImports(NodeList? elements)
+    {
+        var data = new NamedImports();
+        data.Elements = elements;
+
+        return NewNode(Kind.NamedImports, data);
+    }
+
+    public Node NewExportAssignment(ModifierList? modifiers, bool isExportEquals, Node? typeNode, Node? expression)
+    {
+        var data = new ExportAssignment();
+        data.Modifiers = modifiers;
+        data.IsExportEquals = isExportEquals;
+        data.Type = typeNode;
+        data.Expression = expression;
+
+        return NewNode(Kind.ExportAssignment, data);
+    }
+
+    public Node NewNamespaceExportDeclaration(ModifierList? modifiers, Node? name)
+    {
+        var data = new NamespaceExportDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+
+        return NewNode(Kind.NamespaceExportDeclaration, data);
+    }
+
+    public Node NewNamespaceExport(Node? name)
+    {
+        var data = new NamespaceExport();
+        data.Name = name;
+
+        return NewNode(Kind.NamespaceExport, data);
+    }
+
+    public Node NewNamedExports(NodeList? elements)
+    {
+        var data = new NamedExports();
+        data.Elements = elements;
+
+        return NewNode(Kind.NamedExports, data);
+    }
+
+    public Node NewExportSpecifier(bool isTypeOnly, Node? propertyName, Node? name)
+    {
+        var data = new ExportSpecifier();
+        data.IsTypeOnly = isTypeOnly;
+        data.PropertyName = propertyName;
+        data.Name = name;
+
+        return NewNode(Kind.ExportSpecifier, data);
+    }
+
+    public Node NewCallSignatureDeclaration(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new CallSignatureDeclaration();
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.CallSignature, data);
+    }
+
+    public Node NewConstructSignatureDeclaration(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new ConstructSignatureDeclaration();
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.ConstructSignature, data);
+    }
+
+    public Node NewConstructorDeclaration(ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        var data = new ConstructorDeclaration();
+        data.Modifiers = modifiers;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+        data.FullSignature = fullSignature;
+        data.Body = body;
+
+        return NewNode(Kind.Constructor, data);
+    }
+
+    public Node NewGetAccessorDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        var data = new GetAccessorDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+        data.FullSignature = fullSignature;
+        data.Body = body;
+
+        return NewNode(Kind.GetAccessor, data);
+    }
+
+    public Node NewSetAccessorDeclaration(ModifierList? modifiers, Node? name, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        var data = new SetAccessorDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+        data.FullSignature = fullSignature;
+        data.Body = body;
+
+        return NewNode(Kind.SetAccessor, data);
+    }
+
+    public Node NewIndexSignatureDeclaration(ModifierList? modifiers, NodeList? parameters, Node? typeNode)
+    {
+        var data = new IndexSignatureDeclaration();
+        data.Modifiers = modifiers;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.IndexSignature, data);
+    }
+
+    public Node NewMethodSignatureDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new MethodSignatureDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.PostfixToken = postfixToken;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.MethodSignature, data);
+    }
+
+    public Node NewMethodDeclaration(ModifierList? modifiers, Node? asteriskToken, Node? name, Node? postfixToken, NodeList? typeParameters, NodeList? parameters, Node? typeNode, Node? fullSignature, Node? body)
+    {
+        var data = new MethodDeclaration();
+        data.Modifiers = modifiers;
+        data.AsteriskToken = asteriskToken;
+        data.Name = name;
+        data.PostfixToken = postfixToken;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+        data.FullSignature = fullSignature;
+        data.Body = body;
+
+        return NewNode(Kind.MethodDeclaration, data);
+    }
+
+    public Node NewPropertySignatureDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
+    {
+        var data = new PropertySignatureDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.PostfixToken = postfixToken;
+        data.Type = typeNode;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.PropertySignature, data);
+    }
+
+    public Node NewPropertyDeclaration(ModifierList? modifiers, Node? name, Node? postfixToken, Node? typeNode, Node? initializer)
+    {
+        var data = new PropertyDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.PostfixToken = postfixToken;
+        data.Type = typeNode;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.PropertyDeclaration, data);
+    }
+
+    public Node NewSemicolonClassElement()
+    {
+        var data = new SemicolonClassElement();
+        return NewNode(Kind.SemicolonClassElement, data);
+    }
+
+    public Node NewClassStaticBlockDeclaration(ModifierList? modifiers, Node? body)
+    {
+        var data = new ClassStaticBlockDeclaration();
+        data.Modifiers = modifiers;
+        data.Body = body;
+
+        return NewNode(Kind.ClassStaticBlockDeclaration, data);
     }
 
     public Node NewOmittedExpression()
@@ -514,6 +1116,76 @@ internal sealed partial class NodeFactory
         return NewNode(kind, data);
     }
 
+    public Node NewUnionTypeNode(NodeList? types)
+    {
+        var data = new UnionTypeNode();
+        data.Types = types;
+
+        return NewNode(Kind.UnionType, data);
+    }
+
+    public Node NewIntersectionTypeNode(NodeList? types)
+    {
+        var data = new IntersectionTypeNode();
+        data.Types = types;
+
+        return NewNode(Kind.IntersectionType, data);
+    }
+
+    public Node NewConditionalTypeNode(Node? checkType, Node? extendsType, Node? trueType, Node? falseType)
+    {
+        var data = new ConditionalTypeNode();
+        data.CheckType = checkType;
+        data.ExtendsType = extendsType;
+        data.TrueType = trueType;
+        data.FalseType = falseType;
+
+        return NewNode(Kind.ConditionalType, data);
+    }
+
+    public Node NewTypeOperatorNode(Kind @operator, Node? typeNode)
+    {
+        var data = new TypeOperatorNode();
+        data.Operator = @operator;
+        data.Type = typeNode;
+
+        return NewNode(Kind.TypeOperator, data);
+    }
+
+    public Node NewInferTypeNode(Node? typeParameter)
+    {
+        var data = new InferTypeNode();
+        data.TypeParameter = typeParameter;
+
+        return NewNode(Kind.InferType, data);
+    }
+
+    public Node NewArrayTypeNode(Node? elementType)
+    {
+        var data = new ArrayTypeNode();
+        data.ElementType = elementType;
+
+        return NewNode(Kind.ArrayType, data);
+    }
+
+    public Node NewIndexedAccessTypeNode(Node? objectType, Node? indexType)
+    {
+        var data = new IndexedAccessTypeNode();
+        data.ObjectType = objectType;
+        data.IndexType = indexType;
+
+        return NewNode(Kind.IndexedAccessType, data);
+    }
+
+    public Node NewTypeReferenceNode(Node? typeName, NodeList? typeArguments)
+    {
+        var data = new TypeReferenceNode();
+        data.TypeName = typeName;
+        data.TypeArguments = typeArguments;
+
+        return NewNode(Kind.TypeReference, data);
+    }
+
     public Node NewExpressionWithTypeArguments(Node? expression, NodeList? typeArguments)
     {
         var data = new ExpressionWithTypeArguments();
@@ -521,6 +1193,143 @@ internal sealed partial class NodeFactory
         data.TypeArguments = typeArguments;
 
         return NewNode(Kind.ExpressionWithTypeArguments, data);
+    }
+
+    public Node NewLiteralTypeNode(Node? literal)
+    {
+        var data = new LiteralTypeNode();
+        data.Literal = literal;
+
+        return NewNode(Kind.LiteralType, data);
+    }
+
+    public Node NewThisTypeNode()
+    {
+        var data = new ThisTypeNode();
+        return NewNode(Kind.ThisType, data);
+    }
+
+    public Node NewTypePredicateNode(Node? assertsModifier, Node? parameterName, Node? typeNode)
+    {
+        var data = new TypePredicateNode();
+        data.AssertsModifier = assertsModifier;
+        data.ParameterName = parameterName;
+        data.Type = typeNode;
+
+        return NewNode(Kind.TypePredicate, data);
+    }
+
+    public Node NewImportAttribute(Node? name, Node? value)
+    {
+        var data = new ImportAttribute();
+        data.Name = name;
+        data.Value = value;
+
+        return NewNode(Kind.ImportAttribute, data);
+    }
+
+    public Node NewImportAttributes(Kind token, NodeList? attributes, bool multiLine)
+    {
+        var data = new ImportAttributes();
+        data.Token = token;
+        data.Attributes = attributes;
+        data.MultiLine = multiLine;
+
+        return NewNode(Kind.ImportAttributes, data);
+    }
+
+    public Node NewTypeQueryNode(Node? exprName, NodeList? typeArguments)
+    {
+        var data = new TypeQueryNode();
+        data.ExprName = exprName;
+        data.TypeArguments = typeArguments;
+
+        return NewNode(Kind.TypeQuery, data);
+    }
+
+    public Node NewMappedTypeNode(Node? readonlyToken, Node? typeParameter, Node? nameType, Node? questionToken, Node? typeNode, NodeList? members)
+    {
+        var data = new MappedTypeNode();
+        data.ReadonlyToken = readonlyToken;
+        data.TypeParameter = typeParameter;
+        data.NameType = nameType;
+        data.QuestionToken = questionToken;
+        data.Type = typeNode;
+        data.Members = members;
+
+        return NewNode(Kind.MappedType, data);
+    }
+
+    public Node NewTypeLiteralNode(NodeList? members)
+    {
+        var data = new TypeLiteralNode();
+        data.Members = members;
+
+        return NewNode(Kind.TypeLiteral, data);
+    }
+
+    public Node NewTupleTypeNode(NodeList? elements)
+    {
+        var data = new TupleTypeNode();
+        data.Elements = elements;
+
+        return NewNode(Kind.TupleType, data);
+    }
+
+    public Node NewNamedTupleMember(Node? dotDotDotToken, Node? name, Node? questionToken, Node? typeNode)
+    {
+        var data = new NamedTupleMember();
+        data.DotDotDotToken = dotDotDotToken;
+        data.Name = name;
+        data.QuestionToken = questionToken;
+        data.Type = typeNode;
+
+        return NewNode(Kind.NamedTupleMember, data);
+    }
+
+    public Node NewOptionalTypeNode(Node? typeNode)
+    {
+        var data = new OptionalTypeNode();
+        data.Type = typeNode;
+
+        return NewNode(Kind.OptionalType, data);
+    }
+
+    public Node NewRestTypeNode(Node? typeNode)
+    {
+        var data = new RestTypeNode();
+        data.Type = typeNode;
+
+        return NewNode(Kind.RestType, data);
+    }
+
+    public Node NewParenthesizedTypeNode(Node? typeNode)
+    {
+        var data = new ParenthesizedTypeNode();
+        data.Type = typeNode;
+
+        return NewNode(Kind.ParenthesizedType, data);
+    }
+
+    public Node NewFunctionTypeNode(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new FunctionTypeNode();
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.FunctionType, data);
+    }
+
+    public Node NewConstructorTypeNode(ModifierList? modifiers, NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new ConstructorTypeNode();
+        data.Modifiers = modifiers;
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.ConstructorType, data);
     }
 
     public Node NewTemplateHead(string text, string rawText, TokenFlags templateFlags)
@@ -559,6 +1368,24 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.TemplateTail, data);
     }
 
+    public Node NewTemplateLiteralTypeNode(Node? head, NodeList? templateSpans)
+    {
+        var data = new TemplateLiteralTypeNode();
+        data.Head = head;
+        data.TemplateSpans = templateSpans;
+
+        return NewNode(Kind.TemplateLiteralType, data);
+    }
+
+    public Node NewTemplateLiteralTypeSpan(Node? typeNode, Node? literal)
+    {
+        var data = new TemplateLiteralTypeSpan();
+        data.Type = typeNode;
+        data.Literal = literal;
+
+        return NewNode(Kind.TemplateLiteralTypeSpan, data);
+    }
+
     public Node NewSyntheticExpression(object? typeNode, bool isSpread, Node? tupleNameSource)
     {
         var data = new SyntheticExpression();
@@ -577,6 +1404,109 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.PartiallyEmittedExpression, data);
     }
 
+    public Node NewJsxElement(Node? openingElement, NodeList? children, Node? closingElement)
+    {
+        var data = new JsxElement();
+        data.OpeningElement = openingElement;
+        data.Children = children;
+        data.ClosingElement = closingElement;
+
+        return NewNode(Kind.JsxElement, data);
+    }
+
+    public Node NewJsxAttributes(NodeList? properties)
+    {
+        var data = new JsxAttributes();
+        data.Properties = properties;
+
+        return NewNode(Kind.JsxAttributes, data);
+    }
+
+    public Node NewJsxNamespacedName(Node? @namespace, Node? name)
+    {
+        var data = new JsxNamespacedName();
+        data.Namespace = @namespace;
+        data.Name = name;
+
+        return NewNode(Kind.JsxNamespacedName, data);
+    }
+
+    public Node NewJsxOpeningElement(Node? tagName, NodeList? typeArguments, Node? attributes)
+    {
+        var data = new JsxOpeningElement();
+        data.TagName = tagName;
+        data.TypeArguments = typeArguments;
+        data.Attributes = attributes;
+
+        return NewNode(Kind.JsxOpeningElement, data);
+    }
+
+    public Node NewJsxSelfClosingElement(Node? tagName, NodeList? typeArguments, Node? attributes)
+    {
+        var data = new JsxSelfClosingElement();
+        data.TagName = tagName;
+        data.TypeArguments = typeArguments;
+        data.Attributes = attributes;
+
+        return NewNode(Kind.JsxSelfClosingElement, data);
+    }
+
+    public Node NewJsxFragment(Node? openingFragment, NodeList? children, Node? closingFragment)
+    {
+        var data = new JsxFragment();
+        data.OpeningFragment = openingFragment;
+        data.Children = children;
+        data.ClosingFragment = closingFragment;
+
+        return NewNode(Kind.JsxFragment, data);
+    }
+
+    public Node NewJsxOpeningFragment()
+    {
+        var data = new JsxOpeningFragment();
+        return NewNode(Kind.JsxOpeningFragment, data);
+    }
+
+    public Node NewJsxClosingFragment()
+    {
+        var data = new JsxClosingFragment();
+        return NewNode(Kind.JsxClosingFragment, data);
+    }
+
+    public Node NewJsxAttribute(Node? name, Node? initializer)
+    {
+        var data = new JsxAttribute();
+        data.Name = name;
+        data.Initializer = initializer;
+
+        return NewNode(Kind.JsxAttribute, data);
+    }
+
+    public Node NewJsxSpreadAttribute(Node? expression)
+    {
+        var data = new JsxSpreadAttribute();
+        data.Expression = expression;
+
+        return NewNode(Kind.JsxSpreadAttribute, data);
+    }
+
+    public Node NewJsxClosingElement(Node? tagName)
+    {
+        var data = new JsxClosingElement();
+        data.TagName = tagName;
+
+        return NewNode(Kind.JsxClosingElement, data);
+    }
+
+    public Node NewJsxExpression(Node? dotDotDotToken, Node? expression)
+    {
+        var data = new JsxExpression();
+        data.DotDotDotToken = dotDotDotToken;
+        data.Expression = expression;
+
+        return NewNode(Kind.JsxExpression, data);
+    }
+
     public Node NewJsxText(string text, bool containsOnlyTriviaWhiteSpaces)
     {
         var data = new JsxText();
@@ -588,6 +1518,407 @@ internal sealed partial class NodeFactory
         return NewNode(Kind.JsxText, data);
     }
 
+    public Node NewSyntaxList(Node[]? children)
+    {
+        var data = new SyntaxList();
+        data.Children = children;
+
+        return NewNode(Kind.SyntaxList, data);
+    }
+
+    public Node NewJSDoc(NodeList? comment, NodeList? tags)
+    {
+        var data = new JSDoc();
+        data.Comment = comment;
+        data.Tags = tags;
+
+        return NewNode(Kind.JSDoc, data);
+    }
+
+    public Node NewJSDocTypeExpression(Node? typeNode)
+    {
+        var data = new JSDocTypeExpression();
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocTypeExpression, data);
+    }
+
+    public Node NewJSDocNonNullableType(Node? typeNode)
+    {
+        var data = new JSDocNonNullableType();
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocNonNullableType, data);
+    }
+
+    public Node NewJSDocNullableType(Node? typeNode)
+    {
+        var data = new JSDocNullableType();
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocNullableType, data);
+    }
+
+    public Node NewJSDocAllType()
+    {
+        var data = new JSDocAllType();
+        return NewNode(Kind.JSDocAllType, data);
+    }
+
+    public Node NewJSDocVariadicType(Node? typeNode)
+    {
+        var data = new JSDocVariadicType();
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocVariadicType, data);
+    }
+
+    public Node NewJSDocOptionalType(Node? typeNode)
+    {
+        var data = new JSDocOptionalType();
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocOptionalType, data);
+    }
+
+    public Node NewJSDocTypeTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocTypeTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocTypeTag, data);
+    }
+
+    public Node NewJSDocUnknownTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocUnknownTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocUnknownTag, data);
+    }
+
+    public Node NewJSDocTemplateTag(Node? tagName, Node? constraint, NodeList? typeParameters, NodeList? comment)
+    {
+        var data = new JSDocTemplateTag();
+        data.TagName = tagName;
+        data.Constraint = constraint;
+        data.TypeParameters = typeParameters;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocTemplateTag, data);
+    }
+
+    public Node NewJSDocReturnTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocReturnTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocReturnTag, data);
+    }
+
+    public Node NewJSDocPublicTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocPublicTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocPublicTag, data);
+    }
+
+    public Node NewJSDocPrivateTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocPrivateTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocPrivateTag, data);
+    }
+
+    public Node NewJSDocProtectedTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocProtectedTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocProtectedTag, data);
+    }
+
+    public Node NewJSDocReadonlyTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocReadonlyTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocReadonlyTag, data);
+    }
+
+    public Node NewJSDocOverrideTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocOverrideTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocOverrideTag, data);
+    }
+
+    public Node NewJSDocDeprecatedTag(Node? tagName, NodeList? comment)
+    {
+        var data = new JSDocDeprecatedTag();
+        data.TagName = tagName;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocDeprecatedTag, data);
+    }
+
+    public Node NewJSDocSeeTag(Node? tagName, Node? nameExpression, NodeList? comment)
+    {
+        var data = new JSDocSeeTag();
+        data.TagName = tagName;
+        data.NameExpression = nameExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocSeeTag, data);
+    }
+
+    public Node NewJSDocImplementsTag(Node? tagName, Node? className, NodeList? comment)
+    {
+        var data = new JSDocImplementsTag();
+        data.TagName = tagName;
+        data.ClassName = className;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocImplementsTag, data);
+    }
+
+    public Node NewJSDocAugmentsTag(Node? tagName, Node? className, NodeList? comment)
+    {
+        var data = new JSDocAugmentsTag();
+        data.TagName = tagName;
+        data.ClassName = className;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocAugmentsTag, data);
+    }
+
+    public Node NewJSDocSatisfiesTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocSatisfiesTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocSatisfiesTag, data);
+    }
+
+    public Node NewJSDocThrowsTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocThrowsTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocThrowsTag, data);
+    }
+
+    public Node NewJSDocThisTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocThisTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocThisTag, data);
+    }
+
+    public Node NewJSDocImportTag(Node? tagName, Node? importClause, Node? moduleSpecifier, Node? attributes, NodeList? comment)
+    {
+        var data = new JSDocImportTag();
+        data.TagName = tagName;
+        data.ImportClause = importClause;
+        data.ModuleSpecifier = moduleSpecifier;
+        data.Attributes = attributes;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocImportTag, data);
+    }
+
+    public Node NewJSDocCallbackTag(Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
+    {
+        var data = new JSDocCallbackTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Name = name;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocCallbackTag, data);
+    }
+
+    public Node NewJSDocOverloadTag(Node? tagName, Node? typeExpression, NodeList? comment)
+    {
+        var data = new JSDocOverloadTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocOverloadTag, data);
+    }
+
+    public Node NewJSDocTypedefTag(Node? tagName, Node? typeExpression, Node? name, NodeList? comment)
+    {
+        var data = new JSDocTypedefTag();
+        data.TagName = tagName;
+        data.TypeExpression = typeExpression;
+        data.Name = name;
+        data.Comment = comment;
+
+        return NewNode(Kind.JSDocTypedefTag, data);
+    }
+
+    public Node NewJSDocSignature(NodeList? typeParameters, NodeList? parameters, Node? typeNode)
+    {
+        var data = new JSDocSignature();
+        data.TypeParameters = typeParameters;
+        data.Parameters = parameters;
+        data.Type = typeNode;
+
+        return NewNode(Kind.JSDocSignature, data);
+    }
+
+    public Node NewJSDocNameReference(Node? name)
+    {
+        var data = new JSDocNameReference();
+        data.Name = name;
+
+        return NewNode(Kind.JSDocNameReference, data);
+    }
+
+    public Node NewModuleDeclaration(ModifierList? modifiers, Kind keyword, Node? name, Node? attributes, Node? body)
+    {
+        var data = new ModuleDeclaration();
+        data.Modifiers = modifiers;
+        data.Keyword = keyword;
+        data.Name = name;
+        data.Attributes = attributes;
+        data.Body = body;
+
+        return NewNode(Kind.ModuleDeclaration, data);
+    }
+
+    public Node NewImportEqualsDeclaration(ModifierList? modifiers, bool isTypeOnly, Node? name, Node? moduleReference)
+    {
+        var data = new ImportEqualsDeclaration();
+        data.Modifiers = modifiers;
+        data.IsTypeOnly = isTypeOnly;
+        data.Name = name;
+        data.ModuleReference = moduleReference;
+
+        return NewNode(Kind.ImportEqualsDeclaration, data);
+    }
+
+    public Node NewExportDeclaration(ModifierList? modifiers, bool isTypeOnly, Node? exportClause, Node? moduleSpecifier, Node? attributes)
+    {
+        var data = new ExportDeclaration();
+        data.Modifiers = modifiers;
+        data.IsTypeOnly = isTypeOnly;
+        data.ExportClause = exportClause;
+        data.ModuleSpecifier = moduleSpecifier;
+        data.Attributes = attributes;
+
+        return NewNode(Kind.ExportDeclaration, data);
+    }
+
+    public Node NewImportTypeNode(bool isTypeOf, Node? argument, Node? attributes, Node? qualifier, NodeList? typeArguments)
+    {
+        var data = new ImportTypeNode();
+        data.IsTypeOf = isTypeOf;
+        data.Argument = argument;
+        data.Attributes = attributes;
+        data.Qualifier = qualifier;
+        data.TypeArguments = typeArguments;
+
+        return NewNode(Kind.ImportType, data);
+    }
+
+    public Node NewImportClause(Kind phaseModifier, Node? name, Node? namedBindings)
+    {
+        var data = new ImportClause();
+        data.PhaseModifier = phaseModifier;
+        data.Name = name;
+        data.NamedBindings = namedBindings;
+
+        return NewNode(Kind.ImportClause, data);
+    }
+
+    public Node NewImportSpecifier(bool isTypeOnly, Node? propertyName, Node? name)
+    {
+        var data = new ImportSpecifier();
+        data.IsTypeOnly = isTypeOnly;
+        data.PropertyName = propertyName;
+        data.Name = name;
+
+        return NewNode(Kind.ImportSpecifier, data);
+    }
+
+    public Node NewJSDocText(string[]? text)
+    {
+        var data = new JSDocText();
+        data.Text = text;
+
+        IncrementTextCount();
+
+        return NewNode(Kind.JSDocText, data);
+    }
+
+    public Node NewJSDocLink(Node? name, string[]? text)
+    {
+        var data = new JSDocLink();
+        data.Name = name;
+        data.Text = text;
+
+        IncrementTextCount();
+
+        return NewNode(Kind.JSDocLink, data);
+    }
+
+    public Node NewJSDocLinkPlain(Node? name, string[]? text)
+    {
+        var data = new JSDocLinkPlain();
+        data.Name = name;
+        data.Text = text;
+
+        IncrementTextCount();
+
+        return NewNode(Kind.JSDocLinkPlain, data);
+    }
+
+    public Node NewJSDocLinkCode(Node? name, string[]? text)
+    {
+        var data = new JSDocLinkCode();
+        data.Name = name;
+        data.Text = text;
+
+        IncrementTextCount();
+
+        return NewNode(Kind.JSDocLinkCode, data);
+    }
+
+    public Node NewTypeParameterDeclaration(ModifierList? modifiers, Node? name, Node? constraint, Node? expression, Node? defaultType)
+    {
+        var data = new TypeParameterDeclaration();
+        data.Modifiers = modifiers;
+        data.Name = name;
+        data.Constraint = constraint;
+        data.Expression = expression;
+        data.DefaultType = defaultType;
+
+        return NewNode(Kind.TypeParameter, data);
+    }
+
     public Node NewSyntheticReferenceExpression(Node? expression, Node? thisArg)
     {
         var data = new SyntheticReferenceExpression();
@@ -595,5 +1926,32 @@ internal sealed partial class NodeFactory
         data.ThisArg = thisArg;
 
         return NewNode(Kind.SyntheticReferenceExpression, data);
+    }
+
+    public Node NewJSDocTypeLiteral(Node[]? jsdocPropertyTags, bool isArrayType)
+    {
+        var data = new JSDocTypeLiteral();
+        data.JSDocPropertyTags = jsdocPropertyTags;
+        data.IsArrayType = isArrayType;
+
+        return NewNode(Kind.JSDocTypeLiteral, data);
+    }
+
+    public Node NewJSDocParameterOrPropertyTag(Kind kind, Node? tagName, Node? name, bool isBracketed, Node? typeExpression, bool isNameFirst, NodeList? comment)
+    {
+        if (!(kind == Kind.JSDocParameterTag || kind == Kind.JSDocPropertyTag))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind), "Invalid node kind for JSDocParameterOrPropertyTag");
+        }
+
+        var data = new JSDocParameterOrPropertyTag();
+        data.TagName = tagName;
+        data.Name = name;
+        data.IsBracketed = isBracketed;
+        data.TypeExpression = typeExpression;
+        data.IsNameFirst = isNameFirst;
+        data.Comment = comment;
+
+        return NewNode(kind, data);
     }
 }

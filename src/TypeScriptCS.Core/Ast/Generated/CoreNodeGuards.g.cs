@@ -212,9 +212,324 @@ internal static partial class Ast
         return node.Kind == Kind.Decorator;
     }
 
+    internal static bool IsEmptyStatement(Node node)
+    {
+        return node.Kind == Kind.EmptyStatement;
+    }
+
+    internal static bool IsIfStatement(Node node)
+    {
+        return node.Kind == Kind.IfStatement;
+    }
+
+    internal static bool IsDoStatement(Node node)
+    {
+        return node.Kind == Kind.DoStatement;
+    }
+
+    internal static bool IsWhileStatement(Node node)
+    {
+        return node.Kind == Kind.WhileStatement;
+    }
+
+    internal static bool IsForStatement(Node node)
+    {
+        return node.Kind == Kind.ForStatement;
+    }
+
+    internal static bool IsForInStatement(Node node)
+    {
+        return node.Kind == Kind.ForInStatement;
+    }
+
+    internal static bool IsForOfStatement(Node node)
+    {
+        return node.Kind == Kind.ForOfStatement;
+    }
+
+    internal static bool IsBreakStatement(Node node)
+    {
+        return node.Kind == Kind.BreakStatement;
+    }
+
+    internal static bool IsContinueStatement(Node node)
+    {
+        return node.Kind == Kind.ContinueStatement;
+    }
+
+    internal static bool IsReturnStatement(Node node)
+    {
+        return node.Kind == Kind.ReturnStatement;
+    }
+
+    internal static bool IsWithStatement(Node node)
+    {
+        return node.Kind == Kind.WithStatement;
+    }
+
+    internal static bool IsSwitchStatement(Node node)
+    {
+        return node.Kind == Kind.SwitchStatement;
+    }
+
+    internal static bool IsCaseBlock(Node node)
+    {
+        return node.Kind == Kind.CaseBlock;
+    }
+
+    internal static bool IsCaseClause(Node node)
+    {
+        return node.Kind == Kind.CaseClause;
+    }
+
+    internal static bool IsDefaultClause(Node node)
+    {
+        return node.Kind == Kind.DefaultClause;
+    }
+
+    internal static bool IsThrowStatement(Node node)
+    {
+        return node.Kind == Kind.ThrowStatement;
+    }
+
+    internal static bool IsTryStatement(Node node)
+    {
+        return node.Kind == Kind.TryStatement;
+    }
+
+    internal static bool IsCatchClause(Node node)
+    {
+        return node.Kind == Kind.CatchClause;
+    }
+
+    internal static bool IsDebuggerStatement(Node node)
+    {
+        return node.Kind == Kind.DebuggerStatement;
+    }
+
+    internal static bool IsLabeledStatement(Node node)
+    {
+        return node.Kind == Kind.LabeledStatement;
+    }
+
+    internal static bool IsExpressionStatement(Node node)
+    {
+        return node.Kind == Kind.ExpressionStatement;
+    }
+
+    internal static bool IsBlock(Node node)
+    {
+        return node.Kind == Kind.Block;
+    }
+
+    internal static bool IsVariableStatement(Node node)
+    {
+        return node.Kind == Kind.VariableStatement;
+    }
+
+    internal static bool IsVariableDeclaration(Node node)
+    {
+        return node.Kind == Kind.VariableDeclaration;
+    }
+
+    internal static bool IsVariableDeclarationList(Node node)
+    {
+        return node.Kind == Kind.VariableDeclarationList;
+    }
+
+    internal static bool IsObjectBindingPattern(Node node)
+    {
+        return node.Kind == Kind.ObjectBindingPattern;
+    }
+
+    internal static bool IsArrayBindingPattern(Node node)
+    {
+        return node.Kind == Kind.ArrayBindingPattern;
+    }
+
+    internal static bool IsParameterDeclaration(Node node)
+    {
+        return node.Kind == Kind.Parameter;
+    }
+
+    internal static bool IsBindingElement(Node node)
+    {
+        return node.Kind == Kind.BindingElement;
+    }
+
+    internal static bool IsMissingDeclaration(Node node)
+    {
+        return node.Kind == Kind.MissingDeclaration;
+    }
+
+    internal static bool IsFunctionDeclaration(Node node)
+    {
+        return node.Kind == Kind.FunctionDeclaration;
+    }
+
+    internal static bool IsClassDeclaration(Node node)
+    {
+        return node.Kind == Kind.ClassDeclaration;
+    }
+
     internal static bool IsClassExpression(Node node)
     {
         return node.Kind == Kind.ClassExpression;
+    }
+
+    internal static bool IsHeritageClause(Node node)
+    {
+        return node.Kind == Kind.HeritageClause;
+    }
+
+    internal static bool IsInterfaceDeclaration(Node node)
+    {
+        return node.Kind == Kind.InterfaceDeclaration;
+    }
+
+    internal static bool IsTypeAliasDeclaration(Node node)
+    {
+        return node.Kind == Kind.TypeAliasDeclaration;
+    }
+
+    internal static bool IsJSTypeAliasDeclaration(Node node)
+    {
+        return node.Kind == Kind.JSTypeAliasDeclaration;
+    }
+
+    internal static bool IsEnumMember(Node node)
+    {
+        return node.Kind == Kind.EnumMember;
+    }
+
+    internal static bool IsEnumDeclaration(Node node)
+    {
+        return node.Kind == Kind.EnumDeclaration;
+    }
+
+    internal static bool IsModuleBlock(Node node)
+    {
+        return node.Kind == Kind.ModuleBlock;
+    }
+
+    internal static bool IsNotEmittedStatement(Node node)
+    {
+        return node.Kind == Kind.NotEmittedStatement;
+    }
+
+    internal static bool IsNotEmittedTypeElement(Node node)
+    {
+        return node.Kind == Kind.NotEmittedTypeElement;
+    }
+
+    internal static bool IsImportDeclaration(Node node)
+    {
+        return node.Kind == Kind.ImportDeclaration;
+    }
+
+    internal static bool IsJSImportDeclaration(Node node)
+    {
+        return node.Kind == Kind.JSImportDeclaration;
+    }
+
+    internal static bool IsExternalModuleReference(Node node)
+    {
+        return node.Kind == Kind.ExternalModuleReference;
+    }
+
+    internal static bool IsNamespaceImport(Node node)
+    {
+        return node.Kind == Kind.NamespaceImport;
+    }
+
+    internal static bool IsNamedImports(Node node)
+    {
+        return node.Kind == Kind.NamedImports;
+    }
+
+    internal static bool IsExportAssignment(Node node)
+    {
+        return node.Kind == Kind.ExportAssignment;
+    }
+
+    internal static bool IsNamespaceExportDeclaration(Node node)
+    {
+        return node.Kind == Kind.NamespaceExportDeclaration;
+    }
+
+    internal static bool IsNamespaceExport(Node node)
+    {
+        return node.Kind == Kind.NamespaceExport;
+    }
+
+    internal static bool IsNamedExports(Node node)
+    {
+        return node.Kind == Kind.NamedExports;
+    }
+
+    internal static bool IsExportSpecifier(Node node)
+    {
+        return node.Kind == Kind.ExportSpecifier;
+    }
+
+    internal static bool IsCallSignatureDeclaration(Node node)
+    {
+        return node.Kind == Kind.CallSignature;
+    }
+
+    internal static bool IsConstructSignatureDeclaration(Node node)
+    {
+        return node.Kind == Kind.ConstructSignature;
+    }
+
+    internal static bool IsConstructorDeclaration(Node node)
+    {
+        return node.Kind == Kind.Constructor;
+    }
+
+    internal static bool IsGetAccessorDeclaration(Node node)
+    {
+        return node.Kind == Kind.GetAccessor;
+    }
+
+    internal static bool IsSetAccessorDeclaration(Node node)
+    {
+        return node.Kind == Kind.SetAccessor;
+    }
+
+    internal static bool IsIndexSignatureDeclaration(Node node)
+    {
+        return node.Kind == Kind.IndexSignature;
+    }
+
+    internal static bool IsMethodSignatureDeclaration(Node node)
+    {
+        return node.Kind == Kind.MethodSignature;
+    }
+
+    internal static bool IsMethodDeclaration(Node node)
+    {
+        return node.Kind == Kind.MethodDeclaration;
+    }
+
+    internal static bool IsPropertySignatureDeclaration(Node node)
+    {
+        return node.Kind == Kind.PropertySignature;
+    }
+
+    internal static bool IsPropertyDeclaration(Node node)
+    {
+        return node.Kind == Kind.PropertyDeclaration;
+    }
+
+    internal static bool IsSemicolonClassElement(Node node)
+    {
+        return node.Kind == Kind.SemicolonClassElement;
+    }
+
+    internal static bool IsClassStaticBlockDeclaration(Node node)
+    {
+        return node.Kind == Kind.ClassStaticBlockDeclaration;
     }
 
     internal static bool IsOmittedExpression(Node node)
@@ -435,9 +750,124 @@ internal static partial class Ast
         }
     }
 
+    internal static bool IsUnionTypeNode(Node node)
+    {
+        return node.Kind == Kind.UnionType;
+    }
+
+    internal static bool IsIntersectionTypeNode(Node node)
+    {
+        return node.Kind == Kind.IntersectionType;
+    }
+
+    internal static bool IsConditionalTypeNode(Node node)
+    {
+        return node.Kind == Kind.ConditionalType;
+    }
+
+    internal static bool IsTypeOperatorNode(Node node)
+    {
+        return node.Kind == Kind.TypeOperator;
+    }
+
+    internal static bool IsInferTypeNode(Node node)
+    {
+        return node.Kind == Kind.InferType;
+    }
+
+    internal static bool IsArrayTypeNode(Node node)
+    {
+        return node.Kind == Kind.ArrayType;
+    }
+
+    internal static bool IsIndexedAccessTypeNode(Node node)
+    {
+        return node.Kind == Kind.IndexedAccessType;
+    }
+
+    internal static bool IsTypeReferenceNode(Node node)
+    {
+        return node.Kind == Kind.TypeReference;
+    }
+
     internal static bool IsExpressionWithTypeArguments(Node node)
     {
         return node.Kind == Kind.ExpressionWithTypeArguments;
+    }
+
+    internal static bool IsLiteralTypeNode(Node node)
+    {
+        return node.Kind == Kind.LiteralType;
+    }
+
+    internal static bool IsThisTypeNode(Node node)
+    {
+        return node.Kind == Kind.ThisType;
+    }
+
+    internal static bool IsTypePredicateNode(Node node)
+    {
+        return node.Kind == Kind.TypePredicate;
+    }
+
+    internal static bool IsImportAttribute(Node node)
+    {
+        return node.Kind == Kind.ImportAttribute;
+    }
+
+    internal static bool IsImportAttributes(Node node)
+    {
+        return node.Kind == Kind.ImportAttributes;
+    }
+
+    internal static bool IsTypeQueryNode(Node node)
+    {
+        return node.Kind == Kind.TypeQuery;
+    }
+
+    internal static bool IsMappedTypeNode(Node node)
+    {
+        return node.Kind == Kind.MappedType;
+    }
+
+    internal static bool IsTypeLiteralNode(Node node)
+    {
+        return node.Kind == Kind.TypeLiteral;
+    }
+
+    internal static bool IsTupleTypeNode(Node node)
+    {
+        return node.Kind == Kind.TupleType;
+    }
+
+    internal static bool IsNamedTupleMember(Node node)
+    {
+        return node.Kind == Kind.NamedTupleMember;
+    }
+
+    internal static bool IsOptionalTypeNode(Node node)
+    {
+        return node.Kind == Kind.OptionalType;
+    }
+
+    internal static bool IsRestTypeNode(Node node)
+    {
+        return node.Kind == Kind.RestType;
+    }
+
+    internal static bool IsParenthesizedTypeNode(Node node)
+    {
+        return node.Kind == Kind.ParenthesizedType;
+    }
+
+    internal static bool IsFunctionTypeNode(Node node)
+    {
+        return node.Kind == Kind.FunctionType;
+    }
+
+    internal static bool IsConstructorTypeNode(Node node)
+    {
+        return node.Kind == Kind.ConstructorType;
     }
 
     internal static bool IsTemplateHead(Node node)
@@ -455,6 +885,16 @@ internal static partial class Ast
         return node.Kind == Kind.TemplateTail;
     }
 
+    internal static bool IsTemplateLiteralTypeNode(Node node)
+    {
+        return node.Kind == Kind.TemplateLiteralType;
+    }
+
+    internal static bool IsTemplateLiteralTypeSpan(Node node)
+    {
+        return node.Kind == Kind.TemplateLiteralTypeSpan;
+    }
+
     internal static bool IsSyntheticExpression(Node node)
     {
         return node.Kind == Kind.SyntheticExpression;
@@ -465,13 +905,293 @@ internal static partial class Ast
         return node.Kind == Kind.PartiallyEmittedExpression;
     }
 
+    internal static bool IsJsxElement(Node node)
+    {
+        return node.Kind == Kind.JsxElement;
+    }
+
+    internal static bool IsJsxAttributes(Node node)
+    {
+        return node.Kind == Kind.JsxAttributes;
+    }
+
+    internal static bool IsJsxNamespacedName(Node node)
+    {
+        return node.Kind == Kind.JsxNamespacedName;
+    }
+
+    internal static bool IsJsxOpeningElement(Node node)
+    {
+        return node.Kind == Kind.JsxOpeningElement;
+    }
+
+    internal static bool IsJsxSelfClosingElement(Node node)
+    {
+        return node.Kind == Kind.JsxSelfClosingElement;
+    }
+
+    internal static bool IsJsxFragment(Node node)
+    {
+        return node.Kind == Kind.JsxFragment;
+    }
+
+    internal static bool IsJsxOpeningFragment(Node node)
+    {
+        return node.Kind == Kind.JsxOpeningFragment;
+    }
+
+    internal static bool IsJsxClosingFragment(Node node)
+    {
+        return node.Kind == Kind.JsxClosingFragment;
+    }
+
+    internal static bool IsJsxAttribute(Node node)
+    {
+        return node.Kind == Kind.JsxAttribute;
+    }
+
+    internal static bool IsJsxSpreadAttribute(Node node)
+    {
+        return node.Kind == Kind.JsxSpreadAttribute;
+    }
+
+    internal static bool IsJsxClosingElement(Node node)
+    {
+        return node.Kind == Kind.JsxClosingElement;
+    }
+
+    internal static bool IsJsxExpression(Node node)
+    {
+        return node.Kind == Kind.JsxExpression;
+    }
+
     internal static bool IsJsxText(Node node)
     {
         return node.Kind == Kind.JsxText;
     }
 
+    internal static bool IsSyntaxList(Node node)
+    {
+        return node.Kind == Kind.SyntaxList;
+    }
+
+    internal static bool IsJSDoc(Node node)
+    {
+        return node.Kind == Kind.JSDoc;
+    }
+
+    internal static bool IsJSDocTypeExpression(Node node)
+    {
+        return node.Kind == Kind.JSDocTypeExpression;
+    }
+
+    internal static bool IsJSDocNonNullableType(Node node)
+    {
+        return node.Kind == Kind.JSDocNonNullableType;
+    }
+
+    internal static bool IsJSDocNullableType(Node node)
+    {
+        return node.Kind == Kind.JSDocNullableType;
+    }
+
+    internal static bool IsJSDocAllType(Node node)
+    {
+        return node.Kind == Kind.JSDocAllType;
+    }
+
+    internal static bool IsJSDocVariadicType(Node node)
+    {
+        return node.Kind == Kind.JSDocVariadicType;
+    }
+
+    internal static bool IsJSDocOptionalType(Node node)
+    {
+        return node.Kind == Kind.JSDocOptionalType;
+    }
+
+    internal static bool IsJSDocTypeTag(Node node)
+    {
+        return node.Kind == Kind.JSDocTypeTag;
+    }
+
+    internal static bool IsJSDocUnknownTag(Node node)
+    {
+        return node.Kind == Kind.JSDocUnknownTag;
+    }
+
+    internal static bool IsJSDocTemplateTag(Node node)
+    {
+        return node.Kind == Kind.JSDocTemplateTag;
+    }
+
+    internal static bool IsJSDocReturnTag(Node node)
+    {
+        return node.Kind == Kind.JSDocReturnTag;
+    }
+
+    internal static bool IsJSDocPublicTag(Node node)
+    {
+        return node.Kind == Kind.JSDocPublicTag;
+    }
+
+    internal static bool IsJSDocPrivateTag(Node node)
+    {
+        return node.Kind == Kind.JSDocPrivateTag;
+    }
+
+    internal static bool IsJSDocProtectedTag(Node node)
+    {
+        return node.Kind == Kind.JSDocProtectedTag;
+    }
+
+    internal static bool IsJSDocReadonlyTag(Node node)
+    {
+        return node.Kind == Kind.JSDocReadonlyTag;
+    }
+
+    internal static bool IsJSDocOverrideTag(Node node)
+    {
+        return node.Kind == Kind.JSDocOverrideTag;
+    }
+
+    internal static bool IsJSDocDeprecatedTag(Node node)
+    {
+        return node.Kind == Kind.JSDocDeprecatedTag;
+    }
+
+    internal static bool IsJSDocSeeTag(Node node)
+    {
+        return node.Kind == Kind.JSDocSeeTag;
+    }
+
+    internal static bool IsJSDocImplementsTag(Node node)
+    {
+        return node.Kind == Kind.JSDocImplementsTag;
+    }
+
+    internal static bool IsJSDocAugmentsTag(Node node)
+    {
+        return node.Kind == Kind.JSDocAugmentsTag;
+    }
+
+    internal static bool IsJSDocSatisfiesTag(Node node)
+    {
+        return node.Kind == Kind.JSDocSatisfiesTag;
+    }
+
+    internal static bool IsJSDocThrowsTag(Node node)
+    {
+        return node.Kind == Kind.JSDocThrowsTag;
+    }
+
+    internal static bool IsJSDocThisTag(Node node)
+    {
+        return node.Kind == Kind.JSDocThisTag;
+    }
+
+    internal static bool IsJSDocImportTag(Node node)
+    {
+        return node.Kind == Kind.JSDocImportTag;
+    }
+
+    internal static bool IsJSDocCallbackTag(Node node)
+    {
+        return node.Kind == Kind.JSDocCallbackTag;
+    }
+
+    internal static bool IsJSDocOverloadTag(Node node)
+    {
+        return node.Kind == Kind.JSDocOverloadTag;
+    }
+
+    internal static bool IsJSDocTypedefTag(Node node)
+    {
+        return node.Kind == Kind.JSDocTypedefTag;
+    }
+
+    internal static bool IsJSDocSignature(Node node)
+    {
+        return node.Kind == Kind.JSDocSignature;
+    }
+
+    internal static bool IsJSDocNameReference(Node node)
+    {
+        return node.Kind == Kind.JSDocNameReference;
+    }
+
+    internal static bool IsModuleDeclaration(Node node)
+    {
+        return node.Kind == Kind.ModuleDeclaration;
+    }
+
+    internal static bool IsImportEqualsDeclaration(Node node)
+    {
+        return node.Kind == Kind.ImportEqualsDeclaration;
+    }
+
+    internal static bool IsExportDeclaration(Node node)
+    {
+        return node.Kind == Kind.ExportDeclaration;
+    }
+
+    internal static bool IsImportTypeNode(Node node)
+    {
+        return node.Kind == Kind.ImportType;
+    }
+
+    internal static bool IsImportClause(Node node)
+    {
+        return node.Kind == Kind.ImportClause;
+    }
+
+    internal static bool IsImportSpecifier(Node node)
+    {
+        return node.Kind == Kind.ImportSpecifier;
+    }
+
+    internal static bool IsJSDocText(Node node)
+    {
+        return node.Kind == Kind.JSDocText;
+    }
+
+    internal static bool IsJSDocLink(Node node)
+    {
+        return node.Kind == Kind.JSDocLink;
+    }
+
+    internal static bool IsJSDocLinkPlain(Node node)
+    {
+        return node.Kind == Kind.JSDocLinkPlain;
+    }
+
+    internal static bool IsJSDocLinkCode(Node node)
+    {
+        return node.Kind == Kind.JSDocLinkCode;
+    }
+
+    internal static bool IsTypeParameterDeclaration(Node node)
+    {
+        return node.Kind == Kind.TypeParameter;
+    }
+
     internal static bool IsSyntheticReferenceExpression(Node node)
     {
         return node.Kind == Kind.SyntheticReferenceExpression;
+    }
+
+    internal static bool IsJSDocTypeLiteral(Node node)
+    {
+        return node.Kind == Kind.JSDocTypeLiteral;
+    }
+
+    internal static bool IsJSDocParameterTag(Node node)
+    {
+        return node.Kind == Kind.JSDocParameterTag;
+    }
+
+    internal static bool IsJSDocPropertyTag(Node node)
+    {
+        return node.Kind == Kind.JSDocPropertyTag;
     }
 }

@@ -16,59 +16,38 @@ internal static class CSharpNodeEmitter
 
     private static readonly string[] ParserCoreNodeNames =
     [
-        "Token",
-        "Identifier",
-        "PrivateIdentifier",
-        "QualifiedName",
-        "ComputedPropertyName",
-        "Decorator",
-        "KeywordExpression",
-        "KeywordTypeNode",
-        "StringLiteral",
-        "NumericLiteral",
-        "BigIntLiteral",
-        "RegularExpressionLiteral",
-        "NoSubstitutionTemplateLiteral",
-        "TemplateHead",
-        "TemplateMiddle",
-        "TemplateTail",
-        "JsxText",
-        "OmittedExpression",
-        "BinaryExpression",
-        "PrefixUnaryExpression",
-        "PostfixUnaryExpression",
-        "YieldExpression",
-        "ArrowFunction",
-        "FunctionExpression",
-        "AsExpression",
-        "SatisfiesExpression",
-        "ConditionalExpression",
-        "PropertyAccessExpression",
-        "ElementAccessExpression",
-        "CallExpression",
-        "NewExpression",
-        "MetaProperty",
-        "NonNullExpression",
-        "SpreadElement",
-        "TemplateExpression",
-        "TemplateSpan",
-        "TaggedTemplateExpression",
-        "ParenthesizedExpression",
-        "ArrayLiteralExpression",
-        "ObjectLiteralExpression",
-        "SpreadAssignment",
-        "PropertyAssignment",
-        "ShorthandPropertyAssignment",
-        "DeleteExpression",
-        "TypeOfExpression",
-        "VoidExpression",
-        "AwaitExpression",
-        "TypeAssertion",
-        "ExpressionWithTypeArguments",
-        "ClassExpression",
-        "SyntheticExpression",
-        "PartiallyEmittedExpression",
-        "SyntheticReferenceExpression",
+        "Token", "Identifier", "PrivateIdentifier", "QualifiedName", "ComputedPropertyName", "Decorator",
+        "EmptyStatement", "IfStatement", "DoStatement", "WhileStatement", "ForStatement", "ForInOrOfStatement",
+        "BreakStatement", "ContinueStatement", "ReturnStatement", "WithStatement", "SwitchStatement", "CaseBlock",
+        "CaseClause", "DefaultClause", "ThrowStatement", "TryStatement", "CatchClause", "DebuggerStatement",
+        "LabeledStatement", "ExpressionStatement", "Block", "VariableStatement", "VariableDeclaration", "VariableDeclarationList",
+        "BindingPattern", "ParameterDeclaration", "BindingElement", "MissingDeclaration", "FunctionDeclaration", "ClassDeclaration",
+        "ClassExpression", "HeritageClause", "InterfaceDeclaration", "TypeAliasDeclaration", "EnumMember", "EnumDeclaration",
+        "ModuleBlock", "NotEmittedStatement", "NotEmittedTypeElement", "ImportDeclaration", "ExternalModuleReference", "NamespaceImport",
+        "NamedImports", "ExportAssignment", "NamespaceExportDeclaration", "NamespaceExport", "NamedExports", "ExportSpecifier",
+        "CallSignatureDeclaration", "ConstructSignatureDeclaration", "ConstructorDeclaration", "GetAccessorDeclaration", "SetAccessorDeclaration", "IndexSignatureDeclaration",
+        "MethodSignatureDeclaration", "MethodDeclaration", "PropertySignatureDeclaration", "PropertyDeclaration", "SemicolonClassElement", "ClassStaticBlockDeclaration",
+        "OmittedExpression", "KeywordExpression", "StringLiteral", "NumericLiteral", "BigIntLiteral", "RegularExpressionLiteral",
+        "NoSubstitutionTemplateLiteral", "BinaryExpression", "PrefixUnaryExpression", "PostfixUnaryExpression", "YieldExpression", "ArrowFunction",
+        "FunctionExpression", "AsExpression", "SatisfiesExpression", "ConditionalExpression", "PropertyAccessExpression", "ElementAccessExpression",
+        "CallExpression", "NewExpression", "MetaProperty", "NonNullExpression", "SpreadElement", "TemplateExpression",
+        "TemplateSpan", "TaggedTemplateExpression", "ParenthesizedExpression", "ArrayLiteralExpression", "ObjectLiteralExpression", "SpreadAssignment",
+        "PropertyAssignment", "ShorthandPropertyAssignment", "DeleteExpression", "TypeOfExpression", "VoidExpression", "AwaitExpression",
+        "TypeAssertion", "KeywordTypeNode", "UnionTypeNode", "IntersectionTypeNode", "ConditionalTypeNode", "TypeOperatorNode",
+        "InferTypeNode", "ArrayTypeNode", "IndexedAccessTypeNode", "TypeReferenceNode", "ExpressionWithTypeArguments", "LiteralTypeNode",
+        "ThisTypeNode", "TypePredicateNode", "ImportAttribute", "ImportAttributes", "TypeQueryNode", "MappedTypeNode",
+        "TypeLiteralNode", "TupleTypeNode", "NamedTupleMember", "OptionalTypeNode", "RestTypeNode", "ParenthesizedTypeNode",
+        "FunctionTypeNode", "ConstructorTypeNode", "TemplateHead", "TemplateMiddle", "TemplateTail", "TemplateLiteralTypeNode",
+        "TemplateLiteralTypeSpan", "SyntheticExpression", "PartiallyEmittedExpression", "JsxElement", "JsxAttributes", "JsxNamespacedName",
+        "JsxOpeningElement", "JsxSelfClosingElement", "JsxFragment", "JsxOpeningFragment", "JsxClosingFragment", "JsxAttribute",
+        "JsxSpreadAttribute", "JsxClosingElement", "JsxExpression", "JsxText", "SyntaxList", "JSDoc",
+        "JSDocTypeExpression", "JSDocNonNullableType", "JSDocNullableType", "JSDocAllType", "JSDocVariadicType", "JSDocOptionalType",
+        "JSDocTypeTag", "JSDocUnknownTag", "JSDocTemplateTag", "JSDocReturnTag", "JSDocPublicTag", "JSDocPrivateTag",
+        "JSDocProtectedTag", "JSDocReadonlyTag", "JSDocOverrideTag", "JSDocDeprecatedTag", "JSDocSeeTag", "JSDocImplementsTag",
+        "JSDocAugmentsTag", "JSDocSatisfiesTag", "JSDocThrowsTag", "JSDocThisTag", "JSDocImportTag", "JSDocCallbackTag",
+        "JSDocOverloadTag", "JSDocTypedefTag", "JSDocSignature", "JSDocNameReference", "ModuleDeclaration", "ImportEqualsDeclaration",
+        "ExportDeclaration", "ImportTypeNode", "ImportClause", "ImportSpecifier", "JSDocText", "JSDocLink",
+        "JSDocLinkPlain", "JSDocLinkCode", "TypeParameterDeclaration", "SyntheticReferenceExpression", "JSDocTypeLiteral", "JSDocParameterOrPropertyTag",
     ];
 
     private static readonly HashSet<string> CSharpKeywords = new(StringComparer.Ordinal)
@@ -104,8 +83,8 @@ internal static class CSharpNodeEmitter
             throw new GeneratorException($"Unknown node batch '{batch}'. Expected '{ParserCoreBatch}'.");
         }
 
-        var context = new EmitContext(schema);
         var selectedNames = ParserCoreNodeNames.ToHashSet(StringComparer.Ordinal);
+        var context = new EmitContext(schema, selectedNames);
         var nodes = schema.Nodes.Where(node => selectedNames.Contains(node.Name)).ToList();
         var foundNames = nodes.Select(node => node.Name).ToHashSet(StringComparer.Ordinal);
         var missing = ParserCoreNodeNames.Where(name => !foundNames.Contains(name)).ToList();
@@ -227,11 +206,20 @@ internal static class CSharpNodeEmitter
 
             if (node.DelegatedChildren is not null)
             {
-                throw new GeneratorException(
-                    $"Node '{node.Name}' uses hand-written child traversal '{node.DelegatedChildren}', which is outside batch '{batch}'.");
-            }
+                if (node.DelegatedChildren != "forEachChild_JSDocParameterOrPropertyTag")
+                {
+                    throw new GeneratorException(
+                        $"Node '{node.Name}' uses unsupported hand-written child traversal '{node.DelegatedChildren}'.");
+                }
 
-            if (node.Children.Count > 0)
+                if (emittedFields.Count > 0 || deferred.Count > 0)
+                {
+                    text.Append('\n');
+                }
+
+                AppendJSDocParameterOrPropertyTagTraversal(text);
+            }
+            else if (node.Children.Count > 0)
             {
                 if (emittedFields.Count > 0 || deferred.Count > 0)
                 {
@@ -582,6 +570,29 @@ internal static class CSharpNodeEmitter
         text.Append("\n        return false;\n    }\n");
     }
 
+    private static void AppendJSDocParameterOrPropertyTagTraversal(StringBuilder text)
+    {
+        text.Append("    public override bool ForEachChild(Visitor visitor)\n    {\n");
+        text.Append("        if (TagName is not null && visitor(TagName))\n        {\n");
+        text.Append("            return true;\n        }\n");
+        text.Append("        if (IsNameFirst)\n        {\n");
+        text.Append("            if (Name is not null && visitor(Name))\n            {\n");
+        text.Append("                return true;\n            }\n");
+        text.Append("            if (TypeExpression is not null && visitor(TypeExpression))\n            {\n");
+        text.Append("                return true;\n            }\n        }\n");
+        text.Append("        else\n        {\n");
+        text.Append("            if (TypeExpression is not null && visitor(TypeExpression))\n            {\n");
+        text.Append("                return true;\n            }\n");
+        text.Append("            if (Name is not null && visitor(Name))\n            {\n");
+        text.Append("                return true;\n            }\n        }\n");
+        text.Append("        var commentNodes = Comment?.Nodes;\n");
+        text.Append("        if (commentNodes is not null)\n        {\n");
+        text.Append("            foreach (var child in commentNodes)\n            {\n");
+        text.Append("                if (child is not null && visitor(child))\n                {\n");
+        text.Append("                    return true;\n                }\n            }\n        }\n");
+        text.Append("\n        return false;\n    }\n");
+    }
+
     private static HashSet<string> CollectRequiredBases(EmitContext context, List<NodeDefinition> nodes)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
@@ -674,19 +685,19 @@ internal static class CSharpNodeEmitter
     private sealed class EmitContext
     {
         private readonly HashSet<string> _listAliases;
-        private readonly HashSet<string> _parserCoreTargets;
+        private readonly HashSet<string> _selectedNodeNames;
 
-        public EmitContext(AstSchema schema)
+        public EmitContext(AstSchema schema, HashSet<string> selectedNodeNames)
         {
             Schema = schema;
             _listAliases = schema.ListAliases.Select(alias => alias.Name).ToHashSet(StringComparer.Ordinal);
             _listAliases.Add("NodeList");
-            _parserCoreTargets = ParserCoreNodeNames.ToHashSet(StringComparer.Ordinal);
+            _selectedNodeNames = selectedNodeNames;
         }
 
         public AstSchema Schema { get; }
 
-        public bool IsEmittedBatchCandidate(string nodeName) => _parserCoreTargets.Contains(nodeName);
+        public bool IsEmittedBatchCandidate(string nodeName) => _selectedNodeNames.Contains(nodeName);
 
         public string? MapType(string goType)
         {

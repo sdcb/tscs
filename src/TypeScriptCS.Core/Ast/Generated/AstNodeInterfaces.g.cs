@@ -8,6 +8,15 @@
 
 namespace TypeScriptCS.Ast;
 
+internal interface IStatementBase : IFlowNodeBase
+{
+}
+
+internal interface IIterationStatementBase : IStatementBase
+{
+    Node? Statement { get; set; }
+}
+
 internal interface IExpressionBase
 {
 }
@@ -33,6 +42,15 @@ internal interface IPrimaryExpressionBase : IMemberExpressionBase
 }
 
 internal interface ITypeNodeBase : ITypeSyntaxBase
+{
+}
+
+internal interface INodeWithTypeArgumentsBase : ITypeNodeBase
+{
+    NodeList? TypeArguments { get; set; }
+}
+
+internal interface IJSDocTypeBase : ITypeNodeBase
 {
 }
 
@@ -116,6 +134,14 @@ internal interface ITemplateLiteralLikeNodeBase : ILiteralLikeNodeBase
     TokenFlags TemplateFlags { get; set; }
 }
 
+internal interface ITypeElementBase
+{
+}
+
+internal interface IClassElementBase
+{
+}
+
 internal interface INamedMemberBase : IModifiersBase
 {
     Node? Name { get; set; }
@@ -124,4 +150,35 @@ internal interface INamedMemberBase : IModifiersBase
 
 internal interface IObjectLiteralElementBase
 {
+}
+
+internal interface IAccessorDeclarationBase : ITypeElementBase, IClassElementBase, IObjectLiteralElementBase, IDeclarationBase, INamedMemberBase, IFunctionLikeWithBodyBase, IFlowNodeBase, ICompositeBase
+{
+}
+
+internal interface IFunctionOrConstructorTypeNodeBase : ITypeNodeBase, IDeclarationBase, IModifiersBase, IFunctionLikeBase
+{
+}
+
+internal interface IUnionOrIntersectionTypeNodeBase : ITypeNodeBase
+{
+    NodeList? Types { get; set; }
+}
+
+internal interface IJSDocTagBase
+{
+    Node? TagName { get; set; }
+    NodeList? Comment { get; set; }
+}
+
+internal interface ICaseOrDefaultClauseBase
+{
+    NodeList? Statements { get; set; }
+
+    // Deferred fields requiring unported Go types: FallthroughFlowNode (*FlowNode).
+}
+
+internal interface IJSDocCommentBase
+{
+    string[]? Text { get; set; }
 }

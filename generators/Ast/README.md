@@ -47,12 +47,18 @@ input or usage error; exit code `1` reports generated output drift.
   `Ast` partial class, excluding the 52 Kind-only predicates already owned by
   `KindPredicates.cs`.
 
-The current `parser-core` batch covers Token dispatch and the fundamental
-name/literal/expression nodes. Binder-owned fields typed as `*FlowNode`,
-`*Symbol`, or `SymbolTable` are listed in generated comments as deferred until
-those real contracts exist in the main project; no placeholder types or
-properties are emitted. `CommentDirective` and `CommentRange` are not part of
-the AST generator because the Scanner slice owns them.
+The current `parser-core` batch covers all 192 generated concrete nodes (the
+complete generated set other than hand-written `SourceFile`): tokens, literals,
+names, expressions, type nodes, binding patterns, statements, declarations,
+imports/exports, JSX, and JSDoc. It emits 194 `New*` constructors and 197
+node-based predicates. `JSDocParameterOrPropertyTag` uses its exact
+`IsNameFirst`-dependent hand-written traversal order from `ast.go`.
+
+Binder-owned fields typed as `*FlowNode`, `*Symbol`, or `SymbolTable` are
+listed in generated comments as deferred until those real contracts exist in
+the main project; no placeholder types or properties are emitted.
+`CommentDirective` and `CommentRange` are not part of the AST generator because
+the Scanner slice owns them.
 
 The local `.gitattributes` keeps the generator's text files at LF on checkout
 so generated-output checks are identical on Windows and Linux.
@@ -119,13 +125,13 @@ project contracts:
 - the existing `Ast.KindPredicates` methods used by factory kind validation
   (`IsTokenKind`, `IsKeywordExpressionKind`, and `IsKeywordTypeKind`).
 
-Remaining batches and accessor emission additionally need:
+`SourceFile`, `Update*`, `Clone`, shared node accessors/casts, and
+`VisitEachChild` emission additionally need:
 
 - `ModifiersToFlags` for `NewModifierList`;
 - `Symbol`, `FlowNode`, and `SymbolTable` types used by declaration, flow, and
   locals-container base fields;
-- the node visitor contract for `VisitEachChild` and its typed child hooks,
-  plus `Update*`/`Clone` emission from the constructor metadata;
+- the node visitor contract for `VisitEachChild` and its typed child hooks;
 - `SourceFileParseOptions`, diagnostics, path, span-map, and source-file cache
   types referenced by the hand-written `SourceFile` fields;
 - the lazy node-ID utility that assigns IDs through
