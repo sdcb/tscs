@@ -1,0 +1,39 @@
+# Loop-statement parser verification
+
+This verifier compares `Parser/Parser.Loops.cs` with the locked Microsoft
+TypeScript v7.1.2 Go parser at commit
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It builds the real
+`TypeScriptCS.Core` project in Release and uses its scanner, node factory,
+parser lists, variable-declaration parser, assignment-expression parser, and
+JSDoc flags.
+
+The Go oracle parses each fixture with `parser.ParseSourceFile` and serializes
+every top-level statement. The C# verifier compares node kinds, UTF-8 byte
+ranges, flags, token flags, identifiers and literal text, variable-list and
+block-list ranges, null/empty list backing arrays, child order, and parent
+links. Fixtures cover while, do-while, classic for, for-in, for-of, `for await`,
+`using` and `await using` initializers, multi-declaration lists, destructuring,
+trivia, UTF-8 offsets, deferred JSDoc flags, JavaScript file flags, ASI after a
+do-while condition, and nested loops.
+
+The verifier also checks context-flag restoration, sentinel missing lists,
+reference identity and repeat-parse independence, parameterless dependency
+guards, missing hook failures, diagnostic errors, and eager JSDoc rejection.
+Embedded statement parsing and assignment-expression callback construction live
+in the verifier because those neighboring slices are owned separately. The
+loop methods themselves call the real production `Parser.Lists`,
+`Parser.Variables`, `Parser.Assignment`, `Parser.Source.WithJSDoc`, and AST
+factory paths.
+
+From the repository root:
+
+```powershell
+dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false
+dotnet build eng/verify/loops/LoopsVerifier.csproj -c Release -m:1 -nr:false
+dotnet eng/verify/loops/bin/Release/net11.0/ParserVerifier.dll --upstream .reference/TypeScript/tsc/internal
+```
+
+The default upstream path is `.reference/TypeScript/tsc/internal`. The Go
+oracle runs offline with `GOPROXY=off`, `GOWORK=off`, and
+`GOTOOLCHAIN=go1.27.4`, using a temporary module outside the repository that is
+removed when verification finishes.
