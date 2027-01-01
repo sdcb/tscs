@@ -1,13 +1,16 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, with direct mainline entry points and explicit callback overloads for unintegrated slices.
+// Apache-2.0 modifications: translated assignment, conditional, comma, yield, and arrow-expression parsing to C#, with direct mainline entry points, explicit callback overloads for unintegrated slices, and an exact verifier access grant.
 
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using CoreLanguageVariant = TypeScriptCS.Core.LanguageVariant;
+
+[assembly: InternalsVisibleTo("AssignmentVerifier")]
 
 namespace TypeScriptCS.Parser;
 
@@ -382,18 +385,7 @@ internal partial class Parser
                 return LookAhead(dependencies.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine);
             }
 
-            return LookAhead(static p =>
-            {
-                if (p.NextTokenIsIdentifierOrKeywordOnSameLine())
-                {
-                    return true;
-                }
-
-                return (p.Token == Kind.NumericLiteral
-                        || p.Token == Kind.BigIntLiteral
-                        || p.Token == Kind.StringLiteral)
-                    && !p.HasPrecedingLineBreak();
-            });
+            return LookAhead(static p => p.NextTokenIsIdentifierOrKeywordOrLiteralOnSameLine());
         }
 
         return false;
@@ -701,7 +693,7 @@ internal partial class Parser
 
         // Arrow functions are never generators.
         NodeList? typeParameters = dependencies is null
-            ? ParseTypeParametersDirect()
+            ? ParseTypeParameters()
             : dependencies.ParseTypeParameters(this);
         NodeList? parameters;
         if (!ParseExpected(Kind.OpenParenToken))
@@ -720,7 +712,7 @@ internal partial class Parser
             if (!allowAmbiguity)
             {
                 NodeList? maybeParameters = dependencies is null
-                    ? ParseParametersWorkerDirect(signatureFlags, allowAmbiguity)
+                    ? ParseParametersWorker(signatureFlags, allowAmbiguity)
                     : dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
                 if (maybeParameters is null)
                 {
@@ -732,7 +724,7 @@ internal partial class Parser
             else
             {
                 parameters = dependencies is null
-                    ? ParseParametersWorkerDirect(signatureFlags, allowAmbiguity)
+                    ? ParseParametersWorker(signatureFlags, allowAmbiguity)
                     : dependencies.ParseParametersWorker(this, signatureFlags, allowAmbiguity);
             }
 
@@ -744,7 +736,7 @@ internal partial class Parser
 
         bool hasReturnColon = Token == Kind.ColonToken;
         Node? returnType = dependencies is null
-            ? ParseReturnTypeDirect(Kind.ColonToken, false)
+            ? ParseReturnType(Kind.ColonToken, false)
             : dependencies.ParseReturnType(this, Kind.ColonToken, false);
         if (returnType is not null
             && !allowAmbiguity
@@ -1200,46 +1192,6 @@ internal partial class Parser
         return dependencies is null
             ? MakeBinaryExpression(left, operatorToken, right, pos)
             : dependencies.MakeBinaryExpression(this, left, operatorToken, right, pos);
-    }
-
-    /// <summary>
-    /// Preserves the optional type-parameter boundary until the adjacent type parser slice is integrated.
-    /// </summary>
-    private NodeList? ParseTypeParametersDirect()
-    {
-        if (Token != Kind.LessThanToken)
-        {
-            return null;
-        }
-
-        throw new NotSupportedException(
-            "ParseTypeParameters is owned by the adjacent type parser slice and is not yet integrated in the mainline.");
-    }
-
-    /// <summary>
-    /// Fails explicitly for direct parenthesized-arrow parsing until the adjacent parameter slice is integrated.
-    /// </summary>
-    private NodeList? ParseParametersWorkerDirect(ParseFlags flags, bool allowAmbiguity)
-    {
-        _ = flags;
-        _ = allowAmbiguity;
-        throw new NotSupportedException(
-            "ParseParametersWorker is owned by an adjacent parser slice and is not yet integrated in the mainline.");
-    }
-
-    /// <summary>
-    /// Preserves the optional return-type boundary until the adjacent type parser slice is integrated.
-    /// </summary>
-    private Node? ParseReturnTypeDirect(Kind returnToken, bool isType)
-    {
-        _ = isType;
-        if (Token == returnToken)
-        {
-            throw new NotSupportedException(
-                "ParseReturnType is owned by the adjacent type parser slice and is not yet integrated in the mainline.");
-        }
-
-        return null;
     }
 
     /// <summary>

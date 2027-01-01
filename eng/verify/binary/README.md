@@ -1,22 +1,28 @@
 # Binary-expression parser verification
 
-This verifier compiles the real mainline `TypeScriptCS.Core` sources, including
-`Parser/Parser.Binary.cs`, without a substitute scanner, factory, or AST. It
+This verifier references the real mainline `TypeScriptCS.Core` project through
+an exact `InternalsVisibleTo` grant for assembly `BinaryVerifier`, without a
+substitute scanner, factory, or AST. Its `verify.json` manifest declares the
+offline upstream and Go requirements for `eng/verify/run.ps1`. It
 drives both the direct `ParseBinaryExpressionOrHigher(OperatorPrecedence)`
-entry, whose default path no longer constructs a dependency set, and the
-explicitly injected advanced operands, types, JavaScript syntax, and CommonJS
-hooks implemented with the real `Scanner` and `NodeFactory`.
+entry, which calls the real `ParseUnaryExpressionOrHigher()` and `ParseType()`
+production paths, and the explicitly injected operands, types, JavaScript
+syntax, and CommonJS hooks implemented with the real `Scanner` and
+`NodeFactory`.
 
-Ordinary TypeScript binary expressions are compared using the direct entry
-without callbacks. Inputs that still require adjacent slices, including unary
-operators, parentheses, member or call expressions, updates, type assertions,
-and JavaScript-only checks, must fail explicitly rather than produce a partial
-result that appears successful.
+Direct-entry coverage includes ordinary and literal operands, unary and update
+expressions, member access, non-null assertions, simple parenthesized expressions,
+`as`, and `satisfies`. The verifier retains explicit injected differential
+coverage for exponentiation operands, `<`/`<<` comparisons, inner binary
+continuations, calls, type assertions, and JavaScript-only checks while the
+current Primary slice still rejects those forms.
 
-The adjacent `Parser.Primary.cs` slice defines
-`internal Node ParseUnaryExpressionOrHigher()`. Until that slice is present on
-the mainline, the direct binary entry uses the ordinary identifier, literal,
-and keyword operand bridge and rejects all other operand forms.
+The direct entry now calls the real `internal Node ParseUnaryExpressionOrHigher()`
+and `internal Node ParseType()` signatures. Primary-owned placeholders for
+`**` after primary/update operands, speculative type arguments following `<`,
+inner parenthesized continuations, calls, JSX elements, and type assertions
+remain explicit failures until that adjacent slice wires them to Types and
+Binary.
 
 The Go oracle directly imports the locked upstream parser at commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. It wraps each expression in a

@@ -1,12 +1,15 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated binary-expression parsing to a C# parser partial with a direct mainline entry point and explicit callback overloads for adjacent slices.
+// Apache-2.0 modifications: translated binary-expression parsing to a C# parser partial with a direct mainline entry point, explicit callback overloads for adjacent slices, and an exact verifier access grant.
 
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
+
+[assembly: InternalsVisibleTo("BinaryVerifier")]
 
 namespace TypeScriptCS.Parser;
 
@@ -77,11 +80,8 @@ internal partial class Parser
         BinaryExpressionParseDependencies? dependencies)
     {
         int pos = NodePos();
-        // Parser.Primary.cs exposes internal Node ParseUnaryExpressionOrHigher(). Until that adjacent
-        // slice lands on the mainline, direct parsing keeps the ordinary operand subset and rejects
-        // unary, parenthesized, member, call, and update forms explicitly instead of duplicating them.
         Node leftOperand = dependencies is null
-            ? ParseOrdinaryBinaryOperand(this)
+            ? ParseUnaryExpressionOrHigher()
             : dependencies.ParseUnaryExpressionOrHigher(this);
         return ParseBinaryExpressionRestCore(precedence, leftOperand, pos, dependencies);
     }
@@ -354,70 +354,10 @@ internal partial class Parser
         }
     }
 
-    /// <summary>
-    /// Parses the operand forms already supplied by NodeParsing, while rejecting unary,
-    /// parenthesized, member, call, and update forms that belong to neighboring parser slices.
-    /// </summary>
-    private static Node ParseOrdinaryBinaryOperand(Parser parser)
-    {
-        Node operand;
-        switch (parser.Token)
-        {
-            case Kind.StringLiteral:
-            case Kind.NumericLiteral:
-            case Kind.BigIntLiteral:
-            case Kind.RegularExpressionLiteral:
-            case Kind.NoSubstitutionTemplateLiteral:
-                operand = parser.ParseLiteralExpression();
-                break;
-            case Kind.ThisKeyword:
-            case Kind.SuperKeyword:
-            case Kind.NullKeyword:
-            case Kind.TrueKeyword:
-            case Kind.FalseKeyword:
-                operand = parser.ParseKeywordExpression();
-                break;
-            default:
-                if (!parser.IsIdentifier())
-                {
-                    throw new NotSupportedException(
-                        $"ParseUnaryExpressionOrHigher is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
-                }
-
-                operand = parser.ParseIdentifier();
-                break;
-        }
-
-        switch (parser.Token)
-        {
-            case Kind.DotToken:
-            case Kind.QuestionDotToken:
-            case Kind.OpenBracketToken:
-            case Kind.OpenParenToken:
-            case Kind.PlusPlusToken:
-            case Kind.MinusMinusToken:
-            case Kind.ExclamationToken:
-            case Kind.NoSubstitutionTemplateLiteral:
-            case Kind.TemplateHead:
-            case Kind.TemplateMiddle:
-            case Kind.TemplateTail:
-                throw new NotSupportedException(
-                    $"ParseLeftHandSideExpressionOrHigher is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
-        }
-
-        return operand;
-    }
-
-    private static Node ThrowParseTypeNotIntegrated(Parser parser)
-    {
-        throw new NotSupportedException(
-            $"ParseType is not integrated yet for token {parser.Token} at UTF-8 byte {parser.NodePos()}.");
-    }
-
     private Node ParseBinaryTypeCore(BinaryExpressionParseDependencies? dependencies)
     {
         return dependencies is null
-            ? ThrowParseTypeNotIntegrated(this)
+            ? ParseType()
             : dependencies.ParseType(this);
     }
 

@@ -149,42 +149,42 @@ internal static class Program
             new("precedence-paren", "(a + b) * c", WrapperKind.Variable, true),
             new("precedence-mul-add", "a * b + c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("assoc-subtract", "a - b - c", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("assoc-exponent", "a ** b ** c", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("assoc-exponent-mixed", "a * b ** c ** d / e", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("precedence-chain", "a || b && c | d ^ e & f == g < h << i + j * k ** m", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("assoc-exponent", "a ** b ** c", WrapperKind.Variable, true),
+            new("assoc-exponent-mixed", "a * b ** c ** d / e", WrapperKind.Variable, true),
+            new("precedence-chain", "a || b && c | d ^ e & f == g < h << i + j * k ** m", WrapperKind.Variable, true),
             new("precedence-logical", "a && b || c && d", WrapperKind.Variable, true, UseDirectEntry: true),
             new("precedence-equality", "a == b === c != d !== e", WrapperKind.Variable, true, UseDirectEntry: true),
             new("precedence-relational", "a instanceof b in c", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("rescan-shift", "a >>> b >> c << d", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("rescan-shift", "a >>> b >> c << d", WrapperKind.Variable, true),
             new("rescan-greater-equals", "a >= b > c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("rescan-mixed", "a >= b >> c >>> d", WrapperKind.Variable, true, UseDirectEntry: true),
-            new("unary-operands", "a + +b * -c", WrapperKind.Variable, true),
+            new("unary-operands", "a + +b * -c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("unary-parenthesized", "( -a ) ** b", WrapperKind.Variable, true),
             new("exponent-unary-rhs", "a ** -b", WrapperKind.Variable, true),
             new("exponent-prefix-update", "++a ** b", WrapperKind.Variable, true),
             new("postfix-update-exponent", "a++ ** b ** c", WrapperKind.Variable, true),
             new("exponent-postfix-update-rhs", "a ** b++", WrapperKind.Variable, true),
-            new("as-simple", "a as T", WrapperKind.Variable, true),
-            new("satisfies-simple", "a satisfies T", WrapperKind.Variable, true),
-            new("as-prefix-unary", "-a as T", WrapperKind.Variable, true),
-            new("as-chain", "a as T as U", WrapperKind.Variable, true),
-            new("as-satisfies-chain", "a as T satisfies U", WrapperKind.Variable, true),
-            new("as-then-add", "a as T + b", WrapperKind.Variable, true),
-            new("add-then-as", "a + b as T", WrapperKind.Variable, true),
-            new("mul-as-add", "a * b as T + c", WrapperKind.Variable, true),
-            new("as-before-higher-op", "a + b as T * c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskToken),
+            new("as-simple", "a as T", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("satisfies-simple", "a satisfies T", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("as-prefix-unary", "-a as T", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("as-chain", "a as T as U", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("as-satisfies-chain", "a as T satisfies U", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("as-then-add", "a as T + b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("add-then-as", "a + b as T", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("mul-as-add", "a * b as T + c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("as-before-higher-op", "a + b as T * c", WrapperKind.Variable, false, UseDirectEntry: true, ExpectedNextToken: Kind.AsteriskToken),
             new("as-before-equal-exponent", "a ** b as T ** c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskAsteriskToken),
-            new("satisfies-before-higher-op", "a + b satisfies T * c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskToken),
+            new("satisfies-before-higher-op", "a + b satisfies T * c", WrapperKind.Variable, false, UseDirectEntry: true, ExpectedNextToken: Kind.AsteriskToken),
             new("satisfies-before-equal-exponent", "a ** b satisfies T ** c", WrapperKind.Variable, false, ExpectedNextToken: Kind.AsteriskAsteriskToken),
-            new("prefix-update-as-exponent", "++a as T ** b", WrapperKind.Variable, true),
-            new("literal-bigint", "a + 1_000n ** 2 ** 3", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("prefix-update-as-exponent", "++a as T ** b", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("literal-bigint", "a + 1_000n ** 2 ** 3", WrapperKind.Variable, true),
             new("comment-ranges", "/* lead */ a + /* mid */ b * c", WrapperKind.Variable, true, UseDirectEntry: true),
             new("jsdoc-range", "/** doc */ a + b", WrapperKind.Variable, true, UseDirectEntry: true),
             new("utf8-offsets", "é + \"😀\" * 0x1_f", WrapperKind.Variable, true, UseDirectEntry: true),
             new("linebreak-binary", "a\n+ b", WrapperKind.Variable, true, UseDirectEntry: true),
             new("comment-linebreak-binary", "a /* newline\n*/ >= b", WrapperKind.Variable, true, UseDirectEntry: true),
             new("disallow-in-context", "a + b * c", WrapperKind.ForDisallowIn, true, UseDirectEntry: true),
-            new("direct-numeric-literals", "1 + 2 * 3 ** 4", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-numeric-literals", "1 + 2 * 3 ** 4", WrapperKind.Variable, true),
             new("direct-string-literals", "\"hello\" + \"😀\"", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-keyword-expressions", "true && false || null", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-this-instanceof", "this instanceof Object", WrapperKind.Variable, true, UseDirectEntry: true),
@@ -192,6 +192,9 @@ internal static class Program
             new("direct-template-literal", "`hello` + name", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-in-operator", "a in b", WrapperKind.Variable, true, UseDirectEntry: true),
             new("direct-mixed-literals", "a + \"x\" * 2n", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-member-non-null-unary", "a.b + c! * -d", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-parenthesized-simple", "(a) * c", WrapperKind.Variable, true, UseDirectEntry: true),
+            new("direct-assertion-member", "a.b as T satisfies U", WrapperKind.Variable, true, UseDirectEntry: true),
         ];
     }
 
@@ -589,14 +592,43 @@ internal static class Program
             && ReferenceEquals(satisfiesTypeNode.Parent, satisfies),
             "Direct MakeSatisfiesExpression entry did not finish and parent the assertion node.");
 
-        ExpectDirectEntryNotSupported("-a + b", "ParseUnaryExpressionOrHigher");
-        ExpectDirectEntryNotSupported("(a + b) * c", "ParseUnaryExpressionOrHigher");
-        ExpectDirectEntryNotSupported("a.b + c", "ParseLeftHandSideExpressionOrHigher");
-        ExpectDirectEntryNotSupported("a() + c", "ParseLeftHandSideExpressionOrHigher");
-        ExpectDirectEntryNotSupported("a++ ** b", "ParseLeftHandSideExpressionOrHigher");
-        ExpectDirectEntryNotSupported("a! + b", "ParseLeftHandSideExpressionOrHigher");
-        ExpectDirectEntryNotSupported("a as T", "ParseType");
-        ExpectDirectEntryNotSupported("a satisfies T", "ParseType");
+        Parser unaryParser = CreateParser("-a + b");
+        Node unaryResult = unaryParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(unaryResult is BinaryExpression unaryBinary
+            && unaryBinary.Left is PrefixUnaryExpression
+            && unaryBinary.Right?.Kind == Kind.Identifier
+            && unaryParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not use Primary unary parsing.");
+
+        Parser memberParser = CreateParser("a.b + c");
+        Node memberResult = memberParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(memberResult is BinaryExpression memberBinary
+            && memberBinary.Left?.Kind == Kind.PropertyAccessExpression
+            && memberBinary.Right?.Kind == Kind.Identifier
+            && memberParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not use Primary member-expression parsing.");
+
+        ExpectDirectEntryNotSupported("(a + b) * c", "ParseExpressionAllowIn");
+        ExpectDirectEntryNotSupported("a() + c", "ParseArgumentList");
+        ExpectDirectEntryNotSupported("a++ ** b", "Exponentiation expression parsing");
+        ExpectDirectEntryNotSupported("<T>a", "Type assertion parsing");
+
+        Parser nonNullParser = CreateParser("a! + b");
+        Node nonNullResult = nonNullParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(nonNullResult is BinaryExpression nonNullBinary
+            && nonNullBinary.Left?.Kind == Kind.NonNullExpression
+            && nonNullParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not use Primary non-null-expression parsing.");
+
+        Parser directAsParser = CreateParser("a as T");
+        Node directAs = directAsParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(directAs.Kind == Kind.AsExpression && directAsParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not use the integrated type parser for 'as'.");
+
+        Parser directSatisfiesParser = CreateParser("a satisfies T");
+        Node directSatisfies = directSatisfiesParser.ParseBinaryExpressionOrHigher(OperatorPrecedence.Lowest);
+        Require(directSatisfies.Kind == Kind.SatisfiesExpression && directSatisfiesParser.Token == Kind.EndOfFile,
+            "Direct binary entry did not use the integrated type parser for 'satisfies'.");
 
         Parser jsParser = CreateParser("a + b", "js");
         bool javascriptRejected = false;

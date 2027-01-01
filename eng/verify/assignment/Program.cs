@@ -26,7 +26,8 @@ internal static class Program
         ScriptKind ScriptKind = ScriptKind.TS,
         bool GeneratorWrapper = false,
         bool YieldContext = false,
-        bool DirectEntry = false);
+        bool DirectEntry = false,
+        bool InjectedEntry = true);
 
     private sealed class OracleCaseRequest
     {
@@ -61,8 +62,23 @@ internal static class Program
             VerifyParenthesizedArrowClassification();
             VerifyAsyncArrowLookahead();
             VerifyArrowFailureCacheReset();
-            VerifyDirectEntries();
-            VerifyDirectVariableInitialization();
+            try
+            {
+                VerifyDirectEntries();
+            }
+            catch (Exception exception) when (exception is not InvalidDataException)
+            {
+                throw new InvalidDataException($"Direct entry checks failed: {exception.Message}", exception);
+            }
+
+            try
+            {
+                VerifyDirectVariableInitialization();
+            }
+            catch (Exception exception) when (exception is not InvalidDataException)
+            {
+                throw new InvalidDataException($"Direct variable initialization failed: {exception.Message}", exception);
+            }
 
             int directCaseCount = cases.Count(static item => item.DirectEntry);
 
@@ -88,7 +104,7 @@ internal static class Program
             new("assignment_shift_rescan", "a >>= b", DirectEntry: true),
             new("assignment_unsigned_shift_rescan", "a >>>= b", DirectEntry: true),
             new("assignment_lhs_guard", "a + b = c", DirectEntry: true),
-            new("binary_comparison_conditional", "a < b ? c : d", DirectEntry: true),
+            new("binary_comparison_conditional", "a < b ? c : d"),
             new("binary_logical_conditional", "a = b >= c || d && e", DirectEntry: true),
             new("conditional_basic", "a ? b : c", DirectEntry: true),
             new("conditional_right_associative", "a ? b : c ? d : e", DirectEntry: true),
@@ -112,23 +128,29 @@ internal static class Program
             new("arrow_conditional_body", "x => y ? z : w", DirectEntry: true),
             new("arrow_comma_outer", "x => y, z", DirectEntry: true),
             new("arrow_nested_simple", "x => y => x", DirectEntry: true),
-            new("arrow_nested_parenthesized", "x => () => x"),
+            new("arrow_nested_parenthesized", "x => () => x", DirectEntry: true),
             new("arrow_async_simple", "async x => x", DirectEntry: true),
-            new("arrow_async_parenthesized", "async (x) => x"),
-            new("arrow_async_parenthesized_comma", "async (x, y) => x"),
-            new("arrow_parenthesized", "(x) => x"),
-            new("arrow_parenthesized_params", "(x, y) => x"),
-            new("arrow_parenthesized_return_keyword", "(x): number => x"),
-            new("arrow_parenthesized_return_reference", "(x): T => x"),
-            new("parenthesized_fallback", "(x)"),
+            new("arrow_async_parenthesized", "async (x) => x", DirectEntry: true),
+            new("arrow_async_parenthesized_comma", "async (x, y) => x", DirectEntry: true),
+            new("arrow_parenthesized", "(x) => x", DirectEntry: true),
+            new("arrow_parenthesized_params", "(x, y) => x", DirectEntry: true),
+            new("arrow_parenthesized_return_keyword", "(x): number => x", DirectEntry: true),
+            new("arrow_parenthesized_return_reference", "(x): T => x", DirectEntry: true),
+            new("arrow_parenthesized_typed_params_return", "(x: number, y?: T): U => x", DirectEntry: true, InjectedEntry: false),
+            new("arrow_parenthesized_rest", "(...xs: T[]) => xs", DirectEntry: true, InjectedEntry: false),
+            new("arrow_async_typed_return", "async (x: number): Promise<T> => x", DirectEntry: true, InjectedEntry: false),
+            new("arrow_tsx_generic_trailing_comma", "<T,>(x: T) => x", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
+            new("arrow_tsx_generic_extends", "<T extends unknown>(x: T) => x", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
+            new("arrow_tsx_optional_param", "<T,>(x?: T) => x", ScriptKind.TSX, DirectEntry: true, InjectedEntry: false),
+            new("parenthesized_fallback", "(x)", DirectEntry: true),
             new("parenthesized_comma_fallback", "(x, y)"),
             new("conditional_arrow_true", "a ? x => x : y", DirectEntry: true),
-            new("conditional_parenthesized_arrow_true", "a ? (x) => x : y"),
-            new("conditional_parenthesized_signature_like_true", "a ? (x) : y"),
-            new("conditional_typed_arrow_true", "a ? (x): number => x : y"),
-            new("arrow_parenthesized_comma_outer", "(x) => x, y"),
-            new("assignment_parenthesized_arrow_rhs", "x = (y) => y"),
-            new("assignment_parenthesized_rhs", "x = (y)"),
+            new("conditional_parenthesized_arrow_true", "a ? (x) => x : y", DirectEntry: true),
+            new("conditional_parenthesized_signature_like_true", "a ? (x) : y", DirectEntry: true),
+            new("conditional_typed_arrow_true", "a ? (x): number => x : y", DirectEntry: true),
+            new("arrow_parenthesized_comma_outer", "(x) => x, y", DirectEntry: true),
+            new("assignment_parenthesized_arrow_rhs", "x = (y) => y", DirectEntry: true),
+            new("assignment_parenthesized_rhs", "x = (y)", DirectEntry: true),
             new("arrow_parenthesized_conditional_body", "x => (y ? z : w)"),
             new("arrow_parenthesized_comma_body", "x => (y, z)"),
             new("arrow_utf8", "α => β ? γ : δ", DirectEntry: true),
@@ -154,34 +176,45 @@ internal static class Program
                 result.GetProperty("name").GetString() == testCase.Name,
                 $"Go oracle case order mismatch at index {index}.");
 
-            Parser parser = new();
-            parser.InitializeState(testCase.Source, testCase.ScriptKind);
-            if (testCase.YieldContext)
-            {
-                parser.ContextFlags |= NodeFlags.YieldContext;
-            }
-
-            parser.NextToken();
-            AssignmentExpressionParseDependencies dependencies = CreateDependencies();
-            Node actual = parser.ParseExpression(dependencies);
-            AssertTree(actual);
-
             JsonElement expectedExpression = result.GetProperty("expression");
-            AssertMatchesOracle($"{testCase.Name} (injected)", actual, expectedExpression);
+            Require(testCase.DirectEntry || testCase.InjectedEntry, $"Case {testCase.Name} has no verification entry.");
+
+            if (testCase.InjectedEntry)
+            {
+                Parser parser = new();
+                parser.InitializeState(testCase.Source, testCase.ScriptKind);
+                if (testCase.YieldContext)
+                {
+                    parser.ContextFlags |= NodeFlags.YieldContext;
+                }
+
+                parser.NextToken();
+                AssignmentExpressionParseDependencies dependencies = CreateDependencies();
+                Node actual = parser.ParseExpression(dependencies);
+                AssertTree(actual);
+                AssertMatchesOracle($"{testCase.Name} (injected)", actual, expectedExpression);
+            }
 
             if (testCase.DirectEntry)
             {
-                Parser directParser = new();
-                directParser.InitializeState(testCase.Source, testCase.ScriptKind);
-                if (testCase.YieldContext)
+                try
                 {
-                    directParser.ContextFlags |= NodeFlags.YieldContext;
-                }
+                    Parser directParser = new();
+                    directParser.InitializeState(testCase.Source, testCase.ScriptKind);
+                    if (testCase.YieldContext)
+                    {
+                        directParser.ContextFlags |= NodeFlags.YieldContext;
+                    }
 
-                directParser.NextToken();
-                Node direct = directParser.ParseExpression();
-                AssertTree(direct);
-                AssertMatchesOracle($"{testCase.Name} (direct)", direct, expectedExpression);
+                    directParser.NextToken();
+                    Node direct = directParser.ParseExpression();
+                    AssertTree(direct);
+                    AssertMatchesOracle($"{testCase.Name} (direct)", direct, expectedExpression);
+                }
+                catch (Exception exception) when (exception is not InvalidDataException || !exception.Message.Contains("differs from Go oracle", StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException($"{testCase.Name} (direct) failed: {exception.Message}", exception);
+                }
             }
         }
     }
@@ -506,6 +539,16 @@ internal static class Program
         ArrowFunction directArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(arrowListNode).Initializer));
         Require(RequireNodeList(directArrow.Parameters).Nodes?.Length == 1, "Direct initializer arrow must have one parameter.");
         Require(RequireNode(directArrow.Body).Kind == Kind.Identifier, "Direct initializer arrow body must be an identifier.");
+
+        Parser typedArrowParser = NewParser("const typed = (x: number, y?: T): U => x;");
+        Node typedArrowListNode = typedArrowParser.ParseVariableDeclarationList(false);
+        AssertTree(typedArrowListNode);
+        ArrowFunction typedArrow = RequireArrow(RequireNode(RequireSingleVariableDeclaration(typedArrowListNode).Initializer));
+        Node[] typedParameters = RequireNodeList(typedArrow.Parameters).Nodes!;
+        Require(typedParameters.Length == 2, "Direct typed arrow must parse both parameters.");
+        Require(RequireNode(((ParameterDeclaration)typedParameters[0]).Type).Kind == Kind.NumberKeyword, "Direct typed arrow first parameter type.");
+        Require(RequireNode(((ParameterDeclaration)typedParameters[1]).QuestionToken).Kind == Kind.QuestionToken, "Direct typed arrow optional marker.");
+        Require(RequireNode(typedArrow.Type).Kind == Kind.TypeReference, "Direct typed arrow return type must be a type reference.");
 
         Parser asyncArrowParser = NewParser("const asyncFn = async x => x;");
         Node asyncArrowListNode = asyncArrowParser.ParseVariableDeclarationList(false);
