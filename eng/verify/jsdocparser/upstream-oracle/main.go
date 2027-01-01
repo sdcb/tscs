@@ -17,6 +17,7 @@ import (
 
 type request struct {
 	ID         string `json:"id"`
+	Mode       string `json:"mode"`
 	Source     string `json:"source"`
 	ScriptKind string `json:"scriptKind"`
 }
@@ -52,11 +53,31 @@ type diagnosticSnapshot struct {
 	End  int `json:"end"`
 }
 
+type jsdocEntrySnapshot struct {
+	Target string         `json:"target"`
+	Jsdocs []nodeSnapshot `json:"jsdocs"`
+}
+
+type wholeFileSnapshot struct {
+	Node              nodeSnapshot        `json:"node"`
+	ScriptKind        int                 `json:"scriptKind"`
+	LanguageVariant   int                 `json:"languageVariant"`
+	IsDeclarationFile bool                `json:"isDeclarationFile"`
+	NodeCount         int                 `json:"nodeCount"`
+	TextCount         int                 `json:"textCount"`
+	IdentifierCount   int                 `json:"identifierCount"`
+	ReparsedCloneCount int                `json:"reparsedCloneCount"`
+	JsdocEntries      []jsdocEntrySnapshot `json:"jsdocEntries"`
+	ParseDiagnostics  []diagnosticSnapshot `json:"parseDiagnostics"`
+	JsdocDiagnostics  []diagnosticSnapshot `json:"jsdocDiagnostics"`
+}
+
 type response struct {
 	ID                 string               `json:"id"`
 	Jsdocs             []nodeSnapshot        `json:"jsdocs"`
 	ParseDiagnostics   []diagnosticSnapshot `json:"parseDiagnostics"`
 	JsdocDiagnostics   []diagnosticSnapshot `json:"jsdocDiagnostics"`
+	WholeFile          *wholeFileSnapshot   `json:"wholeFile"`
 }
 
 func main() {
@@ -92,6 +113,10 @@ func run(item request) response {
 		PathKey:  tspath.CaseSensitive.PathKey(rooted.AsPath()),
 	}
 	source := parser.ParseSourceFile(opts, item.Source, scriptKind)
+	if item.Mode == "wholeFile" {
+		wholeFile := captureWholeFile(source)
+		return response{ID: item.ID, WholeFile: &wholeFile}
+	}
 	if len(source.Statements.Nodes) == 0 {
 		fatalf("request %q produced no statements", item.ID)
 	}
@@ -117,6 +142,51 @@ func run(item request) response {
 		for _, jsdoc := range jsdocs {
 			result.Jsdocs = append(result.Jsdocs, captureNode(jsdoc, -1, nil))
 		}
+	}
+	return result
+}
+
+func captureWholeFile(source *ast.SourceFile) wholeFileSnapshot {
+	result := wholeFileSnapshot{
+		Node:               captureNode(source.AsNode(), -1, nil),
+		ScriptKind:         int(source.ScriptKind),
+		LanguageVariant:    int(source.LanguageVariant),
+		IsDeclarationFile:  source.IsDeclarationFile,
+		NodeCount:          source.NodeCount,
+		TextCount:          source.TextCount,
+		IdentifierCount:    source.IdentifierCount,
+		ReparsedCloneCount: len(source.ReparsedClones),
+		JsdocEntries:       make([]jsdocEntrySnapshot, 0),
+		ParseDiagnostics:   captureWholeFileDiagnostics(source.Diagnostics()),
+		JsdocDiagnostics:   captureWholeFileDiagnostics(source.JSDocDiagnostics()),
+	}
+	for index, statement := range source.Statements.Nodes {
+		if jsdocs := statement.JSDoc(source); jsdocs != nil {
+			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry(fmt.Sprintf("statement:%d", index), jsdocs))
+		}
+	}
+	if source.EndOfFileToken != nil {
+		if jsdocs := source.EndOfFileToken.JSDoc(source); jsdocs != nil {
+			result.JsdocEntries = append(result.JsdocEntries, captureJSDocEntry("eof", jsdocs))
+		}
+	}
+	return result
+}
+
+func captureWholeFileDiagnostics(diagnostics []*ast.Diagnostic) []diagnosticSnapshot {
+	if len(diagnostics) == 0 {
+		return nil
+	}
+	return captureDiagnostics(diagnostics)
+}
+
+func captureJSDocEntry(target string, jsdocs []*ast.Node) jsdocEntrySnapshot {
+	result := jsdocEntrySnapshot{
+		Target: target,
+		Jsdocs: make([]nodeSnapshot, 0, len(jsdocs)),
+	}
+	for _, jsdoc := range jsdocs {
+		result.Jsdocs = append(result.Jsdocs, captureNode(jsdoc, -1, nil))
 	}
 	return result
 }
@@ -205,6 +275,10 @@ func captureLists(node *ast.Node, result *nodeSnapshot) {
 		appendList(result, "comment", node.CommentList())
 	}
 	switch node.Kind {
+	case ast.KindSourceFile:
+		appendList(result, "statements", node.AsSourceFile().Statements)
+	case ast.KindVariableDeclarationList:
+		appendList(result, "declarations", node.AsVariableDeclarationList().Declarations)
 	case ast.KindJSDoc:
 		appendList(result, "tags", node.AsJSDoc().Tags)
 	case ast.KindJSDocTemplateTag:

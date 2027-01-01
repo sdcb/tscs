@@ -20,10 +20,6 @@ namespace TypeScriptCS.Parser;
 
 internal partial class Parser
 {
-    private const string JSDocNotIntegrated =
-        "Eager JSDoc parsing is not integrated in Parser.Source. " +
-        "The JSDoc parser slice is required for this input.";
-
     private static readonly HashSet<string> UnprefixedNodeCoreModules = new(StringComparer.Ordinal)
     {
         "assert",
@@ -413,8 +409,8 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Ports upstream <c>withJSDoc</c>. TypeScript lazy flags are applied locally; eager JSDoc parsing
-    /// requires the injected JSDoc slice and otherwise fails explicitly.
+    /// Ports upstream <c>withJSDoc</c>, attaching eagerly parsed JSDoc for JavaScript and for
+    /// TypeScript comments containing @see or inline links.
     /// </summary>
     /// <param name="node">The node receiving JSDoc metadata.</param>
     /// <param name="info">The scanner JSDoc information captured for the node.</param>
@@ -440,7 +436,47 @@ internal partial class Parser
             }
         }
 
-        throw new NotSupportedException(JSDocNotIntegrated);
+        List<CommentRange> ranges = ParserUtilities.GetJSDocCommentRanges(
+            Factory,
+            commentRanges: null,
+            node,
+            SourceText);
+
+        HasDeprecatedTag = false;
+        var jsdoc = new List<Node>(ranges.Count);
+        int pos = node.Pos();
+        foreach (CommentRange comment in ranges)
+        {
+            Node? parsed = ParseJSDocComment(node, comment.Pos, comment.End, pos);
+            if (parsed is not null)
+            {
+                parsed.Parent = node;
+                jsdoc.Add(parsed);
+                pos = parsed.End();
+            }
+        }
+
+        if (jsdoc.Count != 0)
+        {
+            if ((node.Flags & NodeFlags.HasJSDoc) == 0)
+            {
+                node.Flags |= NodeFlags.HasJSDoc;
+            }
+
+            if (HasDeprecatedTag)
+            {
+                HasDeprecatedTag = false;
+                node.Flags |= NodeFlags.PossiblyContainsDeprecatedTag;
+            }
+
+            // Upstream invokes reparseTags here for JavaScript; hosted/unhosted AST reparse
+            // remains in the separate JavaScript reparser slice.
+            Node[] jsDocs = jsdoc.ToArray();
+            _jsdocInfos.Add((node, jsDocs));
+            return jsDocs;
+        }
+
+        return null;
     }
 
     private Node? FindCommonJSModuleIndicator(Node node)

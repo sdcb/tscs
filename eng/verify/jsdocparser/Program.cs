@@ -88,35 +88,55 @@ internal static class Program
         Fixture("ts-lazy-basic", "/** @type {string} */", CoreScriptKind.TS),
     ];
 
+    private static readonly WholeFileFixture[] WholeFileFixtures =
+    [
+        WholeFile("js-type-expression-eager", "/** @type {number} */\nfoo;", CoreScriptKind.JS),
+        WholeFile("js-param-expression-eager", "/** @param {string} value Describes it. */\nfoo;", CoreScriptKind.JS),
+        WholeFile("js-returns-expression-eager", "/** @returns {Promise<void>} Done. */\nfoo;", CoreScriptKind.JS),
+        WholeFile("js-deprecated-expression-eager", "/** @deprecated Use next. */\nfoo;", CoreScriptKind.JS),
+        WholeFile(
+            "js-multiline-utf8-expression-eager",
+            "    /**\r\n     * @param {string} name 描述 😀\r\n     * @returns {number}\r\n     */\r\nfoo;",
+            CoreScriptKind.JS),
+        WholeFile("js-see-expression-eager", "/** @see Foo\n * @type {string}\n */\nfoo;", CoreScriptKind.JS),
+        WholeFile("js-import-eager", "/** @type {string} */\nimport value from \"./module.js\";", CoreScriptKind.JS),
+        WholeFile("js-trailing-eof-eager", "foo;\n/** trailing */", CoreScriptKind.JS),
+        WholeFile("js-duplicate-type-diagnostic", "/** @type {string}\n * @type {number}\n */\nfoo;", CoreScriptKind.JS),
+        WholeFile("js-missing-close-diagnostic", "/** @type {string */\nfoo;", CoreScriptKind.JS),
+        WholeFile("ts-type-variable-lazy", "/** @type {string} */\nconst value = 1;", CoreScriptKind.TS),
+        WholeFile("ts-deprecated-variable-lazy", "/** @deprecated Legacy */\nconst value = 1;", CoreScriptKind.TS),
+        WholeFile("ts-param-variable-lazy", "/** @param {string} value */\nconst value = 1;", CoreScriptKind.TS),
+        WholeFile("ts-see-expression-eager", "/** @see Foo */\nfoo;", CoreScriptKind.TS),
+        WholeFile("ts-link-expression-eager", "/** See {@link Foo.Bar} for details. */\nfoo;", CoreScriptKind.TS),
+    ];
+
     private static async Task<int> Main(string[] args)
     {
         try
         {
             Options options = ParseOptions(args);
             List<OracleResponse> csharpResults = CaptureCSharpFixtures();
-            List<OracleResponse> oracleResults = await RunGoOracleAsync(options, Fixtures);
+            csharpResults.AddRange(CaptureWholeFileFixtures());
+            List<OracleResponse> oracleResults = await RunGoOracleAsync(options);
             Require(oracleResults.Count == csharpResults.Count, "Go oracle response count mismatch");
             for (int index = 0; index < Fixtures.Length; index++)
             {
-                OracleResponse expected = oracleResults[index];
-                OracleResponse actual = csharpResults[index];
-                Require(expected.Id == Fixtures[index].Name, $"Oracle order mismatch at {Fixtures[index].Name}");
-                Require(actual.Id == Fixtures[index].Name, $"C# order mismatch at {Fixtures[index].Name}");
-                JsonNode? expectedNode = JsonNode.Parse(JsonSerializer.Serialize(expected, JsonOptions));
-                JsonNode? actualNode = JsonNode.Parse(JsonSerializer.Serialize(actual, JsonOptions));
-                string? difference = FirstDifference(expectedNode, actualNode, "$");
-                if (difference is not null)
-                {
-                    throw new InvalidOperationException(
-                        $"{Fixtures[index].Name}: JSDoc AST mismatch at {difference}\n"
-                        + $"Go oracle: {JsonSerializer.Serialize(expected, JsonOptions)}\n"
-                        + $"C# result: {JsonSerializer.Serialize(actual, JsonOptions)}");
-                }
+                CompareResponse(oracleResults[index], csharpResults[index], Fixtures[index].Name);
+            }
+
+            int wholeOffset = Fixtures.Length;
+            for (int index = 0; index < WholeFileFixtures.Length; index++)
+            {
+                CompareResponse(
+                    oracleResults[wholeOffset + index],
+                    csharpResults[wholeOffset + index],
+                    WholeFileFixtures[index].Name);
             }
 
             await Console.Out.WriteLineAsync(
-                $"PASS jsdocparser: {Fixtures.Length} JSDoc fixtures matched the locked Go parser " +
-                "with exact node kinds, flags, UTF-8 positions, comment/tag lists, parent links, and diagnostics.");
+                $"PASS jsdocparser: {Fixtures.Length} direct JSDoc fixtures and {WholeFileFixtures.Length} " +
+                "whole-file JS/TS parses matched the locked Go parser with exact ASTs, flags, UTF-8 positions, " +
+                "JSDoc caches, parent links, counts, and diagnostics.");
             return 0;
         }
         catch (Exception exception)
@@ -126,10 +146,32 @@ internal static class Program
         }
     }
 
+    private static void CompareResponse(OracleResponse expected, OracleResponse actual, string name)
+    {
+        Require(expected.Id == name, $"Oracle order mismatch at {name}");
+        Require(actual.Id == name, $"C# order mismatch at {name}");
+        JsonNode? expectedNode = JsonNode.Parse(JsonSerializer.Serialize(expected, JsonOptions));
+        JsonNode? actualNode = JsonNode.Parse(JsonSerializer.Serialize(actual, JsonOptions));
+        string? difference = FirstDifference(expectedNode, actualNode, "$");
+        if (difference is not null)
+        {
+            throw new InvalidOperationException(
+                $"{name}: JSDoc AST mismatch at {difference}\n"
+                + $"Go oracle: {JsonSerializer.Serialize(expected, JsonOptions)}\n"
+                + $"C# result: {JsonSerializer.Serialize(actual, JsonOptions)}");
+        }
+    }
+
     private static JSDocFixture Fixture(string name, string comment, CoreScriptKind scriptKind = CoreScriptKind.JS)
     {
         string extension = scriptKind == CoreScriptKind.TS ? ".ts" : ".js";
         return new JSDocFixture(name, comment + "\nconst target = 1;", scriptKind, "/oracle/input" + extension);
+    }
+
+    private static WholeFileFixture WholeFile(string name, string source, CoreScriptKind scriptKind)
+    {
+        string extension = scriptKind == CoreScriptKind.TS ? ".ts" : ".js";
+        return new WholeFileFixture(name, source, scriptKind, "/oracle/input" + extension);
     }
 
     private static List<OracleResponse> CaptureCSharpFixtures()
@@ -216,6 +258,90 @@ internal static class Program
         }
 
         return results;
+    }
+
+    private static List<OracleResponse> CaptureWholeFileFixtures()
+    {
+        var results = new List<OracleResponse>(WholeFileFixtures.Length);
+        foreach (WholeFileFixture fixture in WholeFileFixtures)
+        {
+            var options = new SourceFileParseOptions
+            {
+                FileName = new RootedFilePath(fixture.FileName),
+                PathKey = new PathKey(fixture.FileName),
+            };
+            SourceFile file = Parser.ParseSourceFile(options, fixture.Source, fixture.ScriptKind);
+            var wholeFile = new WholeFileSnapshot
+            {
+                Node = CaptureNode(file, -1, new Dictionary<Node, int>(), fixture.Name),
+                ScriptKind = (int)file.ScriptKind,
+                LanguageVariant = (int)file.LanguageVariant,
+                IsDeclarationFile = file.IsDeclarationFile,
+                NodeCount = file.NodeCount,
+                TextCount = file.TextCount,
+                IdentifierCount = file.IdentifierCount,
+                ReparsedCloneCount = file.ReparsedClones?.Length ?? 0,
+                JsdocEntries = [],
+                ParseDiagnostics = CaptureDiagnostics(file.Diagnostics(), nonNilWhenEmpty: false),
+                JsdocDiagnostics = CaptureDiagnostics(file.JSDocDiagnostics(), nonNilWhenEmpty: false),
+            };
+
+            if (file.Statements?.Nodes is { } statements)
+            {
+                for (int index = 0; index < statements.Length; index++)
+                {
+                    CaptureJSDocEntry(file, statements[index], $"statement:{index}", wholeFile.JsdocEntries, fixture.Name);
+                }
+            }
+
+            if (file.EndOfFileToken is not null)
+            {
+                CaptureJSDocEntry(file, file.EndOfFileToken, "eof", wholeFile.JsdocEntries, fixture.Name);
+            }
+
+            results.Add(new OracleResponse
+            {
+                Id = fixture.Name,
+                WholeFile = wholeFile,
+            });
+        }
+
+        return results;
+    }
+
+    private static void CaptureJSDocEntry(
+        SourceFile file,
+        Node target,
+        string targetName,
+        List<JSDocEntrySnapshot> entries,
+        string fixtureName)
+    {
+        if ((target.Flags & NodeFlags.HasJSDoc) == 0)
+        {
+            return;
+        }
+
+        Node[]? docs = file.ResolveJSDoc(target);
+        if (docs is null)
+        {
+            return;
+        }
+
+        Require(
+            ReferenceEquals(docs, file.ResolveJSDoc(target)),
+            $"{fixtureName}: {targetName} JSDoc cache identity");
+
+        entries.Add(new JSDocEntrySnapshot
+        {
+            Target = targetName,
+            Jsdocs = docs.Select(doc =>
+            {
+                Require(
+                    ReferenceEquals(doc.Parent, target),
+                    $"{fixtureName}: {targetName} JSDoc parent");
+                return CaptureNode(doc, -1, new Dictionary<Node, int>(), fixtureName + ":" + targetName);
+            }).ToArray(),
+        });
     }
 
     private static Node CreateTargetNode(Parser parser, string source)
@@ -315,6 +441,12 @@ internal static class Program
 
         switch (node)
         {
+            case SourceFile sourceFile:
+                AppendList(result, "statements", sourceFile.Statements);
+                break;
+            case VariableDeclarationList declarationList:
+                AppendList(result, "declarations", declarationList.Declarations);
+                break;
             case JSDoc jsdoc:
                 AppendList(result, "tags", jsdoc.Tags);
                 break;
@@ -375,9 +507,14 @@ internal static class Program
     }
 
     private static DiagnosticSnapshot[]? CaptureDiagnostics(
-        IReadOnlyList<Diagnostic> diagnostics,
+        IReadOnlyList<Diagnostic>? diagnostics,
         bool nonNilWhenEmpty)
     {
+        if (diagnostics is null)
+        {
+            return null;
+        }
+
         if (diagnostics.Count == 0)
         {
             return nonNilWhenEmpty ? [] : null;
@@ -391,7 +528,7 @@ internal static class Program
         }).ToArray();
     }
 
-    private static async Task<List<OracleResponse>> RunGoOracleAsync(Options options, JSDocFixture[] fixtures)
+    private static async Task<List<OracleResponse>> RunGoOracleAsync(Options options)
     {
         string temporaryDirectory = Path.Combine(
             Path.GetTempPath(),
@@ -444,12 +581,29 @@ internal static class Program
                     $"Go oracle build failed (exit {build.ExitCode}).\n{build.StandardOutput}\n{build.StandardError}");
             }
 
-            object[] requests = fixtures.Select(fixture => new
+            var requests = new List<OracleRequest>(Fixtures.Length + WholeFileFixtures.Length);
+            foreach (JSDocFixture fixture in Fixtures)
             {
-                id = fixture.Name,
-                source = fixture.Source,
-                scriptKind = fixture.ScriptKind == CoreScriptKind.TS ? "TS" : "JS",
-            }).ToArray<object>();
+                requests.Add(new OracleRequest
+                {
+                    Id = fixture.Name,
+                    Mode = "direct",
+                    Source = fixture.Source,
+                    ScriptKind = fixture.ScriptKind == CoreScriptKind.TS ? "TS" : "JS",
+                });
+            }
+
+            foreach (WholeFileFixture fixture in WholeFileFixtures)
+            {
+                requests.Add(new OracleRequest
+                {
+                    Id = fixture.Name,
+                    Mode = "wholeFile",
+                    Source = fixture.Source,
+                    ScriptKind = fixture.ScriptKind == CoreScriptKind.TS ? "TS" : "JS",
+                });
+            }
+
             string input = JsonSerializer.Serialize(requests, JsonOptions);
             ProcessResult run = await RunProcessAsync(
                 oracleBinary,
@@ -710,6 +864,8 @@ internal static class Program
 
     private sealed record JSDocFixture(string Name, string Source, CoreScriptKind ScriptKind, string FileName);
 
+    private sealed record WholeFileFixture(string Name, string Source, CoreScriptKind ScriptKind, string FileName);
+
     private sealed record Options(string TscRoot, string OracleSourcePath);
 
     private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
@@ -723,6 +879,51 @@ internal static class Program
         public DiagnosticSnapshot[]? ParseDiagnostics { get; set; }
 
         public DiagnosticSnapshot[]? JsdocDiagnostics { get; set; }
+
+        public WholeFileSnapshot? WholeFile { get; set; }
+    }
+
+    private sealed class OracleRequest
+    {
+        public string Id { get; set; } = string.Empty;
+
+        public string Mode { get; set; } = string.Empty;
+
+        public string Source { get; set; } = string.Empty;
+
+        public string ScriptKind { get; set; } = string.Empty;
+    }
+
+    private sealed class WholeFileSnapshot
+    {
+        public NodeSnapshot Node { get; set; } = new();
+
+        public int ScriptKind { get; set; }
+
+        public int LanguageVariant { get; set; }
+
+        public bool IsDeclarationFile { get; set; }
+
+        public int NodeCount { get; set; }
+
+        public int TextCount { get; set; }
+
+        public int IdentifierCount { get; set; }
+
+        public int ReparsedCloneCount { get; set; }
+
+        public List<JSDocEntrySnapshot> JsdocEntries { get; set; } = [];
+
+        public DiagnosticSnapshot[]? ParseDiagnostics { get; set; }
+
+        public DiagnosticSnapshot[]? JsdocDiagnostics { get; set; }
+    }
+
+    private sealed class JSDocEntrySnapshot
+    {
+        public string Target { get; set; } = string.Empty;
+
+        public NodeSnapshot[] Jsdocs { get; set; } = [];
     }
 
     private sealed class NodeSnapshot

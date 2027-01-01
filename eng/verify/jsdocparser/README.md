@@ -21,30 +21,27 @@ comment and tag list ranges, scalar tag properties, parent indexes, text/link co
 includes comment-only and multiline comments, CRLF and UTF-8 offsets, indentation, fenced code blocks, multiple
 consecutive comments, `@type`, `@param`, `@returns`, nested object properties, optional/default parameters,
 inline links, `@see`, `@template`, `@typedef`, `@callback`, `@overload`, `@import`, and malformed-comment
-diagnostics.
+diagnostics. Whole-file JS and TS scenarios additionally run the production `Parser.ParseSourceFile` entry and
+compare the complete AST, parse flags, UTF-8 offsets, source counts, JSDoc cache entries (including lazy TS and
+eager `@see`/link cases and trailing-EOF JSDoc), JSDoc diagnostics, and reparse counts against the Go parser.
 
 ## Wiring into the source parser
 
-The parser now registers `Parser.ParseJSDocForNode` with `Ast.SetParseJSDocForNode` from its static
-constructor, matching upstream's package initializer. In this slice, `Parser.Source.WithJSDoc` and the
-neighboring declaration slices that defer eager attachment are intentionally unchanged.
+The parser registers `Parser.ParseJSDocForNode` with `Ast.SetParseJSDocForNode` from its static constructor,
+matching upstream's package initializer. `Parser.Source.WithJSDoc` now preserves TypeScript lazy flags, eagerly
+parses JavaScript and TypeScript `@see`/link comments, sets `HasJSDoc` and deprecated flags, records
+`(node, jsdocs)` in `_jsdocInfos`, and returns the same array instance stored in the source cache. It reuses the
+mainline `ParseDiagnostics` storage and `Mark`/`Rewind`/`LookAhead` state handling through `Parser.Diagnostics`.
 
-1. Port upstream `withJSDoc` into `Parser.Source.WithJSDoc`, reusing `ParserUtilities.GetJSDocCommentRanges`
-   and the already-ported `ParseJSDocComment` method. Apply the existing TypeScript lazy flags as the current
-   method does, then for JavaScript (or TypeScript with `@see`/`@link`) reset `HasDeprecatedTag`, parse each
-   range, set each root node's `Parent`, update `pos = parsed.End()`, set `NodeFlags.HasJSDoc` and
-   `NodeFlags.PossiblyContainsDeprecatedTag`, and append `(node, jsdocs)` to `_jsdocInfos` so
-   `CreateJSDocCache` publishes the result.
-2. After the JavaScript reparser slice is available, invoke upstream `reparseTags(node, jsdocs)` at the same
-   point before recording `_jsdocInfos`. That step hosts type/parameter/returns/template tags on JavaScript AST
-   nodes and creates unhosted `@typedef`, `@callback`, and `@import` declarations; it is separate from parsing
-   the JSDoc tree verified here.
-3. Replace the explicit unsupported checks in `Parser.Imports.ApplyDeclarationJSDoc` and
-   `Parser.Variables.ApplyVariableJSDoc` with the unified attachment method, and set `WithJSDocDelegate` from
-   `InitializeEntryParserHooks` for slices that use that seam. This makes imports, exports, variable statements,
-   and top-level expression statements share the same upstream behavior.
+The remaining integration work is deliberately outside this source-method change:
 
-Known boundary inherited from neighboring parser slices: valid JSDoc syntax and the error paths exercised above
-are verified, while malformed inputs that reach the still-unintegrated general `Parser.ParseExpected` diagnostic
-boundary fail explicitly instead of recovering. Template-literal types also remain limited by the existing
-`Parser.Types` slice. Neither limitation is bypassed with synthetic nodes in this verifier.
+1. Once the JavaScript reparser slice exists, invoke upstream `reparseTags(node, jsdocs)` in the JavaScript branch
+   of `Parser.Source.WithJSDoc` before recording `_jsdocInfos`. That separate pass hosts type/parameter/returns/
+   template tags on JavaScript AST nodes and creates unhosted `@typedef`, `@callback`, and `@import`
+   declarations. The whole-file fixtures here use expression statements and imports for which that upstream pass
+   performs no mutation, so they isolate eager parsing, attachment, counts, and diagnostics.
+2. `Parser.Variables.ApplyVariableJSDoc` still has its explicit unsupported boundary for JavaScript variables
+   and TypeScript variables carrying `@see`/link; this round's write authorization covers only JSDoc methods in
+   `Parser.Source.cs`. Replacing that method with `WithJSDoc` would enable those remaining whole-file scenarios.
+3. Template-literal JSDoc types remain constrained by the existing `Parser.Types` slice. No unsupported path is
+   replaced with synthetic output in this verifier.
