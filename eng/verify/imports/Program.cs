@@ -1,4 +1,4 @@
-// Apache-2.0 modifications: independent verifier for the Parser.Imports slice and its Go oracle.
+// Apache-2.0 modifications: independent verifier for the import/export declaration slices and their Go oracle.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -62,8 +62,43 @@ internal static class Program
         new("comments-trivia", "import /*a*/ { alpha /*b*/, beta } /*c*/ from /*d*/ \"./module\" /*e*/; // tail\n"),
         new("export-modifier", "export import value from \"./module\";"),
         new("ambient-modifier", "declare import value from \"./module\";"),
+        Export("export-named-local", "export { alpha };"),
+        Export("export-named-alias", "export { alpha as beta, gamma };"),
+        Export("export-named-empty", "export {};"),
+        Export("export-named-trailing-comma", "export { alpha, bravo, };"),
+        Export("export-named-from", "export { alpha, beta as gamma } from \"./module\";"),
+        Export("export-named-keyword-alias", "export { default as fallback } from \"./module\";"),
+        Export("export-named-keyword-local", "export { default };"),
+        Export("export-named-from-identifier", "export { from } from \"./module\";"),
+        Export("export-string-alias", "export { alpha as \"not an identifier\" } from \"./module\";"),
+        Export("export-string-property", "export { \"not an identifier\" as local } from \"./module\";"),
+        Export("export-string-both", "export { \"left name\" as \"right name\" } from \"./module\";"),
+        Export("export-type-named-local", "export type { Alpha, Beta as B };"),
+        Export("export-type-named-from", "export type { Alpha } from \"./types\";"),
+        Export("export-star", "export * from \"./module\";"),
+        Export("export-star-as", "export * as namespaceValue from \"./module\";"),
+        Export("export-star-as-string", "export * as \"string name\" from \"./module\";"),
+        Export("export-type-star", "export type * from \"./types\";"),
+        Export("export-type-star-as", "export type * as Types from \"./types\";"),
+        Export("export-type-specifier-mixed", "export { type Alpha, Beta, type Gamma as G };"),
+        Export("export-type-specifier-disambiguation", "export { type as as as } from \"./module\";"),
+        Export("export-type-specifier-string", "export { type \"not an identifier\" as local } from \"./module\";"),
+        Export("export-utf8", "/* 导出 */\nexport { café as 世界 } from \"./模块\";"),
+        Export("export-jsdoc-declaration", "/** @deprecated */\nexport { value };"),
+        Export("export-jsdoc-specifier", "export { /** @deprecated */ value };"),
+        Export("export-comments", "export /*a*/ { alpha /*b*/, beta as gamma } /*c*/ from /*d*/ \"./module\" /*e*/; // tail\n"),
+        Export("export-asi-eof", "export { alpha } from \"./module\"\n"),
+        Export("export-under-ambient", "declare export { value };"),
+        Export("export-namespace-declaration", "export as namespace Foo;"),
+        Export("export-namespace-declaration-jsdoc", "/** @deprecated */\nexport as namespace Legacy;"),
         new("js-default", "import value from \"./module.js\";", ScriptKind.JS),
+        new("js-export", "export { value };", ScriptKind.JS, ParsedStatementKind.Export),
     ];
+
+    private static Fixture Export(string name, string source)
+    {
+        return new Fixture(name, source, ScriptKind.TS, ParsedStatementKind.Export);
+    }
 
     private static async Task<int> Main(string[] args)
     {
@@ -77,7 +112,7 @@ internal static class Program
             VerifyUnsupportedPaths();
 
             await Console.Out.WriteLineAsync(
-                $"PASS imports: {Fixtures.Length} ASTs matched the locked Go parser; UTF-8 offsets, token flags, parent links, await-state restoration, and explicit unsupported paths verified.");
+                $"PASS imports/exports: {Fixtures.Length} ASTs matched the locked Go parser; UTF-8 offsets, flags, parent links, await-state restoration, and explicit unsupported paths verified.");
             return 0;
         }
         catch (Exception exception)
@@ -97,8 +132,13 @@ internal static class Program
             parser.NextToken();
             WireVerificationDelegates(parser);
 
-            Node statement = parser.ParseImportDeclaration();
-            Require(statement.Kind == Kind.ImportDeclaration, $"{fixture.Name}: root kind");
+            Node statement = fixture.StatementKind == ParsedStatementKind.Export
+                ? parser.ParseExportDeclaration()
+                : parser.ParseImportDeclaration();
+            bool expectedRootKind = fixture.StatementKind == ParsedStatementKind.Export
+                ? statement.Kind is Kind.ExportDeclaration or Kind.NamespaceExportDeclaration
+                : statement.Kind == Kind.ImportDeclaration;
+            Require(expectedRootKind, $"{fixture.Name}: root kind");
             Require(statement.Parent is null, $"{fixture.Name}: standalone root parent");
             Require(parser.Token == Kind.EndOfFile, $"{fixture.Name}: parser must end at EOF");
             int utf8Length = Encoding.UTF8.GetByteCount(fixture.Source);
@@ -140,6 +180,34 @@ internal static class Program
             case Kind.ImportSpecifier:
                 throw new InvalidOperationException(
                     "The JavaScript verification hook does not certify named import specifiers; use the real CheckJSSyntax slice.");
+            case Kind.ExportDeclaration:
+                if (node is ExportDeclaration
+                {
+                    Modifiers: null,
+                    IsTypeOnly: false,
+                    ExportClause: NamedExports,
+                    ModuleSpecifier: null,
+                    Attributes: null,
+                })
+                {
+                    return node;
+                }
+
+                throw new InvalidOperationException(
+                    "The JavaScript verification hook only certifies the fixture's plain local named export; any other shape requires the real CheckJSSyntax slice.");
+            case Kind.ExportSpecifier:
+                if (node is ExportSpecifier
+                {
+                    IsTypeOnly: false,
+                    PropertyName: null,
+                    Name: Identifier,
+                })
+                {
+                    return node;
+                }
+
+                throw new InvalidOperationException(
+                    "The JavaScript verification hook only certifies a plain local export specifier; any other shape requires the real CheckJSSyntax slice.");
         }
 
         throw new InvalidOperationException($"Unexpected node kind for JavaScript import verification: {node.Kind}.");
@@ -155,18 +223,22 @@ internal static class Program
         };
         int tokenFlags = node is StringLiteral literal ? (int)literal.TokenFlags : 0;
         int phaseModifier = node is ImportClause clause ? (short)clause.PhaseModifier : 0;
-        bool isTypeOnly = node switch
-        {
-            ImportClause importClause => importClause.PhaseModifier == Kind.TypeKeyword,
-            ImportSpecifier specifier => specifier.IsTypeOnly,
-            _ => false,
-        };
+        bool isTypeOnly = NodeAccessors.IsTypeOnly(node);
 
         ListSnapshot? listLoc = null;
-        if (node is NamedImports namedImports)
+        if (node is NamedImports or NamedExports)
         {
-            NodeList elements = namedImports.Elements
-                ?? throw new InvalidOperationException($"{fixtureName}: NamedImports.Elements is missing");
+            NodeList? elements = node switch
+            {
+                NamedImports namedImports => namedImports.Elements,
+                NamedExports namedExports => namedExports.Elements,
+                _ => null,
+            };
+            if (elements is null)
+            {
+                throw new InvalidOperationException($"{fixtureName}: named list Elements is missing");
+            }
+
             listLoc = new ListSnapshot(
                 elements.Pos(),
                 elements.End(),
@@ -461,6 +533,16 @@ internal static class Program
         Require(statement.Kind == Kind.ImportDeclaration, "await-state fixture node");
         Require(parser.StatementHasAwaitIdentifier, "pre-existing await-identifier state must be restored");
         Require(parser.Token == Kind.EndOfFile, "await-state fixture EOF");
+
+        var exportParser = new Parser();
+        exportParser.InitializeState("export { value };", ScriptKind.TS);
+        exportParser.StatementHasAwaitIdentifier = true;
+        exportParser.NextToken();
+        WireVerificationDelegates(exportParser);
+        Node exportStatement = exportParser.ParseExportDeclaration();
+        Require(exportStatement.Kind == Kind.ExportDeclaration, "export await-state fixture node");
+        Require(exportParser.StatementHasAwaitIdentifier, "export pre-existing await-identifier state must be restored");
+        Require(exportParser.Token == Kind.EndOfFile, "export await-state fixture EOF");
     }
 
     private static void VerifyUnsupportedPaths()
@@ -500,18 +582,78 @@ internal static class Program
             "/** @see other */\nimport value from \"./module\";",
             _ => { },
             "WithJSDocDelegate");
+        ExpectUnsupported(
+            "export declaration missing comma through real list",
+            "export { alpha beta };",
+            _ => { },
+            "Parser diagnostics are not integrated yet",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export declaration missing semicolon through real terminator",
+            "export { alpha } trailing",
+            _ => { },
+            "Parser diagnostics are not integrated yet",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export default assignment",
+            "export default value;",
+            _ => { },
+            "Export assignments",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export equals assignment",
+            "export = value;",
+            _ => { },
+            "Export assignments",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export type alias outside declarations slice",
+            "export type Alias = string;",
+            _ => { },
+            "Only export declarations",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export attributes",
+            "export { value } from \"./module\" with { type: \"json\" };",
+            _ => { },
+            "Import attributes",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export assertions",
+            "export * from \"./module\" assert { type: \"json\" };",
+            _ => { },
+            "Import assertion",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export expression module specifier",
+            "export { value } from getModule();",
+            _ => { },
+            "ParseExpressionDelegate",
+            ParsedStatementKind.Export);
+        ExpectUnsupported(
+            "export eager JSDoc handling",
+            "/** @see other */\nexport { value };",
+            _ => { },
+            "WithJSDocDelegate",
+            ParsedStatementKind.Export);
 
         var jsParser = new Parser();
         jsParser.InitializeState("import type { Alpha } from \"./module\";", ScriptKind.JS);
         jsParser.NextToken();
         ExpectNotSupported(() => jsParser.ParseImportDeclaration(), "CheckJSSyntaxDelegate");
+
+        var jsExportParser = new Parser();
+        jsExportParser.InitializeState("export type { Alpha };", ScriptKind.JS);
+        jsExportParser.NextToken();
+        ExpectNotSupported(() => jsExportParser.ParseExportDeclaration(), "CheckJSSyntaxDelegate");
     }
 
     private static void ExpectUnsupported(
         string name,
         string source,
         Action<Parser> configure,
-        string expectedMessageFragment)
+        string expectedMessageFragment,
+        ParsedStatementKind statementKind = ParsedStatementKind.Import)
     {
         var parser = new Parser();
         parser.InitializeState(source, ScriptKind.TS);
@@ -519,7 +661,14 @@ internal static class Program
         configure(parser);
         try
         {
-            parser.ParseImportDeclaration();
+            if (statementKind == ParsedStatementKind.Export)
+            {
+                parser.ParseExportDeclaration();
+            }
+            else
+            {
+                parser.ParseImportDeclaration();
+            }
         }
         catch (NotSupportedException exception) when (
             exception.Message.Contains(expectedMessageFragment, StringComparison.Ordinal))
@@ -593,7 +742,17 @@ internal static class Program
         }
     }
 
-    private sealed record Fixture(string Name, string Source, ScriptKind ScriptKind = ScriptKind.TS);
+    private enum ParsedStatementKind
+    {
+        Import,
+        Export,
+    }
+
+    private sealed record Fixture(
+        string Name,
+        string Source,
+        ScriptKind ScriptKind = ScriptKind.TS,
+        ParsedStatementKind StatementKind = ParsedStatementKind.Import);
 
     private sealed record CSharpResult(Fixture Fixture, Snapshot Snapshot);
 

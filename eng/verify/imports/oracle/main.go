@@ -1,4 +1,4 @@
-// Apache-2.0 modifications: verifies the C# Parser.Imports slice against the locked
+// Apache-2.0 modifications: verifies the C# import/export declaration slices against the locked
 // microsoft/TypeScript v7.1.2 Go parser at commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 package main
 
@@ -111,15 +111,9 @@ func capture(node *ast.Node) *snapshot {
 	case ast.KindImportClause:
 		result.PhaseModifier = int(node.AsImportClause().PhaseModifier)
 	case ast.KindNamedImports:
-		elements := node.AsNamedImports().Elements
-		if elements != nil {
-			result.ListLoc = &listSnapshot{
-				Pos:       elements.Pos(),
-				End:       elements.End(),
-				Count:     len(elements.Nodes),
-				NodesNull: elements.Nodes == nil,
-			}
-		}
+		setListLoc(result, node.AsNamedImports().Elements)
+	case ast.KindNamedExports:
+		setListLoc(result, node.AsNamedExports().Elements)
 	}
 	result.IsTypeOnly = node.IsTypeOnly()
 	node.ForEachChild(func(child *ast.Node) bool {
@@ -127,6 +121,17 @@ func capture(node *ast.Node) *snapshot {
 		return false
 	})
 	return result
+}
+
+func setListLoc(result *snapshot, elements *ast.NodeList) {
+	if elements != nil {
+		result.ListLoc = &listSnapshot{
+			Pos:       elements.Pos(),
+			End:       elements.End(),
+			Count:     len(elements.Nodes),
+			NodesNull: elements.Nodes == nil,
+		}
+	}
 }
 
 func fatalf(format string, args ...any) {

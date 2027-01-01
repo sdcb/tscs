@@ -1,9 +1,10 @@
-# Import declaration parser verification
+# Import and export declaration parser verification
 
-This verifier exercises only `Parser/Parser.Imports.cs` through the real
-`TypeScriptCS.Core` project. It builds the locked upstream Go parser as a
-temporary offline module, compares serialized AST snapshots for common import
-forms, and checks every child-parent link plus UTF-8 byte offsets.
+This verifier exercises `Parser/Parser.Imports.cs` and
+`Parser/Parser.Exports.cs` through the real `TypeScriptCS.Core` project. It
+builds the locked upstream Go parser as a temporary offline module, compares
+serialized AST snapshots, and checks every child-parent link plus UTF-8 byte
+offsets.
 
 The verifier assembly reuses the existing `ParserVerifier` friend identity so
 it can exercise internal parser types without changing Core verification access.
@@ -13,17 +14,22 @@ empty named, namespace, mixed default/named, mixed default/namespace, type-only
 declarations and specifiers, string export names, phase modifiers, escaped
 contextual keywords, JSDoc marker flags, UTF-8 identifiers and comments, ASI at
 EOF, modifier-bearing imports parsed through the shared modifier parser, and a
-plain JavaScript import.
+plain JavaScript import. Export fixtures cover local, aliased, empty, trailing
+comma and re-export lists; keyword and string module export names; type-only
+declarations and specifiers; namespace re-exports; `export as namespace`;
+ambient modifiers; JSDoc; and a plain JavaScript named export.
 
 The production import slice calls the real mainline `ParseBracketedList` and
-`ParseSemicolon` implementations. List snapshots also compare Go's nil versus
-non-nil node slice distinction for empty named-import lists. Only the still
-unintegrated JavaScript syntax checker is injected for the valid plain
-JavaScript fixture. Explicit tests confirm malformed list/semicolon paths stop
-at the shared diagnostics boundary and that import-equals, attributes,
-assertions, arbitrary module-specifier expressions, eager JSDoc, and
-JavaScript diagnostics fail with `NotSupportedException` when their required
-operation is absent.
+`ParseSemicolon` implementations, and both slices parse modifiers through the
+real `ParseModifiersEx` path. List snapshots compare Go's nil versus non-nil
+node slice distinction for empty named lists, and type-only snapshots use the
+shared `NodeAccessors.IsTypeOnly` utility. Only the still unintegrated
+JavaScript syntax checker is injected for the valid plain JavaScript fixtures.
+Explicit tests confirm malformed list/semicolon paths stop at the shared
+diagnostics boundary and that import-equals, attributes, assertions, arbitrary
+module-specifier expressions, eager JSDoc, export assignments, JavaScript
+diagnostics, and export forms owned by other declaration slices fail with
+`NotSupportedException` when their required operation is absent.
 
 From the repository root:
 

@@ -32,6 +32,15 @@ internal partial class Parser
     /// </summary>
     internal Node ParseImportDeclaration()
     {
+        return ParseImportOrExportDeclarationWithModifiers(ParseImportDeclarationOrImportEqualsDeclaration);
+    }
+
+    /// <summary>
+    /// Parses modifiers through the shared modifier parser, applies ambient state, and invokes a declaration worker.
+    /// </summary>
+    private Node ParseImportOrExportDeclarationWithModifiers(
+        Func<int, JSDocScannerInfo, ModifierList?, Node> parseDeclarationWorker)
+    {
         int pos = NodePos();
         JSDocScannerInfo jsdoc = GetJSDocScannerInfo();
         ModifierList? modifiers = ParseModifiersEx(
@@ -61,12 +70,12 @@ internal partial class Parser
 
         if (!isAmbient)
         {
-            return ParseImportDeclarationOrImportEqualsDeclaration(pos, jsdoc, modifiers);
+            return parseDeclarationWorker(pos, jsdoc, modifiers);
         }
 
         NodeFlags saveContextFlags = ContextFlags;
         SetContextFlags(NodeFlags.Ambient, true);
-        Node result = ParseImportDeclarationOrImportEqualsDeclaration(pos, jsdoc, modifiers);
+        Node result = parseDeclarationWorker(pos, jsdoc, modifiers);
         ContextFlags = saveContextFlags;
         return result;
     }
@@ -138,7 +147,7 @@ internal partial class Parser
                 identifier,
                 phaseModifier == Kind.TypeKeyword);
             StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
-            return CheckImportJSSyntax(importEquals);
+            return CheckDeclarationJSSyntax(importEquals);
         }
 
         Node? importClause = TryParseImportClause(
@@ -154,8 +163,8 @@ internal partial class Parser
         Node result = FinishNode(
             Factory.NewImportDeclaration(modifiers, importClause, moduleSpecifier, attributes),
             pos);
-        ApplyImportJSDoc(result, jsdoc);
-        CheckImportJSSyntax(result);
+        ApplyDeclarationJSDoc(result, jsdoc);
+        CheckDeclarationJSSyntax(result);
         return result;
     }
 
@@ -355,7 +364,7 @@ internal partial class Parser
             FinishNode(identifierName, name.Pos());
         }
 
-        Node result = CheckImportJSSyntax(
+        Node result = CheckDeclarationJSSyntax(
             FinishNode(Factory.NewImportSpecifier(isTypeOnly, propertyName, identifierName), pos));
         return result;
     }
@@ -471,9 +480,11 @@ internal partial class Parser
     /// <summary>
     /// Parses import attributes when present. Attributes belong to a later parser slice.
     /// </summary>
-    internal Node? TryParseImportAttributes()
+    internal Node? TryParseImportAttributes(bool requireNoPrecedingLineBreak = false)
     {
-        if (Token == Kind.WithKeyword || Token == Kind.AssertKeyword && !HasPrecedingLineBreak())
+        bool hasWithAttribute = Token == Kind.WithKeyword
+            && (!requireNoPrecedingLineBreak || !HasPrecedingLineBreak());
+        if (hasWithAttribute || Token == Kind.AssertKeyword && !HasPrecedingLineBreak())
         {
             throw new NotSupportedException(
                 Token == Kind.AssertKeyword
@@ -491,7 +502,7 @@ internal partial class Parser
             textRange.End);
     }
 
-    private void ApplyImportJSDoc(Node node, JSDocScannerInfo info)
+    private void ApplyDeclarationJSDoc(Node node, JSDocScannerInfo info)
     {
         if ((info & JSDocScannerInfo.HasJSDoc) == 0)
         {
@@ -522,7 +533,7 @@ internal partial class Parser
             "Eager JSDoc parsing requires WithJSDocDelegate because JSDoc attachment belongs to the JSDoc parser slice.");
     }
 
-    private Node CheckImportJSSyntax(Node node)
+    private Node CheckDeclarationJSSyntax(Node node)
     {
         if ((node.Flags & NodeFlags.JavaScriptFile) == 0
             || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
