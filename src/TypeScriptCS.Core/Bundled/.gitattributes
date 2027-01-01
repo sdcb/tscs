@@ -1,0 +1,8 @@
+# Preserve exact LF bytes and generated/hash stability on every checkout.
+* -text
+
+# Upstream legal and declaration files contain intentional trailing spaces.
+libs/*.d.ts -whitespace
+CopyrightNotice.txt -whitespace
+LICENSE.txt -whitespace
+NOTICE.txt -whitespace

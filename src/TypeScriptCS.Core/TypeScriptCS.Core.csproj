@@ -20,5 +20,7 @@
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Link="LICENSE" />
     <None Include="../../NOTICE.txt" Pack="true" PackagePath="/" Link="NOTICE.txt" />
     <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" Link="THIRD_PARTY_NOTICES.md" />
+    <InternalsVisibleTo Include="BundledVerifier" />
   </ItemGroup>
+  <Import Project="Bundled\Bundled.targets" />
 </Project>

@@ -1,0 +1,37 @@
+<Project>
+  <!--
+    Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+    tsc/internal/bundled/embed_generated.go.
+    Apache-2.0 modifications: packages the unchanged bundled declarations and
+    generated metadata as deterministic .NET manifest resources.
+
+    Import this fragment from the project that builds TypeScriptCS.Core. The
+    logical names below are consumed by BundledEmbeddedResources.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)libs/*.d.ts">
+      <LogicalName>TypeScriptCS.Core.Bundled.libs.%(Filename)%(Extension)</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)CopyrightNotice.txt">
+      <LogicalName>TypeScriptCS.Core.Bundled.CopyrightNotice.txt</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)LICENSE.txt">
+      <LogicalName>TypeScriptCS.Core.Bundled.LICENSE.txt</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)NOTICE.txt">
+      <LogicalName>TypeScriptCS.Core.Bundled.NOTICE.txt</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)bundled-manifest.json">
+      <LogicalName>TypeScriptCS.Core.Bundled.bundled-manifest.json</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)bundled.sha256">
+      <LogicalName>TypeScriptCS.Core.Bundled.bundled.sha256</LogicalName>
+      <WithCulture>false</WithCulture>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>
