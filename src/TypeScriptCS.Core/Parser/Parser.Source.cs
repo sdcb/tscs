@@ -158,16 +158,20 @@ internal partial class Parser
         }
         else
         {
-            throw new NotSupportedException(
-                "Parsing non-empty JSON source text requires the JSON expression parser slice, " +
-                "which is not integrated in Parser.Source.");
+            ParseNonEmptyJsonText(pos, out statements, out eof);
         }
 
         Node node = FinishNode(
             Factory.NewSourceFile(_sourceFileParseOptions, SourceText, statements, eof),
             pos);
         SourceFile result = node.AsSourceFile();
+        if (statements.Nodes is { Length: > 0 } && statements.Nodes[0] is ExpressionStatement statement)
+        {
+            ValidateJsonValue(result, statement.Expression);
+        }
+
         FinishSourceFile(result, isDeclarationFile: false);
+        AttachJsonParseDiagnostics(result);
         return result;
     }
 
