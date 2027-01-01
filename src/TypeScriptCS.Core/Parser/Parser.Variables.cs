@@ -359,32 +359,11 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Applies the TypeScript deferred JSDoc flag subset while eager JSDoc parsing remains unintegrated.
+    /// Attaches JSDoc to a variable statement or variable declaration through the production parser path.
     /// </summary>
     private void ApplyVariableJSDoc(Node node, JSDocScannerInfo info)
     {
-        if ((info & JSDocScannerInfo.HasJSDoc) == 0)
-        {
-            return;
-        }
-
-        // For TS/TSX files, defer JSDoc parsing to first access, unless the comment
-        // contains @see/@link (needed for unused-identifier checks).
-        if (!IsJavaScript())
-        {
-            node.Flags |= NodeFlags.HasJSDoc;
-            if ((info & JSDocScannerInfo.HasDeprecated) != 0)
-            {
-                node.Flags |= NodeFlags.PossiblyContainsDeprecatedTag;
-            }
-
-            if ((info & JSDocScannerInfo.HasSeeOrLink) == 0)
-            {
-                return;
-            }
-        }
-
-        throw new NotSupportedException("Eager JSDoc parsing is not integrated yet.");
+        _ = WithJSDoc(node, info);
     }
 
     /// <summary>
