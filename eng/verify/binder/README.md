@@ -69,6 +69,9 @@ only. Go is invoked with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and `GOPROXY=off`
   interfaces, type literals, call/construct/index/method/property signatures, function and
   constructor types, and mapped types compare declaration slots, symbol tables, locals,
   private/computed names, and flow graphs with the Go oracle.
+- Real namespace files containing type-only and instantiated namespaces, exported and
+  local members, nested namespaces, and function/type children, plus object/array
+  destructuring assignment flow with `InAssignmentPattern` traversal and target mutations.
 
 The private-identifier check records the raw upstream UTF-8 bytes as hex because
 the upstream prefix is the invalid UTF-8 byte `0xFE`; the C# representation uses

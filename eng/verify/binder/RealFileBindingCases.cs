@@ -1305,6 +1305,39 @@ internal static partial class Program
                 "type-members-and-types",
                 BuildControlFlowFile(typeMembersText),
                 typeMembersText);
+            const string namespaceText =
+                "namespace Types {\n" +
+                "  interface Shape {\n" +
+                "    value: any;\n" +
+                "  }\n" +
+                "  type Alias = any;\n" +
+                "}\n" +
+                "namespace Values {\n" +
+                "  export var count = 1;\n" +
+                "  export function compute(arg) {\n" +
+                "    return arg;\n" +
+                "  }\n" +
+                "  var hidden = 2;\n" +
+                "  namespace Inner {\n" +
+                "    var nested = count;\n" +
+                "  }\n" +
+                "}";
+            WriteBoundFile(
+                "namespace-declarations",
+                BuildControlFlowFile(namespaceText),
+                namespaceText);
+            const string destructuringText =
+                "function assign(source) {\n" +
+                "  var a = 0;\n" +
+                "  var b = 0;\n" +
+                "  var result = { a, b } = source;\n" +
+                "  [a, b] = source;\n" +
+                "  return result;\n" +
+                "}";
+            WriteBoundFile(
+                "destructuring-assignment-flow",
+                BuildControlFlowFile(destructuringText),
+                destructuringText);
         }
     }
 
@@ -1479,6 +1512,11 @@ internal static partial class Program
             if (Peek("{"))
             {
                 return ParseObjectLiteralExpression();
+            }
+
+            if (Peek("["))
+            {
+                return ParseArrayLiteralExpression();
             }
 
             if (Peek("("))
@@ -2434,7 +2472,7 @@ internal static partial class Program
             return declaration;
         }
 
-        private Node ParseFunction()
+        private Node ParseFunction(ModifierList? modifiers = null)
         {
             var start = _cursor;
             Expect("function");
@@ -2462,7 +2500,7 @@ internal static partial class Program
             var parameterList = _factory.NewNodeList(parameters.Count == 0 ? null : parameters.ToArray());
             parameterList.Loc = new TextRange(name.End(), name.End());
             var function = _factory.NewFunctionDeclaration(
-                null,
+                modifiers,
                 null,
                 name,
                 null,
@@ -2478,6 +2516,14 @@ internal static partial class Program
             }
 
             body.Parent = function;
+            if (modifiers is not null)
+            {
+                foreach (var token in modifiers.Nodes ?? [])
+                {
+                    token.Parent = function;
+                }
+            }
+
             return function;
         }
 
@@ -2587,6 +2633,39 @@ internal static partial class Program
             }
 
             return objectLiteral;
+        }
+
+        private Node ParseArrayLiteralExpression()
+        {
+            var open = _cursor;
+            Expect("[");
+            var elements = new List<Node>();
+            while (!Peek("]"))
+            {
+                elements.Add(ParseExpression());
+                if (!TryConsume(","))
+                {
+                    break;
+                }
+
+                if (Peek("]"))
+                {
+                    break;
+                }
+            }
+
+            var close = _cursor;
+            Expect("]");
+            var list = _factory.NewNodeList(elements.Count == 0 ? null : elements.ToArray());
+            list.Loc = new TextRange(open + 1, close);
+            var array = _factory.NewArrayLiteralExpression(list, false);
+            SetLocation(array, open, close + 1);
+            foreach (var element in elements)
+            {
+                element.Parent = array;
+            }
+
+            return array;
         }
 
         private Node ParseObjectLiteralElement()
@@ -2743,10 +2822,65 @@ internal static partial class Program
             return declaration;
         }
 
+        private Node ParseNamespaceDeclaration()
+        {
+            var start = _cursor;
+            var keyword = PeekKeyword("namespace") ? Kind.NamespaceKeyword : Kind.ModuleKeyword;
+            Expect(keyword == Kind.NamespaceKeyword ? "namespace" : "module");
+            var name = ParseIdentifier();
+            var open = _cursor;
+            Expect("{");
+            var statements = new List<Node>();
+            while (!Peek("}"))
+            {
+                statements.Add(ParseStatement());
+            }
+
+            var close = _cursor;
+            Expect("}");
+            var statementList = _factory.NewNodeList(statements.Count == 0 ? null : statements.ToArray());
+            statementList.Loc = new TextRange(open + 1, close);
+            var block = _factory.NewModuleBlock(statementList);
+            SetLocation(block, open, close + 1);
+            foreach (var statement in statements)
+            {
+                statement.Parent = block;
+            }
+
+            var declaration = _factory.NewModuleDeclaration(null, keyword, name, null, block);
+            SetLocation(declaration, start, close + 1);
+            name.Parent = declaration;
+            block.Parent = declaration;
+            return declaration;
+        }
+
+        private ModifierList? ParseExportModifier()
+        {
+            SkipTrivia();
+            if (!PeekKeyword("export"))
+            {
+                return null;
+            }
+
+            var start = _cursor;
+            Expect("export");
+            var token = _factory.NewToken(Kind.ExportKeyword);
+            SetLocation(token, start, _cursor);
+            var modifiers = _factory.NewModifierList([token]);
+            modifiers.Loc = new TextRange(start, _cursor);
+            return modifiers;
+        }
+
         private Node ParseStatement()
         {
             SkipTrivia();
             var start = _cursor;
+            var modifiers = ParseExportModifier();
+            if (PeekKeyword("namespace") || PeekKeyword("module"))
+            {
+                return ParseNamespaceDeclaration();
+            }
+
             if (PeekKeyword("interface"))
             {
                 return ParseInterfaceDeclaration();
@@ -2769,17 +2903,30 @@ internal static partial class Program
 
             if (PeekKeyword("function"))
             {
-                return ParseFunction();
+                return ParseFunction(modifiers);
             }
 
             if (PeekKeyword("var") || PeekKeyword("let") || PeekKeyword("const"))
             {
                 var list = ParseVariableDeclarationList(out _);
                 Expect(";");
-                var statement = _factory.NewVariableStatement(null, list);
+                var statement = _factory.NewVariableStatement(modifiers, list);
                 SetLocation(statement, start, _cursor);
                 list.Parent = statement;
+                if (modifiers is not null)
+                {
+                    foreach (var token in modifiers.Nodes ?? [])
+                    {
+                        token.Parent = statement;
+                    }
+                }
+
                 return statement;
+            }
+
+            if (modifiers is not null)
+            {
+                throw new InvalidOperationException("Unsupported export modifier target in flow fixture.");
             }
 
             if (PeekKeyword("if"))

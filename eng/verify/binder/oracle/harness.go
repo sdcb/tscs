@@ -2133,4 +2133,35 @@ func writeBoundFiles(w io.Writer) {
 			"  [K in any]: any;\n"+
 			"};",
 	)
+	writeBoundFile(
+		w,
+		"namespace-declarations",
+		"namespace Types {\n"+
+			"  interface Shape {\n"+
+			"    value: any;\n"+
+			"  }\n"+
+			"  type Alias = any;\n"+
+			"}\n"+
+			"namespace Values {\n"+
+			"  export var count = 1;\n"+
+			"  export function compute(arg) {\n"+
+			"    return arg;\n"+
+			"  }\n"+
+			"  var hidden = 2;\n"+
+			"  namespace Inner {\n"+
+			"    var nested = count;\n"+
+			"  }\n"+
+			"}",
+	)
+	writeBoundFile(
+		w,
+		"destructuring-assignment-flow",
+		"function assign(source) {\n"+
+			"  var a = 0;\n"+
+			"  var b = 0;\n"+
+			"  var result = { a, b } = source;\n"+
+			"  [a, b] = source;\n"+
+			"  return result;\n"+
+			"}",
+	)
 }

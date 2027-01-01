@@ -50,6 +50,11 @@ The current slice covers:
   follow Go. Interfaces, type literals, call/construct/index/method/property signatures,
   function and constructor types, mapped types, and mapped type parameters bind through
   the real type-node paths.
+- Module/namespace declarations with export-context flags, instantiated versus
+  type-only module symbol flags, exported/local member routing, nested namespaces,
+  const-enum-only module state, and ambient string/pattern module or augmentation
+  branches. Object and array destructuring assignment flow preserves assignment-pattern
+  traversal order and emits target-flow mutations.
 
 ## Core contract
 
@@ -68,9 +73,8 @@ Remaining binder coverage still needs:
   declaration diagnostic-range translations and the scope/symbol-table helpers currently live
   in `DeclarationHelpers.cs` and `ScopeBinding.cs`.
 - Binding slices not yet ported: JavaScript/CommonJS/expando and this-property assignment
-  binding, module/namespace declarations, try/catch/finally, switch/case control flow,
-  optional-chain and destructuring-assignment flow, JSX attributes, and JSDoc type-alias
-  deferral.
+  binding, try/catch/finally, switch/case control flow, optional-chain and immediately
+  invoked function flow, JSX attributes, and JSDoc type-alias deferral.
 
 Unsupported binding kinds fail with `NotSupportedException` rather than silently producing an
 incorrect symbol or flow graph.

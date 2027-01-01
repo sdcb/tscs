@@ -296,11 +296,14 @@ internal sealed partial class Binder
                 BindEnumDeclaration(node);
                 break;
 
+            case Kind.ModuleDeclaration:
+                BindModuleDeclaration(node);
+                break;
+
             case Kind.SourceFile:
                 BindSourceFileIfExternalModule();
                 break;
 
-            case Kind.ModuleDeclaration:
             case Kind.JSTypeAliasDeclaration:
             case Kind.JsxAttributes:
             case Kind.JsxAttribute:
@@ -586,7 +589,9 @@ internal sealed partial class Binder
             case Kind.BinaryExpression:
                 if (IsDestructuringAssignment(node))
                 {
-                    throw new NotSupportedException("Destructuring assignment flow binding is not yet ported.");
+                    InAssignmentPattern = saveInAssignmentPattern;
+                    BindDestructuringAssignmentFlow(node);
+                    return;
                 }
 
                 BindBinaryExpressionFlow(node);
@@ -1120,6 +1125,31 @@ internal sealed partial class Binder
                 }
             }
         }
+    }
+
+    private void BindDestructuringAssignmentFlow(Node node)
+    {
+        var expression = (BinaryExpression)node;
+        if (InAssignmentPattern)
+        {
+            InAssignmentPattern = false;
+            Bind(expression.OperatorToken);
+            Bind(expression.Right);
+            InAssignmentPattern = true;
+            Bind(expression.Left);
+            Bind(expression.Type);
+        }
+        else
+        {
+            InAssignmentPattern = true;
+            Bind(expression.Left);
+            Bind(expression.Type);
+            InAssignmentPattern = false;
+            Bind(expression.OperatorToken);
+            Bind(expression.Right);
+        }
+
+        BindAssignmentTargetFlow(expression.Left!);
     }
 
     private void BindDeleteExpressionFlow(Node node)
