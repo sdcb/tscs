@@ -9,7 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/PositionMap.cs" Link="Ast/PositionMap.cs" />
-    <Compile Include="../../../src/TypeScriptCS.Core/Ast/ParseOptions.cs" Link="Ast/ParseOptions.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>

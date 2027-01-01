@@ -3,8 +3,10 @@
 
 using System.Runtime.CompilerServices;
 
+[assembly: InternalsVisibleTo("AstDiagnosticsVerifier")]
 [assembly: InternalsVisibleTo("FlowVerifier")]
 [assembly: InternalsVisibleTo("ParserVerifier")]
+[assembly: InternalsVisibleTo("PositionMapVerify")]
 [assembly: InternalsVisibleTo("SymbolVerifier")]
 [assembly: InternalsVisibleTo("TokenUtilitiesVerifier")]
 [assembly: InternalsVisibleTo("TypeScriptCS.Comments.Verify")]

@@ -6,15 +6,10 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <CoreRoot>../../../src/TypeScriptCS.Core</CoreRoot>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="$(CoreRoot)/Ast/Diagnostic*.cs" Link="Ast/%(Filename)%(Extension)" />
-    <Compile Include="$(CoreRoot)/Text.cs" Link="Text.cs" />
-    <Compile Include="$(CoreRoot)/Diagnostics/*.cs" Link="Diagnostics/%(Filename)%(Extension)" />
-    <Compile Include="$(CoreRoot)/ModuleKind.cs" Link="ModuleKind.cs" />
-    <Compile Include="$(CoreRoot)/TsPath/PathText.cs" Link="TsPath/PathText.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
     <None Include="oracle.go" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
