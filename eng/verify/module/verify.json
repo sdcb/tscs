@@ -1,0 +1,16 @@
+{
+  "needsUpstream": true,
+  "upstreamMode": "tsc",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "module/types.go",
+    "module/resolver.go"
+  ],
+  "upstreamDirectories": [
+    "module",
+    "tspath"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}

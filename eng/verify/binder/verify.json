@@ -1,0 +1,18 @@
+{
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "addUpstreamArgument": false,
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "binder/referenceresolver.go"
+  ],
+  "arguments": [
+    "--upstream",
+    "{internal}/binder"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

@@ -1,0 +1,11 @@
+{
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

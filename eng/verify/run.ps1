@@ -526,12 +526,10 @@ function Read-ProjectManifest {
         if ($mode -in @('', 'none')) {
             $Project.NeedsUpstream = $false
             $Project.UpstreamMode = $null
-            $Project.AddUpstreamArgument = $false
         }
         elseif ($mode -in @('internal', 'ast', 'scanner', 'bundled', 'tsc')) {
             $Project.NeedsUpstream = $true
             $Project.UpstreamMode = $mode
-            $Project.AddUpstreamArgument = $true
         }
         else {
             throw "Manifest field 'upstreamMode' must be internal, ast, scanner, bundled, tsc, or none: $ManifestPath"
@@ -545,7 +543,6 @@ function Read-ProjectManifest {
     }
     if ($Project.NeedsUpstream -and [string]::IsNullOrEmpty($Project.UpstreamMode)) {
         $Project.UpstreamMode = 'internal'
-        $Project.AddUpstreamArgument = $true
     }
     if (-not $Project.NeedsUpstream) {
         $Project.UpstreamMode = $null
