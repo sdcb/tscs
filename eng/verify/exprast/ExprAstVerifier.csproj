@@ -6,7 +6,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <AssemblyName>BundledVerifier</AssemblyName>
+    <AssemblyName>ExprAstVerifier</AssemblyName>
     <RootNamespace>ExprAstVerifier</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

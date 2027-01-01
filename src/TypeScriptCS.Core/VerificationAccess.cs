@@ -4,8 +4,12 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("AstDiagnosticsVerifier")]
+[assembly: InternalsVisibleTo("ExprAstVerifier")]
 [assembly: InternalsVisibleTo("FlowVerifier")]
+[assembly: InternalsVisibleTo("ImportsVerifier")]
+[assembly: InternalsVisibleTo("ParseJsxVerifier")]
 [assembly: InternalsVisibleTo("ParserVerifier")]
+[assembly: InternalsVisibleTo("ParseTypesVerifier")]
 [assembly: InternalsVisibleTo("PositionMapVerify")]
 [assembly: InternalsVisibleTo("SymbolVerifier")]
 [assembly: InternalsVisibleTo("TokenUtilitiesVerifier")]

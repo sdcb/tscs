@@ -1,9 +1,10 @@
 # JSX parser verifier
 
 This verifier builds the real `TypeScriptCS.Core` project in Release mode and compiles a small
-standalone executable that references it. Its assembly name matches the existing internals
-visibility contract, so the verifier exercises the actual internal `Parser`, `Scanner`, and
-`NodeFactory` implementations without test doubles or source copies.
+standalone executable that references it. Its `ParseJsxVerifier` assembly name has a dedicated
+`InternalsVisibleTo` entry in the Core verification access file, so the verifier exercises the
+actual internal `Parser`, `Scanner`, and `NodeFactory` implementations without test doubles or
+source copies.
 
 The verifier sends valid JSX/TSX inputs to a generated Go oracle that imports the locked
 microsoft/TypeScript v7.1.2 Go parser at commit
@@ -33,7 +34,7 @@ From the repository root, build the main project in Release mode and run the ver
 ```powershell
 dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false
 dotnet build eng/verify/parsejsx/ParseJsxVerifier.csproj -c Release -m:1 -nr:false
-dotnet eng/verify/parsejsx/bin/Release/net11.0/BundledVerifier.dll --upstream .reference/TypeScript/tsc/internal
+dotnet eng/verify/parsejsx/bin/Release/net11.0/ParseJsxVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
 The Go oracle uses the cached Go 1.27.4 toolchain with `GOWORK=off`, `GOPROXY=off`, and a

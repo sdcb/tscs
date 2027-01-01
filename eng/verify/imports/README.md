@@ -6,8 +6,9 @@ builds the locked upstream Go parser as a temporary offline module, compares
 serialized AST snapshots, and checks every child-parent link plus UTF-8 byte
 offsets.
 
-The verifier assembly reuses the existing `ParserVerifier` friend identity so
-it can exercise internal parser types without changing Core verification access.
+The verifier builds `ImportsVerifier` with its own exact `InternalsVisibleTo`
+entry in `src/TypeScriptCS.Core/VerificationAccess.cs`, so it can exercise
+internal parser types without borrowing another verifier's assembly name.
 
 The fixture set covers side-effect, default, named, alias, trailing-comma,
 empty named, namespace, mixed default/named, mixed default/namespace, type-only
@@ -35,7 +36,7 @@ From the repository root:
 
 ```powershell
 dotnet build eng/verify/imports/ImportsVerifier.csproj -c Release -m:1 -nr:false
-dotnet eng/verify/imports/bin/Release/net11.0/ParserVerifier.dll --upstream .reference/TypeScript/tsc/internal
+dotnet eng/verify/imports/bin/Release/net11.0/ImportsVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
 Pass `--upstream` pointing to the read-only `tsc/internal` directory when the

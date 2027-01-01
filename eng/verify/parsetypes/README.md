@@ -4,7 +4,7 @@ This verifier compiles the real `TypeScriptCS.Core` project with `Parser/Parser.
 
 Type parsing reuses the mainline `Parser.Lists.cs` implementations of `ParseBracketedList`, `IsStartOfType`, `NextTokenIsNumericOrBigIntLiteral`, `NextIsParenthesizedOrFunctionType`, and `IsStartOfParameter`, plus the mainline `Parser.Modifiers.cs` implementation of `ParseModifiers` for speculative parameter-start lookahead. Those implementations match the corresponding Go functions in `internal/parser/parser.go`.
 
-The project uses the existing `ParserVerifier` internals authorization from `TypeScriptCS.Core`. At runtime, the verifier creates a uniquely named temporary directory and runs `go test` with a read-only Go overlay: the upstream `parser_test.go` is hidden and `type_oracle_test.go` is added as an in-package test. Nothing is written under the upstream source tree.
+The project builds `ParseTypesVerifier` with its own exact `InternalsVisibleTo` entry in `src/TypeScriptCS.Core/VerificationAccess.cs`. At runtime, the verifier creates a uniquely named temporary directory and runs `go test` with a read-only Go overlay: the upstream `parser_test.go` is hidden and `type_oracle_test.go` is added as an in-package test. Nothing is written under the upstream source tree.
 
 Comparisons cover:
 

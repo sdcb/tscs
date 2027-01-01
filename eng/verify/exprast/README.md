@@ -31,5 +31,6 @@ chain predicates, all outer-expression masks for representative expression
 kinds, nested skipping behavior, node-based expression predicates, and the
 common node accessors used by those utilities.
 
-The project uses the existing `BundledVerifier` friend-assembly name so it can
-exercise the internal AST API without changing production visibility.
+The project builds `ExprAstVerifier` with its own exact `InternalsVisibleTo`
+entry in the Core verification access file, so it can exercise the internal AST
+API without borrowing another verifier's assembly name.

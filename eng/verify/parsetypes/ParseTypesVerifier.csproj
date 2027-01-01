@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <AssemblyName>ParserVerifier</AssemblyName>
+    <AssemblyName>ParseTypesVerifier</AssemblyName>
     <RootNamespace>ParseTypesVerifier</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
