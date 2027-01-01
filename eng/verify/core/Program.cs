@@ -249,4 +249,6 @@ Equal("[true,false,null,null]", JsonSerializer.Serialize(new[] { Tristate.TSTrue
 
 checks += SliceChecks.Run();
 checks += BreadthFirstSearchChecks.Run();
+checks += ArenaLinkStoreChecks.Run();
+checks += PatternWorkGroupChecks.Run();
 Console.WriteLine($"PASS {checks} checks");
