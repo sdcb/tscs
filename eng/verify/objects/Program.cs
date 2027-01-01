@@ -54,6 +54,42 @@ internal static class Program
         "const x = {/** docs */ a: 1, /** @deprecated */ b: 2};",
         "const x = { /* lead */ a : [ 1 , 2 ] , /* trail */ };",
         "const x = {a: {b: {c: [1, {d: 2}]}}};",
+        "const x = {get value() { return 1; }};",
+        "const x = {set value(v) { return v; }};",
+        "const x = {get [key]() { return 1; }, set [key](v) { return v; }};",
+        "const x = {get 0() { return 0; }, set \"quoted\"(v) { return v; }};",
+        "const x = {m() { return 1; }};",
+        "const x = {*gen() { return 1; }};",
+        "const x = {async m() { return 1; }};",
+        "const x = {async *gen() { return 1; }};",
+        "const x = {m(a, b) { return a + b; }};",
+        "const x = {m<T>(x: T): T { return x; }};",
+        "const x = {m?() { return 1; }, n!() { return 2; }};",
+        "const x = {public get value() { return 1; }};",
+        "const x = {/** getter */ get value() { return 1; }, /** method */ async m() { return 2; }};",
+        "const x = {\"m\"() { return 1; }, 0() { return 2; }, [key]() { return 3; }};",
+        "const x = {f: () => {}};",
+        "const x = {f: () => { return 1; }};",
+        "const x = {f: (a: number): number => { return a + 1; }};",
+        "const x = {f: async (a) => { return a; }};",
+        "const x = {f: async () => { return await g(); }};",
+        "const x = {f: a => { return a; }};",
+        "const x = {f: (a) => a + 1, g: async a => a * 2};",
+        "const x = {f: (a = 1, ...rest) => { return a; }};",
+        "const x = {f: () => ({a: 1})};",
+        "const x = {f: ({a: 1}), g: ([1, 2]), h: (a)};",
+        "const x = {f: ({[key]: 1})};",
+        "const x = [() => {}, {g: () => { return 2; }}];",
+        "const x = {a: {b: () => { return {c: 1}; }}};",
+        "const x = {f: consume({g: () => { return 1; }})};",
+        "const x = {f: [1].map(x => { return x; })};",
+        "const x = {m() { return () => { return 1; }; }};",
+        "const x = {*g() { yield 1; }};",
+        "const x = {get value() { return {m: () => { return 1; }}; }};",
+        "const x = {f = () => { return 1; }};",
+        "const x = {/** arrow */ f: () => { return 1; }};",
+        "const x = {f: () => {}, get g() { return 1; }, m() { return 2; }};",
+        "const x = {é: () => { return \"😀\"; }, get 名() { return 1; }};",
         "const x = {[a = 1]: b = c};",
         "const x = [a = 1, b = c = 2];",
         "const x = {a = b in c, d: e in f};",
@@ -70,6 +106,10 @@ internal static class Program
         "const utf8 = [\"café\", \"😀\"",
         "const nested = {a: [\"😀\"",
         "const semicolon = [1;",
+        "const missingAccessorClose = {get x() { return 1; }",
+        "const missingMethodClose = {m() { return 1; }",
+        "const missingArrowObjectClose = {f: () => { return 1; }",
+        "const missingArrowBlockClose = {f: () => { return 1; };",
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -88,17 +128,17 @@ internal static class Program
             VerifyRealDefaultEntryPoints();
             VerifyContextAndJSDoc();
             VerifyPropertyNameIntegration();
-            VerifyAccessorAndMethodDispatch();
+            VerifyAccessorAndMethodParsing();
             VerifyExplicitBoundaries();
             VerifyFactoryOrderAndIdentity();
             await VerifyAgainstGoOracleAsync(internalDirectory);
 
             await Console.Out.WriteLineAsync(
-                $"PASS objects ({Sources.Length} Go-oracle AST comparisons, {DiagnosticSources.Length} diagnostic/recovery comparisons, arrays/objects, elisions, "
-                + "spread, shorthand, computed keys, JSDoc, UTF-8 offsets, list metadata, parent links, "
-                + "factory identity/order, delegate-free defaults, shared Types property-name reuse, "
-                + "mainline array/argument/spread reuse, Primary unary/member/parenthesized/call/arrow integration, "
-                + "and explicit delegate boundaries)");
+                $"PASS objects ({Sources.Length} Go-oracle initializer AST comparisons, {Sources.Length + DiagnosticSources.Length} production source-file AST/diagnostic comparisons, "
+                + $"{DiagnosticSources.Length} diagnostic/recovery comparisons, arrays/objects, elisions, "
+                + "spread, shorthand, computed keys, getters, setters, methods, arrow block/concise bodies, JSDoc, UTF-8 offsets, "
+                + "list metadata, parent links, factory identity/order, direct and dependency expression paths, "
+                + "production source-file entry, shared Types property-name reuse, and Primary unary/member/parenthesized/call/arrow integration)");
             return 0;
         }
         catch (Exception exception)
@@ -358,6 +398,20 @@ internal static class Program
         Require(properties[3] is SpreadAssignment { Expression: Identifier { Text: "rest" } }, "no-delegate object spread");
         Require(properties[4] is PropertyAssignment { Name: ComputedPropertyName { Expression: BinaryExpression } }, "no-delegate computed key");
 
+        Parser memberParser = NewInitializedParser(
+            "{get x() { return 1; }, set y(v) { return v; }, m() { return 2; }, f: () => { return 3; }}");
+        var memberObject = (ObjectLiteralExpression)memberParser.ParseObjectLiteralExpression();
+        Require(memberParser.Token == Kind.EndOfFile, "no-delegate object members must finish at EOF");
+        Require(
+            memberObject.Properties!.Nodes is
+            [
+                GetAccessorDeclaration,
+                SetAccessorDeclaration,
+                MethodDeclaration,
+                PropertyAssignment { Initializer: ArrowFunction { Body: Block } }
+            ],
+            "no-delegate object accessors, methods, and arrow properties");
+
         Parser spreadParser = NewInitializedParser("...a + b");
         var spread = (SpreadElement)spreadParser.ParseSpreadElement();
         Require(spreadParser.Token == Kind.EndOfFile, "no-delegate spread must finish at EOF");
@@ -458,107 +512,109 @@ internal static class Program
         Require(!string.IsNullOrEmpty(((PrivateIdentifier)privateName).Text), "private property name text");
     }
 
-    private static void VerifyAccessorAndMethodDispatch()
+    private static void VerifyAccessorAndMethodParsing()
     {
-        int accessorCalls = 0;
-        int accessorPos = -1;
-        JSDocScannerInfo accessorJSDoc = JSDocScannerInfo.None;
-        ModifierList? accessorModifiers = null;
-        Kind accessorKind = Kind.Unknown;
-        ParseFlags accessorFlags = ParseFlags.None;
-        Node? accessorResult = null;
+        ObjectLiteralParseDependencies dependencies = ObjectLiteralParseDependencies.CreateDefault();
 
-        int methodCalls = 0;
-        int methodPos = -1;
-        JSDocScannerInfo methodJSDoc = JSDocScannerInfo.None;
-        ModifierList? methodModifiers = null;
-        Node? methodAsterisk = null;
-        Node? methodName = null;
-        Node? methodPostfix = null;
-        Message? methodDiagnostic = null;
-        Node? methodResult = null;
-
-        var dependencies = new ObjectLiteralParseDependencies(
-            (parser, pos, jsdoc, modifiers, kind, flags) =>
-            {
-                accessorCalls++;
-                accessorPos = pos;
-                accessorJSDoc = jsdoc;
-                accessorModifiers = modifiers;
-                accessorKind = kind;
-                accessorFlags = flags;
-                Node name = parser.ParsePropertyName();
-                Require(name is Identifier or ComputedPropertyName, "accessor callback receives name token");
-                ConsumeEmptyMemberTail(parser);
-                accessorResult = parser.FinishNode(parser.Factory.NewIdentifier("$accessor"), pos);
-                return accessorResult;
-            },
-            (parser, pos, jsdoc, modifiers, asteriskToken, name, postfixToken, diagnosticMessage) =>
-            {
-                methodCalls++;
-                methodPos = pos;
-                methodJSDoc = jsdoc;
-                methodModifiers = modifiers;
-                methodAsterisk = asteriskToken;
-                methodName = name;
-                methodPostfix = postfixToken;
-                methodDiagnostic = diagnosticMessage;
-                Require(parser.Token == Kind.OpenParenToken, "method callback must start at parameter list");
-                ConsumeEmptyMemberTail(parser);
-                methodResult = parser.FinishNode(parser.Factory.NewIdentifier("$method"), pos);
-                return methodResult;
-            });
-
-        Parser getterParser = NewInitializedParser("{/** getter */ async get value() {}}");
+        Parser getterParser = NewInitializedParser("{/** getter */ async get value() { return 1; }}");
         var getterObject = (ObjectLiteralExpression)getterParser.ParseObjectLiteralExpression(dependencies);
-        Require(getterParser.Token == Kind.EndOfFile, "getter dispatch object must finish at EOF");
-        Require(accessorCalls == 1 && methodCalls == 0, "getter callback counts");
-        Require(accessorPos == 1, $"getter callback pos: {accessorPos}");
-        Require((accessorJSDoc & JSDocScannerInfo.HasJSDoc) != 0, "getter callback JSDoc");
-        Require(accessorModifiers is { ModifierFlags: ModifierFlags.Async }, "getter callback modifiers");
-        Require(accessorKind == Kind.GetAccessor, "getter callback kind");
-        Require(accessorFlags == ParseFlags.None, "getter callback flags");
-        Require(ReferenceEquals(getterObject.Properties!.Nodes![0], accessorResult), "getter callback result identity");
+        Require(getterParser.Token == Kind.EndOfFile, "getter object must finish at EOF");
+        var getter = (GetAccessorDeclaration)getterObject.Properties!.Nodes![0];
+        Require((getter.Flags & NodeFlags.HasJSDoc) != 0, "getter JSDoc flag");
+        Require(getter.Modifiers is { ModifierFlags: ModifierFlags.Async }, "getter async modifier");
+        Require(getter.Name is Identifier { Text: "value" }, "getter parsed name");
+        Require(getter.Parameters!.Nodes is null, "getter parameter list");
+        Require(getter.Body is Block { Statements.Nodes: [ReturnStatement] }, "getter body block");
+        Require(ReferenceEquals(getter.Parent, getterObject), "getter parent identity");
 
-        accessorCalls = 0;
-        accessorModifiers = null;
-        accessorKind = Kind.Unknown;
-        Parser setterParser = NewInitializedParser("{set value() {}}");
-        _ = setterParser.ParseObjectLiteralExpression(dependencies);
-        Require(accessorCalls == 1, "setter callback count");
-        Require(accessorKind == Kind.SetAccessor, "setter callback kind");
-        Require(accessorModifiers is null, "setter callback modifiers");
-        Require(accessorJSDoc == JSDocScannerInfo.None, "setter callback has no JSDoc");
+        Parser setterParser = NewInitializedParser("{set value(v) { return v; }}");
+        var setterObject = (ObjectLiteralExpression)setterParser.ParseObjectLiteralExpression();
+        Require(setterParser.Token == Kind.EndOfFile, "setter object must finish at EOF");
+        var setter = (SetAccessorDeclaration)setterObject.Properties!.Nodes![0];
+        Require(setter.Modifiers is null, "setter has no modifiers");
+        Require(setter.Name is Identifier { Text: "value" }, "setter parsed name");
+        Require(
+            setter.Parameters!.Nodes is [ParameterDeclaration { Name: Identifier { Text: "v" } }],
+            "setter parameter");
+        Require(setter.Body is Block, "setter body block");
 
         Parser methodParser = NewInitializedParser("{/** method */ async *compute?() {}}");
         var methodObject = (ObjectLiteralExpression)methodParser.ParseObjectLiteralExpression(dependencies);
-        Require(methodParser.Token == Kind.EndOfFile, "method dispatch object must finish at EOF");
-        Require(methodCalls == 1, "method callback count");
-        Require(methodPos == 1, $"method callback pos: {methodPos}");
-        Require((methodJSDoc & JSDocScannerInfo.HasJSDoc) != 0, "method callback JSDoc");
-        Require(methodModifiers is { ModifierFlags: ModifierFlags.Async }, "method callback modifiers");
-        Require(methodAsterisk is { Kind: Kind.AsteriskToken }, "method callback asterisk token");
-        Require(methodName is Identifier { Text: "compute" }, "method callback parsed name");
-        Require(methodPostfix is { Kind: Kind.QuestionToken }, "method callback postfix token");
-        Require(methodDiagnostic is null, "method callback diagnostic message");
-        Require(ReferenceEquals(methodObject.Properties!.Nodes![0], methodResult), "method callback result identity");
+        Require(methodParser.Token == Kind.EndOfFile, "method object must finish at EOF");
+        var method = (MethodDeclaration)methodObject.Properties!.Nodes![0];
+        Require((method.Flags & NodeFlags.HasJSDoc) != 0, "method JSDoc flag");
+        Require(method.Modifiers is { ModifierFlags: ModifierFlags.Async }, "method async modifier");
+        Require(method.AsteriskToken is { Kind: Kind.AsteriskToken }, "method asterisk token");
+        Require(method.Name is Identifier { Text: "compute" }, "method parsed name");
+        Require(method.PostfixToken is { Kind: Kind.QuestionToken }, "method postfix token");
+        Require(method.Body is Block, "method body block");
+        Require(ReferenceEquals(method.Parent, methodObject), "method parent identity");
 
-        Parser missingAccessor = NewInitializedParser("{get x() {}}");
-        ExpectNotSupported(() => missingAccessor.ParseObjectLiteralExpression(), "ParseAccessorDeclaration");
+        Parser generatorParser = NewInitializedParser("{*m() { return 1; }}");
+        var generatorObject = (ObjectLiteralExpression)generatorParser.ParseObjectLiteralExpression();
+        Require(generatorParser.Token == Kind.EndOfFile, "direct generator method must finish at EOF");
+        Require(
+            generatorObject.Properties!.Nodes is [MethodDeclaration { AsteriskToken.Kind: Kind.AsteriskToken, Body: Block }],
+            "direct generator method shape");
 
-        Parser missingMethod = NewInitializedParser("{m() {}}");
-        ExpectNotSupported(() => missingMethod.ParseObjectLiteralExpression(), "ParseMethodDeclaration");
+        Parser typedMethodParser = NewInitializedParser("{m<T>(x: T): T { return x; }}");
+        var typedMethodObject = (ObjectLiteralExpression)typedMethodParser.ParseObjectLiteralExpression(dependencies);
+        Require(typedMethodParser.Token == Kind.EndOfFile, "typed method must finish at EOF");
+        Require(typedMethodParser.ParseDiagnostics.Count == 0, "typed method has no parse diagnostics");
+        Require(typedMethodObject.Properties!.Nodes is [MethodDeclaration], "typed method node kind");
 
-        Parser missingGenerator = NewInitializedParser("{*m() {}}");
-        ExpectNotSupported(() => missingGenerator.ParseObjectLiteralExpression(), "ParseMethodDeclaration");
-    }
+        const string arrowPropertySource = "{f: () => { return 1; }}";
+        Parser arrowDirectParser = NewInitializedParser(arrowPropertySource);
+        var arrowDirectObject = (ObjectLiteralExpression)arrowDirectParser.ParseObjectLiteralExpression();
+        Require(arrowDirectParser.Token == Kind.EndOfFile, "direct arrow property must finish at EOF");
+        var directArrowProperty = (PropertyAssignment)arrowDirectObject.Properties!.Nodes![0];
+        Require(
+            directArrowProperty.Initializer is ArrowFunction
+            {
+                Body: Block { Statements.Nodes: [ReturnStatement { Expression: NumericLiteral { Text: "1" } }] }
+            },
+            "direct arrow property block body");
 
-    private static void ConsumeEmptyMemberTail(Parser parser)
-    {
-        parser.ParseExpected(Kind.OpenParenToken);
-        parser.ParseExpected(Kind.CloseParenToken);
-        parser.ParseExpected(Kind.OpenBraceToken);
-        parser.ParseExpected(Kind.CloseBraceToken);
+        Parser arrowDepsParser = NewInitializedParser(arrowPropertySource);
+        var arrowDepsObject = (ObjectLiteralExpression)arrowDepsParser.ParseObjectLiteralExpression(dependencies);
+        Require(arrowDepsParser.Token == Kind.EndOfFile, "dependency arrow property must finish at EOF");
+        var dependencyArrowProperty = (PropertyAssignment)arrowDepsObject.Properties!.Nodes![0];
+        Require(dependencyArrowProperty.Initializer is ArrowFunction { Body: Block }, "dependency arrow property block body");
+
+        Parser arrowPrimaryParser = NewInitializedParser(arrowPropertySource);
+        Node arrowPrimaryExpression = arrowPrimaryParser.ParseAssignmentExpressionOrHigherWithPrimaryDependencies();
+        Require(arrowPrimaryParser.Token == Kind.EndOfFile, "primary arrow property must finish at EOF");
+        Require(
+            arrowPrimaryExpression is ObjectLiteralExpression
+            {
+                Properties.Nodes: [PropertyAssignment { Initializer: ArrowFunction { Body: Block } }]
+            },
+            "primary arrow property block body");
+
+        SourceFile arrowSourceFile = Parser.ParseSourceFile(
+            default,
+            "const x = {f: () => { return 1; }};",
+            ScriptKind.TS);
+        Require(arrowSourceFile.Diagnostics() is null, "source-file arrow object property must have no parse diagnostics");
+        var arrowVariable = (VariableStatement)arrowSourceFile.Statements!.Nodes![0];
+        var arrowDeclaration = (VariableDeclaration)((VariableDeclarationList)arrowVariable.DeclarationList!).Declarations!.Nodes![0];
+        var arrowObject = (ObjectLiteralExpression)arrowDeclaration.Initializer!;
+        Require(
+            ((PropertyAssignment)arrowObject.Properties!.Nodes![0]).Initializer is ArrowFunction { Body: Block },
+            "source-file arrow object property block body");
+
+        Parser jsModuleParser = NewInitializedParser("module.exports = { f: () => { return 1; } }", ScriptKind.JS);
+        Node jsModuleExpression = dependencies.ParseAssignmentExpressionOrHigher(jsModuleParser);
+        Require(jsModuleParser.Token == Kind.EndOfFile, "CommonJS assignment must finish at EOF");
+        Require(jsModuleExpression is BinaryExpression, "CommonJS assignment expression kind");
+        Require(ReferenceEquals(jsModuleParser.CommonJSModuleIndicator, jsModuleExpression), "CommonJS module indicator identity");
+        Require(jsModuleParser.JSDiagnostics.Count == 0, "CommonJS arrow object property must not record JS diagnostics");
+
+        Parser jsArrowParser = NewInitializedParser("{f: (): number => { return 1; }}", ScriptKind.JS);
+        _ = jsArrowParser.ParseObjectLiteralExpression(dependencies);
+        Require(jsArrowParser.Token == Kind.EndOfFile, "JS typed arrow property must finish at EOF");
+        Require(jsArrowParser.ParseDiagnostics.Count == 0, "JS typed arrow property must have no parse diagnostics");
+        Require(jsArrowParser.JSDiagnostics.Count == 1, $"JS typed arrow property must record one JS diagnostic: {jsArrowParser.JSDiagnostics.Count}");
     }
 
     private static void VerifyExplicitBoundaries()
@@ -595,9 +651,12 @@ internal static class Program
             "array literal must reuse mainline type/parameter dependencies for concise arrows");
 
         Parser arrowBlockParser = NewInitializedParser("[() => {}]");
-        ExpectNotSupported(
-            () => arrowBlockParser.ParseArrayLiteralExpression(ObjectLiteralParseDependencies.CreateDefault()),
-            "Arrow function body parsing");
+        var arrowBlockArray = (ArrayLiteralExpression)arrowBlockParser.ParseArrayLiteralExpression(
+            ObjectLiteralParseDependencies.CreateDefault());
+        Require(arrowBlockParser.Token == Kind.EndOfFile, "arrow block operand must finish at EOF");
+        Require(
+            arrowBlockArray.Elements!.Nodes is [ArrowFunction { Body: Block }],
+            "array literal must reuse production function-block parsing for arrow blocks");
 
         Parser missingClosingParser = NewInitializedParser("[1");
         Node missingArray = missingClosingParser.ParseArrayLiteralExpression();
@@ -665,6 +724,20 @@ internal static class Program
         Require(ReferenceEquals(array.Parent, property), "identity: array parent");
         Require(ReferenceEquals(property.Parent, obj), "identity: property parent");
 
+        var accessorCreated = new List<Node>();
+        var accessorFactory = new NodeFactory(new NodeFactoryHooks { OnCreate = accessorCreated.Add });
+        var accessorParser = new Parser { Factory = accessorFactory };
+        accessorParser.InitializeState("{get x() {}}", ScriptKind.TS);
+        accessorParser.NextToken();
+        var accessorObject = (ObjectLiteralExpression)accessorParser.ParseObjectLiteralExpression();
+        Require(
+            accessorCreated.Count == 4,
+            $"accessor factory creation count: {accessorCreated.Count} ({string.Join(", ", accessorCreated.Select(static node => node.Kind))})");
+        Require(accessorCreated[0] is Identifier { Text: "x" }, "accessor factory order: name first");
+        Require(accessorCreated[1] is Block, "accessor factory order: block second");
+        Require(ReferenceEquals(accessorCreated[2], accessorObject.Properties!.Nodes![0]), "accessor factory order: accessor third");
+        Require(ReferenceEquals(accessorCreated[3], accessorObject), "accessor factory order: object last");
+
         Parser statementParser = CreateExpressionParser("const x = [{a: [b]}, {c, d = 1, ...e}];");
         Node statement = statementParser.ParseVariableStatement(
             statementParser.NodePos(),
@@ -722,6 +795,11 @@ internal static class Program
                 response.Trees[index],
                 response.Diagnostics[index],
                 expectsDiagnostics: index >= Sources.Length);
+            VerifyProductionSourceFile(
+                allSources[index],
+                response.Trees[index],
+                response.Diagnostics[index],
+                expectsDiagnostics: index >= Sources.Length);
         }
 
         Require(totalStatements >= allSources.Length, "Go oracle returned too few variable statements");
@@ -769,7 +847,7 @@ internal static class Program
             .ToArray();
         Require(
             actualDiagnostics.Length == expectedDiagnostics.Length,
-            $"diagnostic count mismatch for source `{source}`: Go={expectedDiagnostics.Length}, C#={actualDiagnostics.Length}");
+            $"diagnostic count mismatch for source `{source}`: Go={expectedDiagnostics.Length} [{string.Join(", ", expectedDiagnostics.Select(static d => $"{d.Code}@{d.Pos}..{d.End}"))}], C#={actualDiagnostics.Length} [{string.Join(", ", actualDiagnostics.Select(static d => $"{d.Code}@{d.Pos}..{d.End}"))}]");
         for (int index = 0; index < expectedDiagnostics.Length; index++)
         {
             Require(
@@ -786,9 +864,11 @@ internal static class Program
             Require(actualDiagnostics.Length == 0, $"unexpected production diagnostics for source: {source}");
         }
 
+        // Speculative parsing (for example identifier return-type predicates) can allocate
+        // nodes that are discarded on rewind, so the factory count is a lower bound here.
         Require(
-            parser.Factory.NodeCount() == actual.Count,
-            $"factory count mismatch for source `{source}`: factory={parser.Factory.NodeCount()}, walked={actual.Count}");
+            parser.Factory.NodeCount() >= actual.Count,
+            $"factory count smaller than walked AST for source `{source}`: factory={parser.Factory.NodeCount()}, walked={actual.Count}");
         Require(
             actual.Count == expected.Length,
             $"AST node count mismatch for source `{source}`: Go={expected.Length}, C#={actual.Count}");
@@ -802,10 +882,53 @@ internal static class Program
         return statementCount;
     }
 
-    private static Parser NewInitializedParser(string source)
+    private static void VerifyProductionSourceFile(
+        string source,
+        OracleNode[] oracleTree,
+        DiagnosticSnapshot[] expectedDiagnostics,
+        bool expectsDiagnostics)
+    {
+        SourceFile file = Parser.ParseSourceFile(default, source, ScriptKind.TS);
+        Require(file.Statements is not null, $"production source file statements missing for source: {source}");
+        var actual = new List<OracleNode>();
+        WalkActual(file, actual);
+        Require(
+            actual.Count == oracleTree.Length,
+            $"production AST node count mismatch for source `{source}`: Go={oracleTree.Length}, C#={actual.Count}");
+        for (int index = 0; index < oracleTree.Length; index++)
+        {
+            Require(
+                actual[index] == oracleTree[index],
+                $"production AST node {index} differs for source `{source}`: Go={oracleTree[index]}, C#={actual[index]}");
+        }
+
+        DiagnosticSnapshot[] actualDiagnostics = (file.Diagnostics() ?? [])
+            .Select(static diagnostic => new DiagnosticSnapshot(diagnostic.Code(), diagnostic.Pos(), diagnostic.End()))
+            .ToArray();
+        Require(
+            actualDiagnostics.Length == expectedDiagnostics.Length,
+            $"production diagnostic count mismatch for source `{source}`: Go={expectedDiagnostics.Length}, C#={actualDiagnostics.Length}");
+        for (int index = 0; index < expectedDiagnostics.Length; index++)
+        {
+            Require(
+                expectedDiagnostics[index] == actualDiagnostics[index],
+                $"production diagnostic {index} differs for source `{source}`: Go={expectedDiagnostics[index]}, C#={actualDiagnostics[index]}");
+        }
+
+        if (expectsDiagnostics)
+        {
+            Require(actualDiagnostics.Length > 0, $"expected production diagnostics for source: {source}");
+        }
+        else
+        {
+            Require(actualDiagnostics.Length == 0, $"unexpected production diagnostics for source: {source}");
+        }
+    }
+
+    private static Parser NewInitializedParser(string source, ScriptKind scriptKind = ScriptKind.TS)
     {
         var parser = new Parser();
-        parser.InitializeState(source, ScriptKind.TS);
+        parser.InitializeState(source, scriptKind);
         parser.NextToken();
         return parser;
     }
@@ -1100,23 +1223,6 @@ internal static class Program
         }
 
         return "go";
-    }
-
-    private static void ExpectNotSupported(Action action, string messageFragment)
-    {
-        try
-        {
-            action();
-        }
-        catch (NotSupportedException exception)
-        {
-            Require(
-                exception.Message.Contains(messageFragment, StringComparison.Ordinal),
-                $"Expected NotSupportedException containing `{messageFragment}`, got `{exception.Message}`");
-            return;
-        }
-
-        throw new InvalidDataException($"Expected NotSupportedException containing `{messageFragment}`.");
     }
 
     private static void Require(bool condition, string message)

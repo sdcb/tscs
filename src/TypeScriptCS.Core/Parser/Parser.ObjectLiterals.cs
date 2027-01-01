@@ -1,70 +1,46 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// internal/parser/parser.go. Licensed under the Apache License, Version 2.0.
+// .reference/TypeScript/tsc/internal/parser/parser.go.
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated array/object literal, property, spread, shorthand,
-// and computed-property parsing to a C# parser partial with UTF-8 byte offsets and explicit
-// delegates for neighboring expression, accessor, and method parser slices.
+// computed-property, accessor, method, and arrow-body parsing to a C# parser partial with
+// UTF-8 byte offsets and direct production parser calls.
 
 using System.Runtime.CompilerServices;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 
 [assembly: InternalsVisibleTo("ObjectsVerifier")]
 
 namespace TypeScriptCS.Parser;
 
 /// <summary>
-/// Parses an object-literal accessor declaration in a neighboring parser slice.
-/// </summary>
-internal delegate Node ObjectLiteralParseAccessorDeclaration(
-    Parser parser,
-    int pos,
-    JSDocScannerInfo jsdoc,
-    ModifierList? modifiers,
-    Kind kind,
-    ParseFlags flags);
-
-/// <summary>
-/// Parses an object-literal method declaration in a neighboring parser slice.
-/// </summary>
-internal delegate Node ObjectLiteralParseMethodDeclaration(
-    Parser parser,
-    int pos,
-    JSDocScannerInfo jsdoc,
-    ModifierList? modifiers,
-    Node? asteriskToken,
-    Node? name,
-    Node? postfixToken,
-    Message? diagnosticMessage);
-
-/// <summary>
-/// Supplies the neighboring expression, accessor, and method operations used while parsing
-/// object and array literals. The expression path composes the ported assignment and binary
-/// parsers with the real node factory and this slice's literal parsers.
+/// Supplies the expression operations used while parsing object and array literals. The expression
+/// path composes the ported assignment and binary parsers with the real node factory and this
+/// slice's literal parsers; function blocks, accessors, and methods call the production parser
+/// methods directly.
 /// </summary>
 internal sealed class ObjectLiteralParseDependencies
 {
-    private readonly ObjectLiteralParseAccessorDeclaration _parseAccessorDeclaration;
-    private readonly ObjectLiteralParseMethodDeclaration _parseMethodDeclaration;
     private readonly BinaryExpressionParseDependencies _binaryExpressionDependencies;
     private readonly AssignmentExpressionParseDependencies _assignmentExpressionDependencies;
 
     /// <summary>
-    /// Initializes the object-literal dependency set with the neighboring declaration callbacks.
+    /// Initializes the object-literal expression dependencies. The optional parameters preserve
+    /// source compatibility with the existing primary-parser construction call; member parsing
+    /// always invokes the production accessor and method parsers directly.
     /// </summary>
-    /// <param name="parseAccessorDeclaration">Parses get and set accessors after their contextual modifier.</param>
-    /// <param name="parseMethodDeclaration">Parses method declarations after their name has been parsed.</param>
+    /// <param name="parseAccessorDeclaration">Obsolete forwarding placeholder retained for primary-parser construction compatibility.</param>
+    /// <param name="parseMethodDeclaration">Obsolete forwarding placeholder retained for primary-parser construction compatibility.</param>
     internal ObjectLiteralParseDependencies(
-        ObjectLiteralParseAccessorDeclaration parseAccessorDeclaration,
-        ObjectLiteralParseMethodDeclaration parseMethodDeclaration)
+        Func<Parser, int, JSDocScannerInfo, ModifierList?, Kind, ParseFlags, Node>? parseAccessorDeclaration = null,
+        Func<Parser, int, JSDocScannerInfo, ModifierList?, Node?, Node?, Node?, Message?, Node>? parseMethodDeclaration = null)
     {
-        ArgumentNullException.ThrowIfNull(parseAccessorDeclaration);
-        ArgumentNullException.ThrowIfNull(parseMethodDeclaration);
-
-        _parseAccessorDeclaration = parseAccessorDeclaration;
-        _parseMethodDeclaration = parseMethodDeclaration;
+        _ = parseAccessorDeclaration;
+        _ = parseMethodDeclaration;
 
         _binaryExpressionDependencies = new BinaryExpressionParseDependencies(
-            parser => ParseUnaryExpression(parser, this),
+            static parser => parser.ParseUnaryExpressionOrHigher(),
             static parser => parser.ParseType(),
             CheckJSSyntax,
             CheckCommonJSModuleIndicator);
@@ -78,9 +54,9 @@ internal sealed class ObjectLiteralParseDependencies
             static parser => parser.IsStartOfExpression(),
             static parser => parser.IsStartOfStatement(),
             static parser => parser.ParseTypeParameters(),
-            static (parser, flags, allowAmbiguity) => parser.ParseParametersWorker(flags, allowAmbiguity),
+            ParseArrowParametersWorker,
             static (parser, returnToken, isType) => parser.ParseReturnType(returnToken, isType),
-            UnsupportedArrowFunctionBlock,
+            static (parser, flags, diagnosticMessage) => parser.ParseFunctionBlock(flags, diagnosticMessage),
             static parser => parser.ParseModifiersForArrowFunction(),
             static parser => parser.CreateMissingList(),
             static list => Parser.IsMissingNodeList(list),
@@ -89,14 +65,11 @@ internal sealed class ObjectLiteralParseDependencies
     }
 
     /// <summary>
-    /// Creates dependency defaults whose expression paths are wired and whose accessor and
-    /// method callbacks fail explicitly until the neighboring parser slices are connected.
+    /// Creates dependencies wired to the production function-block and expression parsers.
     /// </summary>
     internal static ObjectLiteralParseDependencies CreateDefault()
     {
-        return new ObjectLiteralParseDependencies(
-            UnsupportedAccessorDeclaration,
-            UnsupportedMethodDeclaration);
+        return new ObjectLiteralParseDependencies();
     }
 
     /// <summary>
@@ -118,121 +91,64 @@ internal sealed class ObjectLiteralParseDependencies
     }
 
     /// <summary>
-    /// Invokes the neighboring accessor parser with the upstream argument order.
+    /// Parses arrow parameters while letting speculative parenthesized-expression parsing fall
+    /// back when an object or array literal follows the opening parenthesis, matching the
+    /// mainline Primary parameter adapter.
     /// </summary>
-    internal Node ParseAccessorDeclaration(
-        Parser parser,
-        int pos,
-        JSDocScannerInfo jsdoc,
-        ModifierList? modifiers,
-        Kind kind,
-        ParseFlags flags)
+    private static NodeList? ParseArrowParametersWorker(Parser parser, ParseFlags flags, bool allowAmbiguity)
     {
-        return _parseAccessorDeclaration(parser, pos, jsdoc, modifiers, kind, flags);
-    }
-
-    /// <summary>
-    /// Invokes the neighboring method parser with the upstream argument order.
-    /// </summary>
-    internal Node ParseMethodDeclaration(
-        Parser parser,
-        int pos,
-        JSDocScannerInfo jsdoc,
-        ModifierList? modifiers,
-        Node? asteriskToken,
-        Node? name,
-        Node? postfixToken,
-        Message? diagnosticMessage)
-    {
-        return _parseMethodDeclaration(
-            parser,
-            pos,
-            jsdoc,
-            modifiers,
-            asteriskToken,
-            name,
-            postfixToken,
-            diagnosticMessage);
-    }
-
-    /// <summary>
-    /// Dispatches unary expressions to the mainline Primary slice while intercepting array and
-    /// object literal primaries so recursive literal parsing reuses this dependency set.
-    /// </summary>
-    private static Node ParseUnaryExpression(Parser parser, ObjectLiteralParseDependencies dependencies)
-    {
-        switch (parser.Token)
+        if (!allowAmbiguity && (parser.Token == Kind.OpenBraceToken || parser.Token == Kind.OpenBracketToken))
         {
-            case Kind.OpenBracketToken:
-                return parser.ParseArrayLiteralExpression(dependencies);
-            case Kind.OpenBraceToken:
-                return parser.ParseObjectLiteralExpression(dependencies);
+            return null;
         }
 
-        return parser.ParseUnaryExpressionOrHigher();
+        return parser.ParseParametersWorker(flags, allowAmbiguity);
     }
 
     /// <summary>
-    /// Applies the neighboring JavaScript syntax gate used by binary and assignment expressions.
+    /// Applies the production JavaScript syntax check used by binary and assignment expressions.
     /// </summary>
     private static Node CheckJSSyntax(Parser parser, Node node)
     {
-        if ((node.Flags & NodeFlags.JavaScriptFile) == 0
-            || (node.Flags & (NodeFlags.JSDoc | NodeFlags.Reparsed)) != 0)
-        {
-            return node;
-        }
-
-        throw new NotSupportedException("CheckJSSyntax is not integrated yet for JavaScript files.");
+        return parser.CheckJSSyntax(node);
     }
 
     /// <summary>
-    /// Applies the neighboring CommonJS module-indicator gate used by binary expressions.
+    /// Records the first CommonJS module indicator in a JavaScript file, following upstream order.
     /// </summary>
     private static Node CheckCommonJSModuleIndicator(Parser parser, Node node)
     {
-        if (parser.CommonJSModuleIndicator is not null
-            || (node.Flags & NodeFlags.JavaScriptFile) == 0)
+        if (parser.CommonJSModuleIndicator is null
+            && (node.Flags & NodeFlags.JavaScriptFile) != 0
+            && IsCommonJSModuleIndicator(node))
         {
-            return node;
+            if ((node.Flags & NodeFlags.JSDoc) == 0)
+            {
+                parser.CommonJSModuleIndicator = node;
+            }
+            else
+            {
+                parser.JSDocHasCommonJSConstruct = true;
+            }
         }
 
-        throw new NotSupportedException(
-            "CheckCommonJSModuleIndicator is not integrated yet for JavaScript files.");
+        return node;
     }
 
-    private static Node UnsupportedAccessorDeclaration(
-        Parser parser,
-        int pos,
-        JSDocScannerInfo jsdoc,
-        ModifierList? modifiers,
-        Kind kind,
-        ParseFlags flags)
+    /// <summary>
+    /// Determines whether a node is a CommonJS export assignment or a bare require call.
+    /// </summary>
+    private static bool IsCommonJSModuleIndicator(Node node)
     {
-        throw new NotSupportedException(
-            "ParseAccessorDeclaration is not integrated for object literal members. "
-            + "Supply ObjectLiteralParseDependencies.ParseAccessorDeclaration from the accessor parser slice.");
-    }
+        switch (AstHelpers.GetAssignmentDeclarationKind(node))
+        {
+            case JSDeclarationKind.ModuleExports:
+            case JSDeclarationKind.ExportsProperty:
+            case JSDeclarationKind.ObjectDefinePropertyExports:
+                return true;
+        }
 
-    private static Node UnsupportedMethodDeclaration(
-        Parser parser,
-        int pos,
-        JSDocScannerInfo jsdoc,
-        ModifierList? modifiers,
-        Node? asteriskToken,
-        Node? name,
-        Node? postfixToken,
-        Message? diagnosticMessage)
-    {
-        throw new NotSupportedException(
-            "ParseMethodDeclaration is not integrated for object literal members. "
-            + "Supply ObjectLiteralParseDependencies.ParseMethodDeclaration from the method parser slice.");
-    }
-
-    private static Node UnsupportedArrowFunctionBlock(Parser parser, ParseFlags flags, Message? diagnosticMessage)
-    {
-        throw new NotSupportedException(
-            $"Arrow function body parsing at UTF-8 byte {parser.NodePos()} belongs to an adjacent function parser slice.");
+        return AstHelpers.IsRequireCall(node, requireStringLiteralLikeArgument: false);
     }
 }
 
@@ -351,13 +267,17 @@ internal partial class Parser
     private Node ParseArrayLiteralExpressionCore(ObjectLiteralParseDependencies dependencies)
     {
         int pos = NodePos();
-        ParseExpected(Kind.OpenBracketToken);
+        int openBracketPosition = Scanner.TokenStart();
+        bool openBracketParsed = ParseExpected(Kind.OpenBracketToken);
         bool multiLine = HasPrecedingLineBreak();
         NodeList? elements = ParseDelimitedList(
             ParsingContext.ArrayLiteralMembers,
             parser => parser.ParseArgumentOrArrayLiteralElementCore(dependencies));
-        // Closing-delimiter matching diagnostics are owned by the adjacent shared parser slice.
-        ParseExpected(Kind.CloseBracketToken);
+        ParseExpectedMatchingBrackets(
+            Kind.OpenBracketToken,
+            Kind.CloseBracketToken,
+            openBracketParsed,
+            openBracketPosition);
         return FinishNode(Factory.NewArrayLiteralExpression(elements, multiLine), pos);
     }
 
@@ -384,13 +304,17 @@ internal partial class Parser
     private Node ParseObjectLiteralExpressionCore(ObjectLiteralParseDependencies? dependencies)
     {
         int pos = NodePos();
-        ParseExpected(Kind.OpenBraceToken);
+        int openBracePosition = Scanner.TokenStart();
+        bool openBraceParsed = ParseExpected(Kind.OpenBraceToken);
         bool multiLine = HasPrecedingLineBreak();
         NodeList? properties = ParseDelimitedList(
             ParsingContext.ObjectLiteralMembers,
             parser => parser.ParseObjectLiteralElementCore(dependencies));
-        // Closing-delimiter matching diagnostics are owned by the adjacent shared parser slice.
-        ParseExpected(Kind.CloseBraceToken);
+        ParseExpectedMatchingBrackets(
+            Kind.OpenBraceToken,
+            Kind.CloseBraceToken,
+            openBraceParsed,
+            openBracePosition);
         return FinishNode(Factory.NewObjectLiteralExpression(properties, multiLine), pos);
     }
 
@@ -404,7 +328,7 @@ internal partial class Parser
     }
 
     /// <summary>
-    /// Parses one object-literal member using the supplied neighboring parser callbacks.
+    /// Parses one object-literal member using the supplied expression dependency set.
     /// </summary>
     internal Node ParseObjectLiteralElement(ObjectLiteralParseDependencies dependencies)
     {
@@ -433,34 +357,12 @@ internal partial class Parser
             stopOnStartOfClassStaticBlock: false);
         if (ParseContextualModifier(Kind.GetKeyword))
         {
-            if (dependencies is null)
-            {
-                return ThrowObjectLiteralAccessorNotIntegrated();
-            }
-
-            return dependencies.ParseAccessorDeclaration(
-                this,
-                pos,
-                jsdoc,
-                modifiers,
-                Kind.GetAccessor,
-                ParseFlags.None);
+            return ParseAccessorDeclaration(pos, jsdoc, modifiers, Kind.GetAccessor, ParseFlags.None);
         }
 
         if (ParseContextualModifier(Kind.SetKeyword))
         {
-            if (dependencies is null)
-            {
-                return ThrowObjectLiteralAccessorNotIntegrated();
-            }
-
-            return dependencies.ParseAccessorDeclaration(
-                this,
-                pos,
-                jsdoc,
-                modifiers,
-                Kind.SetAccessor,
-                ParseFlags.None);
+            return ParseAccessorDeclaration(pos, jsdoc, modifiers, Kind.SetAccessor, ParseFlags.None);
         }
 
         Node? asteriskToken = ParseOptionalToken(Kind.AsteriskToken);
@@ -477,13 +379,7 @@ internal partial class Parser
 
         if (asteriskToken is not null || Token == Kind.OpenParenToken || Token == Kind.LessThanToken)
         {
-            if (dependencies is null)
-            {
-                return ThrowObjectLiteralMethodNotIntegrated();
-            }
-
-            return dependencies.ParseMethodDeclaration(
-                this,
+            return ParseMethodDeclaration(
                 pos,
                 jsdoc,
                 modifiers,
@@ -546,19 +442,5 @@ internal partial class Parser
         return dependencies is null
             ? ParseAssignmentExpressionOrHigher()
             : dependencies.ParseAssignmentExpressionOrHigher(this);
-    }
-
-    private static Node ThrowObjectLiteralAccessorNotIntegrated()
-    {
-        throw new NotSupportedException(
-            "ParseAccessorDeclaration is not integrated for object literal members. "
-            + "Supply ObjectLiteralParseDependencies.ParseAccessorDeclaration from the accessor parser slice.");
-    }
-
-    private static Node ThrowObjectLiteralMethodNotIntegrated()
-    {
-        throw new NotSupportedException(
-            "ParseMethodDeclaration is not integrated for object literal members. "
-            + "Supply ObjectLiteralParseDependencies.ParseMethodDeclaration from the method parser slice.");
     }
 }
