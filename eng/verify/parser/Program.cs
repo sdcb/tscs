@@ -95,6 +95,75 @@ internal static class Program
         " /**",
     ];
 
+    private static readonly string[] ExpressionOracleLines =
+    [
+        "this;",
+        "super.member;",
+        "super[alpha];",
+        "null;",
+        "true;",
+        "false;",
+        "alpha;",
+        "async;",
+        "café;",
+        "\"hi\";",
+        "\"😀\";",
+        "0x1_f;",
+        "1_000n;",
+        "`tmpl`;",
+        "/ab+c/gi;",
+        "(import.meta);",
+        "(import.source);",
+        "(import.defer);",
+        "(a);",
+        "((a));",
+        "(a.b);",
+        "(a!);",
+        "+alpha;",
+        "-alpha;",
+        "~alpha;",
+        "!alpha;",
+        "-+~!alpha;",
+        "delete alpha;",
+        "delete alpha.beta;",
+        "typeof alpha;",
+        "typeof alpha.beta;",
+        "void alpha;",
+        "void delete alpha;",
+        "await alpha;",
+        "++alpha;",
+        "--alpha.member;",
+        "++(alpha);",
+        "++alpha.beta;",
+        "alpha++;",
+        "alpha--;",
+        "alpha.beta--;",
+        "alpha.beta;",
+        "alpha.beta.gamma;",
+        "alpha?.beta;",
+        "alpha?.beta.gamma;",
+        "alpha?.beta!.gamma;",
+        "alpha!.beta;",
+        "alpha!;",
+        "alpha[beta];",
+        "alpha[beta.gamma];",
+        "alpha?.beta[gamma];",
+        "alpha?.[beta];",
+        "(alpha).beta;",
+        "(alpha)++;",
+        "delete alpha[beta];",
+        "typeof new Foo;",
+        "void new.target;",
+        "new Foo;",
+        "new Foo.bar;",
+        "new new Foo;",
+        "new.target;",
+        "(new.target);",
+        "new Foo!;",
+        "new Foo!.bar;",
+        "café.名;",
+    ];
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -108,7 +177,9 @@ internal static class Program
             VerifyParsingContexts(Path.Combine(parserDirectory, "parser.go"));
             VerifyParserUtilities();
             VerifyParserCore();
+            VerifyPrimaryExpressions();
             await VerifyUpstreamParserNodesAsync(internalDirectory);
+            await VerifyUpstreamExpressionNodesAsync(internalDirectory);
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
             string temporaryDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -141,7 +212,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                "PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
+                $"PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), {ExpressionOracleLines.Length} expression Go-oracle comparisons, primary/unary/update/LHS behavior, ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -495,14 +566,7 @@ internal static class Program
                     continue;
                 }
 
-                expected.Add(new AstOracleNode(
-                    kind,
-                    element.GetProperty("pos").GetInt32(),
-                    element.GetProperty("end").GetInt32(),
-                    element.GetProperty("flags").GetInt32(),
-                    element.GetProperty("tokenFlags").GetInt32(),
-                    element.GetProperty("templateFlags").GetInt32(),
-                    element.GetProperty("text").GetString() ?? string.Empty));
+                expected.Add(ReadOracleNode(element));
             }
         }
 
@@ -550,8 +614,352 @@ internal static class Program
         }
     }
 
+    private static async Task VerifyUpstreamExpressionNodesAsync(string internalDirectory)
+    {
+        string source = string.Join("\n", ExpressionOracleLines) + "\n";
+        string json = await RunUpstreamParserOracleAsync(internalDirectory, source);
+        int[] wrapperKinds =
+        [
+            (short)Kind.SourceFile,
+            (short)Kind.ExpressionStatement,
+            (short)Kind.EndOfFile,
+        ];
+
+        var expected = new List<AstOracleNode>();
+        using (JsonDocument document = JsonDocument.Parse(json))
+        {
+            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            {
+                if (wrapperKinds.Contains(element.GetProperty("kind").GetInt32()))
+                {
+                    continue;
+                }
+
+                expected.Add(ReadOracleNode(element));
+            }
+        }
+
+        var parser = new Parser();
+        parser.InitializeState(source, ScriptKind.TS);
+        parser.NextToken();
+        var actual = new List<AstOracleNode>();
+        int expressionCount = 0;
+        while (parser.Token != Kind.EndOfFile)
+        {
+            Node expression = parser.ParseUnaryExpressionOrHigher();
+            AppendOracleNodes(expression, actual);
+            Require(
+                parser.Token == Kind.SemicolonToken,
+                $"Expression oracle line {expressionCount} did not stop at a semicolon: token={parser.Token}, value='{parser.Scanner.TokenValue()}'.");
+            parser.NextToken();
+            expressionCount++;
+        }
+
+        Require(
+            expressionCount == ExpressionOracleLines.Length,
+            $"Parsed {expressionCount} oracle expressions, expected {ExpressionOracleLines.Length}.");
+        int comparableCount = Math.Min(expected.Count, actual.Count);
+        for (int index = 0; index < comparableCount; index++)
+        {
+            AstOracleNode left = expected[index];
+            AstOracleNode right = actual[index];
+            Require(
+                left == right,
+                $"Expression AST node {index} differs from Go oracle: Go={left}, C#={right}.");
+        }
+
+        Require(
+            actual.Count == expected.Count,
+            $"Go expression oracle returned {expected.Count} AST nodes, but C# produced {actual.Count}.");
+    }
+
+    private static void AppendOracleNodes(Node node, List<AstOracleNode> nodes)
+    {
+        nodes.Add(ToOracleNode(node));
+        node.ForEachChild(child =>
+        {
+            AppendOracleNodes(child, nodes);
+            return false;
+        });
+    }
+
+    private static void VerifyPrimaryExpressions()
+    {
+        var slashParser = new Parser();
+        slashParser.InitializeState("/ab+c/gi", ScriptKind.TS);
+        Require(slashParser.NextToken() == Kind.SlashToken, "slash rescan initial token");
+        Require(
+            slashParser.ReScanSlashToken() == Kind.RegularExpressionLiteral,
+            "slash rescan regular-expression token");
+        Node regex = slashParser.ParseLiteralExpression();
+        Require(
+            regex.Kind == Kind.RegularExpressionLiteral
+                && regex is RegularExpressionLiteral { Text: "/ab+c/gi" }
+                && regex.Loc == new TextRange(0, 8),
+            "regular-expression literal node");
+
+        var asyncParser = new Parser();
+        asyncParser.InitializeState("async\nfunction", ScriptKind.TS);
+        Require(asyncParser.NextToken() == Kind.AsyncKeyword, "async identifier token");
+        Node asyncIdentifier = asyncParser.ParsePrimaryExpression();
+        Require(
+            asyncIdentifier is Identifier { Text: "async" },
+            "async followed by a line break must be parsed as an identifier");
+        Require(
+            asyncParser.Token == Kind.FunctionKeyword && asyncParser.Scanner.TokenStart() == 6,
+            "async negative lookahead must restore scanner position");
+
+        var superParser = new Parser();
+        superParser.InitializeState("super", ScriptKind.TS);
+        Require(superParser.NextToken() == Kind.SuperKeyword, "super primary token");
+        Node superPrimary = superParser.ParsePrimaryExpression();
+        Require(
+            superPrimary.Kind == Kind.SuperKeyword && superPrimary.Loc == new TextRange(0, 5),
+            "primary super keyword expression");
+
+        var invalidSuperParser = new Parser();
+        invalidSuperParser.InitializeState("super", ScriptKind.TS);
+        invalidSuperParser.NextToken();
+        RequireNotSupported(
+            () => { _ = invalidSuperParser.ParseUnaryExpressionOrHigher(); },
+            "TS1034",
+            "bare super through left-hand-side parsing");
+
+        var awaitIdentifierParser = new Parser();
+        awaitIdentifierParser.InitializeState("await", ScriptKind.TS);
+        Require(awaitIdentifierParser.NextToken() == Kind.AwaitKeyword, "await identifier token");
+        Node awaitIdentifier = awaitIdentifierParser.ParseUnaryExpressionOrHigher();
+        Require(
+            awaitIdentifier is Identifier { Text: "await" },
+            "await outside an await context and without a same-line operand is an identifier");
+
+        var awaitContextParser = new Parser();
+        awaitContextParser.InitializeState("await\nvalue", ScriptKind.TS);
+        awaitContextParser.ContextFlags |= NodeFlags.AwaitContext;
+        awaitContextParser.NextToken();
+        Node awaited = awaitContextParser.ParseUnaryExpressionOrHigher();
+        Require(
+            awaited is AwaitExpression
+            {
+                Expression: Identifier { Text: "value" }
+            }
+                && (awaited.Flags & NodeFlags.AwaitContext) != 0
+                && awaited.Loc == new TextRange(0, 11),
+            "await expression in await context");
+
+        var postfixLineBreakParser = new Parser();
+        postfixLineBreakParser.InitializeState("value\n++", ScriptKind.TS);
+        Require(postfixLineBreakParser.NextToken() == Kind.Identifier, "postfix line-break token");
+        Node valueBeforePostfix = postfixLineBreakParser.ParseUnaryExpressionOrHigher();
+        Require(
+            valueBeforePostfix is Identifier { Text: "value" }
+                && postfixLineBreakParser.Token == Kind.PlusPlusToken
+                && postfixLineBreakParser.HasPrecedingLineBreak()
+                && valueBeforePostfix.Loc == new TextRange(0, 5),
+            "postfix increment across a line break must remain a separate token");
+
+        var postfixParser = new Parser();
+        postfixParser.InitializeState("x++", ScriptKind.TS);
+        postfixParser.NextToken();
+        Node postfix = postfixParser.ParseUnaryExpressionOrHigher();
+        Require(
+            postfix is PostfixUnaryExpression
+            {
+                Operator: Kind.PlusPlusToken,
+                Operand: Identifier { Text: "x" } operand
+            } postfixExpression
+                && postfixExpression.Loc == new TextRange(0, 3)
+                && ReferenceEquals(operand.Parent, postfixExpression),
+            "postfix update expression identity and parent");
+
+        var prefixParser = new Parser();
+        prefixParser.InitializeState("++x", ScriptKind.TS);
+        prefixParser.NextToken();
+        Node prefix = prefixParser.ParseUnaryExpressionOrHigher();
+        Require(
+            prefix is PrefixUnaryExpression
+            {
+                Operator: Kind.PlusPlusToken,
+                Operand: Identifier { Text: "x" } prefixOperand
+            } prefixExpression
+                && prefixExpression.Loc == new TextRange(0, 3)
+                && ReferenceEquals(prefixOperand.Parent, prefixExpression),
+            "prefix update expression identity and parent");
+
+        var optionalChainParser = new Parser();
+        optionalChainParser.InitializeState("a?.b!.c", ScriptKind.TS);
+        optionalChainParser.NextToken();
+        Node chain = optionalChainParser.ParseUnaryExpressionOrHigher();
+        Require(
+            chain is PropertyAccessExpression
+            {
+                Expression: NonNullExpression
+                {
+                    Expression: PropertyAccessExpression optionalAccess
+                } nonNullExpression,
+                Name: Identifier { Text: "c" } outerName
+            } outerAccess
+                && (outerAccess.Flags & NodeFlags.OptionalChain) != 0
+                && (nonNullExpression.Flags & NodeFlags.OptionalChain) != 0
+                && (optionalAccess.Flags & NodeFlags.OptionalChain) != 0
+                && ReferenceEquals(nonNullExpression.Parent, outerAccess)
+                && ReferenceEquals(outerName.Parent, outerAccess)
+                && ReferenceEquals(optionalAccess.Expression?.Parent, optionalAccess),
+            "optional-chain propagation through non-null wrappers and parent identity");
+
+        var importMetaParser = new Parser();
+        importMetaParser.InitializeState("import.meta", ScriptKind.TS);
+        Require(importMetaParser.NextToken() == Kind.ImportKeyword, "import meta keyword token");
+        Node importMeta = importMetaParser.ParseLeftHandSideExpressionOrHigher();
+        Require(
+            importMeta is MetaProperty
+            {
+                KeywordToken: Kind.ImportKeyword,
+                Name: Identifier { Text: "meta" }
+            }
+                && (importMetaParser.SourceFlags & NodeFlags.PossiblyContainsImportMeta) != 0
+                && (importMetaParser.SourceFlags & NodeFlags.PossiblyContainsDynamicImport) == 0,
+            "import.meta node and source flags");
+
+        var importSourceParser = new Parser();
+        importSourceParser.InitializeState("import.source", ScriptKind.TS);
+        importSourceParser.NextToken();
+        Node importSource = importSourceParser.ParseLeftHandSideExpressionOrHigher();
+        Require(
+            importSource is MetaProperty
+            {
+                KeywordToken: Kind.ImportKeyword,
+                Name: Identifier { Text: "source" }
+            }
+                && (importSourceParser.SourceFlags
+                    & (NodeFlags.PossiblyContainsImportMeta | NodeFlags.PossiblyContainsDynamicImport)) == 0,
+            "import.source meta-property and source-flag behavior");
+
+        var importSourceCallParser = new Parser();
+        importSourceCallParser.InitializeState("import.source('x')", ScriptKind.TS);
+        importSourceCallParser.NextToken();
+        RequireNotSupported(
+            () => { _ = importSourceCallParser.ParseLeftHandSideExpressionOrHigher(); },
+            "ParseArgumentList",
+            "import.source call argument list");
+        Require(
+            (importSourceCallParser.SourceFlags & NodeFlags.PossiblyContainsDynamicImport) != 0,
+            "import.source call must set PossiblyContainsDynamicImport before argument parsing");
+
+        var newMetaParser = new Parser();
+        newMetaParser.InitializeState("new.target", ScriptKind.TS);
+        Require(newMetaParser.NextToken() == Kind.NewKeyword, "new target keyword token");
+        Node newMeta = newMetaParser.ParseUnaryExpressionOrHigher();
+        Require(
+            newMeta is MetaProperty
+            {
+                KeywordToken: Kind.NewKeyword,
+                Name: Identifier { Text: "target" }
+            },
+            "new.target meta-property");
+
+        var jsCompareParser = new Parser();
+        jsCompareParser.InitializeState("a < b", ScriptKind.JS);
+        jsCompareParser.NextToken();
+        Node jsLeft = jsCompareParser.ParseUnaryExpressionOrHigher();
+        Require(
+            jsLeft is Identifier { Text: "a" } && jsCompareParser.Token == Kind.LessThanToken,
+            "JavaScript member-rest parsing must not speculate on type arguments");
+
+        NotSupportedException exponentiation = RequireNotSupported(
+            () =>
+            {
+                var parser = new Parser();
+                parser.InitializeState("-a ** b", ScriptKind.TS);
+                parser.NextToken();
+                _ = parser.ParseUnaryExpressionOrHigher();
+            },
+            "TS17006",
+            "unary expression on exponentiation left") ;
+        Require(
+            exponentiation.Message.Contains("UTF-8 bytes 0..2", StringComparison.Ordinal),
+            $"exponentiation diagnostic must trim trivia and use UTF-8 offsets: {exponentiation.Message}");
+
+        NotSupportedException unicodeExponentiation = RequireNotSupported(
+            () =>
+            {
+                var parser = new Parser();
+                parser.InitializeState("/*é*/ -a ** b", ScriptKind.TS);
+                parser.NextToken();
+                _ = parser.ParseUnaryExpressionOrHigher();
+            },
+            "TS17006",
+            "unicode-trivia exponentiation diagnostic");
+        Require(
+            unicodeExponentiation.Message.Contains("UTF-8 bytes 7..9", StringComparison.Ordinal),
+            $"exponentiation diagnostic must include UTF-8 trivia width: {unicodeExponentiation.Message}");
+
+        NotSupportedException unicodeNewChain = RequireNotSupported(
+            () =>
+            {
+                var parser = new Parser();
+                parser.InitializeState("new café?.bar", ScriptKind.TS);
+                parser.NextToken();
+                _ = parser.ParseUnaryExpressionOrHigher();
+            },
+            "TS1209",
+            "unicode new optional-chain diagnostic");
+        Require(
+            unicodeNewChain.Message.Contains("'café()'", StringComparison.Ordinal),
+            $"new optional-chain diagnostic must slice UTF-8 source text: {unicodeNewChain.Message}");
+
+        (ScriptKind Kind, string Source, string Expected, string Context)[] unsupportedCases =
+        [
+            (ScriptKind.TS, "[]", "Array literal", "array literal"),
+            (ScriptKind.TS, "{}", "Object literal", "object literal"),
+            (ScriptKind.TS, "function f() {}", "Function expression", "function expression"),
+            (ScriptKind.TS, "class C {}", "Class expression", "class expression"),
+            (ScriptKind.TS, "@dec x", "Decorated expression", "decorated expression"),
+            (ScriptKind.TS, "async function f() {}", "Async function expression", "async function expression"),
+            (ScriptKind.TS, "`a${b}`", "Template expression", "template expression"),
+            (ScriptKind.TS, "<T>x", "Type assertion", "type assertion"),
+            (ScriptKind.TSX, "<div />", "JSX", "JSX element"),
+            (ScriptKind.TSX, "<T>x", "JSX", "JSX from less-than unary"),
+            (ScriptKind.TS, "(a + b)", "ParseExpressionAllowIn", "binary expression in parentheses"),
+            (ScriptKind.TS, "a ** b", "ParseBinaryExpressionRest", "binary exponentiation"),
+            (ScriptKind.TS, "a(b)", "ParseArgumentList", "call argument list"),
+            (ScriptKind.TS, "a?.(b)", "ParseArgumentList", "optional call argument list"),
+            (ScriptKind.TS, "new Foo()", "ParseArgumentList", "new-expression argument list"),
+            (ScriptKind.TS, "new Foo?.bar", "TS1209", "new optional-chain diagnostic"),
+            (ScriptKind.TS, "a<T>(b)", "Speculative type-argument", "type arguments in member expression"),
+            (ScriptKind.TS, "a < b", "Speculative type-argument", "type-argument speculation in TypeScript"),
+            (ScriptKind.TS, "super<T>()", "type arguments on 'super'", "super type arguments"),
+            (ScriptKind.TS, "super()", "ParseArgumentList", "super argument list"),
+            (ScriptKind.TS, "a[+b + c]", "ParseExpressionAllowIn", "binary expression in element access"),
+            (ScriptKind.TS, "a.b(c)", "ParseArgumentList", "call after property access"),
+            (ScriptKind.TS, "import('x')", "ParseArgumentList", "dynamic import arguments"),
+            (ScriptKind.TS, "import<T>('x')", "Speculative type-argument", "dynamic import type arguments"),
+            (ScriptKind.TS, "import.sour\\u0063e", "TS1260", "escaped import phase meta-property"),
+            (ScriptKind.JS, "a!", "TS8013", "non-null assertion in JavaScript"),
+            (ScriptKind.TS, "a?.#p", "TS18030", "optional chain with private identifier"),
+            (ScriptKind.TS, "a?.", "TS1003", "question-dot without continuation"),
+            (ScriptKind.TS, "a[]", "TS1011", "empty element access"),
+            (ScriptKind.TS, "a.\nb c", "TS1003", "property name line-break ambiguity"),
+            (ScriptKind.TS, "(a", "TS1005", "missing closing parenthesis"),
+            (ScriptKind.TS, string.Empty, "TS1109", "missing primary expression"),
+            (ScriptKind.TS, "/** doc */ (a)", "WithJSDoc", "JSDoc on parenthesized expression"),
+        ];
+        foreach ((ScriptKind kind, string source, string expected, string context) in unsupportedCases)
+        {
+            var parser = new Parser();
+            parser.InitializeState(source, kind);
+            parser.NextToken();
+            RequireNotSupported(
+                () => { _ = parser.ParseUnaryExpressionOrHigher(); },
+                expected,
+                context);
+        }
+    }
+
     private static AstOracleNode ToOracleNode(Node node)
     {
+        int operatorKind = 0;
+        int keywordToken = 0;
         int tokenFlags = 0;
         int templateFlags = 0;
         string text = string.Empty;
@@ -559,6 +967,23 @@ internal static class Program
         {
             case Identifier identifier:
                 text = identifier.Text;
+                break;
+            case PrivateIdentifier privateIdentifier:
+                text = privateIdentifier.Text;
+                break;
+            case MetaProperty metaProperty:
+                keywordToken = (short)metaProperty.KeywordToken;
+                if (metaProperty.Name is Identifier metaPropertyName)
+                {
+                    text = metaPropertyName.Text;
+                }
+
+                break;
+            case PrefixUnaryExpression prefixUnaryExpression:
+                operatorKind = (short)prefixUnaryExpression.Operator;
+                break;
+            case PostfixUnaryExpression postfixUnaryExpression:
+                operatorKind = (short)postfixUnaryExpression.Operator;
                 break;
             case StringLiteral stringLiteral:
                 text = stringLiteral.Text;
@@ -588,9 +1013,25 @@ internal static class Program
             node.Pos(),
             node.End(),
             unchecked((int)node.Flags),
+            operatorKind,
+            keywordToken,
             tokenFlags,
             templateFlags,
             text);
+    }
+
+    private static AstOracleNode ReadOracleNode(JsonElement element)
+    {
+        return new AstOracleNode(
+            element.GetProperty("kind").GetInt32(),
+            element.GetProperty("pos").GetInt32(),
+            element.GetProperty("end").GetInt32(),
+            element.GetProperty("flags").GetInt32(),
+            element.GetProperty("operatorKind").GetInt32(),
+            element.GetProperty("keywordToken").GetInt32(),
+            element.GetProperty("tokenFlags").GetInt32(),
+            element.GetProperty("templateFlags").GetInt32(),
+            element.GetProperty("text").GetString() ?? string.Empty);
     }
 
     private static async Task<string> RunUpstreamParserOracleAsync(string internalDirectory, string source)
@@ -1512,6 +1953,29 @@ internal static class Program
         }
     }
 
+    private static NotSupportedException RequireNotSupported(Action action, string expectedFragment, string context)
+    {
+        try
+        {
+            action();
+        }
+        catch (NotSupportedException exception)
+        {
+            Require(
+                exception.Message.Contains(expectedFragment, StringComparison.Ordinal),
+                $"{context}: expected NotSupportedException containing '{expectedFragment}', got '{exception.Message}'.");
+            return exception;
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidDataException(
+                $"{context}: expected NotSupportedException containing '{expectedFragment}', got {exception.GetType().Name}: {exception.Message}");
+        }
+
+        throw new InvalidDataException(
+            $"{context}: expected NotSupportedException containing '{expectedFragment}', but parsing succeeded.");
+    }
+
     private static void CompareHex(string expectedText, long actual, string context)
     {
         long expected = long.Parse(expectedText, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
@@ -1527,6 +1991,8 @@ internal static class Program
         int Pos,
         int End,
         int Flags,
+        int OperatorKind,
+        int KeywordToken,
         int TokenFlags,
         int TemplateFlags,
         string Text);

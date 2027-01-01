@@ -69,6 +69,15 @@ internal partial class Parser
     }
 
     /// <summary>
+    /// Rescans a slash or slash-equals token as a regular-expression literal.
+    /// </summary>
+    internal Kind ReScanSlashToken()
+    {
+        Token = Scanner.ReScanSlashToken();
+        return Token;
+    }
+
+    /// <summary>
     /// Rescans a template token from its token start.
     /// </summary>
     internal Kind ReScanTemplateToken(bool isTaggedTemplate)
@@ -176,6 +185,51 @@ internal partial class Parser
     internal Node ParseIdentifierName()
     {
         return ParseIdentifierNameWithDiagnostic(null);
+    }
+
+    /// <summary>
+    /// Parses the identifier or private identifier following a dot in a member expression.
+    /// </summary>
+    internal Node ParseRightSideOfDot(
+        bool allowIdentifierNames,
+        bool allowPrivateIdentifiers,
+        bool allowUnicodeEscapeSequenceInIdentifierName)
+    {
+        // Check for the ambiguous form where a line break and another identifier follow a dot.
+        if (HasPrecedingLineBreak()
+            && ParserUtilities.TokenIsIdentifierOrKeyword(Token)
+            && LookAhead(current => current.NextTokenIsIdentifierOrKeywordOnSameLine()))
+        {
+            ParseErrorAt(NodePos(), NodePos(), DiagnosticMessages.IdentifierExpected);
+            return CreateMissingIdentifier();
+        }
+
+        if (Token == Kind.PrivateIdentifier)
+        {
+            Node node = ParsePrivateIdentifier();
+            if (allowPrivateIdentifiers)
+            {
+                return node;
+            }
+
+            ParseErrorAt(NodePos(), NodePos(), DiagnosticMessages.IdentifierExpected);
+            return CreateMissingIdentifier();
+        }
+
+        if (allowIdentifierNames)
+        {
+            if (allowUnicodeEscapeSequenceInIdentifierName)
+            {
+                return ParseIdentifierName();
+            }
+
+            return ParseIdentifierNameErrorOnUnicodeEscapeSequence();
+        }
+
+        bool saveHasAwaitIdentifier = StatementHasAwaitIdentifier;
+        Node id = ParseIdentifier();
+        StatementHasAwaitIdentifier = saveHasAwaitIdentifier;
+        return id;
     }
 
     /// <summary>

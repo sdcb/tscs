@@ -21,6 +21,8 @@ type oracleNode struct {
 	Pos           int    `json:"pos"`
 	End           int    `json:"end"`
 	Flags         int    `json:"flags"`
+	OperatorKind  int    `json:"operatorKind"`
+	KeywordToken  int    `json:"keywordToken"`
 	TokenFlags    int    `json:"tokenFlags"`
 	TemplateFlags int    `json:"templateFlags"`
 	RawText       string `json:"rawText"`
@@ -67,9 +69,16 @@ func walk(node *ast.Node, nodes *[]oracleNode) {
 		result.TemplateFlags = int(template.TemplateFlags)
 	}
 	switch node.Kind {
-	case ast.KindIdentifier, ast.KindPrivateIdentifier, ast.KindMetaProperty, ast.KindJsxNamespacedName,
+	case ast.KindIdentifier, ast.KindPrivateIdentifier, ast.KindJsxNamespacedName,
 		ast.KindJSDocText, ast.KindJSDocLink, ast.KindJSDocLinkCode, ast.KindJSDocLinkPlain:
 		result.Text = node.Text()
+	case ast.KindPrefixUnaryExpression:
+		result.OperatorKind = int(node.AsPrefixUnaryExpression().Operator)
+	case ast.KindPostfixUnaryExpression:
+		result.OperatorKind = int(node.AsPostfixUnaryExpression().Operator)
+	case ast.KindMetaProperty:
+		result.Text = node.Text()
+		result.KeywordToken = int(node.AsMetaProperty().KeywordToken)
 	}
 
 	*nodes = append(*nodes, result)
