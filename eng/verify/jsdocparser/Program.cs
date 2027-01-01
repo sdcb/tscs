@@ -1,0 +1,780 @@
+// Apache-2.0 modifications: independent JSDoc parser verifier comparing production C# ASTs with
+// the locked microsoft/TypeScript v7.1.2 Go parser at commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
+using TypeScriptCS.Parser;
+using TypeScriptCS.TsPath;
+using CoreScriptKind = TypeScriptCS.Core.ScriptKind;
+
+namespace JSDocParserVerifier;
+
+internal static class Program
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+    };
+
+    private static readonly JSDocFixture[] Fixtures =
+    [
+        Fixture("comment-empty", "/** */"),
+        Fixture("comment-description", "/** A short description. */"),
+        Fixture("comment-multiline", "/**\n * First line.\n * Second line with **stars**.\n */"),
+        Fixture("comment-crlf-utf8", "    /**\r\n     * 描述 café 😀\r\n     * second\r\n     */"),
+        Fixture("comment-tab-indented", "\t/**\n\t * tabbed\n\t */"),
+        Fixture("comment-regular-neighbors", "// ordinary\n/** doc */\n/* other */"),
+        Fixture("comment-bare-at", "/** Contact user@example.com for details. */"),
+        Fixture("comment-fenced-code-at", "/**\n * Example:\n * ```js\n * @decorator\n * ```\n * Done.\n */"),
+        Fixture("comment-brace-not-link", "/** Set {alpha, beta} values. */"),
+        Fixture("multiple-jsdoc", "/** first */\n/** second */"),
+        Fixture("type-string", "/** @type {string} */"),
+        Fixture("type-union", "/** @type {string | number} */"),
+        Fixture("type-nullable", "/** @type {?string} */"),
+        Fixture("type-nonnullable", "/** @type {!Object} */"),
+        Fixture("type-array", "/** @type {string[]} */"),
+        Fixture("type-object-literal", "/** @type {{ name: string, count: number }} */"),
+        Fixture("type-function-parenthesized", "/** @type {(value: string) => number} */"),
+        Fixture("type-all", "/** @type {*} */"),
+        Fixture("type-optional", "/** @type {number=} */"),
+        Fixture("type-variadic", "/** @type {...string} */"),
+        Fixture("type-no-braces", "/** @type string */"),
+        Fixture("type-array-generic", "/** @type {number[] | Array<string>} */"),
+        Fixture("type-missing-close", "/** @type {string */"),
+        Fixture("duplicate-type", "/** @type {string}\n * @type {number}\n */"),
+        Fixture("param-basic", "/** @param {string} name The name. */"),
+        Fixture("param-desc-lines", "/**\n * @param {string} name - The name.\n *   Continued detail.\n * @returns {number} The result.\n */"),
+        Fixture("param-optional-default", "/** @param {number} [count=0] Optional count. */"),
+        Fixture("param-name-first", "/** @param input {boolean} Name-first syntax. */"),
+        Fixture("param-rest", "/** @param {...string} values Remaining values. */"),
+        Fixture("param-object-inline", "/** @param {{name: string, age?: number}} user The user. */"),
+        Fixture("param-default-expression", "/** @param {string} [name = 42] Optional. */"),
+        Fixture("param-no-type", "/** @param input Description without type. */"),
+        Fixture("param-missing-name", "/** @param {string} */"),
+        Fixture("param-property-nested", "/**\n * @param {Object} options The options.\n * @param {string} options.name The name.\n * @param {number} [options.count] The count.\n */"),
+        Fixture("returns-basic", "/** @returns {Promise<void>} Completed. */"),
+        Fixture("return-without-type", "/** @return The result. */"),
+        Fixture("returns-link", "/** @returns {string} See {@link Foo} for details. */"),
+        Fixture("duplicate-returns", "/** @returns {string}\n * @returns {number}\n */"),
+        Fixture("unknown-tag", "/** @custom alpha beta */"),
+        Fixture("simple-tags", "/** @deprecated Use next.\n * @public\n * @readonly\n */"),
+        Fixture("link-basic", "/** See {@link Foo.Bar | label} for details. */"),
+        Fixture("link-multiple", "/** A {@link Foo.Bar} B {@linkplain Baz label} C. */"),
+        Fixture("link-code", "/** Use {@linkcode foo(value)} now. */"),
+        Fixture("link-plain-url", "/** Visit {@linkplain https://example.com example}. */"),
+        Fixture("see-name", "/** @see Foo.Bar details */"),
+        Fixture("see-url", "/** @see https://example.com/details */"),
+        Fixture("this-tag", "/** @this {Widget} */"),
+        Fixture("throws-tag", "/** @throws {Error} When invalid. */"),
+        Fixture("satisfies-tag", "/** @satisfies {{x: number}} */"),
+        Fixture("implements-augments", "/** @implements {Disposable}\n * @augments {Base<string>}\n */"),
+        Fixture("template-simple", "/** @template T,U */"),
+        Fixture("template-const", "/** @template const T */"),
+        Fixture("template-constraint", "/** @template {object} T */"),
+        Fixture("template-bracket", "/** @template [T=string] */"),
+        Fixture("typedef-dotted-namespace", "/** @typedef {{x: number}} A.B.C */"),
+        Fixture("typedef-object-properties", "/**\n * @typedef {Object} Options\n * @property {string} name The name.\n * @property {number} [count=0] The count.\n */"),
+        Fixture("callback-params", "/**\n * @callback Handler\n * @param {string} value The value.\n */"),
+        Fixture("overload-params", "/**\n * @overload\n * @param {number} x First.\n */"),
+        Fixture("import-named", "/** @import { Foo as Bar } from \"./types.js\" */"),
+        Fixture("import-namespace", "/** @import * as Types from \"./types.js\" */"),
+        Fixture("ts-lazy-basic", "/** @type {string} */", CoreScriptKind.TS),
+    ];
+
+    private static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            Options options = ParseOptions(args);
+            List<OracleResponse> csharpResults = CaptureCSharpFixtures();
+            List<OracleResponse> oracleResults = await RunGoOracleAsync(options, Fixtures);
+            Require(oracleResults.Count == csharpResults.Count, "Go oracle response count mismatch");
+            for (int index = 0; index < Fixtures.Length; index++)
+            {
+                OracleResponse expected = oracleResults[index];
+                OracleResponse actual = csharpResults[index];
+                Require(expected.Id == Fixtures[index].Name, $"Oracle order mismatch at {Fixtures[index].Name}");
+                Require(actual.Id == Fixtures[index].Name, $"C# order mismatch at {Fixtures[index].Name}");
+                JsonNode? expectedNode = JsonNode.Parse(JsonSerializer.Serialize(expected, JsonOptions));
+                JsonNode? actualNode = JsonNode.Parse(JsonSerializer.Serialize(actual, JsonOptions));
+                string? difference = FirstDifference(expectedNode, actualNode, "$");
+                if (difference is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"{Fixtures[index].Name}: JSDoc AST mismatch at {difference}\n"
+                        + $"Go oracle: {JsonSerializer.Serialize(expected, JsonOptions)}\n"
+                        + $"C# result: {JsonSerializer.Serialize(actual, JsonOptions)}");
+                }
+            }
+
+            await Console.Out.WriteLineAsync(
+                $"PASS jsdocparser: {Fixtures.Length} JSDoc fixtures matched the locked Go parser " +
+                "with exact node kinds, flags, UTF-8 positions, comment/tag lists, parent links, and diagnostics.");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            await Console.Error.WriteLineAsync(exception.Message);
+            return 1;
+        }
+    }
+
+    private static JSDocFixture Fixture(string name, string comment, CoreScriptKind scriptKind = CoreScriptKind.JS)
+    {
+        string extension = scriptKind == CoreScriptKind.TS ? ".ts" : ".js";
+        return new JSDocFixture(name, comment + "\nconst target = 1;", scriptKind, "/oracle/input" + extension);
+    }
+
+    private static List<OracleResponse> CaptureCSharpFixtures()
+    {
+        var results = new List<OracleResponse>(Fixtures.Length);
+        foreach (JSDocFixture fixture in Fixtures)
+        {
+            var parser = new Parser();
+            Node target = CreateTargetNode(parser, fixture.Source);
+            var options = new SourceFileParseOptions
+            {
+                FileName = new RootedFilePath(fixture.FileName),
+                PathKey = new PathKey(fixture.FileName),
+            };
+            SourceFile file = parser.Factory.NewSourceFile(options, fixture.Source, null, null).AsSourceFile();
+            file.ScriptKind = fixture.ScriptKind;
+
+            Node[]? docs = Parser.ParseJSDocForNode(file, target);
+            if (fixture.ScriptKind == CoreScriptKind.TS)
+            {
+                Node[]? resolved = file.ResolveJSDoc(target);
+                Require(resolved is not null && docs is not null && resolved.Length == docs.Length,
+                    $"{fixture.Name}: registered lazy JSDoc callback");
+                Require(ReferenceEquals(resolved, file.ResolveJSDoc(target)),
+                    $"{fixture.Name}: SourceFile JSDoc cache identity");
+            }
+
+            var result = new OracleResponse
+            {
+                Id = fixture.Name,
+                Jsdocs = docs is null
+                    ? null
+                    : docs.Select(doc =>
+                    {
+                        Require(ReferenceEquals(doc.Parent, target), $"{fixture.Name}: root JSDoc parent");
+                        return CaptureNode(doc, -1, new Dictionary<Node, int>(), fixture.Name);
+                    }).ToArray(),
+            };
+
+            Parser diagnosticParser = Parser.CreateJSDocParser(file);
+            Kind initialToken = diagnosticParser.Token;
+            NodeFlags initialContextFlags = diagnosticParser.ContextFlags;
+            ParsingContexts initialParsingContexts = diagnosticParser.ParsingContexts;
+            bool initialAwaitIdentifier = diagnosticParser.StatementHasAwaitIdentifier;
+            Node diagnosticTarget = CreateTargetNode(diagnosticParser, fixture.Source);
+            List<CommentRange> ranges = ParserUtilities.GetJSDocCommentRanges(
+                diagnosticParser.Factory,
+                commentRanges: null,
+                diagnosticTarget,
+                fixture.Source);
+            int pos = diagnosticTarget.Pos();
+            foreach (CommentRange range in ranges)
+            {
+                Node? parsed = diagnosticParser.ParseJSDocComment(
+                    diagnosticTarget,
+                    range.Pos,
+                    range.End,
+                    pos);
+                if (parsed is not null)
+                {
+                    pos = parsed.End();
+                }
+            }
+
+            Require(diagnosticParser.SourceText == fixture.Source, $"{fixture.Name}: source text restoration");
+            Require(diagnosticParser.Token == initialToken, $"{fixture.Name}: parser token restoration");
+            Require(diagnosticParser.ContextFlags == initialContextFlags, $"{fixture.Name}: context flag restoration");
+            Require(diagnosticParser.ParsingContexts == initialParsingContexts, $"{fixture.Name}: parsing context restoration");
+            Require(
+                diagnosticParser.StatementHasAwaitIdentifier == initialAwaitIdentifier,
+                $"{fixture.Name}: await identifier state restoration");
+            Require(diagnosticParser.Scanner.Text() == fixture.Source, $"{fixture.Name}: scanner text restoration");
+            Require(
+                diagnosticParser.Scanner.TokenStart() == 0
+                    && diagnosticParser.Scanner.TokenFullStart() == 0
+                    && diagnosticParser.Scanner.TokenEnd() == 0,
+                $"{fixture.Name}: scanner position restoration");
+
+            result.ParseDiagnostics = CaptureDiagnostics(
+                diagnosticParser.ParseDiagnostics,
+                diagnosticParser.ParseDiagnosticsIsAllocated);
+            result.JsdocDiagnostics = CaptureDiagnostics(diagnosticParser.JSDocDiagnostics, nonNilWhenEmpty: false);
+            results.Add(result);
+        }
+
+        return results;
+    }
+
+    private static Node CreateTargetNode(Parser parser, string source)
+    {
+        Node target = parser.Factory.NewExpressionStatement(parser.Factory.NewIdentifier("target"));
+        target.Loc = new TextRange(0, Encoding.UTF8.GetByteCount(source));
+        return target;
+    }
+
+    private static NodeSnapshot CaptureNode(
+        Node node,
+        int parent,
+        Dictionary<Node, int> indexes,
+        string fixtureName)
+    {
+        int index = indexes.Count;
+        indexes.Add(node, index);
+        var result = new NodeSnapshot
+        {
+            Kind = (int)node.Kind,
+            KindName = node.KindString().StartsWith("Kind", StringComparison.Ordinal)
+                ? node.KindString()[4..]
+                : node.KindString(),
+            Pos = node.Pos(),
+            End = node.End(),
+            Flags = (uint)node.Flags,
+            ModifierFlags = (uint)NodeAccessors.ModifierFlags(node),
+            Parent = parent,
+            Lists = [],
+            Children = [],
+        };
+        result.Text = CaptureText(node);
+        CaptureSpecific(node, result);
+        CaptureLists(node, result);
+
+        node.ForEachChild(child =>
+        {
+            Require(
+                ReferenceEquals(child.Parent, node),
+                $"{fixtureName}: child {child.Kind} does not point to parent {node.Kind}");
+            result.Children.Add(CaptureNode(child, index, indexes, fixtureName));
+            return false;
+        });
+        return result;
+    }
+
+    private static string? CaptureText(Node node)
+    {
+        if (NodeAccessors.LiteralLikeData(node) is { } literal)
+        {
+            return literal.Text;
+        }
+
+        switch (node)
+        {
+            case Identifier identifier:
+                return identifier.Text;
+            case PrivateIdentifier privateIdentifier:
+                return privateIdentifier.Text;
+            case JSDocText jsdocText:
+                return NodeAccessors.Text(jsdocText);
+            case JSDocLink jsdocLink:
+                return NodeAccessors.Text(jsdocLink);
+            case JSDocLinkPlain jsdocLinkPlain:
+                return NodeAccessors.Text(jsdocLinkPlain);
+            case JSDocLinkCode jsdocLinkCode:
+                return NodeAccessors.Text(jsdocLinkCode);
+            default:
+                return null;
+        }
+    }
+
+    private static void CaptureSpecific(Node node, NodeSnapshot result)
+    {
+        switch (node)
+        {
+            case JSDocParameterOrPropertyTag parameterTag:
+                result.IsBracketed = parameterTag.IsBracketed;
+                result.IsNameFirst = parameterTag.IsNameFirst;
+                break;
+            case JSDocTypeLiteral typeLiteral:
+                result.IsArrayType = typeLiteral.IsArrayType;
+                break;
+            case ImportClause importClause:
+                result.PhaseModifier = (int)importClause.PhaseModifier;
+                break;
+        }
+    }
+
+    private static void CaptureLists(Node node, NodeSnapshot result)
+    {
+        if (node.Kind == Kind.JSDoc
+            || node.Kind >= Kind.FirstJSDocTagNode && node.Kind <= Kind.LastJSDocTagNode)
+        {
+            AppendList(result, "comment", NodeAccessors.CommentList(node));
+        }
+
+        switch (node)
+        {
+            case JSDoc jsdoc:
+                AppendList(result, "tags", jsdoc.Tags);
+                break;
+            case JSDocTemplateTag templateTag:
+                AppendList(result, "typeParameters", templateTag.TypeParameters);
+                break;
+            case JSDocSignature signature:
+                AppendList(result, "typeParameters", signature.TypeParameters);
+                AppendList(result, "parameters", signature.Parameters);
+                break;
+            case TypeReferenceNode typeReference:
+                AppendList(result, "typeArguments", typeReference.TypeArguments);
+                break;
+            case TypeLiteralNode typeLiteral:
+                AppendList(result, "members", typeLiteral.Members);
+                break;
+            case FunctionTypeNode functionType:
+                AppendList(result, "typeParameters", functionType.TypeParameters);
+                AppendList(result, "parameters", functionType.Parameters);
+                break;
+            case ConstructorTypeNode constructorType:
+                AppendList(result, "typeParameters", constructorType.TypeParameters);
+                AppendList(result, "parameters", constructorType.Parameters);
+                break;
+            case UnionTypeNode unionType:
+                AppendList(result, "types", unionType.Types);
+                break;
+            case IntersectionTypeNode intersectionType:
+                AppendList(result, "types", intersectionType.Types);
+                break;
+            case TupleTypeNode tupleType:
+                AppendList(result, "elements", tupleType.Elements);
+                break;
+            case NamedImports namedImports:
+                AppendList(result, "elements", namedImports.Elements);
+                break;
+            case NamedExports namedExports:
+                AppendList(result, "elements", namedExports.Elements);
+                break;
+        }
+    }
+
+    private static void AppendList(NodeSnapshot result, string name, NodeList? list)
+    {
+        if (list is null)
+        {
+            return;
+        }
+
+        result.Lists.Add(new ListSnapshot
+        {
+            Name = name,
+            Pos = list.Pos(),
+            End = list.End(),
+            Count = list.Nodes?.Length ?? 0,
+            NodesNull = list.Nodes is null,
+        });
+    }
+
+    private static DiagnosticSnapshot[]? CaptureDiagnostics(
+        IReadOnlyList<Diagnostic> diagnostics,
+        bool nonNilWhenEmpty)
+    {
+        if (diagnostics.Count == 0)
+        {
+            return nonNilWhenEmpty ? [] : null;
+        }
+
+        return diagnostics.Select(diagnostic => new DiagnosticSnapshot
+        {
+            Code = diagnostic.Code(),
+            Pos = diagnostic.Pos(),
+            End = diagnostic.End(),
+        }).ToArray();
+    }
+
+    private static async Task<List<OracleResponse>> RunGoOracleAsync(Options options, JSDocFixture[] fixtures)
+    {
+        string temporaryDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "tscs-jsdocparser-verify-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(temporaryDirectory);
+        try
+        {
+            string replacedPath = options.TscRoot.Replace('\\', '/');
+            string goMod = string.Concat(
+                "module github.com/microsoft/TypeScript/tsc/jsdocparsercerify\n\n",
+                "go 1.27\n\n",
+                "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n",
+                "replace github.com/microsoft/TypeScript/tsc => ",
+                JsonSerializer.Serialize(replacedPath),
+                "\n");
+            await File.WriteAllTextAsync(
+                Path.Combine(temporaryDirectory, "go.mod"),
+                goMod,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Copy(
+                Path.Combine(options.TscRoot, "go.sum"),
+                Path.Combine(temporaryDirectory, "go.sum"),
+                overwrite: true);
+            File.Copy(
+                options.OracleSourcePath,
+                Path.Combine(temporaryDirectory, "main.go"),
+                overwrite: true);
+
+            string goExecutable = ResolveGo1274Executable();
+            Dictionary<string, string?> environment = new()
+            {
+                ["GOTOOLCHAIN"] = Path.IsPathRooted(goExecutable) ? "local" : "go1.27.4",
+                ["GOWORK"] = "off",
+                ["GOPROXY"] = "off",
+                ["GOSUMDB"] = "off",
+            };
+            string oracleBinary = Path.Combine(
+                temporaryDirectory,
+                OperatingSystem.IsWindows() ? "jsdoc-oracle.exe" : "jsdoc-oracle");
+            ProcessResult build = await RunProcessAsync(
+                goExecutable,
+                ["build", "-mod=mod", "-trimpath", "-o", oracleBinary, "."],
+                temporaryDirectory,
+                environment,
+                standardInput: null,
+                timeoutMilliseconds: 120_000);
+            if (build.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Go oracle build failed (exit {build.ExitCode}).\n{build.StandardOutput}\n{build.StandardError}");
+            }
+
+            object[] requests = fixtures.Select(fixture => new
+            {
+                id = fixture.Name,
+                source = fixture.Source,
+                scriptKind = fixture.ScriptKind == CoreScriptKind.TS ? "TS" : "JS",
+            }).ToArray<object>();
+            string input = JsonSerializer.Serialize(requests, JsonOptions);
+            ProcessResult run = await RunProcessAsync(
+                oracleBinary,
+                [],
+                temporaryDirectory,
+                environment,
+                input,
+                timeoutMilliseconds: 60_000);
+            if (run.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Go oracle run failed (exit {run.ExitCode}).\n{run.StandardOutput}\n{run.StandardError}");
+            }
+
+            return JsonSerializer.Deserialize<List<OracleResponse>>(run.StandardOutput, JsonOptions)
+                ?? throw new InvalidOperationException("Go oracle returned no JSON response.");
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(temporaryDirectory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static async Task<ProcessResult> RunProcessAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> environment,
+        string? standardInput,
+        int timeoutMilliseconds)
+    {
+        ProcessStartInfo startInfo = new()
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        foreach ((string key, string? value) in environment)
+        {
+            startInfo.Environment[key] = value;
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
+        }
+
+        Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> errorTask = process.StandardError.ReadToEndAsync();
+        if (standardInput is not null)
+        {
+            await process.StandardInput.WriteAsync(standardInput);
+        }
+
+        process.StandardInput.Close();
+        using var timeout = new CancellationTokenSource(timeoutMilliseconds);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            throw new TimeoutException($"Process '{fileName}' exceeded {timeoutMilliseconds} ms.");
+        }
+
+        return new ProcessResult(
+            process.ExitCode,
+            await outputTask,
+            await errorTask);
+    }
+
+    private static string ResolveGo1274Executable()
+    {
+        string? configured = Environment.GetEnvironmentVariable("TSCS_GO1274");
+        if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
+        {
+            return configured;
+        }
+
+        string goOs = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
+        string goArch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "amd64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "386",
+            Architecture.Arm => "arm",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+        };
+        string executableName = OperatingSystem.IsWindows() ? "go.exe" : "go";
+        string toolchainRelative = Path.Combine(
+            "golang.org",
+            $"toolchain@v0.0.1-go1.27.4.{goOs}-{goArch}",
+            "bin",
+            executableName);
+        List<string> moduleCaches = [];
+        string? configuredCache = Environment.GetEnvironmentVariable("GOMODCACHE");
+        if (!string.IsNullOrEmpty(configuredCache))
+        {
+            moduleCaches.Add(configuredCache);
+        }
+
+        string? goPath = Environment.GetEnvironmentVariable("GOPATH");
+        if (!string.IsNullOrEmpty(goPath))
+        {
+            foreach (string root in goPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                moduleCaches.Add(Path.Combine(root, "pkg", "mod"));
+            }
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userProfile))
+        {
+            moduleCaches.Add(Path.Combine(userProfile, "go", "pkg", "mod"));
+        }
+
+        foreach (string cache in moduleCaches)
+        {
+            string candidate = Path.Combine(cache, toolchainRelative);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "go";
+    }
+
+    private static Options ParseOptions(string[] args)
+    {
+        string upstream = Path.Combine(".reference", "TypeScript", "tsc", "internal");
+        string oracle = Path.Combine("eng", "verify", "jsdocparser", "upstream-oracle", "main.go");
+        for (int index = 0; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--upstream" when index + 1 < args.Length:
+                    upstream = args[++index];
+                    break;
+                case "--oracle" when index + 1 < args.Length:
+                    oracle = args[++index];
+                    break;
+                default:
+                    throw new ArgumentException(
+                        $"Unknown argument '{args[index]}'. Usage: --upstream <tsc/internal> [--oracle <main.go>]");
+            }
+        }
+
+        string internalDirectory = Path.GetFullPath(upstream);
+        Require(
+            File.Exists(Path.Combine(internalDirectory, "parser", "jsdoc.go")),
+            $"Upstream parser/jsdoc.go not found under '{internalDirectory}'.");
+        string tscRoot = Directory.GetParent(internalDirectory)?.FullName
+            ?? throw new InvalidOperationException("Unable to resolve tsc module root.");
+        Require(File.Exists(Path.Combine(tscRoot, "go.mod")), "Upstream go.mod was not found.");
+        Require(File.Exists(Path.Combine(tscRoot, "go.sum")), "Upstream go.sum was not found.");
+        string oracleSourcePath = Path.GetFullPath(oracle);
+        Require(File.Exists(oracleSourcePath), $"Go oracle source not found at '{oracleSourcePath}'.");
+        return new Options(tscRoot, oracleSourcePath);
+    }
+
+    private static string? FirstDifference(JsonNode? expected, JsonNode? actual, string path)
+    {
+        if (expected is null || actual is null)
+        {
+            return expected is null && actual is null ? null : path;
+        }
+
+        if (expected is JsonObject expectedObject && actual is JsonObject actualObject)
+        {
+            foreach ((string key, JsonNode? expectedValue) in expectedObject)
+            {
+                if (!actualObject.TryGetPropertyValue(key, out JsonNode? actualValue))
+                {
+                    return path + "." + key + " (missing)";
+                }
+
+                string? difference = FirstDifference(expectedValue, actualValue, path + "." + key);
+                if (difference is not null)
+                {
+                    return difference;
+                }
+            }
+
+            foreach ((string key, _) in actualObject)
+            {
+                if (!expectedObject.ContainsKey(key))
+                {
+                    return path + "." + key + " (unexpected)";
+                }
+            }
+
+            return null;
+        }
+
+        if (expected is JsonArray expectedArray && actual is JsonArray actualArray)
+        {
+            if (expectedArray.Count != actualArray.Count)
+            {
+                return $"{path}.length (expected {expectedArray.Count}, actual {actualArray.Count})";
+            }
+
+            for (int index = 0; index < expectedArray.Count; index++)
+            {
+                string? difference = FirstDifference(
+                    expectedArray[index],
+                    actualArray[index],
+                    $"{path}[{index}]");
+                if (difference is not null)
+                {
+                    return difference;
+                }
+            }
+
+            return null;
+        }
+
+        return JsonNode.DeepEquals(expected, actual) ? null : path;
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private sealed record JSDocFixture(string Name, string Source, CoreScriptKind ScriptKind, string FileName);
+
+    private sealed record Options(string TscRoot, string OracleSourcePath);
+
+    private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
+
+    private sealed class OracleResponse
+    {
+        public string Id { get; set; } = string.Empty;
+
+        public NodeSnapshot[]? Jsdocs { get; set; }
+
+        public DiagnosticSnapshot[]? ParseDiagnostics { get; set; }
+
+        public DiagnosticSnapshot[]? JsdocDiagnostics { get; set; }
+    }
+
+    private sealed class NodeSnapshot
+    {
+        public int Kind { get; set; }
+
+        public string KindName { get; set; } = string.Empty;
+
+        public int Pos { get; set; }
+
+        public int End { get; set; }
+
+        public uint Flags { get; set; }
+
+        public uint ModifierFlags { get; set; }
+
+        public string? Text { get; set; }
+
+        public bool? IsBracketed { get; set; }
+
+        public bool? IsNameFirst { get; set; }
+
+        public bool? IsArrayType { get; set; }
+
+        public int? PhaseModifier { get; set; }
+
+        public List<ListSnapshot> Lists { get; set; } = [];
+
+        public List<NodeSnapshot> Children { get; set; } = [];
+
+        public int Parent { get; set; }
+    }
+
+    private sealed class ListSnapshot
+    {
+        public string Name { get; set; } = string.Empty;
+
+        public int Pos { get; set; }
+
+        public int End { get; set; }
+
+        public int Count { get; set; }
+
+        public bool NodesNull { get; set; }
+    }
+
+    private sealed class DiagnosticSnapshot
+    {
+        public int Code { get; set; }
+
+        public int Pos { get; set; }
+
+        public int End { get; set; }
+    }
+}

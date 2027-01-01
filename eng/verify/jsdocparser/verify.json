@@ -1,0 +1,22 @@
+{
+  "assemblyName": "JSDocParserVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "core/scriptkind.go",
+    "parser/jsdoc.go",
+    "parser/parser.go",
+    "parser/reparser.go",
+    "scanner/scanner.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/upstream-oracle/main.go"
+  ],
+  "supportsAot": false
+}
