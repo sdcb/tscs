@@ -13,6 +13,9 @@ The verifier parses upstream declarations, extracts the selected Go methods and 
 - The five parser context flags, setting/clearing flags, and `DoInContext` restoration across all 32 relevant flag combinations.
 - `GetJSDocCommentRanges` with real comment scanning, trailing-before-leading ordering, list reuse, JSDoc filtering, node-end boundaries, and non-ASCII UTF-8 byte offsets.
 - Parser initialization, UTF-8 scanner positioning, token advancement, mark/rewind/lookahead, JSDoc scanner flags, token-node creation, finish-node ranges/flags, and child-parent assignment.
+- Identifier, keyword-expression, and literal nodes against real AST leaves produced by the locked upstream Go parser under Go 1.27.4, including numeric/string/template token flags and multi-byte UTF-8 offsets.
+
+The upstream parser oracle is generated in a temporary module from `upstream-oracle/main.go` and the read-only upstream source. It uses a cached Go 1.27.4 toolchain when available, with `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`; the executable path can be overridden with `TSCS_GO1274`.
 
 From the repository root:
 

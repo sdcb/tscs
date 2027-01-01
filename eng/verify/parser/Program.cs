@@ -5,7 +5,9 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Parser;
@@ -106,6 +108,7 @@ internal static class Program
             VerifyParsingContexts(Path.Combine(parserDirectory, "parser.go"));
             VerifyParserUtilities();
             VerifyParserCore();
+            await VerifyUpstreamParserNodesAsync(internalDirectory);
             string oracleSource = BuildOracleSource(astDirectory, coreDirectory, parserDirectory);
             string temporaryDirectory = Path.Combine(
                 Path.GetTempPath(),
@@ -138,7 +141,7 @@ internal static class Program
             }
 
             await Console.Out.WriteLineAsync(
-                "PASS ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and parser utility/comment scenarios");
+                "PASS parser core, identifier/literal nodes (20 Go-oracle AST comparisons), ParseFlags, 26 ParsingContext values/flags, 26 checks x 65536 Kind values, 10 ScriptKind values, 32 context states, and utility/comment scenarios");
             return 0;
         }
         catch (Exception exception)
@@ -411,6 +414,339 @@ internal static class Program
         }
 
         Require(threwExpectedDiagnostic, "parser errors must fail explicitly with diagnostic metadata");
+
+        var identifierParser = new Parser();
+        identifierParser.InitializeState("#priv missing", ScriptKind.TS);
+        Require(identifierParser.NextToken() == Kind.PrivateIdentifier, "private identifier token");
+        Node privateIdentifier = identifierParser.ParsePrivateIdentifier();
+        Require(privateIdentifier.Kind == Kind.PrivateIdentifier, "private identifier node kind");
+        Require(((PrivateIdentifier)privateIdentifier).Text == "#priv", "private identifier text");
+        Require(privateIdentifier.Loc == new TextRange(0, 5), "private identifier range");
+        Require(identifierParser.Token == Kind.Identifier, "token after private identifier");
+        int identifierCount = identifierParser.IdentifierCount;
+        Node missingIdentifier = identifierParser.CreateMissingIdentifierAt(6);
+        Require(missingIdentifier.Loc == new TextRange(6, 6), "missing identifier range");
+        Require(((Identifier)missingIdentifier).Text.Length == 0, "missing identifier text");
+        Require(identifierParser.IdentifierCount == identifierCount + 1, "missing identifier count");
+        Node identifierName = identifierParser.ParseIdentifierName();
+        Require(identifierName.Kind == Kind.Identifier, "identifier name from keyword token");
+        Require(((Identifier)identifierName).Text == "missing", "identifier name text");
+
+        var keywordNameParser = new Parser();
+        keywordNameParser.InitializeState("class", ScriptKind.TS);
+        Require(keywordNameParser.NextToken() == Kind.ClassKeyword, "keyword identifier-name token");
+        Node keywordName = keywordNameParser.ParseIdentifierName();
+        Require(((Identifier)keywordName).Text == "class", "keyword identifier-name text");
+        Require(keywordName.Loc == new TextRange(0, 5), "keyword identifier-name range");
+
+        var bindingParser = new Parser();
+        bindingParser.InitializeState("await", ScriptKind.TS);
+        Require(bindingParser.NextToken() == Kind.AwaitKeyword, "binding identifier token");
+        Node bindingIdentifier = bindingParser.ParseBindingIdentifier();
+        Require(((Identifier)bindingIdentifier).Text == "await", "binding identifier text");
+        Require(!bindingParser.StatementHasAwaitIdentifier, "binding identifier restores await tracking");
+
+        var rescanParser = new Parser();
+        rescanParser.InitializeState("<< >>=", ScriptKind.TS);
+        Require(rescanParser.NextToken() == Kind.LessThanLessThanToken, "less-than-less-than token");
+        Require(rescanParser.ReScanLessThanToken() == Kind.LessThanToken, "less-than rescan");
+        Require(rescanParser.NextToken() == Kind.LessThanToken, "second less-than token");
+        Require(rescanParser.NextToken() == Kind.GreaterThanToken, "greater-than token");
+        Require(
+            rescanParser.ReScanGreaterThanToken() == Kind.GreaterThanGreaterThanEqualsToken,
+            "greater-than rescan");
+    }
+
+    private static async Task VerifyUpstreamParserNodesAsync(string internalDirectory)
+    {
+        const string source =
+            "const alpha = 0x1_f;\n"
+            + "const beta = \"hi\";\n"
+            + "const gamma = 'yo';\n"
+            + "const delta = 1_000n;\n"
+            + "const epsilon = `tmpl`;\n"
+            + "const zeta = true;\n"
+            + "const eta = false;\n"
+            + "const theta = null;\n"
+            + "const café = \"😀\";\n"
+            + "const follow = alpha;\n";
+
+        string json = await RunUpstreamParserOracleAsync(internalDirectory, source);
+        int[] targetKinds =
+        [
+            (short)Kind.Identifier,
+            (short)Kind.StringLiteral,
+            (short)Kind.NumericLiteral,
+            (short)Kind.BigIntLiteral,
+            (short)Kind.NoSubstitutionTemplateLiteral,
+            (short)Kind.TrueKeyword,
+            (short)Kind.FalseKeyword,
+            (short)Kind.NullKeyword,
+        ];
+
+        var expected = new List<AstOracleNode>();
+        using (JsonDocument document = JsonDocument.Parse(json))
+        {
+            foreach (JsonElement element in document.RootElement.EnumerateArray())
+            {
+                int kind = element.GetProperty("kind").GetInt32();
+                if (!targetKinds.Contains(kind))
+                {
+                    continue;
+                }
+
+                expected.Add(new AstOracleNode(
+                    kind,
+                    element.GetProperty("pos").GetInt32(),
+                    element.GetProperty("end").GetInt32(),
+                    element.GetProperty("flags").GetInt32(),
+                    element.GetProperty("tokenFlags").GetInt32(),
+                    element.GetProperty("templateFlags").GetInt32(),
+                    element.GetProperty("text").GetString() ?? string.Empty));
+            }
+        }
+
+        Require(expected.Count == 20, $"Expected 20 comparable Go parser leaf nodes, found {expected.Count}.");
+
+        var parser = new Parser();
+        parser.InitializeState(source, ScriptKind.TS);
+        parser.NextToken();
+        var actual = new List<AstOracleNode>();
+        while (parser.Token != Kind.EndOfFile)
+        {
+            switch (parser.Token)
+            {
+                case Kind.Identifier:
+                    actual.Add(ToOracleNode(parser.ParseIdentifier()));
+                    break;
+                case Kind.StringLiteral:
+                case Kind.NumericLiteral:
+                case Kind.BigIntLiteral:
+                case Kind.RegularExpressionLiteral:
+                case Kind.NoSubstitutionTemplateLiteral:
+                    actual.Add(ToOracleNode(parser.ParseLiteralExpression()));
+                    break;
+                case Kind.TrueKeyword:
+                case Kind.FalseKeyword:
+                case Kind.NullKeyword:
+                    actual.Add(ToOracleNode(parser.ParseKeywordExpression()));
+                    break;
+                default:
+                    parser.NextToken();
+                    break;
+            }
+        }
+
+        Require(
+            actual.Count == expected.Count,
+            $"Go oracle returned {expected.Count} parser leaf nodes, but C# produced {actual.Count}.");
+        for (int index = 0; index < expected.Count; index++)
+        {
+            AstOracleNode left = expected[index];
+            AstOracleNode right = actual[index];
+            Require(
+                left == right,
+                $"Parser node {index} differs from Go oracle: Go={left}, C#={right}.");
+        }
+    }
+
+    private static AstOracleNode ToOracleNode(Node node)
+    {
+        int tokenFlags = 0;
+        int templateFlags = 0;
+        string text = string.Empty;
+        switch (node)
+        {
+            case Identifier identifier:
+                text = identifier.Text;
+                break;
+            case StringLiteral stringLiteral:
+                text = stringLiteral.Text;
+                tokenFlags = (int)stringLiteral.TokenFlags;
+                break;
+            case NumericLiteral numericLiteral:
+                text = numericLiteral.Text;
+                tokenFlags = (int)numericLiteral.TokenFlags;
+                break;
+            case BigIntLiteral bigIntLiteral:
+                text = bigIntLiteral.Text;
+                tokenFlags = (int)bigIntLiteral.TokenFlags;
+                break;
+            case RegularExpressionLiteral regularExpressionLiteral:
+                text = regularExpressionLiteral.Text;
+                tokenFlags = (int)regularExpressionLiteral.TokenFlags;
+                break;
+            case NoSubstitutionTemplateLiteral templateLiteral:
+                text = templateLiteral.Text;
+                tokenFlags = (int)templateLiteral.TokenFlags;
+                templateFlags = (int)templateLiteral.TemplateFlags;
+                break;
+        }
+
+        return new AstOracleNode(
+            (short)node.Kind,
+            node.Pos(),
+            node.End(),
+            unchecked((int)node.Flags),
+            tokenFlags,
+            templateFlags,
+            text);
+    }
+
+    private static async Task<string> RunUpstreamParserOracleAsync(string internalDirectory, string source)
+    {
+        string tscRoot = Directory.GetParent(internalDirectory)?.FullName
+            ?? throw new InvalidOperationException("Could not resolve the upstream tsc root.");
+        string oracleMain = Path.Combine(
+            Directory.GetCurrentDirectory(),
+            "eng",
+            "verify",
+            "parser",
+            "upstream-oracle",
+            "main.go");
+        if (!File.Exists(oracleMain))
+        {
+            throw new FileNotFoundException($"Upstream parser oracle source not found: {oracleMain}");
+        }
+
+        string temporaryDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "tscs-upstream-parser-" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(temporaryDirectory);
+        try
+        {
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            await File.WriteAllTextAsync(
+                Path.Combine(temporaryDirectory, "main.go"),
+                await File.ReadAllTextAsync(oracleMain),
+                utf8);
+            string replacePath = tscRoot.Replace('\\', '/');
+            await File.WriteAllTextAsync(
+                Path.Combine(temporaryDirectory, "go.mod"),
+                "module github.com/microsoft/TypeScript/tsc/oracle/verify\n\n"
+                + "go 1.27\n\n"
+                + "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n"
+                + $"replace github.com/microsoft/TypeScript/tsc => {replacePath}\n",
+                utf8);
+            string upstreamGoSum = Path.Combine(tscRoot, "go.sum");
+            if (File.Exists(upstreamGoSum))
+            {
+                File.Copy(upstreamGoSum, Path.Combine(temporaryDirectory, "go.sum"), overwrite: true);
+            }
+
+            string goExecutable = ResolveGo1274Executable();
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = goExecutable,
+                WorkingDirectory = temporaryDirectory,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("run");
+            startInfo.ArgumentList.Add("-mod=mod");
+            startInfo.ArgumentList.Add(".");
+            startInfo.Environment["CGO_ENABLED"] = "0";
+            startInfo.Environment["GO111MODULE"] = "on";
+            startInfo.Environment["GOPROXY"] = "off";
+            startInfo.Environment["GOSUMDB"] = "off";
+            startInfo.Environment["GOTOOLCHAIN"] = Path.IsPathRooted(goExecutable) ? "local" : "go1.27.4";
+            startInfo.Environment["GOWORK"] = "off";
+
+            using var process = new Process { StartInfo = startInfo };
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Failed to start the upstream Go parser oracle.");
+            }
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            await process.StandardInput.WriteAsync(source);
+            process.StandardInput.Close();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                throw new TimeoutException("The upstream Go parser oracle did not finish within 60 seconds.");
+            }
+
+            string stdout = await stdoutTask;
+            string stderr = await stderrTask;
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Upstream Go parser oracle failed with exit code {process.ExitCode}:{Environment.NewLine}{stderr}");
+            }
+
+            return stdout;
+        }
+        finally
+        {
+            Directory.Delete(temporaryDirectory, recursive: true);
+        }
+    }
+
+    private static string ResolveGo1274Executable()
+    {
+        string? configured = Environment.GetEnvironmentVariable("TSCS_GO1274");
+        if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
+        {
+            return configured;
+        }
+
+        string goOs = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
+        string goArch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "amd64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "386",
+            Architecture.Arm => "arm",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+        };
+        string executableName = OperatingSystem.IsWindows() ? "go.exe" : "go";
+        string toolchainRelative = Path.Combine(
+            "golang.org",
+            $"toolchain@v0.0.1-go1.27.4.{goOs}-{goArch}",
+            "bin",
+            executableName);
+        var moduleCaches = new List<string>();
+        string? configuredCache = Environment.GetEnvironmentVariable("GOMODCACHE");
+        if (!string.IsNullOrEmpty(configuredCache))
+        {
+            moduleCaches.Add(configuredCache);
+        }
+
+        string? goPath = Environment.GetEnvironmentVariable("GOPATH");
+        if (!string.IsNullOrEmpty(goPath))
+        {
+            foreach (string root in goPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                moduleCaches.Add(Path.Combine(root, "pkg", "mod"));
+            }
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userProfile))
+        {
+            moduleCaches.Add(Path.Combine(userProfile, "go", "pkg", "mod"));
+        }
+
+        foreach (string cache in moduleCaches)
+        {
+            string candidate = Path.Combine(cache, toolchainRelative);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "go";
     }
 
     private static void VerifyParsingContexts(string parserPath)
@@ -1185,6 +1521,15 @@ internal static class Program
                 $"Mismatch for {context}: oracle=0x{expected:x}, actual=0x{actual:x}.");
         }
     }
+
+    private sealed record AstOracleNode(
+        int Kind,
+        int Pos,
+        int End,
+        int Flags,
+        int TokenFlags,
+        int TemplateFlags,
+        string Text);
 
     private sealed class TestNode : Node;
 }
