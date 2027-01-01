@@ -34,6 +34,11 @@ explicit compilerOptions.lib list, from Bundled.LibPath().
 - Production Parser.ParseSourceFile parses every loaded text or JSON input.
   SourceFile identity, PathKey, ScriptKind, declaration status, and UTF-8 byte
   ranges are retained.
+- ProgramGraphImports rebuilds SourceFile.Imports before resolution using the
+  upstream collectExternalModuleReferences and dynamic/import-type traversal
+  rules: ambient-module relative imports are filtered, top-level static imports
+  come first, and literal type-space imports, dynamic imports, and JavaScript
+  require calls follow in source order.
 - Each file derives tasks in upstream order: triple-slash path references,
   type-reference directives, library-reference directives, then synthetic and
   source imports plus string-literal module augmentations.

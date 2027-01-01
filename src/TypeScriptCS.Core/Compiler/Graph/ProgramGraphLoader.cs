@@ -652,6 +652,7 @@ internal static class ProgramGraphLoader
                 text,
                 ProgramGraphModes.EnsureScriptKindFromFileName(task.NormalizedFilePath));
             data.File = file;
+            ProgramGraphImports.Rebuild(file);
 
             if (!_options.NoResolve.IsTrue())
             {

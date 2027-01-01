@@ -30,6 +30,33 @@ imports such as typeof import("node:os") and typeof import("node:crypto") in
 node_modules/@types/node declaration files. The loading slice also needed the
 upstream rule that relative imports nested in ambient modules are ignored.
 
-The next step is to align source-file module specifier collection for these
-type-space imports and ambient-module relative filtering, then rerun both locked
-corpora without suppressing any compared field.
+## Repair
+
+ProgramGraphImports now rebuilds SourceFile.Imports before graph resolution,
+following upstream collectExternalModuleReferences and the literal
+import-type/dynamic-import/require traversal order. A small differential case in
+the ProgramGraphVerifier locks both behaviors without relying only on the large
+corpora.
+
+## Verified result after repair
+
+| Corpus | Total files | Lib files | Non-lib files | Module resolutions | Type resolutions | Parse diagnostics | Differences |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vue | 307 | 48 | 259 | 1288 | 7 | 0 | 0 |
+| hono | 331 | 65 | 266 | 886 | 7 | 0 | 0 |
+
+Total files include the locked project sources, type/package declarations
+selected by the real resolver, and Bundled libraries loaded through the real
+default-library/reference chain. Non-lib files include node_modules/@types
+declarations, so they exceed the 125/157 locked project source counts.
+
+Both corpora complete with GRAPH_CORPUS_OK and zero differences. The coordinator
+exits successfully only when every snapshot field, array element, path, mode,
+diagnostic, dependency record, and object key order matches.
+
+## Limits
+
+This harness compares the source-loading Program stage. It does not compare
+binding, checker diagnostics, emit, or incremental updates. Both probes run the
+loader single-threaded to keep task collection deterministic while preserving
+the upstream processedFiles order.

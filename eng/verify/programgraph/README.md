@@ -29,6 +29,8 @@ The differential cases cover:
 - JSON modules, wildcard automatic type directives, CommonJS require in
   JavaScript, synthetic react-jsx runtime imports, helper imports, and ambient
   module names;
+- literal type-space imports and exclusion of relative imports inside ambient
+  modules;
 - preservation of tsconfig option diagnostics.
 
 Direct C# checks additionally assert canonical target identity, redirect

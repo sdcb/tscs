@@ -547,6 +547,34 @@ internal static class Program
                         "export const result = value;\n",
                 }),
             new DifferentialCase(
+                "type-space-and-ambient-relative",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] =
+                        "import { value } from \"./ambient\";\n" +
+                        "export async function load() { return import(\"./first\"); }\n" +
+                        "export type Value = typeof import(\"./value\").value;\n" +
+                        "export const result = value;\n",
+                    ["src/ambient.ts"] =
+                        "declare module \"outer\" {\n" +
+                        "  import { hidden } from \"./hidden\";\n" +
+                        "}\n",
+                    ["src/first.ts"] = "export const first = 1;\n",
+                    ["src/value.ts"] = "export const value = 1;\n",
+                    ["src/hidden.ts"] = "export const hidden = 1;\n",
+                }),
+            new DifferentialCase(
                 "config-diagnostic",
                 """
                 {
