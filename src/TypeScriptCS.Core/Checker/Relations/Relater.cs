@@ -9,11 +9,12 @@
 
 using System;
 using System.Collections.Generic;
+using TypeScriptCS.Ast;
 
 namespace TypeScriptCS.Checker;
 
 /// <summary>Holds one active relation traversal and its recursion-avoidance state.</summary>
-internal sealed class Relater
+internal sealed partial class Relater
 {
     internal Checker Checker = null!;
     internal Relation Relation = null!;
@@ -58,11 +59,18 @@ internal sealed class Relater
             return Ternary.True;
         }
 
-        // The object-to-primitive shortcut belongs to structured objects, outside this slice.
         if ((originalSource.Flags() & TypeFlags.Object) != 0 &&
             (originalTarget.Flags() & TypeFlags.Primitive) != 0)
         {
-            throw Unsupported(originalSource, originalTarget, "object-to-primitive shortcut");
+            if ((ReferenceEquals(Relation, Checker.ComparableRelation) &&
+                 (originalTarget.Flags() & TypeFlags.Never) == 0 &&
+                 Checker.IsSimpleTypeRelatedTo(originalTarget, originalSource, Relation, null)) ||
+                Checker.IsSimpleTypeRelatedTo(originalSource, originalTarget, Relation, null))
+            {
+                return Ternary.True;
+            }
+
+            return Ternary.False;
         }
 
         // Template literal prechecks require template matching and are outside this slice.
@@ -142,11 +150,14 @@ internal sealed class Relater
 
         if (((source.Flags() | target.Flags()) & TypeFlags.StructuredOrInstantiable) != 0)
         {
-            // Excess object-literal checks and weak/common-property checks apply to objects.
-            // A supported intersection can never be weak because its primitive constituents are not.
-            if ((source.Flags() & TypeFlags.Object) != 0)
+            bool isPerformingExcessPropertyChecks =
+                (intersectionState & IntersectionState.Target) == 0 &&
+                Checker.IsObjectLiteralTypeForRelation(source) &&
+                (source.ObjectFlags() & ObjectFlags.FreshLiteral) != 0;
+            if (isPerformingExcessPropertyChecks &&
+                Checker.HasExcessPropertiesForRelation(source, target, Relation, reportErrors))
             {
-                throw Unsupported(source, target, "object literal excess-property check");
+                return Ternary.False;
             }
 
             bool isPerformingCommonPropertyChecks =
@@ -155,10 +166,13 @@ internal sealed class Relater
                 (intersectionState & IntersectionState.Target) == 0 &&
                 (source.Flags() & (TypeFlags.Primitive | TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
                 (target.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
-                IsWeakType(target);
-            if (isPerformingCommonPropertyChecks)
+                Checker.IsWeakTypeForRelation(target) &&
+                (Checker.GetPropertiesOfTypeForRelation(source).Length > 0 ||
+                 Checker.TypeHasCallOrConstructSignaturesForRelation(source));
+            if (isPerformingCommonPropertyChecks &&
+                !Checker.HasCommonPropertiesForRelation(source, target))
             {
-                throw Unsupported(source, target, "weak type common-property check");
+                return Ternary.False;
             }
 
             bool skipCaching =
@@ -179,33 +193,6 @@ internal sealed class Relater
         }
 
         return Ternary.False;
-    }
-
-    /// <summary>Returns whether a supported type is weak; object/enum branches fail explicitly.</summary>
-    private static bool IsWeakType(Type type)
-    {
-        TypeFlags flags = type.Flags();
-        if ((flags & (TypeFlags.Object | TypeFlags.Substitution)) != 0)
-        {
-            throw new NotSupportedException(
-                $"Weak-type analysis for flags '{flags}' requires structured member resolution.");
-        }
-
-        if ((flags & TypeFlags.Intersection) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (!IsWeakType(types[index]))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return false;
     }
 
     /// <summary>Decomposes union/intersection relations in the upstream evaluation order.</summary>
@@ -734,13 +721,17 @@ internal sealed class Relater
                                    TypeFlags.TemplateLiteral |
                                    TypeFlags.StringMapping |
                                    TypeFlags.Enum |
-                                   TypeFlags.EnumLiteral |
-                                   TypeFlags.Object)) != 0)
+                                   TypeFlags.EnumLiteral)) != 0)
             {
                 throw Unsupported(source, target, "structured identity");
             }
 
-            return Ternary.False;
+            if ((source.Flags() & TypeFlags.Object) == 0)
+            {
+                return Ternary.False;
+            }
+
+            return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
         }
 
         if (((source.Flags() | target.Flags()) & TypeFlags.UnionOrIntersection) != 0)
@@ -772,6 +763,59 @@ internal sealed class Relater
             {
                 return Ternary.False;
             }
+
+            if ((source.Flags() & TypeFlags.Object) != 0 &&
+                (target.Flags() & TypeFlags.Union) != 0)
+            {
+                Type[] targetTypes = target.Types() ?? [];
+                for (int index = 0; index < targetTypes.Length; index++)
+                {
+                    if ((targetTypes[index].Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0)
+                    {
+                        throw Unsupported(source, target, "object discriminated-union fallback");
+                    }
+                }
+
+                return Ternary.False;
+            }
+        }
+
+        if ((source.Flags() & TypeFlags.Object) != 0 &&
+            (target.Flags() & TypeFlags.Object) != 0)
+        {
+            return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
+        }
+
+        if ((target.Flags() & TypeFlags.Object) != 0 &&
+            (source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) == 0)
+        {
+            bool hasWrapper =
+                (source.Flags() & (TypeFlags.StringLike |
+                                   TypeFlags.NumberLike |
+                                   TypeFlags.BigIntLike |
+                                   TypeFlags.BooleanLike |
+                                   TypeFlags.ESSymbolLike)) != 0;
+            if (hasWrapper && Checker.IsWeakTypeForRelation(target))
+            {
+                return Ternary.False;
+            }
+
+            if (hasWrapper || (source.Flags() & TypeFlags.NonPrimitive) != 0)
+            {
+                return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
+            }
+
+            if ((source.Flags() & (TypeFlags.AnyOrUnknown |
+                                   TypeFlags.Nullable |
+                                   TypeFlags.Void)) != 0)
+            {
+                return Ternary.False;
+            }
+        }
+
+        if ((source.Flags() & TypeFlags.Object) != 0)
+        {
+            return Ternary.False;
         }
 
         throw Unsupported(source, target, "structured relation fallback");
@@ -792,7 +836,7 @@ internal sealed class Relater
 
     private static NotSupportedException Unsupported(Type source, Type target, string branch) =>
         new($"Relation branch '{branch}' for flags '{source.Flags()}' and '{target.Flags()}' " +
-            "is outside the primitive, literal, union, and intersection slice.");
+            "is outside the supported primitive, object, and tuple relation slice.");
 }
 
 internal partial class Checker
@@ -850,7 +894,7 @@ internal partial class Checker
         return result != Ternary.False;
     }
 
-    /// <summary>Builds the upstream relation cache key for the non-generic-reference subset.</summary>
+    /// <summary>Builds the upstream relation cache key for supported simple and reference types.</summary>
     internal (CacheHashKey Key, bool Constrained) GetRelationKey(
         Type source,
         Type target,
@@ -864,11 +908,10 @@ internal partial class Checker
             (source, target) = (target, source);
         }
 
-        // Generic type references are outside this slice; validated types use the simple key.
-        if ((source.Flags() & TypeFlags.Object) != 0 ||
-            (target.Flags() & TypeFlags.Object) != 0)
+        if (IsTypeReferenceWithGenericArguments(source) &&
+            IsTypeReferenceWithGenericArguments(target))
         {
-            throw UnsupportedRelation(source, target, "generic relation key");
+            throw UnsupportedRelation(source, target, "generic type-reference relation key");
         }
 
         var builder = new KeyBuilder();
@@ -877,6 +920,33 @@ internal partial class Checker
         builder.WriteType(target);
         builder.WriteUInt32((uint)intersectionState);
         return (builder.Hash(), false);
+    }
+
+    private static bool IsTypeReferenceWithGenericArguments(Type type)
+    {
+        if ((type.ObjectFlags() & ObjectFlags.Reference) == 0 ||
+            type.AsTypeReference()!.Node is not null)
+        {
+            return false;
+        }
+
+        Type[]? typeArguments = type.AsTypeReference()!.ResolvedTypeArguments;
+        if (typeArguments is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < typeArguments.Length; index++)
+        {
+            Type argument = typeArguments[index];
+            if ((argument.Flags() & TypeFlags.TypeParameter) != 0 ||
+                IsTypeReferenceWithGenericArguments(argument))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Binary-searches a normally sorted type list using the existing type comparator.</summary>
@@ -906,7 +976,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Returns the primitive-slice recursion identity test against an active type stack.</summary>
+    /// <summary>Returns the recursion identity test against an active type stack.</summary>
     internal bool IsDeeplyNestedType(Type type, IReadOnlyList<Type> stack, int maxDepth)
     {
         if (stack.Count < maxDepth)
@@ -928,12 +998,13 @@ internal partial class Checker
             return false;
         }
 
+        object identity = GetRecursionIdentityFromTarget(type);
         int count = 0;
         TypeId lastTypeId = default;
         for (int index = 0; index < stack.Count; index++)
         {
             Type candidate = stack[index];
-            if (HasMatchingRecursionIdentity(candidate, type))
+            if (HasMatchingRecursionIdentity(candidate, identity))
             {
                 if (candidate.Id() >= lastTypeId)
                 {
@@ -951,7 +1022,48 @@ internal partial class Checker
         return false;
     }
 
-    private static bool HasMatchingRecursionIdentity(Type candidate, Type identity)
+    private static object GetRecursionIdentityFromTarget(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Object) != 0 &&
+            !IsObjectLiteralTypeForRelation(type) &&
+            (type.ObjectFlags() & ObjectFlags.ArrayLiteral) == 0)
+        {
+            if ((type.ObjectFlags() & ObjectFlags.Reference) != 0 &&
+                type.AsTypeReference()!.Node is not null)
+            {
+                return type.AsTypeReference()!.Node!;
+            }
+
+            Symbol? symbol = type.SymbolValue;
+            if (symbol is not null &&
+                !((type.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
+                  (symbol.Flags() & SymbolFlags.Class) != 0) &&
+                (type.ObjectFlags() & ObjectFlags.FromTypeNode) == 0)
+            {
+                return symbol;
+            }
+
+            if (IsTupleType(type) && (type.ObjectFlags() & ObjectFlags.FromTypeNode) == 0)
+            {
+                return type.Target()!;
+            }
+        }
+
+        if ((type.Flags() & TypeFlags.TypeParameter) != 0 && type.SymbolValue is not null)
+        {
+            return type.SymbolValue;
+        }
+
+        if ((type.Flags() & TypeFlags.Conditional) != 0)
+        {
+            throw new NotSupportedException(
+                "Conditional-type recursion identity requires conditional-type checker support.");
+        }
+
+        return type;
+    }
+
+    private static bool HasMatchingRecursionIdentity(Type candidate, object identity)
     {
         if ((candidate.Flags() & TypeFlags.Intersection) != 0)
         {
@@ -967,6 +1079,6 @@ internal partial class Checker
             return false;
         }
 
-        return ReferenceEquals(candidate, identity);
+        return ReferenceEquals(GetRecursionIdentityFromTarget(candidate), identity);
     }
 }

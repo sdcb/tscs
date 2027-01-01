@@ -8,12 +8,15 @@ package checker
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 )
 
 func initializeRelationsOracle(c *Checker) {
+	c.compareSymbols = c.compareSymbolsWorker
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
 	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
@@ -22,6 +25,7 @@ func initializeRelationsOracle(c *Checker) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -68,6 +72,7 @@ func initializeRelationsOracle(c *Checker) {
 	c.globalStringType = c.anyType
 	c.globalNumberType = c.anyType
 	c.globalBooleanType = c.anyType
+	c.globalObjectType = c.anyType
 	c.getGlobalESSymbolType = func() *Type { return c.anyType }
 	c.getGlobalBigIntType = func() *Type { return c.anyType }
 
@@ -189,6 +194,320 @@ func checkerRelationsScene(c *Checker) []checkerRelationSceneEntry {
 		{"rawIntersectionNested", rawIntersectionNested},
 		{"unionWithRawIntersection", unionWithRawIntersection},
 		{"rawUnionWithIntersection", rawUnionWithIntersection},
+	}
+}
+
+type checkerRelationObjectProperty struct {
+	name     string
+	type_    *Type
+	optional bool
+	readonly bool
+}
+
+func makeStructuredObject(
+	c *Checker,
+	factory *ast.NodeFactory,
+	name string,
+	properties []checkerRelationObjectProperty,
+	extraFlags ObjectFlags,
+) *Type {
+	symbol := ast.NewSymbol()
+	symbol.SetFlags(ast.SymbolFlagsTypeLiteral)
+	symbol.SetName("object:" + name)
+	members := ast.NewSymbolTable()
+	declarations := make([]*ast.Node, len(properties))
+	for index, property := range properties {
+		var modifiers *ast.ModifierList
+		if property.readonly {
+			modifiers = factory.NewModifierList([]*ast.Node{factory.NewToken(ast.KindReadonlyKeyword)})
+		}
+		var questionToken *ast.TokenNode
+		if property.optional {
+			questionToken = factory.NewToken(ast.KindQuestionToken)
+		}
+		declaration := factory.NewPropertySignatureDeclaration(
+			modifiers,
+			factory.NewIdentifier(property.name),
+			questionToken,
+			nil,
+			nil,
+		)
+		declarations[index] = declaration
+
+		prop := ast.NewSymbol()
+		flags := ast.SymbolFlagsProperty
+		if property.optional {
+			flags |= ast.SymbolFlagsOptional
+		}
+		prop.SetFlags(flags)
+		prop.SetName(property.name)
+		prop.SetDeclarations([]*ast.Node{declaration})
+		prop.SetValueDeclaration(declaration)
+		resolvedType := property.type_
+		if c.strictNullChecks && property.optional {
+			resolvedType = c.getUnionType([]*Type{resolvedType, c.undefinedType})
+		}
+		c.valueSymbolLinks.Get(prop).resolvedType = resolvedType
+		members.Set(property.name, prop)
+	}
+
+	typeLiteral := factory.NewTypeLiteralNode(factory.NewNodeList(declarations))
+	for _, declaration := range declarations {
+		declaration.Parent = typeLiteral
+	}
+	symbol.SetMembers(members, &c.symbolExtraArena)
+	symbol.SetDeclarations([]*ast.Node{typeLiteral})
+	symbol.SetValueDeclaration(typeLiteral)
+	return c.newObjectType(ObjectFlagsAnonymous|extraFlags, symbol)
+}
+
+func makeStructuredTuple(
+	c *Checker,
+	elementTypes []*Type,
+	elementFlags []ElementFlags,
+	readonly bool,
+) *Type {
+	infos := make([]TupleElementInfo, len(elementFlags))
+	for index, flags := range elementFlags {
+		infos[index] = TupleElementInfo{flags: flags}
+	}
+	result := c.createTupleTypeEx(elementTypes, infos, readonly)
+	// The minimal oracle has no lib Array/ReadonlyArray declaration. Mark the tuple
+	// base as resolved with no inherited members, matching the relations slice's
+	// declared tuple-member subset without fabricating global interface types.
+	target := result.Target()
+	if target != nil && target.objectFlags&ObjectFlagsTuple != 0 {
+		data := target.AsInterfaceType()
+		data.baseTypesResolved = true
+		data.resolvedBaseTypes = nil
+	}
+	return result
+}
+
+func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	emptyObject := makeStructuredObject(c, factory, "empty", nil, ObjectFlagsNone)
+	aString := makeStructuredObject(c, factory, "aString", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+	}, ObjectFlagsNone)
+	aStringClone := makeStructuredObject(c, factory, "aStringClone", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+	}, ObjectFlagsNone)
+	aNumber := makeStructuredObject(c, factory, "aNumber", []checkerRelationObjectProperty{
+		{name: "a", type_: c.numberType},
+	}, ObjectFlagsNone)
+	bString := makeStructuredObject(c, factory, "bString", []checkerRelationObjectProperty{
+		{name: "b", type_: c.stringType},
+	}, ObjectFlagsNone)
+	aStringB := makeStructuredObject(c, factory, "aStringB", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+		{name: "b", type_: c.stringType},
+	}, ObjectFlagsNone)
+	aOptionalString := makeStructuredObject(c, factory, "aOptionalString", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType, optional: true},
+	}, ObjectFlagsNone)
+	aOptionalStringB := makeStructuredObject(c, factory, "aOptionalStringB", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType, optional: true},
+		{name: "b", type_: c.stringType},
+	}, ObjectFlagsNone)
+	aStringOptionalB := makeStructuredObject(c, factory, "aStringOptionalB", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+		{name: "b", type_: c.booleanType, optional: true},
+	}, ObjectFlagsNone)
+	aStringReadonly := makeStructuredObject(c, factory, "aStringReadonly", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType, readonly: true},
+	}, ObjectFlagsNone)
+	aStringExtra := makeStructuredObject(c, factory, "aStringExtra", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+		{name: "extra", type_: c.numberType},
+	}, ObjectFlagsNone)
+	aStringFresh := makeStructuredObject(c, factory, "aStringFresh", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+	}, ObjectFlagsObjectLiteral|ObjectFlagsFreshLiteral)
+	aStringExtraFresh := makeStructuredObject(c, factory, "aStringExtraFresh", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+		{name: "extra", type_: c.numberType},
+	}, ObjectFlagsObjectLiteral|ObjectFlagsFreshLiteral)
+	aStringLiteralTarget := makeStructuredObject(c, factory, "aStringLiteralTarget", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+	}, ObjectFlagsObjectLiteral)
+	innerX := makeStructuredObject(c, factory, "innerX", []checkerRelationObjectProperty{
+		{name: "x", type_: c.stringType},
+	}, ObjectFlagsNone)
+	innerXClone := makeStructuredObject(c, factory, "innerXClone", []checkerRelationObjectProperty{
+		{name: "x", type_: c.stringType},
+	}, ObjectFlagsNone)
+	innerXNumber := makeStructuredObject(c, factory, "innerXNumber", []checkerRelationObjectProperty{
+		{name: "x", type_: c.numberType},
+	}, ObjectFlagsNone)
+	innerXOptionalY := makeStructuredObject(c, factory, "innerXOptionalY", []checkerRelationObjectProperty{
+		{name: "x", type_: c.stringType},
+		{name: "y", type_: c.numberType, optional: true},
+	}, ObjectFlagsNone)
+	nestedOuter := makeStructuredObject(c, factory, "nestedOuter", []checkerRelationObjectProperty{
+		{name: "child", type_: innerX},
+	}, ObjectFlagsNone)
+	nestedOuterClone := makeStructuredObject(c, factory, "nestedOuterClone", []checkerRelationObjectProperty{
+		{name: "child", type_: innerXClone},
+	}, ObjectFlagsNone)
+	nestedOuterNumber := makeStructuredObject(c, factory, "nestedOuterNumber", []checkerRelationObjectProperty{
+		{name: "child", type_: innerXNumber},
+	}, ObjectFlagsNone)
+
+	tupleStringNumber := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.numberType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
+	tupleStringNumberReadonly := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.numberType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired},
+		true,
+	)
+	tupleStringNumberOptional := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.numberType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsOptional},
+		false,
+	)
+	tupleStringNumberRest := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.numberType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRest},
+		false,
+	)
+	tupleStringBoolean := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.booleanType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
+	tupleString := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType},
+		[]ElementFlags{ElementFlagsRequired},
+		false,
+	)
+	tupleNumberString := makeStructuredTuple(
+		c,
+		[]*Type{c.numberType, c.stringType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
+	tupleObjectA := makeStructuredTuple(c, []*Type{innerX}, []ElementFlags{ElementFlagsRequired}, false)
+	tupleObjectClone := makeStructuredTuple(c, []*Type{innerXClone}, []ElementFlags{ElementFlagsRequired}, false)
+	tupleObjectNumber := makeStructuredTuple(c, []*Type{innerXNumber}, []ElementFlags{ElementFlagsRequired}, false)
+
+	return []checkerRelationSceneEntry{
+		{"emptyObject", emptyObject},
+		{"aString", aString},
+		{"aStringClone", aStringClone},
+		{"aNumber", aNumber},
+		{"bString", bString},
+		{"aStringB", aStringB},
+		{"aOptionalString", aOptionalString},
+		{"aOptionalStringB", aOptionalStringB},
+		{"aStringOptionalB", aStringOptionalB},
+		{"aStringReadonly", aStringReadonly},
+		{"aStringExtra", aStringExtra},
+		{"aStringFresh", aStringFresh},
+		{"aStringExtraFresh", aStringExtraFresh},
+		{"aStringLiteralTarget", aStringLiteralTarget},
+		{"innerX", innerX},
+		{"innerXClone", innerXClone},
+		{"innerXNumber", innerXNumber},
+		{"innerXOptionalY", innerXOptionalY},
+		{"nestedOuter", nestedOuter},
+		{"nestedOuterClone", nestedOuterClone},
+		{"nestedOuterNumber", nestedOuterNumber},
+		{"tupleStringNumber", tupleStringNumber},
+		{"tupleStringNumberReadonly", tupleStringNumberReadonly},
+		{"tupleStringNumberOptional", tupleStringNumberOptional},
+		{"tupleStringNumberRest", tupleStringNumberRest},
+		{"tupleStringBoolean", tupleStringBoolean},
+		{"tupleString", tupleString},
+		{"tupleNumberString", tupleNumberString},
+		{"tupleObjectA", tupleObjectA},
+		{"tupleObjectClone", tupleObjectClone},
+		{"tupleObjectNumber", tupleObjectNumber},
+	}
+}
+
+func appendStructuredRelationsOracle(emit func(string, string), modeName string, strict bool) {
+	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
+	initializeRelationsOracle(checker)
+	scene := checkerRelationsStructuredScene(checker)
+	emit("structured."+modeName+".scene.typeCount", fmt.Sprintf("%d", checker.TypeCount))
+	emit("structured."+modeName+".scene.entries", fmt.Sprintf("%d", len(scene)))
+	byName := make(map[string]*Type, len(scene))
+	for _, entry := range scene {
+		byName[entry.name] = entry.type_
+		properties := checker.getPropertiesOfObjectType(entry.type_)
+		names := make([]string, len(properties))
+		for index, property := range properties {
+			names[index] = property.Name()
+		}
+		emit("structured."+modeName+".properties."+entry.name, strings.Join(names, ","))
+	}
+
+	type relationEntry struct {
+		name     string
+		check    func(*Type, *Type) bool
+		relation *Relation
+	}
+	relations := []relationEntry{
+		{"assignable", checker.isTypeAssignableTo, checker.assignableRelation},
+		{"identity", checker.isTypeIdenticalTo, checker.identityRelation},
+		{"subtype", checker.isTypeSubtypeOf, checker.subtypeRelation},
+		{"strictSubtype", checker.isTypeStrictSubtypeOf, checker.strictSubtypeRelation},
+		{"comparable", checker.isTypeComparableTo, checker.comparableRelation},
+	}
+	for _, relation := range relations {
+		for _, source := range scene {
+			for _, target := range scene {
+				key := fmt.Sprintf("structured.%s.%s.%s.%s", modeName, relation.name, source.name, target.name)
+				emit(key, relationBool(relation.check(source.type_, target.type_)))
+			}
+		}
+		emit("structured."+modeName+"."+relation.name+".size", fmt.Sprintf("%d", relation.relation.size()))
+		emit("structured."+modeName+"."+relation.name+".reliability", fmt.Sprintf("%d", uint32(checker.reliabilityFlags)))
+	}
+
+	primitiveTargets := []checkerRelationSceneEntry{
+		{"any", checker.anyType},
+		{"unknown", checker.unknownType},
+		{"never", checker.neverType},
+		{"nonPrimitive", checker.nonPrimitiveType},
+		{"string", checker.stringType},
+		{"undefined", checker.undefinedType},
+		{"null", checker.nullType},
+	}
+	for _, relation := range relations {
+		for _, source := range scene {
+			for _, target := range primitiveTargets {
+				key := fmt.Sprintf("structuredPrimitive.%s.%s.%s.%s", modeName, relation.name, source.name, target.name)
+				emit(key, relationBool(relation.check(source.type_, target.type_)))
+			}
+		}
+		emit("structuredPrimitive."+modeName+"."+relation.name+".size", fmt.Sprintf("%d", relation.relation.size()))
+	}
+
+	emit("structured."+modeName+".assignable.postSize", fmt.Sprintf("%d", checker.assignableRelation.size()))
+	emit("structured."+modeName+".identity.postSize", fmt.Sprintf("%d", checker.identityRelation.size()))
+	emit("structured."+modeName+".postReliability", fmt.Sprintf("%d", uint32(checker.reliabilityFlags)))
+
+	objectFlagTypes := []string{
+		"emptyObject",
+		"aString",
+		"aStringFresh",
+		"aStringExtraFresh",
+		"aStringLiteralTarget",
+		"tupleStringNumber",
+	}
+	for _, typeName := range objectFlagTypes {
+		emit("structured."+modeName+".objectFlags."+typeName, fmt.Sprintf("%d", uint32(byName[typeName].objectFlags)))
 	}
 }
 
@@ -318,6 +637,7 @@ func RunCheckerRelationsOracle() ([]string, error) {
 		reducedUnion := byName["unionWithRawIntersection"].AsUnionType()
 		emit("relations."+mode.name+".reducedUnion.computed", relationBool(reducedUnion.resolvedReducedType != nil))
 		emit("relations."+mode.name+".reducedUnion.self", relationBool(reducedUnion.resolvedReducedType == byName["unionWithRawIntersection"]))
+		appendStructuredRelationsOracle(emit, mode.name, mode.strict)
 	}
 
 	return lines, nil

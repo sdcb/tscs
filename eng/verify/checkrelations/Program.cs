@@ -2,12 +2,13 @@
 // Upstream files: internal/checker/relater.go and internal/checker/checker.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: differential verifier for TypeScriptCS checker relation
-// foundations over primitive, literal, union, and intersection types.
+// foundations, structured objects, recursive properties, optionality, readonly, and tuples.
 
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TypeScriptCS.Ast;
 using TypeScriptCS.Checker;
 using TypeScriptCS.JsNum;
 using AstTools = TypeScriptCS.Ast.Ast;
@@ -30,9 +31,10 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker relations: {expected.Count} differential observations cover " +
-                "strict/loose primitive, literal, union, and intersection assignability, identity, " +
-                "subtype, strict subtype, comparability, cache sizes, reliability flags, " +
-                "ternary wrappers, and explicit unsupported-branch failures.");
+                "strict/loose primitive, literal, union, intersection, object, and tuple assignability, " +
+                "identity, subtype, strict subtype, comparability, optional/readonly property rules, " +
+                "recursive member checks, cache sizes, reliability flags, ternary wrappers, " +
+                "and explicit unsupported-branch failures.");
             return 0;
         }
         catch (Exception exception)
@@ -228,6 +230,8 @@ internal static class Program
         lines.Add(
             $"relations.{modeName}.reducedUnion.self\t" +
             FormatBool(ReferenceEquals(reducedUnion.ResolvedReducedType, reducedUnion)));
+
+        BuildStructuredMode(lines, modeName, strict);
     }
 
     private static (string Name, Type Type)[] BuildScene(Checker checker)
@@ -365,28 +369,580 @@ internal static class Program
         ];
     }
 
+    private static void BuildStructuredMode(List<string> lines, string modeName, bool strict)
+    {
+        var checker = new Checker
+        {
+            StrictNullChecks = strict,
+            ExactOptionalPropertyTypes = false,
+        };
+        checker.InitializePrimitiveTypes();
+        (string Name, Type Type)[] scene = BuildStructuredScene(checker);
+        lines.Add(
+            $"structured.{modeName}.scene.typeCount\t" +
+            checker.TypeCount.ToString(CultureInfo.InvariantCulture));
+        lines.Add(
+            $"structured.{modeName}.scene.entries\t" +
+            scene.Length.ToString(CultureInfo.InvariantCulture));
+
+        var sceneByName = scene.ToDictionary(entry => entry.Name, entry => entry.Type, StringComparer.Ordinal);
+        foreach ((string name, Type type) in scene)
+        {
+            Symbol[] properties = checker.GetPropertiesOfObjectTypeForRelation(type);
+            lines.Add(
+                $"structured.{modeName}.properties.{name}\t" +
+                string.Join(',', properties.Select(property => property.Name())));
+        }
+
+        (string Name, Func<Type, Type, bool> Check, Relation Relation)[] relations =
+        [
+            ("assignable", checker.IsTypeAssignableToRelation, checker.AssignableRelation),
+            ("identity", checker.IsTypeIdenticalTo, checker.IdentityRelation),
+            ("subtype", checker.IsTypeSubtypeOf, checker.SubtypeRelation),
+            ("strictSubtype", checker.IsTypeStrictSubtypeOf, checker.StrictSubtypeRelation),
+            ("comparable", checker.IsTypeComparableTo, checker.ComparableRelation),
+        ];
+
+        foreach ((string relationName, Func<Type, Type, bool> check, Relation relation) in relations)
+        {
+            foreach ((string sourceName, Type source) in scene)
+            {
+                foreach ((string targetName, Type target) in scene)
+                {
+                    lines.Add(
+                        $"structured.{modeName}.{relationName}.{sourceName}.{targetName}\t" +
+                        FormatBool(check(source, target)));
+                }
+            }
+
+            lines.Add(
+                $"structured.{modeName}.{relationName}.size\t" +
+                relation.Size().ToString(CultureInfo.InvariantCulture));
+            lines.Add(
+                $"structured.{modeName}.{relationName}.reliability\t" +
+                ((uint)checker.ReliabilityFlags).ToString(CultureInfo.InvariantCulture));
+        }
+
+        (string Name, Type Type)[] primitiveTargets =
+        [
+            ("any", checker.AnyType!),
+            ("unknown", checker.UnknownType!),
+            ("never", checker.NeverType!),
+            ("nonPrimitive", checker.NonPrimitiveType!),
+            ("string", checker.StringType!),
+            ("undefined", checker.UndefinedType!),
+            ("null", checker.NullType!),
+        ];
+        foreach ((string relationName, Func<Type, Type, bool> check, _) in relations)
+        {
+            foreach ((string sourceName, Type source) in scene)
+            {
+                foreach ((string targetName, Type target) in primitiveTargets)
+                {
+                    lines.Add(
+                        $"structuredPrimitive.{modeName}.{relationName}.{sourceName}.{targetName}\t" +
+                        FormatBool(check(source, target)));
+                }
+            }
+
+            lines.Add(
+                $"structuredPrimitive.{modeName}.{relationName}.size\t" +
+                relations.First(entry => entry.Name == relationName).Relation.Size().ToString(CultureInfo.InvariantCulture));
+        }
+
+        lines.Add(
+            $"structured.{modeName}.assignable.postSize\t" +
+            checker.AssignableRelation.Size().ToString(CultureInfo.InvariantCulture));
+        lines.Add(
+            $"structured.{modeName}.identity.postSize\t" +
+            checker.IdentityRelation.Size().ToString(CultureInfo.InvariantCulture));
+        lines.Add(
+            $"structured.{modeName}.postReliability\t" +
+            ((uint)checker.ReliabilityFlags).ToString(CultureInfo.InvariantCulture));
+
+        foreach (string typeName in new[]
+                 {
+                     "emptyObject",
+                     "aString",
+                     "aStringFresh",
+                     "aStringExtraFresh",
+                     "aStringLiteralTarget",
+                     "tupleStringNumber",
+                 })
+        {
+            lines.Add(
+                $"structured.{modeName}.objectFlags.{typeName}\t" +
+                ((uint)sceneByName[typeName].ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+        }
+
+        VerifyStructuredExpectations(checker, sceneByName);
+    }
+
+    private static void VerifyStructuredExpectations(Checker checker, Dictionary<string, Type> scene)
+    {
+        void Expect(
+            string label,
+            Func<Type, Type, bool> relation,
+            string source,
+            string target,
+            bool expected) => ExpectRelation(label, relation, scene[source], scene[target], expected);
+
+        Expect("assign identical clone", checker.IsTypeAssignableToRelation, "aString", "aStringClone", true);
+        Expect("assign readonly to mutable", checker.IsTypeAssignableToRelation, "aStringReadonly", "aString", true);
+        Expect("ignore extra nonfresh", checker.IsTypeAssignableToRelation, "aStringExtra", "aString", true);
+        Expect("accept fresh known properties", checker.IsTypeAssignableToRelation, "aStringFresh", "aString", true);
+        Expect("reject fresh excess property", checker.IsTypeAssignableToRelation, "aStringExtraFresh", "aString", false);
+        Expect("allow fresh excess against empty", checker.IsTypeAssignableToRelation, "aStringExtraFresh", "emptyObject", true);
+        Expect("reject fresh excess against literal target", checker.IsTypeAssignableToRelation,
+            "aStringExtraFresh", "aStringLiteralTarget", false);
+        Expect("optional cannot satisfy required", checker.IsTypeAssignableToRelation,
+            "aOptionalString", "aString", false);
+        Expect("required satisfies optional", checker.IsTypeAssignableToRelation,
+            "aString", "aOptionalString", true);
+        Expect("reject weak type mismatch", checker.IsTypeAssignableToRelation,
+            "bString", "aOptionalString", false);
+        Expect("nested property accepts", checker.IsTypeAssignableToRelation,
+            "nestedOuter", "nestedOuterClone", true);
+        Expect("nested property rejects", checker.IsTypeAssignableToRelation,
+            "nestedOuter", "nestedOuterNumber", false);
+        Expect("tuple accepts optional target", checker.IsTypeAssignableToRelation,
+            "tupleStringNumber", "tupleStringNumberOptional", true);
+        Expect("tuple optional rejects required target", checker.IsTypeAssignableToRelation,
+            "tupleStringNumberOptional", "tupleStringNumber", false);
+        Expect("tuple mutable to readonly accepts", checker.IsTypeAssignableToRelation,
+            "tupleStringNumber", "tupleStringNumberReadonly", true);
+        Expect("tuple finite to rest accepts", checker.IsTypeAssignableToRelation,
+            "tupleStringNumber", "tupleStringNumberRest", true);
+        Expect("tuple rest to finite rejects", checker.IsTypeAssignableToRelation,
+            "tupleStringNumberRest", "tupleStringNumber", false);
+
+        Expect("identity clone", checker.IsTypeIdenticalTo, "aString", "aStringClone", true);
+        Expect("identity readonly differs", checker.IsTypeIdenticalTo,
+            "aString", "aStringReadonly", false);
+        Expect("identity optional differs", checker.IsTypeIdenticalTo,
+            "aString", "aOptionalString", false);
+        Expect("identity nested clone", checker.IsTypeIdenticalTo,
+            "nestedOuter", "nestedOuterClone", true);
+        Expect("identity nested mismatch", checker.IsTypeIdenticalTo,
+            "nestedOuter", "nestedOuterNumber", false);
+        Expect("identity tuple object clone", checker.IsTypeIdenticalTo,
+            "tupleObjectA", "tupleObjectClone", true);
+        Expect("identity tuple readonly differs", checker.IsTypeIdenticalTo,
+            "tupleStringNumber", "tupleStringNumberReadonly", false);
+
+        Expect("strict subtype mutable to readonly", checker.IsTypeStrictSubtypeOf,
+            "aString", "aStringReadonly", true);
+        Expect("strict subtype readonly to mutable", checker.IsTypeStrictSubtypeOf,
+            "aStringReadonly", "aString", false);
+        Expect("subtype empty lacks optional property", checker.IsTypeSubtypeOf,
+            "emptyObject", "aOptionalString", false);
+        Expect("strict subtype tuple finite to optional", checker.IsTypeStrictSubtypeOf,
+            "tupleStringNumber", "tupleStringNumberOptional", true);
+    }
+
+    private static void ExpectRelation(
+        string label,
+        Func<Type, Type, bool> relation,
+        Type source,
+        Type target,
+        bool expected)
+    {
+        bool actual = relation(source, target);
+        if (actual != expected)
+        {
+            throw new InvalidDataException(
+                $"Structured relation expectation '{label}' failed: expected {FormatBool(expected)}, got {FormatBool(actual)}.");
+        }
+    }
+
+    private static (string Name, Type Type)[] BuildStructuredScene(Checker checker)
+    {
+        var factory = new NodeFactory();
+        var arena = new SymbolExtraArena();
+
+        Type emptyObject = MakeObject(checker, factory, arena, "empty", []);
+        Type aString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aString",
+            [("a", checker.StringType!, false, false)]);
+        Type aStringClone = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringClone",
+            [("a", checker.StringType!, false, false)]);
+        Type aNumber = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aNumber",
+            [("a", checker.NumberType!, false, false)]);
+        Type bString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "bString",
+            [("b", checker.StringType!, false, false)]);
+        Type aStringB = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringB",
+            [("a", checker.StringType!, false, false), ("b", checker.StringType!, false, false)]);
+        Type aOptionalString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aOptionalString",
+            [("a", checker.StringType!, true, false)]);
+        Type aOptionalStringB = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aOptionalStringB",
+            [("a", checker.StringType!, true, false), ("b", checker.StringType!, false, false)]);
+        Type aStringOptionalB = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringOptionalB",
+            [("a", checker.StringType!, false, false), ("b", checker.BooleanType!, true, false)]);
+        Type aStringReadonly = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringReadonly",
+            [("a", checker.StringType!, false, true)]);
+        Type aStringExtra = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringExtra",
+            [("a", checker.StringType!, false, false), ("extra", checker.NumberType!, false, false)]);
+        Type aStringFresh = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringFresh",
+            [("a", checker.StringType!, false, false)],
+            ObjectFlags.ObjectLiteral | ObjectFlags.FreshLiteral);
+        Type aStringExtraFresh = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringExtraFresh",
+            [("a", checker.StringType!, false, false), ("extra", checker.NumberType!, false, false)],
+            ObjectFlags.ObjectLiteral | ObjectFlags.FreshLiteral);
+        Type aStringLiteralTarget = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringLiteralTarget",
+            [("a", checker.StringType!, false, false)],
+            ObjectFlags.ObjectLiteral);
+        Type innerX = MakeObject(
+            checker,
+            factory,
+            arena,
+            "innerX",
+            [("x", checker.StringType!, false, false)]);
+        Type innerXClone = MakeObject(
+            checker,
+            factory,
+            arena,
+            "innerXClone",
+            [("x", checker.StringType!, false, false)]);
+        Type innerXNumber = MakeObject(
+            checker,
+            factory,
+            arena,
+            "innerXNumber",
+            [("x", checker.NumberType!, false, false)]);
+        Type innerXOptionalY = MakeObject(
+            checker,
+            factory,
+            arena,
+            "innerXOptionalY",
+            [("x", checker.StringType!, false, false), ("y", checker.NumberType!, true, false)]);
+        Type nestedOuter = MakeObject(
+            checker,
+            factory,
+            arena,
+            "nestedOuter",
+            [("child", innerX, false, false)]);
+        Type nestedOuterClone = MakeObject(
+            checker,
+            factory,
+            arena,
+            "nestedOuterClone",
+            [("child", innerXClone, false, false)]);
+        Type nestedOuterNumber = MakeObject(
+            checker,
+            factory,
+            arena,
+            "nestedOuterNumber",
+            [("child", innerXNumber, false, false)]);
+
+        Type tupleStringNumber = MakeTuple(
+            checker,
+            [checker.StringType!, checker.NumberType!],
+            [ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleStringNumberReadonly = MakeTuple(
+            checker,
+            [checker.StringType!, checker.NumberType!],
+            [ElementFlags.Required, ElementFlags.Required],
+            isReadonly: true);
+        Type tupleStringNumberOptional = MakeTuple(
+            checker,
+            [checker.StringType!, checker.NumberType!],
+            [ElementFlags.Required, ElementFlags.Optional],
+            isReadonly: false);
+        Type tupleStringNumberRest = MakeTuple(
+            checker,
+            [checker.StringType!, checker.NumberType!],
+            [ElementFlags.Required, ElementFlags.Rest],
+            isReadonly: false);
+        Type tupleStringBoolean = MakeTuple(
+            checker,
+            [checker.StringType!, checker.BooleanType!],
+            [ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleString = MakeTuple(
+            checker,
+            [checker.StringType!],
+            [ElementFlags.Required],
+            isReadonly: false);
+        Type tupleNumberString = MakeTuple(
+            checker,
+            [checker.NumberType!, checker.StringType!],
+            [ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleObjectA = MakeTuple(
+            checker,
+            [innerX],
+            [ElementFlags.Required],
+            isReadonly: false);
+        Type tupleObjectClone = MakeTuple(
+            checker,
+            [innerXClone],
+            [ElementFlags.Required],
+            isReadonly: false);
+        Type tupleObjectNumber = MakeTuple(
+            checker,
+            [innerXNumber],
+            [ElementFlags.Required],
+            isReadonly: false);
+
+        return
+        [
+            ("emptyObject", emptyObject),
+            ("aString", aString),
+            ("aStringClone", aStringClone),
+            ("aNumber", aNumber),
+            ("bString", bString),
+            ("aStringB", aStringB),
+            ("aOptionalString", aOptionalString),
+            ("aOptionalStringB", aOptionalStringB),
+            ("aStringOptionalB", aStringOptionalB),
+            ("aStringReadonly", aStringReadonly),
+            ("aStringExtra", aStringExtra),
+            ("aStringFresh", aStringFresh),
+            ("aStringExtraFresh", aStringExtraFresh),
+            ("aStringLiteralTarget", aStringLiteralTarget),
+            ("innerX", innerX),
+            ("innerXClone", innerXClone),
+            ("innerXNumber", innerXNumber),
+            ("innerXOptionalY", innerXOptionalY),
+            ("nestedOuter", nestedOuter),
+            ("nestedOuterClone", nestedOuterClone),
+            ("nestedOuterNumber", nestedOuterNumber),
+            ("tupleStringNumber", tupleStringNumber),
+            ("tupleStringNumberReadonly", tupleStringNumberReadonly),
+            ("tupleStringNumberOptional", tupleStringNumberOptional),
+            ("tupleStringNumberRest", tupleStringNumberRest),
+            ("tupleStringBoolean", tupleStringBoolean),
+            ("tupleString", tupleString),
+            ("tupleNumberString", tupleNumberString),
+            ("tupleObjectA", tupleObjectA),
+            ("tupleObjectClone", tupleObjectClone),
+            ("tupleObjectNumber", tupleObjectNumber),
+        ];
+    }
+
+    private static Type MakeObject(
+        Checker checker,
+        NodeFactory factory,
+        SymbolExtraArena arena,
+        string name,
+        (string Name, Type Type, bool Optional, bool Readonly)[] properties,
+        ObjectFlags extraFlags = ObjectFlags.None)
+    {
+        Symbol container = Symbol.NewSymbol();
+        container.SetFlags(SymbolFlags.TypeLiteral);
+        container.SetName("object:" + name);
+        SymbolTable members = SymbolTable.NewSymbolTable();
+        var declarations = new Node[properties.Length];
+
+        for (int index = 0; index < properties.Length; index++)
+        {
+            (string propertyName, Type baseType, bool optional, bool isReadonly) = properties[index];
+            ModifierList? modifiers = isReadonly
+                ? factory.NewModifierList([factory.NewToken(Kind.ReadonlyKeyword)])
+                : null;
+            Node? questionToken = optional ? factory.NewToken(Kind.QuestionToken) : null;
+            Node declaration = factory.NewPropertySignatureDeclaration(
+                modifiers,
+                factory.NewIdentifier(propertyName),
+                questionToken,
+                null,
+                null);
+            declarations[index] = declaration;
+
+            Symbol property = Symbol.NewSymbol();
+            property.SetFlags(SymbolFlags.Property | (optional ? SymbolFlags.Optional : SymbolFlags.None));
+            property.SetName(propertyName);
+            property.SetDeclarations([declaration]);
+            property.SetValueDeclaration(declaration);
+            Type propertyType = MakeOptionalPropertyType(checker, baseType, optional);
+            checker.ValueSymbolLinks.Get(property).ResolvedType = propertyType;
+            members.Set(propertyName, property);
+        }
+
+        Node typeLiteral = factory.NewTypeLiteralNode(factory.NewNodeList(declarations));
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            declarations[index].Parent = typeLiteral;
+        }
+
+        container.SetMembers(members, arena);
+        container.SetDeclarations([typeLiteral]);
+        container.SetValueDeclaration(typeLiteral);
+        return checker.NewObjectType(ObjectFlags.Anonymous | extraFlags, container);
+    }
+
+    private static Type MakeOptionalPropertyType(Checker checker, Type baseType, bool optional)
+    {
+        if (checker.StrictNullChecks && optional)
+        {
+            return checker.GetUnionType([baseType, checker.UndefinedType!]);
+        }
+
+        return baseType;
+    }
+
+    private static Type MakeTuple(
+        Checker checker,
+        Type[] elementTypes,
+        ElementFlags[] elementFlags,
+        bool isReadonly)
+    {
+        var elementInfos = new TupleElementInfo[elementFlags.Length];
+        for (int index = 0; index < elementFlags.Length; index++)
+        {
+            elementInfos[index] = new TupleElementInfo(elementFlags[index]);
+        }
+
+        return checker.CreateTupleTypeEx(elementTypes, elementInfos, isReadonly);
+    }
+
     private static void VerifyUnsupportedBranches()
     {
         var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
         checker.InitializePrimitiveTypes();
-        Type objectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        var factory = new NodeFactory();
+        var arena = new SymbolExtraArena();
+        Type unresolvedObjectA = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        Type unresolvedObjectB = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        Type objectWithA = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedA",
+            [("a", checker.StringType!, false, false)]);
+        Type objectWithASignature = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedSignatureA",
+            [("a", checker.StringType!, false, false)]);
+        Type objectWithBSignature = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedSignatureB",
+            [("a", checker.StringType!, false, false)]);
+        Signature firstSignature = checker.NewSignature(
+            SignatureFlags.None,
+            null,
+            null,
+            null,
+            [],
+            checker.VoidType!,
+            null,
+            0);
+        Signature secondSignature = checker.NewSignature(
+            SignatureFlags.None,
+            null,
+            null,
+            null,
+            [],
+            checker.VoidType!,
+            null,
+            0);
+        checker.SetStructuredTypeSignatures(
+            objectWithASignature.AsStructuredType()!,
+            [firstSignature],
+            null,
+            null);
+        checker.SetStructuredTypeSignatures(
+            objectWithBSignature.AsStructuredType()!,
+            [secondSignature],
+            null,
+            null);
         Type enumLiteral = checker.NewLiteralType(
             TypeFlags.StringLiteral | TypeFlags.EnumLiteral,
             "enum",
             null);
         Type typeParameter = checker.NewTypeParameter(null);
         Type template = checker.NewTemplateLiteralType([string.Empty, string.Empty], [checker.StringType!]);
-        Type nestedUnion = checker.NewUnionType(ObjectFlags.None, [checker.StringType!, objectType]);
+        Type objectIntersection = checker.NewIntersectionType(ObjectFlags.None, [checker.StringType!, objectWithA]);
+        Type interfaceObject = checker.NewObjectType(ObjectFlags.Interface, null);
+        Type variadicTupleTarget = checker.GetTupleTargetType(
+            [new TupleElementInfo(ElementFlags.Variadic)],
+            isReadonly: false);
+        Type objectUnion = checker.GetUnionType([objectWithA, checker.NullType!]);
+        Type freshObject = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedFresh",
+            [("a", checker.StringType!, false, false)],
+            ObjectFlags.ObjectLiteral | ObjectFlags.FreshLiteral);
+        Type protectedTarget = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedProtected",
+            [("a", checker.StringType!, false, false)]);
+        checker.GetPropertyOfObjectTypeForRelation(protectedTarget, "a")!.SetCheckFlags(
+            CheckFlags.SyntheticProperty | CheckFlags.ContainsProtected);
 
-        ExpectUnsupported(() => checker.IsTypeAssignableToRelation(objectType, checker.StringType!));
-        ExpectUnsupported(() => checker.IsTypeRelatedTo(checker.AnyType!, objectType, checker.AssignableRelation));
-        ExpectUnsupported(() => checker.IsTypeRelatedTo(enumLiteral, enumLiteral, checker.IdentityRelation));
-        ExpectUnsupported(() => checker.IsTypeRelatedTo(typeParameter, checker.StringType!, checker.AssignableRelation));
-        ExpectUnsupported(() => checker.IsTypeIdenticalTo(template, template));
-        ExpectUnsupported(() => checker.IsTypeComparableTo(nestedUnion, checker.StringType!));
+        ExpectUnsupported("anonymous members", () => checker.IsTypeAssignableToRelation(unresolvedObjectA, unresolvedObjectB));
+        ExpectUnsupported("protected property", () => checker.IsTypeAssignableToRelation(objectWithA, protectedTarget));
+        ExpectUnsupported("object intersection", () => checker.IsTypeAssignableToRelation(objectIntersection, checker.StringType!));
+        ExpectUnsupported("interface object", () => checker.IsTypeAssignableToRelation(interfaceObject, checker.StringType!));
+        ExpectUnsupported("variadic tuple", () => checker.IsTypeAssignableToRelation(variadicTupleTarget, checker.NeverType!));
+        ExpectUnsupported("signature identity", () => checker.IsTypeIdenticalTo(objectWithASignature, objectWithBSignature));
+        ExpectUnsupported("object union", () => checker.IsTypeAssignableToRelation(freshObject, objectUnion));
+        ExpectUnsupported("enum identity", () => checker.IsTypeRelatedTo(enumLiteral, enumLiteral, checker.IdentityRelation));
+        ExpectUnsupported("type parameter", () => checker.IsTypeRelatedTo(typeParameter, checker.StringType!, checker.AssignableRelation));
+        ExpectUnsupported("template literal", () => checker.IsTypeIdenticalTo(template, template));
     }
 
-    private static void ExpectUnsupported(Action action)
+    private static void ExpectUnsupported(string label, Action action)
     {
         try
         {
@@ -397,7 +953,8 @@ internal static class Program
             return;
         }
 
-        throw new InvalidDataException("Expected out-of-slice relation to throw NotSupportedException.");
+        throw new InvalidDataException(
+            $"Expected out-of-slice relation '{label}' to throw NotSupportedException.");
     }
 
     private static string FormatBool(bool value) => value ? "true" : "false";

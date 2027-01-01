@@ -4,9 +4,9 @@
 // and internal/checker/checker.go (getNormalizedType, getReducedType,
 // extractTypesOfKind, getKeyPropertyName).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ported primitive, literal, union, and intersection relation
-// foundations for TypeScriptCS. Structured objects, enums, and instantiable types fail
-// explicitly until their owning checker slices are available. Reuses the mainline
+// Apache-2.0 modifications: ported primitive, literal, union, intersection, basic object,
+// and tuple relation foundations for TypeScriptCS. Unported structured/instantiable
+// branches fail explicitly. Reuses the mainline
 // IsUnknownLikeUnionType and GetGenericObjectFlags implementations.
 
 using System;
@@ -41,7 +41,6 @@ internal partial class Checker
     private const TypeFlags UnsupportedRelationFlags =
         TypeFlags.Enum |
         TypeFlags.EnumLiteral |
-        TypeFlags.Object |
         TypeFlags.Instantiable;
 
     /// <summary>Returns whether two types are identical under the identity relation.</summary>
@@ -207,7 +206,7 @@ internal partial class Checker
         if ((sourceFlags & UnsupportedRelationFlags) != 0 ||
             (targetFlags & UnsupportedRelationFlags) != 0)
         {
-            throw UnsupportedRelation(source, target, "enum, object, or instantiable simple relation");
+            throw UnsupportedRelation(source, target, "enum or instantiable simple relation");
         }
 
         // Two structured or instantiable types only take the unknown-like union shortcut here.
@@ -283,6 +282,15 @@ internal partial class Checker
             return true;
         }
 
+        if ((sourceFlags & TypeFlags.Object) != 0 &&
+            (targetFlags & TypeFlags.NonPrimitive) != 0 &&
+            !(ReferenceEquals(relation, StrictSubtypeRelation) &&
+              IsEmptyAnonymousObjectTypeForRelation(source) &&
+              (source.ObjectFlags() & ObjectFlags.FreshLiteral) == 0))
+        {
+            return true;
+        }
+
         if (ReferenceEquals(relation, AssignableRelation) ||
             ReferenceEquals(relation, ComparableRelation))
         {
@@ -300,14 +308,19 @@ internal partial class Checker
         return false;
     }
 
-    private static void RequireSupportedRelationType(Type type)
+    private void RequireSupportedRelationType(Type type)
     {
         TypeFlags unsupported = type.Flags() & UnsupportedRelationFlags;
         if (unsupported != 0)
         {
             throw new NotSupportedException(
                 $"Type flags '{unsupported}' require checker relation support outside " +
-                "the primitive, literal, union, and intersection slice.");
+                "the supported primitive, object, and tuple relation slice.");
+        }
+
+        if ((type.Flags() & TypeFlags.Object) != 0)
+        {
+            RequireSupportedObjectRelationType(type);
         }
 
         if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
@@ -317,12 +330,72 @@ internal partial class Checker
             {
                 RequireSupportedRelationType(types[index]);
             }
+
+            if ((type.Flags() & TypeFlags.Intersection) != 0)
+            {
+                for (int index = 0; index < types.Length; index++)
+                {
+                    if ((types[index].Flags() & TypeFlags.Object) != 0)
+                    {
+                        throw UnsupportedRelation(type, type, "object intersection");
+                    }
+                }
+            }
         }
+    }
+
+    private void RequireSupportedObjectRelationType(Type type)
+    {
+        ObjectFlags objectFlags = type.ObjectFlags();
+        if ((objectFlags & ObjectFlags.Anonymous) != 0)
+        {
+            const ObjectFlags unsupportedObjectFlags =
+                ObjectFlags.ClassOrInterface |
+                ObjectFlags.Reference |
+                ObjectFlags.Mapped |
+                ObjectFlags.ReverseMapped |
+                ObjectFlags.EvolvingArray |
+                ObjectFlags.InstantiationExpressionType |
+                ObjectFlags.SingleSignatureType |
+                ObjectFlags.JsxAttributes |
+                ObjectFlags.JSLiteral |
+                ObjectFlags.ObjectLiteralPatternWithComputedProperties |
+                ObjectFlags.ObjectRestType |
+                ObjectFlags.IsClassInstanceClone;
+            if ((objectFlags & unsupportedObjectFlags) != 0)
+            {
+                throw UnsupportedRelation(type, type, "unsupported anonymous object flags");
+            }
+
+            return;
+        }
+
+        if ((objectFlags & ObjectFlags.Reference) != 0 && IsTupleType(type))
+        {
+            TupleType target = type.TargetTupleType()!;
+            if ((target.CombinedFlags & ElementFlags.Variadic) != 0)
+            {
+                throw UnsupportedRelation(type, type, "variadic tuple");
+            }
+
+            Type[]? typeArguments = GetTypeArguments(type);
+            if (typeArguments is not null)
+            {
+                for (int index = 0; index < typeArguments.Length; index++)
+                {
+                    RequireSupportedRelationType(typeArguments[index]);
+                }
+            }
+
+            return;
+        }
+
+        throw UnsupportedRelation(type, type, "class, interface, mapped, or generic object");
     }
 
     private static NotSupportedException UnsupportedRelation(Type source, Type target, string branch) =>
         new($"Relation branch '{branch}' for flags '{source.Flags()}' and '{target.Flags()}' " +
-            "is outside the primitive, literal, union, and intersection slice.");
+            "is outside the supported primitive, object, and tuple relation slice.");
 
     /// <summary>Normalizes a supported type using the upstream relation normalization order.</summary>
     internal Type GetNormalizedType(Type type, bool writing)
@@ -334,12 +407,24 @@ internal partial class Checker
             {
                 normalized = type.AsLiteralType().RegularTypeData!;
             }
+            else if (IsGenericTupleType(type))
+            {
+                throw UnsupportedRelation(type, type, "generic tuple normalization");
+            }
+            else if ((type.ObjectFlags() & ObjectFlags.Reference) != 0)
+            {
+                if (type.AsTypeReference()!.Node is not null || !IsTupleType(type))
+                {
+                    throw UnsupportedRelation(type, type, "deferred or non-tuple reference normalization");
+                }
+
+                normalized = type;
+            }
             else if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
             {
                 normalized = GetNormalizedUnionOrIntersectionType(type, writing);
             }
-            else if ((type.Flags() & (TypeFlags.Substitution | TypeFlags.Simplifiable)) != 0 ||
-                     (type.ObjectFlags() & ObjectFlags.Reference) != 0)
+            else if ((type.Flags() & (TypeFlags.Substitution | TypeFlags.Simplifiable)) != 0)
             {
                 throw UnsupportedRelation(type, type, "normalization");
             }
@@ -376,7 +461,7 @@ internal partial class Checker
                 Type constituent = types[index];
                 hasInstantiable |= (constituent.Flags() & TypeFlags.Instantiable) != 0;
                 hasNullableOrEmpty |= (constituent.Flags() & TypeFlags.Nullable) != 0 ||
-                                      IsEmptyAnonymousObjectType(constituent);
+                                      IsEmptyAnonymousObjectTypeForRelation(constituent);
                 if (hasInstantiable && hasNullableOrEmpty)
                 {
                     throw UnsupportedRelation(type, type, "intersection normalization");
@@ -452,10 +537,11 @@ internal partial class Checker
         return reduced;
     }
 
-    /// <summary>Returns source unchanged when it is not an object literal; objects fail explicitly.</summary>
+    /// <summary>Returns source unchanged unless it is a fresh object literal requiring a regular clone.</summary>
     internal Type GetRegularTypeOfObjectLiteral(Type type)
     {
-        if ((type.Flags() & TypeFlags.Object) == 0)
+        if (!IsObjectLiteralTypeForRelation(type) ||
+            (type.ObjectFlags() & ObjectFlags.FreshLiteral) == 0)
         {
             return type;
         }
