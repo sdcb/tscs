@@ -1,0 +1,33 @@
+{
+  "assemblyName": "TransformBaseVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/utilities.go",
+    "ast/visitor.go",
+    "core/options_generated.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "printer/emitcontext.go",
+    "printer/emitflags.go",
+    "printer/factory.go",
+    "printer/printer.go",
+    "printer/utilities.go",
+    "transformers/chain.go",
+    "transformers/modifiervisitor.go",
+    "transformers/transformer.go",
+    "transformers/utilities.go",
+    "transformers/moduletransforms/esmodule.go",
+    "transformers/moduletransforms/commonjsmodule.go",
+    "transformers/moduletransforms/externalmoduleinfo.go",
+    "transformers/moduletransforms/impliedmodule.go",
+    "transformers/moduletransforms/utilities.go",
+    "transformers/tstransforms/typeeraser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

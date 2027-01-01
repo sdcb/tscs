@@ -25,8 +25,8 @@ direct dependencies are not yet present in Core:
 - binding-pattern-to-assignment conversion and `NewAssignmentExpression`-based helpers;
 - generated-identifier detection and parameter-default rewriting, which need the printer
   factory's generated-name, type-check, and assignment helpers plus emit auto-generation tables;
-- the remaining `TransformOptions` resolver and module-format fields, which await the binder
-  resolver, emit resolver, and `HasFileName` interfaces.
+- the remaining `TransformOptions` resolver fields, which await the binder resolver and emit
+  resolver interfaces.
 
 When a visitor hoists a variable while visiting a parameter list, simple parameters keep the
 upstream behavior and the hoisted declaration is merged into the function body. If a binding pattern

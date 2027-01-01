@@ -12,9 +12,9 @@ namespace TypeScriptCS.Transformer.Visitor;
 
 /// <summary>Carries the currently ported options shared by transformer factories.</summary>
 /// <remarks>
-/// The binder resolver, emit resolver, and module-format callback fields are added when their owning
-/// interfaces are available in Core. This slice includes the fields currently usable by visitor and
-/// environment transformations.
+/// The binder resolver and emit resolver fields are added when their owning interfaces are available
+/// in Core. This slice includes the fields currently usable by visitor, module-syntax, and environment
+/// transformations.
 /// </remarks>
 internal sealed class TransformOptions
 {
@@ -23,6 +23,9 @@ internal sealed class TransformOptions
 
     /// <summary>Gets the compiler options visible to transformer factories.</summary>
     internal CompilerOptions? CompilerOptions { get; init; }
+
+    /// <summary>Gets the callback that selects the emitted module format for a source file.</summary>
+    internal Func<HasFileName, ModuleKind>? GetEmitModuleFormatOfFile { get; init; }
 
     /// <summary>Gets the content-mapper extension rewrites shared by the pipeline.</summary>
     internal ExtensionRewrite[]? ContentMapperExtensionRewrites { get; init; }
