@@ -1,0 +1,324 @@
+// Apache-2.0 modifications: structural Binder snapshot comparison for node
+// bindings, local/module symbol tables, declarations, and diagnostics.
+// Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+// tsc/internal/binder/binder.go.
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type fieldDiff struct {
+	Class  string `json:"class"`
+	Field  string `json:"field"`
+	Path   string `json:"path"`
+	Go     string `json:"go"`
+	CSharp string `json:"csharp"`
+}
+
+type fileOutcome struct {
+	SchemaVersion        int           `json:"schemaVersion"`
+	ID                   int64         `json:"id"`
+	Group                string        `json:"group"`
+	Path                 string        `json:"path"`
+	Status               string        `json:"status"`
+	Passed               bool          `json:"passed"`
+	FailureClasses       []string      `json:"failureClasses"`
+	Go                   probeSummary  `json:"go"`
+	CSharp               *probeSummary `json:"csharp,omitempty"`
+	FirstDifference      *fieldDiff    `json:"firstDifference,omitempty"`
+	Differences          []fieldDiff   `json:"differences"`
+	DifferencesTruncated bool          `json:"differencesTruncated"`
+	ElapsedMilliseconds  int64         `json:"elapsedMilliseconds"`
+
+	classSet map[string]struct{}
+}
+
+func (o *fileOutcome) addClass(class string) {
+	if class == "" {
+		return
+	}
+	if o.classSet == nil {
+		o.classSet = make(map[string]struct{})
+	}
+	o.classSet[class] = struct{}{}
+}
+
+func (o *fileOutcome) finalizeClasses() {
+	classes := make([]string, 0, len(o.classSet))
+	for class := range o.classSet {
+		classes = append(classes, class)
+	}
+	sort.Strings(classes)
+	o.FailureClasses = classes
+}
+
+func (o fileOutcome) failed() bool {
+	return !o.Passed
+}
+
+type diffConfig struct {
+	timeout       int64
+	maxFieldDiffs int
+	fieldCounts   map[string]int64
+	classCounts   map[string]int64
+}
+
+func (c *diffConfig) addMismatch(outcome *fileOutcome, field, class, path, want, got string) {
+	diff := fieldDiff{Class: class, Field: field, Path: path, Go: want, CSharp: got}
+	if outcome.FirstDifference == nil {
+		copy := diff
+		outcome.FirstDifference = &copy
+	}
+	c.fieldCounts[field]++
+	c.classCounts[class]++
+	outcome.addClass(class)
+	if c.maxFieldDiffs < 0 || len(outcome.Differences) < c.maxFieldDiffs {
+		outcome.Differences = append(outcome.Differences, diff)
+	} else {
+		outcome.DifferencesTruncated = true
+	}
+}
+
+func compareResponses(cfg *diffConfig, outcome *fileOutcome, want, got *probeResponse) {
+	compareInt := func(field, class, path string, wantValue, gotValue int) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, field, class, path, strconv.Itoa(wantValue), strconv.Itoa(gotValue))
+		}
+	}
+	compareUint := func(field, class, path string, wantValue, gotValue uint32) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, field, class, path,
+				strconv.FormatUint(uint64(wantValue), 10),
+				strconv.FormatUint(uint64(gotValue), 10))
+		}
+	}
+	compareString := func(field, class, path, wantValue, gotValue string) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, field, class, path, wantValue, gotValue)
+		}
+	}
+	compareBool := func(field, class, path string, wantValue, gotValue bool) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, field, class, path, strconv.FormatBool(wantValue), strconv.FormatBool(gotValue))
+		}
+	}
+	compareNullableInt := func(field, class, path string, wantValue, gotValue *int) {
+		if formatNullableInt(wantValue) != formatNullableInt(gotValue) {
+			cfg.addMismatch(outcome, field, class, path, formatNullableInt(wantValue), formatNullableInt(gotValue))
+		}
+	}
+
+	compareInt("scriptKind", "script_kind", "/scriptKind", want.ScriptKind, got.ScriptKind)
+	compareInt("sourceSymbolCount", "snapshot_symbol_count", "/symbolCount", want.SymbolCount, got.SymbolCount)
+	compareNullableInt("globalExports", "table_global_exports", "/globalExports", want.GlobalExports, got.GlobalExports)
+
+	if len(want.Nodes) != len(got.Nodes) {
+		compareInt("nodeCount", "node_count", "/nodes/count", len(want.Nodes), len(got.Nodes))
+	}
+	commonNodes := min(len(want.Nodes), len(got.Nodes))
+	for index := 0; index < commonNodes; index++ {
+		wantNode := want.Nodes[index]
+		gotNode := got.Nodes[index]
+		base := fmt.Sprintf("/nodes/%d", index)
+		compareInt("nodeOrdinal", "node_structure", base+"/ordinal", wantNode.Ordinal, gotNode.Ordinal)
+		compareInt("nodeDepth", "node_structure", base+"/depth", wantNode.Depth, gotNode.Depth)
+		compareInt("nodeChildIndex", "node_structure", base+"/childIndex", wantNode.ChildIndex, gotNode.ChildIndex)
+		compareInt("nodeKind", "node_kind", base+"/kind", wantNode.Kind, gotNode.Kind)
+		compareString("nodeKindName", "node_kind", base+"/kindName", wantNode.KindName, gotNode.KindName)
+		compareInt("nodePos", "node_range", base+"/pos", wantNode.Pos, gotNode.Pos)
+		compareInt("nodeEnd", "node_range", base+"/end", wantNode.End, gotNode.End)
+		compareUint("nodeFlags", "node_flags", base+"/flags", wantNode.Flags, gotNode.Flags)
+		compareBool("nodeDeclarationSlot", "node_slot", base+"/declarationSlot", wantNode.DeclarationSlot, gotNode.DeclarationSlot)
+		compareBool("nodeExportableSlot", "node_slot", base+"/exportableSlot", wantNode.ExportableSlot, gotNode.ExportableSlot)
+		compareBool("nodeLocalsSlot", "node_slot", base+"/localsSlot", wantNode.LocalsSlot, gotNode.LocalsSlot)
+		compareNullableInt("nodeSymbol", "node_symbol_link", base+"/symbol", wantNode.Symbol, gotNode.Symbol)
+		compareNullableInt("nodeLocalSymbol", "node_symbol_link", base+"/localSymbol", wantNode.LocalSymbol, gotNode.LocalSymbol)
+		compareNullableInt("nodeLocals", "node_locals_link", base+"/locals", wantNode.Locals, gotNode.Locals)
+		compareNullableInt("nodeNextContainer", "node_container_link", base+"/nextContainer", wantNode.NextContainer, gotNode.NextContainer)
+	}
+
+	if len(want.Tables) != len(got.Tables) {
+		compareInt("tableCount", "table_count", "/tables/count", len(want.Tables), len(got.Tables))
+	}
+	commonTables := min(len(want.Tables), len(got.Tables))
+	for index := 0; index < commonTables; index++ {
+		wantTable := want.Tables[index]
+		gotTable := got.Tables[index]
+		base := fmt.Sprintf("/tables/%d", index)
+		compareInt("tableId", "table_identity", base+"/id", wantTable.ID, gotTable.ID)
+		compareString("tableOwnerKind", "table_owner", base+"/ownerKind", wantTable.OwnerKind, gotTable.OwnerKind)
+		compareNullableInt("tableOwnerOrdinal", "table_owner", base+"/ownerOrdinal", wantTable.OwnerOrdinal, gotTable.OwnerOrdinal)
+		compareNullableInt("tableOwnerSymbol", "table_owner", base+"/ownerSymbol", wantTable.OwnerSymbol, gotTable.OwnerSymbol)
+		if len(wantTable.Entries) != len(gotTable.Entries) {
+			compareInt("tableEntryCount", "table_entry_count", base+"/entries/count", len(wantTable.Entries), len(gotTable.Entries))
+		}
+		commonEntries := min(len(wantTable.Entries), len(gotTable.Entries))
+		for entryIndex := 0; entryIndex < commonEntries; entryIndex++ {
+			wantEntry := wantTable.Entries[entryIndex]
+			gotEntry := gotTable.Entries[entryIndex]
+			entryPath := fmt.Sprintf("%s/entries/%d", base, entryIndex)
+			compareString("tableEntryKey", "table_entry", entryPath+"/key", wantEntry.Key, gotEntry.Key)
+			compareNullableInt("tableEntrySymbol", "table_entry", entryPath+"/symbol", wantEntry.Symbol, gotEntry.Symbol)
+		}
+	}
+
+	if len(want.Symbols) != len(got.Symbols) {
+		compareInt("symbolRecordCount", "symbol_count", "/symbols/count", len(want.Symbols), len(got.Symbols))
+	}
+	commonSymbols := min(len(want.Symbols), len(got.Symbols))
+	for index := 0; index < commonSymbols; index++ {
+		wantSymbol := want.Symbols[index]
+		gotSymbol := got.Symbols[index]
+		base := fmt.Sprintf("/symbols/%d", index)
+		compareInt("symbolId", "symbol_identity", base+"/id", wantSymbol.ID, gotSymbol.ID)
+		compareUint("symbolFlags", "symbol_flags", base+"/flags", wantSymbol.Flags, gotSymbol.Flags)
+		compareUint("symbolCheckFlags", "symbol_flags", base+"/checkFlags", wantSymbol.CheckFlags, gotSymbol.CheckFlags)
+		compareString("symbolName", "symbol_name", base+"/name", wantSymbol.Name, gotSymbol.Name)
+		compareDeclarationList(cfg, outcome, base+"/declarations", wantSymbol.Declarations, gotSymbol.Declarations)
+		compareNodeDescriptor(cfg, outcome, base+"/valueDeclaration", "valueDeclaration", "value_declaration", wantSymbol.ValueDeclaration, gotSymbol.ValueDeclaration)
+		compareNullableInt("symbolParent", "symbol_parent", base+"/parent", wantSymbol.Parent, gotSymbol.Parent)
+		compareNullableInt("symbolMembers", "symbol_table_link", base+"/members", wantSymbol.Members, gotSymbol.Members)
+		compareNullableInt("symbolExports", "symbol_table_link", base+"/exports", wantSymbol.Exports, gotSymbol.Exports)
+		compareNullableInt("symbolExportSymbol", "symbol_export_link", base+"/exportSymbol", wantSymbol.ExportSymbol, gotSymbol.ExportSymbol)
+	}
+
+	compareDiagnosticList(cfg, outcome, "/bindDiagnostics", "bindDiagnostic", "", want.BindDiagnostics, got.BindDiagnostics)
+}
+
+func compareDeclarationList(cfg *diffConfig, outcome *fileOutcome, path string, want, got []*nodeDescriptor) {
+	if (want == nil) != (got == nil) {
+		cfg.addMismatch(outcome, "declarationPresence", "declaration_presence", path, formatNullableSlice(want), formatNullableSlice(got))
+		return
+	}
+	if want == nil {
+		return
+	}
+	if len(want) != len(got) {
+		cfg.addMismatch(outcome, "declarationCount", "declaration_count", path+"/count", strconv.Itoa(len(want)), strconv.Itoa(len(got)))
+	}
+	common := min(len(want), len(got))
+	for index := 0; index < common; index++ {
+		compareNodeDescriptor(
+			cfg,
+			outcome,
+			fmt.Sprintf("%s/%d", path, index),
+			"declaration",
+			"declaration",
+			want[index],
+			got[index],
+		)
+	}
+}
+
+func compareNodeDescriptor(cfg *diffConfig, outcome *fileOutcome, path, fieldPrefix, classPrefix string, want, got *nodeDescriptor) {
+	if (want == nil) != (got == nil) {
+		cfg.addMismatch(outcome, fieldPrefix+"Presence", classPrefix+"_presence", path, formatDescriptorPresence(want), formatDescriptorPresence(got))
+		return
+	}
+	if want == nil {
+		return
+	}
+	if formatNullableInt(want.NodeOrdinal) != formatNullableInt(got.NodeOrdinal) {
+		cfg.addMismatch(outcome, fieldPrefix+"NodeOrdinal", classPrefix+"_node", path+"/nodeOrdinal", formatNullableInt(want.NodeOrdinal), formatNullableInt(got.NodeOrdinal))
+	}
+	if want.Kind != got.Kind {
+		cfg.addMismatch(outcome, fieldPrefix+"Kind", classPrefix+"_kind", path+"/kind", strconv.Itoa(want.Kind), strconv.Itoa(got.Kind))
+	}
+	if want.KindName != got.KindName {
+		cfg.addMismatch(outcome, fieldPrefix+"KindName", classPrefix+"_kind", path+"/kindName", want.KindName, got.KindName)
+	}
+	if want.Pos != got.Pos {
+		cfg.addMismatch(outcome, fieldPrefix+"Pos", classPrefix+"_range", path+"/pos", strconv.Itoa(want.Pos), strconv.Itoa(got.Pos))
+	}
+	if want.End != got.End {
+		cfg.addMismatch(outcome, fieldPrefix+"End", classPrefix+"_range", path+"/end", strconv.Itoa(want.End), strconv.Itoa(got.End))
+	}
+}
+
+func compareDiagnosticList(cfg *diffConfig, outcome *fileOutcome, path, fieldPrefix, classPrefix string, want, got []diagnosticRecord) {
+	if (want == nil) != (got == nil) {
+		cfg.addMismatch(outcome, fieldPrefix+"Presence", classPrefix+"diagnostic_presence", path, formatNullableSlice(want), formatNullableSlice(got))
+		return
+	}
+	if want == nil {
+		return
+	}
+	if len(want) != len(got) {
+		cfg.addMismatch(outcome, fieldPrefix+"Count", classPrefix+"diagnostic_count", path+"/count", strconv.Itoa(len(want)), strconv.Itoa(len(got)))
+	}
+	common := min(len(want), len(got))
+	for index := 0; index < common; index++ {
+		compareDiagnostic(cfg, outcome, fmt.Sprintf("%s/%d", path, index), fieldPrefix, classPrefix, want[index], got[index])
+	}
+}
+
+func compareDiagnostic(cfg *diffConfig, outcome *fileOutcome, path, fieldPrefix, classPrefix string, want, got diagnosticRecord) {
+	compareInt := func(field, class, suffix string, wantValue, gotValue int) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, fieldPrefix+field, classPrefix+class, path+suffix, strconv.Itoa(wantValue), strconv.Itoa(gotValue))
+		}
+	}
+	compareString := func(field, class, suffix, wantValue, gotValue string) {
+		if wantValue != gotValue {
+			cfg.addMismatch(outcome, fieldPrefix+field, classPrefix+class, path+suffix, wantValue, gotValue)
+		}
+	}
+	compareInt("Code", "diagnostic_code", "/code", want.Code, got.Code)
+	compareInt("Pos", "diagnostic_range", "/pos", want.Pos, got.Pos)
+	compareInt("End", "diagnostic_range", "/end", want.End, got.End)
+	compareInt("Category", "diagnostic_category", "/category", want.Category, got.Category)
+	compareString("Source", "diagnostic_source", "/source", want.Source, got.Source)
+	compareString("MessageKey", "diagnostic_key", "/messageKey", want.MessageKey, got.MessageKey)
+	compareString("Message", "diagnostic_message", "/message", want.Message, got.Message)
+	if (want.MessageArgs == nil) != (got.MessageArgs == nil) {
+		cfg.addMismatch(outcome, fieldPrefix+"MessageArgsPresence", classPrefix+"diagnostic_args", path+"/messageArgs", formatNullableSlice(want.MessageArgs), formatNullableSlice(got.MessageArgs))
+	} else if want.MessageArgs != nil {
+		if len(want.MessageArgs) != len(got.MessageArgs) {
+			cfg.addMismatch(outcome, fieldPrefix+"MessageArgCount", classPrefix+"diagnostic_args", path+"/messageArgs/count", strconv.Itoa(len(want.MessageArgs)), strconv.Itoa(len(got.MessageArgs)))
+		}
+		commonArgs := min(len(want.MessageArgs), len(got.MessageArgs))
+		for index := 0; index < commonArgs; index++ {
+			compareString("MessageArg", "diagnostic_args", fmt.Sprintf("/messageArgs/%d", index), want.MessageArgs[index], got.MessageArgs[index])
+		}
+	}
+	compareDiagnosticList(cfg, outcome, path+"/messageChain", fieldPrefix+"Chain", classPrefix+"diagnostic_chain_", want.MessageChain, got.MessageChain)
+	compareDiagnosticList(cfg, outcome, path+"/relatedInformation", fieldPrefix+"Related", classPrefix+"diagnostic_related_", want.RelatedInformation, got.RelatedInformation)
+}
+
+func formatNullableInt(value *int) string {
+	if value == nil {
+		return "null"
+	}
+	return strconv.Itoa(*value)
+}
+
+func formatNullableSlice[T any](value []T) string {
+	if value == nil {
+		return "null"
+	}
+	return fmt.Sprintf("array[%d]", len(value))
+}
+
+func formatDescriptorPresence(value *nodeDescriptor) string {
+	if value == nil {
+		return "null"
+	}
+	return fmt.Sprintf("kind=%d range=%d..%d", value.Kind, value.Pos, value.End)
+}
+
+func formatCounts(counts map[string]int64) string {
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", key, counts[key]))
+	}
+	return strings.Join(parts, ",")
+}
