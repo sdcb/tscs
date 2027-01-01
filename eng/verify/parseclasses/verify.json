@@ -1,0 +1,21 @@
+{
+  "assemblyName": "ParseClassesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/nodeflags.go",
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "parser/types.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
