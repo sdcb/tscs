@@ -1,0 +1,20 @@
+<!-- Apache-2.0 modifications: original C# parser benchmark project for the
+     locked microsoft/TypeScript v7.1.2 Go migration. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>ParserBenchmark</AssemblyName>
+    <RootNamespace>ParserBenchmark</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/ParserBenchmarkFriend.targets</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

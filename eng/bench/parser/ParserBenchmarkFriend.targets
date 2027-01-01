@@ -1,0 +1,10 @@
+<!--
+  Apache-2.0 modifications: adds a build-scoped friend assembly attribute to the
+  TypeScriptCS.Core project reference so ParserBenchmark can call the real internal
+  parser without changing production source or project files.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="ParserBenchmark" />
+  </ItemGroup>
+</Project>
