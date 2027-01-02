@@ -95,3 +95,7 @@ format query reached by method/accessor parameter collision checks; it replaces
 no binder, checker, relation, or type algorithm. Deferred checks run through the
 real upstream `checkDeferredNodes` queue only for fixtures marked deferred, so
 the original 22 fixture transcripts remain unchanged.
+
+Object-literal return and Program variable-initializer widening calls the shared
+`Checker/Symbols/Checker.Symbols.Widening.cs` implementation. The companion
+`checkwiden` verifier remains the full standalone widening regression suite.

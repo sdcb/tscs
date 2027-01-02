@@ -417,13 +417,12 @@ internal partial class Checker
                     hasComputedNumberProperty = false;
                 }
 
-                Type mapped = MapType(spread, type =>
+                return MapType(spread, type =>
                         ReferenceEquals(type, EmptyObjectType) ? CreateObjectLiteralType() : type)
                     ?? throw new InvalidOperationException("Object-literal spread mapping returned null.");
-                return PrepareObjectLiteralWideningForVariableInitializer(node, mapped);
             }
 
-            return PrepareObjectLiteralWideningForVariableInitializer(node, CreateObjectLiteralType());
+            return CreateObjectLiteralType();
         }
         finally
         {

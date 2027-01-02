@@ -38,14 +38,14 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   callback queue because `Checker/SourceChecking` owns the deferred-node switch;
   block and `if` traversal support return checking, while returns nested in other
   control-flow statements fail explicitly.
-- `Checker.ObjectLiteralWidening.cs` ports `getWidenedTypeWithContext`,
-  `getWidenedTypeOfObjectLiteral`, `getWidenedProperty`,
-  `getPropertiesOfContext`, `getSiblingsOfContext`, `getUndefinedProperty`, and
-  `WideningContext`. The Symbols-owned dispatcher still rejects the
-  object-literal branch, so a Program-backed checker pre-populates the same
-  `_widenedTypes` cache when an unannotated variable declaration is about to
-  request its initializer's widened type. The cache is internal checker state
-  and preserves type and property symbol identity for that declaration path.
+- Object-literal variable and member-return widening uses the shared
+  `Checker/Symbols/Checker.Symbols.Widening.cs` implementation of
+  `getWidenedType`, `getWidenedTypeWithContext`, `getWidenedTypeOfObjectLiteral`,
+  `getWidenedProperty`, `getPropertiesOfContext`, `getSiblingsOfContext`,
+  `getUndefinedProperty`, and `WideningContext`. There is no duplicate widening
+  implementation in this directory; its property queries call
+  `GetTypeOfSymbolForObjectLiteral` so accessor properties retain their real
+  getter/setter semantics.
 - `Checker.ObjectLiteralFreshness.cs` ports `newAnonymousType`,
   `getRegularTypeOfObjectLiteral`, `transformTypeOfMembers`,
   `getObjectLiteralIndexInfo`, effective property-name resolution, and

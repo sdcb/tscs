@@ -80,6 +80,15 @@ unknown symbol, or diagnostic collection here. Missing type names are interned
 as transient unresolved `TypeAlias` symbols exactly as upstream, and declared
 type/type-alias caches remain the only symbol-to-type state owned here.
 
+`Checker.Symbols.Widening.cs` owns the shared `getWidenedType`,
+`getWidenedTypeWithContext`, and object-literal widening pipeline used by both
+variable declarations and `Checker/ObjectLiterals` member-return inference. It
+preserves upstream root and child cache scope, property and index-info order,
+optional sibling properties, and retained flags. Widening queries use
+`GetTypeOfSymbolForObjectLiteral`, which delegates ordinary properties to
+`GetTypeOfSymbol` and accessor symbols to the object-literal accessor resolver
+until native accessor type resolution lands in this package.
+
 Inference without an annotation, accessors, import/export aliases, mapped
 symbols, class/interface base-type member resolution in `Checker/ObjectTypes`,
 non-interface generic arity diagnostics, `typeof` alias resolution,

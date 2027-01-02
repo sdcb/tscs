@@ -196,7 +196,9 @@ internal partial class Checker
             return prop;
         }
 
-        Type original = GetTypeOfSymbol(prop);
+        // Object-literal accessor symbols are resolved by the object-literal
+        // accessor path until Checker/Symbols owns getTypeOfAccessors natively.
+        Type original = GetTypeOfSymbolForObjectLiteral(prop);
         WideningContext? propContext = context?.GetChildContext(prop.Name());
         Type widened = GetWidenedTypeWithContext(original, propContext);
         return ReferenceEquals(widened, original) ? prop : CreateSymbolWithType(prop, widened);
@@ -257,7 +259,7 @@ internal partial class Checker
                 Symbol? prop = GetPropertyOfObjectType(type, context.PropertyName);
                 if (prop is not null)
                 {
-                    Type[]? distributed = GetTypeOfSymbol(prop).Distributed();
+                    Type[]? distributed = GetTypeOfSymbolForObjectLiteral(prop).Distributed();
                     if (distributed is not null)
                     {
                         siblings.AddRange(distributed);

@@ -763,7 +763,7 @@ internal partial class Checker
                     isAsync: false);
             }
 
-            returnType = GetWidenedTypeForObjectLiteral(returnType, null);
+            returnType = GetWidenedType(returnType);
         }
 
         return returnType ?? RequireInitializedType(VoidType, nameof(VoidType));
