@@ -1,0 +1,27 @@
+{
+  "assemblyName": "LSPFoldingVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ls/folding.go",
+    "ls/languageservice.go",
+    "ls/utilities.go",
+    "ls/completions.go",
+    "ls/format.go",
+    "ls/lsconv/converters.go",
+    "ls/lsconv/linemap.go",
+    "parser/parser.go",
+    "lsp/lsproto/lsp_generated.go",
+    "lsp/lsproto/lsp.go",
+    "astnav/tokens.go",
+    "scanner/scanner.go",
+    "core/text.go",
+    "core/core.go",
+    "collections/set.go",
+    "spanmap/spanmap.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
