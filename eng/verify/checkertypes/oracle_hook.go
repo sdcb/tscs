@@ -427,7 +427,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(append(append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...), runMapperInstantiationOracle()...), runDeferredTypeArgumentsOracle()...)
+	return append(append(append(append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...), runMapperInstantiationOracle()...), runTypeParameterConstraintOracle()...), runDeferredTypeArgumentsOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -1770,6 +1770,286 @@ func runReferenceAndParameterOracle() []string {
 	emit("tp.unionBaseCacheIdentity", uCore.AsUnionType().resolvedBaseConstraint == uCore)
 	indexedUnchanged := p.newIndexedAccessType(p.stringType, p.numberType, AccessFlagsNone)
 	emit("tp.actualIndexedUnchanged", p.getActualTypeVariable(indexedUnchanged) == indexedUnchanged)
+
+	return lines
+}
+
+func runTypeParameterConstraintOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeTupleOracle(c)
+	c.stringNumberSymbolType = c.getUnionType([]*Type{c.stringType, c.numberType, c.esSymbolType})
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	rootStatement := factory.NewExpressionStatement(factory.NewIdentifier("root"))
+
+	makeInfer := func(name string) (*ast.Node, *Type, *ast.Symbol) {
+		symbol := ast.NewSymbol()
+		symbol.SetFlags(ast.SymbolFlagsTypeParameter)
+		declaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier(name), nil, nil, nil)
+		declaration.AsTypeParameterDeclaration().Symbol = symbol
+		symbol.SetDeclarations([]*ast.Node{declaration})
+		inferNode := factory.NewInferTypeNode(declaration)
+		declaration.Parent = inferNode
+		return inferNode, c.getDeclaredTypeOfTypeParameter(symbol), symbol
+	}
+
+	explicitSymbol := ast.NewSymbol()
+	explicitSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	explicitConstraintNode := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+	explicitDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("T"), explicitConstraintNode, nil, nil)
+	explicitDeclaration.AsTypeParameterDeclaration().Symbol = explicitSymbol
+	explicitSymbol.SetDeclarations([]*ast.Node{explicitDeclaration})
+	explicitAliasBody := factory.NewIdentifier("ExplicitBody")
+	explicitAlias := factory.NewTypeAliasDeclaration(nil, factory.NewIdentifier("ExplicitAlias"), nil, explicitAliasBody)
+	explicitAliasBody.Parent = explicitAlias
+	explicitDeclaration.Parent = explicitAlias
+	explicitConstraintNode.Parent = explicitDeclaration
+	explicitType := c.getDeclaredTypeOfTypeParameter(explicitSymbol)
+	explicitResult := c.getConstraintFromTypeParameter(explicitType)
+	emit("constraint.explicit.identity", explicitResult == c.stringType)
+	emit("constraint.explicit.cached", explicitType.AsTypeParameter().constraint == explicitResult)
+
+	anySymbol := ast.NewSymbol()
+	anySymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	anyConstraintNode := factory.NewKeywordTypeNode(ast.KindAnyKeyword)
+	anyDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("A"), anyConstraintNode, nil, nil)
+	anyDeclaration.AsTypeParameterDeclaration().Symbol = anySymbol
+	anySymbol.SetDeclarations([]*ast.Node{anyDeclaration})
+	anyAliasBody := factory.NewIdentifier("AnyBody")
+	anyAlias := factory.NewTypeAliasDeclaration(nil, factory.NewIdentifier("AnyAlias"), nil, anyAliasBody)
+	anyAliasBody.Parent = anyAlias
+	anyDeclaration.Parent = anyAlias
+	anyConstraintNode.Parent = anyDeclaration
+	anyType := c.getDeclaredTypeOfTypeParameter(anySymbol)
+	emit("constraint.any.regularUnknown", c.getConstraintFromTypeParameter(anyType) == c.unknownType)
+
+	mappedAnySymbol := ast.NewSymbol()
+	mappedAnySymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	mappedAnyConstraintNode := factory.NewKeywordTypeNode(ast.KindAnyKeyword)
+	mappedAnyDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("K"), mappedAnyConstraintNode, nil, nil)
+	mappedAnyDeclaration.AsTypeParameterDeclaration().Symbol = mappedAnySymbol
+	mappedAnySymbol.SetDeclarations([]*ast.Node{mappedAnyDeclaration})
+	mappedAnyNode := factory.NewMappedTypeNode(nil, mappedAnyDeclaration, nil, nil, nil, nil)
+	mappedAnyDeclaration.Parent = mappedAnyNode
+	mappedAnyNode.Parent = rootStatement
+	mappedAnyConstraintNode.Parent = mappedAnyDeclaration
+	mappedAnyType := c.getDeclaredTypeOfTypeParameter(mappedAnySymbol)
+	emit("constraint.any.mappedKey", c.getConstraintFromTypeParameter(mappedAnyType) == c.stringNumberSymbolType)
+
+	targetSource := c.newTypeParameter(nil)
+	targetSource.AsTypeParameter().constraint = c.stringType
+	targetParameter := c.newTypeParameter(nil)
+	targetParameter.AsTypeParameter().constraint = targetSource
+	instantiatedTarget := c.newTypeParameter(ast.NewSymbol())
+	instantiatedTarget.AsTypeParameter().target = targetParameter
+	instantiatedTarget.AsTypeParameter().mapper = newSimpleTypeMapper(targetSource, c.numberType)
+	emit("constraint.target.mapped", c.getConstraintFromTypeParameter(instantiatedTarget) == c.numberType)
+
+	plainInfer, plainType, _ := makeInfer("Plain")
+	plainHolder := factory.NewTypeLiteralNode(nil)
+	plainInfer.Parent = plainHolder
+	plainHolder.Parent = rootStatement
+	emit("constraint.infer.plainNil", c.getConstraintFromTypeParameter(plainType) == nil)
+
+	expectedUnknownArray := c.createArrayType(c.unknownType)
+	restParameterInfer, restParameterType, _ := makeInfer("P")
+	restParameterNode := factory.NewParameterDeclaration(
+		nil,
+		factory.NewToken(ast.KindDotDotDotToken),
+		factory.NewIdentifier("args"),
+		nil,
+		restParameterInfer,
+		nil,
+	)
+	restParameterInfer.Parent = restParameterNode
+	emit("constraint.infer.restParameter", c.getConstraintFromTypeParameter(restParameterType) == expectedUnknownArray)
+
+	restTypeInfer, restTypeParameter, _ := makeInfer("R")
+	restTypeNode := factory.NewRestTypeNode(restTypeInfer)
+	restTypeInfer.Parent = restTypeNode
+	emit("constraint.infer.restType", c.getConstraintFromTypeParameter(restTypeParameter) == expectedUnknownArray)
+
+	namedTupleInfer, namedTupleParameter, _ := makeInfer("N")
+	namedTupleNode := factory.NewNamedTupleMember(
+		factory.NewToken(ast.KindDotDotDotToken),
+		factory.NewIdentifier("rest"),
+		nil,
+		namedTupleInfer,
+	)
+	namedTupleInfer.Parent = namedTupleNode
+	emit("constraint.infer.namedTupleRest", c.getConstraintFromTypeParameter(namedTupleParameter) == expectedUnknownArray)
+
+	templateInfer, templateParameter, _ := makeInfer("S")
+	templateLiteralNode := factory.NewTemplateTail("`", "`", ast.TokenFlagsNone)
+	templateSpanNode := factory.NewTemplateLiteralTypeSpan(templateInfer, templateLiteralNode)
+	templateInfer.Parent = templateSpanNode
+	templateLiteralNode.Parent = templateSpanNode
+	emit("constraint.infer.templateSpan", c.getConstraintFromTypeParameter(templateParameter) == c.stringType)
+
+	mappedKeyInfer, mappedKeyParameter, _ := makeInfer("K")
+	mappedKeyDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("K"), mappedKeyInfer, nil, nil)
+	mappedKeyInfer.Parent = mappedKeyDeclaration
+	mappedKeyNode := factory.NewMappedTypeNode(nil, mappedKeyDeclaration, nil, nil, nil, nil)
+	mappedKeyDeclaration.Parent = mappedKeyNode
+	emit("constraint.infer.mappedKey", c.getConstraintFromTypeParameter(mappedKeyParameter) == c.stringNumberSymbolType)
+
+	fooStringParameter := c.newTypeParameter(nil)
+	fooStringParameter.AsTypeParameter().constraint = c.stringType
+	fooDependentParameter := c.newTypeParameter(nil)
+	fooDependentParameter.AsTypeParameter().constraint = fooStringParameter
+	sharedSymbol := ast.NewSymbol()
+	sharedSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	sharedFirstDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("X"), nil, nil, nil)
+	sharedFirstDeclaration.AsTypeParameterDeclaration().Symbol = sharedSymbol
+	sharedSecondDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("X"), nil, nil, nil)
+	sharedSecondDeclaration.AsTypeParameterDeclaration().Symbol = sharedSymbol
+	sharedSymbol.SetDeclarations([]*ast.Node{sharedFirstDeclaration, sharedSecondDeclaration})
+	sharedFirstInfer := factory.NewInferTypeNode(sharedFirstDeclaration)
+	sharedFirstDeclaration.Parent = sharedFirstInfer
+	sharedSecondInfer := factory.NewInferTypeNode(sharedSecondDeclaration)
+	sharedSecondDeclaration.Parent = sharedSecondInfer
+	sharedType := c.getDeclaredTypeOfTypeParameter(sharedSymbol)
+	dualReference := factory.NewTypeReferenceNode(
+		factory.NewIdentifier("Foo"),
+		factory.NewNodeList([]*ast.Node{sharedFirstInfer, sharedSecondInfer}),
+	)
+	sharedFirstInfer.Parent = dualReference
+	sharedSecondInfer.Parent = dualReference
+	dualReference.Parent = rootStatement
+	dualAliasSymbol := ast.NewSymbol()
+	dualAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	c.symbolNodeLinks.Get(dualReference).resolvedSymbol = dualAliasSymbol
+	c.typeAliasLinks.Get(dualAliasSymbol).typeParameters = []*Type{fooStringParameter, fooDependentParameter}
+	c.typeNodeLinks.Get(dualReference).resolvedType = c.stringType
+	emit("constraint.infer.reference", c.getConstraintFromTypeParameter(sharedType) == c.stringType)
+	emit("constraint.infer.referenceCached", sharedType.AsTypeParameter().constraint == c.stringType)
+	emit("constraint.infer.omitTypeReferenceNil", c.getInferredTypeParameterConstraint(sharedType, true) == nil)
+
+	barStringParameter := c.newTypeParameter(nil)
+	barStringParameter.AsTypeParameter().constraint = c.stringType
+	barDependentParameter := c.newTypeParameter(nil)
+	barDependentParameter.AsTypeParameter().constraint = barStringParameter
+	barInfer, barType, _ := makeInfer("Y")
+	barParenthesized := factory.NewParenthesizedTypeNode(barInfer)
+	barInfer.Parent = barParenthesized
+	barStringArgument := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+	barReference := factory.NewTypeReferenceNode(
+		factory.NewIdentifier("Bar"),
+		factory.NewNodeList([]*ast.Node{barStringArgument, barParenthesized}),
+	)
+	barStringArgument.Parent = barReference
+	barParenthesized.Parent = barReference
+	barReference.Parent = rootStatement
+	barAliasSymbol := ast.NewSymbol()
+	barAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	c.symbolNodeLinks.Get(barReference).resolvedSymbol = barAliasSymbol
+	c.typeAliasLinks.Get(barAliasSymbol).typeParameters = []*Type{barStringParameter, barDependentParameter}
+	c.typeNodeLinks.Get(barReference).resolvedType = c.stringType
+	emit("constraint.infer.parenthesizedReference", c.getConstraintFromTypeParameter(barType) == c.stringType)
+
+	intersectionSymbol := ast.NewSymbol()
+	intersectionSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	intersectionFirstDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("Z"), nil, nil, nil)
+	intersectionFirstDeclaration.AsTypeParameterDeclaration().Symbol = intersectionSymbol
+	intersectionSecondDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("Z"), nil, nil, nil)
+	intersectionSecondDeclaration.AsTypeParameterDeclaration().Symbol = intersectionSymbol
+	intersectionSymbol.SetDeclarations([]*ast.Node{intersectionFirstDeclaration, intersectionSecondDeclaration})
+	intersectionFirstInfer := factory.NewInferTypeNode(intersectionFirstDeclaration)
+	intersectionFirstDeclaration.Parent = intersectionFirstInfer
+	intersectionSecondInfer := factory.NewInferTypeNode(intersectionSecondDeclaration)
+	intersectionSecondDeclaration.Parent = intersectionSecondInfer
+	intersectionType := c.getDeclaredTypeOfTypeParameter(intersectionSymbol)
+	intersectionParameter := c.newTypeParameter(nil)
+	intersectionLiteral := c.getStringLiteralType("a")
+	intersectionParameter.AsTypeParameter().constraint = intersectionLiteral
+	intersectionReference := factory.NewTypeReferenceNode(
+		factory.NewIdentifier("Single"),
+		factory.NewNodeList([]*ast.Node{intersectionFirstInfer}),
+	)
+	intersectionFirstInfer.Parent = intersectionReference
+	intersectionReference.Parent = rootStatement
+	intersectionAliasSymbol := ast.NewSymbol()
+	intersectionAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	c.symbolNodeLinks.Get(intersectionReference).resolvedSymbol = intersectionAliasSymbol
+	c.typeAliasLinks.Get(intersectionAliasSymbol).typeParameters = []*Type{intersectionParameter}
+	c.typeNodeLinks.Get(intersectionReference).resolvedType = c.stringType
+	intersectionRest := factory.NewRestTypeNode(intersectionSecondInfer)
+	intersectionSecondInfer.Parent = intersectionRest
+	intersectionRest.Parent = rootStatement
+	expectedIntersection := c.getIntersectionType([]*Type{intersectionLiteral, expectedUnknownArray})
+	emit("constraint.infer.multipleIntersection", c.getConstraintFromTypeParameter(intersectionType) == expectedIntersection)
+
+	runMappedConditional := func(prefix string, constraintNode *ast.Node, expected *Type) {
+		inferNode, inferredType, _ := makeInfer("U")
+		mappedParameter := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("P"), nil, nil, nil)
+		mappedNode := factory.NewMappedTypeNode(nil, mappedParameter, nil, nil, inferNode, nil)
+		mappedParameter.Parent = mappedNode
+		inferNode.Parent = mappedNode
+
+		checkSymbol := ast.NewSymbol()
+		checkSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+		checkParameter := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("Q"), constraintNode, nil, nil)
+		checkParameter.AsTypeParameterDeclaration().Symbol = checkSymbol
+		checkSymbol.SetDeclarations([]*ast.Node{checkParameter})
+		if constraintNode != nil {
+			constraintNode.Parent = checkParameter
+		}
+		checkParameterType := c.getDeclaredTypeOfTypeParameter(checkSymbol)
+		checkTypeNode := factory.NewTypeReferenceNode(factory.NewIdentifier("CheckMapped"), nil)
+		checkMappedNode := factory.NewMappedTypeNode(nil, checkParameter, nil, nil, checkTypeNode, nil)
+		checkParameter.Parent = checkMappedNode
+		checkTypeNode.Parent = checkMappedNode
+		c.typeNodeLinks.Get(checkTypeNode).resolvedType = checkParameterType
+		trueNode := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+		falseNode := factory.NewKeywordTypeNode(ast.KindNumberKeyword)
+		conditionalNode := factory.NewConditionalTypeNode(checkMappedNode, mappedNode, trueNode, falseNode)
+		checkMappedNode.Parent = conditionalNode
+		mappedNode.Parent = conditionalNode
+		trueNode.Parent = conditionalNode
+		falseNode.Parent = conditionalNode
+		conditionalNode.Parent = rootStatement
+		emit("constraint.infer."+prefix, c.getConstraintFromTypeParameter(inferredType) == expected)
+	}
+
+	runMappedConditional("mappedConditionalString", factory.NewKeywordTypeNode(ast.KindStringKeyword), c.stringType)
+	runMappedConditional("mappedConditionalConstraint", factory.NewKeywordTypeNode(ast.KindNumberKeyword), c.numberType)
+
+	parenthesizedConditionalInfer, parenthesizedConditionalType, _ := makeInfer("V")
+	parenthesizedTemplate := factory.NewParenthesizedTypeNode(parenthesizedConditionalInfer)
+	parenthesizedConditionalInfer.Parent = parenthesizedTemplate
+	conditionalMappedParameter := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("P"), nil, nil, nil)
+	conditionalMapped := factory.NewMappedTypeNode(nil, conditionalMappedParameter, nil, nil, parenthesizedTemplate, nil)
+	conditionalMappedParameter.Parent = conditionalMapped
+	parenthesizedTemplate.Parent = conditionalMapped
+	conditionalCheckSymbol := ast.NewSymbol()
+	conditionalCheckSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	conditionalCheckParameter := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("Q"), nil, nil, nil)
+	conditionalCheckParameter.AsTypeParameterDeclaration().Symbol = conditionalCheckSymbol
+	conditionalCheckSymbol.SetDeclarations([]*ast.Node{conditionalCheckParameter})
+	conditionalCheckType := c.getDeclaredTypeOfTypeParameter(conditionalCheckSymbol)
+	conditionalCheckNodeType := factory.NewTypeReferenceNode(factory.NewIdentifier("CheckMapped"), nil)
+	conditionalCheckMapped := factory.NewMappedTypeNode(nil, conditionalCheckParameter, nil, nil, conditionalCheckNodeType, nil)
+	conditionalCheckParameter.Parent = conditionalCheckMapped
+	conditionalCheckNodeType.Parent = conditionalCheckMapped
+	c.typeNodeLinks.Get(conditionalCheckNodeType).resolvedType = conditionalCheckType
+	conditionalTrue := factory.NewKeywordTypeNode(ast.KindStringKeyword)
+	conditionalFalse := factory.NewKeywordTypeNode(ast.KindNumberKeyword)
+	parenthesizedConditional := factory.NewConditionalTypeNode(
+		conditionalCheckMapped,
+		conditionalMapped,
+		conditionalTrue,
+		conditionalFalse,
+	)
+	conditionalCheckMapped.Parent = parenthesizedConditional
+	conditionalMapped.Parent = parenthesizedConditional
+	conditionalTrue.Parent = parenthesizedConditional
+	conditionalFalse.Parent = parenthesizedConditional
+	parenthesizedConditional.Parent = rootStatement
+	emit("constraint.infer.mappedConditionalParenthesizedNil", c.getConstraintFromTypeParameter(parenthesizedConditionalType) == nil)
 
 	return lines
 }

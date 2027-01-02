@@ -3915,6 +3915,466 @@ internal static class Program
             instObject.InstantiateType(workerMappedSource, objMapperAString),
             workerMappedResult));
 
+        var constraintOracleChecker = new Checker
+        {
+            StrictNullChecks = true,
+            ExactOptionalPropertyTypes = false,
+        };
+        InitializeTupleOracle(constraintOracleChecker);
+        constraintOracleChecker.StringNumberSymbolType = constraintOracleChecker.GetUnionType(
+            [
+                constraintOracleChecker.StringType!,
+                constraintOracleChecker.NumberType!,
+                constraintOracleChecker.ESSymbolType!,
+            ]);
+        var constraintFactory = new NodeFactory();
+        Node constraintRootStatement = constraintFactory.NewExpressionStatement(
+            constraintFactory.NewIdentifier("root"));
+
+        (Node InferNode, Type ParameterType, Symbol Symbol) MakeConstraintInfer(string name)
+        {
+            Symbol symbol = Symbol.NewSymbol();
+            symbol.SetFlags(SymbolFlags.TypeParameter);
+            Node declaration = constraintFactory.NewTypeParameterDeclaration(
+                null,
+                constraintFactory.NewIdentifier(name),
+                null,
+                null,
+                null);
+            NodeCasts.AsTypeParameterDeclaration(declaration).Symbol = symbol;
+            symbol.SetDeclarations([declaration]);
+            Node inferNode = constraintFactory.NewInferTypeNode(declaration);
+            declaration.Parent = inferNode;
+            return (inferNode, constraintOracleChecker.GetDeclaredTypeOfTypeParameter(symbol), symbol);
+        }
+
+        Symbol constraintExplicitSymbol = Symbol.NewSymbol();
+        constraintExplicitSymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintExplicitConstraintNode = constraintFactory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node constraintExplicitDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("T"),
+            constraintExplicitConstraintNode,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintExplicitDeclaration).Symbol = constraintExplicitSymbol;
+        constraintExplicitSymbol.SetDeclarations([constraintExplicitDeclaration]);
+        Node constraintExplicitAliasBody = constraintFactory.NewIdentifier("ExplicitBody");
+        Node constraintExplicitAlias = constraintFactory.NewTypeAliasDeclaration(
+            null,
+            constraintFactory.NewIdentifier("ExplicitAlias"),
+            null,
+            constraintExplicitAliasBody);
+        constraintExplicitAliasBody.Parent = constraintExplicitAlias;
+        constraintExplicitDeclaration.Parent = constraintExplicitAlias;
+        constraintExplicitConstraintNode.Parent = constraintExplicitDeclaration;
+        Type constraintExplicitType = constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintExplicitSymbol);
+        Type? constraintExplicitResult = constraintOracleChecker.GetConstraintFromTypeParameter(constraintExplicitType);
+        Emit("constraint.explicit.identity", ReferenceEquals(constraintExplicitResult, constraintOracleChecker.StringType));
+        Emit("constraint.explicit.cached", ReferenceEquals(
+            constraintExplicitType.AsTypeParameter().Constraint,
+            constraintExplicitResult));
+
+        Symbol constraintAnySymbol = Symbol.NewSymbol();
+        constraintAnySymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintAnyConstraintNode = constraintFactory.NewKeywordTypeNode(Kind.AnyKeyword);
+        Node constraintAnyDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("A"),
+            constraintAnyConstraintNode,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintAnyDeclaration).Symbol = constraintAnySymbol;
+        constraintAnySymbol.SetDeclarations([constraintAnyDeclaration]);
+        Node constraintAnyAliasBody = constraintFactory.NewIdentifier("AnyBody");
+        Node constraintAnyAlias = constraintFactory.NewTypeAliasDeclaration(
+            null,
+            constraintFactory.NewIdentifier("AnyAlias"),
+            null,
+            constraintAnyAliasBody);
+        constraintAnyAliasBody.Parent = constraintAnyAlias;
+        constraintAnyDeclaration.Parent = constraintAnyAlias;
+        constraintAnyConstraintNode.Parent = constraintAnyDeclaration;
+        Type constraintAnyType = constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintAnySymbol);
+        Emit("constraint.any.regularUnknown", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintAnyType),
+            constraintOracleChecker.UnknownType));
+
+        Symbol constraintMappedAnySymbol = Symbol.NewSymbol();
+        constraintMappedAnySymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintMappedAnyConstraintNode = constraintFactory.NewKeywordTypeNode(Kind.AnyKeyword);
+        Node constraintMappedAnyDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("K"),
+            constraintMappedAnyConstraintNode,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintMappedAnyDeclaration).Symbol = constraintMappedAnySymbol;
+        constraintMappedAnySymbol.SetDeclarations([constraintMappedAnyDeclaration]);
+        Node constraintMappedAnyNode = constraintFactory.NewMappedTypeNode(
+            null,
+            constraintMappedAnyDeclaration,
+            null,
+            null,
+            null,
+            null);
+        constraintMappedAnyDeclaration.Parent = constraintMappedAnyNode;
+        constraintMappedAnyNode.Parent = constraintRootStatement;
+        constraintMappedAnyConstraintNode.Parent = constraintMappedAnyDeclaration;
+        Type constraintMappedAnyType = constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintMappedAnySymbol);
+        Emit("constraint.any.mappedKey", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintMappedAnyType),
+            constraintOracleChecker.StringNumberSymbolType));
+
+        Type constraintTargetSource = constraintOracleChecker.NewTypeParameter(null);
+        constraintTargetSource.AsTypeParameter().Constraint = constraintOracleChecker.StringType;
+        Type constraintTargetParameter = constraintOracleChecker.NewTypeParameter(null);
+        constraintTargetParameter.AsTypeParameter().Constraint = constraintTargetSource;
+        Type constraintInstantiatedTarget = constraintOracleChecker.NewTypeParameter(Symbol.NewSymbol());
+        constraintInstantiatedTarget.AsTypeParameter().TargetData = constraintTargetParameter;
+        constraintInstantiatedTarget.AsTypeParameter().Mapper = Checker.NewSimpleTypeMapper(
+            constraintTargetSource,
+            constraintOracleChecker.NumberType);
+        Emit("constraint.target.mapped", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintInstantiatedTarget),
+            constraintOracleChecker.NumberType));
+
+        (Node constraintPlainInfer, Type constraintPlainType, _) = MakeConstraintInfer("Plain");
+        Node constraintPlainHolder = constraintFactory.NewTypeLiteralNode(null);
+        constraintPlainInfer.Parent = constraintPlainHolder;
+        constraintPlainHolder.Parent = constraintRootStatement;
+        Emit("constraint.infer.plainNil",
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintPlainType) is null);
+
+        Type constraintExpectedUnknownArray = constraintOracleChecker.CreateArrayType(
+            constraintOracleChecker.UnknownType!);
+        (Node constraintRestParameterInfer, Type constraintRestParameterType, _) = MakeConstraintInfer("P");
+        Node constraintRestParameterNode = constraintFactory.NewParameterDeclaration(
+            null,
+            constraintFactory.NewToken(Kind.DotDotDotToken),
+            constraintFactory.NewIdentifier("args"),
+            null,
+            constraintRestParameterInfer,
+            null);
+        constraintRestParameterInfer.Parent = constraintRestParameterNode;
+        Emit("constraint.infer.restParameter", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintRestParameterType),
+            constraintExpectedUnknownArray));
+
+        (Node constraintRestTypeInfer, Type constraintRestTypeParameter, _) = MakeConstraintInfer("R");
+        Node constraintRestTypeNode = constraintFactory.NewRestTypeNode(constraintRestTypeInfer);
+        constraintRestTypeInfer.Parent = constraintRestTypeNode;
+        Emit("constraint.infer.restType", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintRestTypeParameter),
+            constraintExpectedUnknownArray));
+
+        (Node constraintNamedTupleInfer, Type constraintNamedTupleParameter, _) = MakeConstraintInfer("N");
+        Node constraintNamedTupleNode = constraintFactory.NewNamedTupleMember(
+            constraintFactory.NewToken(Kind.DotDotDotToken),
+            constraintFactory.NewIdentifier("rest"),
+            null,
+            constraintNamedTupleInfer);
+        constraintNamedTupleInfer.Parent = constraintNamedTupleNode;
+        Emit("constraint.infer.namedTupleRest", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintNamedTupleParameter),
+            constraintExpectedUnknownArray));
+
+        (Node constraintTemplateInfer, Type constraintTemplateParameter, _) = MakeConstraintInfer("S");
+        Node constraintTemplateLiteralNode = constraintFactory.NewTemplateTail("`", "`", TokenFlags.None);
+        Node constraintTemplateSpanNode = constraintFactory.NewTemplateLiteralTypeSpan(
+            constraintTemplateInfer,
+            constraintTemplateLiteralNode);
+        constraintTemplateInfer.Parent = constraintTemplateSpanNode;
+        constraintTemplateLiteralNode.Parent = constraintTemplateSpanNode;
+        Emit("constraint.infer.templateSpan", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintTemplateParameter),
+            constraintOracleChecker.StringType));
+
+        (Node constraintMappedKeyInfer, Type constraintMappedKeyParameter, _) = MakeConstraintInfer("K");
+        Node constraintMappedKeyDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("K"),
+            constraintMappedKeyInfer,
+            null,
+            null);
+        constraintMappedKeyInfer.Parent = constraintMappedKeyDeclaration;
+        Node constraintMappedKeyNode = constraintFactory.NewMappedTypeNode(
+            null,
+            constraintMappedKeyDeclaration,
+            null,
+            null,
+            null,
+            null);
+        constraintMappedKeyDeclaration.Parent = constraintMappedKeyNode;
+        Emit("constraint.infer.mappedKey", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintMappedKeyParameter),
+            constraintOracleChecker.StringNumberSymbolType));
+
+        Type constraintFooStringParameter = constraintOracleChecker.NewTypeParameter(null);
+        constraintFooStringParameter.AsTypeParameter().Constraint = constraintOracleChecker.StringType;
+        Type constraintFooDependentParameter = constraintOracleChecker.NewTypeParameter(null);
+        constraintFooDependentParameter.AsTypeParameter().Constraint = constraintFooStringParameter;
+        Symbol constraintSharedSymbol = Symbol.NewSymbol();
+        constraintSharedSymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintSharedFirstDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("X"),
+            null,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintSharedFirstDeclaration).Symbol = constraintSharedSymbol;
+        Node constraintSharedSecondDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("X"),
+            null,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintSharedSecondDeclaration).Symbol = constraintSharedSymbol;
+        constraintSharedSymbol.SetDeclarations(
+            [constraintSharedFirstDeclaration, constraintSharedSecondDeclaration]);
+        Node constraintSharedFirstInfer = constraintFactory.NewInferTypeNode(constraintSharedFirstDeclaration);
+        constraintSharedFirstDeclaration.Parent = constraintSharedFirstInfer;
+        Node constraintSharedSecondInfer = constraintFactory.NewInferTypeNode(constraintSharedSecondDeclaration);
+        constraintSharedSecondDeclaration.Parent = constraintSharedSecondInfer;
+        Type constraintSharedType = constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintSharedSymbol);
+        Node constraintDualReference = constraintFactory.NewTypeReferenceNode(
+            constraintFactory.NewIdentifier("Foo"),
+            constraintFactory.NewNodeList([constraintSharedFirstInfer, constraintSharedSecondInfer]));
+        constraintSharedFirstInfer.Parent = constraintDualReference;
+        constraintSharedSecondInfer.Parent = constraintDualReference;
+        constraintDualReference.Parent = constraintRootStatement;
+        Symbol constraintDualAliasSymbol = Symbol.NewSymbol();
+        constraintDualAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        constraintOracleChecker.SymbolNodeLinks.Get(constraintDualReference).ResolvedSymbol = constraintDualAliasSymbol;
+        constraintOracleChecker.TypeAliasLinks.Get(constraintDualAliasSymbol).TypeParameters =
+            [constraintFooStringParameter, constraintFooDependentParameter];
+        constraintOracleChecker.TypeNodeLinks.Get(constraintDualReference).ResolvedType =
+            constraintOracleChecker.StringType;
+        Emit("constraint.infer.reference", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintSharedType),
+            constraintOracleChecker.StringType));
+        Emit("constraint.infer.referenceCached", ReferenceEquals(
+            constraintSharedType.AsTypeParameter().Constraint,
+            constraintOracleChecker.StringType));
+        Emit("constraint.infer.omitTypeReferenceNil",
+            constraintOracleChecker.GetInferredTypeParameterConstraint(constraintSharedType, true) is null);
+
+        Type constraintBarStringParameter = constraintOracleChecker.NewTypeParameter(null);
+        constraintBarStringParameter.AsTypeParameter().Constraint = constraintOracleChecker.StringType;
+        Type constraintBarDependentParameter = constraintOracleChecker.NewTypeParameter(null);
+        constraintBarDependentParameter.AsTypeParameter().Constraint = constraintBarStringParameter;
+        (Node constraintBarInfer, Type constraintBarType, _) = MakeConstraintInfer("Y");
+        Node constraintBarParenthesized = constraintFactory.NewParenthesizedTypeNode(constraintBarInfer);
+        constraintBarInfer.Parent = constraintBarParenthesized;
+        Node constraintBarStringArgument = constraintFactory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node constraintBarReference = constraintFactory.NewTypeReferenceNode(
+            constraintFactory.NewIdentifier("Bar"),
+            constraintFactory.NewNodeList([constraintBarStringArgument, constraintBarParenthesized]));
+        constraintBarStringArgument.Parent = constraintBarReference;
+        constraintBarParenthesized.Parent = constraintBarReference;
+        constraintBarReference.Parent = constraintRootStatement;
+        Symbol constraintBarAliasSymbol = Symbol.NewSymbol();
+        constraintBarAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        constraintOracleChecker.SymbolNodeLinks.Get(constraintBarReference).ResolvedSymbol = constraintBarAliasSymbol;
+        constraintOracleChecker.TypeAliasLinks.Get(constraintBarAliasSymbol).TypeParameters =
+            [constraintBarStringParameter, constraintBarDependentParameter];
+        constraintOracleChecker.TypeNodeLinks.Get(constraintBarReference).ResolvedType =
+            constraintOracleChecker.StringType;
+        Emit("constraint.infer.parenthesizedReference", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintBarType),
+            constraintOracleChecker.StringType));
+
+        Symbol constraintIntersectionSymbol = Symbol.NewSymbol();
+        constraintIntersectionSymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintIntersectionFirstDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("Z"),
+            null,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintIntersectionFirstDeclaration).Symbol =
+            constraintIntersectionSymbol;
+        Node constraintIntersectionSecondDeclaration = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("Z"),
+            null,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintIntersectionSecondDeclaration).Symbol =
+            constraintIntersectionSymbol;
+        constraintIntersectionSymbol.SetDeclarations(
+            [constraintIntersectionFirstDeclaration, constraintIntersectionSecondDeclaration]);
+        Node constraintIntersectionFirstInfer = constraintFactory.NewInferTypeNode(
+            constraintIntersectionFirstDeclaration);
+        constraintIntersectionFirstDeclaration.Parent = constraintIntersectionFirstInfer;
+        Node constraintIntersectionSecondInfer = constraintFactory.NewInferTypeNode(
+            constraintIntersectionSecondDeclaration);
+        constraintIntersectionSecondDeclaration.Parent = constraintIntersectionSecondInfer;
+        Type constraintIntersectionType = constraintOracleChecker.GetDeclaredTypeOfTypeParameter(
+            constraintIntersectionSymbol);
+        Type constraintIntersectionParameter = constraintOracleChecker.NewTypeParameter(null);
+        Type constraintIntersectionLiteral = constraintOracleChecker.GetStringLiteralType("a");
+        constraintIntersectionParameter.AsTypeParameter().Constraint = constraintIntersectionLiteral;
+        Node constraintIntersectionReference = constraintFactory.NewTypeReferenceNode(
+            constraintFactory.NewIdentifier("Single"),
+            constraintFactory.NewNodeList([constraintIntersectionFirstInfer]));
+        constraintIntersectionFirstInfer.Parent = constraintIntersectionReference;
+        constraintIntersectionReference.Parent = constraintRootStatement;
+        Symbol constraintIntersectionAliasSymbol = Symbol.NewSymbol();
+        constraintIntersectionAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        constraintOracleChecker.SymbolNodeLinks.Get(constraintIntersectionReference).ResolvedSymbol =
+            constraintIntersectionAliasSymbol;
+        constraintOracleChecker.TypeAliasLinks.Get(constraintIntersectionAliasSymbol).TypeParameters =
+            [constraintIntersectionParameter];
+        constraintOracleChecker.TypeNodeLinks.Get(constraintIntersectionReference).ResolvedType =
+            constraintOracleChecker.StringType;
+        Node constraintIntersectionRest = constraintFactory.NewRestTypeNode(constraintIntersectionSecondInfer);
+        constraintIntersectionSecondInfer.Parent = constraintIntersectionRest;
+        constraintIntersectionRest.Parent = constraintRootStatement;
+        Type constraintExpectedIntersection = constraintOracleChecker.GetIntersectionType(
+            [constraintIntersectionLiteral, constraintExpectedUnknownArray]);
+        Emit("constraint.infer.multipleIntersection", ReferenceEquals(
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintIntersectionType),
+            constraintExpectedIntersection));
+
+        void RunConstraintMappedConditional(string prefix, Node? constraintNode, Type expected)
+        {
+            (Node constraintInferNode, Type constraintInferredType, _) = MakeConstraintInfer("U");
+            Node constraintMappedParameter = constraintFactory.NewTypeParameterDeclaration(
+                null,
+                constraintFactory.NewIdentifier("P"),
+                null,
+                null,
+                null);
+            Node constraintMappedNode = constraintFactory.NewMappedTypeNode(
+                null,
+                constraintMappedParameter,
+                null,
+                null,
+                constraintInferNode,
+                null);
+            constraintMappedParameter.Parent = constraintMappedNode;
+            constraintInferNode.Parent = constraintMappedNode;
+
+            Symbol constraintCheckSymbol = Symbol.NewSymbol();
+            constraintCheckSymbol.SetFlags(SymbolFlags.TypeParameter);
+            Node constraintCheckParameter = constraintFactory.NewTypeParameterDeclaration(
+                null,
+                constraintFactory.NewIdentifier("Q"),
+                constraintNode,
+                null,
+                null);
+            NodeCasts.AsTypeParameterDeclaration(constraintCheckParameter).Symbol = constraintCheckSymbol;
+            constraintCheckSymbol.SetDeclarations([constraintCheckParameter]);
+            if (constraintNode is not null)
+            {
+                constraintNode.Parent = constraintCheckParameter;
+            }
+
+            Type constraintCheckParameterType =
+                constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintCheckSymbol);
+            Node constraintCheckTypeNode = constraintFactory.NewTypeReferenceNode(
+                constraintFactory.NewIdentifier("CheckMapped"),
+                null);
+            Node constraintCheckMappedNode = constraintFactory.NewMappedTypeNode(
+                null,
+                constraintCheckParameter,
+                null,
+                null,
+                constraintCheckTypeNode,
+                null);
+            constraintCheckParameter.Parent = constraintCheckMappedNode;
+            constraintCheckTypeNode.Parent = constraintCheckMappedNode;
+            constraintOracleChecker.TypeNodeLinks.Get(constraintCheckTypeNode).ResolvedType =
+                constraintCheckParameterType;
+            Node constraintTrueNode = constraintFactory.NewKeywordTypeNode(Kind.StringKeyword);
+            Node constraintFalseNode = constraintFactory.NewKeywordTypeNode(Kind.NumberKeyword);
+            Node constraintConditionalNode = constraintFactory.NewConditionalTypeNode(
+                constraintCheckMappedNode,
+                constraintMappedNode,
+                constraintTrueNode,
+                constraintFalseNode);
+            constraintCheckMappedNode.Parent = constraintConditionalNode;
+            constraintMappedNode.Parent = constraintConditionalNode;
+            constraintTrueNode.Parent = constraintConditionalNode;
+            constraintFalseNode.Parent = constraintConditionalNode;
+            constraintConditionalNode.Parent = constraintRootStatement;
+            Emit("constraint.infer." + prefix, ReferenceEquals(
+                constraintOracleChecker.GetConstraintFromTypeParameter(constraintInferredType),
+                expected));
+        }
+
+        RunConstraintMappedConditional(
+            "mappedConditionalString",
+            constraintFactory.NewKeywordTypeNode(Kind.StringKeyword),
+            constraintOracleChecker.StringType!);
+        RunConstraintMappedConditional(
+            "mappedConditionalConstraint",
+            constraintFactory.NewKeywordTypeNode(Kind.NumberKeyword),
+            constraintOracleChecker.NumberType!);
+
+        (Node constraintParenthesizedConditionalInfer, Type constraintParenthesizedConditionalType, _) =
+            MakeConstraintInfer("V");
+        Node constraintParenthesizedTemplate =
+            constraintFactory.NewParenthesizedTypeNode(constraintParenthesizedConditionalInfer);
+        constraintParenthesizedConditionalInfer.Parent = constraintParenthesizedTemplate;
+        Node constraintConditionalMappedParameter = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("P"),
+            null,
+            null,
+            null);
+        Node constraintConditionalMapped = constraintFactory.NewMappedTypeNode(
+            null,
+            constraintConditionalMappedParameter,
+            null,
+            null,
+            constraintParenthesizedTemplate,
+            null);
+        constraintConditionalMappedParameter.Parent = constraintConditionalMapped;
+        constraintParenthesizedTemplate.Parent = constraintConditionalMapped;
+        Symbol constraintConditionalCheckSymbol = Symbol.NewSymbol();
+        constraintConditionalCheckSymbol.SetFlags(SymbolFlags.TypeParameter);
+        Node constraintConditionalCheckParameter = constraintFactory.NewTypeParameterDeclaration(
+            null,
+            constraintFactory.NewIdentifier("Q"),
+            null,
+            null,
+            null);
+        NodeCasts.AsTypeParameterDeclaration(constraintConditionalCheckParameter).Symbol =
+            constraintConditionalCheckSymbol;
+        constraintConditionalCheckSymbol.SetDeclarations([constraintConditionalCheckParameter]);
+        Type constraintConditionalCheckType =
+            constraintOracleChecker.GetDeclaredTypeOfTypeParameter(constraintConditionalCheckSymbol);
+        Node constraintConditionalCheckNodeType = constraintFactory.NewTypeReferenceNode(
+            constraintFactory.NewIdentifier("CheckMapped"),
+            null);
+        Node constraintConditionalCheckMapped = constraintFactory.NewMappedTypeNode(
+            null,
+            constraintConditionalCheckParameter,
+            null,
+            null,
+            constraintConditionalCheckNodeType,
+            null);
+        constraintConditionalCheckParameter.Parent = constraintConditionalCheckMapped;
+        constraintConditionalCheckNodeType.Parent = constraintConditionalCheckMapped;
+        constraintOracleChecker.TypeNodeLinks.Get(constraintConditionalCheckNodeType).ResolvedType =
+            constraintConditionalCheckType;
+        Node constraintConditionalTrue = constraintFactory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node constraintConditionalFalse = constraintFactory.NewKeywordTypeNode(Kind.NumberKeyword);
+        Node constraintParenthesizedConditional = constraintFactory.NewConditionalTypeNode(
+            constraintConditionalCheckMapped,
+            constraintConditionalMapped,
+            constraintConditionalTrue,
+            constraintConditionalFalse);
+        constraintConditionalCheckMapped.Parent = constraintParenthesizedConditional;
+        constraintConditionalMapped.Parent = constraintParenthesizedConditional;
+        constraintConditionalTrue.Parent = constraintParenthesizedConditional;
+        constraintConditionalFalse.Parent = constraintParenthesizedConditional;
+        constraintParenthesizedConditional.Parent = constraintRootStatement;
+        Emit("constraint.infer.mappedConditionalParenthesizedNil",
+            constraintOracleChecker.GetConstraintFromTypeParameter(constraintParenthesizedConditionalType) is null);
+
         AppendDeferredTypeArgumentObservations(lines, Emit);
         return lines;
     }

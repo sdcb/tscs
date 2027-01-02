@@ -62,6 +62,13 @@ This verifier exercises the checker type contract against the real
   constraints, distributed parameters, this-type predicates, actual type
   variables, and minimum type-argument counts through the shared
   `Checker/Signatures` helper contract.
+- Declaration-backed and inferred type-parameter constraints: explicit
+  constraint nodes, `any` normalization for regular and mapped parameters,
+  instantiated-target mapper propagation, deferred type-reference constraint
+  inference with effective argument selection, self-constraint suppression,
+  multiple-declaration intersection, `omitTypeReferences`, rest parameters,
+  rest and named-tuple rest types, template-literal spans, mapped key types,
+  mapped conditional constraints, and the upstream parenthesis boundary.
 - Mapper kinds (`Simple`, `Array`, `ArrayToSingle`, `Deferred`, `Function`,
   `Merged`, `Composite`), factories, prepend/append mapping, non-distributed
   mapping, and mapper cache composition.
@@ -144,9 +151,8 @@ extension points on the partial classes:
   context lookup use the shared symbol helpers. Mapped-target instantiation
   through the production worker dispatches to `InstantiateMappedType` and is
   compared directly with Go. Reverse-mapped inference, string-mapping
-  instantiation, AST constraint/default resolution, and
-  mapped/generic-tuple/template/string-mapping/indexed-access base constraints
-  still fail explicitly.
+  instantiation, and mapped/generic-tuple/template/string-mapping/indexed-access
+  base constraints still fail explicitly.
 - Tuple normalization branches that need general indexed-access interning or
   structured assignability, the 10,000-element tuple diagnostic, and the
   100,000-element union cross-product diagnostic fail explicitly until their

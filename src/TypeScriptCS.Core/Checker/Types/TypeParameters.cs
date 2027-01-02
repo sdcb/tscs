@@ -1,8 +1,13 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream file: internal/checker/checker.go (type-parameter constraints,
-// defaults, base constraints, distributed parameters, and actual type variables).
-// Apache-2.0 modifications: ported constraint and default paths supported by the
-// existing primitive/union/intersection types. AST/mapper-dependent resolution fails explicitly.
+// Upstream file: .reference/TypeScript/tsc/internal/checker/checker.go
+// (getConstraintDeclaration, getConstraintFromTypeParameter,
+// getInferredTypeParameterConstraint, type-parameter constraints, defaults,
+// base constraints, distributed parameters, and actual type variables).
+// Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+// Apache-2.0 modifications: ported declaration-backed and inferred type-parameter
+// constraint resolution using the shared type-node, type-argument, mapper, and
+// instantiation services. AST/mapper-dependent base constraints outside this slice
+// continue to fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +22,7 @@ internal partial class Checker
     internal static bool IsThisTypeParameter(Type type) =>
         (type.Flags() & TypeFlags.TypeParameter) != 0 && type.AsTypeParameter().IsThisTypeData;
 
-    /// <summary>Returns the constraint declared or cached on a type parameter.</summary>
+    /// <summary>Returns the declared, inferred, or cached constraint on a type parameter.</summary>
     internal Type? GetConstraintFromTypeParameter(Type type)
     {
         if ((type.Flags() & TypeFlags.TypeParameter) == 0)
@@ -26,45 +31,229 @@ internal partial class Checker
         }
 
         TypeParameter typeParameter = type.AsTypeParameter();
-        if (typeParameter.Constraint is not null)
+        if (typeParameter.Constraint is null)
         {
-            return typeParameter.Constraint;
-        }
-
-        if (typeParameter.TargetData is not null)
-        {
-            throw new InvalidOperationException(
-                "Instantiated type-parameter constraint resolution requires TypeMapper.");
-        }
-
-        Symbol? symbol = type.SymbolValue;
-        Node[]? declarations = symbol?.Declarations();
-        if (declarations is not null)
-        {
-            for (int index = 0; index < declarations.Length; index++)
+            Type? constraint;
+            if (typeParameter.TargetData is not null)
             {
-                Node declaration = declarations[index];
-                if (!AstApi.IsTypeParameterDeclaration(declaration))
+                constraint = InstantiateType(
+                    GetConstraintOfTypeParameter(typeParameter.TargetData),
+                    typeParameter.Mapper);
+            }
+            else
+            {
+                Node? constraintDeclaration = GetConstraintDeclaration(type);
+                if (constraintDeclaration is not null)
                 {
-                    continue;
+                    constraint = GetTypeFromTypeNode(constraintDeclaration);
+                    if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
+                    {
+                        // Use string | number | symbol as the base constraint for mapped-type
+                        // key constraints and unknown otherwise, matching upstream.
+                        constraint = constraintDeclaration.Parent?.Parent?.Kind == Kind.MappedType
+                            ? GetStringNumberSymbolTypeForTypeParameterConstraint()
+                            : RequireInitializedType(UnknownType, nameof(UnknownType));
+                    }
                 }
+                else
+                {
+                    constraint = GetInferredTypeParameterConstraint(
+                        type,
+                        omitTypeReferences: false);
+                }
+            }
 
-                TypeParameterDeclaration typeParameterDeclaration = (TypeParameterDeclaration)declaration;
-                if (typeParameterDeclaration.Constraint is not null)
-                {
-                    throw new InvalidOperationException(
-                        "Type-parameter constraint declaration resolution requires symbol and type-node services.");
-                }
+            if (constraint is not null)
+            {
+                typeParameter.Constraint = constraint;
+            }
+        }
 
-                if (declaration.Parent?.Kind == Kind.InferType)
-                {
-                    throw new InvalidOperationException(
-                        "Inferred type-parameter constraint resolution requires type-node and mapper services.");
-                }
+        return typeParameter.Constraint;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>getConstraintDeclaration</c>: returns the first
+    /// constraint node from a type parameter symbol's declarations.
+    /// </summary>
+    private static Node? GetConstraintDeclaration(Type type)
+    {
+        Node[]? declarations = type.SymbolValue?.Declarations();
+        if (declarations is null)
+        {
+            return null;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node declaration = declarations[index];
+            if (AstApi.IsTypeParameterDeclaration(declaration) &&
+                ((TypeParameterDeclaration)declaration).Constraint is { } constraint)
+            {
+                return constraint;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>getInferredTypeParameterConstraint</c>: derives a
+    /// constraint for an <c>infer</c> type parameter from its immediate containing
+    /// type-reference, variadic, template-literal, mapped-key, or mapped-type
+    /// conditional context, intersecting constraints from multiple declarations.
+    /// </summary>
+    internal Type? GetInferredTypeParameterConstraint(Type type, bool omitTypeReferences)
+    {
+        var inferences = new List<Type>();
+        Node[]? declarations = type.SymbolValue?.Declarations();
+        if (declarations is { Length: > 0 })
+        {
+            for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+            {
+                Node declaration = declarations[declarationIndex];
+                Node? inferType = declaration.Parent;
+                if (inferType is null || !AstApi.IsInferTypeNode(inferType))
+                {
+                    continue;
+                }
+
+                // When an 'infer T' declaration is immediately contained in a type
+                // reference node (such as 'Foo<infer T>'), T's constraint is inferred
+                // from the constraint of the corresponding type parameter in 'Foo'.
+                // Multiple 'infer T' declarations form an intersection of constraints.
+                Node child = inferType;
+                Node? parent = child.Parent;
+                while (parent is not null && AstApi.IsParenthesizedTypeNode(parent))
+                {
+                    child = parent;
+                    parent = child.Parent;
+                }
+
+                if (parent is null)
+                {
+                    continue;
+                }
+
+                if (AstApi.IsTypeReferenceNode(parent) && !omitTypeReferences)
+                {
+                    Type[]? typeParameters = GetTypeParametersForTypeReferenceOrImport(parent);
+                    if (typeParameters is not null)
+                    {
+                        Node[]? typeArguments = NodeAccessors.TypeArguments(parent);
+                        int index = -1;
+                        if (typeArguments is not null)
+                        {
+                            for (int argumentIndex = 0; argumentIndex < typeArguments.Length; argumentIndex++)
+                            {
+                                if (ReferenceEquals(typeArguments[argumentIndex], child))
+                                {
+                                    index = argumentIndex;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (index >= 0 && index < typeParameters.Length)
+                        {
+                            Type? declaredConstraint = GetConstraintOfTypeParameter(typeParameters[index]);
+                            if (declaredConstraint is not null)
+                            {
+                                // Type parameter constraints can reference other type parameters,
+                                // so instantiate through the inferred type arguments. Discard a
+                                // constraint that instantiates to the inferred parameter itself.
+                                var targets = new Func<Type?>?[typeParameters.Length];
+                                for (int targetIndex = 0; targetIndex < typeParameters.Length; targetIndex++)
+                                {
+                                    int capturedIndex = targetIndex;
+                                    targets[targetIndex] = () => GetEffectiveTypeArgumentAtIndex(
+                                        parent,
+                                        typeParameters,
+                                        capturedIndex);
+                                }
+
+                                TypeMapper mapper = NewDeferredTypeMapper(typeParameters, targets);
+                                Type? constraint = InstantiateType(declaredConstraint, mapper);
+                                if (constraint is not null && !ReferenceEquals(constraint, type))
+                                {
+                                    inferences.Add(constraint);
+                                }
+                            }
+                        }
+                    }
+                }
+                else if ((AstApi.IsParameterDeclaration(parent) &&
+                          NodeCasts.AsParameterDeclaration(parent).DotDotDotToken is not null) ||
+                         AstApi.IsRestTypeNode(parent) ||
+                         (AstApi.IsNamedTupleMember(parent) &&
+                          NodeCasts.AsNamedTupleMember(parent).DotDotDotToken is not null))
+                {
+                    inferences.Add(CreateArrayType(
+                        RequireInitializedType(UnknownType, nameof(UnknownType))));
+                }
+                else if (AstApi.IsTemplateLiteralTypeSpan(parent))
+                {
+                    inferences.Add(RequireInitializedType(StringType, nameof(StringType)));
+                }
+                else if (AstApi.IsTypeParameterDeclaration(parent) &&
+                         parent.Parent is { } mappedTypeDeclaration &&
+                         AstApi.IsMappedTypeNode(mappedTypeDeclaration))
+                {
+                    inferences.Add(GetStringNumberSymbolTypeForTypeParameterConstraint());
+                }
+                else if (AstApi.IsMappedTypeNode(parent) &&
+                         NodeAccessors.Type(parent) is { } mappedTypeNode &&
+                         ReferenceEquals(AstApi.SkipParentheses(mappedTypeNode), inferType) &&
+                         parent.Parent is { } conditionalNode &&
+                         AstApi.IsConditionalTypeNode(conditionalNode) &&
+                         ReferenceEquals(
+                             NodeCasts.AsConditionalTypeNode(conditionalNode).ExtendsType,
+                             parent) &&
+                         NodeCasts.AsConditionalTypeNode(conditionalNode).CheckType is { } checkMappedType &&
+                         AstApi.IsMappedTypeNode(checkMappedType) &&
+                         NodeAccessors.Type(checkMappedType) is { } checkMappedTypeNode)
+                {
+                    Type nodeType = GetTypeFromTypeNode(checkMappedTypeNode);
+                    Node? checkMappedTypeParameter = NodeCasts.AsMappedTypeNode(checkMappedType).TypeParameter;
+                    if (checkMappedTypeParameter is null)
+                    {
+                        throw new InvalidOperationException(
+                            "Mapped type has no iteration type parameter.");
+                    }
+
+                    TypeParameterDeclaration checkMappedParameterDeclaration =
+                        NodeCasts.AsTypeParameterDeclaration(checkMappedTypeParameter);
+                    Symbol checkMappedParameterSymbol = GetSymbolOfDeclaration(checkMappedTypeParameter)
+                        ?? throw new InvalidOperationException(
+                            "Mapped type iteration parameter is not bound to a symbol.");
+                    TypeMapper mapper = NewSimpleTypeMapper(
+                        GetDeclaredTypeOfTypeParameter(checkMappedParameterSymbol),
+                        checkMappedParameterDeclaration.Constraint is { } checkConstraint
+                            ? GetTypeFromTypeNode(checkConstraint)
+                            : GetStringNumberSymbolTypeForTypeParameterConstraint());
+                    Type? instantiatedConstraint = InstantiateType(nodeType, mapper);
+                    if (instantiatedConstraint is null)
+                    {
+                        throw new InvalidOperationException(
+                            "Instantiating an inferred constraint returned null.");
+                    }
+
+                    inferences.Add(instantiatedConstraint);
+                }
+            }
+        }
+
+        return inferences.Count != 0 ? GetIntersectionType(inferences.ToArray()) : null;
+    }
+
+    private Type GetStringNumberSymbolTypeForTypeParameterConstraint()
+    {
+        return StringNumberSymbolType ??= GetUnionType(
+        [
+            RequireInitializedType(StringType, nameof(StringType)),
+            RequireInitializedType(NumberType, nameof(NumberType)),
+            RequireInitializedType(ESSymbolType, nameof(ESSymbolType)),
+        ]);
     }
 
     /// <summary>Returns the type-parameter constraint, substituting unknown when absent.</summary>
@@ -237,13 +426,7 @@ internal partial class Checker
                     "Index constraints over mapped types require mapped-type key resolution.");
             }
 
-            StringNumberSymbolType ??= GetUnionType(
-            [
-                RequireInitializedType(StringType, nameof(StringType)),
-                RequireInitializedType(NumberType, nameof(NumberType)),
-                RequireInitializedType(ESSymbolType, nameof(ESSymbolType)),
-            ]);
-            return StringNumberSymbolType;
+            return GetStringNumberSymbolTypeForTypeParameterConstraint();
         }
 
         if ((flags & TypeFlags.TemplateLiteral) != 0)
