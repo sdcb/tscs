@@ -25,7 +25,7 @@ internal static class Program
 {
     private readonly record struct Fixture(string Key, string Source);
 
-    private readonly record struct Mode(string Name, bool StrictNullChecks);
+    private readonly record struct Mode(string Name, bool StrictNullChecks, bool NoImplicitAny);
 
     private static async Task<int> Main(string[] args)
     {
@@ -43,7 +43,8 @@ internal static class Program
                 $"PASS checker declarations: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential observations cover real parsed/bound variable lists, explicit annotations, " +
                 "unannotated let/const inference, literal and union widening, template expressions, strict and " +
-                "loose null relations, symbol/type/expression links, and relation cache state; " +
+                "loose null relations, strict noImplicitAny initialization, symbol/type/expression links, " +
+                "and relation cache state; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unported paths blocked explicitly; " +
                 $"{sinkChecks.ToString(CultureInfo.InvariantCulture)} deferred-diagnostic sink checks passed.");
             return 0;
@@ -151,6 +152,21 @@ internal static class Program
         new("infer.exported.let", "export let x = \"a\";"),
     ];
 
+    private static List<Fixture> NoImplicitAnyFixtures() =>
+    [
+        new("noImplicitAny.let.number", "let x = 1;"),
+        new("noImplicitAny.let.string", "let x = \"hello\";"),
+        new("noImplicitAny.const.number", "const x = 1;"),
+        new("noImplicitAny.const.string", "const x = \"a\";"),
+        new("noImplicitAny.let.boolean", "let x = true;"),
+        new("noImplicitAny.const.template", "const x = `v${1}`;"),
+        new("noImplicitAny.let.conditional", "let x = true ? \"a\" : \"b\";"),
+        new("noImplicitAny.const.null", "const x = null;"),
+        new("noImplicitAny.let.multiple", "let x = 1, y = \"a\";"),
+        new("noImplicitAny.annotated", "let x: string = \"a\";"),
+        new("noImplicitAny.exported", "export let x = \"a\";"),
+    ];
+
     private static List<string> BuildExpected()
     {
         var lines = new List<string>();
@@ -162,6 +178,17 @@ internal static class Program
             {
                 BuildMode(lines, fixture, declarations, mode);
             }
+        }
+
+        foreach (Fixture fixture in NoImplicitAnyFixtures())
+        {
+            SourceFile file = ParseAndBind(fixture.Source);
+            List<VariableDeclaration> declarations = CollectDeclarations(file);
+            BuildMode(
+                lines,
+                fixture,
+                declarations,
+                new Mode("strictNoImplicitAny", StrictNullChecks: true, NoImplicitAny: true));
         }
 
         return lines;
@@ -215,7 +242,7 @@ internal static class Program
             }
         }
 
-        Checker checker = NewChecker(mode.StrictNullChecks);
+        Checker checker = NewChecker(mode.StrictNullChecks, mode.NoImplicitAny);
         var failures = new List<TypeAssignabilityFailure>();
         checker.TypeAssignabilityFailureSink = failures.Add;
         string prefix = fixture.Key + "." + mode.Name;
@@ -301,17 +328,17 @@ internal static class Program
 
     private static List<Mode> Modes() =>
     [
-        new("strict", StrictNullChecks: true),
-        new("loose", StrictNullChecks: false),
+        new("strict", StrictNullChecks: true, NoImplicitAny: false),
+        new("loose", StrictNullChecks: false, NoImplicitAny: false),
     ];
 
-    private static Checker NewChecker(bool strictNullChecks)
+    private static Checker NewChecker(bool strictNullChecks, bool noImplicitAny = false)
     {
         var checker = new Checker
         {
             StrictNullChecks = strictNullChecks,
             ExactOptionalPropertyTypes = false,
-            NoImplicitAny = false,
+            NoImplicitAny = noImplicitAny,
             UseUnknownInCatchVariables = false,
         };
         checker.InitializePrimitiveTypes();
@@ -438,15 +465,27 @@ internal static class Program
             "checkVariableLikeDeclaration for binding elements",
             "bindingElement");
 
-        Checker noImplicitAny = NewChecker(strictNullChecks: true);
-        noImplicitAny.NoImplicitAny = true;
-        VariableDeclaration inferredDeclaration = CollectDeclarations(ParseAndBind("let x = \"a\";")).Single();
-        ExpectUnsupported(
-            () => noImplicitAny.CheckVariableDeclaration(inferredDeclaration),
-            "noImplicitAny control-flow auto typing",
-            "noImplicitAny.inference");
+        (string Key, string Source, string ExpectedToken)[] noImplicitAnyCases =
+        [
+            ("noImplicitAny.autoType.empty", "let x;", "AutoType"),
+            ("noImplicitAny.autoType.null", "let x = null;", "AutoType"),
+            ("noImplicitAny.autoType.parenthesizedNull", "let x = (null);", "AutoType"),
+            ("noImplicitAny.autoArrayType.let", "let x = [];", "AutoArrayType"),
+            ("noImplicitAny.autoArrayType.const", "const x = [];", "AutoArrayType"),
+        ];
 
-        return cases.Length + 2;
+        foreach ((string key, string source, string expectedToken) in noImplicitAnyCases)
+        {
+            SourceFile file = ParseAndBind(source);
+            VariableDeclaration declaration = FindFirstVariableDeclaration(file);
+            Checker checker = NewChecker(strictNullChecks: true, noImplicitAny: true);
+            ExpectUnsupported(
+                () => checker.CheckVariableDeclaration(declaration),
+                expectedToken,
+                key);
+        }
+
+        return cases.Length + 1 + noImplicitAnyCases.Length;
     }
 
     private static int VerifyFailureSinkWithoutReporter()

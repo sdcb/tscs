@@ -112,6 +112,20 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"infer.exported.let", `export let x = "a";`},
 }
 
+var checkDeclOracleNoImplicitAnyFixtures = []checkDeclOracleFixture{
+	{"noImplicitAny.let.number", "let x = 1;"},
+	{"noImplicitAny.let.string", `let x = "hello";`},
+	{"noImplicitAny.const.number", "const x = 1;"},
+	{"noImplicitAny.const.string", `const x = "a";`},
+	{"noImplicitAny.let.boolean", "let x = true;"},
+	{"noImplicitAny.const.template", "const x = `v${1}`;"},
+	{"noImplicitAny.let.conditional", `let x = true ? "a" : "b";`},
+	{"noImplicitAny.const.null", "const x = null;"},
+	{"noImplicitAny.let.multiple", `let x = 1, y = "a";`},
+	{"noImplicitAny.annotated", `let x: string = "a";`},
+	{"noImplicitAny.exported", `export let x = "a";`},
+}
+
 // Embedding Program supplies the full method set while only the calls reached by
 // this primitive declaration slice are implemented.
 type checkDeclOracleProgram struct {
@@ -126,10 +140,10 @@ func (p *checkDeclOracleProgram) Options() *core.CompilerOptions {
 	return &core.CompilerOptions{}
 }
 
-func initializeCheckDeclOracle(c *Checker, strictNullChecks bool) {
+func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny bool) {
 	c.strictNullChecks = strictNullChecks
 	c.exactOptionalPropertyTypes = false
-	c.noImplicitAny = false
+	c.noImplicitAny = noImplicitAny
 	c.useUnknownInCatchVariables = false
 	c.languageVersion = core.ScriptTargetESNext
 	c.moduleKind = core.ModuleKindESNext
@@ -286,88 +300,88 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 		}
 	}
 
-	for _, fixture := range checkDeclOracleFixtures {
+	runFixture := func(fixture checkDeclOracleFixture, modeName string, strict bool, noImplicitAny bool) {
 		file := parseCheckDeclOracleSource(fixture.source)
 		declarations := collectCheckDeclOracleDeclarations(file)
-		for _, mode := range []struct {
-			name   string
-			strict bool
-		}{
-			{"strict", true},
-			{"loose", false},
-		} {
-			prefix := fixture.key + "." + mode.name
-			c := &Checker{}
-			initializeCheckDeclOracle(c, mode.strict)
-			emit(prefix+".baseCount", c.TypeCount)
+		prefix := fixture.key + "." + modeName
+		c := &Checker{}
+		initializeCheckDeclOracle(c, strict, noImplicitAny)
+		emit(prefix+".baseCount", c.TypeCount)
 
-			for _, declaration := range declarations {
-				c.checkVariableDeclaration(declaration)
-			}
+		for _, declaration := range declarations {
+			c.checkVariableDeclaration(declaration)
+		}
 
-			emit(prefix+".count", c.TypeCount)
-			emit(prefix+".assignable.size", c.assignableRelation.size())
-			emit(prefix+".reliability", uint32(c.reliabilityFlags))
-			failures := 0
-			otherDiagnostics := 0
-			for _, diagnostic := range c.diagnostics.GetDiagnostics() {
-				if diagnostic.Code() == 2322 {
-					failures++
-				} else {
-					otherDiagnostics++
-				}
-			}
-			emit(prefix+".failures", failures)
-			emit(prefix+".otherDiagnostics", otherDiagnostics)
-
-			for index, declaration := range declarations {
-				dp := fmt.Sprintf("%s.decl.%d", prefix, index)
-				emit(dp+".pos", declaration.Pos())
-				emit(dp+".end", declaration.End())
-
-				symbol := declaration.Symbol()
-				emitBool(dp+".symbol.present", symbol != nil)
-				if symbol == nil {
-					continue
-				}
-
-				countBeforeRead := c.TypeCount
-				typ := c.GetTypeOfSymbol(symbol)
-				emitType(dp+".type", typ)
-				emit(dp+".symbol.readCountDelta", c.TypeCount-countBeforeRead)
-				valueLinks := c.valueSymbolLinks.Get(symbol)
-				emitBool(dp+".valueLink.identity", valueLinks.resolvedType == typ)
-				countBeforeRepeat := c.TypeCount
-				repeated := c.GetTypeOfSymbol(symbol)
-				emitBool(dp+".symbol.repeat.identity", repeated == typ)
-				emit(dp+".symbol.repeat.countDelta", c.TypeCount-countBeforeRepeat)
-
-				typeNode := declaration.Type()
-				emitBool(dp+".typeNode.present", typeNode != nil)
-				var typeLinks *TypeNodeLinks
-				if typeNode != nil {
-					typeLinks = c.typeNodeLinks.TryGet(typeNode)
-				}
-				emitBool(dp+".typeNode.cached", typeLinks != nil && typeLinks.resolvedType != nil)
-				emitBool(dp+".typeNode.identity", typeLinks != nil && typeLinks.resolvedType == typ)
-
-				initializer := declaration.Initializer()
-				emitBool(dp+".initializer.present", initializer != nil)
-				if initializer != nil {
-					emit(dp+".initializer.pos", initializer.Pos())
-					emit(dp+".initializer.end", initializer.End())
-				}
-
-				var expressionLinks *TypeNodeLinks
-				if initializer != nil {
-					expressionLinks = c.typeNodeLinks.TryGet(initializer)
-				}
-				emitBool(dp+".initializer.cached", expressionLinks != nil && expressionLinks.resolvedType != nil)
-				if expressionLinks != nil && expressionLinks.resolvedType != nil {
-					emitType(dp+".initializer.type", expressionLinks.resolvedType)
-				}
+		emit(prefix+".count", c.TypeCount)
+		emit(prefix+".assignable.size", c.assignableRelation.size())
+		emit(prefix+".reliability", uint32(c.reliabilityFlags))
+		failures := 0
+		otherDiagnostics := 0
+		for _, diagnostic := range c.diagnostics.GetDiagnostics() {
+			if diagnostic.Code() == 2322 {
+				failures++
+			} else {
+				otherDiagnostics++
 			}
 		}
+		emit(prefix+".failures", failures)
+		emit(prefix+".otherDiagnostics", otherDiagnostics)
+
+		for index, declaration := range declarations {
+			dp := fmt.Sprintf("%s.decl.%d", prefix, index)
+			emit(dp+".pos", declaration.Pos())
+			emit(dp+".end", declaration.End())
+
+			symbol := declaration.Symbol()
+			emitBool(dp+".symbol.present", symbol != nil)
+			if symbol == nil {
+				continue
+			}
+
+			countBeforeRead := c.TypeCount
+			typ := c.GetTypeOfSymbol(symbol)
+			emitType(dp+".type", typ)
+			emit(dp+".symbol.readCountDelta", c.TypeCount-countBeforeRead)
+			valueLinks := c.valueSymbolLinks.Get(symbol)
+			emitBool(dp+".valueLink.identity", valueLinks.resolvedType == typ)
+			countBeforeRepeat := c.TypeCount
+			repeated := c.GetTypeOfSymbol(symbol)
+			emitBool(dp+".symbol.repeat.identity", repeated == typ)
+			emit(dp+".symbol.repeat.countDelta", c.TypeCount-countBeforeRepeat)
+
+			typeNode := declaration.Type()
+			emitBool(dp+".typeNode.present", typeNode != nil)
+			var typeLinks *TypeNodeLinks
+			if typeNode != nil {
+				typeLinks = c.typeNodeLinks.TryGet(typeNode)
+			}
+			emitBool(dp+".typeNode.cached", typeLinks != nil && typeLinks.resolvedType != nil)
+			emitBool(dp+".typeNode.identity", typeLinks != nil && typeLinks.resolvedType == typ)
+
+			initializer := declaration.Initializer()
+			emitBool(dp+".initializer.present", initializer != nil)
+			if initializer != nil {
+				emit(dp+".initializer.pos", initializer.Pos())
+				emit(dp+".initializer.end", initializer.End())
+			}
+
+			var expressionLinks *TypeNodeLinks
+			if initializer != nil {
+				expressionLinks = c.typeNodeLinks.TryGet(initializer)
+			}
+			emitBool(dp+".initializer.cached", expressionLinks != nil && expressionLinks.resolvedType != nil)
+			if expressionLinks != nil && expressionLinks.resolvedType != nil {
+				emitType(dp+".initializer.type", expressionLinks.resolvedType)
+			}
+		}
+	}
+
+	for _, fixture := range checkDeclOracleFixtures {
+		runFixture(fixture, "strict", true, false)
+		runFixture(fixture, "loose", false, false)
+	}
+	for _, fixture := range checkDeclOracleNoImplicitAnyFixtures {
+		runFixture(fixture, "strictNoImplicitAny", true, true)
 	}
 
 	return lines, nil

@@ -19,9 +19,14 @@ module ESNext, module resolution Bundler, and no automatic type packages. The
 current production source-checking slice supports unmodified top-level `let`
 and `const` variable statements, empty statements, and the primitive, literal,
 union, intersection, parenthesized, unary, conditional, and binary expression
-forms implemented by the migrated checker slices. Unannotated declarations
-under `noImplicitAny` and every other statement or declaration family remain
-explicit production boundaries.
+forms implemented by the migrated checker slices. Under the fixed strict
+options, ordinary unannotated `let` and `const` declarations with supported
+initializers use the normal Go-compatible inference path: `let` widens fresh
+literals, while `const` preserves them. The genuine `noImplicitAny`
+`AutoType` branches (uninitialized or direct-null/undefined non-const
+declarations) and `AutoArrayType` branch (empty array initializers) remain
+explicit production boundaries, as do every other statement or declaration
+family.
 
 `SourceCheckResult.Status` distinguishes outcomes strictly:
 

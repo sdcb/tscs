@@ -114,7 +114,7 @@ internal partial class Checker
             throw UnsupportedDeclarationFeature("bigint literal property-name grammar diagnostic");
         }
 
-        if (typeNode is null && initializer is not null)
+        if (typeNode is null)
         {
             EnsureInferredVariableTypeCached(node, symbol);
         }
@@ -377,6 +377,17 @@ internal partial class Checker
     /// <summary>Ports the supported initializer-inference portion of upstream <c>getTypeForVariableLikeDeclaration</c>.</summary>
     private Type GetTypeForUnannotatedVariableDeclaration(Node declaration)
     {
+        if (AstApi.IsVariableDeclaration(declaration))
+        {
+            switch (declaration.Parent?.Parent?.Kind)
+            {
+                case Kind.ForInStatement:
+                    throw UnsupportedDeclarationFeature("for-in variable declaration checking");
+                case Kind.ForOfStatement:
+                    throw UnsupportedDeclarationFeature("for-of variable declaration checking");
+            }
+        }
+
         if (NoImplicitAny &&
             AstApi.IsVariableDeclaration(declaration) &&
             NodeAccessors.Name(declaration) is { } variableName &&
@@ -384,7 +395,17 @@ internal partial class Checker
             (AstApi.GetCombinedModifierFlags(declaration) & ModifierFlags.Export) == 0 &&
             (declaration.Flags & NodeFlags.Ambient) == 0)
         {
-            throw UnsupportedDeclarationFeature("noImplicitAny control-flow auto typing");
+            Node? initializer = NodeAccessors.Initializer(declaration);
+            if ((GetCombinedNodeFlagsCached(declaration) & NodeFlags.Constant) == 0 &&
+                (initializer is null || IsNullOrUndefinedForNoImplicitAny(initializer)))
+            {
+                throw UnsupportedDeclarationFeature("noImplicitAny AutoType control-flow inference");
+            }
+
+            if (initializer is not null && IsEmptyArrayLiteral(initializer))
+            {
+                throw UnsupportedDeclarationFeature("noImplicitAny AutoArrayType control-flow inference");
+            }
         }
 
         if (AstApi.IsParameterDeclaration(declaration))
@@ -399,6 +420,18 @@ internal partial class Checker
 
         Type initializerType = CheckDeclarationInitializer(declaration, CheckMode.Normal);
         return WidenTypeInferredFromInitializer(declaration, initializerType);
+    }
+
+    /// <summary>Ports upstream <c>isNullOrUndefined</c> for the noImplicitAny initializer branch.</summary>
+    private bool IsNullOrUndefinedForNoImplicitAny(Node node)
+    {
+        Node expression = AstApi.SkipParentheses(node);
+        return expression.Kind switch
+        {
+            Kind.NullKeyword => true,
+            Kind.Identifier => ReferenceEquals(GetResolvedSymbol(expression), UndefinedSymbol),
+            _ => false,
+        };
     }
 
     /// <summary>Ports upstream <c>checkDeclarationInitializer</c> for supported variable initializers.</summary>

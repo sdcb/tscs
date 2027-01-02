@@ -19,6 +19,9 @@ Additional checks cover:
 - explicit `Unsupported` classification for unsupported script kinds,
   statements, declaration forms, JSDoc, directives, and object literals, with
   Go statuses recorded to show that these cases are preview boundaries;
+- strict `noImplicitAny` success checks for ordinary unannotated `let`/`const`
+  initializers with inferred type and symbol-cache assertions, plus explicit
+  `AutoType` and `AutoArrayType` boundary assertions against real Go Programs;
 - syntax-first classification and preservation of semantic diagnostics emitted
   before a later unsupported branch;
 - white-box friend assertions that successful and semantic results come from a

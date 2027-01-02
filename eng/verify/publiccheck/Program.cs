@@ -14,7 +14,9 @@ using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Public.Checking;
 using CheckerType = TypeScriptCS.Checker.Checker;
+using CheckerValueType = TypeScriptCS.Checker.Type;
 using ProgramType = TypeScriptCS.Checker.Program;
+using TypeFlags = TypeScriptCS.Checker.TypeFlags;
 
 namespace PublicCheckVerifier;
 
@@ -205,8 +207,35 @@ internal static class Program
             CompareExactly: true,
             ExpectedGoStatus: null),
         new(
-            "boundary-unannotated-local",
-            "let inferred = 1;\n",
+            "valid-unannotated-locals",
+            "let x = 1;\n" +
+            "const y = \"a\";\n" +
+            "let template = `v${1}`;\n" +
+            "const nullable = null;\n",
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
+        new(
+            "boundary-noimplicitany-auto-type-empty",
+            "let x;\n",
+            SourceCheckStatus.Unsupported,
+            CompareExactly: false,
+            ExpectedGoStatus: "success"),
+        new(
+            "boundary-noimplicitany-auto-type-null",
+            "let x = null;\n",
+            SourceCheckStatus.Unsupported,
+            CompareExactly: false,
+            ExpectedGoStatus: "success"),
+        new(
+            "boundary-noimplicitany-auto-type-undefined",
+            "let x = undefined;\n",
+            SourceCheckStatus.Unsupported,
+            CompareExactly: false,
+            ExpectedGoStatus: "success"),
+        new(
+            "boundary-noimplicitany-auto-array",
+            "let x = [];\n",
             SourceCheckStatus.Unsupported,
             CompareExactly: false,
             ExpectedGoStatus: "success"),
@@ -453,6 +482,57 @@ internal static class Program
         BoundaryCheck(
             productionChecker.FileIndexMap.TryGetValue(productionFile, out int fileIndex) && fileIndex == 0,
             "Checker file index map must contain the Program SourceFile.");
+
+        SourceCheckResult inferredLocals = SourceChecker.CheckSourceFile(
+            "let x = 1;\nconst y = \"a\";\n",
+            "/__publiccheck__/inferred.ts",
+            ScriptKind.TS);
+        BoundaryCheck(
+            inferredLocals.Succeeded && inferredLocals.Diagnostics.Count == 0,
+            "Strict noImplicitAny ordinary initialized locals must check successfully.");
+        SourceFile? inferredFile = inferredLocals.ProductionSourceFile;
+        CheckerType? inferredChecker = inferredLocals.ProductionChecker;
+        BoundaryCheck(
+            inferredFile is not null && inferredChecker is not null && inferredChecker.NoImplicitAny,
+            "Inferred-locals check must retain its real strict checker.");
+        Symbol? xSymbol = inferredFile?.Locals.Get("x");
+        Symbol? ySymbol = inferredFile?.Locals.Get("y");
+        BoundaryCheck(xSymbol is not null && ySymbol is not null, "Inferred locals must be bound.");
+        CheckerValueType xType = inferredChecker!.GetTypeOfSymbol(xSymbol!);
+        CheckerValueType yType = inferredChecker.GetTypeOfSymbol(ySymbol!);
+        BoundaryCheck(
+            (xType.Flags() & TypeFlags.Number) != 0 && ReferenceEquals(xType, inferredChecker.NumberType),
+            "Strict noImplicitAny let x = 1 must infer number.");
+        BoundaryCheck(
+            (yType.Flags() & TypeFlags.StringLiteral) != 0 &&
+            yType.AsLiteralType().ToString() == "\"a\"" &&
+            ReferenceEquals(inferredChecker.ValueSymbolLinks.TryGet(ySymbol!)?.ResolvedType, yType),
+            "Strict noImplicitAny const y = \"a\" must preserve its cached fresh literal type.");
+
+        (string Source, string ExpectedToken)[] noImplicitAnyBoundaries =
+        [
+            ("let x;\n", "AutoType"),
+            ("let x = null;\n", "AutoType"),
+            ("let x = (null);\n", "AutoType"),
+            ("let x = undefined;\n", "AutoType"),
+            ("let x = [];\n", "AutoArrayType"),
+            ("const x = [];\n", "AutoArrayType"),
+        ];
+        for (int index = 0; index < noImplicitAnyBoundaries.Length; index++)
+        {
+            (string source, string expectedToken) = noImplicitAnyBoundaries[index];
+            SourceCheckResult unsupported = SourceChecker.CheckSourceFile(
+                source,
+                $"/__publiccheck__/noimplicitany-{index}.ts",
+                ScriptKind.TS);
+            BoundaryCheck(unsupported.Status == SourceCheckStatus.Unsupported, "noImplicitAny auto branches must be unsupported.");
+            SourceCheckDiagnostic unsupportedDiagnostic = unsupported.Diagnostics[^1];
+            BoundaryCheck(
+                unsupportedDiagnostic.Kind == SourceCheckDiagnosticKind.Unsupported &&
+                unsupportedDiagnostic.Code is null &&
+                unsupportedDiagnostic.Message.Contains(expectedToken, StringComparison.Ordinal),
+                $"noImplicitAny boundary must identify {expectedToken}.");
+        }
 
         SourceCheckResult syntax = SourceChecker.CheckSourceFile(
             "let value: number = ;\nlet other: string = \"ok\";\n",
