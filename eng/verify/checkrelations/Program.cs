@@ -132,6 +132,7 @@ internal static class Program
         BuildMode(lines, "strict", strict: true);
         BuildMode(lines, "loose", strict: false);
         BuildStructuredMode(lines, "exact", strict: true, exactOptional: true);
+        AppendSignatureIdentityLines(lines);
         AppendElaborationLines(lines);
         return lines;
     }
@@ -1263,30 +1264,24 @@ internal static class Program
         Attach("propAWithStringNumberIndex", [(checker.StringType!, checker.NumberType!, false)]);
     }
 
-    private static void VerifyUnsupportedBranches()
+    private static void AppendSignatureIdentityLines(List<string> lines)
     {
         var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
         checker.InitializePrimitiveTypes();
         InitializeRelationApparentSentinels(checker);
         var factory = new NodeFactory();
         var arena = new SymbolExtraArena();
-        Type objectWithA = MakeObject(
+        Type signatureA = MakeObject(
             checker,
             factory,
             arena,
-            "unsupportedA",
+            "signatureA",
             [("a", checker.StringType!, false, false)]);
-        Type objectWithASignature = MakeObject(
+        Type signatureB = MakeObject(
             checker,
             factory,
             arena,
-            "unsupportedSignatureA",
-            [("a", checker.StringType!, false, false)]);
-        Type objectWithBSignature = MakeObject(
-            checker,
-            factory,
-            arena,
-            "unsupportedSignatureB",
+            "signatureB",
             [("a", checker.StringType!, false, false)]);
         Signature firstSignature = checker.NewSignature(
             SignatureFlags.None,
@@ -1307,15 +1302,41 @@ internal static class Program
             null,
             0);
         checker.SetStructuredTypeSignatures(
-            checker.ResolveStructuredTypeMembers(objectWithASignature),
+            checker.ResolveStructuredTypeMembers(signatureA),
             [firstSignature],
             null,
             null);
         checker.SetStructuredTypeSignatures(
-            checker.ResolveStructuredTypeMembers(objectWithBSignature),
+            checker.ResolveStructuredTypeMembers(signatureB),
             [secondSignature],
             null,
             null);
+
+        const string prefix = "relations.signatureIdentity";
+        lines.Add(
+            prefix + ".differentObjects\t" +
+            FormatBool(checker.IsTypeIdenticalTo(signatureA, signatureB)));
+        lines.Add(
+            prefix + ".reverse\t" +
+            FormatBool(checker.IsTypeIdenticalTo(signatureB, signatureA)));
+        lines.Add(
+            prefix + ".self\t" +
+            FormatBool(checker.IsTypeIdenticalTo(signatureA, signatureA)));
+    }
+
+    private static void VerifyUnsupportedBranches()
+    {
+        var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        checker.InitializePrimitiveTypes();
+        InitializeRelationApparentSentinels(checker);
+        var factory = new NodeFactory();
+        var arena = new SymbolExtraArena();
+        Type objectWithA = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedA",
+            [("a", checker.StringType!, false, false)]);
         Type typeParameter = checker.NewTypeParameter(null);
         Type template = checker.NewTemplateLiteralType([string.Empty, string.Empty], [checker.StringType!]);
         Type objectIntersection = checker.NewIntersectionType(ObjectFlags.None, [checker.StringType!, objectWithA]);
@@ -1344,7 +1365,6 @@ internal static class Program
         ExpectUnsupported("object intersection", () => checker.IsTypeAssignableToRelation(objectIntersection, checker.StringType!));
         ExpectUnsupported("interface object", () => checker.IsTypeAssignableToRelation(interfaceObject, checker.StringType!));
         ExpectUnsupported("variadic tuple", () => checker.IsTypeAssignableToRelation(variadicTupleTarget, checker.NeverType!));
-        ExpectUnsupported("signature identity", () => checker.IsTypeIdenticalTo(objectWithASignature, objectWithBSignature));
         ExpectUnsupported("object union", () => checker.IsTypeAssignableToRelation(freshObject, objectUnion));
         ExpectUnsupported("type parameter", () => checker.IsTypeRelatedTo(typeParameter, checker.StringType!, checker.AssignableRelation));
         ExpectUnsupported("template literal", () => checker.IsTypeIdenticalTo(template, template));

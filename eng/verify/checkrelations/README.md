@@ -27,8 +27,11 @@ excess properties, nested and cyclic object recursion, inferred and explicit
 string/number index signatures, and fixed/optional/rest/readonly tuple relations
 including leading and trailing rest elements and tuple-like object properties.
 
+The same Go differential also constructs distinct objects carrying matching
+call signatures and compares their identity in both directions and against
+itself.
+
 Unsupported branches fail explicitly with `NotSupportedException`, including
-signature comparison when both sides declare matching signature kinds,
 class/interface/mapped/reverse-mapped objects, variadic generic tuples, computed
 property key literals, object unions in excess-property selection, object
 intersections, and instantiable types.

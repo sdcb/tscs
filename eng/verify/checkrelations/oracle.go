@@ -784,6 +784,56 @@ func RunCheckerRelationsOracle() ([]string, error) {
 		appendStructuredRelationsOracle(emit, mode.name, mode.strict, false)
 	}
 	appendStructuredRelationsOracle(emit, "exact", true, true)
+	appendSignatureIdentityOracle(emit)
 
 	return lines, nil
+}
+
+func appendSignatureIdentityOracle(emit func(string, string)) {
+	checker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeRelationsOracle(checker, false)
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	signatureA := makeStructuredObject(checker, factory, "signatureA", []checkerRelationObjectProperty{
+		{name: "a", type_: checker.stringType},
+	}, ObjectFlagsNone)
+	signatureB := makeStructuredObject(checker, factory, "signatureB", []checkerRelationObjectProperty{
+		{name: "a", type_: checker.stringType},
+	}, ObjectFlagsNone)
+	firstSignature := checker.newSignature(
+		SignatureFlagsNone,
+		nil,
+		nil,
+		nil,
+		[]*ast.Symbol{},
+		checker.voidType,
+		nil,
+		0,
+	)
+	secondSignature := checker.newSignature(
+		SignatureFlagsNone,
+		nil,
+		nil,
+		nil,
+		[]*ast.Symbol{},
+		checker.voidType,
+		nil,
+		0,
+	)
+	checker.setStructuredTypeSignatures(
+		checker.resolveStructuredTypeMembers(signatureA),
+		[]*Signature{firstSignature},
+		nil,
+		nil,
+	)
+	checker.setStructuredTypeSignatures(
+		checker.resolveStructuredTypeMembers(signatureB),
+		[]*Signature{secondSignature},
+		nil,
+		nil,
+	)
+
+	const prefix = "relations.signatureIdentity"
+	emit(prefix+".differentObjects", relationBool(checker.isTypeIdenticalTo(signatureA, signatureB)))
+	emit(prefix+".reverse", relationBool(checker.isTypeIdenticalTo(signatureB, signatureA)))
+	emit(prefix+".self", relationBool(checker.isTypeIdenticalTo(signatureA, signatureA)))
 }
