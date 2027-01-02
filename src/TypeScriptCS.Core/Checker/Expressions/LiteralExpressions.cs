@@ -160,6 +160,10 @@ internal partial class Checker
         {
             case Kind.Identifier:
                 return CheckIdentifier(node, checkMode);
+            case Kind.ThisKeyword:
+                return CheckThisExpression(node);
+            case Kind.SuperKeyword:
+                return CheckSuperExpression(node);
             case Kind.NullKeyword:
                 return NullWideningType!;
             case Kind.StringLiteral:
