@@ -36,7 +36,10 @@ overloads use the real function checks. Deferred function expressions and
 arrow functions dispatch into `Checker.FunctionExpressions`, and return
 statements in their block bodies use the shared return-expression path; other
 type-parameter deferred nodes execute through the supported deferred-node path,
-while unported variance marker checks fail explicitly.
+while unported variance marker checks fail explicitly. Class declarations and
+enum declarations/members dispatch into the landed `Checker.ClassChecking` and
+`Checker.Enums` slices, preserving upstream declaration, member, and enum-value
+checking order.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -58,12 +61,12 @@ supported by `Checker.InterfaceChecking`, import declarations and
 export declarations/assignments supported by `Checker.ModuleChecking` and
 `Checker.ExportChecking`, and external-module export checking over the shared
 module symbol and export table, plus return statements and deferred function
-expressions/arrows supported by those slices. It explicitly throws
+expressions/arrows plus class declarations and enum declarations/members
+supported by `Checker.ClassChecking` and `Checker.Enums`. It explicitly throws
 `NotSupportedException` for:
 
-- every other source-element kind, including classes, enums, module
-  declarations, import-equals and namespace-export declarations, loops, throws,
-  and other control flow;
+- every other source-element kind, including module declarations, import-equals
+  and namespace-export declarations, loops, throws, and other control flow;
 - `var`, `using`, and `await using` declarations, plus `noImplicitAny`
   control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;
@@ -71,7 +74,8 @@ expressions/arrows supported by those slices. It explicitly throws
   `declare`; unsupported JSDoc resolution paths; ambient source-file grammar
   diagnostics; unsupported deferred-node kinds and interface variance marker
   checks; unported function, interface, type-alias, import, and export
-  dependencies; renamed binding elements; `checkUnusedIdentifiers`; and
-  cancellation.
+  dependencies; unported class/enum dependencies such as class JSDoc,
+  class type-parameter constraints/defaults, and unsupported class member
+  kinds; renamed binding elements; `checkUnusedIdentifiers`; and cancellation.
 
 Unsupported paths never silently skip checking or return partial success.

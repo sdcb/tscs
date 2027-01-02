@@ -238,6 +238,18 @@ internal partial class Checker
                 CheckTypeAliasDeclaration(node);
                 return;
 
+            case Kind.ClassDeclaration:
+                CheckClassDeclaration(node);
+                return;
+
+            case Kind.EnumDeclaration:
+                CheckEnumDeclaration(node);
+                return;
+
+            case Kind.EnumMember:
+                CheckEnumMember(node);
+                return;
+
             case Kind.ImportDeclaration:
             case Kind.JSImportDeclaration:
                 CheckImportDeclaration(NodeCasts.AsImportDeclaration(node));

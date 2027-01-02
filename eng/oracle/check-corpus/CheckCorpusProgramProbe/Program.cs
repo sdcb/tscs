@@ -1098,7 +1098,8 @@ internal static class Program
         exception is InvalidOperationException &&
         exception.Message is
             "Object intersection normalization requires structured member and signature resolution." or
-            "Object type instantiation requires cached outer type parameters from TypeNode resolution.";
+            "Object type instantiation requires cached outer type parameters from TypeNode resolution." or
+            "Comparing nodes from different source files requires the checker file index map.";
 
     private static CapturedFrame[] CaptureFrames(Exception exception)
     {

@@ -553,6 +553,56 @@ internal static class Program
             },
             []),
         new DifferentialCase(
+            "class-declarations",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "class Base { x: string; }\n" +
+                    "class Derived extends Base { y: number; static count: number = 1; }\n" +
+                    "export class Public { value: number = 1; }\n",
+            },
+            [2564, 2564]),
+        new DifferentialCase(
+            "class-property-diagnostic",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "class C { x: string = 1; }\n",
+            },
+            [2322]),
+        new DifferentialCase(
+            "enum-declarations",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "enum E { A, B, C = 10, D }\n" +
+                    "enum E { Extra = 3 }\n" +
+                    "const enum Flag { On = 1, Off = 0 }\n" +
+                    "export enum Mode { Read = 1, Write = 2 }\n",
+            },
+            []),
+        new DifferentialCase(
+            "enum-member-diagnostics",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "enum MemberErrors { A = missingName, \"1\" = 5 }\n",
+            },
+            [2304, 2452]),
+        new DifferentialCase(
+            "type-alias-structural-types",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "type Obj = { x: string; y?: number };\n" +
+                    "type Fn = (value: number) => string;\n",
+            },
+            []),
+        new DifferentialCase(
             "exported-interface-type-alias",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -810,13 +860,6 @@ internal static class Program
             ),
             ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
-            (
-                "type-alias-type-literal",
-                "type T = { x: number };",
-                "KindTypeLiteral",
-                null,
-                false
-            ),
             (
                 "import-equals-declaration",
                 "import x = require(\"m\");",

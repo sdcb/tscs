@@ -104,10 +104,10 @@ unexpected failure counts separate:
 | Corpus | Non-declaration files attempted | Checked success | Unsupported | Unexpected errors | Successful diagnostics |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | vue | 124 | 0 | 124 | 0 | 0 |
-| hono | 157 | 15 | 142 | 0 | 0 |
+| hono | 157 | 16 | 141 | 0 | 0 |
 
-No unexpected exception is hidden. Of the 281 non-declaration files, 15 complete
-source checking with zero diagnostics and 266 reach an explicit unsupported
+No unexpected exception is hidden. Of the 281 non-declaration files, 16 complete
+source checking with zero diagnostics and 265 reach an explicit unsupported
 dependency boundary; two explicit missing-dependency guards in unported Types
 slices use `InvalidOperationException` and are recorded as
 `unsupported_missing_dependency`, never as checked. Each attempt is isolated:
@@ -132,8 +132,11 @@ and export assignments dispatch to the real `Checker/ModuleChecking` and
 default, ambient, and overloaded function declarations use the real
 `Checker.Functions` modifier and signature checks, and deferred function
 expressions/arrows run through `Checker.FunctionExpressions` with block-body
-return checking. JSDoc, exported/declare-variable, exported/overloaded-function,
-function-expression, interface-declaration, type-alias-declaration,
+return checking. Class and enum declarations dispatch to the landed
+`Checker.ClassChecking` and `Checker.Enums` implementations, including source
+checking for enum members. JSDoc, exported/declare-variable,
+exported/overloaded-function, function-expression, class-declaration,
+enum-declaration, interface-declaration, type-alias-declaration,
 import-declaration, export-declaration, export-assignment, and external-module
 entry blockers are no longer first-blocker categories.
 
@@ -141,52 +144,55 @@ entry blockers are no longer first-blocker categories.
 
 | Branch | Method | Source line | Vue | Hono | Total | Share of all 281 files |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `alias symbol resolution is outside the Checker/Symbols slice.` | `ResolveEntityName` | `Checker.Symbols.Names.cs:73` | 42 | 29 | 71 | 25.3% |
-| `type node 'KindTypeLiteral' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 1 | 23 | 24 | 8.5% |
-| `type node 'KindFunctionType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 10 | 10 | 20 | 7.1% |
-| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:275` | 11 | 2 | 13 | 4.6% |
-| `Expression kind 'NewExpression' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:199` | 8 | 4 | 12 | 4.3% |
-| `Type node kind 'KindMappedType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 4 | 7 | 11 | 3.9% |
-| `checkSourceElement for KindClassDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:275` | 1 | 8 | 9 | 3.2% |
-| `alias resolution and deprecation checks is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:46` | 6 | 2 | 8 | 2.8% |
-| `specialized missing-name hint diagnostics is outside the Checker/Symbols slice.` | `GetCannotFindNameDiagnosticForName` | `Checker.NameResolution.cs:260` | 3 | 5 | 8 | 2.8% |
-| `checkSourceElement for KindModuleDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:275` | 0 | 7 | 7 | 2.5% |
+| `Type node kind 'KindMappedType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 9 | 16 | 25 | 8.9% |
+| `class declared type construction is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:119` | 1 | 19 | 20 | 7.1% |
+| `specialized missing-name hint diagnostics is outside the Checker/Symbols slice.` | `GetCannotFindNameDiagnosticForName` | `Checker.NameResolution.cs:260` | 4 | 16 | 20 | 7.1% |
+| `Expression kind 'NewExpression' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:205` | 10 | 6 | 16 | 5.7% |
+| `interface heritage this-type analysis is outside the Checker/Symbols slice.` | `IsThislessInterface` | `Checker.Symbols.Declarations.cs:631` | 12 | 4 | 16 | 5.7% |
+| `Default or omitted generic type-argument filling is outside the Checker/Symbols slice.` | `FillMissingTypeArguments` | `Checker.Symbols.Declarations.cs:340` | 8 | 6 | 14 | 5.0% |
+| `alias resolution and deprecation checks is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:46` | 8 | 3 | 11 | 3.9% |
+| `type-reference deprecation suggestion checking is outside the Checker/Declarations slice.` | `CheckTypeReferenceNodeForVariable` | `Checker.Declarations.cs:370` | 9 | 1 | 10 | 3.6% |
+| `Type node kind 'KindConditionalType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 8 | 1 | 9 | 3.2% |
+| `Type operator 'UniqueKeyword' is outside the Checker/TypeNodes slice.` | `GetTypeFromTypeOperatorNode` | `TypeNodes.cs:194` | 6 | 2 | 8 | 2.8% |
+| `checkSourceElement for KindModuleDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:287` | 0 | 7 | 7 | 2.5% |
 | `Function-expression checker feature 'checkSignatureDeclaration type parameters' is outside Checker/FunctionExpressions.` | `CheckFunctionExpressionSignatureCore` | `Checker.FunctionExpressions.cs:390` | 0 | 7 | 7 | 2.5% |
-| `type node 'KindConditionalType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 2 | 4 | 6 | 2.1% |
-| `Type operator 'UniqueKeyword' is outside the Checker/TypeNodes slice.` | `GetTypeFromTypeOperatorNode` | `TypeNodes.cs:194` | 4 | 2 | 6 | 2.1% |
-| `Expression kind 'RegularExpressionLiteral' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:199` | 2 | 3 | 5 | 1.8% |
+| `Late-bound computed member resolution requires computed-property checking.` | `GetMembersOfSymbol` | `Checker.ObjectTypes.cs:752` | 3 | 4 | 7 | 2.5% |
+| `Object intersection normalization requires structured member and signature resolution.` | `AddTypeToIntersection` | `IntersectionTypes.cs:287` | 2 | 5 | 7 | 2.5% |
+| `type node 'KindConditionalType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:185` | 3 | 4 | 7 | 2.5% |
+| `Expression kind 'RegularExpressionLiteral' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:205` | 2 | 4 | 6 | 2.1% |
+| `Object type instantiation requires cached outer type parameters from TypeNode resolution.` | `GetObjectTypeInstantiation` | `InstantiationTypes.cs:315` | 1 | 5 | 6 | 2.1% |
+| `rest-parameter assignability is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceParameter` | `Checker.InterfaceChecking.SourceElements.cs:328` | 4 | 2 | 6 | 2.1% |
+| `checkUnusedIdentifiers is outside the Checker/SourceChecking slice.` | `CheckSourceFile` | `Checker.SourceChecking.cs:147` | 5 | 0 | 5 | 1.8% |
+| `JSDoc class and heritage checks is outside the Checker/ClassChecking slice.` | `CheckClassLikeDeclaration` | `Checker.ClassDeclarations.cs:100` | 1 | 4 | 5 | 1.8% |
+| `Deferred tuple/array TypeReference resolution requires CreateDeferredTypeReference.` | `GetTypeFromArrayOrTupleTypeNode` | `CompositeTypeNodes.cs:46` | 0 | 4 | 4 | 1.4% |
 | `function body element KindVariableStatement is outside the Checker/Functions slice.` | `CheckFunctionSliceSourceElementWorker` | `Checker.Functions.cs:216` | 4 | 0 | 4 | 1.4% |
-| `interface heritage this-type analysis is outside the Checker/Symbols slice.` | `IsThislessInterface` | `Checker.Symbols.Declarations.cs:631` | 1 | 3 | 4 | 1.4% |
+| `generic interface type-argument diagnostics is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:132` | 0 | 4 | 4 | 1.4% |
 | `array or tuple widening is outside the Checker/Symbols slice.` | `GetWidenedTypeWithContext` | `Checker.Symbols.cs:699` | 0 | 3 | 3 | 1.1% |
-| `checkUnusedIdentifiers is outside the Checker/SourceChecking slice.` | `CheckSourceFile` | `Checker.SourceChecking.cs:147` | 3 | 0 | 3 | 1.1% |
-| `Expression kind 'PropertyAccessExpression' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:199` | 0 | 3 | 3 | 1.1% |
 | `function body element KindIfStatement is outside the Checker/Functions slice.` | `CheckFunctionSliceSourceElementWorker` | `Checker.Functions.cs:216` | 2 | 1 | 3 | 1.1% |
 | `generic function declarations is outside the Checker/Functions slice.` | `CheckSignatureDeclaration` | `Checker.Functions.cs:349` | 3 | 0 | 3 | 1.1% |
-| `generic interface type-argument diagnostics is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:132` | 0 | 3 | 3 | 1.1% |
-| `Default or omitted generic type-argument filling is outside the Checker/Symbols slice.` | `FillMissingTypeArguments` | `Checker.Symbols.Declarations.cs:340` | 0 | 2 | 2 | 0.7% |
-| `Deferred tuple/array TypeReference resolution requires CreateDeferredTypeReference.` | `GetTypeFromArrayOrTupleTypeNode` | `CompositeTypeNodes.cs:46` | 0 | 2 | 2 | 0.7% |
-| `Expression kind 'ElementAccessExpression' is not supported by the implemented checker slices.` | `CheckExpressionWorker` | `LiteralExpressions.cs:199` | 1 | 1 | 2 | 0.7% |
-| `getWidenedTypeOfObjectLiteral is outside the Checker/Symbols slice.` | `GetWidenedTypeWithContext` | `Checker.Symbols.cs:664` | 1 | 1 | 2 | 0.7% |
-| `JSDoc comment checking is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceSourceElement` | `Checker.InterfaceChecking.SourceElements.cs:42` | 0 | 2 | 2 | 0.7% |
-| `Late-bound computed member resolution requires computed-property checking.` | `GetMembersOfSymbol` | `Checker.ObjectTypes.cs:752` | 1 | 1 | 2 | 0.7% |
+| `getWidenedTypeOfObjectLiteral is outside the Checker/Symbols slice.` | `GetWidenedTypeWithContext` | `Checker.Symbols.cs:664` | 2 | 1 | 3 | 1.1% |
+| `class type-parameter constraints and defaults is outside the Checker/ClassChecking slice.` | `CheckClassTypeParameters` | `Checker.ClassDeclarations.cs:339` | 0 | 2 | 2 | 0.7% |
+| `control flow across a function or module boundary is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:165` | 1 | 1 | 2 | 0.7% |
+| `Non-const type assertions require the Checker/Assertions slice.` | `CheckAssertionExpression` | `LiteralExpressions.cs:218` | 1 | 1 | 2 | 0.7% |
 | `type literal member KindIndexSignature checking is outside the Checker/Declarations slice.` | `CheckTypeLiteralForVariable` | `Checker.Declarations.cs:547` | 1 | 1 | 2 | 0.7% |
-| `Type node kind 'KindConditionalType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 1 | 1 | 2 | 0.7% |
+| `type node 'KindMappedType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:185` | 1 | 1 | 2 | 0.7% |
+| `Type node kind 'KindIndexedAccessType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 0 | 2 | 2 | 0.7% |
 | `type-query alias resolution is outside the Checker/Symbols slice.` | `GetTypeFromTypeQueryNode` | `Checker.Symbols.Declarations.cs:660` | 1 | 1 | 2 | 0.7% |
 | `Assignment assignability checking for resolved references requires the symbol/relation diagnostics slice.` | `CheckAssignmentOperator` | `CheckerDiagnostics.cs:161` | 1 | 0 | 1 | 0.4% |
-| `class declared type construction is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:119` | 1 | 0 | 1 | 0.4% |
-| `control flow across a function or module boundary is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:165` | 1 | 0 | 1 | 0.4% |
+| `Comparing nodes from different source files requires the checker file index map.` | `CompareNodes` | `UnionTypes.cs:1180` | 1 | 0 | 1 | 0.4% |
 | `function body element KindForInStatement is outside the Checker/Functions slice.` | `CheckFunctionSliceSourceElementWorker` | `Checker.Functions.cs:216` | 1 | 0 | 1 | 0.4% |
-| `Non-const type assertions require the Checker/Assertions slice.` | `CheckAssertionExpression` | `LiteralExpressions.cs:212` | 1 | 0 | 1 | 0.4% |
-| `Object intersection normalization requires structured member and signature resolution.` | `AddTypeToIntersection` | `IntersectionTypes.cs:287` | 1 | 0 | 1 | 0.4% |
-| `Object type instantiation requires cached outer type parameters from TypeNode resolution.` | `GetObjectTypeInstantiation` | `InstantiationTypes.cs:315` | 1 | 0 | 1 | 0.4% |
+| `Function-expression checker feature 'call-expression return inference including bare recursive calls' is outside Checker/FunctionExpressions.` | `TypeScriptCS.Checker.Checker+<>c__DisplayClass704_0.<CheckAndAggregateReturnExpressionTypes>b__0` | `Checker.ReturnExpressions.cs:148` | 1 | 0 | 1 | 0.4% |
+| `nested type-alias instantiation alias propagation is outside the Checker/Symbols slice.` | `GetTypeFromTypeAliasReference` | `Checker.Symbols.Declarations.cs:248` | 0 | 1 | 1 | 0.4% |
 | `parameters without explicit type annotations is outside the Checker/Functions slice.` | `CheckParameter` | `Checker.Functions.cs:417` | 1 | 0 | 1 | 0.4% |
+| `Relation branch 'deferred or non-tuple reference normalization' for flags 'Object' and 'Object' is outside the supported primitive, object, and tuple relation slice.` | `GetNormalizedType` | `Checker.Relations.cs:419` | 1 | 0 | 1 | 0.4% |
+| `Relation branch 'enum or instantiable simple relation' for flags 'EnumLiteral, Union' and 'Union' is outside the supported primitive, object, and tuple relation slice.` | `IsSimpleTypeRelatedToWorker` | `Checker.Relations.cs:209` | 1 | 0 | 1 | 0.4% |
+| `Removing nullable constituents from any, unknown, or instantiable types requires global NonNullable or empty-object types.` | `GetGlobalNonNullableTypeInstantiation` | `TypeFactsAdjustment.cs:102` | 1 | 0 | 1 | 0.4% |
 | `rest parameters is outside the Checker/Functions slice.` | `CheckParameter` | `Checker.Functions.cs:393` | 1 | 0 | 1 | 0.4% |
+| `Type flags 'EnumLiteral' require checker relation support outside the supported primitive, object, and tuple relation slice.` | `RequireSupportedRelationType` | `Checker.Relations.cs:316` | 1 | 0 | 1 | 0.4% |
 | `type node 'KindIndexedAccessType' checking is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:339` | 1 | 0 | 1 | 0.4% |
-| `type node 'KindIndexedAccessType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 0 | 1 | 1 | 0.4% |
-| `type node 'KindMappedType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 1 | 0 | 1 | 0.4% |
-| `type node 'KindTemplateLiteralType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 0 | 1 | 1 | 0.4% |
-| `Type node kind 'KindIndexedAccessType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 0 | 1 | 1 | 0.4% |
-| `type-reference deprecation suggestion checking is outside the Checker/Declarations slice.` | `CheckTypeReferenceNodeForVariable` | `Checker.Declarations.cs:370` | 0 | 1 | 1 | 0.4% |
+| `type node 'KindIndexedAccessType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:185` | 0 | 1 | 1 | 0.4% |
+| `type node 'KindTemplateLiteralType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:185` | 0 | 1 | 1 | 0.4% |
+| `Type operator 'KeyOfKeyword' is outside the Checker/TypeNodes slice.` | `GetTypeFromTypeOperatorNode` | `TypeNodes.cs:194` | 1 | 0 | 1 | 0.4% |
 
 The first files demonstrate the corpus-specific ordering: Vue starts with
 `<ROOT>/packages/shared/src/codeframe.ts` and reaches
@@ -194,31 +200,36 @@ The first files demonstrate the corpus-specific ordering: Vue starts with
 `<ROOT>/src/utils/http-status.ts` and reaches `KindConditionalType` through
 `GetTypeFromTypeNodeWorker` after passing JSDoc and module/export checking.
 
-Exported/default/declare function modifiers and overloads now dispatch through
-the real `Checker/Functions` checks, and deferred function expressions/arrows
-enter `Checker/FunctionExpressions` with block-body return checking; those
-entry blockers no longer mask the corpus. Vue's `packages/shared/src/escapeHtml.ts`
-reaches the regular-expression literal expression boundary, and Hono's
-`src/middleware/etag/digest.ts` has advanced past the arrow-function expression
-boundary to generic interface type-argument diagnostics.
+Class, enum, exported function, interface, type-alias, import/export, and
+external-module entry checks now dispatch through their landed checker slices.
+Class and enum declarations are no longer first-blocker categories; the
+remaining class-related blockers are deeper Symbols class-type construction,
+JSDoc class/heritage checks, and class type-parameter constraints. Type-literal
+and function-type type aliases are also exercised by positive Go differential
+cases after their older negative boundary became obsolete.
 
 The highest-impact next blockers by masked file count are:
 
-1. alias symbol resolution (71 files, 25.3%);
-2. interface type-literal and function-type nodes (24 and 20 files, 8.5% and 7.1%);
-3. enum declarations (13 files, 4.6%);
-4. `new` expressions (12 files, 4.3%) and mapped-type nodes (11 files, 3.9%);
-5. class declarations (9 files, 3.2%);
-6. identifier alias resolution, specialized missing-name hints, module declarations,
-   and FunctionExpressions type-parameter signatures (7-8 files each, 2.5-2.8%);
-7. conditional/unique/regex literals, function-body statements, and remaining
-   expression/type-node branches (1-6 files each).
+1. mapped-type type nodes (25 files, 8.9%);
+2. class declared-type construction and specialized missing-name hints
+   (20 files each, 7.1%);
+3. `new` expressions and interface heritage this-type analysis (16 files each, 5.7%);
+4. default/omitted generic type-argument filling (14 files, 5.0%);
+5. identifier alias resolution (11 files, 3.9%) and type-reference deprecation
+   checks (10 files, 3.6%);
+6. conditional types (9 files, 3.2%) and `unique` type operators (8 files, 2.8%);
+7. module declarations, FunctionExpressions type parameters, computed members,
+   object intersections, conditional interface nodes, and remaining
+   expression/type-node branches (1-7 files each).
 
 Imports, export declarations, export assignments, external-module export checks,
-JSDoc, exported variable/function modifiers, interfaces, type aliases, and
-deferred function expressions no longer mask the corpus; the remaining blockers
-are deeper Symbols, Functions, InterfaceChecking, Expressions, TypeNodes, and
-Declarations dependencies.
+JSDoc, exported variable/function modifiers, interfaces, type aliases, classes,
+enums, deferred function expressions, and type-literal/function-type aliases no
+longer mask the corpus; remaining blockers are deeper Symbols, ClassChecking,
+Functions, InterfaceChecking, Expressions, TypeNodes, and Declarations
+dependencies.
+
+
 
 
 
@@ -267,9 +278,9 @@ CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=
   own exact `InternalsVisibleTo` declaration in `Checker.ModuleAugmentation.cs`.
 
 The diagnostic entry itself is no longer blocked. The next production work is
-the branch distribution above, led by alias symbol resolution, function
-modifiers, expression handling, and missing interface/type-node dependencies.
-After each production slice,
+the branch distribution above, led by mapped-type type nodes, class declared-type
+construction, specialized missing-name hints, expression handling, and missing
+interface/type-node dependencies. After each production slice,
 rerun the full per-file sweep and keep
 `checked`, `unsupported`, and `unexpected_error` counts separate; semantic parity
 with Go still requires a separate full-program C# observation and differential
