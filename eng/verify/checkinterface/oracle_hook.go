@@ -71,6 +71,8 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };", false},
 	{"alias.conditionalConcrete", "type C = string extends string ? number : boolean;", false},
 	{"alias.conditionalGeneric", "type IsString<T> = T extends string ? true : false;", false},
+	{"alias.conditionalEmptyTypeLiteral", "type ResolveProps<E> = {} extends E ? {} : { value: E };", false},
+	{"alias.nestedInstantiation", `type IsString<T> = T extends string ? true : false; type R = IsString<"x" | number>;`, false},
 	{"alias.inferInvalid", "type Bad = infer T;", false},
 	{"alias.inferInConditional", "type Element<T> = T extends { value: infer U } ? U : never;", false},
 	{"alias.inferConstrainedArgument", "interface Box<T extends string> { value: T; } type Read<T> = T extends Box<infer U> ? U : never;", false},
@@ -137,6 +139,7 @@ func initializeInterfaceOraclePrimitives(c *Checker) {
 	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
 	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -230,6 +233,7 @@ func newInterfaceOracleChecker(fixture interfaceOracleFixture, file *ast.SourceF
 	empty := c.newObjectType(ObjectFlagsAnonymous, nil)
 	c.setStructuredTypeMembers(empty, nil, nil, nil, nil)
 	c.emptyObjectType = empty
+	c.emptyTypeLiteralType = c.newAnonymousType(c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType), nil, nil, nil, nil)
 	c.globalObjectType = interfaceOracleNewResolvedObject(c,
 		interfaceOracleMakeProperty(c, "toString", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone))
 	c.globalFunctionType = interfaceOracleNewResolvedObject(c,

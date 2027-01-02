@@ -205,7 +205,10 @@ internal partial class Checker
     private void CheckInterfaceTypeLiteral(Node node)
     {
         CheckInterfaceSourceElements(NodeAccessors.Members(node));
-        Type type = GetTypeFromTypeNode(node);
+        // Upstream checkTypeLiteral resolves the literal directly, bypassing
+        // conditional-flow substitution so the result retains its type-literal
+        // symbol, including the shared empty literal's synthetic symbol.
+        Type type = GetTypeFromTypeLiteralOrFunctionOrConstructorTypeNode(node);
         Symbol symbol = type.SymbolValue
             ?? throw new InvalidOperationException("Type literal resolved without a symbol.");
         CheckIndexConstraintsForInterface(type, symbol, isStaticIndex: false);

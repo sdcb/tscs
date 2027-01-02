@@ -103,6 +103,8 @@ internal static class Program
         new("alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };"),
         new("alias.conditionalConcrete", "type C = string extends string ? number : boolean;"),
         new("alias.conditionalGeneric", "type IsString<T> = T extends string ? true : false;"),
+        new("alias.conditionalEmptyTypeLiteral", "type ResolveProps<E> = {} extends E ? {} : { value: E };"),
+        new("alias.nestedInstantiation", "type IsString<T> = T extends string ? true : false; type R = IsString<\"x\" | number>;"),
         new("alias.inferInvalid", "type Bad = infer T;"),
         new("alias.inferInConditional", "type Element<T> = T extends { value: infer U } ? U : never;"),
         new("alias.inferConstrainedArgument", "interface Box<T extends string> { value: T; } type Read<T> = T extends Box<infer U> ? U : never;"),
@@ -648,7 +650,6 @@ internal static class Program
         (string Source, string ExpectedToken)[] cases =
         [
             ("type B = string?;", "KindJSDocNullableType"),
-            ("type IsString<T> = T extends string ? true : false; type R = IsString<\"x\" | number>;", "nested type-alias instantiation alias propagation"),
             ("type GetX<T extends { x: string }> = T[\"x\"];", "Type flags 'Index' require checker relation support"),
             ("interface A { x: string; } interface B extends A { x: number; }", "structured object, generic, or JSX relation diagnostics"),
             ("interface I { get x(): string; }", "accessor declarations in interfaces"),

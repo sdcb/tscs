@@ -35,7 +35,8 @@ type aliases whose RHS uses supported primitive, literal, reference, array-shell
 parenthesized, union, intersection, type-literal, function, constructor, or local
 type-parameter forms. Conditional type children, infer declarations with supported
 type-reference inferred constraints, `keyof` operators, indexed-access validation,
-and valid or invalid `unique symbol` declarations are checked in upstream order.
+valid or invalid `unique symbol` declarations, and nested type-alias instantiations
+with enclosing alias metadata are checked in upstream order.
 Bound union and intersection aliases use the shared real
 `TypeAlias` metadata, type-argument identity, and type-node cache so declared-type
 resolution returns the same cached type. String, numeric, union, intersection,
@@ -45,7 +46,7 @@ paths.
 The checker explicitly throws `NotSupportedException` when a branch depends on an
 unported subsystem: structured relation diagnostics, mapped/template types, type
 predicates, interface accessors, `this` types, rest-parameter assignability,
-late-bound computed names, nested type-alias instantiation alias propagation,
-relation over `TypeFlags.Index`, inference-context evaluation/remaining inferred
-constraint branches, and generic indexed-access identity constraints. No
-placeholder type or empty diagnostic result is returned for those branches.
+late-bound computed names, relation over `TypeFlags.Index`, inference-context
+evaluation/remaining inferred constraint branches, and generic indexed-access
+identity constraints. No placeholder type or empty diagnostic result is returned
+for those branches.
