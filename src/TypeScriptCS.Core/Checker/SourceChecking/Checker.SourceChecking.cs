@@ -2,6 +2,8 @@
 // Upstream files: internal/checker/checker.go (checkSourceFile,
 // checkSourceElements, checkSourceElement, checkSourceElementWorker,
 // checkSourceElementUnreachable, checkDeferredNodes, checkDeferredNode,
+// checkBlock, checkIfStatement, checkExpressionStatement,
+// checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType,
 // checkVariableStatement, checkVariableDeclarationList) and
 // internal/checker/grammarchecks.go (supported no-diagnostic grammar guards for
 // variable statements).
@@ -21,13 +23,18 @@ using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using AstTools = TypeScriptCS.Ast.Ast;
+using BinderHelpers = TypeScriptCS.Binder.Binder;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
+using ScannerClass = TypeScriptCS.Scanner.Scanner;
 
 namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
     private readonly Dictionary<SourceFile, SourceFileLinks> _sourceCheckingLinks =
+        new(ReferenceEqualityComparer.Instance);
+
+    private readonly HashSet<Node> _reportedUnreachableNodes =
         new(ReferenceEqualityComparer.Instance);
 
     private bool _withinUnreachableCode;
@@ -86,7 +93,13 @@ internal partial class Checker
                 }
 
                 ProduceDeferredDiagnostics();
+                _reportedUnreachableNodes.Clear();
                 links.TypeChecked = true;
+            }
+            catch
+            {
+                _reportedUnreachableNodes.Clear();
+                throw;
             }
             finally
             {
@@ -129,11 +142,25 @@ internal partial class Checker
 
         Node? saveCurrentNode = CurrentNode;
         bool saveWithinUnreachableCode = _withinUnreachableCode;
+        int saveResolutionCount = _typeResolutions?.Count ?? 0;
+        int saveResolutionStart = _resolutionStart;
         CurrentNode = node;
         InstantiationCount = 0;
         try
         {
             CheckSourceElementWorker(node);
+        }
+        catch
+        {
+            // Declarations owns its explicit unsupported inference boundary, but a failure
+            // thrown after PushTypeResolution must not poison a retry with a false cycle.
+            if (_typeResolutions is { } resolutions && resolutions.Count > saveResolutionCount)
+            {
+                resolutions.RemoveRange(saveResolutionCount, resolutions.Count - saveResolutionCount);
+            }
+
+            _resolutionStart = saveResolutionStart;
+            throw;
         }
         finally
         {
@@ -173,21 +200,92 @@ internal partial class Checker
                 CheckGrammarStatementInAmbientContextForSlice(node);
                 return;
 
+            case Kind.Block:
+                CheckBlock(node);
+                return;
+
+            case Kind.IfStatement:
+                CheckIfStatement(node);
+                return;
+
+            case Kind.ExpressionStatement:
+                CheckExpressionStatement(node);
+                return;
+
             default:
                 throw UnsupportedSourceChecking(
                     "checkSourceElement for " + node.KindString());
         }
     }
 
-    /// <summary>Ports the supported reachability boundary of <c>checkSourceElementUnreachable</c>.</summary>
-    private static bool CheckSourceElementUnreachable(Node node)
+    /// <summary>Ports <c>checkSourceElementUnreachable</c> for the supported executable statements.</summary>
+    private bool CheckSourceElementUnreachable(Node node)
     {
-        if ((node.Flags & NodeFlags.Unreachable) != 0)
+        if (!BinderHelpers.IsPotentiallyExecutableNode(node))
         {
-            throw UnsupportedSourceChecking("unreachable-code diagnostic analysis");
+            return false;
         }
 
-        return false;
+        if (_reportedUnreachableNodes.Contains(node))
+        {
+            return true;
+        }
+
+        if (!IsSourceElementUnreachable(node))
+        {
+            return false;
+        }
+
+        _reportedUnreachableNodes.Add(node);
+        SourceFile sourceFile = AstTools.GetSourceFileOfNode(node)
+            ?? throw new InvalidOperationException("Unreachable source element has no source file.");
+        Node startNode = node;
+        Node endNode = node;
+        Node? parent = node.Parent;
+        if (parent is not null && NodeAccessors.CanHaveStatements(parent))
+        {
+            Node[] statements = NodeAccessors.Statements(parent) ?? [];
+            int offset = Array.IndexOf(statements, node);
+            if (offset >= 0)
+            {
+                int first = offset;
+                int last = offset;
+                for (int index = offset + 1; index < statements.Length; index++)
+                {
+                    Node nextNode = statements[index];
+                    if (!BinderHelpers.IsPotentiallyExecutableNode(nextNode) ||
+                        !IsSourceElementUnreachable(nextNode))
+                    {
+                        break;
+                    }
+
+                    last = index;
+                    _reportedUnreachableNodes.Add(nextNode);
+                }
+
+                startNode = statements[first];
+                endNode = statements[last];
+            }
+        }
+
+        int start = BinderHelpers.NodeIsMissing(startNode)
+            ? startNode.Pos()
+            : ScannerClass.SkipTrivia(sourceFile.Text, startNode.Pos());
+        Diagnostic diagnostic = AstTools.NewDiagnostic(
+            sourceFile,
+            new TextRange(start, endNode.End()),
+            DiagnosticMessages.UnreachableCodeDetected);
+        CompilerOptions options = RequireSourceCheckingOptions();
+        AddErrorOrSuggestion(options.AllowUnreachableCode == Tristate.TSFalse, diagnostic);
+        return true;
+    }
+
+    /// <summary>Ports the supported <c>isSourceElementUnreachable</c> flag check.</summary>
+    private static bool IsSourceElementUnreachable(Node node)
+    {
+        // Binder flow folding marks constant-condition branches directly. Flow-node
+        // reachability for deferred/looping constructs is outside this slice.
+        return (node.Flags & NodeFlags.Unreachable) != 0;
     }
 
     /// <summary>Ports the no-diagnostic ambient source-file grammar branch.</summary>
@@ -360,6 +458,119 @@ internal partial class Checker
         }
 
         return false;
+    }
+
+    /// <summary>Ports the supported <c>checkBlock</c> statement traversal.</summary>
+    internal void CheckBlock(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node is not Block block)
+        {
+            throw new ArgumentException("Expected a Block node.", nameof(node));
+        }
+
+        _ = CheckGrammarStatementInAmbientContextForSlice(block);
+        CheckSourceElements(block.Statements?.Nodes);
+        // registerForUnusedIdentifiersCheck is intentionally unavailable here;
+        // CheckSourceFile rejects any non-declaration unused-identifier pass.
+    }
+
+    /// <summary>Ports the supported <c>checkIfStatement</c> order and empty-body diagnostic.</summary>
+    internal void CheckIfStatement(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node is not IfStatement statement)
+        {
+            throw new ArgumentException("Expected an IfStatement node.", nameof(node));
+        }
+
+        _ = CheckGrammarStatementInAmbientContextForSlice(statement);
+        Node condition = statement.Expression
+            ?? throw new InvalidOperationException("IfStatement has no condition expression.");
+        Type conditionType = CheckTruthinessExpression(condition, CheckMode.Normal);
+        CheckTestingKnownTruthyCallableOrAwaitableOrEnumMemberTypeForSlice(
+            condition,
+            conditionType,
+            statement.ThenStatement);
+
+        Node thenStatement = statement.ThenStatement
+            ?? throw new InvalidOperationException("IfStatement has no then statement.");
+        _ = CheckSourceElement(thenStatement);
+        if (AstTools.IsEmptyStatement(thenStatement))
+        {
+            _ = Error(
+                thenStatement,
+                DiagnosticMessages.TheBodyOfAnIfStatementCannotBeTheEmptyStatement);
+        }
+
+        _ = CheckSourceElement(statement.ElseStatement);
+    }
+
+    /// <summary>Ports <c>checkExpressionStatement</c> for expressions supported by this slice.</summary>
+    internal void CheckExpressionStatement(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node is not ExpressionStatement statement)
+        {
+            throw new ArgumentException("Expected an ExpressionStatement node.", nameof(node));
+        }
+
+        _ = CheckGrammarStatementInAmbientContextForSlice(statement);
+        Node expression = statement.Expression
+            ?? throw new InvalidOperationException("ExpressionStatement has no expression.");
+        _ = CheckExpression(expression);
+    }
+
+    /// <summary>
+    /// Ports the supported outcome of
+    /// <c>checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType</c>. Supported condition types
+    /// are primitive, literal, union, and template types, which have neither call signatures nor
+    /// Promise assignability; enum and structured/instantiable conditions fail explicitly.
+    /// </summary>
+    private static void CheckTestingKnownTruthyCallableOrAwaitableOrEnumMemberTypeForSlice(
+        Node condition,
+        Type conditionType,
+        Node? body)
+    {
+        _ = condition;
+        _ = body;
+        if (!IsSupportedPrimitiveTruthinessType(conditionType))
+        {
+            throw UnsupportedSourceChecking(
+                "known-truthy callable, Promise, or enum condition analysis");
+        }
+    }
+
+    private static bool IsSupportedPrimitiveTruthinessType(Type type)
+    {
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.Union) != 0)
+        {
+            Type[]? constituents = type.Types();
+            if (constituents is null)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                if (!IsSupportedPrimitiveTruthinessType(constituents[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ((flags & TypeFlags.EnumLike) != 0)
+        {
+            return false;
+        }
+
+        return (flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Primitive | TypeFlags.Never)) != 0 &&
+               (flags & (TypeFlags.Object | TypeFlags.InstantiableNonPrimitive |
+                         TypeFlags.Index | TypeFlags.IndexedAccess)) == 0;
     }
 
     private void ReportTypeAssignabilityFailureToDiagnostics(TypeAssignabilityFailure failure)

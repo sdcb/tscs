@@ -15,6 +15,7 @@ using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs.OsVfs;
 using CheckerApi = TypeScriptCS.Checker.Checker;
 using CheckerProgram = TypeScriptCS.Checker.Program;
+using CheckerType = TypeScriptCS.Checker.Type;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
 using TypeAssignabilityFailure = TypeScriptCS.Checker.TypeAssignabilityFailure;
 using TsPathUtil = TypeScriptCS.TsPath.TsPath;
@@ -41,6 +42,7 @@ internal static class Program
           "compilerOptions": {
             "noLib": true,
             "strict": true,
+            "noImplicitAny": false,
             "target": "es2022",
             "module": "esnext",
             "moduleResolution": "bundler"
@@ -54,6 +56,7 @@ internal static class Program
           "compilerOptions": {
             "noLib": true,
             "strict": true,
+            "noImplicitAny": false,
             "target": "es2022",
             "module": "esnext",
             "moduleResolution": "bundler"
@@ -68,6 +71,22 @@ internal static class Program
             "noLib": true,
             "strict": true,
             "strictNullChecks": false,
+            "noImplicitAny": false,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
+    private const string UnreachableErrorConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "allowUnreachableCode": false,
             "target": "es2022",
             "module": "esnext",
             "moduleResolution": "bundler"
@@ -109,7 +128,17 @@ internal static class Program
                         "tsconfig.json",
                         projectRoot.Replace('\\', '/'));
                     requests.Add(request);
-                    csharpSnapshots.Add(new OracleResponse(item.Id, string.Empty, RunCSharp(request).ToArray()));
+                    try
+                    {
+                        csharpSnapshots.Add(new OracleResponse(item.Id, string.Empty, RunCSharp(request).ToArray()));
+                    }
+                    catch (Exception exception) when (
+                        exception is InvalidOperationException or NotSupportedException)
+                    {
+                        throw new InvalidDataException(
+                            $"C# oracle error in case '{item.Id}': {exception.Message}",
+                            exception);
+                    }
                 }
 
                 List<OracleResponse> goSnapshots = await RunGoOracleAsync(
@@ -254,6 +283,69 @@ internal static class Program
                     "let bText: number = \"b\";\n" +
                     "let bOk: boolean = true;\n",
             }),
+        new DifferentialCase(
+            "inference-and-templates",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let inferredString = \"hello\";\n" +
+                    "let inferredNumber = 42;\n" +
+                    "let inferredBoolean = true;\n" +
+                    "let inferredBigint = 1n;\n" +
+                    "let inferredTemplate = `hello${1}`;\n" +
+                    "let inferredUnion = true ? \"a\" : 1;\n" +
+                    "const constString = \"hello\";\n" +
+                    "const constNumber = 42;\n" +
+                    "const constBoolean = false;\n" +
+                    "const constTemplate = `hello${1}`;\n" +
+                    "const constNoSub = `plain`;\n" +
+                    "const constParenthesized = (7);\n",
+            }),
+        new DifferentialCase(
+            "blocks-and-conditional-nesting",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    ";\n" +
+                    "\"expression\";\n" +
+                    "`template${1}`;\n" +
+                    "1 + 2;\n" +
+                    "{\n" +
+                    "  let inferredBlock = \"block\";\n" +
+                    "  const inferredConst = `v${2}`;\n" +
+                    "  let blockBad: number = \"bad\";\n" +
+                    "}\n" +
+                    "if (true) {\n" +
+                    "  let thenBad: boolean = \"yes\";\n" +
+                    "  if (0) {\n" +
+                    "    const deepBad: string = 1;\n" +
+                    "  } else {\n" +
+                    "    const deepGood: string = \"ok\";\n" +
+                    "  }\n" +
+                    "} else {\n" +
+                    "  let elseBad: number = \"else\";\n" +
+                    "}\n" +
+                    "if (true ? 1 : 0) {\n" +
+                    "  let conditionalBad: bigint = 1;\n" +
+                    "}\n" +
+                    "if (\"always\") { let truthyOk: string = \"ok\"; }\n" +
+                    "if (false);\n",
+            }),
+        new DifferentialCase(
+            "unreachable-branch-error",
+            UnreachableErrorConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "if (true) {\n" +
+                    "  let thenOk: number = 1;\n" +
+                    "} else {\n" +
+                    "  let unreachableBad: number = \"bad\";\n" +
+                    "}\n" +
+                    "let after = \"ok\";\n",
+            }),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -271,6 +363,7 @@ internal static class Program
             EmitDiagnostics(lines, prefix + ".first", first, request.Root);
             Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".second", second, request.Root);
+            EmitInferredTypes(lines, prefix, checker, file);
         }
 
         return lines;
@@ -281,7 +374,8 @@ internal static class Program
         (string Id, string Source, string ExpectedToken, string? Config)[] cases =
         [
             ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null),
-            ("expression-statement", "1 + 2;\nlet x: number = 1;", "ExpressionStatement", null),
+            ("identifier-expression", "missingName;\nlet x: number = 1;", "Expression kind 'Identifier'", null),
+            ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null),
             ("export-modifier", "export let x: number = 1;", "checkGrammarModifiers", null),
             ("jsdoc-comment", "/** docs */\nlet x: number = 1;", "checkJSDocComments", null),
@@ -295,6 +389,22 @@ internal static class Program
                     "noLib": true,
                     "noUnusedLocals": true,
                     "strict": true,
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"]
+                }
+                """
+            ),
+            (
+                "no-implicit-any-inference",
+                "let inferred = 1;",
+                "noImplicitAny control-flow auto typing",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "strict": true,
+                    "noImplicitAny": true,
                     "target": "es2022"
                   },
                   "files": ["src/main.ts"]
@@ -322,7 +432,18 @@ internal static class Program
             catch (NotSupportedException exception) when (
                 exception.Message.Contains(expectedToken, StringComparison.Ordinal))
             {
-                continue;
+                try
+                {
+                    _ = checker.CheckSourceFileAndGetDiagnostics(file);
+                }
+                catch (NotSupportedException repeated) when (
+                    repeated.Message.Contains(expectedToken, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                throw new InvalidDataException(
+                    $"Boundary '{id}' did not repeat its explicit failure on retry.");
             }
 
             throw new InvalidDataException(
@@ -330,6 +451,51 @@ internal static class Program
         }
 
         return cases.Length;
+    }
+
+    private static List<VariableDeclaration> CollectInferredVariables(SourceFile file)
+    {
+        var declarations = new List<VariableDeclaration>();
+        void Visit(Node node)
+        {
+            if (node is VariableDeclaration { Type: null } declaration)
+            {
+                declarations.Add(declaration);
+            }
+
+            _ = node.ForEachChild(child =>
+            {
+                Visit(child);
+                return false;
+            });
+        }
+
+        Visit(file.AsNode());
+        return declarations;
+    }
+
+    private static void EmitInferredTypes(
+        List<string> lines,
+        string prefix,
+        CheckerApi checker,
+        SourceFile file)
+    {
+        List<VariableDeclaration> declarations = CollectInferredVariables(file);
+        EmitInt(lines, prefix + ".inferred.count", declarations.Count);
+        for (int index = 0; index < declarations.Count; index++)
+        {
+            VariableDeclaration declaration = declarations[index];
+            string item = prefix + ".inferred." + index.ToString(CultureInfo.InvariantCulture);
+            EmitInt(lines, item + ".pos", declaration.Pos());
+            EmitInt(lines, item + ".end", declaration.End());
+            Symbol symbol = declaration.Symbol
+                ?? throw new InvalidOperationException("Unannotated variable declaration has no symbol.");
+            CheckerType type = checker.GetTypeOfSymbol(symbol);
+            Emit(lines, item + ".type", checker.TypeToString(type));
+            EmitInt(lines, item + ".flags", unchecked((int)(uint)type.Flags()));
+            EmitInt(lines, item + ".objectFlags", unchecked((int)(uint)type.ObjectFlags()));
+            EmitInt(lines, item + ".kind", (byte)type.Kind());
+        }
     }
 
     private static int VerifyFailureSinkBridge(string fixtureContainer)
@@ -357,7 +523,12 @@ internal static class Program
         }
 
         Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
-        if (failures.Count != 2 || second is not { Length: 2 })
+        if (failures.Count != 2 || second is not { Length: 2 } ||
+            first.Zip(second).Any(static pair =>
+                pair.First.Code() != pair.Second.Code() ||
+                pair.First.Pos() != pair.Second.Pos() ||
+                pair.First.End() != pair.Second.End() ||
+                !string.Equals(pair.First.ToString(), pair.Second.ToString(), StringComparison.Ordinal)))
         {
             throw new InvalidDataException(
                 "Repeated source checking duplicated diagnostics or bypassed TypeChecked state.");

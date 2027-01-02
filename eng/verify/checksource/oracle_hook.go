@@ -106,6 +106,38 @@ func oracleCheckSourceEmitDiagnostic(lines *[]string, prefix string, diagnostic 
 	}
 }
 
+func oracleCheckSourceCollectInferredVariables(root *ast.Node) []*ast.Node {
+	var declarations []*ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == ast.KindVariableDeclaration && node.Type() == nil {
+			declarations = append(declarations, node)
+		}
+		return node.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
+	return declarations
+}
+
+func oracleCheckSourceEmitInferredTypes(lines *[]string, prefix string, c *Checker, file *ast.SourceFile) {
+	declarations := oracleCheckSourceCollectInferredVariables(file.AsNode())
+	oracleCheckSourceEmitInt(lines, prefix+".inferred.count", len(declarations))
+	for index, declaration := range declarations {
+		item := fmt.Sprintf("%s.inferred.%d", prefix, index)
+		oracleCheckSourceEmitInt(lines, item+".pos", declaration.Pos())
+		oracleCheckSourceEmitInt(lines, item+".end", declaration.End())
+		symbol := declaration.Symbol()
+		if symbol == nil {
+			panic("unannotated variable declaration has no symbol")
+		}
+		type_ := c.getTypeOfSymbol(symbol)
+		oracleCheckSourceEmit(lines, item+".type", c.TypeToString(type_))
+		oracleCheckSourceEmitInt(lines, item+".flags", int(uint32(type_.flags)))
+		oracleCheckSourceEmitInt(lines, item+".objectFlags", int(uint32(type_.objectFlags)))
+		oracleCheckSourceEmitInt(lines, item+".kind", int(uint8(type_.kind)))
+	}
+}
+
 // RunTSCSCheckSourceOracle obtains real checker diagnostics twice per Program
 // source file, preserving upstream Program ordering and per-file check state.
 func RunTSCSCheckSourceOracle(program Program, c *Checker, normalizeRoot string) []string {
@@ -124,6 +156,7 @@ func RunTSCSCheckSourceOracle(program Program, c *Checker, normalizeRoot string)
 		oracleCheckSourceEmitDiagnostics(&lines, prefix+".first", first, normalizeRoot)
 		second := c.GetDiagnostics(ctx, file)
 		oracleCheckSourceEmitDiagnostics(&lines, prefix+".second", second, normalizeRoot)
+		oracleCheckSourceEmitInferredTypes(&lines, prefix, c, file)
 	}
 	return lines
 }
