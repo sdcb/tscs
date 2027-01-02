@@ -1,0 +1,24 @@
+{
+  "assemblyName": "CheckerEnumsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "binder/referenceresolver.go",
+    "checker/checker.go",
+    "checker/emitresolver.go",
+    "checker/links.go",
+    "checker/types.go",
+    "core/linkstore.go",
+    "evaluator/evaluator.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
