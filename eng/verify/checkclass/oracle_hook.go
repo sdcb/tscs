@@ -170,6 +170,11 @@ func newClassOracleChecker(req classOracleCase, file *ast.SourceFile) *Checker {
 	c.compareSymbolChains = c.compareSymbolChainsWorker
 	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
 	c.markNodeAssignments = c.markNodeAssignmentsWorker
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
+	c.isStringIndexSignatureOnlyType = c.isStringIndexSignatureOnlyTypeWorker
+	c.isPrimitiveOrObjectOrEmptyType = func(t *Type) bool {
+		return t.flags&(TypeFlagsPrimitive|TypeFlagsNonPrimitive) != 0 || c.IsEmptyAnonymousObjectType(t)
+	}
 	resolver := c.createNameResolver()
 	resolver.OnFailedToResolveSymbol = func(location *ast.Node, name string, meaning ast.SymbolFlags, message *diagnostics.Message) {
 		_ = meaning
@@ -499,6 +504,15 @@ func classOracleExecute(c *Checker, file *ast.SourceFile, node *ast.Node, operat
 		return c.checkGrammarClassDeclarationHeritageClauses(node, file), true, nil
 	case "property":
 		c.checkPropertyDeclaration(node)
+		return false, false, nil
+	case "method":
+		c.checkMethodDeclaration(node)
+		return false, false, nil
+	case "constructor":
+		c.checkConstructorDeclaration(node)
+		return false, false, nil
+	case "accessor":
+		c.checkAccessorDeclaration(node)
 		return false, false, nil
 	case "observeClass":
 		c.checkClassLikeDeclaration(node)

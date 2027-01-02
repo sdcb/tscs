@@ -25,9 +25,8 @@ in `.reference/TypeScript/tsc/internal/checker/checker.go` and
   `noImplicitOverride`, index-signature constraints, duplicate index
   signatures, and strict property initialization.
 - `CheckClassDeclaration` adds class-name/container grammar, class/property
-  source checks, basic constructor signature/parameter annotation and implicit
-  any checks for single constructors, definite-assignment and ambient grammar,
-  property initializer checks, and property duplicate type/modifier checks.
+  source checks, definite-assignment and ambient grammar, property initializer
+  checks, and property duplicate type/modifier checks.
 - `CheckPropertyDeclaration` resolves annotated or inferred property types,
   runs the upstream type-operator grammar checks reached from
   `checkVariableLikeDeclaration` (including `unique symbol` and `readonly`
@@ -36,6 +35,18 @@ in `.reference/TypeScript/tsc/internal/checker/checker.go` and
   `unique symbol` properties use the cached unique-symbol type owned by their
   declaring symbol; invalid placements resolve to the shared `symbol` type
   after emitting the Go grammar diagnostic.
+- `CheckMethodDeclaration`, `CheckConstructorDeclaration`, and
+  `CheckAccessorDeclaration` port the upstream method, constructor, and accessor
+  declaration checks. They reuse the shared grammar checks, signature/parameter
+  checks, return expression and all-code-paths checks, and symbol/signature
+  implementations while adding class-aware signature preparation for
+  constructor parameter properties, class-aware overload compatibility, and
+  accessor getter/setter pairing and type resolution.
+- Class member bodies traverse block, empty, expression, return, if, and
+  variable statements through the shared statement/expression entries; return
+  statements in method, constructor, and accessor containers use the shared
+  return-expression, unwrap, and reachability helpers with class-aware return
+  type resolution.
 
 The instance/static structural checks in this slice use resolved named members,
 their instantiated property types, and explicit index signatures. Primitive,
@@ -54,22 +65,25 @@ of returning a placeholder result:
 - merged class/interface/namespace declarations;
 - class type-parameter constraints/defaults/variance annotations, type-argument
   constraints, and type-variable mixin base constructors;
-- constructor overload/implementation matching, parameter properties (whose
-  parameter symbols require signature resolution outside the current
-  `Checker/Signatures` slice), parameter binding patterns/initializers, untyped
-  rest parameters, and constructor type-parameter constraints/defaults;
+- async and generator class methods/accessors, decorators on class members,
+  binding-pattern parameters, parameter decorators, and JSDoc member checks;
 - JavaScript class checking and JavaScript class type-reference argument
   filling;
 - computed property/member declaration type resolution, late-bound computed
   static members, and computed property initialization flow for non-literal
   names;
-- class member source checking other than property declarations, index
-  signatures, semicolon elements, and empty constructor bodies; full
-  constructor/method/accessor/static-block body checking belongs to the later
-  `Checker/SourceChecking` integration;
-- constructor bodies containing statements, conditional control flow during
-  property initialization, and control-flow inference for unannotated static
-  fields in static blocks;
+- class static blocks and body statements other than block, empty, expression,
+  return, if, and variable statements; conditional control flow during property
+  initialization and control-flow inference for unannotated static fields in
+  static blocks;
+- `this` and `super` expressions in class-member bodies (including super-call
+  placement after body traversal), calls, `new` expressions, and other
+  expression families outside the shared `Checker/Expressions` slice;
+- auto-accessor property type resolution, function and constructor type
+  annotations in member signatures that require outer type-parameter caching,
+  and generator or async member return-type analysis;
+- class or interface return expression elaboration that requires relation
+  branches outside the shared primitive/object relation slice;
 - alias, qualified, property-access, and other unsupported base-class or
   heritage entity-name expressions;
 - function and constructor type annotations whose anonymous object types

@@ -31,17 +31,30 @@ Covered behavior:
   single/multiple missing-property diagnostic chains;
 - strict property initialization and simple constructor data-flow assignments,
   index-signature constraints, and duplicate index signatures.
+- method declarations: signatures, parameters, returns, abstract methods,
+  overloads, duplicate implementations, modifier agreement, computed-name
+  grammar, and implicit-any diagnostics;
+- constructor declarations: signatures, parameter properties (including
+  generic classes), overloads, multiple implementations, derived super-call
+  requirements, extends-null handling, initializer/optional grammar, and simple
+  statement bodies;
+- accessor declarations: grammar, getter/setter pairing, abstract and
+  accessibility agreement, getter return paths, getter/setter type resolution,
+  computed names, and simple statement bodies;
+- class-member assignability through anonymous function/method types and
+  class-aware overload signature compatibility used by method overrides and
+  abstract method implementations.
 
 Explicit boundaries, checked directly in C#, are decorators, JSDoc, class-level
 generic constraints/defaults/variance, merged class declarations, mixin base type
-variables, constructor overload/implementation matching, constructor
-parameter properties, static-block property inference, computed property/member
-declarations, constructor bodies with statements, conditional constructor
-property flow, function/constructor type annotations, and non-property member
-source checking. The verifier also checks that valid static readonly properties
-receive distinct cached unique-symbol types with canonical declaration symbols
-and upstream symbol-ID names, while invalid properties use the shared `symbol`
-type.
+variables, static-block property inference, computed property declarations,
+conditional constructor property flow, function/constructor type annotations,
+`this`/`super` and `new` expressions in member bodies, binding-pattern
+parameters, generator/async class members, and body statements other than block,
+empty, expression, return, if, and variable statements.
+The verifier also checks that valid static readonly properties receive distinct
+cached unique-symbol types with canonical declaration symbols and upstream
+symbol-ID names, while invalid properties use the shared `symbol` type.
 The class entry points are ready for the later Checker/SourceChecking dispatch
 to invoke; this verifier calls them directly.
 

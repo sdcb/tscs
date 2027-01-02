@@ -12,8 +12,8 @@
 // real Grammar, Symbols, Signatures, Expressions, Flow, Relations, and TypeNodes
 // implementations. Property type-operator source checks preserve the upstream
 // grammar-before-resolution order for unique-symbol and readonly diagnostics.
-// Constructor/body/member source traversal beyond properties remains an explicit
-// boundary for the later SourceChecking integration.
+// Method, constructor, and accessor declaration checking lives in
+// Checker.ClassMembers.cs and is dispatched from the class-member loop here.
 
 using System;
 using System.Collections.Generic;
@@ -121,16 +121,13 @@ internal partial class Checker
             throw UnsupportedClassCheckingFeature("merged class/interface/namespace declaration checking");
         }
 
-        if (HasConstructorParameterPropertyForClassChecking(node))
+        Node[] membersForSignatures = NodeAccessors.Members(node) ?? [];
+        for (int index = 0; index < membersForSignatures.Length; index++)
         {
-            throw UnsupportedClassCheckingFeature(
-                "constructor parameter properties (parameter-property signature resolution)");
-        }
-
-        if (HasUnsupportedConstructorOverloadShapeForClassChecking(node))
-        {
-            throw UnsupportedClassCheckingFeature(
-                "constructor overload and implementation matching");
+            if (membersForSignatures[index].Kind == Kind.Constructor)
+            {
+                EnsureClassSignatureForClassChecking(membersForSignatures[index]);
+            }
         }
 
         Type classType = GetDeclaredTypeOfClass(symbol);
@@ -351,49 +348,7 @@ internal partial class Checker
         }
     }
 
-    private static bool HasConstructorParameterPropertyForClassChecking(Node classLike)
-    {
-        Node[] members = NodeAccessors.Members(classLike) ?? [];
-        for (int index = 0; index < members.Length; index++)
-        {
-            Node member = members[index];
-            if (member.Kind != Kind.Constructor)
-            {
-                continue;
-            }
-
-            Node[] parameters = NodeAccessors.Parameters(member) ?? [];
-            for (int parameterIndex = 0; parameterIndex < parameters.Length; parameterIndex++)
-            {
-                if (BinderApi.IsParameterPropertyDeclaration(parameters[parameterIndex], member))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HasUnsupportedConstructorOverloadShapeForClassChecking(Node classLike)
-    {
-        Node[] members = NodeAccessors.Members(classLike) ?? [];
-        int constructorCount = 0;
-        Node? constructor = null;
-        for (int index = 0; index < members.Length; index++)
-        {
-            if (members[index].Kind == Kind.Constructor)
-            {
-                constructorCount++;
-                constructor = members[index];
-            }
-        }
-
-        return constructorCount > 1 ||
-               (constructor is not null && !BinderApi.NodeIsPresent(NodeAccessors.Body(constructor)));
-    }
-
-    /// <summary>Limits source checking inside class declarations to the property-member slice.</summary>
+    /// <summary>Ports upstream <c>checkSourceElements(node.Members())</c> for supported class members.</summary>
     private void CheckClassMembersForClassChecking(Node[]? members)
     {
         if (members is null)
@@ -415,23 +370,14 @@ internal partial class Checker
                     CheckClassIndexSignatureDeclaration(member);
                     break;
                 case Kind.Constructor:
-                    _ = CheckGrammarFunctionLikeDeclaration(member);
-                    if (!CheckGrammarConstructorTypeParameters((ConstructorDeclaration)member))
-                    {
-                        _ = CheckGrammarConstructorTypeAnnotation((ConstructorDeclaration)member);
-                    }
-
-                    CheckConstructorSignatureSourceForClassChecking((ConstructorDeclaration)member);
-
-                    Node? body = NodeAccessors.Body(member);
-                    if (body is not null &&
-                        BinderApi.NodeIsPresent(body) &&
-                        NodeAccessors.Statements(body) is { Length: > 0 })
-                    {
-                        throw UnsupportedClassCheckingFeature(
-                            "constructor body source checking");
-                    }
-
+                    CheckConstructorDeclaration(member);
+                    break;
+                case Kind.MethodDeclaration:
+                    CheckMethodDeclaration(member);
+                    break;
+                case Kind.GetAccessor:
+                case Kind.SetAccessor:
+                    CheckAccessorDeclaration(member);
                     break;
                 default:
                     throw UnsupportedClassCheckingFeature(
@@ -459,91 +405,6 @@ internal partial class Checker
             _ = Error(
                 node,
                 DiagnosticMessages.IndexSignatureWhichLacksTypeAnnotationImplicitlyHasAnAnyType);
-        }
-    }
-
-    private void CheckConstructorSignatureSourceForClassChecking(ConstructorDeclaration declaration)
-    {
-        Node[] typeParameters = NodeAccessors.TypeParameters(declaration) ?? [];
-        for (int index = 0; index < typeParameters.Length; index++)
-        {
-            if (typeParameters[index] is TypeParameterDeclaration typeParameter &&
-                (typeParameter.Constraint is not null || typeParameter.DefaultType is not null))
-            {
-                throw UnsupportedClassCheckingFeature(
-                    "constructor type-parameter constraints and defaults");
-            }
-        }
-
-        Node[] parameters = NodeAccessors.Parameters(declaration) ?? [];
-        for (int index = 0; index < parameters.Length; index++)
-        {
-            Node parameter = parameters[index];
-            Node? parameterName = NodeAccessors.Name(parameter);
-            if (parameterName is null || AstApi.IsBindingPattern(parameterName))
-            {
-                throw UnsupportedClassCheckingFeature(
-                    "constructor parameter binding patterns and initializers");
-            }
-
-            if (NodeAccessors.Initializer(parameter) is not null)
-            {
-                throw UnsupportedClassCheckingFeature(
-                    "constructor parameter initializer source checking");
-            }
-
-            Symbol? parameterSymbol = GetSymbolOfDeclaration(parameter);
-            Node? typeNode = NodeAccessors.Type(parameter);
-            if (typeNode is not null)
-            {
-                PrepareClassCheckingTypeNode(typeNode);
-                Type type = GetTypeFromTypeNodeForClassChecking(typeNode);
-                if (parameterSymbol is not null)
-                {
-                    ValueSymbolLinks.Get(parameterSymbol).ResolvedType = AddOptionalityEx(
-                        type,
-                        isProperty: false,
-                        IsOptionalDeclaration(parameter));
-                }
-            }
-            else
-            {
-                if (IsRestParameter(parameter))
-                {
-                    throw UnsupportedClassCheckingFeature(
-                        "untyped constructor rest parameter checking");
-                }
-
-                string parameterNameText = BinderApi.DeclarationNameToString(parameterName);
-                if (NoImplicitAny)
-                {
-                    _ = Error(
-                        parameter,
-                        DiagnosticMessages.Parameter0ImplicitlyHasAn1Type,
-                        parameterNameText,
-                        "any");
-                }
-                else
-                {
-                    _ = AddSuggestionDiagnostic(NewDiagnosticForNode(
-                        parameter,
-                        DiagnosticMessages.Parameter0ImplicitlyHasAn1TypeButABetterTypeMayBeInferredFromUsage,
-                        parameterNameText,
-                        "any"));
-                }
-
-                if (parameterSymbol is not null)
-                {
-                    ValueSymbolLinks.Get(parameterSymbol).ResolvedType =
-                        RequireInitializedType(AnyType, nameof(AnyType));
-                }
-            }
-        }
-
-        if (NodeAccessors.Type(declaration) is { } returnTypeNode)
-        {
-            PrepareClassCheckingTypeNode(returnTypeNode);
-            _ = GetTypeFromTypeNodeForClassChecking(returnTypeNode);
         }
     }
 

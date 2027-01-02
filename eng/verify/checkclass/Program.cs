@@ -200,6 +200,66 @@ internal static class Program
             new("container.function", "function f() { class C {} }", "class", K(Kind.ClassDeclaration)),
             new("container.arrow", "const f = () => { class C {} };", "class", K(Kind.ClassDeclaration)),
             new("container.typedArrow", "const f = (x: string) => { class C {} };", "class", K(Kind.ClassDeclaration)),
+
+            new("method.validReturn", "class C { m(): number { return 1; } }", "method", K(Kind.MethodDeclaration)),
+            new("method.returnMismatch", "class C { m(): string { return 42; } }", "method", K(Kind.MethodDeclaration)),
+            new("method.missingReturn", "class C { m(): string {} }", "method", K(Kind.MethodDeclaration)),
+            new("method.validVoid", "class C { m(): void {} }", "method", K(Kind.MethodDeclaration)),
+            new("method.abstractWithBody", "abstract class C { abstract m(): void {} }", "method", K(Kind.MethodDeclaration)),
+            new("method.abstractWithoutBody", "abstract class C { abstract m(): void; }", "method", K(Kind.MethodDeclaration)),
+            new("method.overloads", "class C { m(x: string): string; m(x: string): string { return x; } }", "class", K(Kind.ClassDeclaration)),
+            new("method.overloadMissingImpl", "class C { m(x: string): string; }", "class", K(Kind.ClassDeclaration)),
+            new("method.overloadModifiers", "class C { private m(x: string): string; m(x: string): string { return x; } }", "class", K(Kind.ClassDeclaration)),
+            new("method.overloadIncompatible", "class C { m(x: string): string; m(x: number): string { return \"\"; } }", "class", K(Kind.ClassDeclaration)),
+            new("method.duplicateImplementation", "class C { m(): number { return 1; } m(): number { return 1; } }", "class", K(Kind.ClassDeclaration)),
+            new("method.untypedParamNoImplicit", "class C { m(x): void {} }", "method", K(Kind.MethodDeclaration), NoImplicitAny: true),
+            new("method.untypedParamSuggestion", "class C { m(x): void {} }", "method", K(Kind.MethodDeclaration)),
+            new("method.overloadFlags", "class C { private m(): void; m(): void {} }", "class", K(Kind.ClassDeclaration)),
+            new("method.ifStatementBody", "class C { m(b: boolean): void { if (b) {} } }", "method", K(Kind.MethodDeclaration)),
+            new("method.privateName", "class C { #m(): number { return 1; } }", "method", K(Kind.MethodDeclaration)),
+
+            new("ctor.valid", "class C { constructor(x: number) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.empty", "class C { constructor() {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.typeParams", "class C { constructor<T>() {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.returnAnnotation", "class C { constructor(): void {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.untypedNoImplicit", "class C { constructor(a) {} }", "constructor", K(Kind.Constructor), NoImplicitAny: true),
+            new("ctor.untypedSuggestion", "class C { constructor(a) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.parameterProperty", "class C { constructor(public value: number) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.parameterPropertyGeneric", "class Wrapper<T> { constructor(public value: T) {} }", "class", K(Kind.ClassDeclaration)),
+            new("ctor.parameterPropertyOverloadOnly", "class C { constructor(public x: number); }", "class", K(Kind.ClassDeclaration)),
+            new("ctor.parameterPropertyConstructorName", "class C { constructor(public constructor: number) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.overloads", "class C { constructor(x: string); constructor(x: number); constructor(x: any) {} }", "class", K(Kind.ClassDeclaration)),
+            new("ctor.overloadMissingImpl", "class C { constructor(x: string); }", "class", K(Kind.ClassDeclaration)),
+            new("ctor.multipleImplementations", "class C { constructor() {} constructor() {} }", "class", K(Kind.ClassDeclaration)),
+            new("ctor.derivedMissingSuper", "class A {} class B extends A { constructor() {} }", "constructor", K(Kind.Constructor), NodeIndex: 0),
+            new("ctor.extendsNullNoSuper", "class C extends null { constructor() {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.parameterInitializer", "class C { constructor(x: number = 1) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.optionalParameter", "class C { constructor(x?: number) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.optionalBeforeRequired", "class C { constructor(a?: number, b: number) {} }", "constructor", K(Kind.Constructor)),
+            new("ctor.ifStatementBody", "class C { constructor(b: boolean) { if (b) {} } }", "constructor", K(Kind.Constructor)),
+
+            new("accessor.getterValid", "class C { get x(): number { return 1; } }", "accessor", K(Kind.GetAccessor)),
+            new("accessor.getterMismatch", "class C { get x(): string { return 42; } }", "accessor", K(Kind.GetAccessor)),
+            new("accessor.getterNoReturn", "class C { get x(): number {} }", "accessor", K(Kind.GetAccessor)),
+            new("accessor.setterValid", "class C { set x(v: number) {} }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.setterReturnVoid", "class C { set x(v: number) { return; } }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.setterReturnValue", "class C { set x(v: number) { return 1; } }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.constructorGetter", "class C { get constructor(): number { return 1; } }", "accessor", K(Kind.GetAccessor)),
+            new("accessor.constructorSetter", "class C { set constructor(v: number) {} }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.getterParams", "class C { get x(v: number): number { return 1; } }", "accessor", K(Kind.GetAccessor)),
+            new("accessor.setterNoParams", "class C { set x() {} }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.setterReturnType", "class C { set x(v: number): void {} }", "accessor", K(Kind.SetAccessor)),
+            new("accessor.pairValid", "class C { get x(): number { return 1; } set x(v: number) {} }", "class", K(Kind.ClassDeclaration)),
+            new("accessor.pairAbstractMismatch", "abstract class C { abstract get x(): number; set x(v: number) {} }", "class", K(Kind.ClassDeclaration)),
+            new("accessor.pairAccessibility", "class C { protected get x(): number { return 1; } set x(v: number) {} }", "class", K(Kind.ClassDeclaration)),
+            new("accessor.getterAnnotationFromSetter", "class C { get x() { return 1; } set x(v: number) {} }", "class", K(Kind.ClassDeclaration)),
+            new("accessor.setterUntypedNoImplicit", "class C { set x(v) {} }", "accessor", K(Kind.SetAccessor), NoImplicitAny: true),
+
+            new("smoke.abstractHierarchy", "abstract class Base { abstract run(): void; } class Ready extends Base { run(): void {} }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("smoke.methodOverrideValid", "class Base { value(): number { return 1; } } class Child extends Base { value(): number { return 2; } }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("smoke.methodOverrideMismatch", "class Base { value(): number { return 1; } } class Child extends Base { value(): string { return \"x\"; } }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("smoke.classMultipleErrors", "class Broken { count: number = \"bad\"; label(): string { return 42; } }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolProperty", "class C { static readonly x: unique symbol; }", "class", K(Kind.ClassDeclaration)),
         ];
     }
 
@@ -313,6 +373,9 @@ internal static class Program
         checker.GlobalESSymbolType = any;
         checker.AnyFunctionType = any;
         checker.EmptyObjectType = any;
+        checker.AnyArrayType = any;
+        checker.AutoArrayType = any;
+        checker.AnyReadonlyArrayType = any;
         checker.GlobalESSymbolConstructorTypeSymbol = null;
         checker.AnyBaseTypeIndexInfo = IndexInfo.NewIndexInfo(
             checker.StringType ?? throw new InvalidOperationException("StringType not initialized."),
@@ -355,6 +418,15 @@ internal static class Program
                 return (checker.CheckGrammarClassDeclarationHeritageClauses(node, file), observations);
             case "property":
                 checker.CheckPropertyDeclaration(node);
+                return (null, observations);
+            case "method":
+                checker.CheckMethodDeclaration(node);
+                return (null, observations);
+            case "constructor":
+                checker.CheckConstructorDeclaration(node);
+                return (null, observations);
+            case "accessor":
+                checker.CheckAccessorDeclaration(node);
                 return (null, observations);
             case "observeClass":
                 checker.CheckClassLikeDeclaration(node);
@@ -473,9 +545,13 @@ internal static class Program
         int count = 0;
         ExpectUnsupported("decorators", "@dec class C {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
-        ExpectUnsupported("method source checking", "class C { m(): string { return \"\"; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
+        ExpectUnsupported("method decorator", "class C { @dec m(): void {} }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
-        ExpectUnsupported("constructor body statements", "class C { x: string; constructor() { this.x = \"a\"; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
+        ExpectUnsupported("constructor this expression", "class C { x: string; constructor() { this.x = \"a\"; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
+        count++;
+        ExpectUnsupported("method body throw statement", "class C { m(): void { throw 1; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
+        count++;
+        ExpectUnsupported("generator method", "class C { *m(): Iterable<number> { yield 1; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
         ExpectUnsupported("computed property type", "declare const k: string; class C { [k]: string; }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
@@ -489,13 +565,9 @@ internal static class Program
         count++;
         ExpectUnsupported("constructor branch flow", "class C { x: string; constructor(b: boolean) { if (b) { this.x = \"ok\"; } } }", (checker, _, node) => checker.CheckClassLikeDeclaration(node), strictNullChecks: true, strictPropertyInitialization: true);
         count++;
-        ExpectUnsupported("constructor parameter property", "class C { constructor(public x: string) {} }", (checker, _, node) => checker.CheckClassLikeDeclaration(node));
+        ExpectUnsupported("constructor parameter binding pattern", "class C { constructor(public {x}: {x: number}) {} }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
         ExpectUnsupported("computed class member", "class C { override [foo()]: string; }", (checker, _, node) => checker.CheckClassLikeDeclaration(node));
-        count++;
-        ExpectUnsupported("constructor overloads", "class C { constructor(x: string); constructor(x: any) {} }", (checker, _, node) => checker.CheckClassLikeDeclaration(node));
-        count++;
-        ExpectUnsupported("constructor overload without implementation", "class C { constructor(x: string); }", (checker, _, node) => checker.CheckClassLikeDeclaration(node));
         count++;
         ExpectUnsupported("callable interface relation", "interface I { (): void; } class C implements I {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;

@@ -11,7 +11,9 @@
 // the shared type/symbol link stores, resolves base constructors and base types
 // in upstream order, and preserves reference and prototype identity. Only the
 // explicitly documented class-checking subset is hooked into existing slices;
-// unsupported constraints, JS paths, and deferred types fail explicitly.
+// accessor symbol types and anonymous function/method comparison reuse the
+// shared signature relations with class-aware type comparisons. Unsupported
+// constraints, JS paths, and deferred types fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -1594,6 +1596,11 @@ internal partial class Checker
 
         if (!IsClassOrInterfaceObjectType(source) && !IsClassOrInterfaceObjectType(target))
         {
+            if (TryCompareCallableTypesForClassChecking(source, target) is { } callableResult)
+            {
+                return callableResult;
+            }
+
             return IsTypeAssignableTo(source, target);
         }
 
@@ -1661,6 +1668,70 @@ internal partial class Checker
             IndexInfo? sourceInfo = GetApplicableIndexInfo(source, targetInfo.KeyTypeData);
             if (sourceInfo?.ValueTypeData is null ||
                 !IsTypeAssignableToForClassChecking(sourceInfo.ValueTypeData, targetInfo.ValueTypeData))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Compares anonymous function or method types through the shared signature
+    /// relation with class-aware parameter and return type comparisons.
+    /// </summary>
+    private bool? TryCompareCallableTypesForClassChecking(Type source, Type target)
+    {
+        if ((source.Flags() & TypeFlags.Object) == 0 ||
+            (target.Flags() & TypeFlags.Object) == 0 ||
+            (source.ObjectFlags() & ObjectFlags.Anonymous) == 0 ||
+            (target.ObjectFlags() & ObjectFlags.Anonymous) == 0)
+        {
+            return null;
+        }
+
+        Symbol? sourceSymbol = source.SymbolValue;
+        Symbol? targetSymbol = target.SymbolValue;
+        if ((sourceSymbol is not null &&
+             (sourceSymbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) == 0) ||
+            (targetSymbol is not null &&
+             (targetSymbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) == 0))
+        {
+            return null;
+        }
+
+        EnsureStructuredTypeReadyForRelation(source);
+        EnsureStructuredTypeReadyForRelation(target);
+        Signature[] sourceSignatures = GetSignaturesOfType(source, SignatureKind.Call) ?? [];
+        Signature[] targetSignatures = GetSignaturesOfType(target, SignatureKind.Call) ?? [];
+        if (sourceSignatures.Length == 0 || targetSignatures.Length == 0)
+        {
+            return null;
+        }
+
+        for (int targetIndex = 0; targetIndex < targetSignatures.Length; targetIndex++)
+        {
+            bool matched = false;
+            for (int sourceIndex = 0; sourceIndex < sourceSignatures.Length; sourceIndex++)
+            {
+                if (CompareSignaturesRelated(
+                        sourceSignatures[sourceIndex],
+                        targetSignatures[targetIndex],
+                        SignatureCheckMode.None,
+                        reportErrors: false,
+                        errorReporter: null,
+                        compareTypes: (left, right, _) =>
+                            IsTypeAssignableToForClassChecking(left, right)
+                                ? Ternary.True
+                                : Ternary.False,
+                        reportUnreliableMarkers: null) != Ternary.False)
+                {
+                    matched = true;
+                    break;
+                }
+            }
+
+            if (!matched)
             {
                 return false;
             }
@@ -1771,6 +1842,19 @@ internal partial class Checker
         if (declaration is { Kind: Kind.PropertyDeclaration })
         {
             _ = GetClassPropertyType(declaration);
+        }
+        else if (declaration is { Kind: Kind.GetAccessor or Kind.SetAccessor } ||
+                 (declaration is null && (symbol.Flags() & SymbolFlags.Accessor) != 0))
+        {
+            return GetTypeOfAccessorsForClassChecking(symbol);
+        }
+        else if (declaration is ParameterDeclaration parameter &&
+                 (symbol.Flags() & SymbolFlags.Property) != 0 &&
+                 NodeAccessors.Type(parameter) is null &&
+                 ValueSymbolLinks.Get(symbol).ResolvedType is null)
+        {
+            ValueSymbolLinks.Get(symbol).ResolvedType =
+                RequireInitializedType(AnyType, nameof(AnyType));
         }
 
         return GetTypeOfSymbol(symbol);
