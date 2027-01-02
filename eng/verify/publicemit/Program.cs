@@ -58,9 +58,14 @@ internal static class Program
 
             IReadOnlyList<OracleResult> oracleResults = RunOracle(temporaryDirectory, requests);
             int totalBytes = 0;
+            int emittedFiles = 0;
             for (int index = 0; index < successCases.Count; index++)
             {
                 totalBytes += CompareSuccess(successCases[index], localSuccesses[index], oracleResults[index]);
+                if (localSuccesses[index].Outcome == SourceEmitOutcome.Emitted)
+                {
+                    emittedFiles++;
+                }
             }
 
             int diagnosticCount = 0;
@@ -83,7 +88,8 @@ internal static class Program
             int contractChecks = RunArgumentContractChecks(repositoryRoot);
 
             Console.WriteLine(
-                $"PASS {successCases.Count} real Go Program.Emit UTF-8 byte differentials ({totalBytes} bytes), " +
+                $"PASS {successCases.Count} real Go Program.Emit result differentials " +
+                $"({emittedFiles} emitted files, {successCases.Count - emittedFiles} filtered no-output, {totalBytes} bytes), " +
                 $"{errorCases.Count} NoEmitOnError parse-error boundaries ({diagnosticCount} UTF-8 diagnostics), " +
                 $"{unsupportedChecks} explicit unsupported-path checks, and {contractChecks} API contract checks.");
             return 0;
@@ -229,7 +235,12 @@ internal static class Program
                 "/src/types.ts",
                 "type Only = { value: string };\ninterface Shape { value: string }\n",
                 default),
-            new SuccessCase("empty-source", "/src/empty.ts", string.Empty, default),
+            new SuccessCase(
+                "ordinary-empty-file",
+                "/src/ordinary-empty.ts",
+                string.Empty,
+                default,
+                SourceEmitOutcome.Emitted),
             new SuccessCase(
                 "export-module",
                 "/src/export.ts",
@@ -269,6 +280,18 @@ internal static class Program
                 "/src/runtime-parameter.ts",
                 runtimeParameterPropertyVerbatim,
                 new SourceEmitOptions(verbatimModuleSyntax: true)),
+            new SuccessCase(
+                "declaration-ts-filtered",
+                "/src/ambient.d.ts",
+                "declare const value: number;\n",
+                default,
+                SourceEmitOutcome.NoOutput),
+            new SuccessCase(
+                "declaration-mts-filtered",
+                "/src/ambient.d.mts",
+                "declare const value: number;\n",
+                default,
+                SourceEmitOutcome.NoOutput),
         ];
     }
 
@@ -288,13 +311,24 @@ internal static class Program
                 "const 前缀 = \"你好\";\nconst broken = \"unterminated 文本;\n",
                 ExpectedCode: 1002,
                 ExpectedRange: (61, 61)),
+            new ParseErrorCase(
+                "error-declaration",
+                "/src/broken.d.ts",
+                "declare const 名称: string = ;\n",
+                ExpectedCode: 1109,
+                ExpectedRange: (31, 32)),
         ];
     }
 
     private static LocalOutcome RunPublic(string text, string fileName, SourceEmitOptions options)
     {
         SourceEmitResult result = SourceEmitter.EmitSourceFile(text, fileName, options);
-        return new LocalOutcome(result.Succeeded, result.JavaScript, result.Diagnostics);
+        return new LocalOutcome(
+            result.Outcome,
+            result.Succeeded,
+            result.JavaScript,
+            result.OutputFileName,
+            result.Diagnostics);
     }
 
     private static OracleRequest ToOracleRequest(SuccessCase successCase, bool noEmitOnError)
@@ -326,26 +360,55 @@ internal static class Program
         LocalOutcome local,
         OracleResult oracle)
     {
-        Require(local.Succeeded, $"Success case {successCase.Name} reported failure.");
-        string javaScript = local.JavaScript
-            ?? throw new InvalidOperationException($"Success case {successCase.Name} returned null JavaScript.");
+        Require(local.Outcome == successCase.ExpectedOutcome,
+            $"Outcome mismatch for {successCase.Name}: local={local.Outcome}, expected={successCase.ExpectedOutcome}.");
+        bool emits = successCase.ExpectedOutcome == SourceEmitOutcome.Emitted;
+        Require(local.Succeeded == emits,
+            $"Succeeded contract mismatch for {successCase.Name}: Succeeded={local.Succeeded}, outcome={local.Outcome}.");
         Require(local.Diagnostics.Count == 0, $"Success case {successCase.Name} returned diagnostics.");
         Require(!oracle.Skipped, $"Go unexpectedly skipped success case {successCase.Name}.");
         Require(oracle.Diagnostics.Count == 0,
             $"Go unexpectedly reported diagnostics for success case {successCase.Name}.");
-        Require(oracle.Files.Count == 1,
-            $"Go emitted {oracle.Files.Count} files for success case {successCase.Name}.");
-        Require(oracle.EmittedFiles.Count == 1 && oracle.EmittedFiles[0] == oracle.Files[0].Name,
-            $"Go emitted-file metadata mismatch for success case {successCase.Name}.");
-
-        byte[] localBytes = Encoding.UTF8.GetBytes(javaScript);
-        byte[] oracleBytes = Convert.FromHexString(oracle.Files[0].TextHex);
-        if (!localBytes.AsSpan().SequenceEqual(oracleBytes))
+        int localOutputCount = emits ? 1 : 0;
+        if (emits)
         {
-            throw new InvalidOperationException(BuildByteMismatch(successCase.Name, localBytes, oracleBytes));
+            Require(local.JavaScript is not null && local.OutputFileName is not null,
+                $"Emitted case {successCase.Name} did not expose both JavaScript and OutputFileName.");
+        }
+        else
+        {
+            Require(local.JavaScript is null && local.OutputFileName is null,
+                $"Filtered no-output case {successCase.Name} exposed an output value or file name.");
         }
 
-        return oracleBytes.Length;
+        Require(localOutputCount == oracle.Files.Count,
+            $"Output file count mismatch for {successCase.Name}: local={localOutputCount}, go={oracle.Files.Count}.");
+        Require(localOutputCount == oracle.EmittedFiles.Count,
+            $"Go EmittedFiles count mismatch for {successCase.Name}: goFiles={oracle.Files.Count}, " +
+            $"goEmittedFiles={oracle.EmittedFiles.Count}.");
+
+        int totalBytes = 0;
+        for (int index = 0; index < oracle.Files.Count; index++)
+        {
+            OracleOutput oracleFile = oracle.Files[index];
+            Require(string.Equals(local.OutputFileName, oracleFile.Name, StringComparison.Ordinal),
+                $"Output path mismatch for {successCase.Name}: local='{local.OutputFileName}', go='{oracleFile.Name}'.");
+            Require(string.Equals(oracle.EmittedFiles[index], oracleFile.Name, StringComparison.Ordinal),
+                $"Go emitted-file path mismatch for {successCase.Name}: callback='{oracleFile.Name}', " +
+                $"result='{oracle.EmittedFiles[index]}'.");
+
+            byte[] localBytes = Encoding.UTF8.GetBytes(local.JavaScript!);
+            byte[] oracleBytes = Convert.FromHexString(oracleFile.TextHex);
+            if (!localBytes.AsSpan().SequenceEqual(oracleBytes))
+            {
+                throw new InvalidOperationException(
+                    BuildByteMismatch($"{successCase.Name} '{oracleFile.Name}'", localBytes, oracleBytes));
+            }
+
+            totalBytes += oracleBytes.Length;
+        }
+
+        return totalBytes;
     }
 
     private static int CompareParseError(
@@ -353,8 +416,11 @@ internal static class Program
         LocalOutcome local,
         OracleResult oracle)
     {
+        Require(local.Outcome == SourceEmitOutcome.Failed,
+            $"Parse-error case {errorCase.Name} had outcome {local.Outcome} instead of Failed.");
         Require(!local.Succeeded, $"Parse-error case {errorCase.Name} unexpectedly succeeded.");
         Require(local.JavaScript is null, $"Parse-error case {errorCase.Name} returned JavaScript output.");
+        Require(local.OutputFileName is null, $"Parse-error case {errorCase.Name} returned an output file name.");
         Require(local.Diagnostics.Count > 0, $"Parse-error case {errorCase.Name} returned no diagnostics.");
         Require(oracle.Skipped, $"Go NoEmitOnError did not skip parse-error case {errorCase.Name}.");
         Require(oracle.Files.Count == 0 && oracle.EmittedFiles.Count == 0,
@@ -507,30 +573,20 @@ internal static class Program
                 "class C { accessor value: number = 1; }\n",
                 "Auto-accessor"),
             (
-                "declaration-file",
-                "/src/ambient.d.ts",
-                "declare const value: number;\n",
-                "non-declaration .ts and .mts"),
-            (
-                "declaration-mts-file",
-                "/src/ambient.d.mts",
-                "declare const value: number;\n",
-                "non-declaration .ts and .mts"),
-            (
                 "tsx-extension",
                 "/src/view.tsx",
                 "const view = <div />;\n",
-                "non-declaration .ts and .mts"),
+                ".ts and .mts"),
             (
                 "cts-extension",
                 "/src/module.cts",
                 "const value: number = 1;\n",
-                "non-declaration .ts and .mts"),
+                ".ts and .mts"),
             (
                 "javascript-extension",
                 "/src/plain.js",
                 "const value = 1;\n",
-                "non-declaration .ts and .mts"),
+                ".ts and .mts"),
         ];
 
         foreach ((string name, string fileName, string text, string expectedMessage) in cases)
@@ -580,13 +636,16 @@ internal static class Program
         string sourcePath = Path.Combine(noWriteRoot, "main.ts");
         string normalizedSourcePath = sourcePath.Replace('\\', '/');
         string outputPath = Path.ChangeExtension(sourcePath, ".js");
+        string normalizedOutputPath = outputPath.Replace('\\', '/');
         Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
             "No-write verification directory unexpectedly existed before emit.");
 
         SourceEmitResult success = SourceEmitter.EmitSourceFile(
             "const 值: number = 1;\nconsole.log(值);\n",
             normalizedSourcePath);
-        Require(success.Succeeded && success.JavaScript is not null && success.Diagnostics.Count == 0,
+        Require(success.Outcome == SourceEmitOutcome.Emitted && success.Succeeded &&
+            success.JavaScript is not null && success.OutputFileName == normalizedOutputPath &&
+            success.Diagnostics.Count == 0,
             "No-write success case did not return complete in-memory output.");
         Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
             "SourceEmitter wrote to disk on a successful emit.");
@@ -595,10 +654,12 @@ internal static class Program
         string mtsSourcePath = Path.Combine(noWriteRoot, "module.mts");
         string normalizedMtsSourcePath = mtsSourcePath.Replace('\\', '/');
         string mtsOutputPath = Path.ChangeExtension(mtsSourcePath, ".mjs");
+        string normalizedMtsOutputPath = mtsOutputPath.Replace('\\', '/');
         SourceEmitResult mtsSuccess = SourceEmitter.EmitSourceFile(
             "const native: number = 1;\n",
             normalizedMtsSourcePath);
-        Require(mtsSuccess.Succeeded && mtsSuccess.JavaScript is not null &&
+        Require(mtsSuccess.Outcome == SourceEmitOutcome.Emitted && mtsSuccess.Succeeded &&
+            mtsSuccess.JavaScript is not null && mtsSuccess.OutputFileName == normalizedMtsOutputPath &&
             mtsSuccess.JavaScript.Contains("export {};", StringComparison.Ordinal),
             ".mts emit did not retain its forced-module output.");
         Require(!Directory.Exists(noWriteRoot) && !File.Exists(mtsOutputPath),
@@ -608,12 +669,68 @@ internal static class Program
         SourceEmitResult failure = SourceEmitter.EmitSourceFile(
             "const 值: number = ;\n",
             normalizedSourcePath);
-        Require(!failure.Succeeded && failure.JavaScript is null && failure.Diagnostics.Count > 0,
+        Require(failure.Outcome == SourceEmitOutcome.Failed && !failure.Succeeded &&
+            failure.JavaScript is null && failure.OutputFileName is null && failure.Diagnostics.Count > 0,
             "No-write parse-error case did not fail without output.");
         Require(failure.Diagnostics is ICollection<SourceEmitDiagnostic> { IsReadOnly: true },
             "Parse diagnostic snapshot is not exposed as read-only.");
         Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
             "SourceEmitter wrote to disk on a failed emit.");
+        checks++;
+
+        string emptySourcePath = Path.Combine(noWriteRoot, "ordinary-empty.ts");
+        string normalizedEmptySourcePath = emptySourcePath.Replace('\\', '/');
+        string normalizedEmptyOutputPath = Path.ChangeExtension(emptySourcePath, ".js").Replace('\\', '/');
+        SourceEmitResult emptyFile = SourceEmitter.EmitSourceFile(string.Empty, normalizedEmptySourcePath);
+        Require(emptyFile.Outcome == SourceEmitOutcome.Emitted && emptyFile.Succeeded &&
+            emptyFile.JavaScript is not null && emptyFile.OutputFileName == normalizedEmptyOutputPath &&
+            emptyFile.Diagnostics.Count == 0,
+            "Ordinary empty source did not emit exactly one output file.");
+        Require(!Directory.Exists(noWriteRoot) &&
+            !File.Exists(Path.ChangeExtension(emptySourcePath, ".js")),
+            "SourceEmitter wrote the ordinary empty-file output to disk.");
+        checks++;
+
+        string declarationPath = Path.Combine(noWriteRoot, "ambient.d.ts");
+        string normalizedDeclarationPath = declarationPath.Replace('\\', '/');
+        SourceEmitResult declaration = SourceEmitter.EmitSourceFile(
+            "declare const value: number;\n",
+            normalizedDeclarationPath);
+        Require(declaration.Outcome == SourceEmitOutcome.NoOutput && !declaration.Succeeded &&
+            declaration.JavaScript is null && declaration.OutputFileName is null &&
+            declaration.Diagnostics.Count == 0,
+            "Valid .d.ts input did not follow the successful filtered no-output path.");
+        Require(!Directory.Exists(noWriteRoot) &&
+            !File.Exists(Path.ChangeExtension(declarationPath, ".js")),
+            "Filtered .d.ts input wrote an output file to disk.");
+        checks++;
+
+        string declarationMtsPath = Path.Combine(noWriteRoot, "ambient.d.mts");
+        string normalizedDeclarationMtsPath = declarationMtsPath.Replace('\\', '/');
+        SourceEmitResult declarationMts = SourceEmitter.EmitSourceFile(
+            "declare const value: number;\n",
+            normalizedDeclarationMtsPath);
+        Require(declarationMts.Outcome == SourceEmitOutcome.NoOutput && !declarationMts.Succeeded &&
+            declarationMts.JavaScript is null && declarationMts.OutputFileName is null &&
+            declarationMts.Diagnostics.Count == 0,
+            "Valid .d.mts input did not follow the successful filtered no-output path.");
+        Require(!Directory.Exists(noWriteRoot) &&
+            !File.Exists(Path.ChangeExtension(declarationMtsPath, ".mjs")),
+            "Filtered .d.mts input wrote an output file to disk.");
+        checks++;
+
+        string brokenDeclarationPath = Path.Combine(noWriteRoot, "broken.d.ts");
+        string normalizedBrokenDeclarationPath = brokenDeclarationPath.Replace('\\', '/');
+        SourceEmitResult brokenDeclaration = SourceEmitter.EmitSourceFile(
+            "declare const 名称: string = ;\n",
+            normalizedBrokenDeclarationPath);
+        Require(brokenDeclaration.Outcome == SourceEmitOutcome.Failed && !brokenDeclaration.Succeeded &&
+            brokenDeclaration.JavaScript is null && brokenDeclaration.OutputFileName is null &&
+            brokenDeclaration.Diagnostics.Count > 0,
+            "Error declaration did not fail with parse diagnostics and no output.");
+        Require(!Directory.Exists(noWriteRoot) &&
+            !File.Exists(Path.ChangeExtension(brokenDeclarationPath, ".js")),
+            "Error declaration wrote an output file to disk.");
         checks++;
 
         ExpectException<NotSupportedException>(
@@ -837,7 +954,12 @@ internal static class Program
     }
 }
 
-internal sealed record SuccessCase(string Name, string FileName, string Text, SourceEmitOptions Options);
+internal sealed record SuccessCase(
+    string Name,
+    string FileName,
+    string Text,
+    SourceEmitOptions Options,
+    SourceEmitOutcome ExpectedOutcome = SourceEmitOutcome.Emitted);
 
 internal sealed record ParseErrorCase(
     string Name,
@@ -847,8 +969,10 @@ internal sealed record ParseErrorCase(
     (int Pos, int End) ExpectedRange);
 
 internal sealed record LocalOutcome(
+    SourceEmitOutcome Outcome,
     bool Succeeded,
     string? JavaScript,
+    string? OutputFileName,
     IReadOnlyList<SourceEmitDiagnostic> Diagnostics);
 
 internal sealed class OracleRequest

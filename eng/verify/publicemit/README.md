@@ -16,8 +16,16 @@ The verifier checks:
 
 - UTF-8 output bytes for valid ESNext single-file inputs, including type
   erasure, Unicode text, modern runtime syntax, CRLF/LF, comment removal, BOM
-  emission, prologue handling, empty/type-only files, a semantic type error
+  emission, prologue handling, ordinary empty/type-only files, a semantic type error
   that must not block emit, and driver-supported ESNext modules.
+- Exact output count, rooted output path, and UTF-8 bytes against real Go
+  `Program.Emit`. A filtered zero-file result is distinct from an emitted file
+  whose byte length is zero or whose JavaScript string is empty.
+- Declaration filtering through the production file-eligibility rules: valid
+  `.d.ts` and `.d.mts` inputs return `Outcome.NoOutput` with zero files on both
+  sides; an ordinary empty script emits one file with its real Go content; and
+  a syntactically invalid declaration returns `Outcome.Failed` with parse
+  diagnostics compared to `NoEmitOnError`.
 - ESNext module output for exported declarations, side-effect imports,
   type-only imports/exports, synthetic empty exports, star re-exports,
   `import.meta`, dynamic `import()`, forced-module `.mts` files, and
@@ -33,5 +41,5 @@ The verifier checks:
 - Explicit `NotSupportedException` failures for checker-dependent value
   imports/re-exports without `VerbatimModuleSyntax`, non-verbatim enums,
   namespaces, and parameter properties, decorators, `using`, auto-accessors,
-  declaration files, and non-`.ts`/`.mts` extensions.
+  and non-`.ts`/`.mts` extensions.
 - Argument contracts and the no-disk-write guarantee of the in-memory facade.

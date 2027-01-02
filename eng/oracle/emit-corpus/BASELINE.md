@@ -12,9 +12,13 @@ Measured on 2027-01-02 against:
 
 - Go upstream: microsoft/TypeScript v7.1.2 commit
   `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`.
-- C# baseline commit: `840e67c16eedcdca759301133115823df0acd553`. Changes
-  confined to `eng/oracle/emit-corpus/` after this commit add only the harness
-  and reports; they do not change `SourceEmitter` or Core.
+- C# mainline baseline: `0b626435a6eb102ba2cb06d93a0a873ad8dd4292`
+  (`main` at baseline time, containing runtime emit commit
+  `661f85640ca2eae4bff39877354b76f039d81a51` that wires the runtime stage into
+  the ESNext emitter). This branch additionally updates the public
+  `SourceEmitter` declaration-filter outcome contract and the two
+  verifier/comparator suites; Core runtime lowering comes from that mainline
+  baseline.
 - Locked corpus manifests: `vue` with 125 source files and canonical
   `treeSha256=ac5197f7ec0860ef4fd810a1106aea12c2acc1f6d6915a7e6c0bd8eb0977431e`;
   `hono` with 157 source files and canonical
@@ -46,38 +50,38 @@ type checking, and no module resolution.
 
 | Corpus | Denominator | Passed | unsupported | syntax | emit | bytes mismatch | Coverage |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `vue` | 125 | 92 | 33 | 0 | 0 | 0 | 73.60% |
-| `hono` | 157 | 146 | 11 | 0 | 0 | 0 | 92.99% |
-| Total | 282 | 238 | 44 | 0 | 0 | 0 | 84.40% |
+| `vue` | 125 | 125 | 0 | 0 | 0 | 0 | 100.00% |
+| `hono` | 157 | 157 | 0 | 0 | 0 | 0 | 100.00% |
+| Total | 282 | 282 | 0 | 0 | 0 | 0 | 100.00% |
 
 All 282 manifest files were processed and recorded exactly once. The strict
-runner returned exit code `1` because coverage is below 100%.
+runner returned exit code `0` because coverage is 100%.
 
-All 238 passing files matched the real Go single-file `Program.Emit` output
-byte for byte, totaling 1,021,217 UTF-8 output bytes. The Go probe completed
-without a program/emit error for every request and reported no Go syntax
-diagnostics; 281 files produced one JavaScript output, while
-`vue/packages/global.d.ts` was filtered by Go as a declaration file.
+Both sides produced 281 output files and matched every output path and all
+1,504,635 UTF-8 output bytes. `vue/packages/global.d.ts` is the remaining
+manifest file: both sides produced zero output files and recorded success with
+no emit diagnostics (`SourceEmitOutcome.NoOutput` locally, `EmitSkipped=false`
+with empty `Files`/`EmittedFiles` in Go). The comparator verifies file counts
+and paths separately from bytes, so zero files cannot equal one empty file.
+The Go probe completed without a program/emit error for every request and
+reported no Go syntax diagnostics.
 
 ## First-blocker groups
 
-The 44 blocked files have four normalized first-blocker groups, all explicit
-`NotSupportedException` boundaries of the guarded public facade:
-
-| Category | First blocker | Files |
-| --- | --- | ---: |
-| `unsupported` | enum runtime transform is required by `KindEnumDeclaration` | 29 |
-| `unsupported` | namespace runtime transform is required by `KindModuleDeclaration` | 9 |
-| `unsupported` | Parameter properties require the runtime-syntax transform | 5 |
-| `unsupported` | Only non-declaration `.ts` and `.mts` source files are supported (`global.d.ts`) | 1 |
-
-There are no `syntax`, `emit`, or `bytes_mismatch` blockers in this baseline.
+There are no `unsupported`, `syntax`, `emit`, or `bytes_mismatch` blockers in
+this baseline. The normalized first-blocker group count is zero.
 Per-file records and hashes are in `emit-corpus-files.jsonl`; aggregate data is
 in `emit-corpus-summary.json` and `emit-corpus-summary.md`.
 
-## Next integration step
+The companion `PublicEmitVerifier` covers the dedicated output states against
+real Go `Program.Emit`: valid `.d.ts` and `.d.mts` filtered to zero files, an
+ordinary empty `.ts` input emitting one file, and an invalid declaration
+returning parse diagnostics with no output. It passes 20 result differentials
+(18 emitted files and 2 filtered no-output), 3 `NoEmitOnError` parse-error
+boundaries, 19 explicit unsupported-path checks, and 13 API contract checks.
 
-Implement the missing transformer stages in descending corpus impact: enum
-runtime lowering (29 files), namespace lowering (9), and parameter-property
-runtime lowering (5). Declaration files remain an explicit public-facade
-boundary and must still be counted in the fixed 282-file denominator.
+## Next step
+
+Keep the fixed 282-file denominator and strict exit code as future runtime,
+module, or public-facade slices land. Any regression in output count, path, or
+bytes will remain a nonzero failure.

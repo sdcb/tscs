@@ -45,8 +45,13 @@ text for one file at a time:
 a Release `ProjectReference` to the real Core project. The Go probe calls
 upstream `compiler.NewProgram` and `Program.Emit` with a single file, `NoLib`,
 `SingleThreaded`, and `SkipModuleResolution`; it captures the exact emitted
-UTF-8 bytes through the emit callback. Successful local and Go outputs are
-compared byte for byte.
+UTF-8 bytes through the emit callback. Local results map explicitly to output
+lists: `SourceEmitOutcome.Emitted` supplies one file with its rooted
+`OutputFileName` and UTF-8 bytes, `SourceEmitOutcome.NoOutput` supplies zero
+files after production eligibility filtering, and `Failed` supplies no output.
+The comparator requires equal output counts, equal paths in occurrence order,
+and byte-for-byte equal content. A zero-file result is never treated as a
+one-file result containing an empty string.
 
 ## Components
 
@@ -70,11 +75,15 @@ Every file is assigned one category in this precedence order:
   with non-emit diagnostics; the report keeps the first diagnostic code,
   message, and UTF-8 half-open range.
 - `emit`: a non-unsupported local exception occurs, a local emit diagnostic is
-  returned, or Go `Program.Emit` fails, skips, reports emit diagnostics, or
-  produces other than one output when local emit succeeded.
-- `bytes_mismatch`: both sides emitted one output but their UTF-8 byte arrays
-  differ; the report records the first differing byte offset and both lengths.
-- `pass`: both sides emitted one output and every byte matched.
+  returned, Go `Program.Emit` fails, skips, or reports emit diagnostics, or the
+  two sides disagree on output count, output path, or Go callback/result
+  metadata.
+- `bytes_mismatch`: both sides produced the same number of outputs with
+  matching paths, but at least one UTF-8 byte array differs; the report records
+  the path, first differing byte offset, and both lengths.
+- `pass`: both sides produced identical output file lists: the same count, the
+  same paths in order, and identical bytes. This includes two zero-file results
+  and, separately, one-file results whose bytes have length zero.
 
 The JSON Lines record retains local/Go outcome metadata and the first blocker
 for each file. The aggregate JSON and Markdown reports group blockers by
@@ -97,7 +106,8 @@ pwsh ./eng/oracle/emit-corpus/run-emit-corpus.ps1 `
 The default reports are written under ignored `.scratch/reports/`:
 
 - `emit-corpus-files.jsonl`: 282 per-file first-blocker records with logical
-  paths, file/output hashes, byte lengths, diagnostics, and Go metadata.
+  paths, explicit local outcomes, output lists with names/hashes/byte lengths,
+  diagnostics, and Go metadata.
 - `emit-corpus-summary.json`: machine-readable aggregate counts and all blocker
   groups.
 - `emit-corpus-summary.md`: coverage table and top first-blocker groups.

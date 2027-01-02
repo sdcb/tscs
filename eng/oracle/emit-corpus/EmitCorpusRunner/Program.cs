@@ -420,14 +420,45 @@ internal static class Program
                 input.SourceText,
                 input.LogicalPath,
                 emitOptions);
-            if (result.Succeeded)
+            if (result.Succeeded != (result.Outcome == SourceEmitOutcome.Emitted))
+            {
+                throw new InvalidOperationException(
+                    $"SourceEmitter violated its Succeeded/output contract: outcome={result.Outcome}, succeeded={result.Succeeded}.");
+            }
+
+            if (result.Outcome == SourceEmitOutcome.Emitted)
             {
                 string javaScript = result.JavaScript
                     ?? throw new InvalidOperationException("Successful emit returned null JavaScript.");
+                string outputFileName = result.OutputFileName
+                    ?? throw new InvalidOperationException("Successful emit returned no output file name.");
                 return new LocalRun
                 {
-                    Outcome = "success",
-                    OutputBytes = StrictUtf8.GetBytes(javaScript),
+                    Outcome = "emitted",
+                    Outputs =
+                    [
+                        new OutputFileData
+                        {
+                            Name = outputFileName,
+                            Bytes = StrictUtf8.GetBytes(javaScript),
+                        },
+                    ],
+                    Diagnostics = [],
+                };
+            }
+
+            if (result.Outcome == SourceEmitOutcome.NoOutput)
+            {
+                if (result.JavaScript is not null || result.OutputFileName is not null || result.Diagnostics.Count != 0)
+                {
+                    throw new InvalidOperationException(
+                        "Filtered no-output result exposed output text, a file name, or diagnostics.");
+                }
+
+                return new LocalRun
+                {
+                    Outcome = "no_output",
+                    Outputs = [],
                     Diagnostics = [],
                 };
             }
@@ -583,8 +614,7 @@ internal static class Program
             Message = NormalizeMessage(diagnostic.Message, input),
         }).ToList();
 
-        byte[]? outputBytes = null;
-        string? outputName = null;
+        var outputs = new List<OutputFileData>(response.Outputs.Count);
         foreach (GoOutput output in response.Outputs)
         {
             byte[] bytes = Convert.FromBase64String(output.TextBase64);
@@ -594,11 +624,11 @@ internal static class Program
                     $"Go emit probe returned an inconsistent byte length for request id {response.ID}.");
             }
 
-            if (response.Outputs.Count == 1)
+            outputs.Add(new OutputFileData
             {
-                outputBytes = bytes;
-                outputName = NormalizeMessage(output.Name, input);
-            }
+                Name = NormalizeMessage(output.Name, input),
+                Bytes = bytes,
+            });
         }
 
         return new GoRun
@@ -607,10 +637,8 @@ internal static class Program
             ErrorType = NormalizeMessage(response.ErrorType, input),
             ErrorMessage = NormalizeMessage(response.ErrorMessage, input),
             Skipped = response.Skipped,
-            OutputCount = response.Outputs.Count,
-            EmittedFileCount = response.EmittedFiles.Count,
-            OutputBytes = outputBytes,
-            OutputName = outputName,
+            Outputs = outputs,
+            EmittedFiles = response.EmittedFiles.Select(file => NormalizeMessage(file, input)).ToList(),
             Diagnostics = diagnostics,
             SyntaxDiagnostics = syntaxDiagnostics,
         };
@@ -618,8 +646,8 @@ internal static class Program
 
     private static FileReport Classify(InputCase input, LocalRun local, GoRun go)
     {
-        string category;
-        string? detail;
+        string? category = null;
+        string? detail = null;
         int? firstDifference = null;
 
         if (local.Outcome == "not_supported")
@@ -642,42 +670,84 @@ internal static class Program
             category = local.Outcome == "emit_diagnostic" ? "emit" : "syntax";
             detail = BuildLocalDiagnosticDetail(local.Diagnostics);
         }
-        else if (!go.Ok)
+        else if (local.Outcome is "emitted" or "no_output")
         {
-            category = "emit";
-            detail = $"go {go.ErrorType}: {go.ErrorMessage}";
-        }
-        else if (go.Skipped)
-        {
-            category = "emit";
-            detail = "go Program.Emit marked the file as skipped.";
-        }
-        else if (go.Diagnostics.Count != 0)
-        {
-            category = "emit";
-            detail = "go " + BuildDiagnosticDetail(go.Diagnostics);
-        }
-        else if (go.OutputCount != 1 || go.EmittedFileCount != 1 || go.OutputBytes is null)
-        {
-            category = "emit";
-            detail = $"go emitted outputs={go.OutputCount}, emittedFiles={go.EmittedFileCount}; expected exactly one.";
-        }
-        else
-        {
-            byte[] localBytes = local.OutputBytes
-                ?? throw new InvalidOperationException($"Local success record {input.Index} has no bytes.");
-            byte[] goBytes = go.OutputBytes;
-            if (localBytes.AsSpan().SequenceEqual(goBytes))
+            int expectedLocalOutputCount = local.Outcome == "emitted" ? 1 : 0;
+            if (local.Outputs.Count != expectedLocalOutputCount)
             {
-                category = "pass";
-                detail = null;
+                throw new InvalidOperationException(
+                    $"Local outcome {local.Outcome} for record {input.Index} carried {local.Outputs.Count} outputs.");
+            }
+
+            if (!go.Ok)
+            {
+                category = "emit";
+                detail = $"go {go.ErrorType}: {go.ErrorMessage}";
+            }
+            else if (go.Skipped)
+            {
+                category = "emit";
+                detail = "go Program.Emit marked the file as skipped.";
+            }
+            else if (go.Diagnostics.Count != 0)
+            {
+                category = "emit";
+                detail = "go " + BuildDiagnosticDetail(go.Diagnostics);
+            }
+            else if (go.Outputs.Count != go.EmittedFiles.Count)
+            {
+                category = "emit";
+                detail = $"go output callback count {go.Outputs.Count} != EmittedFiles count {go.EmittedFiles.Count}";
+            }
+            else if (go.Outputs.Where((output, index) =>
+                !string.Equals(output.Name, go.EmittedFiles[index], StringComparison.Ordinal)).Any())
+            {
+                category = "emit";
+                detail = "go output callback paths disagree with EmittedFiles paths";
+            }
+            else if (local.Outputs.Count != go.Outputs.Count)
+            {
+                category = "emit";
+                detail =
+                    $"output count mismatch: local={local.Outputs.Count}, go={go.Outputs.Count}; " +
+                    $"localPaths={FormatOutputPaths(local.Outputs)}; goPaths={FormatOutputPaths(go.Outputs)}";
             }
             else
             {
-                category = "bytes_mismatch";
-                firstDifference = FindFirstDifference(localBytes, goBytes);
-                detail = $"firstDifference={firstDifference}; localBytes={localBytes.Length}; goBytes={goBytes.Length}";
+                for (int index = 0; index < local.Outputs.Count; index++)
+                {
+                    OutputFileData localOutput = local.Outputs[index];
+                    OutputFileData goOutput = go.Outputs[index];
+                    if (!string.Equals(localOutput.Name, goOutput.Name, StringComparison.Ordinal))
+                    {
+                        category = "emit";
+                        detail =
+                            $"output path mismatch at index {index}: local='{localOutput.Name}', go='{goOutput.Name}'";
+                        break;
+                    }
+
+                    if (!localOutput.Bytes.AsSpan().SequenceEqual(goOutput.Bytes))
+                    {
+                        category = "bytes_mismatch";
+                        firstDifference = FindFirstDifference(localOutput.Bytes, goOutput.Bytes);
+                        detail =
+                            $"path='{localOutput.Name}'; firstDifference={firstDifference}; " +
+                            $"localBytes={localOutput.Bytes.Length}; goBytes={goOutput.Bytes.Length}";
+                        break;
+                    }
+                }
+
+                if (category is null)
+                {
+                    category = "pass";
+                    detail = null;
+                }
             }
+        }
+
+        if (category is null)
+        {
+            throw new InvalidOperationException($"Record {input.Index} was not classified.");
         }
 
         return new FileReport
@@ -696,8 +766,7 @@ internal static class Program
                 Outcome = local.Outcome,
                 ErrorType = local.ErrorType,
                 ErrorMessage = local.ErrorMessage,
-                ByteLength = local.OutputBytes?.Length,
-                Sha256 = local.OutputBytes is null ? null : Sha256Hex(local.OutputBytes),
+                Outputs = SummarizeOutputs(local.Outputs),
                 Diagnostics = local.Diagnostics,
             },
             Go = new GoReport
@@ -706,11 +775,10 @@ internal static class Program
                 ErrorType = go.ErrorType,
                 ErrorMessage = go.ErrorMessage,
                 Skipped = go.Skipped,
-                OutputCount = go.OutputCount,
-                EmittedFileCount = go.EmittedFileCount,
-                OutputName = go.OutputName,
-                ByteLength = go.OutputBytes?.Length,
-                Sha256 = go.OutputBytes is null ? null : Sha256Hex(go.OutputBytes),
+                OutputCount = go.Outputs.Count,
+                EmittedFileCount = go.EmittedFiles.Count,
+                Outputs = SummarizeOutputs(go.Outputs),
+                EmittedFiles = go.EmittedFiles,
                 Diagnostics = go.Diagnostics,
                 SyntaxDiagnostics = go.SyntaxDiagnostics,
             },
@@ -851,17 +919,23 @@ internal static class Program
             $"| Total | {summary.ProcessedFiles} | {summary.Categories.Pass} | {summary.Categories.Unsupported} | " +
             $"{summary.Categories.Syntax} | {summary.Categories.Emit} | {summary.Categories.BytesMismatch} |")
             .AppendLine();
-        markdown.AppendLine(
-            $"Unique first-blocker groups: **{summary.UniqueBlockerCount}**. The table below lists the top 30 by file count.")
-            .AppendLine();
-        markdown.AppendLine("| Category | First blocker | Files | Examples |");
-        markdown.AppendLine("| --- | --- | ---: | --- |");
-        foreach (BlockerSummary blocker in summary.FirstBlockers.Take(30))
+        markdown.AppendLine($"Unique first-blocker groups: **{summary.UniqueBlockerCount}**.").AppendLine();
+        if (summary.FirstBlockers.Count == 0)
         {
-            string examples = string.Join(", ", blocker.ExamplePaths.Take(3));
-            markdown.AppendLine(
-                $"| `{blocker.Category}` | {EscapeMarkdownCell(blocker.Blocker, 220)} | {blocker.Count} | " +
-                $"{EscapeMarkdownCell(examples, 220)} |");
+            markdown.AppendLine("No first blockers were observed; every file matched output count, paths, and bytes.");
+        }
+        else
+        {
+            markdown.AppendLine("The table below lists the top 30 groups by file count.");
+            markdown.AppendLine("| Category | First blocker | Files | Examples |");
+            markdown.AppendLine("| --- | --- | ---: | --- |");
+            foreach (BlockerSummary blocker in summary.FirstBlockers.Take(30))
+            {
+                string examples = string.Join(", ", blocker.ExamplePaths.Take(3));
+                markdown.AppendLine(
+                    $"| `{blocker.Category}` | {EscapeMarkdownCell(blocker.Blocker, 220)} | {blocker.Count} | " +
+                    $"{EscapeMarkdownCell(examples, 220)} |");
+            }
         }
 
         markdown.AppendLine();
@@ -882,6 +956,21 @@ internal static class Program
         DiagnosticInfo first = diagnostics[0];
         string detail = $"TS{first.Code} {first.Message} [{first.Pos},{first.End})";
         return diagnostics.Count > 1 ? $"{detail} (+{diagnostics.Count - 1} more)" : detail;
+    }
+
+    private static List<OutputSummary> SummarizeOutputs(IReadOnlyList<OutputFileData> outputs)
+    {
+        return outputs.Select(output => new OutputSummary
+        {
+            Name = output.Name,
+            ByteLength = output.Bytes.Length,
+            Sha256 = Sha256Hex(output.Bytes),
+        }).ToList();
+    }
+
+    private static string FormatOutputPaths(IReadOnlyList<OutputFileData> outputs)
+    {
+        return "[" + string.Join(",", outputs.Select(output => output.Name)) + "]";
     }
 
     private static int FindFirstDifference(byte[] local, byte[] go)
@@ -969,10 +1058,16 @@ internal sealed class DiagnosticInfo
 internal sealed class LocalRun
 {
     public string Outcome { get; init; } = string.Empty;
-    public byte[]? OutputBytes { get; init; }
+    public List<OutputFileData> Outputs { get; init; } = [];
     public List<DiagnosticInfo> Diagnostics { get; init; } = [];
     public string? ErrorType { get; init; }
     public string? ErrorMessage { get; init; }
+}
+
+internal sealed class OutputFileData
+{
+    public string Name { get; init; } = string.Empty;
+    public byte[] Bytes { get; init; } = [];
 }
 
 internal sealed class GoRun
@@ -981,10 +1076,8 @@ internal sealed class GoRun
     public string ErrorType { get; init; } = string.Empty;
     public string ErrorMessage { get; init; } = string.Empty;
     public bool Skipped { get; init; }
-    public int OutputCount { get; init; }
-    public int EmittedFileCount { get; init; }
-    public byte[]? OutputBytes { get; init; }
-    public string? OutputName { get; init; }
+    public List<OutputFileData> Outputs { get; init; } = [];
+    public List<string> EmittedFiles { get; init; } = [];
     public List<DiagnosticInfo> Diagnostics { get; init; } = [];
     public List<DiagnosticInfo> SyntaxDiagnostics { get; init; } = [];
 }
@@ -1009,9 +1102,15 @@ internal sealed class LocalReport
     public string Outcome { get; set; } = string.Empty;
     public string? ErrorType { get; set; }
     public string? ErrorMessage { get; set; }
-    public int? ByteLength { get; set; }
-    public string? Sha256 { get; set; }
+    public List<OutputSummary> Outputs { get; set; } = [];
     public List<DiagnosticInfo> Diagnostics { get; set; } = [];
+}
+
+internal sealed class OutputSummary
+{
+    public string Name { get; set; } = string.Empty;
+    public int ByteLength { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
 }
 
 internal sealed class GoReport
@@ -1022,9 +1121,8 @@ internal sealed class GoReport
     public bool Skipped { get; set; }
     public int OutputCount { get; set; }
     public int EmittedFileCount { get; set; }
-    public string? OutputName { get; set; }
-    public int? ByteLength { get; set; }
-    public string? Sha256 { get; set; }
+    public List<OutputSummary> Outputs { get; set; } = [];
+    public List<string> EmittedFiles { get; set; } = [];
     public List<DiagnosticInfo> Diagnostics { get; set; } = [];
     public List<DiagnosticInfo> SyntaxDiagnostics { get; set; } = [];
 }

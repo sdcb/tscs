@@ -2,7 +2,7 @@
 // .reference/TypeScript/tsc/internal/compiler/program.go (Program.Emit) and
 // .reference/TypeScript/tsc/internal/parser/parser.go.
 // Apache-2.0 modifications: public single-file ESNext TypeScript-to-JavaScript in-memory facade over EmitterDriver,
-// including driver-supported ESNext module syntax.
+// including driver-supported ESNext module syntax and production declaration-file filtering.
 
 using System.Collections.ObjectModel;
 using TypeScriptCS.Ast;
@@ -26,9 +26,11 @@ namespace TypeScriptCS.Public.Emit;
 /// unsupported transformer stages.
 /// </para>
 /// <para>
-/// Emit is atomic with respect to its result: parse diagnostics produce a failed result with no JavaScript,
-/// and unsupported inputs throw <see cref="NotSupportedException"/> before any output is returned. The facade
-/// performs no file-system access and invokes no external process.
+/// Parsing runs before emission. Syntactically valid declaration inputs then pass through the production emit
+/// file-eligibility filter in <c>EmitterDriver</c>, which filters them out as a successful zero-file result
+/// (<see cref="SourceEmitOutcome.NoOutput"/>). Parse diagnostics produce a failed result with no JavaScript, and
+/// unsupported inputs throw <see cref="NotSupportedException"/> before any output is returned. The facade performs
+/// no file-system access and invokes no external process.
 /// </para>
 /// </remarks>
 public static class SourceEmitter
@@ -38,12 +40,13 @@ public static class SourceEmitter
     /// </summary>
     /// <param name="sourceText">The TypeScript source text to parse and emit.</param>
     /// <param name="fileName">
-    /// The rooted, normalized, non-declaration <c>.ts</c> or <c>.mts</c> file name. It identifies the source file and
-    /// determines the in-memory output path used by the emit driver.
+    /// The rooted, normalized <c>.ts</c> or <c>.mts</c> file name, including declaration file names. It identifies the
+    /// source file and determines the in-memory output path used by the emit driver.
     /// </param>
     /// <param name="options">The supported emit and output text controls.</param>
     /// <returns>
-    /// A stable result containing either the complete emitted JavaScript text or parser/emitter diagnostics, never both.
+    /// A stable result containing either one emitted JavaScript output (possibly the empty string), a successful
+    /// filtered no-output outcome, or failure diagnostics, never a partial combination.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="sourceText"/> or <paramref name="fileName"/> is <see langword="null"/>.
@@ -57,8 +60,9 @@ public static class SourceEmitter
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// The file name, syntax, or options request a path outside the migrated guarded emit subset, such as a
-    /// declaration file, checker-dependent import elision without <see cref="SourceEmitOptions.VerbatimModuleSyntax"/>,
-    /// decorator, JSX, non-verbatim runtime lowering, or an unsupported runtime-syntax shape.
+    /// non-<c>.ts</c>/<c>.mts</c> file name, checker-dependent import elision without
+    /// <see cref="SourceEmitOptions.VerbatimModuleSyntax"/>, decorator, JSX, non-verbatim runtime lowering, or an
+    /// unsupported runtime-syntax shape.
     /// </exception>
     public static SourceEmitResult EmitSourceFile(
         string sourceText,
@@ -70,12 +74,11 @@ public static class SourceEmitter
         ValidateOptions(options);
 
         RootedFilePath sourceFilePath = TsPathHelpers.RootedFilePathFromNormalized(fileName);
-        if ((!sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionTs) &&
-             !sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionMts)) ||
-            TsPathHelpers.IsDeclarationFileName(sourceFilePath.AsString()))
+        if (!sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionTs) &&
+            !sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionMts))
         {
             throw new NotSupportedException(
-                $"Only non-declaration .ts and .mts source files are supported; found '{sourceFilePath.AsString()}'.");
+                $"Only .ts and .mts source files are supported; found '{sourceFilePath.AsString()}'.");
         }
 
         var compilerOptions = new CompilerOptions
@@ -111,12 +114,6 @@ public static class SourceEmitter
                 metadata),
         };
         SourceFile sourceFile = InternalParser.ParseSourceFile(parseOptions, sourceText, ScriptKind.TS);
-        if (sourceFile.IsDeclarationFile)
-        {
-            throw new NotSupportedException(
-                $"Declaration source '{sourceFilePath.AsString()}' is not supported.");
-        }
-
         Diagnostic[]? parseDiagnostics = sourceFile.Diagnostics();
         if (parseDiagnostics is { Length: > 0 })
         {
@@ -151,15 +148,32 @@ public static class SourceEmitter
             return SourceEmitResult.Failure(EmptyDiagnostics);
         }
 
+        if (emitResult.EmittedFiles.Count == 0)
+        {
+            if (host.WrittenFiles.Count != 0)
+            {
+                throw new InvalidOperationException(
+                    "Zero emitted files disagreed with in-memory output writes.");
+            }
+
+            return SourceEmitResult.NoOutput();
+        }
+
         if (emitResult.EmittedFiles.Count != 1 || host.WrittenFiles.Count != 1 ||
-            !emitResult.EmittedFiles[0].Equals(host.WrittenFiles[0]) ||
-            !host.TryGetOutput(emitResult.EmittedFiles[0], out string javaScript))
+            !emitResult.EmittedFiles[0].Equals(host.WrittenFiles[0]))
         {
             throw new InvalidOperationException(
                 "Single-file emit did not produce exactly one in-memory JavaScript output.");
         }
 
-        return SourceEmitResult.Success(javaScript);
+        RootedFilePath outputPath = emitResult.EmittedFiles[0];
+        if (!host.TryGetOutput(outputPath, out string javaScript))
+        {
+            throw new InvalidOperationException(
+                "Single-file emit reported an output file that was not retained in memory.");
+        }
+
+        return SourceEmitResult.Success(javaScript, outputPath.AsString());
     }
 
     private static readonly ReadOnlyCollection<SourceEmitDiagnostic> EmptyDiagnostics =
