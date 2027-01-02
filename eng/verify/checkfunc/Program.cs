@@ -372,6 +372,61 @@ internal static class Program
             GlobalArrayConfig,
             GlobalArrayFile(
                 "declare function arrayReturn(): string[];\n")),
+        new DifferentialCase(
+            "local-variable-statements",
+            StrictConfig,
+            MainFile(
+                "function withLocals(value: number): number {\n" +
+                "  let current: number = value;\n" +
+                "  const one: number = 1;\n" +
+                "  return current + one;\n" +
+                "}\n" +
+                "function inferred(): string {\n" +
+                "  const text = \"ok\";\n" +
+                "  return text;\n" +
+                "}\n" +
+                "function badLocal(): number {\n" +
+                "  let wrong: number = \"bad\";\n" +
+                "  return 1;\n" +
+                "}\n")),
+        new DifferentialCase(
+            "if-blocks-and-returns",
+            StrictConfig,
+            MainFile(
+                "function choose(flag: boolean): number {\n" +
+                "  if (flag) {\n" +
+                "    return 1;\n" +
+                "  } else {\n" +
+                "    return 2;\n" +
+                "  }\n" +
+                "}\n" +
+                "function nested(flag: boolean): string {\n" +
+                "  {\n" +
+                "    if (flag) return \"yes\";\n" +
+                "  }\n" +
+                "  return \"no\";\n" +
+                "}\n" +
+                "function mismatch(flag: boolean): number {\n" +
+                "  if (flag) {\n" +
+                "    return \"bad\";\n" +
+                "  }\n" +
+                "  return 2;\n" +
+                "}\n" +
+                "function blockLocal(): number {\n" +
+                "  {\n" +
+                "    let local: number = 1;\n" +
+                "    return local;\n" +
+                "  }\n" +
+                "}\n" +
+                "function emptyThen(flag: boolean): number {\n" +
+                "  if (flag);\n" +
+                "  return 1;\n" +
+                "}\n")),
+        new DifferentialCase(
+            "jsdoc-function",
+            StrictConfig,
+            MainFile(
+                "/** docs */\nfunction documented(): number { return 1; }\n")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -611,15 +666,15 @@ internal static class Program
                 null
             ),
             (
-                "local-declaration",
-                "function f(): number { let x: number = 1; return x; }",
-                "function body element KindVariableStatement",
+                "while-statement",
+                "function f(): number { while (false) {} return 1; }",
+                "checkSourceElement for KindWhileStatement",
                 null
             ),
             (
-                "if-statement",
-                "function f(): number { if (true) return 1; }",
-                "function body element KindIfStatement",
+                "function-var-statement",
+                "function f(): number { var x: number = 1; return x; }",
+                "var variable declarations",
                 null
             ),
             (
@@ -632,12 +687,6 @@ internal static class Program
                 "array-literal-expression",
                 "function f(): number { return [1]; }",
                 "did-you-mean-to-call/construct signature elaboration",
-                null
-            ),
-            (
-                "jsdoc-function",
-                "/** docs */\nfunction f(): number { return 1; }",
-                "JSDoc",
                 null
             ),
             (
@@ -691,7 +740,15 @@ internal static class Program
             "export function pick(value: number): number;\n" +
             "export function pick(value: string | number): string | number { return value; }\n" +
             "export declare function ambient(value: boolean): boolean;\n" +
-            "export default function namedDefault(value: boolean): boolean { return value; }\n";
+            "export default function namedDefault(value: boolean): boolean { return value; }\n" +
+            "export function localValue(): number {\n" +
+            "  const value: number = 1;\n" +
+            "  return value;\n" +
+            "}\n" +
+            "export function branch(flag: boolean): number {\n" +
+            "  if (flag) { return 1; }\n" +
+            "  return 2;\n" +
+            "}\n";
         string projectRoot = CreateFixture(
             Path.Combine(fixtureContainer, "source-checking-integration"),
             new Dictionary<string, string>(StringComparer.Ordinal)

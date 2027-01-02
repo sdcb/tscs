@@ -85,7 +85,18 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("checkGrammarTopLevelElementsForRequiredDeclareModifier");
         }
 
+        if ((sourceFile.Flags & NodeFlags.JavaScriptFile) != 0)
+        {
+            throw UnsupportedFunctionFeature("JavaScript function checking");
+        }
+
         bool isExternalModule = AstTools.IsExternalOrCommonJSModule(sourceFile);
+        Action<TypeAssignabilityFailure>? previousSink = TypeAssignabilityFailureSink;
+        TypeAssignabilityFailureSink = failure =>
+        {
+            ReportTypeAssignabilityFailureToDiagnostics(failure);
+            previousSink?.Invoke(failure);
+        };
 
         try
         {
@@ -97,7 +108,7 @@ internal partial class Checker
                     Node statement = statements[index];
                     if (statement.Kind == Kind.EmptyStatement)
                     {
-                        CheckFunctionSliceSourceElement(statement);
+                        _ = CheckSourceElement(statement);
                         continue;
                     }
 
@@ -107,7 +118,7 @@ internal partial class Checker
                             "top-level " + statement.KindString() + " statements");
                     }
 
-                    CheckFunctionSliceSourceElement(statement);
+                    _ = CheckSourceElement(statement);
                 }
             }
 
@@ -125,114 +136,9 @@ internal partial class Checker
             _reportedUnreachableNodes.Clear();
             throw;
         }
-    }
-
-    /// <summary>Ports the supported <c>checkSourceElement</c> state save and restore contract.</summary>
-    private void CheckFunctionSliceSourceElement(Node? node)
-    {
-        if (node is null)
-        {
-            return;
-        }
-
-        Node? saveCurrentNode = CurrentNode;
-        bool saveWithinUnreachableCode = _withinUnreachableCode;
-        int saveResolutionCount = _typeResolutions?.Count ?? 0;
-        int saveResolutionStart = _resolutionStart;
-        CurrentNode = node;
-        InstantiationCount = 0;
-        try
-        {
-            CheckFunctionSliceSourceElementWorker(node);
-        }
-        catch
-        {
-            if (_typeResolutions is { } resolutions && resolutions.Count > saveResolutionCount)
-            {
-                resolutions.RemoveRange(saveResolutionCount, resolutions.Count - saveResolutionCount);
-            }
-
-            _resolutionStart = saveResolutionStart;
-            throw;
-        }
         finally
         {
-            CurrentNode = saveCurrentNode;
-            _withinUnreachableCode = saveWithinUnreachableCode;
-        }
-    }
-
-    /// <summary>Dispatches the AST kinds supported by the ordinary-function slice.</summary>
-    private void CheckFunctionSliceSourceElementWorker(Node node)
-    {
-        if ((node.Flags & NodeFlags.HasJSDoc) != 0)
-        {
-            throw UnsupportedFunctionFeature("checkJSDocComments");
-        }
-
-        if ((node.Flags & NodeFlags.JavaScriptFile) != 0)
-        {
-            throw UnsupportedFunctionFeature("JavaScript function checking");
-        }
-
-        CompilerOptions options = RequireFunctionCheckingOptions();
-        if (!_withinUnreachableCode &&
-            options.AllowUnreachableCode != Tristate.TSTrue &&
-            CheckSourceElementUnreachable(node))
-        {
-            _withinUnreachableCode = true;
-        }
-
-        if (AstTools.IsTypeNodeKind(node.Kind))
-        {
-            CheckSourceElementForVariableTypeNode(node);
-            return;
-        }
-
-        switch (node.Kind)
-        {
-            case Kind.FunctionDeclaration:
-                CheckFunctionDeclaration(node);
-                return;
-            case Kind.Parameter:
-                CheckParameter(node);
-                return;
-            case Kind.Block:
-                CheckFunctionSliceBlock(node);
-                return;
-            case Kind.ReturnStatement:
-                CheckReturnStatement(node);
-                return;
-            case Kind.EmptyStatement:
-                _ = CheckGrammarStatementInAmbientContextForSlice(node);
-                return;
-            case Kind.ExpressionStatement:
-                _ = CheckGrammarStatementInAmbientContextForSlice(node);
-                _ = CheckExpression(
-                    NodeCasts.AsExpressionStatement(node).Expression
-                    ?? throw new InvalidOperationException("ExpressionStatement has no expression."));
-                return;
-            default:
-                throw UnsupportedFunctionFeature(
-                    "function body element " + node.KindString());
-        }
-    }
-
-    /// <summary>Ports the supported <c>checkBlock</c> traversal for function bodies.</summary>
-    private void CheckFunctionSliceBlock(Node node)
-    {
-        Block block = node as Block
-            ?? throw new InvalidOperationException("Expected a Block node.");
-        _ = CheckGrammarStatementInAmbientContextForSlice(block);
-        Node[]? statements = block.Statements?.Nodes;
-        if (statements is null)
-        {
-            return;
-        }
-
-        for (int index = 0; index < statements.Length; index++)
-        {
-            CheckFunctionSliceSourceElement(statements[index]);
+            TypeAssignabilityFailureSink = previousSink;
         }
     }
 
@@ -243,6 +149,11 @@ internal partial class Checker
         if (node.Kind != Kind.FunctionDeclaration)
         {
             throw new ArgumentException("Expected a FunctionDeclaration node.", nameof(node));
+        }
+
+        if ((node.Flags & NodeFlags.JavaScriptFile) != 0)
+        {
+            throw UnsupportedFunctionFeature("JavaScript function checking");
         }
 
         CheckFunctionOrMethodDeclaration(node);
@@ -307,7 +218,7 @@ internal partial class Checker
                 throw UnsupportedFunctionFeature("non-block function bodies");
             }
 
-            CheckFunctionSliceSourceElement(body);
+            _ = CheckSourceElement(body);
         }
 
         Type? annotationReturnType = GetReturnTypeFromAnnotation(declaration);
@@ -359,7 +270,7 @@ internal partial class Checker
         {
             for (int index = 0; index < parameters.Length; index++)
             {
-                CheckFunctionSliceSourceElement(parameters[index]);
+                CheckParameter(parameters[index]);
             }
         }
 
@@ -369,7 +280,8 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("function declarations without explicit return type annotations");
         }
 
-        CheckFunctionSliceSourceElement(returnTypeNode);
+        CheckSourceElementJSDoc(returnTypeNode);
+        CheckSourceElementForVariableTypeNode(returnTypeNode);
     }
 
     /// <summary>
@@ -382,6 +294,7 @@ internal partial class Checker
         ParameterDeclaration parameter = node as ParameterDeclaration
             ?? throw new ArgumentException("Expected a ParameterDeclaration node.", nameof(node));
 
+        CheckSourceElementJSDoc(parameter);
         _ = CheckGrammarModifiers(parameter);
         if (parameter.Modifiers?.Nodes is { Length: > 0 })
         {
@@ -417,7 +330,8 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("parameters without explicit type annotations");
         }
 
-        CheckFunctionSliceSourceElement(typeNode);
+        CheckSourceElementJSDoc(typeNode);
+        CheckSourceElementForVariableTypeNode(typeNode);
 
         Node? initializer = parameter.Initializer;
         if (initializer is not null &&

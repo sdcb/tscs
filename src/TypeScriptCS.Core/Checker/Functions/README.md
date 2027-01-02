@@ -24,8 +24,11 @@ path. Optional parameters and default-initialized parameters with explicit type
 annotations are checked through their parameter symbols and initializer
 assignability.
 
-Function bodies may contain nested blocks, empty statements, supported
-expression statements, and `return` statements. Return expression checking
+Function bodies delegate directly to the shared `SourceChecking.CheckSourceElement`
+traversal and therefore support `let`/`const` variable statements, nested blocks,
+primitive-condition `if`/`else` statements, empty statements, supported expression
+statements, `return` statements, and nested function declarations. Variable
+initializer failures use the shared diagnostics sink bridge. Return expression checking
 preserves Go order: cache the complete expression type first, recheck
 conditional-expression branches in source order, unwrap supported outer
 expressions for elaboration, and report assignability through the shared
@@ -42,7 +45,7 @@ files, unused checking, generators, async functions, generics, merged
 non-function symbols, typed-inference paths, rest/destructured/`this`
 parameters, unannotated parameters or returns, ambient implementations,
 unsupported type nodes, unsupported expressions, and body statements other
-than the supported set.
+than the shared `SourceChecking` dispatch set, such as `var`, loops, and throws.
 The verifier in `eng/verify/checkfunc` compares diagnostics, signature state,
 parameter/return types, and cached return-expression types against the pinned
 Go checker and checks these boundaries directly in C#.
