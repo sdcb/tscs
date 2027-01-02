@@ -31,12 +31,19 @@ The differential cases cover:
   module names;
 - literal type-space imports and exclusion of relative imports inside ambient
   modules;
+- multiple, duplicate, transitive, missing, invalid-child, cyclic, and
+  tsbuildinfo-colliding project references;
+- source-of-project-reference redirection with both present and faked
+  declaration outputs;
 - preservation of tsconfig option diagnostics.
 
 Direct C# checks additionally assert canonical target identity, redirect
 aliases, library root links, bundled writes failing explicitly, cycle edge
 membership, dependency-first condensation order, and explicit NotSupportedException
-for project references, libReplacement, and checker-stage requests.
+with the unchanged error text for default project-reference loading,
+libReplacement, and checker-stage requests. Go differential snapshots include
+project-reference validation diagnostics, resolved-reference lists, parent/index
+traversal order, source/output mappings, and redirected file/resolution graphs.
 
 Run from the repository root with the cached offline Go 1.27.4 toolchain:
 

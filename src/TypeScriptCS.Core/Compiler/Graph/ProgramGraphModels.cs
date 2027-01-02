@@ -75,6 +75,12 @@ internal sealed class ProgramGraphEdge
     /// <summary>Gets the resolved canonical path key, or the zero key when unresolved.</summary>
     internal PathKey ResolvedPath { get; init; }
 
+    /// <summary>
+    /// Gets the final path key after a project-reference parse redirect, or the
+    /// zero key when <see cref="ResolvedPath"/> is used.
+    /// </summary>
+    internal PathKey TargetPathKey { get; set; }
+
     /// <summary>Gets whether resolution produced a file name.</summary>
     internal bool IsResolved { get; init; }
 
@@ -206,7 +212,9 @@ internal sealed class ProgramGraph
         Diagnostic[] processingDiagnostics,
         Exception? moduleResolutionError,
         ProgramGraphCycle[] cycles,
-        ProgramGraphNode[] dependencyOrder)
+        ProgramGraphNode[] dependencyOrder,
+        ProjectReferenceMapper? projectReferenceMapper,
+        Diagnostic[] projectReferenceDiagnostics)
     {
         CommandLine = commandLine;
         CaseSensitivity = caseSensitivity;
@@ -228,6 +236,8 @@ internal sealed class ProgramGraph
         ModuleResolutionError = moduleResolutionError;
         Cycles = cycles;
         DependencyOrder = dependencyOrder;
+        ProjectReferenceMapper = projectReferenceMapper;
+        ProjectReferenceDiagnostics = projectReferenceDiagnostics;
         HasCycles = cycles.Length != 0;
     }
 
@@ -287,6 +297,12 @@ internal sealed class ProgramGraph
 
     /// <summary>Gets the first error returned by a module resolver, or null.</summary>
     internal Exception? ModuleResolutionError { get; }
+
+    /// <summary>Gets the project-reference mapper when loaded through the explicit project-reference entry.</summary>
+    internal ProjectReferenceMapper? ProjectReferenceMapper { get; }
+
+    /// <summary>Gets upstream project-reference validation diagnostics in traversal order.</summary>
+    internal Diagnostic[] ProjectReferenceDiagnostics { get; }
 
     /// <summary>Gets strongly connected components that contain at least one cycle.</summary>
     internal ProgramGraphCycle[] Cycles { get; }

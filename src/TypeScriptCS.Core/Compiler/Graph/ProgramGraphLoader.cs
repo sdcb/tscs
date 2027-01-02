@@ -88,6 +88,58 @@ internal static class ProgramGraphLoader
         throw new InvalidOperationException(message);
     }
 
+    /// <summary>
+    /// Explicit internal project-reference entry over an already parsed root config.
+    /// The default Load entry keeps its original unsupported-reference behavior.
+    /// </summary>
+    internal static ProgramGraph LoadWithProjectReferences(
+        ParsedProjectCommandLine commandLine,
+        FS fs,
+        bool useSourceOfProjectReference = false,
+        ProgramGraphOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(commandLine);
+        ArgumentNullException.ThrowIfNull(fs);
+        FS filesystem = GraphFileSystem.Wrap(fs);
+        return new Builder(
+            commandLine,
+            filesystem,
+            options ?? new ProgramGraphOptions(),
+            allowProjectReferences: true,
+            useSourceOfProjectReference).Build();
+    }
+
+    /// <summary>
+    /// Explicit internal project-reference entry that reads the root tsconfig
+    /// through ProjectLoader before resolving referenced project configs.
+    /// </summary>
+    internal static ProgramGraph LoadWithProjectReferencesFromConfigFile(
+        RootedFilePath configFileName,
+        FS fs,
+        bool useSourceOfProjectReference = false,
+        ProgramGraphOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(fs);
+        FS filesystem = GraphFileSystem.Wrap(fs);
+        var host = new DefaultParseConfigHost(filesystem);
+        (ParsedProjectCommandLine? commandLine, Diagnostic[] errors) =
+            ProjectLoader.GetParsedCommandLineOfConfigFile(configFileName, host);
+        if (commandLine is null)
+        {
+            string message = errors.Length != 0
+                ? errors[0].ToString()
+                : "The project configuration could not be loaded.";
+            throw new InvalidOperationException(message);
+        }
+
+        return new Builder(
+            commandLine,
+            filesystem,
+            options ?? new ProgramGraphOptions(),
+            allowProjectReferences: true,
+            useSourceOfProjectReference).Build();
+    }
+
     private readonly record struct ReferenceDiagnostic(Message Message, string[] Args);
 
     private readonly record struct LibFileInfo(RootedFilePath Path, PathKey Key);
@@ -121,6 +173,8 @@ internal static class ProgramGraphLoader
         internal SourceFile? ReferenceSourceFile { get; init; }
 
         internal Diagnostic? FailedLookupDiagnostic { get; init; }
+
+        internal GraphTask? RedirectTarget { get; set; }
 
         internal GraphTaskData? Data { get; set; }
 
@@ -187,11 +241,14 @@ internal static class ProgramGraphLoader
         private readonly CancellationToken _cancellationToken;
         private readonly CaseSensitivity _caseSensitivity;
         private readonly RootedDirectoryPath _defaultLibraryPath;
-        private readonly DefaultResolver _resolver;
+        private DefaultResolver _resolver = null!;
         private readonly string[][] _supportedExtensions;
         private readonly string[][] _supportedExtensionsWithJson;
         private readonly int _maxNodeModuleJsDepth;
         private readonly bool _allowNonTsExtensions;
+        private readonly bool _allowProjectReferences;
+        private readonly bool _useSourceOfProjectReference;
+        private ProjectReferenceMapper? _projectReferenceMapper;
 
         private readonly List<GraphTask> _rootTasks = new();
         private readonly List<GraphTask> _libRootTasks = new();
@@ -221,7 +278,9 @@ internal static class ProgramGraphLoader
         internal Builder(
             ParsedProjectCommandLine config,
             FS fs,
-            ProgramGraphOptions graphOptions)
+            ProgramGraphOptions graphOptions,
+            bool allowProjectReferences = false,
+            bool useSourceOfProjectReference = false)
         {
             _config = config;
             _fs = fs;
@@ -239,21 +298,38 @@ internal static class ProgramGraphLoader
                     _supportedExtensions);
             _maxNodeModuleJsDepth = _options.MaxNodeModuleJsDepth ?? 0;
             _allowNonTsExtensions = _options.AllowNonTsExtensions.IsTrue();
+            _allowProjectReferences = allowProjectReferences;
+            _useSourceOfProjectReference = useSourceOfProjectReference;
             _tasksSeenByNameIgnoreCase = _caseSensitivity.IsCaseSensitive()
                 ? new Dictionary<PathKey, (PathKey Path, RootedFilePath FileName)>()
                 : null;
-            _resolver = DefaultResolver.NewResolver(new ResolverOptions
-            {
-                Host = new ResolutionHostImpl(fs, config.BaseDirectory),
-                CompilerOptions = _options,
-                TypingsLocation = graphOptions.TypingsLocation,
-                ProjectName = graphOptions.ProjectName,
-            });
         }
 
         internal ProgramGraph Build()
         {
             ValidateSupportedStage();
+            if (_allowProjectReferences)
+            {
+                _projectReferenceMapper = ProjectReferenceMapper.Create(
+                    _config,
+                    _fs,
+                    _useSourceOfProjectReference,
+                    _cancellationToken);
+            }
+
+            ResolutionHost resolutionHost = new ResolutionHostImpl(_fs, _config.BaseDirectory);
+            if (_projectReferenceMapper is not null)
+            {
+                resolutionHost = _projectReferenceMapper.WrapResolutionHost(resolutionHost);
+            }
+
+            _resolver = DefaultResolver.NewResolver(new ResolverOptions
+            {
+                Host = resolutionHost,
+                CompilerOptions = _options,
+                TypingsLocation = _graphOptions.TypingsLocation,
+                ProjectName = _graphOptions.ProjectName,
+            });
             AddRootFileTasks();
             AddLibraryRootTasks();
             AddAutomaticTypeDirectiveTask();
@@ -327,12 +403,14 @@ internal static class ProgramGraphLoader
                 _processingDiagnostics.ToArray(),
                 _moduleResolutionError,
                 cycles,
-                dependencyOrder);
+                dependencyOrder,
+                _projectReferenceMapper,
+                _projectReferenceMapper?.VerifyProjectReferences() ?? Array.Empty<Diagnostic>());
         }
 
         private void ValidateSupportedStage()
         {
-            if (_config.ProjectReferences() is { Length: > 0 })
+            if (_config.ProjectReferences() is { Length: > 0 } && !_allowProjectReferences)
             {
                 throw new NotSupportedException(
                     "Project reference loading is not implemented in ProgramGraph.");
@@ -492,6 +570,44 @@ internal static class ProgramGraphLoader
                 return;
             }
 
+            int requestedDepth = task.IncreaseDepth ? depth + 1 : depth;
+            if (task.ElideOnDepth && requestedDepth > _maxNodeModuleJsDepth)
+            {
+                return;
+            }
+
+            if (_projectReferenceMapper is not null &&
+                !task.IsAutomaticTypeDirective &&
+                task.RedirectTarget is null)
+            {
+                (RootedFilePath redirectFile, PathKey redirectPath) =
+                    _projectReferenceMapper.GetParseFileRedirect(
+                        task.NormalizedFilePath,
+                        task.Path);
+                if (redirectFile.Value.Length != 0)
+                {
+                    var redirectedTask = new GraphTask
+                    {
+                        NormalizedFilePath = redirectFile,
+                        Path = redirectPath,
+                        IsLibFile = task.IsLibFile,
+                        IsDefaultLib = task.IsDefaultLib,
+                        LibIndex = task.LibIndex,
+                        IncludeEdge = task.IncludeEdge,
+                        ReferenceSourceFile = task.ReferenceSourceFile,
+                    };
+                    task.RedirectTarget = redirectedTask;
+                    task.Loaded = true;
+                    if (task.IncludeEdge is not null)
+                    {
+                        task.IncludeEdge.TargetPathKey = redirectPath;
+                    }
+
+                    LoadTask(redirectedTask, requestedDepth);
+                    return;
+                }
+            }
+
             GraphTaskData data = GetOrCreateTaskData(task);
             task.Data = data;
             if (data.PackageId.Name.Length == 0 && task.PackageId.Name.Length != 0)
@@ -638,13 +754,16 @@ internal static class ProgramGraphLoader
                 return;
             }
 
+            CompilerOptions optionsForFile = _projectReferenceMapper?.GetCompilerOptionsForFile(
+                task.NormalizedFilePath,
+                task.Path) ?? _options;
             var parseOptions = new SourceFileParseOptions
             {
                 FileName = task.NormalizedFilePath,
                 PathKey = task.Path,
                 ExternalModuleIndicatorOptions = AstApi.GetExternalModuleIndicatorOptions(
                     task.NormalizedFilePath,
-                    _options,
+                    optionsForFile,
                     data.Metadata),
             };
             SourceFile file = ParserApi.ParseSourceFile(
@@ -763,6 +882,12 @@ internal static class ProgramGraphLoader
 
         private void ResolveTypeReferenceDirectives(SourceFile file, GraphTaskData data)
         {
+            (ParsedProjectCommandLine? redirect, RootedFilePath resolutionFileName) =
+                _projectReferenceMapper?.GetRedirectForResolution(file.FileName, file.PathKey) ??
+                (null, file.FileName);
+            GraphResolvedProjectReference? redirectReference =
+                redirect is null ? null : new GraphResolvedProjectReference(redirect);
+            CompilerOptions optionsForFile = redirect?.CompilerOptions() ?? _options;
             FileReference[] references = file.TypeReferenceDirectives ?? Array.Empty<FileReference>();
             for (int index = 0; index < references.Length; index++)
             {
@@ -772,12 +897,12 @@ internal static class ProgramGraphLoader
                     reference,
                     file.FileName,
                     data.Metadata,
-                    _options);
+                    optionsForFile);
                 (ResolvedTypeReferenceDirective? result, _) = _resolver.ResolveTypeReferenceDirective(
                     reference.FileName,
-                    file.FileName,
+                    resolutionFileName,
                     mode,
-                    redirectedReference: null);
+                    redirectedReference: redirectReference);
                 ResolvedTypeReferenceDirective resolved = result ?? new ResolvedTypeReferenceDirective();
                 data.TypeResolutions[new ModeAwareCacheKey(reference.FileName, mode)] = resolved;
                 ProgramGraphEdge edge = new()
@@ -892,13 +1017,19 @@ internal static class ProgramGraphLoader
         {
             bool isJavaScriptFile = AstApi.IsSourceFileJS(file);
             bool isExternalModuleFile = AstApi.IsExternalModule(file);
+            (ParsedProjectCommandLine? redirect, RootedFilePath resolutionFileName) =
+                _projectReferenceMapper?.GetRedirectForResolution(file.FileName, file.PathKey) ??
+                (null, file.FileName);
+            GraphResolvedProjectReference? redirectReference =
+                redirect is null ? null : new GraphResolvedProjectReference(redirect);
+            CompilerOptions optionsForFile = redirect?.CompilerOptions() ?? _options;
             var moduleEntries = new List<ModuleEntry>(
                 (file.Imports?.Length ?? 0) + (file.ModuleAugmentations?.Length ?? 0) + 2);
 
             if ((isJavaScriptFile ||
                  (!file.IsDeclarationFile &&
-                  (_options.GetIsolatedModules() || isExternalModuleFile))) &&
-                _options.ImportHelpers.IsTrue())
+                  (optionsForFile.GetIsolatedModules() || isExternalModuleFile))) &&
+                optionsForFile.ImportHelpers.IsTrue())
             {
                 moduleEntries.Add(new ModuleEntry("tslib", null, IsSynthetic: true));
             }
@@ -906,8 +1037,8 @@ internal static class ProgramGraphLoader
             if (isJavaScriptFile || file.ScriptKind == ScriptKind.TSX)
             {
                 string jsxImport = ProgramGraphModes.GetJSXRuntimeImport(
-                    ProgramGraphModes.GetJSXImplicitImportBase(_options, file),
-                    _options);
+                    ProgramGraphModes.GetJSXImplicitImportBase(optionsForFile, file),
+                    optionsForFile);
                 if (jsxImport.Length != 0)
                 {
                     moduleEntries.Add(new ModuleEntry(jsxImport, null, IsSynthetic: true));
@@ -950,12 +1081,12 @@ internal static class ProgramGraphLoader
                 }
 
                 ModuleKind mode = entry.IsSynthetic || entry.Node is null
-                    ? ProgramGraphModes.GetModeForSyntheticImport(file.FileName, data.Metadata, _options)
+                    ? ProgramGraphModes.GetModeForSyntheticImport(file.FileName, data.Metadata, optionsForFile)
                     : ProgramGraphModes.GetModeForUsageLocation(
                         file.FileName,
                         data.Metadata,
                         entry.Node,
-                        _options);
+                        optionsForFile);
                 TextRange referenceRange = entry.Node?.Loc ?? new TextRange(-1, -1);
                 if (ContainsOrdinal(file.AmbientModuleNames, moduleName))
                 {
@@ -977,9 +1108,9 @@ internal static class ProgramGraphLoader
 
                 (ResolvedModule? resolverResult, _, Exception? error) = _resolver.ResolveModuleName(
                     moduleName,
-                    file.FileName,
+                    resolutionFileName,
                     mode,
-                    redirectedReference: null);
+                    redirectedReference: redirectReference);
                 if (error is not null && _moduleResolutionError is null)
                 {
                     _moduleResolutionError = error;
@@ -1004,16 +1135,21 @@ internal static class ProgramGraphLoader
                 }
 
                 bool isFromNodeModulesSearch = resolved.IsExternalLibraryImport;
+                bool isProjectReferenceResolution =
+                    _projectReferenceMapper?.GetRedirectParsedCommandLineForResolution(
+                        resolved.ResolvedFileName,
+                        resolved.ResolvedPath) is not null;
                 bool isJsFile = !resolved.ResolvedUsingExtraExtensions &&
-                    !resolved.ResolvedFileName.ExtensionIsOneOf(TsPathApi.SupportedTSExtensionsWithJsonFlat);
+                    !resolved.ResolvedFileName.ExtensionIsOneOf(TsPathApi.SupportedTSExtensionsWithJsonFlat) &&
+                    !isProjectReferenceResolution;
                 bool isJsFileFromNodeModules = isFromNodeModulesSearch &&
                     isJsFile &&
                     resolved.ResolvedFileName.ContainsLowercaseDirectorySequence("/node_modules/");
                 int importIndex = index - importsStart;
                 bool shouldAddFile =
-                    ModuleUtil.GetResolutionDiagnostic(_options, resolved, file) is null &&
-                    !_options.NoResolve.IsTrue() &&
-                    !(isJsFile && !_options.GetAllowJS()) &&
+                    ModuleUtil.GetResolutionDiagnostic(optionsForFile, resolved, file) is null &&
+                    !optionsForFile.NoResolve.IsTrue() &&
+                    !(isJsFile && !optionsForFile.GetAllowJS()) &&
                     (importIndex < 0 ||
                      (importIndex < imports.Length &&
                       (AstApi.IsInJSFile(imports[importIndex]) ||
@@ -1172,6 +1308,17 @@ internal static class ProgramGraphLoader
                     }
 
                     _missingFiles.Add(task.Path);
+                    continue;
+                }
+
+                if (task.RedirectTarget is not null)
+                {
+                    if (!seen.ContainsKey(task.Path))
+                    {
+                        seen.Add(task.Path, task.NormalizedFilePath);
+                    }
+
+                    CollectTasks([task.RedirectTarget], seen);
                     continue;
                 }
 
@@ -1375,7 +1522,7 @@ internal static class ProgramGraphLoader
                 {
                     edge.Source = node;
                     edge.Target = edge.AddedToProgram &&
-                        _filesByPath.TryGetValue(edge.ResolvedPath, out ProgramGraphNode? target)
+                        _filesByPath.TryGetValue(GetEdgeTargetPath(edge), out ProgramGraphNode? target)
                             ? target
                             : null;
                 }
@@ -1388,7 +1535,7 @@ internal static class ProgramGraphLoader
             foreach (ProgramGraphEdge edge in _rootEdges)
             {
                 edge.Target = edge.AddedToProgram &&
-                    _filesByPath.TryGetValue(edge.ResolvedPath, out ProgramGraphNode? target)
+                    _filesByPath.TryGetValue(GetEdgeTargetPath(edge), out ProgramGraphNode? target)
                         ? target
                         : null;
             }
@@ -1396,7 +1543,7 @@ internal static class ProgramGraphLoader
             foreach (ProgramGraphEdge edge in _libraryRootEdges)
             {
                 edge.Target = edge.AddedToProgram &&
-                    _filesByPath.TryGetValue(edge.ResolvedPath, out ProgramGraphNode? target)
+                    _filesByPath.TryGetValue(GetEdgeTargetPath(edge), out ProgramGraphNode? target)
                         ? target
                         : null;
             }
@@ -1404,10 +1551,17 @@ internal static class ProgramGraphLoader
             foreach (ProgramGraphEdge edge in _automaticTypeDirectiveEdges)
             {
                 edge.Target = edge.AddedToProgram &&
-                    _filesByPath.TryGetValue(edge.ResolvedPath, out ProgramGraphNode? target)
+                    _filesByPath.TryGetValue(GetEdgeTargetPath(edge), out ProgramGraphNode? target)
                         ? target
                         : null;
             }
+        }
+
+        private static PathKey GetEdgeTargetPath(ProgramGraphEdge edge)
+        {
+            return edge.TargetPathKey.Value.Length != 0
+                ? edge.TargetPathKey
+                : edge.ResolvedPath;
         }
 
         private ProgramGraphNode[] CollectRootNodes()

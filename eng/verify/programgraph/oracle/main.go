@@ -24,10 +24,11 @@ import (
 )
 
 type oracleRequest struct {
-	ID            string "json:\"id\""
-	Config        string "json:\"config\""
-	Root          string "json:\"root\""
-	NormalizeRoot string "json:\"normalizeRoot\""
+	ID                          string "json:\"id\""
+	Config                      string "json:\"config\""
+	Root                        string "json:\"root\""
+	NormalizeRoot               string "json:\"normalizeRoot\""
+	UseSourceOfProjectReference bool   "json:\"useSourceOfProjectReference\""
 }
 
 type oracleDiagnostic struct {
@@ -57,12 +58,28 @@ type oracleResolution struct {
 	PackageID    string "json:\"packageId\""
 }
 
+type oracleProjectReference struct {
+	Config  string "json:\"config\""
+	Present bool   "json:\"present\""
+}
+
+type oracleProjectReferenceTraversal struct {
+	Path    string "json:\"path\""
+	Config  string "json:\"config\""
+	Present bool   "json:\"present\""
+	Parent  string "json:\"parent\""
+	Index   int    "json:\"index\""
+}
+
 type oracleSnapshot struct {
-	ID                string             "json:\"id\""
-	Error             string             "json:\"error\""
-	ConfigDiagnostics []oracleDiagnostic "json:\"configDiagnostics\""
-	Files             []oracleFile       "json:\"files\""
-	Resolutions       []oracleResolution "json:\"resolutions\""
+	ID                        string                            "json:\"id\""
+	Error                     string                            "json:\"error\""
+	ConfigDiagnostics         []oracleDiagnostic                "json:\"configDiagnostics\""
+	Files                     []oracleFile                      "json:\"files\""
+	Resolutions               []oracleResolution                "json:\"resolutions\""
+	ProgramDiagnostics        []oracleDiagnostic                "json:\"programDiagnostics\""
+	ResolvedProjectReferences []oracleProjectReference          "json:\"resolvedProjectReferences\""
+	ProjectReferenceTraversal []oracleProjectReferenceTraversal "json:\"projectReferenceTraversal\""
 }
 
 func main() {
@@ -86,10 +103,13 @@ func main() {
 func run(request oracleRequest) oracleSnapshot {
 	normalizeRoot := strings.TrimRight(tspath.NormalizeSlashes(request.NormalizeRoot), "/")
 	result := oracleSnapshot{
-		ID:                request.ID,
-		ConfigDiagnostics: []oracleDiagnostic{},
-		Files:             []oracleFile{},
-		Resolutions:       []oracleResolution{},
+		ID:                        request.ID,
+		ConfigDiagnostics:         []oracleDiagnostic{},
+		Files:                     []oracleFile{},
+		Resolutions:               []oracleResolution{},
+		ProgramDiagnostics:        []oracleDiagnostic{},
+		ResolvedProjectReferences: []oracleProjectReference{},
+		ProjectReferenceTraversal: []oracleProjectReferenceTraversal{},
 	}
 	rootText := strings.TrimRight(tspath.NormalizeSlashes(request.Root), "/")
 	rootDirectory := tspath.RootedDirectoryPathFromAbsolute(rootText)
@@ -112,8 +132,9 @@ func run(request oracleRequest) oracleSnapshot {
 	host := compiler.NewCompilerHost(fs, bundled.LibPath(), nil, nil, nil)
 	program, err := compiler.NewProgram(context.Background(), compiler.ProgramOptions{
 		ProgramConfig: compiler.ProgramConfig{
-			Config:         parsed,
-			SingleThreaded: core.TSTrue,
+			Config:                      parsed,
+			SingleThreaded:              core.TSTrue,
+			UseSourceOfProjectReference: request.UseSourceOfProjectReference,
 		},
 		ProgramHosts: compiler.ProgramHosts{Host: host},
 	})
@@ -181,6 +202,39 @@ func run(request oracleRequest) oracleSnapshot {
 		}
 	}
 
+	result.ProgramDiagnostics = diagnostics(
+		projectReferenceDiagnostics(program.GetProgramDiagnostics()),
+		normalizeRoot,
+	)
+	for _, reference := range program.GetResolvedProjectReferences() {
+		if reference == nil {
+			result.ResolvedProjectReferences = append(result.ResolvedProjectReferences, oracleProjectReference{})
+			continue
+		}
+		result.ResolvedProjectReferences = append(result.ResolvedProjectReferences, oracleProjectReference{
+			Config:  normalize(reference.ConfigName().AsString(), normalizeRoot),
+			Present: true,
+		})
+	}
+	program.RangeResolvedProjectReference(func(
+		path tspath.PathKey,
+		config *tsoptions.ParsedCommandLine,
+		parent *tsoptions.ParsedCommandLine,
+		index int,
+	) bool {
+		entry := oracleProjectReferenceTraversal{
+			Path:   normalize(path.AsString(), normalizeRoot),
+			Index:  index,
+			Parent: normalize(parent.ConfigName().AsString(), normalizeRoot),
+		}
+		if config != nil {
+			entry.Config = normalize(config.ConfigName().AsString(), normalizeRoot)
+			entry.Present = true
+		}
+		result.ProjectReferenceTraversal = append(result.ProjectReferenceTraversal, entry)
+		return true
+	})
+
 	return result
 }
 
@@ -205,6 +259,17 @@ func diagnostics(values []*ast.Diagnostic, normalizeRoot string) []oracleDiagnos
 			Len:  value.Len(),
 			Args: args,
 		})
+	}
+	return result
+}
+
+func projectReferenceDiagnostics(values []*ast.Diagnostic) []*ast.Diagnostic {
+	result := make([]*ast.Diagnostic, 0)
+	for _, value := range values {
+		switch value.Code() {
+		case 6053, 6306, 6310, 6377:
+			result = append(result, value)
+		}
 	}
 	return result
 }

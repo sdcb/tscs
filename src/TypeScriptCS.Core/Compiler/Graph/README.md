@@ -17,6 +17,11 @@ TryLoadFromConfigFile variant returns null plus config-read diagnostics when the
 configuration itself cannot be read. Load accepts an already parsed
 ParsedProjectCommandLine.
 
+LoadWithProjectReferencesFromConfigFile and LoadWithProjectReferences are
+explicit internal entries for basic project-reference loading, with an optional
+useSourceOfProjectReference flag. The default Load entries retain their
+original project-reference NotSupportedException and exact error text.
+
 The filesystem is wrapped with GraphFileSystem, which redirects the bundled:///
 scheme to the embedded Bundled resources and delegates every other operation to
 the supplied FS. By default the graph reads the target's default library, or an
@@ -69,28 +74,58 @@ the production resolver and parser contracts. Unsupported parser branches
 surface their explicit NotSupportedException instead of producing synthetic
 trees.
 
+## Project references
+
+The explicit project-reference entry mirrors the upstream parse task graph,
+file mapper, and basic redirect behavior:
+
+- Referenced tsconfig files are recursively loaded through the production
+  TsOptions ProjectLoader, deduplicated by config PathKey in task order, and
+  traversed without looping on repeated or cyclic references.
+- Each referenced project computes source-to-output and output-dts-to-source
+  maps from its matched root files, OutDir/DeclarationDir, RootDir or config
+  directory common source root, and declaration emit extensions.
+- ProgramGraph.ProjectReferenceDiagnostics reports missing referenced configs,
+  non-composite referenced projects, referenced projects with noEmit, and
+  tsBuildInfoFile collisions in upstream range traversal order with config
+  reference syntax locations.
+- The mapper exposes resolved project references, parent/index traversal order,
+  source-to-reference and output-to-reference maps, and redirect lookups.
+- Parse tasks redirect referenced sources to declaration outputs by default, or
+  declaration outputs back to sources when useSourceOfProjectReference is
+  enabled. Resolution uses the referenced project's compiler options and source
+  filename, while graph ResolvedModules retains the resolver's original result.
+- In source mode, a basic read-only faking filesystem makes referenced output
+  declaration files and declaration directories appear present so module
+  resolution can redirect them to source files.
+
 ## Stage boundary
 
 ProgramGraph is the source-loading stage. It does not claim to be a complete
 TypeScript program or checker:
 
-- Project-reference configs and libReplacement fail explicitly with
-  NotSupportedException because their upstream file mappers are outside this
-  slice.
+- The default Load entries still reject project-reference configs with the
+  original NotSupportedException; basic project references require the explicit
+  internal entry. libReplacement still fails explicitly.
 - Import attribute resolution-mode overrides fail explicitly when encountered.
 - ProgramGraph.RequireTypeChecker fails explicitly; binding, semantic checking,
   emit, incremental update, and checker pools are not implemented here.
 - The loader is single-threaded and deterministic. It preserves upstream task
   and collection order without introducing the parallel work-group scheduler.
+- Project-reference symlink realpath fallback, content mappers, incremental
+  build orchestration, and full compiler-option program diagnostics remain
+  outside this basic slice.
 
 ## Verification
 
 The companion verifier in eng/verify/programgraph runs real osvfs projects
 against upstream compiler.NewProgram using Go 1.27.4. It compares config
 diagnostics, processed source file order, path keys, script kinds, library
-classification, and every module resolution result. Direct checks cover cycle
-components, dependency order, path and package deduplication, bundled resources,
-noResolve, config diagnostics, and explicit stage failures.
+classification, every module resolution result, project-reference diagnostics,
+resolved-reference order, mapping traversal, and source/output redirects. Direct
+checks cover cycle components, dependency order, path and package
+deduplication, bundled resources, noResolve, config diagnostics, and explicit
+stage failures including the unchanged default project-reference error text.
 
 The locked graph-corpus harness in eng/oracle/graph-corpus keeps the strict
 source-loading comparison as its default mode. Its explicit -Bind option

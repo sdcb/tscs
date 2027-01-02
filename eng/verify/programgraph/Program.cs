@@ -12,6 +12,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
 using TypeScriptCS.Module;
+using TypeScriptCS.TsOptions.Projects;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
 using TypeScriptCS.Vfs.OsVfs;
@@ -23,7 +24,8 @@ internal sealed record OracleRequest(
     string Id,
     string Config,
     string Root,
-    string NormalizeRoot);
+    string NormalizeRoot,
+    bool UseSourceOfProjectReference = false);
 
 internal sealed record OracleDiagnostic(
     string File,
@@ -49,17 +51,32 @@ internal sealed record OracleResolution(
     bool External,
     string PackageId);
 
+internal sealed record OracleProjectReference(
+    string Config,
+    bool Present);
+
+internal sealed record OracleProjectReferenceTraversal(
+    string Path,
+    string Config,
+    bool Present,
+    string Parent,
+    int Index);
+
 internal sealed record OracleSnapshot(
     string Id,
     string Error,
     OracleDiagnostic[] ConfigDiagnostics,
     OracleFile[] Files,
-    OracleResolution[] Resolutions);
+    OracleResolution[] Resolutions,
+    OracleDiagnostic[] ProgramDiagnostics,
+    OracleProjectReference[] ResolvedProjectReferences,
+    OracleProjectReferenceTraversal[] ProjectReferenceTraversal);
 
 internal sealed record DifferentialCase(
     string Id,
     string Config,
-    Dictionary<string, string> Files);
+    Dictionary<string, string> Files,
+    bool UseSourceOfProjectReference = false);
 
 internal static class Program
 {
@@ -107,7 +124,8 @@ internal static class Program
                         item.Id,
                         "tsconfig.json",
                         projectRoot.Replace('\\', '/'),
-                        fixtureContainer.Replace('\\', '/'));
+                        fixtureContainer.Replace('\\', '/'),
+                        item.UseSourceOfProjectReference);
                     csharpSnapshots.Add(RunCSharp(request));
                     goRequests.Add(request);
                 }
@@ -214,6 +232,9 @@ internal static class Program
             Path.Combine(upstreamInternal, "compiler", "fileloader.go"),
             Path.Combine(upstreamInternal, "compiler", "filesparser.go"),
             Path.Combine(upstreamInternal, "compiler", "program.go"),
+            Path.Combine(upstreamInternal, "compiler", "projectreferenceparser.go"),
+            Path.Combine(upstreamInternal, "compiler", "projectreferencefilemapper.go"),
+            Path.Combine(upstreamInternal, "compiler", "projectreferencedtsfakinghost.go"),
             Path.Combine(upstreamInternal, "bundled", "embed.go"),
             Path.Combine(upstreamInternal, "bundled", "libs", "lib.es5.d.ts"),
             Path.Combine(upstreamInternal, "tsoptions", "enummaps.go"),
@@ -575,6 +596,221 @@ internal static class Program
                     ["src/hidden.ts"] = "export const hidden = 1;\n",
                 }),
             new DifferentialCase(
+                "project-references-multiple",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "composite": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022",
+                    "baseUrl": ".",
+                    "paths": {
+                      "@lib": ["lib/dist/index.d.ts"],
+                      "@util": ["util/dist/index.d.ts"]
+                    }
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [
+                    { "path": "./lib" },
+                    { "path": "./util" },
+                    { "path": "./lib" }
+                  ]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] =
+                        "import { lib } from \"@lib\";\n" +
+                        "import { util } from \"@util\";\n" +
+                        "export const total = lib + util;\n",
+                    ["lib/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                        "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"src/index.ts\"]}",
+                    ["lib/src/index.ts"] = "export const lib = 1;\n",
+                    ["lib/dist/index.d.ts"] = "export declare const lib: number;\n",
+                    ["util/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                        "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"src/index.ts\"],\"references\":[{\"path\":\"../lib\"}]}",
+                    ["util/src/index.ts"] = "export const util = 2;\n",
+                    ["util/dist/index.d.ts"] = "export declare const util: number;\n",
+                }),
+            new DifferentialCase(
+                "project-references-source",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "composite": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022",
+                    "baseUrl": ".",
+                    "paths": {
+                      "@lib": ["lib/dist/index.d.ts"],
+                      "@util": ["util/dist/index.d.ts"]
+                    }
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [
+                    { "path": "./lib" },
+                    { "path": "./util" },
+                    { "path": "./lib" }
+                  ]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] =
+                        "import { lib } from \"@lib\";\n" +
+                        "import { util } from \"@util\";\n" +
+                        "export const total = lib + util;\n",
+                    ["lib/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                        "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"src/index.ts\"]}",
+                    ["lib/src/index.ts"] = "export const lib = 1;\n",
+                    ["lib/dist/index.d.ts"] = "export declare const lib: number;\n",
+                    ["util/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                        "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"src/index.ts\"],\"references\":[{\"path\":\"../lib\"}]}",
+                    ["util/src/index.ts"] = "export const util = 2;\n",
+                    ["util/dist/index.d.ts"] = "export declare const util: number;\n",
+                },
+                UseSourceOfProjectReference: true),
+            new DifferentialCase(
+                "project-reference-source-faking",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "composite": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022",
+                    "baseUrl": ".",
+                    "paths": { "@lib": ["lib/dist/index.d.ts"] }
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [{ "path": "./lib" }]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] =
+                        "import { lib } from \"@lib\";\nexport const value = lib;\n",
+                    ["lib/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                        "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"src/index.ts\"]}",
+                    ["lib/src/index.ts"] = "export const lib = 1;\n",
+                },
+                UseSourceOfProjectReference: true),
+            new DifferentialCase(
+                "project-reference-missing",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [{ "path": "./missing" }]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] = "export const value = 1;\n",
+                }),
+            new DifferentialCase(
+                "project-reference-invalid-child",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [{ "path": "./bad" }]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] = "export const value = 1;\n",
+                    ["bad/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"noEmit\":true," +
+                        "\"module\":\"esnext\",\"target\":\"es2022\"},\"files\":[\"index.ts\"]}",
+                    ["bad/index.ts"] = "export const bad = 1;\n",
+                }),
+            new DifferentialCase(
+                "project-reference-cycle",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "composite": true,
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [{ "path": "./a" }]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] = "export const value = 1;\n",
+                    ["a/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"module\":\"esnext\",\"target\":\"es2022\"},\"files\":[\"index.ts\"]," +
+                        "\"references\":[{\"path\":\"../b\"}]}",
+                    ["a/index.ts"] = "export const a = 1;\n",
+                    ["b/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"module\":\"esnext\",\"target\":\"es2022\"},\"files\":[\"index.ts\"]," +
+                        "\"references\":[{\"path\":\"../a\"}]}",
+                    ["b/index.ts"] = "export const b = 1;\n",
+                }),
+            new DifferentialCase(
+                "project-reference-build-info-collision",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "composite": true,
+                    "tsBuildInfoFile": "./lib/tsconfig.tsbuildinfo",
+                    "module": "esnext",
+                    "moduleResolution": "bundler",
+                    "target": "es2022"
+                  },
+                  "files": ["src/main.ts"],
+                  "references": [{ "path": "./lib" }]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/main.ts"] = "export const value = 1;\n",
+                    ["lib/tsconfig.json"] =
+                        "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                        "\"declaration\":true,\"outDir\":\".\",\"module\":\"esnext\"," +
+                        "\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                        "\"files\":[\"index.ts\"]}",
+                    ["lib/index.ts"] = "export const lib = 1;\n",
+                }),
+            new DifferentialCase(
                 "config-diagnostic",
                 """
                 {
@@ -593,7 +829,10 @@ internal static class Program
     {
         RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root);
         RootedFilePath configFileName = rootDirectory.ResolveFile(request.Config);
-        ProgramGraph graph = ProgramGraphLoader.LoadFromConfigFile(configFileName, OsVfs.FS());
+        ProgramGraph graph = ProgramGraphLoader.LoadWithProjectReferencesFromConfigFile(
+            configFileName,
+            OsVfs.FS(),
+            request.UseSourceOfProjectReference);
 
         var files = new OracleFile[graph.Files.Length];
         for (int index = 0; index < graph.Files.Length; index++)
@@ -629,12 +868,42 @@ internal static class Program
             }
         }
 
+        var resolvedProjectReferences = new List<OracleProjectReference>();
+        var projectReferenceTraversal = new List<OracleProjectReferenceTraversal>();
+        if (graph.ProjectReferenceMapper is { } mapper)
+        {
+            foreach (ParsedProjectCommandLine? reference in mapper.GetResolvedProjectReferences())
+            {
+                resolvedProjectReferences.Add(new OracleProjectReference(
+                    reference is null
+                        ? string.Empty
+                        : Normalize(reference.ConfigName().AsString(), request.NormalizeRoot),
+                    reference is not null));
+            }
+
+            mapper.RangeResolvedProjectReference((path, config, parent, index) =>
+            {
+                projectReferenceTraversal.Add(new OracleProjectReferenceTraversal(
+                    Normalize(path.AsString(), request.NormalizeRoot),
+                    config is null
+                        ? string.Empty
+                        : Normalize(config.ConfigName().AsString(), request.NormalizeRoot),
+                    config is not null,
+                    Normalize(parent.ConfigName().AsString(), request.NormalizeRoot),
+                    index));
+                return true;
+            });
+        }
+
         return new OracleSnapshot(
             request.Id,
             string.Empty,
             ToDiagnostics(graph.ConfigFileParsingDiagnostics, request.NormalizeRoot),
             files,
-            resolutions.ToArray());
+            resolutions.ToArray(),
+            ToDiagnostics(graph.ProjectReferenceDiagnostics, request.NormalizeRoot),
+            resolvedProjectReferences.ToArray(),
+            projectReferenceTraversal.ToArray());
     }
 
     private static OracleDiagnostic[] ToDiagnostics(
@@ -862,6 +1131,7 @@ internal static class Program
         CheckPackageDedup(temporaryDirectory);
         CheckBundledLibraries(temporaryDirectory);
         CheckNoResolveAndConfigDiagnostics(temporaryDirectory);
+        CheckProjectReferenceGraphRedirection(temporaryDirectory);
         CheckUnsupportedStages(temporaryDirectory);
     }
 
@@ -1048,9 +1318,10 @@ internal static class Program
                     "\"references\":[{\"path\":\"./ref\"}]}",
                 ["main.ts"] = "export const x = 1;\n",
             });
-        ExpectNotSupported(
+        ExpectNotSupportedMessage(
             () => LoadGraph(projectReferencesRoot),
-            "project references must fail explicitly in the graph stage");
+            "Project reference loading is not implemented in ProgramGraph.",
+            "default graph entry must preserve the project-reference error text");
 
         string libReplacementRoot = CreateFixture(
             Path.Combine(temporaryDirectory, "direct-lib-replacement"),
@@ -1079,6 +1350,49 @@ internal static class Program
             "checker requests must fail explicitly after source loading");
     }
 
+    private static void CheckProjectReferenceGraphRedirection(string temporaryDirectory)
+    {
+        string root = CreateFixture(
+            Path.Combine(temporaryDirectory, "direct-project-ref-source"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] =
+                    "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                    "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"," +
+                    "\"baseUrl\":\".\",\"paths\":{\"@lib\":[\"lib/dist/index.d.ts\"]}}," +
+                    "\"files\":[\"src/main.ts\"],\"references\":[{\"path\":\"./lib\"}]}",
+                ["src/main.ts"] =
+                    "import { lib } from \"@lib\";\nexport const value = lib;\n",
+                ["lib/tsconfig.json"] =
+                    "{\"compilerOptions\":{\"noLib\":true,\"composite\":true," +
+                    "\"declaration\":true,\"outDir\":\"dist\",\"rootDir\":\"src\"," +
+                    "\"module\":\"esnext\",\"moduleResolution\":\"bundler\",\"target\":\"es2022\"}," +
+                    "\"files\":[\"src/index.ts\"]}",
+                ["lib/src/index.ts"] = "export const lib = 1;\n",
+            });
+        RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(root);
+        ProgramGraph graph = ProgramGraphLoader.LoadWithProjectReferencesFromConfigFile(
+            rootDirectory.ResolveFile("tsconfig.json"),
+            OsVfs.FS(),
+            useSourceOfProjectReference: true);
+        Equal("<ROOT>/lib/src/index.ts|<ROOT>/src/main.ts",
+            NodeNames(graph.Files, root),
+            "source-of-project-reference redirection must include the referenced source");
+        Check(graph.ProjectReferenceMapper is not null &&
+            graph.ProjectReferenceMapper.GetResolvedProjectReferences() is
+                [ParsedProjectCommandLine reference] &&
+            reference.ConfigName() == rootDirectory.ResolveFile("lib/tsconfig.json"),
+            "explicit entry must expose the resolved referenced project config");
+        Equal(0, graph.ProjectReferenceDiagnostics.Length,
+            "valid referenced project must not emit validation diagnostics");
+        ProgramGraphNode libNode = graph.Files[0];
+        ProgramGraphNode mainNode = graph.Files[1];
+        Check(ReferenceEquals(mainNode.Edges[0].Target, libNode),
+            "redirected import edge must link to the referenced source node");
+        Check(ReferenceEquals(graph.RootEdges[0].Target, mainNode),
+            "root edge must link to the root source node");
+    }
+
     private static ProgramGraph LoadGraph(string root)
     {
         RootedDirectoryPath rootDirectory = TsPathUtil.RootedDirectoryPathFromAbsolute(root);
@@ -1103,6 +1417,24 @@ internal static class Program
         catch (NotSupportedException)
         {
             _checks++;
+            return;
+        }
+
+        throw new InvalidOperationException("Direct check failed: " + message);
+    }
+
+    private static void ExpectNotSupportedMessage(
+        Action action,
+        string expectedMessage,
+        string message)
+    {
+        try
+        {
+            action();
+        }
+        catch (NotSupportedException exception)
+        {
+            Equal(expectedMessage, exception.Message, message);
             return;
         }
 
