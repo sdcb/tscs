@@ -3,8 +3,9 @@
 // .reference/TypeScript/tsc/internal/transformers/tstransforms/utilities.go,
 // and .reference/TypeScript/tsc/internal/printer/{factory,namegenerator}.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translates the enum and const-enum runtime-syntax
-// path to C# using the shared Transformer, NodeFactory, NodeVisitor, and EmitContext.
+// Apache-2.0 modifications: translates the enum, namespace/module, and
+// class/constructor/parameter-property runtime-syntax paths to C# using the
+// shared Transformer, NodeFactory, NodeVisitor, and EmitContext.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
@@ -23,11 +24,12 @@ namespace TypeScriptCS.Transformer.RuntimeTypeScript;
 /// <remarks>
 /// This slice ports the upstream runtime lowering for enums, const enums,
 /// namespaces/modules, namespace-local/exported variables, functions, classes,
-/// and internal import aliases. Enum member constant values and export-container
-/// lookups are checker dependencies supplied through
+/// constructors, parameter properties, derived-class super placement, class
+/// fields, and internal import aliases. Enum member constant values and
+/// export-container lookups are checker dependencies supplied through
 /// <see cref="IRuntimeSyntaxResolver"/>; this class does not evaluate constants
-/// or guess incremental values. Exported destructuring, parameter properties,
-/// generated names for non-enum/non-module nodes, and the remaining
+/// or guess incremental values. Exported destructuring, generated names for
+/// non-enum/non-module nodes, and the remaining
 /// runtime-syntax paths are rejected explicitly where they would change output.
 /// </remarks>
 internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
@@ -137,22 +139,22 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
         {
             switch (node.Kind)
             {
+                case Kind.PublicKeyword:
+                case Kind.PrivateKeyword:
+                case Kind.ProtectedKeyword:
+                case Kind.ReadonlyKeyword:
+                case Kind.OverrideKeyword:
+                    return null;
                 case Kind.EnumDeclaration:
                     return VisitEnumDeclaration((EnumDeclaration)node);
                 case Kind.ModuleDeclaration:
                     return VisitModuleDeclaration((ModuleDeclaration)node);
                 case Kind.ClassDeclaration:
                     return VisitClassDeclaration((ClassDeclaration)node);
+                case Kind.ClassExpression:
+                    return VisitClassExpression((ClassExpression)node);
                 case Kind.Constructor:
-                {
-                    if (HasParameterProperties((ConstructorDeclaration)node))
-                    {
-                        throw new NotSupportedException(
-                            "Constructor parameter-property rewriting is not implemented in this runtime-syntax slice.");
-                    }
-
-                    return Children.VisitEachChild(node);
-                }
+                    return VisitConstructorDeclaration((ConstructorDeclaration)node);
                 case Kind.FunctionDeclaration:
                     return VisitFunctionDeclaration((FunctionDeclaration)node);
                 case Kind.VariableStatement:
@@ -641,6 +643,98 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
         return Children.VisitEachChild(node)!;
     }
 
+    /// <summary>Gets parameter properties from the first constructor, if present.</summary>
+    private static List<ParameterDeclaration> GetParameterProperties(Node? constructor)
+    {
+        var parameterProperties = new List<ParameterDeclaration>();
+        if (constructor is null || constructor.Kind != Kind.Constructor)
+        {
+            return parameterProperties;
+        }
+
+        Node[]? parameters = ((ConstructorDeclaration)constructor).Parameters?.Nodes;
+        if (parameters is null)
+        {
+            return parameterProperties;
+        }
+
+        foreach (Node parameter in parameters)
+        {
+            if (BinderClass.IsParameterPropertyDeclaration(parameter, constructor))
+            {
+                parameterProperties.Add((ParameterDeclaration)parameter);
+            }
+        }
+
+        return parameterProperties;
+    }
+
+    /// <summary>Finds the first constructor declaration in a class member list.</summary>
+    private static Node? FindConstructor(NodeList? members)
+    {
+        Node[]? nodes = members?.Nodes;
+        if (nodes is null)
+        {
+            return null;
+        }
+
+        foreach (Node member in nodes)
+        {
+            if (member.Kind == Kind.Constructor)
+            {
+                return member;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Prepends synthetic property declarations for parameter properties.</summary>
+    private void AddParameterPropertyDeclarations(
+        NodeList? originalMembers,
+        Node[]? originalMemberNodes,
+        List<ParameterDeclaration> parameterProperties,
+        ref NodeList? members)
+    {
+        if (parameterProperties.Count == 0)
+        {
+            return;
+        }
+
+        var newMembers = new List<Node>();
+        foreach (ParameterDeclaration parameter in parameterProperties)
+        {
+            if (parameter.Name is not null && AstTools.IsIdentifier(parameter.Name))
+            {
+                Node parameterProperty = Nodes.NewPropertyDeclaration(
+                    null,
+                    parameter.Name.Clone(Nodes),
+                    null,
+                    null,
+                    null);
+                Context.SetOriginal(parameterProperty, parameter);
+                newMembers.Add(parameterProperty);
+            }
+        }
+
+        if (newMembers.Count == 0)
+        {
+            return;
+        }
+
+        if (members?.Nodes is { Length: > 0 } visitedMembers)
+        {
+            newMembers.AddRange(visitedMembers);
+        }
+        else if (originalMemberNodes is { Length: > 0 })
+        {
+            newMembers.AddRange(originalMemberNodes);
+        }
+
+        members = Nodes.NewNodeList(newMembers.ToArray());
+        members.Loc = originalMembers!.Loc;
+    }
+
     /// <summary>Visits a class declaration and exports namespace classes after it.</summary>
     private Node VisitClassDeclaration(ClassDeclaration node)
     {
@@ -658,15 +752,23 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
             modifiers = Children.VisitModifiers(node.Modifiers);
         }
 
-        if (node.Name is null)
+        Node? name = Children.VisitNode(node.Name);
+        if (name is null && (exported || HasAnyDecorator(node)))
         {
             throw new NotSupportedException(
-                "Anonymous class declarations requiring generated names are not implemented in this slice.");
+                "Anonymous decorated or namespace-exported class declarations require generated names.");
         }
 
-        Node name = Children.VisitNode(node.Name)!;
         NodeList? heritageClauses = Children.VisitNodes(node.HeritageClauses);
-        NodeList? members = Children.VisitNodes(node.Members);
+        NodeList? originalMembers = node.Members;
+        Node[]? originalMemberNodes = originalMembers?.Nodes;
+        NodeList? members = Children.VisitNodes(originalMembers);
+        List<ParameterDeclaration> parameterProperties = GetParameterProperties(FindConstructor(originalMembers));
+        AddParameterPropertyDeclarations(
+            originalMembers,
+            originalMemberNodes,
+            parameterProperties,
+            ref members);
 
         Node updated = Nodes.UpdateClassDeclaration(
             node,
@@ -682,6 +784,282 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
         }
 
         return updated;
+    }
+
+    /// <summary>Visits a class expression and prepends parameter-property fields.</summary>
+    private Node VisitClassExpression(ClassExpression node)
+    {
+        ModifierList? modifiers = Children.VisitModifiers(ModifierVisitor.ExtractModifiers(
+            Context,
+            node.Modifiers,
+            ~ModifierFlags.ExportDefault));
+        Node? name = Children.VisitNode(node.Name);
+        NodeList? heritageClauses = Children.VisitNodes(node.HeritageClauses);
+        NodeList? originalMembers = node.Members;
+        Node[]? originalMemberNodes = originalMembers?.Nodes;
+        NodeList? members = Children.VisitNodes(originalMembers);
+        List<ParameterDeclaration> parameterProperties = GetParameterProperties(FindConstructor(originalMembers));
+        AddParameterPropertyDeclarations(
+            originalMembers,
+            originalMemberNodes,
+            parameterProperties,
+            ref members);
+
+        return Nodes.UpdateClassExpression(
+            node,
+            modifiers,
+            name,
+            null,
+            heritageClauses,
+            members);
+    }
+
+    /// <summary>Visits a constructor declaration and rewrites parameter properties.</summary>
+    private Node VisitConstructorDeclaration(ConstructorDeclaration node)
+    {
+        ModifierList? modifiers = Children.VisitModifiers(node.Modifiers);
+        NodeList? parameters = Context.VisitParameters(node.Parameters, Children);
+        Node? body = node.Body is null
+            ? null
+            : VisitConstructorBody((Block)node.Body, node);
+        return Nodes.UpdateConstructorDeclaration(
+            node,
+            modifiers,
+            null,
+            parameters,
+            null,
+            null,
+            body);
+    }
+
+    /// <summary>Rewrites a constructor body to initialize parameter properties.</summary>
+    private Node VisitConstructorBody(Block body, ConstructorDeclaration constructor)
+    {
+        List<ParameterDeclaration> parameterProperties = GetParameterProperties(constructor);
+        if (parameterProperties.Count == 0)
+        {
+            return Context.VisitFunctionBody(body, Children)!;
+        }
+
+        Node? grandparentOfBody = PushNode(body);
+        (Node? savedCurrentScope, Dictionary<string, Node>? savedDeclarations) = PushScope(body);
+        try
+        {
+            Context.StartVariableEnvironment();
+            Node[]? bodyStatements = body.Statements?.Nodes;
+            (Node[]? prologue, Node[]? rest) = SplitStandardPrologue(bodyStatements);
+            var statements = new List<Node>(prologue ?? []);
+
+            // Transform parameter properties into this.x = x assignments.
+            var parameterPropertyAssignments = new List<Node>();
+            foreach (ParameterDeclaration parameter in parameterProperties)
+            {
+                if (parameter.Name is null || !AstTools.IsIdentifier(parameter.Name))
+                {
+                    continue;
+                }
+
+                Node propertyName = parameter.Name.Clone(Nodes)!;
+                propertyName.Parent = parameter.Name.Parent;
+                Context.AddEmitFlags(propertyName, EmitFlags.NoComments | EmitFlags.NoSourceMap);
+
+                Node localName = parameter.Name.Clone(Nodes)!;
+                localName.Parent = parameter.Name.Parent;
+                Context.AddEmitFlags(localName, EmitFlags.NoComments);
+
+                Node parameterProperty = Nodes.NewExpressionStatement(
+                    NewAssignmentExpression(
+                        Nodes.NewPropertyAccessExpression(
+                            Nodes.NewKeywordExpression(Kind.ThisKeyword),
+                            null,
+                            propertyName,
+                            NodeFlags.None),
+                        localName));
+                Context.SetOriginal(parameterProperty, parameter);
+                Context.AddEmitFlags(parameterProperty, EmitFlags.StartOnNewLine);
+                parameterPropertyAssignments.Add(parameterProperty);
+            }
+
+            int[]? superPath = TransformerUtilities.FindSuperStatementIndexPath(rest, 0);
+            if (superPath is { Length: > 0 })
+            {
+                statements.AddRange(TransformConstructorBodyWorker(
+                    rest ?? [],
+                    superPath,
+                    parameterPropertyAssignments.ToArray()));
+            }
+            else
+            {
+                statements.AddRange(parameterPropertyAssignments);
+                var (visitedRest, _) = Children.VisitSlice(rest);
+                if (visitedRest is not null)
+                {
+                    statements.AddRange(visitedRest);
+                }
+            }
+
+            Node[]? mergedStatements = Context.EndAndMergeVariableEnvironment(statements.ToArray());
+            NodeList statementList = Nodes.NewNodeList(mergedStatements);
+            statementList.Loc = body.Statements!.Loc;
+
+            Node updated = Nodes.NewBlock(statementList, true);
+            Context.SetOriginal(updated, body);
+            updated.Loc = body.Loc;
+            return updated;
+        }
+        finally
+        {
+            PopScope(savedCurrentScope, savedDeclarations);
+            PopNode(grandparentOfBody);
+        }
+    }
+
+    /// <summary>Inserts initializer statements after a super call, descending into try blocks.</summary>
+    private Node[] TransformConstructorBodyWorker(
+        Node[] statementsIn,
+        int[] superPath,
+        Node[] initializerStatements)
+    {
+        var statementsOut = new List<Node>();
+        int superStatementIndex = superPath[0];
+        Node superStatement = statementsIn[superStatementIndex];
+
+        var (beforeSuper, _) = Children.VisitSlice(statementsIn[..superStatementIndex]);
+        if (beforeSuper is not null)
+        {
+            statementsOut.AddRange(beforeSuper);
+        }
+
+        if (superStatement.Kind == Kind.TryStatement)
+        {
+            var tryStatement = (TryStatement)superStatement;
+            var tryBlock = (Block)tryStatement.TryBlock!;
+
+            Node? grandparentOfTryStatement = PushNode(tryStatement);
+            Node? grandparentOfTryBlock = PushNode(tryBlock);
+            (Node? savedScope, Dictionary<string, Node>? savedDeclarations) = PushScope(tryBlock);
+            Node[] tryBlockStatements;
+            try
+            {
+                tryBlockStatements = TransformConstructorBodyWorker(
+                    tryBlock.Statements!.Nodes!,
+                    superPath[1..],
+                    initializerStatements);
+            }
+            finally
+            {
+                PopScope(savedScope, savedDeclarations);
+                PopNode(grandparentOfTryBlock);
+                PopNode(grandparentOfTryStatement);
+            }
+
+            NodeList tryBlockStatementList = Nodes.NewNodeList(tryBlockStatements);
+            tryBlockStatementList.Loc = tryBlock.Statements!.Loc;
+            statementsOut.Add(Nodes.UpdateTryStatement(
+                tryStatement,
+                Nodes.UpdateBlock(tryBlock, tryBlockStatementList, tryBlock.MultiLine),
+                Children.VisitNode(tryStatement.CatchClause),
+                Children.VisitNode(tryStatement.FinallyBlock)));
+        }
+        else
+        {
+            var (visitedSuper, _) = Children.VisitSlice(
+                statementsIn[superStatementIndex..(superStatementIndex + 1)]);
+            if (visitedSuper is not null)
+            {
+                statementsOut.AddRange(visitedSuper);
+            }
+
+            statementsOut.AddRange(initializerStatements);
+        }
+
+        var (afterSuper, _) = Children.VisitSlice(statementsIn[(superStatementIndex + 1)..]);
+        if (afterSuper is not null)
+        {
+            statementsOut.AddRange(afterSuper);
+        }
+
+        return statementsOut.ToArray();
+    }
+
+    /// <summary>Splits standard prologue directives from the remaining statements.</summary>
+    private static (Node[]? Prologue, Node[]? Remaining) SplitStandardPrologue(Node[]? statements)
+    {
+        if (statements is null)
+        {
+            return (null, null);
+        }
+
+        for (int index = 0; index < statements.Length; index++)
+        {
+            if (!AstTools.IsPrologueDirective(statements[index]))
+            {
+                return (statements[..index], statements[index..]);
+            }
+        }
+
+        return (statements, null);
+    }
+
+    /// <summary>Checks for decorators on a class or its members/parameters.</summary>
+    private static bool HasAnyDecorator(ClassDeclaration node)
+    {
+        if (HasDecoratorList(node.Modifiers))
+        {
+            return true;
+        }
+
+        Node[]? members = node.Members?.Nodes;
+        if (members is null)
+        {
+            return false;
+        }
+
+        foreach (Node member in members)
+        {
+            if (HasDecoratorList(NodeAccessors.Modifiers(member)))
+            {
+                return true;
+            }
+
+            Node[]? parameters = member.Kind is Kind.Constructor or Kind.MethodDeclaration or Kind.SetAccessor
+                ? NodeAccessors.Parameters(member)
+                : null;
+            if (parameters is null)
+            {
+                continue;
+            }
+
+            foreach (Node parameter in parameters)
+            {
+                if (HasDecoratorList(NodeAccessors.Modifiers(parameter)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns true when a modifier list contains a decorator node.</summary>
+    private static bool HasDecoratorList(ModifierList? modifiers)
+    {
+        Node[]? nodes = modifiers?.Nodes;
+        if (nodes is null)
+        {
+            return false;
+        }
+
+        foreach (Node modifier in nodes)
+        {
+            if (modifier.Kind == Kind.Decorator)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Visits an internal import alias or external import-equals declaration.</summary>
@@ -850,26 +1228,6 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
         {
             expressions.Add(node);
         }
-    }
-
-    /// <summary>Determines whether a constructor contains parameter properties.</summary>
-    private static bool HasParameterProperties(ConstructorDeclaration constructor)
-    {
-        Node[]? parameters = constructor.Parameters?.Nodes;
-        if (parameters is null)
-        {
-            return false;
-        }
-
-        foreach (Node parameter in parameters)
-        {
-            if (BinderClass.IsParameterPropertyDeclaration(parameter, constructor))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>Determines whether a module declaration must be emitted.</summary>

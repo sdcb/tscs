@@ -14,8 +14,10 @@
     "parser/parser.go",
     "printer/printer.go",
     "printer/emitcontext.go",
+    "printer/factory.go",
     "transformers/transformer.go",
     "transformers/modifiervisitor.go",
+    "transformers/utilities.go",
     "transformers/tstransforms/typeeraser.go",
     "transformers/tstransforms/runtimesyntax.go"
   ],

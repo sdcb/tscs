@@ -5,7 +5,9 @@ TypeScriptCS.Transformer.RuntimeTypeScript.EnumRuntimeSyntaxTransformer with
 the real Go RuntimeSyntaxTransformer from microsoft/TypeScript v7.1.2
 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7). The verified slice covers enum and
 const-enum lowering, namespace/module closures, exported and local declarations,
-nested and dotted paths, merged declarations, and namespace import aliases.
+nested and dotted paths, merged declarations, namespace import aliases,
+parameter properties, constructor rewrites, derived-class super placement, and
+class field synthesis.
 
 The Go oracle parses each fixture, binds it, creates a real checker.EmitResolver,
 records checker-owned enum member values and identifier export containers, then
@@ -22,7 +24,8 @@ For every fixture, the verifier compares:
   retained original identity, direct original-kind mapping, comment range,
   source-map range, and EmitFlags.
 
-The 35 fixtures cover enum/const-enum behavior and namespace/module behavior:
+The 43 fixtures cover enum/const-enum behavior, namespace/module behavior, and
+class/constructor behavior:
 
 - numeric auto-increment, explicit numeric values, negative values, bitwise and
   arithmetic constant expressions, Infinity, negative infinity, NaN, numeric
@@ -38,14 +41,20 @@ The 35 fixtures cover enum/const-enum behavior and namespace/module behavior:
 - ES import/export elision inside namespaces, internal qualified import-equals
   aliases, exported import aliases, non-exported nested namespaces, local
   destructuring, type-only namespace erasure, and namespace comment ranges.
+- base and derived class parameter properties, synthetic class field insertion,
+  parameter modifier stripping, default initializers, constructor prologue
+  preservation, statements before and after super, parenthesized super calls,
+  super calls inside one or multiple try blocks, class expressions, and derived
+  constructors without parameter properties.
 
 ## Actual dependencies
 
 The transformer extends the shared Transformer and uses the real NodeFactory,
 NodeVisitor, EmitContext, ModifierVisitor.ExtractModifiers, and VisitorEnvironment
 environment operations StartVariableEnvironment and
-EndAndMergeVariableEnvironment. TypeEraserTransformer normally runs before the
-runtime pass in both the oracle and verifier.
+EndAndMergeVariableEnvironment, VisitParameters, and VisitFunctionBody.
+TypeEraserTransformer normally runs before the runtime pass in both the oracle
+and verifier.
 
 IRuntimeSyntaxResolver is the checker dependency boundary:
 
@@ -61,10 +70,13 @@ become assignment targets after namespace export lowering. The C# verifier
 reconstructs OracleRuntimeSyntaxResolver from that data. Transforming an enum
 without a resolver throws InvalidOperationException.
 
-Binder.IsParameterPropertyDeclaration is used only for explicit fail-fast
-detection of the unimplemented constructor parameter-property path. The C#
-verifier also runs Binder.BindSourceFile so binder-initialized node flags, such
-as HasAsyncFunctions, match the bound Go oracle.
+Binder.IsParameterPropertyDeclaration identifies constructor parameter
+properties for both synthetic class field creation and this.x = x assignment
+insertion. TransformerUtilities.FindSuperStatementIndexPath locates direct or
+try-nested super() statements so assignments are inserted after base
+construction. The C# verifier also runs Binder.BindSourceFile so
+binder-initialized node flags, such as HasAsyncFunctions, match the bound Go
+oracle.
 
 ## Implemented behavior
 
@@ -86,6 +98,14 @@ as HasAsyncFunctions, match the bound Go oracle.
 - Converts internal import-equals aliases into local or exported assignments,
   and elides ES import/export declarations and external import-equals inside
   namespace bodies according to the upstream scope rules.
+- Prepends synthetic property declarations to class declarations and class
+  expressions for identifier-named parameter properties, removes public,
+  private, protected, readonly, and override parameter modifiers, and rewrites
+  constructor parameters inside the upstream VisitParameters environment.
+- Rewrites constructor bodies with parameter properties by preserving standard
+  prologue directives, inserting this.name = name assignments before the first
+  statement for base classes, or immediately after super() for derived classes,
+  including recursive placement inside nested try blocks.
 - Preserves comment/source-map ranges, NoLeadingComments/NoTrailingComments
   behavior, and System-module top-level comment rules.
 
@@ -93,25 +113,27 @@ as HasAsyncFunctions, match the bound Go oracle.
 
 - Exported binding-pattern variables inside namespaces require the upstream
   destructuring flattener and throw NotSupportedException.
-- Constructor parameter-property rewriting throws NotSupportedException.
 - Anonymous class declarations that require generated names throw
-  NotSupportedException. Named classes without parameter properties are
-  supported.
+  NotSupportedException, including namespace-exported or decorated anonymous
+  declarations. Named class declarations and anonymous non-decorated class
+  expressions are supported.
 - Generated names for enum and module declarations are materialized from the
   declaration name. Upstream normally resolves these through Printer's name
   generator; C# EmitContext does not yet carry AutoGenerateInfo or the general
   name generator, so collision-driven renaming beyond this rule is not modeled.
-- Class expressions and other constructs are traversed generically; specialized
-  decorator, metadata, parameter-property, and legacy runtime rewrites remain out
-  of scope.
+- Decorator and metadata transforms, legacy decorators, and ES class-field
+  downlevel transforms are separate compiler stages and remain out of scope.
+- The shared VisitorEnvironment still explicitly rejects hoisted-variable
+  parameter default/binding rewriting that requires factory-generated names and
+  type checks; ordinary parameter properties and default initializers in the
+  covered fixtures do not trigger that path.
 - Const-enum reference inlining is a separate upstream transform
   (inliners.ConstEnumInliningTransformer). When a const enum is erased here,
   references such as Hidden.A remain for that later stage.
 - Source-map generation, declaration emit, syntax diagnostics, and complete
   transpile.TranspileModule output are not verified.
-- Three explicit negative checks confirm fail-fast behavior for exported
-  namespace destructuring, constructor parameter properties, and a missing
-  checker resolver.
+- Two explicit negative checks confirm fail-fast behavior for exported
+  namespace destructuring and a missing checker resolver.
 
 Run the verifier through the repository runner:
 

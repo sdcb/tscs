@@ -92,7 +92,7 @@ internal static class Program
             Console.WriteLine(
                 $"PASS {cases.Count} real Go checker-backed runtime-syntax byte and node differentials " +
                 $"({totalEmittedBytes} emitted UTF-8 bytes, {totalNodes} transformed AST nodes compared) " +
-                "and 3 explicit boundary rejections.");
+                "and 2 explicit boundary rejections.");
             return 0;
         }
         catch (Exception exception)
@@ -284,19 +284,6 @@ internal static class Program
         {
         }
 
-        EmitContext parameterPropertyContext = EmitContext.NewEmitContext();
-        SourceFile parameterPropertyFile = new TypeEraserTransformer(options, parameterPropertyContext).TransformSourceFile(
-            ParseSource("namespace N { export class C { constructor(public x: number) {} } }"));
-        try
-        {
-            new EnumRuntimeSyntaxTransformer(options, resolver: null, parameterPropertyContext)
-                .TransformSourceFile(parameterPropertyFile);
-            throw new InvalidOperationException("Parameter-property rewriting unexpectedly succeeded.");
-        }
-        catch (NotSupportedException exception) when (exception.Message.Contains("parameter-property", StringComparison.Ordinal))
-        {
-        }
-
         EmitContext missingResolverContext = EmitContext.NewEmitContext();
         SourceFile enumFile = new TypeEraserTransformer(options, missingResolverContext).TransformSourceFile(
             ParseSource("enum E { A }"));
@@ -350,6 +337,14 @@ internal static class Program
             new("exported async function in namespace", "namespace Ops { export async function run<T>(x: T): Promise<T> { return x; } }"),
             new("exported derived class in namespace", "namespace A { export class Derived extends Base { static count: number = 1; method(value: number): number { return value; } } }"),
             new("merged nested namespace declarations", "namespace Root {\n    export namespace Child { export const a = 1; }\n    export namespace Child { export const b = a + 1; }\n}"),
+            new("base class parameter properties and fields", "class Point {\n    public label: string = \"origin\";\n    constructor(public x: number, private y: number, readonly z: number = 1) {\n        x;\n        this.label = label;\n    }\n    sum(): number { return this.x + this.y + this.z; }\n}\nnew Point(1, 2);"),
+            new("derived class parameter property after super", "class Base { constructor(public value: number) {} }\nclass Derived extends Base {\n    extra: number = 2;\n    constructor(value: number, public label: string) {\n        super(value);\n        this.extra += value;\n    }\n}\nnew Derived(1, \"d\");"),
+            new("constructor prologue and statements before super", "class BeforeDerived extends Base {\n    constructor(public x: number) {\n        \"use strict\";\n        const before = 1;\n        super(x + before);\n        this.x += 1;\n    }\n}"),
+            new("super inside try block", "class TryDerived extends Base {\n    constructor(public x: number) {\n        try {\n            super(x);\n            this.x += 1;\n        } catch (e) {\n            console.log(e);\n        }\n    }\n}"),
+            new("class expression parameter properties", "const C = class Named {\n    constructor(public x: number, readonly y: string = \"y\") {}\n};"),
+            new("derived constructor without parameter properties", "class RestDerived extends Base {\n    constructor(...args: any[]) {\n        super(...args);\n    }\n}"),
+            new("super inside nested try blocks", "class NestedTry extends Base {\n    constructor(public x: number) {\n        try {\n            try {\n                super(x);\n            } finally {\n                this.x += 1;\n            }\n        } catch (e) {\n            console.log(e);\n        }\n    }\n}"),
+            new("parenthesized super statement", "class ParenDerived extends Base {\n    constructor(public x: number) {\n        (super(x));\n        this.x += 1;\n    }\n}"),
         ];
     }
 
