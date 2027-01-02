@@ -1379,6 +1379,113 @@ func runUnionTypeOracle() []string {
 		emit("compare.mapper.stableUnionSecondHigherId", stableDeferredUnion.Types()[1] == arraySingleReference)
 		emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls)
 		emit("compare.mapper.lazyFunctionCalls", functionMapperCalls)
+
+		conditionalSharedNode := deferredFactory.NewConditionalTypeNode(nil, nil, nil, nil).AsConditionalTypeNode()
+		conditionalSharedNode.Parent = deferredFileNode1
+		conditionalSharedNode.Loc = core.NewTextRange(50, 51)
+		conditionalSharedRoot := &ConditionalRoot{
+			node:        conditionalSharedNode,
+			checkType:   mapperLitA,
+			extendsType: mapperLitB,
+		}
+		conditionalSharedNilFirst := deferredCompare.newConditionalType(conditionalSharedRoot, nil, nil)
+		conditionalSharedNilSecond := deferredCompare.newConditionalType(conditionalSharedRoot, nil, nil)
+		conditionalSharedBA := deferredCompare.newConditionalType(conditionalSharedRoot, simpleBA, nil)
+		conditionalSharedAC := deferredCompare.newConditionalType(conditionalSharedRoot, simpleAC, nil)
+		emit("compare.conditional.mapperOrder", oracleSign(CompareTypes(
+			conditionalSharedAC,
+			conditionalSharedBA,
+		)))
+		emit("compare.conditional.mapperReverse", oracleSign(CompareTypes(
+			conditionalSharedBA,
+			conditionalSharedAC,
+		)))
+		emit("compare.conditional.nonNilBeforeNil", oracleSign(CompareTypes(
+			conditionalSharedAC,
+			conditionalSharedNilFirst,
+		)))
+		emit("compare.conditional.nonNilBeforeNilReverse", oracleSign(CompareTypes(
+			conditionalSharedNilFirst,
+			conditionalSharedAC,
+		)))
+		emit("compare.conditional.sameNodeNilIdOrder", oracleSign(CompareTypes(
+			conditionalSharedNilFirst,
+			conditionalSharedNilSecond,
+		)))
+		emit("compare.conditional.sameNodeNilReverse", oracleSign(CompareTypes(
+			conditionalSharedNilSecond,
+			conditionalSharedNilFirst,
+		)))
+
+		conditionalEarlyNode := deferredFactory.NewConditionalTypeNode(nil, nil, nil, nil).AsConditionalTypeNode()
+		conditionalEarlyNode.Parent = deferredFileNode1
+		conditionalEarlyNode.Loc = core.NewTextRange(30, 31)
+		conditionalEarlyRoot := &ConditionalRoot{
+			node:        conditionalEarlyNode,
+			checkType:   mapperLitA,
+			extendsType: mapperLitB,
+		}
+		conditionalLateNode := deferredFactory.NewConditionalTypeNode(nil, nil, nil, nil).AsConditionalTypeNode()
+		conditionalLateNode.Parent = deferredFileNode1
+		conditionalLateNode.Loc = core.NewTextRange(70, 71)
+		conditionalLateRoot := &ConditionalRoot{
+			node:        conditionalLateNode,
+			checkType:   mapperLitA,
+			extendsType: mapperLitB,
+		}
+		conditionalLate := deferredCompare.newConditionalType(conditionalLateRoot, simpleAC, nil)
+		conditionalEarly := deferredCompare.newConditionalType(conditionalEarlyRoot, simpleBA, nil)
+		emit("compare.conditional.nodePositionDelta", CompareTypes(
+			conditionalEarly,
+			conditionalLate,
+		))
+		emit("compare.conditional.nodePositionReverseDelta", CompareTypes(
+			conditionalLate,
+			conditionalEarly,
+		))
+		conditionalUnion := deferredCompare.getUnionTypeEx(
+			[]*Type{conditionalLate, conditionalEarly},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		conditionalUnionReversed := deferredCompare.getUnionTypeEx(
+			[]*Type{conditionalEarly, conditionalLate},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		emit("compare.conditional.unionIdentity", conditionalUnion == conditionalUnionReversed)
+		emit("compare.conditional.unionCount", len(conditionalUnion.Types()))
+		emit("compare.conditional.unionFirstEarlierNode", conditionalUnion.Types()[0] == conditionalEarly)
+		emit("compare.conditional.unionSecondLaterNode", conditionalUnion.Types()[1] == conditionalLate)
+
+		conditionalFile1Node := deferredFactory.NewConditionalTypeNode(nil, nil, nil, nil).AsConditionalTypeNode()
+		conditionalFile1Node.Parent = deferredFileNode1
+		conditionalFile1Node.Loc = core.NewTextRange(100, 101)
+		conditionalFile1Root := &ConditionalRoot{
+			node:        conditionalFile1Node,
+			checkType:   mapperLitA,
+			extendsType: mapperLitB,
+		}
+		conditionalFile2Node := deferredFactory.NewConditionalTypeNode(nil, nil, nil, nil).AsConditionalTypeNode()
+		conditionalFile2Node.Parent = deferredFileNode2
+		conditionalFile2Node.Loc = core.NewTextRange(5, 6)
+		conditionalFile2Root := &ConditionalRoot{
+			node:        conditionalFile2Node,
+			checkType:   mapperLitA,
+			extendsType: mapperLitB,
+		}
+		conditionalFile2 := deferredCompare.newConditionalType(conditionalFile2Root, simpleAC, nil)
+		conditionalFile1 := deferredCompare.newConditionalType(conditionalFile1Root, simpleBA, nil)
+		emit("compare.conditional.crossFileIndexDelta", CompareTypes(
+			conditionalFile1,
+			conditionalFile2,
+		))
+		emit("compare.conditional.crossFileIndexReverseDelta", CompareTypes(
+			conditionalFile2,
+			conditionalFile1,
+		))
 	}
 	comparisonFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
 	comparisonFileA := comparisonFactory.NewSourceFile(ast.SourceFileParseOptions{}, "", nil, nil)

@@ -4,8 +4,9 @@
 // Apache-2.0 modifications: ported the primitive and literal union pipeline.
 // Cache keys reuse the shared Checker.Links CacheHashKey storage and hash the
 // upstream serialized byte stream with deterministic 128-bit FNV-1a until the
-// external xxh3 digest is available. Type ordering follows upstream CompareTypes;
-// unported template-reduction and subtype-reduction branches fail explicitly.
+// external xxh3 digest is available. Type ordering follows upstream CompareTypes,
+// including conditional node and mapper ordering; unported template-reduction and
+// subtype-reduction branches fail explicitly.
 
 using System;
 using System.Buffers.Binary;
@@ -1096,17 +1097,17 @@ internal partial class Checker
         }
         else if ((t1.Flags() & TypeFlags.Conditional) != 0)
         {
-            ConditionalType conditional1 = t1.AsConditionalType();
-            ConditionalType conditional2 = t2.AsConditionalType();
             int comparison = CompareNodes(
-                conditional1.Root()!.Node(),
-                conditional2.Root()!.Node());
+                t1.AsConditionalType().RootData!.NodeData,
+                t2.AsConditionalType().RootData!.NodeData);
             if (comparison != 0)
             {
                 return comparison;
             }
 
-            comparison = CompareTypeMappers(conditional1.Mapper, conditional2.Mapper);
+            comparison = CompareTypeMappers(
+                t1.AsConditionalType().Mapper,
+                t2.AsConditionalType().Mapper);
             if (comparison != 0)
             {
                 return comparison;

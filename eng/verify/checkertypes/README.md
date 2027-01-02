@@ -32,6 +32,9 @@ This verifier exercises the checker type contract against the real
   cross-file node ordering by checker `FileIndexMap` with missing-index fallback,
   same-parent/same-file byte-position ordering, type-ID tie-breaking, lazy
   mapper evaluation, and reverse-input union identity/member-order stability.
+  Conditional types reuse the same node, mapper, and file-index ordering before
+  falling back to type IDs, with shared-root mapper precedence, node precedence
+  over conflicting mappers, cross-file ordering, and stable conditional unions.
 - Intersection construction and caching with insertion-order preservation,
   nested intersection flattening, duplicate removal, literal regularization,
   disjoint-domain and unit-conflict `never` reduction, `unknown` filtering,

@@ -33,7 +33,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
                 "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, " +
-                "cross-file and mapper ordering, type references, type parameters, lazy outer-parameter discovery, " +
+                "cross-file, conditional, and mapper ordering, type references, type parameters, " +
+                "lazy outer-parameter discovery, " +
                 "index/template/conditional instantiation, substitutions, guards, and links.");
             return 0;
         }
@@ -1292,6 +1293,126 @@ internal static class Program
             arraySingleReference));
         Emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls);
         Emit("compare.mapper.lazyFunctionCalls", functionMapperCalls);
+
+        ConditionalTypeNode conditionalSharedNode = NodeCasts.AsConditionalTypeNode(
+            deferredFactory.NewConditionalTypeNode(null, null, null, null));
+        conditionalSharedNode.Parent = deferredFileNode1;
+        conditionalSharedNode.Loc = new TextRange(50, 51);
+        var conditionalSharedRoot = new ConditionalRoot
+        {
+            NodeData = conditionalSharedNode,
+            CheckTypeData = mapperLitA,
+            ExtendsTypeData = mapperLitB,
+        };
+        Type conditionalSharedNilFirst = deferredCompare.NewConditionalType(
+            conditionalSharedRoot, null, null);
+        Type conditionalSharedNilSecond = deferredCompare.NewConditionalType(
+            conditionalSharedRoot, null, null);
+        Type conditionalSharedBA = deferredCompare.NewConditionalType(
+            conditionalSharedRoot, simpleBA, null);
+        Type conditionalSharedAC = deferredCompare.NewConditionalType(
+            conditionalSharedRoot, simpleAC, null);
+        Emit("compare.conditional.mapperOrder", Sign(deferredCompare.CompareTypes(
+            conditionalSharedAC,
+            conditionalSharedBA)));
+        Emit("compare.conditional.mapperReverse", Sign(deferredCompare.CompareTypes(
+            conditionalSharedBA,
+            conditionalSharedAC)));
+        Emit("compare.conditional.nonNilBeforeNil", Sign(deferredCompare.CompareTypes(
+            conditionalSharedAC,
+            conditionalSharedNilFirst)));
+        Emit("compare.conditional.nonNilBeforeNilReverse", Sign(deferredCompare.CompareTypes(
+            conditionalSharedNilFirst,
+            conditionalSharedAC)));
+        Emit("compare.conditional.sameNodeNilIdOrder", Sign(deferredCompare.CompareTypes(
+            conditionalSharedNilFirst,
+            conditionalSharedNilSecond)));
+        Emit("compare.conditional.sameNodeNilReverse", Sign(deferredCompare.CompareTypes(
+            conditionalSharedNilSecond,
+            conditionalSharedNilFirst)));
+
+        ConditionalTypeNode conditionalEarlyNode = NodeCasts.AsConditionalTypeNode(
+            deferredFactory.NewConditionalTypeNode(null, null, null, null));
+        conditionalEarlyNode.Parent = deferredFileNode1;
+        conditionalEarlyNode.Loc = new TextRange(30, 31);
+        var conditionalEarlyRoot = new ConditionalRoot
+        {
+            NodeData = conditionalEarlyNode,
+            CheckTypeData = mapperLitA,
+            ExtendsTypeData = mapperLitB,
+        };
+        ConditionalTypeNode conditionalLateNode = NodeCasts.AsConditionalTypeNode(
+            deferredFactory.NewConditionalTypeNode(null, null, null, null));
+        conditionalLateNode.Parent = deferredFileNode1;
+        conditionalLateNode.Loc = new TextRange(70, 71);
+        var conditionalLateRoot = new ConditionalRoot
+        {
+            NodeData = conditionalLateNode,
+            CheckTypeData = mapperLitA,
+            ExtendsTypeData = mapperLitB,
+        };
+        Type conditionalLate = deferredCompare.NewConditionalType(
+            conditionalLateRoot, simpleAC, null);
+        Type conditionalEarly = deferredCompare.NewConditionalType(
+            conditionalEarlyRoot, simpleBA, null);
+        Emit("compare.conditional.nodePositionDelta", deferredCompare.CompareTypes(
+            conditionalEarly,
+            conditionalLate));
+        Emit("compare.conditional.nodePositionReverseDelta", deferredCompare.CompareTypes(
+            conditionalLate,
+            conditionalEarly));
+        Type conditionalUnion = deferredCompare.GetUnionTypeEx(
+            [conditionalLate, conditionalEarly],
+            UnionReduction.None,
+            null,
+            null);
+        Type conditionalUnionReversed = deferredCompare.GetUnionTypeEx(
+            [conditionalEarly, conditionalLate],
+            UnionReduction.None,
+            null,
+            null);
+        Emit("compare.conditional.unionIdentity", ReferenceEquals(
+            conditionalUnion,
+            conditionalUnionReversed));
+        Emit("compare.conditional.unionCount", conditionalUnion.Types()?.Length ?? 0);
+        Emit("compare.conditional.unionFirstEarlierNode", ReferenceEquals(
+            conditionalUnion.Types()![0],
+            conditionalEarly));
+        Emit("compare.conditional.unionSecondLaterNode", ReferenceEquals(
+            conditionalUnion.Types()![1],
+            conditionalLate));
+
+        ConditionalTypeNode conditionalFile1Node = NodeCasts.AsConditionalTypeNode(
+            deferredFactory.NewConditionalTypeNode(null, null, null, null));
+        conditionalFile1Node.Parent = deferredFileNode1;
+        conditionalFile1Node.Loc = new TextRange(100, 101);
+        var conditionalFile1Root = new ConditionalRoot
+        {
+            NodeData = conditionalFile1Node,
+            CheckTypeData = mapperLitA,
+            ExtendsTypeData = mapperLitB,
+        };
+        ConditionalTypeNode conditionalFile2Node = NodeCasts.AsConditionalTypeNode(
+            deferredFactory.NewConditionalTypeNode(null, null, null, null));
+        conditionalFile2Node.Parent = deferredFileNode2;
+        conditionalFile2Node.Loc = new TextRange(5, 6);
+        var conditionalFile2Root = new ConditionalRoot
+        {
+            NodeData = conditionalFile2Node,
+            CheckTypeData = mapperLitA,
+            ExtendsTypeData = mapperLitB,
+        };
+        Type conditionalFile2 = deferredCompare.NewConditionalType(
+            conditionalFile2Root, simpleAC, null);
+        Type conditionalFile1 = deferredCompare.NewConditionalType(
+            conditionalFile1Root, simpleBA, null);
+        Emit("compare.conditional.crossFileIndexDelta", deferredCompare.CompareTypes(
+            conditionalFile1,
+            conditionalFile2));
+        Emit("compare.conditional.crossFileIndexReverseDelta", deferredCompare.CompareTypes(
+            conditionalFile2,
+            conditionalFile1));
+
         var comparisonFactory = new NodeFactory();
         SourceFile comparisonFileA = comparisonFactory.NewSourceFile(
             default,
