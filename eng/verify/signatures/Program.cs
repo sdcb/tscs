@@ -25,6 +25,7 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int unsupportedBranches = SignatureDeclarationVerifier.VerifyUnsupportedBranches();
+            unsupportedBranches += SignatureRelationsVerifier.VerifyUnsupportedBranches();
 
             Console.WriteLine(
                 $"PASS checker signatures: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -32,8 +33,9 @@ internal static class Program
                 "links, rest/optional helpers, type-argument arity, resolved parameter counts, " +
                 "minimum argument caching, tuple labels, matching arity, composite signatures, " +
                 "cloning, instantiation caching, erasure, base signatures, type-parameter mapping, " +
-                "and real parsed/bound signature declarations; " +
-                $"{unsupportedBranches.ToString(CultureInfo.InvariantCulture)} unsupported declaration branches failed explicitly.");
+                "real parsed/bound signature declarations, this/rest/optional variance, returns, " +
+                "callbacks, type predicates, and signature diagnostics; " +
+                $"{unsupportedBranches.ToString(CultureInfo.InvariantCulture)} unsupported declaration and relation branches failed explicitly.");
             return 0;
         }
         catch (Exception exception) when (
@@ -615,6 +617,7 @@ internal static class Program
         lines.AddRange(BuildParameterHelperExpected());
         lines.AddRange(SignatureInstantiationVerifier.BuildExpected());
         lines.AddRange(SignatureDeclarationVerifier.BuildExpected());
+        lines.AddRange(SignatureRelationsVerifier.BuildExpected());
         return lines;
     }
 

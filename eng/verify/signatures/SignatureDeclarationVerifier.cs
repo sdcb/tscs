@@ -344,6 +344,66 @@ internal static class SignatureDeclarationVerifier
             Emit("decl.jsIife.untypedJS", (signature.FlagsValue & SignatureFlags.IsUntypedSignatureInJSFile) != 0);
         }
 
+        // Explicit identifier type predicates resolve through parsed TypePredicateNode
+        // annotations and cache both the boolean return type and predicate.
+        {
+            Checker checker = NewChecker();
+            SourceFile file = ParseAndBind("declare function isString(x: unknown): x is string;");
+            Node declaration = FindFirst(file, Kind.FunctionDeclaration);
+            Signature signature = checker.GetSignatureFromDeclaration(declaration);
+            Type returnType = checker.GetReturnTypeOfSignature(signature);
+            Emit("decl.predicate.returnBoolean", (returnType.FlagsValue & TypeFlags.Boolean) != 0);
+            Emit("decl.predicate.returnCached", ReferenceEquals(checker.GetReturnTypeOfSignature(signature), returnType));
+            TypePredicate? predicate = checker.GetTypePredicateOfSignature(signature);
+            Emit("decl.predicate.present", predicate is not null);
+            Emit("decl.predicate.kind", predicate is not null ? (int)predicate.Kind() : -1);
+            Emit("decl.predicate.name", predicate?.ParameterName() ?? "<null>");
+            Emit("decl.predicate.index", predicate?.ParameterIndex() ?? -2);
+            Emit(
+                "decl.predicate.typeString",
+                predicate?.TypeData is not null && (predicate.TypeData.FlagsValue & TypeFlags.String) != 0);
+            Emit(
+                "decl.predicate.resolvedSame",
+                predicate is not null && ReferenceEquals(signature.GetResolvedTypePredicate(checker), predicate));
+            Emit(
+                "decl.predicate.cachedSame",
+                predicate is not null && ReferenceEquals(checker.GetTypePredicateOfSignature(signature), predicate));
+        }
+
+        // This-based predicate annotations preserve the empty parameter name and index zero.
+        {
+            Checker checker = NewChecker();
+            SourceFile file = ParseAndBind(
+                "function isThis(this: unknown, x: unknown): this is string { return true; }");
+            Node declaration = FindFirst(file, Kind.FunctionDeclaration);
+            Signature signature = checker.GetSignatureFromDeclaration(declaration);
+            TypePredicate? predicate = checker.GetTypePredicateOfSignature(signature);
+            Emit("decl.thisPredicate.present", predicate is not null);
+            Emit("decl.thisPredicate.kind", predicate is not null ? (int)predicate.Kind() : -1);
+            Emit("decl.thisPredicate.nameEmpty", predicate is not null && predicate.ParameterName().Length == 0);
+            Emit("decl.thisPredicate.index", predicate?.ParameterIndex() ?? -2);
+            Emit(
+                "decl.thisPredicate.typeString",
+                predicate?.TypeData is not null && (predicate.TypeData.FlagsValue & TypeFlags.String) != 0);
+        }
+
+        // Assertion predicates and arrow declarations resolve through the same node builder.
+        {
+            Checker checker = NewChecker();
+            SourceFile file = ParseAndBind(
+                "const assertNumber = (x: unknown): asserts x is number => {};");
+            Node declaration = FindFirst(file, Kind.ArrowFunction);
+            Signature signature = checker.GetSignatureFromDeclaration(declaration);
+            TypePredicate? predicate = checker.GetTypePredicateOfSignature(signature);
+            Emit("decl.assertsPredicate.present", predicate is not null);
+            Emit("decl.assertsPredicate.kind", predicate is not null ? (int)predicate.Kind() : -1);
+            Emit("decl.assertsPredicate.name", predicate?.ParameterName() ?? "<null>");
+            Emit("decl.assertsPredicate.index", predicate?.ParameterIndex() ?? -2);
+            Emit(
+                "decl.assertsPredicate.typeNumber",
+                predicate?.TypeData is not null && (predicate.TypeData.FlagsValue & TypeFlags.Number) != 0);
+        }
+
         return lines;
     }
 
@@ -379,10 +439,23 @@ internal static class SignatureDeclarationVerifier
             failures++;
         }
 
-        if (failures != 4)
+        SourceFile unannotatedPredicate = ParseAndBind(
+            "function isString(x) { return typeof x === 'string'; }");
+        if (ThrowsNotSupported(() =>
+        {
+            var checker = new Checker();
+            Signature signature = checker.GetSignatureFromDeclaration(
+                FindFirst(unannotatedPredicate, Kind.FunctionDeclaration));
+            _ = checker.GetTypePredicateOfSignature(signature);
+        }))
+        {
+            failures++;
+        }
+
+        if (failures != 5)
         {
             throw new InvalidDataException(
-                $"Expected 4 explicit unsupported signature-declaration branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
+                $"Expected 5 explicit unsupported signature-declaration branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         return failures;

@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -455,6 +456,7 @@ func RunTSCSSignatureOracle() []string {
 	tscsSigEmitParameterOracle(emit, factory, makeSymbol)
 	tscsSigEmitInstantiationOracle(emit, factory, makeSymbol)
 	tscsSigEmitDeclarationOracle(emit)
+	tscsSigEmitRelationsOracle(emit)
 
 	return lines
 }
@@ -2103,4 +2105,927 @@ func tscsSigEmitDeclarationOracle(emit func(string, any)) {
 		emit("decl.jsIife.minArg", int(signature.minArgumentCount))
 		emit("decl.jsIife.untypedJS", signature.flags&SignatureFlagsIsUntypedSignatureInJSFile != 0)
 	}
+
+	// Explicit identifier type predicates resolve through parsed TypePredicateNode
+	// annotations and cache both the boolean return type and predicate.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration("declare function isString(x: unknown): x is string;", core.ScriptKindTS)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionDeclaration)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		returnType := checker.getReturnTypeOfSignature(signature)
+		emit("decl.predicate.returnBoolean", returnType.flags&TypeFlagsBoolean != 0)
+		emit("decl.predicate.returnCached", checker.getReturnTypeOfSignature(signature) == returnType)
+		predicate := checker.getTypePredicateOfSignature(signature)
+		emit("decl.predicate.present", predicate != nil)
+		if predicate != nil {
+			emit("decl.predicate.kind", int(predicate.Kind()))
+			emit("decl.predicate.name", predicate.ParameterName())
+			emit("decl.predicate.index", int(predicate.ParameterIndex()))
+			emit("decl.predicate.typeString", predicate.Type() != nil && predicate.Type().flags&TypeFlagsString != 0)
+			emit("decl.predicate.resolvedSame", signature.getResolvedTypePredicate(checker) == predicate)
+			emit("decl.predicate.cachedSame", checker.getTypePredicateOfSignature(signature) == predicate)
+		} else {
+			emit("decl.predicate.kind", -1)
+			emit("decl.predicate.name", "<null>")
+			emit("decl.predicate.index", -2)
+			emit("decl.predicate.typeString", false)
+			emit("decl.predicate.resolvedSame", false)
+			emit("decl.predicate.cachedSame", false)
+		}
+	}
+
+	// This-based predicate annotations preserve the empty parameter name and index zero.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration(
+			"function isThis(this: unknown, x: unknown): this is string { return true; }",
+			core.ScriptKindTS,
+		)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindFunctionDeclaration)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		predicate := checker.getTypePredicateOfSignature(signature)
+		emit("decl.thisPredicate.present", predicate != nil)
+		if predicate != nil {
+			emit("decl.thisPredicate.kind", int(predicate.Kind()))
+			emit("decl.thisPredicate.nameEmpty", predicate.ParameterName() == "")
+			emit("decl.thisPredicate.index", int(predicate.ParameterIndex()))
+			emit("decl.thisPredicate.typeString", predicate.Type() != nil && predicate.Type().flags&TypeFlagsString != 0)
+		} else {
+			emit("decl.thisPredicate.kind", -1)
+			emit("decl.thisPredicate.nameEmpty", false)
+			emit("decl.thisPredicate.index", -2)
+			emit("decl.thisPredicate.typeString", false)
+		}
+	}
+
+	// Assertion predicates and arrow declarations resolve through the same node builder.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration(
+			"const assertNumber = (x: unknown): asserts x is number => {};",
+			core.ScriptKindTS,
+		)
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindArrowFunction)
+		signature := checker.getSignatureFromDeclaration(declaration)
+		predicate := checker.getTypePredicateOfSignature(signature)
+		emit("decl.assertsPredicate.present", predicate != nil)
+		if predicate != nil {
+			emit("decl.assertsPredicate.kind", int(predicate.Kind()))
+			emit("decl.assertsPredicate.name", predicate.ParameterName())
+			emit("decl.assertsPredicate.index", int(predicate.ParameterIndex()))
+			emit("decl.assertsPredicate.typeNumber", predicate.Type() != nil && predicate.Type().flags&TypeFlagsNumber != 0)
+		} else {
+			emit("decl.assertsPredicate.kind", -1)
+			emit("decl.assertsPredicate.name", "<null>")
+			emit("decl.assertsPredicate.index", -2)
+			emit("decl.assertsPredicate.typeNumber", false)
+		}
+	}
+}
+
+type tscsSigRelParam struct {
+	name string
+	t    *Type
+}
+
+type tscsSigRelOptions struct {
+	rest           bool
+	thisType       *Type
+	predicate      *TypePredicate
+	flags          SignatureFlags
+	declaration    *ast.Node
+	typeParameters []*Type
+}
+
+func tscsSigInitializeRelationChecker(strictFunctionTypes bool) *Checker {
+	c := &Checker{
+		strictNullChecks:          true,
+		exactOptionalPropertyTypes: false,
+		strictFunctionTypes:       strictFunctionTypes,
+	}
+	tscsSigInitializeDeclarationPrimitives(c)
+	c.noTypePredicate = NewTypePredicate(
+		TypePredicateKindIdentifier,
+		"<<unresolved>>",
+		0,
+		c.anyType,
+	)
+	c.emptyGenericType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.emptyObjectType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	tscsSigInitializeRelationArrayTarget(c, c.globalArrayType)
+	c.globalReadonlyArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	tscsSigInitializeRelationArrayTarget(c, c.globalReadonlyArrayType)
+	c.anyArrayType = c.createTypeFromGenericGlobalType(c.globalArrayType, []*Type{c.anyType})
+	c.anyReadonlyArrayType = c.createTypeFromGenericGlobalType(c.globalReadonlyArrayType, []*Type{c.anyType})
+	// The minimal oracle has no lib object types; property-free sentinels preserve
+	// primitive and tuple relation results without synthesizing global members.
+	c.globalStringType = c.anyType
+	c.globalNumberType = c.anyType
+	c.globalBooleanType = c.anyType
+	c.globalObjectType = c.anyType
+	c.getGlobalESSymbolType = func() *Type { return c.anyType }
+	c.getGlobalBigIntType = func() *Type { return c.anyType }
+	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
+	c.compilerOptions = &core.CompilerOptions{}
+	c.globals = ast.NewSymbolTable()
+	c.compareSymbols = c.compareSymbolsWorker
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.initializeClosures()
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
+	return c
+}
+
+func tscsSigInitializeRelationArrayTarget(c *Checker, target *Type) {
+	arrayParameter := c.newTypeParameter(nil)
+	arrayThis := c.newTypeParameter(nil)
+	arrayThis.AsTypeParameter().isThisType = true
+	arrayThis.AsTypeParameter().constraint = target
+	data := target.AsInterfaceType()
+	data.allTypeParameters = []*Type{arrayParameter, arrayThis}
+	data.thisType = arrayThis
+	data.instantiations = make(map[CacheHashKey]*Type)
+	data.declaredMembersResolved = true
+	data.declaredMembers = ast.NewSymbolTable()
+	data.declaredIndexInfos = []*IndexInfo{NewIndexInfo(c.numberType, arrayParameter, false, nil)}
+	data.baseTypesResolved = true
+}
+
+func tscsSigEmitRelationsOracle(emit func(string, any)) {
+	tscsSigEmitRelationsMode(emit, "loose", false)
+	tscsSigEmitRelationsMode(emit, "strict", true)
+}
+
+func tscsSigEmitRelationsMode(emit func(string, any), modeName string, strictFunctionTypes bool) {
+	c := tscsSigInitializeRelationChecker(strictFunctionTypes)
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	anyType := c.anyType
+	unknownType := c.unknownType
+	stringType := c.stringType
+	numberType := c.numberType
+	booleanType := c.booleanType
+	voidType := c.voidType
+	neverType := c.neverType
+	undefinedType := c.undefinedType
+	stringNumber := c.getUnionType([]*Type{stringType, numberType})
+	stringUndefined := c.getUnionType([]*Type{stringType, undefinedType})
+	stringArray := c.createTypeReference(c.globalArrayType, []*Type{stringType})
+	anyArray := c.anyArrayType
+	neverArray := c.createTypeReference(c.globalArrayType, []*Type{neverType})
+	fixedTuple := c.createTupleTypeEx(
+		[]*Type{stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRequired}},
+		false,
+	)
+	optionalTuple := c.createTupleTypeEx(
+		[]*Type{stringType, numberType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsOptional}},
+		false,
+	)
+
+	emitMode := func(key string, value any) {
+		emit("relations."+modeName+"."+key, value)
+	}
+	emitTernary := func(key string, value Ternary) {
+		emitMode(key, int(value))
+	}
+
+	makeSymbol := func(name string, resolvedType *Type) *ast.Symbol {
+		symbol := ast.NewSymbol()
+		symbol.SetName(name)
+		symbol.SetFlags(ast.SymbolFlagsFunctionScopedVariable)
+		c.valueSymbolLinks.Get(symbol).resolvedType = resolvedType
+		return symbol
+	}
+	make := func(
+		returnType *Type,
+		params []tscsSigRelParam,
+		minArgumentCount int,
+		options tscsSigRelOptions,
+	) *Signature {
+		var parameterSymbols []*ast.Symbol
+		if len(params) != 0 {
+			parameterSymbols = make([]*ast.Symbol, len(params))
+			for index, parameter := range params {
+				parameterSymbols[index] = makeSymbol(parameter.name, parameter.t)
+			}
+		}
+		var thisSymbol *ast.Symbol
+		if options.thisType != nil {
+			thisSymbol = makeSymbol("this", options.thisType)
+		}
+		flags := options.flags
+		if options.rest {
+			flags |= SignatureFlagsHasRestParameter
+		}
+		return c.newSignature(
+			flags,
+			options.declaration,
+			options.typeParameters,
+			thisSymbol,
+			parameterSymbols,
+			returnType,
+			options.predicate,
+			minArgumentCount,
+		)
+	}
+	compare := func(source *Signature, target *Signature, mode SignatureCheckMode) Ternary {
+		return c.compareSignaturesRelated(
+			source,
+			target,
+			mode,
+			false,
+			nil,
+			c.compareTypesAssignable,
+			nil,
+		)
+	}
+	makeCallableObject := func(calls []*Signature, constructs []*Signature, withProperty bool) *Type {
+		type_ := c.newObjectType(ObjectFlagsAnonymous, nil)
+		members := ast.NewSymbolTable()
+		if withProperty {
+			property := ast.NewSymbol()
+			property.SetName("p")
+			property.SetFlags(ast.SymbolFlagsProperty)
+			c.valueSymbolLinks.Get(property).resolvedType = numberType
+			members.Set("p", property)
+		}
+		c.setStructuredTypeMembers(type_, members, calls, constructs, nil)
+		return type_
+	}
+	makeLazyCallableReference := func(callSignature *Signature) *Type {
+		target := c.newObjectType(ObjectFlagsInterface, nil)
+		data := target.AsInterfaceType()
+		typeParameter := c.newTypeParameter(nil)
+		thisType := c.newTypeParameter(nil)
+		thisType.AsTypeParameter().isThisType = true
+		thisType.AsTypeParameter().constraint = target
+		data.allTypeParameters = []*Type{typeParameter, thisType}
+		data.thisType = thisType
+		data.instantiations = map[CacheHashKey]*Type{}
+		data.baseTypesResolved = true
+		data.declaredMembersResolved = true
+		members := ast.NewSymbolTable()
+		property := ast.NewSymbol()
+		property.SetName("p")
+		property.SetFlags(ast.SymbolFlagsProperty)
+		c.valueSymbolLinks.Get(property).resolvedType = typeParameter
+		members.Set("p", property)
+		data.declaredMembers = members
+		data.declaredCallSignatures = []*Signature{callSignature}
+		return c.createTypeReference(target, []*Type{stringType})
+	}
+
+	topAnyArrayUnknown := make(
+		unknownType,
+		[]tscsSigRelParam{{"args", anyArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	topAnyPrimitiveAny := make(
+		anyType,
+		[]tscsSigRelParam{{"args", anyType}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	topNeverArrayAny := make(
+		anyType,
+		[]tscsSigRelParam{{"args", neverArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	topStringArrayAny := make(
+		anyType,
+		[]tscsSigRelParam{{"args", stringArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	topAnyArrayString := make(
+		stringType,
+		[]tscsSigRelParam{{"args", anyArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	topFixedAny := make(
+		anyType,
+		[]tscsSigRelParam{{"args", anyType}},
+		0,
+		tscsSigRelOptions{},
+	)
+	topAnyReturn := make(
+		anyType,
+		[]tscsSigRelParam{{"args", anyArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+
+	emitMode("helper.top.anyArrayUnknown", c.isTopSignature(topAnyArrayUnknown))
+	emitMode("helper.top.anyPrimitiveAny", c.isTopSignature(topAnyPrimitiveAny))
+	emitMode("helper.top.neverArrayAny", c.isTopSignature(topNeverArrayAny))
+	emitMode("helper.top.stringArrayAny", c.isTopSignature(topStringArrayAny))
+	emitMode("helper.top.anyArrayString", c.isTopSignature(topAnyArrayString))
+	emitMode("helper.top.fixedAny", c.isTopSignature(topFixedAny))
+
+	restString := make(
+		voidType,
+		[]tscsSigRelParam{{"args", stringArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	restAnyPrimitive := make(
+		voidType,
+		[]tscsSigRelParam{{"args", anyType}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	restAnyArray := make(
+		voidType,
+		[]tscsSigRelParam{{"args", anyArray}},
+		0,
+		tscsSigRelOptions{rest: true},
+	)
+	restTupleFixed := make(
+		voidType,
+		[]tscsSigRelParam{{"args", fixedTuple}},
+		2,
+		tscsSigRelOptions{rest: true},
+	)
+	restTupleOptional := make(
+		voidType,
+		[]tscsSigRelParam{{"args", optionalTuple}},
+		1,
+		tscsSigRelOptions{rest: true},
+	)
+
+	emitMode("helper.effectiveRest.anyArray.same", c.getEffectiveRestType(restAnyArray) == anyArray)
+	emitMode("helper.effectiveRest.anyPrimitive.sameAnyArray", c.getEffectiveRestType(restAnyPrimitive) == anyArray)
+	emitMode("helper.effectiveRest.stringArray.same", c.getEffectiveRestType(restString) == stringArray)
+	emitMode("helper.effectiveRest.fixedTuple.nil", c.getEffectiveRestType(restTupleFixed) == nil)
+	emitMode("helper.effectiveRest.optionalTuple.nil", c.getEffectiveRestType(restTupleOptional) == nil)
+	emitMode("helper.nonArrayRest.anyArray.nil", c.getNonArrayRestType(restAnyArray) == nil)
+	emitMode("helper.nonArrayRest.stringArray.nil", c.getNonArrayRestType(restString) == nil)
+	emitMode("helper.count.tupleFixed.params", c.getParameterCount(restTupleFixed))
+	emitMode("helper.count.tupleFixed.min", c.getMinArgumentCount(restTupleFixed))
+	emitMode("helper.count.tupleOptional.params", c.getParameterCount(restTupleOptional))
+	emitMode("helper.count.tupleOptional.min", c.getMinArgumentCount(restTupleOptional))
+	emitMode("helper.count.restString.effective", c.hasEffectiveRestParameter(restString))
+	emitMode("helper.count.tupleFixed.effective", c.hasEffectiveRestParameter(restTupleFixed))
+
+	oneString := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	oneStringB := make(
+		voidType,
+		[]tscsSigRelParam{{"b", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	oneNumber := make(
+		voidType,
+		[]tscsSigRelParam{{"a", numberType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	twoString := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}, {"b", stringType}},
+		2,
+		tscsSigRelOptions{},
+	)
+	oneStringOptional := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}, {"b", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	oneStringUndefinedOptional := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringUndefined}},
+		0,
+		tscsSigRelOptions{},
+	)
+	oneStringUndefinedRequired := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringUndefined}},
+		1,
+		tscsSigRelOptions{},
+	)
+	oneStringNumber := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringNumber}},
+		1,
+		tscsSigRelOptions{},
+	)
+	zero := make(voidType, nil, 0, tscsSigRelOptions{})
+
+	emitMode(
+		"helper.this.presentSame",
+		c.getThisTypeOfSignature(make(
+			voidType,
+			nil,
+			0,
+			tscsSigRelOptions{thisType: stringType},
+		)) == stringType,
+	)
+	emitMode("helper.this.absentNil", c.getThisTypeOfSignature(oneString) == nil)
+
+	emitMode("helper.position.fixed0", c.tryGetTypeAtPosition(oneString, 0) == stringType)
+	emitMode("helper.position.fixed1Nil", c.tryGetTypeAtPosition(oneString, 1) == nil)
+	emitMode("helper.position.twoPos1", c.tryGetTypeAtPosition(twoString, 1) == stringType)
+	emitMode("helper.position.rest0", c.tryGetTypeAtPosition(restString, 0) == stringType)
+	emitMode("helper.position.rest5", c.tryGetTypeAtPosition(restString, 5) == stringType)
+	emitMode("helper.position.anyArray3", c.tryGetTypeAtPosition(restAnyArray, 3) == anyType)
+	emitMode("helper.position.tupleFixed0", c.tryGetTypeAtPosition(restTupleFixed, 0) == stringType)
+	emitMode("helper.position.tupleFixed1", c.tryGetTypeAtPosition(restTupleFixed, 1) == numberType)
+	emitMode("helper.position.tupleFixed2Nil", c.tryGetTypeAtPosition(restTupleFixed, 2) == nil)
+	emitMode("helper.position.tupleOptional0", c.tryGetTypeAtPosition(restTupleOptional, 0) == stringType)
+	emitMode("helper.position.tupleOptional1", c.tryGetTypeAtPosition(restTupleOptional, 1) == numberType)
+	emitMode("helper.position.tupleOptional2Nil", c.tryGetTypeAtPosition(restTupleOptional, 2) == nil)
+
+	restAtFixed := c.getRestTypeAtPosition(oneString, 0, false)
+	emitMode("helper.restAt.fixed.isTuple", restAtFixed.IsTupleType())
+	emitMode("helper.restAt.fixed.length", restAtFixed.TargetTupleType().fixedLength)
+	emitMode("helper.restAt.fixed.flag", uint32(restAtFixed.TargetTupleType().elementInfos[0].flags))
+	emitMode("helper.restAt.fixed.type", c.getTypeArguments(restAtFixed)[0] == stringType)
+
+	restAtOptional := c.getRestTypeAtPosition(oneStringOptional, 1, false)
+	emitMode("helper.restAt.optional.isTuple", restAtOptional.IsTupleType())
+	emitMode("helper.restAt.optional.flag", uint32(restAtOptional.TargetTupleType().elementInfos[0].flags))
+	emitMode("helper.restAt.optional.type", c.getTypeArguments(restAtOptional)[0] == stringType)
+
+	restAtRest0 := c.getRestTypeAtPosition(restString, 0, false)
+	restAtRest1 := c.getRestTypeAtPosition(restString, 1, false)
+	emitMode("helper.restAt.rest0.same", restAtRest0 == stringArray)
+	emitMode("helper.restAt.rest0.element", c.getElementTypeOfArrayType(restAtRest0) == stringType)
+	emitMode("helper.restAt.rest1.isArray", c.isArrayType(restAtRest1))
+	emitMode("helper.restAt.rest1.element", c.getElementTypeOfArrayType(restAtRest1) == stringType)
+
+	restAtTwo := c.getRestTypeAtPosition(twoString, 1, false)
+	emitMode("helper.restAt.two.isTuple", restAtTwo.IsTupleType())
+	emitMode("helper.restAt.two.length", restAtTwo.TargetTupleType().fixedLength)
+	emitMode("helper.restAt.two.type", c.getTypeArguments(restAtTwo)[0] == stringType)
+
+	emitMode("helper.restOrAny.anyArray.isAny", c.getRestOrAnyTypeAtPosition(restAnyArray, 0) == anyType)
+	emitMode("helper.restOrAny.stringArray.same", c.getRestOrAnyTypeAtPosition(restString, 0) == stringArray)
+
+	callA := make(
+		numberType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	callB := make(
+		booleanType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	callable := makeCallableObject([]*Signature{callA}, nil, false)
+	callableWithProperty := makeCallableObject([]*Signature{callA}, nil, true)
+	twoCalls := makeCallableObject([]*Signature{callA, callB}, nil, false)
+	callAndConstruct := makeCallableObject([]*Signature{callA}, []*Signature{callB}, false)
+	constructOnly := makeCallableObject(nil, []*Signature{callB}, false)
+	lazyCallable := makeLazyCallableReference(callA)
+	emitMode("helper.singleCall.objectSame", c.getSingleCallSignature(callable) == callA)
+	emitMode("helper.singleCall.objectWithPropertyNil", c.getSingleCallSignature(callableWithProperty) == nil)
+	emitMode("helper.singleCall.primitiveNil", c.getSingleCallSignature(stringType) == nil)
+	emitMode("helper.singleCall.anyNil", c.getSingleCallSignature(anyType) == nil)
+	emitMode("helper.singleCall.stringArrayNil", c.getSingleCallSignature(stringArray) == nil)
+	emitMode("helper.singleCall.twoCallsNil", c.getSingleCallSignature(twoCalls) == nil)
+	emitMode("helper.singleCall.callAndConstructNil", c.getSingleCallSignature(callAndConstruct) == nil)
+	emitMode("helper.singleCall.constructOnlyNil", c.getSingleCallSignature(constructOnly) == nil)
+	emitMode(
+		"helper.singleCall.lazyBeforeUnresolved",
+		lazyCallable.objectFlags&ObjectFlagsMembersResolved == 0,
+	)
+	emitMode("helper.singleCall.lazyNil", c.getSingleCallSignature(lazyCallable) == nil)
+	emitMode(
+		"helper.singleCall.lazyResolved",
+		lazyCallable.objectFlags&ObjectFlagsMembersResolved != 0,
+	)
+	emitMode(
+		"helper.singleCall.lazyPropertiesUnmaterialized",
+		lazyCallable.AsStructuredType().properties == nil,
+	)
+	emitMode("helper.singleCall.lazyHasProperties", lazyCallable.AsStructuredType().hasProperties())
+
+	predString := NewTypePredicate(TypePredicateKindIdentifier, "x", 0, stringType)
+	predString2 := NewTypePredicate(TypePredicateKindIdentifier, "x", 0, stringType)
+	predUnion := NewTypePredicate(TypePredicateKindIdentifier, "x", 0, stringNumber)
+	predNumber1 := NewTypePredicate(TypePredicateKindIdentifier, "y", 1, numberType)
+	predThisString := NewTypePredicate(TypePredicateKindThis, "", 0, stringType)
+	predAssertsIdent := NewTypePredicate(TypePredicateKindAssertsIdentifier, "x", 0, stringType)
+	predAssertsThis := NewTypePredicate(TypePredicateKindAssertsThis, "", 0, stringType)
+	predNoType := NewTypePredicate(TypePredicateKindIdentifier, "x", 0, nil)
+	predNoType2 := NewTypePredicate(TypePredicateKindIdentifier, "x", 0, nil)
+	predCmp := func(source *TypePredicate, target *TypePredicate) Ternary {
+		return c.compareTypePredicateRelatedTo(
+			source,
+			target,
+			false,
+			nil,
+			c.compareTypesAssignable,
+		)
+	}
+
+	emitTernary("helper.predicate.sameRef", predCmp(predString, predString))
+	emitTernary("helper.predicate.sameType", predCmp(predString, predString2))
+	emitTernary("helper.predicate.covariant", predCmp(predString, predUnion))
+	emitTernary("helper.predicate.contravariantFail", predCmp(predUnion, predString))
+	emitTernary("helper.predicate.kindMismatch", predCmp(predThisString, predString))
+	emitTernary("helper.predicate.indexMismatch", predCmp(predString, predNumber1))
+	emitTernary("helper.predicate.bothNoType", predCmp(predNoType, predNoType2))
+	emitTernary("helper.predicate.nilToType", predCmp(predNoType, predString))
+
+	compositeReturnString := make(stringType, nil, 0, tscsSigRelOptions{})
+	compositeReturnNumber := make(numberType, nil, 0, tscsSigRelOptions{})
+	intersectionReturnComposite := c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, nil, nil, 0)
+	intersectionReturnComposite.setComposite(c, &CompositeSignature{
+		isUnion:    false,
+		signatures: []*Signature{compositeReturnString, compositeReturnNumber},
+	})
+	intersectionReturn := c.getReturnTypeOfSignature(intersectionReturnComposite)
+	emitMode("helper.returnComposite.intersectionNever", intersectionReturn.flags&TypeFlagsNever != 0)
+	emitMode(
+		"helper.returnComposite.intersectionCached",
+		c.getReturnTypeOfSignature(intersectionReturnComposite) == intersectionReturn,
+	)
+	numberTypeNode := factory.NewKeywordTypeNode(ast.KindNumberKeyword)
+	innerDeclaration := factory.NewFunctionDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("inner"),
+		nil,
+		nil,
+		numberTypeNode,
+		nil,
+		nil,
+	)
+	numberTypeNode.Parent = innerDeclaration
+	innerDeclaration.Parent = factory.NewExpressionStatement(factory.NewIdentifier("innerStatement"))
+	innerChain := c.newSignature(
+		SignatureFlagsIsInnerCallChain,
+		innerDeclaration,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		0,
+	)
+	innerReturn := c.getReturnTypeOfSignature(innerChain)
+	emitMode("helper.returnChain.innerUnion", innerReturn.flags&TypeFlagsUnion != 0)
+	emitMode("helper.returnChain.innerCached", c.getReturnTypeOfSignature(innerChain) == innerReturn)
+	outerNumberTypeNode := factory.NewKeywordTypeNode(ast.KindNumberKeyword)
+	outerDeclaration := factory.NewFunctionDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("outer"),
+		nil,
+		nil,
+		outerNumberTypeNode,
+		nil,
+		nil,
+	)
+	outerNumberTypeNode.Parent = outerDeclaration
+	outerDeclaration.Parent = factory.NewExpressionStatement(factory.NewIdentifier("outerStatement"))
+	outerChain := c.newSignature(
+		SignatureFlagsIsOuterCallChain,
+		outerDeclaration,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		0,
+	)
+	outerReturn := c.getReturnTypeOfSignature(outerChain)
+	emitMode("helper.returnChain.outerUnion", outerReturn.flags&TypeFlagsUnion != 0)
+	emitMode("helper.returnChain.outerCached", c.getReturnTypeOfSignature(outerChain) == outerReturn)
+
+	emitTernary("compare.identity.sameRef", compare(oneString, oneString, SignatureCheckModeNone))
+	noArgNumber := make(numberType, nil, 0, tscsSigRelOptions{})
+	noArgNumber2 := make(numberType, nil, 0, tscsSigRelOptions{})
+	emitTernary("compare.identity.distinct", compare(noArgNumber, noArgNumber2, SignatureCheckModeNone))
+	emitTernary("compare.top.targetNormal", compare(oneString, topAnyReturn, SignatureCheckModeNone))
+	emitTernary("compare.top.sourceAnyReturnNormal", compare(topAnyReturn, noArgNumber, SignatureCheckModeNone))
+	emitTernary("compare.top.sourceAnyReturnStrictTop", compare(topAnyReturn, noArgNumber, SignatureCheckModeStrictTopSignature))
+	emitTernary("compare.top.normalSourceStrictTop", compare(noArgNumber, topAnyReturn, SignatureCheckModeStrictTopSignature))
+	emitTernary("compare.top.topSameStrictTop", compare(topAnyReturn, topAnyReturn, SignatureCheckModeStrictTopSignature))
+
+	methodDeclaration := factory.NewMethodDeclaration(
+		nil,
+		nil,
+		factory.NewIdentifier("m"),
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	oneStringUndefinedMethod := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringUndefined}},
+		1,
+		tscsSigRelOptions{declaration: methodDeclaration},
+	)
+	oneStringNumberMethod := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringNumber}},
+		1,
+		tscsSigRelOptions{declaration: methodDeclaration},
+	)
+
+	emitTernary("compare.arity.moreRequired", compare(twoString, oneString, SignatureCheckModeNone))
+	emitTernary("compare.arity.moreRequired.strict", compare(twoString, oneString, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.moreOptional.none", compare(oneStringOptional, oneString, SignatureCheckModeNone))
+	emitTernary("compare.arity.moreOptional.strict", compare(oneStringOptional, oneString, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.fewerToMore.none", compare(oneString, twoString, SignatureCheckModeNone))
+	emitTernary("compare.arity.fewerToMore.strict", compare(oneString, twoString, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.optionalSourceRequiredTarget.none", compare(oneStringUndefinedOptional, oneStringUndefinedRequired, SignatureCheckModeNone))
+	emitTernary("compare.arity.optionalSourceRequiredTarget.strict", compare(oneStringUndefinedOptional, oneStringUndefinedRequired, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.requiredSourceOptionalTarget.strict", compare(oneStringUndefinedRequired, oneStringUndefinedOptional, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.stringUndefinedToOptional.none", compare(oneStringUndefinedRequired, oneStringUndefinedOptional, SignatureCheckModeNone))
+	emitTernary("compare.arity.stringUndefinedToOptional.strict", compare(oneStringUndefinedRequired, oneStringUndefinedOptional, SignatureCheckModeStrictArity))
+	emitTernary("compare.arity.stringToUndefinedUnion.none", compare(oneString, oneStringUndefinedOptional, SignatureCheckModeNone))
+	emitTernary("compare.arity.stringToUndefinedUnion.method", compare(oneString, oneStringUndefinedMethod, SignatureCheckModeNone))
+	emitTernary("compare.arity.undefinedUnionToString.none", compare(oneStringUndefinedOptional, oneString, SignatureCheckModeNone))
+	emitTernary("compare.arity.stringToStringNumber.none", compare(oneString, oneStringNumber, SignatureCheckModeNone))
+	emitTernary("compare.arity.stringToStringNumber.method", compare(oneString, oneStringNumberMethod, SignatureCheckModeNone))
+	emitTernary("compare.arity.stringNumberToString.none", compare(oneStringNumber, oneString, SignatureCheckModeNone))
+
+	emitTernary("compare.rest.targetFixedSourceMore.none", compare(twoString, restString, SignatureCheckModeNone))
+	emitTernary("compare.rest.targetFixedSourceMore.strict", compare(twoString, restString, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.targetMismatch.none", compare(oneNumber, restString, SignatureCheckModeNone))
+	emitTernary("compare.rest.targetMismatch.strict", compare(oneNumber, restString, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.sourceToEmpty.none", compare(restString, zero, SignatureCheckModeNone))
+	emitTernary("compare.rest.sourceToEmpty.strict", compare(restString, zero, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.sourceToTwo.none", compare(restString, twoString, SignatureCheckModeNone))
+	emitTernary("compare.rest.sourceToTwo.strict", compare(restString, twoString, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.anyPrimitiveToFixed.none", compare(restAnyPrimitive, oneString, SignatureCheckModeNone))
+	emitTernary("compare.rest.anyArrayToFixed.none", compare(restAnyArray, oneString, SignatureCheckModeNone))
+	twoStringNumber := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}, {"b", numberType}},
+		2,
+		tscsSigRelOptions{},
+	)
+	twoStringString := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}, {"b", stringType}},
+		2,
+		tscsSigRelOptions{},
+	)
+	twoStringNumberOptional := make(
+		voidType,
+		[]tscsSigRelParam{{"a", stringType}, {"b", numberType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	emitTernary("compare.rest.tupleFixedToMatching.none", compare(restTupleFixed, twoStringNumber, SignatureCheckModeNone))
+	emitTernary("compare.rest.tupleFixedToMatching.strict", compare(restTupleFixed, twoStringNumber, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.tupleFixedMismatch.none", compare(restTupleFixed, twoStringString, SignatureCheckModeNone))
+	emitTernary("compare.rest.fixedToTupleFixed.strict", compare(oneString, restTupleFixed, SignatureCheckModeStrictArity))
+	emitTernary("compare.rest.tupleOptionalToMatching.none", compare(restTupleOptional, twoStringNumberOptional, SignatureCheckModeNone))
+	emitTernary("compare.rest.tupleOptionalToRequired.none", compare(restTupleOptional, twoStringNumber, SignatureCheckModeNone))
+	emitTernary("compare.rest.tupleOptionalToShort.none", compare(restTupleOptional, oneString, SignatureCheckModeNone))
+	emitTernary("compare.rest.tupleOptionalToShort.strict", compare(restTupleOptional, oneString, SignatureCheckModeStrictArity))
+
+	thisString := make(voidType, nil, 0, tscsSigRelOptions{thisType: stringType})
+	thisNumber := make(voidType, nil, 0, tscsSigRelOptions{thisType: numberType})
+	thisUnion := make(voidType, nil, 0, tscsSigRelOptions{thisType: stringNumber})
+	thisVoid := make(voidType, nil, 0, tscsSigRelOptions{thisType: voidType})
+	thisUnionMethod := make(
+		voidType,
+		nil,
+		0,
+		tscsSigRelOptions{thisType: stringNumber, declaration: methodDeclaration},
+	)
+	emitTernary("compare.this.stringToUnion.none", compare(thisString, thisUnion, SignatureCheckModeNone))
+	emitTernary("compare.this.stringToUnion.strict", compare(thisString, thisUnion, SignatureCheckModeNone))
+	emitTernary("compare.this.stringToUnion.method", compare(thisString, thisUnionMethod, SignatureCheckModeNone))
+	emitTernary("compare.this.unionToString.none", compare(thisUnion, thisString, SignatureCheckModeNone))
+	emitTernary("compare.this.unionToString.strict", compare(thisUnion, thisString, SignatureCheckModeNone))
+	emitTernary("compare.this.voidToString.none", compare(thisVoid, thisString, SignatureCheckModeNone))
+	emitTernary("compare.this.voidToString.strict", compare(thisVoid, thisString, SignatureCheckModeNone))
+	emitTernary("compare.this.sourcePresentTargetAbsent", compare(thisString, zero, SignatureCheckModeNone))
+	emitTernary("compare.this.sourceAbsentTargetPresent", compare(zero, thisNumber, SignatureCheckModeNone))
+	emitTernary("compare.this.numberToString.none", compare(thisNumber, thisString, SignatureCheckModeNone))
+	emitTernary("compare.this.numberToString.strict", compare(thisNumber, thisString, SignatureCheckModeNone))
+
+	returnNumber := make(
+		numberType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	returnString := make(
+		stringType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	returnStringNumber := make(
+		stringNumber,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	returnVoid := make(
+		voidType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	returnAny := make(
+		anyType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	returnNumberConstruct := make(
+		numberType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{flags: SignatureFlagsConstruct},
+	)
+	returnStringConstruct := make(
+		stringType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{flags: SignatureFlagsConstruct},
+	)
+	emitTernary("compare.return.covariant", compare(returnString, returnStringNumber, SignatureCheckModeNone))
+	emitTernary("compare.return.invariantFail", compare(returnStringNumber, returnString, SignatureCheckModeNone))
+	emitTernary("compare.return.bivariantCallback", compare(returnStringNumber, returnString, SignatureCheckModeBivariantCallback))
+	emitTernary("compare.return.strictCallback", compare(returnStringNumber, returnString, SignatureCheckModeStrictCallback))
+	emitTernary("compare.return.ignoreTypes", compare(returnStringNumber, returnString, SignatureCheckModeIgnoreReturnTypes))
+	emitTernary("compare.return.targetVoid", compare(returnNumber, returnVoid, SignatureCheckModeNone))
+	emitTernary("compare.return.targetAny", compare(returnNumber, returnAny, SignatureCheckModeNone))
+	emitTernary("compare.return.mismatch", compare(returnNumber, returnString, SignatureCheckModeNone))
+	emitTernary("compare.return.constructMismatch", compare(returnNumberConstruct, returnStringConstruct, SignatureCheckModeNone))
+
+	callbackSource := make(
+		stringType,
+		[]tscsSigRelParam{{"x", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	callbackTarget := make(
+		stringNumber,
+		[]tscsSigRelParam{{"x", stringNumber}},
+		1,
+		tscsSigRelOptions{},
+	)
+	callbackSourceObject := makeCallableObject([]*Signature{callbackSource}, nil, false)
+	callbackTargetObject := makeCallableObject([]*Signature{callbackTarget}, nil, false)
+	outerCallbackSource := make(
+		voidType,
+		[]tscsSigRelParam{{"cb", callbackSourceObject}},
+		1,
+		tscsSigRelOptions{},
+	)
+	outerCallbackTarget := make(
+		voidType,
+		[]tscsSigRelParam{{"cb", callbackTargetObject}},
+		1,
+		tscsSigRelOptions{},
+	)
+	outerCallbackTargetMethod := make(
+		voidType,
+		[]tscsSigRelParam{{"cb", callbackTargetObject}},
+		1,
+		tscsSigRelOptions{declaration: methodDeclaration},
+	)
+	emitTernary("compare.callback.sourceToTarget", compare(outerCallbackSource, outerCallbackTarget, SignatureCheckModeNone))
+	emitTernary("compare.callback.methodTarget", compare(outerCallbackSource, outerCallbackTargetMethod, SignatureCheckModeNone))
+
+	predReturnString := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{predicate: predString},
+	)
+	predReturnUnion := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{predicate: predUnion},
+	)
+	predReturnThis := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{predicate: predThisString},
+	)
+	predReturnAssertsIdent := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{predicate: predAssertsIdent},
+	)
+	predReturnAssertsThis := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{predicate: predAssertsThis},
+	)
+	returnBooleanNoPredicate := make(
+		booleanType,
+		[]tscsSigRelParam{{"value", stringType}},
+		1,
+		tscsSigRelOptions{},
+	)
+	emitTernary("compare.predicate.signatureCovariant", compare(predReturnString, predReturnUnion, SignatureCheckModeNone))
+	emitTernary("compare.predicate.signatureContravariantFail", compare(predReturnUnion, predReturnString, SignatureCheckModeNone))
+	emitTernary("compare.predicate.nonPredicateToIdentifier", compare(returnBooleanNoPredicate, predReturnString, SignatureCheckModeNone))
+	emitTernary("compare.predicate.nonPredicateToThis", compare(returnBooleanNoPredicate, predReturnThis, SignatureCheckModeNone))
+	emitTernary("compare.predicate.nonPredicateToAssertsIdentifier", compare(returnBooleanNoPredicate, predReturnAssertsIdent, SignatureCheckModeNone))
+	emitTernary("compare.predicate.nonPredicateToAssertsThis", compare(returnBooleanNoPredicate, predReturnAssertsThis, SignatureCheckModeNone))
+
+	noArgString := make(stringType, nil, 0, tscsSigRelOptions{})
+	emitMode("wrapper.isAssignable.fail", c.isSignatureAssignableTo(noArgNumber, noArgString, false))
+	emitMode("wrapper.isAssignable.ignoreReturn", c.isSignatureAssignableTo(noArgNumber, noArgString, true))
+	emitMode("wrapper.isAssignable.covariant", c.isSignatureAssignableTo(returnString, returnStringNumber, false))
+	emitTernary("wrapper.ignoreTypes.none", compare(noArgNumber, noArgString, SignatureCheckModeIgnoreReturnTypes))
+
+	returnNumberNoArgs := make(numberType, nil, 0, tscsSigRelOptions{})
+	returnStringNoArgs := make(stringType, nil, 0, tscsSigRelOptions{})
+	returnNumberNoArgsConstruct := make(
+		numberType,
+		nil,
+		0,
+		tscsSigRelOptions{flags: SignatureFlagsConstruct},
+	)
+	returnStringNoArgsConstruct := make(
+		stringType,
+		nil,
+		0,
+		tscsSigRelOptions{flags: SignatureFlagsConstruct},
+	)
+
+	checkDiagnostics := func(
+		key string,
+		source *Signature,
+		target *Signature,
+		mode SignatureCheckMode,
+	) {
+		captured := []string{}
+		reporter := func(message *diagnostics.Message, args ...any) {
+			text := strconv.Itoa(int(message.Code()))
+			if len(args) != 0 {
+				parts := []string{}
+				for _, arg := range args {
+					parts = append(parts, fmt.Sprint(arg))
+				}
+				text += ":" + strings.Join(parts, "|")
+			}
+			captured = append(captured, text)
+		}
+		result := c.compareSignaturesRelated(
+			source,
+			target,
+			mode,
+			true,
+			reporter,
+			c.compareTypesAssignable,
+			nil,
+		)
+		emitMode(key+".result", int(result))
+		emitMode(key+".diagCount", len(captured))
+		for index, text := range captured {
+			emitMode(key+".diag"+strconv.Itoa(index), text)
+		}
+	}
+
+	checkDiagnostics("diag.arity", twoString, oneString, SignatureCheckModeNone)
+	checkDiagnostics("diag.arityStrict", twoString, oneString, SignatureCheckModeStrictArity)
+	checkDiagnostics("diag.this", thisNumber, thisString, SignatureCheckModeNone)
+	checkDiagnostics("diag.param", oneNumber, oneStringB, SignatureCheckModeNone)
+	checkDiagnostics("diag.returnCall", returnNumber, returnString, SignatureCheckModeNone)
+	checkDiagnostics("diag.returnConstruct", returnNumberConstruct, returnStringConstruct, SignatureCheckModeNone)
+	checkDiagnostics("diag.returnCallNoArgs", returnNumberNoArgs, returnStringNoArgs, SignatureCheckModeNone)
+	checkDiagnostics("diag.returnConstructNoArgs", returnNumberNoArgsConstruct, returnStringNoArgsConstruct, SignatureCheckModeNone)
+	checkDiagnostics("diag.predicateKind", predReturnThis, predReturnString, SignatureCheckModeNone)
+	checkDiagnostics(
+		"diag.predicateIndex",
+		predReturnString,
+		make(
+			booleanType,
+			[]tscsSigRelParam{{"value", stringType}},
+			1,
+			tscsSigRelOptions{predicate: predNumber1},
+		),
+		SignatureCheckModeNone,
+	)
+	checkDiagnostics("diag.predicateType", predReturnUnion, predReturnString, SignatureCheckModeNone)
 }

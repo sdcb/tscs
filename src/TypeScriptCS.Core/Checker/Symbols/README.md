@@ -38,10 +38,11 @@ Interfaces are inspected through the existing ObjectTypes member resolver and
 signature declaration path. Declared interface types expose ordered properties,
 method member types, optional members, call signatures, and parameter types
 without a parallel member implementation. `GetReturnTypeOfSignature` resolves
-explicit return annotations, instantiates target signatures, applies call-chain
-optionality, reports circular return annotations, and maintains resolution
-stack cleanup. Return-type body inference, composite signatures, constructors,
-accessors, and JavaScript full signatures fail explicitly.
+explicit return annotations, instantiates target and composite signatures,
+applies call-chain optionality, reports circular return annotations, and
+maintains resolution-stack cleanup. Composite union subtype reduction still
+depends on `Checker/Types`; return-type body inference, constructors, accessors,
+and JavaScript full signatures fail explicitly.
 
 Diagnostics are accumulated through the shared `DiagnosticsCollection` and use
 the upstream node error ranges and deduplication. Covered paths include missing

@@ -7,6 +7,8 @@
     "../go.sum",
     "ast/symbol.go",
     "ast/utilities.go",
+    "diagnostics/diagnostics.go",
+    "diagnostics/diagnostics_generated.go",
     "checker/types.go",
     "checker/checker.go",
     "checker/relater.go",

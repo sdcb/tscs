@@ -4,10 +4,10 @@
 // getReturnTypeOfFullSignature) and checker/exports.go (GetReturnTypeOfSignature).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates cached explicit return-type annotation
-// resolution, target-signature instantiation, call-chain optionality, circular
-// annotation diagnostics, and the type-resolution stack hooks to C#. Composite
-// signatures, body inference, constructors, accessors, and JavaScript full
-// signatures fail explicitly until their owning checker slices are available.
+// resolution, target and composite signature instantiation, call-chain
+// optionality, circular annotation diagnostics, and the shared type-resolution
+// stack hooks to C#. Body inference, constructors, accessors, and JavaScript
+// full signatures fail explicitly until their owning checker slices are available.
 
 using System;
 using TypeScriptCS.Ast;
@@ -41,9 +41,19 @@ internal partial class Checker
                 type = InstantiateType(GetReturnTypeOfSignature(target), sig.Mapper)
                     ?? throw new InvalidOperationException("Instantiated signature return type resolved to null.");
             }
-            else if (sig.GetComposite() is not null)
+            else if (sig.GetComposite() is { } composite)
             {
-                throw UnsupportedSymbolFeature("composite signature return type resolution");
+                Signature[] signatures = composite.SignaturesData ?? [];
+                var returnTypes = new Type[signatures.Length];
+                for (int index = 0; index < signatures.Length; index++)
+                {
+                    returnTypes[index] = GetReturnTypeOfSignature(signatures[index]);
+                }
+
+                Type combined = composite.IsUnionData
+                    ? GetUnionTypeEx(returnTypes, UnionReduction.Subtype, null, null)
+                    : GetIntersectionType(returnTypes);
+                type = InstantiateType(combined, sig.Mapper) ?? combined;
             }
             else
             {
@@ -125,6 +135,34 @@ internal partial class Checker
         return sig.ResolvedReturnType;
     }
 
+    /// <summary>Returns any while a signature return type is resolving, otherwise resolves and caches it.</summary>
+    internal Type GetNonCircularReturnTypeOfSignature(Signature sig)
+    {
+        ArgumentNullException.ThrowIfNull(sig);
+        return IsResolvingReturnTypeOfSignature(sig)
+            ? RequireInitializedType(AnyType, nameof(AnyType))
+            : GetReturnTypeOfSignature(sig);
+    }
+
+    /// <summary>Returns whether a signature or one of its composite constituents is resolving its return type.</summary>
+    internal bool IsResolvingReturnTypeOfSignature(Signature signature)
+    {
+        ArgumentNullException.ThrowIfNull(signature);
+        if (signature.GetComposite()?.SignaturesData is { } signatures)
+        {
+            for (int index = 0; index < signatures.Length; index++)
+            {
+                if (IsResolvingReturnTypeOfSignature(signatures[index]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return signature.ResolvedReturnType is null &&
+            FindResolutionCycleStartIndex(signature, TypeSystemPropertyName.ResolvedReturnType) >= 0;
+    }
+
     /// <summary>Returns the explicit return-type annotation of a signature declaration when present.</summary>
     private Type? GetReturnTypeFromAnnotation(Node declaration)
     {
@@ -144,7 +182,7 @@ internal partial class Checker
             throw UnsupportedSymbolFeature("accessor return type resolution");
         }
 
-        // getReturnTypeOfFullSignature yields null for declarations without a JSDoc full signature.
-        return null;
+        Signature? fullSignature = GetSignatureOfFullSignatureType(declaration);
+        return fullSignature is not null ? GetReturnTypeOfSignature(fullSignature) : null;
     }
 }
