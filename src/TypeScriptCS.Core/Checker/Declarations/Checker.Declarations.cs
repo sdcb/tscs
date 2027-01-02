@@ -3,21 +3,27 @@
 // (checkVariableDeclaration, checkVariableLikeDeclaration, checkExpressionCached,
 // checkExpressionCachedEx, checkDeclarationInitializer,
 // widenTypeInferredFromInitializer, getWidenedLiteralTypeForInitializer,
-// getWidenedLiteralType, getCombinedNodeFlagsCached, convertAutoToAny, and
-// checkTypeAssignableToAndOptionallyElaborate), and
+// getWidenedLiteralType, getCombinedNodeFlagsCached, convertAutoToAny,
+// checkTypeAssignableToAndOptionallyElaborate, the type-node cases of
+// checkSourceElementWorker, checkTypeReferenceNode, checkTypeArgumentConstraints,
+// checkTypeQuery, checkTypeLiteral, checkArrayType, checkTupleType,
+// checkNamedTupleMember, checkTypeOperator, and the supported signature/parameter/
+// type-parameter checks), and
 // .reference/TypeScript/tsc/internal/checker/grammarchecks.go
 // (checkGrammarVariableDeclaration and its supported helper branches).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the supported variable-declaration checking path
-// to C#. Explicit primitive, literal, union, and intersection annotations use the
-// existing TypeNodes/Symbols/Expressions/Relations implementations in upstream order.
+// to C#. Type annotations use the existing TypeNodes/Symbols/NameResolution/Grammar/
+// ObjectTypes/Signatures/Expressions/Relations implementations in upstream order.
 // Initializer assignment failures are surfaced through a sink for the later checker
 // diagnostics slice; no diagnostic text is produced here. Unported declaration families,
 // merged declarations, code-generation collisions, and grammar-error diagnostics fail
 // explicitly instead of fabricating results.
 
 using System;
+using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
@@ -235,9 +241,19 @@ internal partial class Checker
         }
     }
 
-    /// <summary>Checks the source-element work needed by supported type annotations in upstream order.</summary>
+    /// <summary>
+    /// Ports the type-node cases of upstream <c>checkSourceElementWorker</c> reached from a
+    /// variable declaration annotation. Supported cases use the shared TypeNodes, Symbols,
+    /// NameResolution, Grammar, ObjectTypes, and Signatures implementations. Unported families
+    /// remain explicit boundaries.
+    /// </summary>
     private void CheckSourceElementForVariableTypeNode(Node node)
     {
+        if ((node.Flags & NodeFlags.HasJSDoc) != 0)
+        {
+            throw UnsupportedDeclarationFeature("JSDoc comments on variable type nodes");
+        }
+
         switch (node.Kind)
         {
             case Kind.AnyKeyword:
@@ -256,6 +272,35 @@ internal partial class Checker
             case Kind.LiteralType:
                 return;
 
+            case Kind.TypeReference:
+                CheckTypeReferenceNodeForVariable(node);
+                return;
+
+            case Kind.TypeQuery:
+                _ = GetTypeFromTypeNode(node);
+                return;
+
+            case Kind.FunctionType:
+            case Kind.ConstructorType:
+                CheckFunctionOrConstructorTypeForVariable(node);
+                return;
+
+            case Kind.TypeLiteral:
+                CheckTypeLiteralForVariable(node);
+                return;
+
+            case Kind.ArrayType:
+            {
+                Node elementType = NodeCasts.AsArrayTypeNode(node).ElementType
+                    ?? throw new InvalidOperationException("ArrayTypeNode has no element type.");
+                CheckSourceElementForVariableTypeNode(elementType);
+                return;
+            }
+
+            case Kind.TupleType:
+                CheckTupleTypeForVariable(node);
+                return;
+
             case Kind.UnionType:
             case Kind.IntersectionType:
                 _ = node.ForEachChild(child =>
@@ -268,6 +313,7 @@ internal partial class Checker
 
             case Kind.ParenthesizedType:
             case Kind.OptionalType:
+            case Kind.RestType:
                 _ = node.ForEachChild(child =>
                 {
                     CheckSourceElementForVariableTypeNode(child);
@@ -275,14 +321,486 @@ internal partial class Checker
                 });
                 return;
 
+            case Kind.NamedTupleMember:
+                CheckNamedTupleMemberForVariable(node);
+                return;
+
             case Kind.TypeOperator:
-                throw UnsupportedDeclarationFeature(
-                    "type operator annotations (readonly/unique symbol)");
+            {
+                TypeOperatorNode typeOperator = NodeCasts.AsTypeOperatorNode(node);
+                _ = CheckGrammarTypeOperatorNode(typeOperator);
+                Node operandType = typeOperator.Type
+                    ?? throw new InvalidOperationException("TypeOperatorNode has no argument type.");
+                CheckSourceElementForVariableTypeNode(operandType);
+                return;
+            }
 
             default:
                 throw UnsupportedDeclarationFeature(
-                    "type node '" + node.KindString() + "'");
+                    "type node '" + node.KindString() + "' checking");
         }
+    }
+
+    /// <summary>Ports the supported type-reference checking and constraint path.</summary>
+    private void CheckTypeReferenceNodeForVariable(Node node)
+    {
+        _ = CheckGrammarTypeArguments(node, NodeAccessors.TypeArgumentList(node));
+        Node[]? typeArguments = NodeAccessors.TypeArguments(node);
+        if (typeArguments is not null)
+        {
+            for (int index = 0; index < typeArguments.Length; index++)
+            {
+                CheckSourceElementForVariableTypeNode(typeArguments[index]);
+            }
+        }
+
+        Type type = GetTypeFromTypeNode(node);
+        if (!IsErrorType(type) && typeArguments is { Length: > 0 })
+        {
+            Type[]? typeParameters = GetTypeParametersForTypeReferenceOrImportForVariable(node, type);
+            if (typeParameters is { Length: > 0 })
+            {
+                _ = CheckTypeArgumentConstraintsForVariable(node, typeParameters);
+            }
+        }
+
+        Symbol? symbol = GetResolvedSymbolOrNil(node);
+        if (symbol is not null && HasJSDocTypeDeclaration(symbol))
+        {
+            throw UnsupportedDeclarationFeature("type-reference deprecation suggestion checking");
+        }
+    }
+
+    /// <summary>Ports upstream <c>getTypeParametersForTypeReferenceOrImport</c> for supported references.</summary>
+    private Type[]? GetTypeParametersForTypeReferenceOrImportForVariable(Node node, Type type)
+    {
+        if (IsErrorType(type))
+        {
+            return null;
+        }
+
+        Symbol? symbol = GetResolvedSymbolOrNil(node);
+        if (symbol is null)
+        {
+            return null;
+        }
+
+        if ((symbol.Flags() & SymbolFlags.TypeAlias) != 0)
+        {
+            Type[]? typeParameters = TypeAliasLinks.Get(symbol).TypeParameters;
+            if (typeParameters is { Length: > 0 })
+            {
+                return typeParameters;
+            }
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.Reference) != 0)
+        {
+            return type.Target()?.AsInterfaceType()?.LocalTypeParameters();
+        }
+
+        return null;
+    }
+
+    /// <summary>Ports upstream <c>checkTypeArgumentConstraints</c> over supported constraints.</summary>
+    private bool CheckTypeArgumentConstraintsForVariable(Node node, Type[] typeParameters)
+    {
+        Type[]? typeArguments = null;
+        TypeMapper? mapper = null;
+        bool result = true;
+        Node[]? argumentNodes = NodeAccessors.TypeArguments(node);
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            Type? constraint = GetDeclaredConstraintForTypeArgumentCheck(typeParameters[index]);
+            if (constraint is null)
+            {
+                continue;
+            }
+
+            if (typeArguments is null)
+            {
+                typeArguments = GetTypeArgumentsFromNode(node) ?? [];
+                if (typeArguments.Length < typeParameters.Length)
+                {
+                    throw UnsupportedDeclarationFeature("missing generic type-argument filling");
+                }
+
+                mapper = NewTypeMapper(typeParameters, typeArguments);
+            }
+
+            Type instantiatedConstraint = InstantiateType(constraint, mapper)
+                ?? throw new InvalidOperationException("Type-argument constraint instantiation returned null.");
+            Node? errorNode = argumentNodes is not null && index < argumentNodes.Length
+                ? argumentNodes[index]
+                : null;
+            result = result && CheckTypeAssignableTo(
+                typeArguments[index],
+                instantiatedConstraint,
+                errorNode,
+                DiagnosticMessages.Type0DoesNotSatisfyTheConstraint1);
+        }
+
+        return result;
+    }
+
+    /// <summary>Resolves a simple declared type-parameter constraint for generic type-argument checking.</summary>
+    private Type? GetDeclaredConstraintForTypeArgumentCheck(Type typeParameter)
+    {
+        if ((typeParameter.Flags() & TypeFlags.TypeParameter) == 0)
+        {
+            return null;
+        }
+
+        TypeParameter parameter = typeParameter.AsTypeParameter();
+        if (parameter.Constraint is not null)
+        {
+            return parameter.Constraint;
+        }
+
+        Node? constraintNode = null;
+        Symbol? symbol = typeParameter.Symbol();
+        Node[]? declarations = symbol?.Declarations();
+        if (declarations is not null)
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                Node declaration = declarations[index];
+                if (!AstApi.IsTypeParameterDeclaration(declaration))
+                {
+                    continue;
+                }
+
+                TypeParameterDeclaration typeParameterDeclaration = (TypeParameterDeclaration)declaration;
+                if (typeParameterDeclaration.Constraint is null)
+                {
+                    continue;
+                }
+
+                if (constraintNode is not null)
+                {
+                    throw UnsupportedDeclarationFeature(
+                        "merged type-parameter constraint identity checking");
+                }
+
+                constraintNode = typeParameterDeclaration.Constraint;
+            }
+        }
+
+        if (constraintNode is null)
+        {
+            return null;
+        }
+
+        Type constraint = GetTypeFromTypeNode(constraintNode);
+        if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
+        {
+            if (constraintNode.Parent?.Parent?.Kind == Kind.MappedType)
+            {
+                throw UnsupportedDeclarationFeature("mapped-type constraint normalization");
+            }
+
+            constraint = RequireInitializedType(UnknownType, nameof(UnknownType));
+        }
+
+        parameter.Constraint = constraint;
+        return constraint;
+    }
+
+    private static bool HasJSDocTypeDeclaration(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node declaration = declarations[index];
+            if ((declaration.Kind is Kind.InterfaceDeclaration or Kind.ClassDeclaration or
+                 Kind.ClassExpression or Kind.TypeAliasDeclaration or Kind.JSTypeAliasDeclaration or
+                 Kind.EnumDeclaration) &&
+                (declaration.Flags & NodeFlags.HasJSDoc) != 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>checkTypeLiteral</c> for simple property-signature type literals.</summary>
+    private void CheckTypeLiteralForVariable(Node node)
+    {
+        Node[]? members = NodeAccessors.Members(node);
+        HashSet<string>? propertyNames = members is { Length: > 1 }
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : null;
+        bool hasDuplicateProperty = false;
+        if (members is not null)
+        {
+            for (int index = 0; index < members.Length; index++)
+            {
+                Node member = members[index];
+                if (member.Kind != Kind.PropertySignature)
+                {
+                    throw UnsupportedDeclarationFeature(
+                        "type literal member " + member.KindString() + " checking");
+                }
+
+                PropertySignatureDeclaration property = NodeCasts.AsPropertySignatureDeclaration(member);
+                Node propertyName = property.Name
+                    ?? throw new InvalidOperationException("PropertySignature has no name.");
+                if (AstApi.IsPrivateIdentifier(propertyName))
+                {
+                    _ = Error(
+                        propertyName,
+                        DiagnosticMessages.PrivateIdentifiersAreNotAllowedOutsideClassBodies);
+                }
+
+                bool modifierError = CheckGrammarModifiers(member);
+                bool propertyError = !modifierError && CheckGrammarProperty(member);
+                if (!modifierError && !propertyError)
+                {
+                    _ = CheckGrammarComputedPropertyName(propertyName);
+                }
+
+                if (AstApi.IsComputedPropertyName(propertyName))
+                {
+                    throw UnsupportedDeclarationFeature("computed type-literal property checking");
+                }
+
+                Node memberType = property.Type
+                    ?? throw UnsupportedDeclarationFeature("type-literal property implicit-any checking");
+                CheckSourceElementForVariableTypeNode(memberType);
+                Symbol memberSymbol = GetSymbolOfDeclaration(member)
+                    ?? throw new InvalidOperationException("Type-literal property has no symbol.");
+                _ = GetTypeOfSymbol(memberSymbol);
+                if (propertyNames is not null && !propertyNames.Add(NodeAccessors.Text(propertyName)))
+                {
+                    hasDuplicateProperty = true;
+                }
+            }
+        }
+
+        Type objectType = GetTypeFromTypeLiteralOrFunctionOrConstructorTypeNode(node);
+        _ = GetIndexInfosOfType(objectType);
+        if (hasDuplicateProperty)
+        {
+            throw UnsupportedDeclarationFeature("type-literal duplicate member diagnostics");
+        }
+    }
+
+    /// <summary>Ports upstream signature checking for simple function and constructor type nodes.</summary>
+    private void CheckFunctionOrConstructorTypeForVariable(Node node)
+    {
+        _ = CheckGrammarFunctionLikeDeclaration(node);
+        Node[]? typeParameters = NodeAccessors.TypeParameters(node);
+        if (typeParameters is not null)
+        {
+            for (int index = 0; index < typeParameters.Length; index++)
+            {
+                CheckTypeParameterForVariable(typeParameters[index]);
+            }
+        }
+
+        Node[]? parameters = NodeAccessors.Parameters(node);
+        if (parameters is not null)
+        {
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                CheckSignatureParameterForVariable(parameters[index]);
+            }
+        }
+
+        Node returnType = NodeAccessors.Type(node)
+            ?? throw UnsupportedDeclarationFeature("function type implicit-any return checking");
+        CheckSourceElementForVariableTypeNode(returnType);
+    }
+
+    private void CheckTypeParameterForVariable(Node node)
+    {
+        if (node.Kind != Kind.TypeParameter)
+        {
+            throw new InvalidOperationException("Expected a TypeParameterDeclaration.");
+        }
+
+        TypeParameterDeclaration declaration = NodeCasts.AsTypeParameterDeclaration(node);
+        _ = CheckGrammarModifiers(node);
+        if (declaration.Expression is not null)
+        {
+            _ = GrammarErrorOnFirstToken(declaration.Expression, DiagnosticMessages.TypeExpected);
+        }
+
+        if (declaration.Constraint is not null || declaration.DefaultType is not null)
+        {
+            throw UnsupportedDeclarationFeature(
+                "function type parameter constraints and defaults");
+        }
+
+        Symbol symbol = GetSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Type parameter declaration has no symbol.");
+        _ = GetDeclaredTypeOfTypeParameter(symbol);
+    }
+
+    private void CheckSignatureParameterForVariable(Node node)
+    {
+        if (node.Kind != Kind.Parameter)
+        {
+            throw new InvalidOperationException("Expected a parameter declaration.");
+        }
+
+        _ = CheckGrammarModifiers(node);
+        Node? name = NodeAccessors.Name(node);
+        if (name is null || !AstApi.IsIdentifier(name))
+        {
+            throw UnsupportedDeclarationFeature("function type binding-pattern parameter checking");
+        }
+
+        if (AstApi.IsThisParameter(node) || NodeAccessors.Text(name) == "new")
+        {
+            throw UnsupportedDeclarationFeature("function type this-or-new parameter checking");
+        }
+
+        ParameterDeclaration parameter = NodeCasts.AsParameterDeclaration(node);
+        if (parameter.DotDotDotToken is not null || parameter.Initializer is not null)
+        {
+            throw UnsupportedDeclarationFeature("function type rest or initialized parameter checking");
+        }
+
+        Node typeNode = parameter.Type
+            ?? throw UnsupportedDeclarationFeature("function type parameter implicit-any checking");
+        CheckSourceElementForVariableTypeNode(typeNode);
+        Symbol parameterSymbol = GetSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Signature parameter declaration has no symbol.");
+        _ = GetTypeOfSymbol(parameterSymbol);
+    }
+
+    /// <summary>Ports upstream <c>checkTupleType</c> for supported array/tuple element types.</summary>
+    private void CheckTupleTypeForVariable(Node node)
+    {
+        Node[] elements = NodeCasts.AsTupleTypeNode(node).Elements?.Nodes ?? [];
+        bool seenOptionalElement = false;
+        bool seenRestElement = false;
+        for (int index = 0; index < elements.Length; index++)
+        {
+            Node element = elements[index];
+            ElementFlags flags = GetTupleElementFlags(element);
+            if ((flags & ElementFlags.Variadic) != 0)
+            {
+                Node elementTypeNode = NodeAccessors.Type(element)
+                    ?? throw new InvalidOperationException("Variadic tuple element has no type.");
+                Type type = GetTypeFromTypeNode(elementTypeNode);
+                if (!IsArrayLikeTypeForTupleDeclaration(type))
+                {
+                    _ = GrammarErrorOnNode(element, DiagnosticMessages.ARestElementTypeMustBeAnArrayType);
+                    break;
+                }
+
+                if (IsArrayType(type) ||
+                    (IsTupleType(type) &&
+                     (type.TargetTupleType()!.CombinedFlags & ElementFlags.Rest) != 0))
+                {
+                    flags |= ElementFlags.Rest;
+                }
+            }
+
+            if ((flags & ElementFlags.Rest) != 0)
+            {
+                if (seenRestElement)
+                {
+                    _ = GrammarErrorOnNode(
+                        element,
+                        DiagnosticMessages.ARestElementCannotFollowAnotherRestElement);
+                    break;
+                }
+
+                seenRestElement = true;
+            }
+            else if ((flags & ElementFlags.Optional) != 0)
+            {
+                if (seenRestElement)
+                {
+                    _ = GrammarErrorOnNode(
+                        element,
+                        DiagnosticMessages.AnOptionalElementCannotFollowARestElement);
+                    break;
+                }
+
+                seenOptionalElement = true;
+            }
+            else if ((flags & ElementFlags.Required) != 0 && seenOptionalElement)
+            {
+                _ = GrammarErrorOnNode(
+                    element,
+                    DiagnosticMessages.ARequiredElementCannotFollowAnOptionalElement);
+                break;
+            }
+        }
+
+        for (int index = 0; index < elements.Length; index++)
+        {
+            CheckSourceElementForVariableTypeNode(elements[index]);
+        }
+
+        _ = GetTypeFromTypeNode(node);
+    }
+
+    private bool IsArrayLikeTypeForTupleDeclaration(Type type)
+    {
+        if (IsArrayType(type) || IsTupleType(type))
+        {
+            return true;
+        }
+
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.Nullable) != 0)
+        {
+            return false;
+        }
+
+        if ((flags & (TypeFlags.Any | TypeFlags.Never)) != 0)
+        {
+            return true;
+        }
+
+        if ((flags & (TypeFlags.Primitive | TypeFlags.NonPrimitive | TypeFlags.Unknown)) != 0)
+        {
+            return false;
+        }
+
+        throw UnsupportedDeclarationFeature("variadic tuple structural array-like assignability");
+    }
+
+    /// <summary>Ports upstream <c>checkNamedTupleMember</c>.</summary>
+    private void CheckNamedTupleMemberForVariable(Node node)
+    {
+        NamedTupleMember member = NodeCasts.AsNamedTupleMember(node);
+        if (member.DotDotDotToken is not null && member.QuestionToken is not null)
+        {
+            _ = GrammarErrorOnNode(
+                node,
+                DiagnosticMessages.ATupleMemberCannotBeBothOptionalAndRest);
+        }
+
+        Node memberType = member.Type
+            ?? throw new InvalidOperationException("NamedTupleMember has no type.");
+        if (memberType.Kind == Kind.OptionalType)
+        {
+            _ = GrammarErrorOnNode(
+                memberType,
+                DiagnosticMessages.ALabeledTupleElementIsDeclaredAsOptionalWithAQuestionMarkAfterTheNameAndBeforeTheColonRatherThanAfterTheType);
+        }
+
+        if (memberType.Kind == Kind.RestType)
+        {
+            _ = GrammarErrorOnNode(
+                memberType,
+                DiagnosticMessages.ALabeledTupleElementIsDeclaredAsRestWithABeforeTheNameRatherThanBeforeTheType);
+        }
+
+        CheckSourceElementForVariableTypeNode(memberType);
+        _ = GetTypeFromTypeNode(node);
     }
 
     /// <summary>Ports upstream <c>checkExpressionCached</c> using the shared node type-link store.</summary>

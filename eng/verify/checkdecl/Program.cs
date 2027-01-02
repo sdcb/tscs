@@ -3,8 +3,8 @@
 // grammarchecks.go, relater.go, parser/parser.go, and binder/binder.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline differential verifier for real parsed/bound
-// variable declarations, explicit annotations, initializer expressions, and the
-// assignability relation seam owned by Checker/Declarations.
+// variable declarations, declaration type-node checking and resolution diagnostics,
+// initializer expressions, and the assignability relation seam owned by Checker/Declarations.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -37,15 +37,18 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int unsupported = VerifyUnsupportedPaths();
+            int typeSemantics = VerifyTypeNodeSemantics();
             int sinkChecks = VerifyFailureSinkWithoutReporter();
 
             Console.WriteLine(
                 $"PASS checker declarations: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential observations cover real parsed/bound variable lists, explicit annotations, " +
                 "unannotated let/const inference, literal and union widening, template expressions, strict and " +
-                "loose null relations, strict noImplicitAny initialization, symbol/type/expression links, " +
-                "and relation cache state; " +
+                "loose null relations, strict noImplicitAny initialization, type references and generics, " +
+                "arrays/tuples, object/function types, type queries, diagnostics, symbol/type/expression " +
+                "links, and relation cache state; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unported paths blocked explicitly; " +
+                $"{typeSemantics.ToString(CultureInfo.InvariantCulture)} type-node semantics checks passed; " +
                 $"{sinkChecks.ToString(CultureInfo.InvariantCulture)} deferred-diagnostic sink checks passed.");
             return 0;
         }
@@ -151,6 +154,34 @@ internal static class Program
         new("infer.const.null", "const x = null;"),
         new("infer.let.multiple", "let a = \"x\", b = 1;"),
         new("infer.exported.let", "export let x = \"a\";"),
+        new("typeReference.missing", "let x: Missing;"),
+        new("typeReference.interface", "interface Box { value: string; } let x: Box;"),
+        new("typeReference.genericInterface", "interface Box<T> { value: T; } let x: Box<number>;"),
+        new("typeReference.genericAlias", "type Id<T> = T; let x: Id<number>;"),
+        new("typeReference.typeParameter", "function f<T>(p: T) { let y: T; }"),
+        new("typeReference.nonGenericArgs", "interface Box { value: string; } let x: Box<number>;"),
+        new("typeReference.constraintPass", "interface Box<T extends string> { value: T; } let x: Box<\"a\">;"),
+        new("typeReference.constraintFail", "interface Box<T extends string> { value: T; } let x: Box<number>;"),
+        new("typeReference.nestedMissing", "interface Box<T> { value: T; } let x: Box<Missing>;"),
+        new("array.string", "let x: string[];"),
+        new("array.missing", "let x: Missing[];"),
+        new("tuple.mixed", "let x: [string, number];"),
+        new("tuple.missing", "let x: [string, Missing];"),
+        new("tuple.ordering", "let x: [first?: string, second: number];"),
+        new("tuple.readonly", "let x: readonly [string, number];"),
+        new("namedTuple.simple", "let x: [first: string, second?: number];"),
+        new("object.typeLiteral", "let x: { value: string };"),
+        new("object.typeLiteralOptional", "let x: { value?: number };"),
+        new("object.typeLiteralMissing", "let x: { value: Missing };"),
+        new("function.simple", "let x: (value: string) => number;"),
+        new("function.optionalParameter", "let x: (value?: string) => number;"),
+        new("function.missingParameter", "let x: (value: Missing) => number;"),
+        new("function.missingReturn", "let x: (value: string) => Missing;"),
+        new("function.generic", "let x: <T>(value: T) => T;"),
+        new("function.constructor", "interface Box { value: string; } let x: new (value: string) => Box;"),
+        new("typeQuery.value", "const value = 1; let x: typeof value;"),
+        new("typeQuery.missing", "let x: typeof missing;"),
+        new("typeOperator.readonlyInvalid", "let x: readonly string;"),
     ];
 
     private static List<Fixture> NoImplicitAnyFixtures() =>
@@ -177,7 +208,7 @@ internal static class Program
             List<VariableDeclaration> declarations = CollectDeclarations(file);
             foreach (Mode mode in Modes())
             {
-                BuildMode(lines, fixture, declarations, mode);
+                BuildMode(lines, fixture, file, declarations, mode);
             }
         }
 
@@ -188,6 +219,7 @@ internal static class Program
             BuildMode(
                 lines,
                 fixture,
+                file,
                 declarations,
                 new Mode("strictNoImplicitAny", StrictNullChecks: true, NoImplicitAny: true));
         }
@@ -198,6 +230,7 @@ internal static class Program
     private static void BuildMode(
         List<string> lines,
         Fixture fixture,
+        SourceFile file,
         List<VariableDeclaration> declarations,
         Mode mode)
     {
@@ -243,7 +276,7 @@ internal static class Program
             }
         }
 
-        Checker checker = NewChecker(mode.StrictNullChecks, mode.NoImplicitAny);
+        Checker checker = NewChecker(mode.StrictNullChecks, mode.NoImplicitAny, file);
         var failures = new List<TypeAssignabilityFailure>();
         checker.TypeAssignabilityFailureSink = failures.Add;
         string prefix = fixture.Key + "." + mode.Name;
@@ -269,7 +302,40 @@ internal static class Program
         Emit(prefix + ".assignable.size", checker.AssignableRelation.Size());
         Emit(prefix + ".reliability", (uint)checker.ReliabilityFlags);
         Emit(prefix + ".failures", failures.Count);
-        Emit(prefix + ".otherDiagnostics", 0);
+        Diagnostic[] allDiagnostics = checker.Diagnostics.GetDiagnostics();
+        var otherDiagnostics = new List<Diagnostic>();
+        for (int index = 0; index < allDiagnostics.Length; index++)
+        {
+            if (allDiagnostics[index].Code() != 2322)
+            {
+                otherDiagnostics.Add(allDiagnostics[index]);
+            }
+        }
+
+        Emit(prefix + ".otherDiagnostics", otherDiagnostics.Count);
+        for (int index = 0; index < otherDiagnostics.Count; index++)
+        {
+            Diagnostic diagnostic = otherDiagnostics[index];
+            string diagnosticPrefix = prefix + $".diagnostic.{index.ToString(CultureInfo.InvariantCulture)}";
+            Emit(diagnosticPrefix + ".code", diagnostic.Code());
+            Emit(diagnosticPrefix + ".category", (int)diagnostic.Category());
+            Emit(diagnosticPrefix + ".pos", diagnostic.Pos());
+            Emit(diagnosticPrefix + ".end", diagnostic.End());
+            Emit(diagnosticPrefix + ".message", diagnostic.ToString());
+            Diagnostic[] related = diagnostic.RelatedInformation() ?? [];
+            Emit(diagnosticPrefix + ".related.count", related.Length);
+            for (int relatedIndex = 0; relatedIndex < related.Length; relatedIndex++)
+            {
+                Diagnostic item = related[relatedIndex];
+                string relatedPrefix = diagnosticPrefix +
+                    $".related.{relatedIndex.ToString(CultureInfo.InvariantCulture)}";
+                Emit(relatedPrefix + ".code", item.Code());
+                Emit(relatedPrefix + ".category", (int)item.Category());
+                Emit(relatedPrefix + ".pos", item.Pos());
+                Emit(relatedPrefix + ".end", item.End());
+                Emit(relatedPrefix + ".message", item.ToString());
+            }
+        }
 
         for (int index = 0; index < declarations.Count; index++)
         {
@@ -333,7 +399,10 @@ internal static class Program
         new("loose", StrictNullChecks: false, NoImplicitAny: false),
     ];
 
-    private static Checker NewChecker(bool strictNullChecks, bool noImplicitAny = false)
+    private static Checker NewChecker(
+        bool strictNullChecks,
+        bool noImplicitAny = false,
+        SourceFile? file = null)
     {
         var checker = new Checker
         {
@@ -348,7 +417,60 @@ internal static class Program
         checker.InitializeExpressionTypes();
         checker.Globals.Set(undefinedSymbol.Name(), undefinedSymbol);
         checker.ValueSymbolLinks.Get(undefinedSymbol).ResolvedType = checker.UndefinedWideningType;
+        InitializeCheckerTypeEnvironment(checker);
+        if (file is not null)
+        {
+            foreach ((string name, Symbol? symbol) in file.Locals.All())
+            {
+                if (symbol is not null)
+                {
+                    checker.Globals.Set(name, symbol);
+                }
+            }
+        }
         return checker;
+    }
+
+    private static void InitializeCheckerTypeEnvironment(Checker checker)
+    {
+        checker.CompilerOptions = new CompilerOptions();
+        checker.EmptyGenericType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.EmptyObjectType = CreateResolvedEmptyAnonymousObject(checker);
+        checker.GlobalArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
+        InitializeArrayTarget(checker, checker.GlobalArrayType);
+        checker.GlobalReadonlyArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
+        InitializeArrayTarget(checker, checker.GlobalReadonlyArrayType);
+        checker.AnyArrayType = checker.CreateTypeReference(checker.GlobalArrayType, [checker.AnyType!]);
+        checker.AnyReadonlyArrayType = checker.CreateTypeReference(
+            checker.GlobalReadonlyArrayType,
+            [checker.AnyType!]);
+        _ = checker.EnsureEmptyTypeLiteralType();
+    }
+
+    private static CheckerType CreateResolvedEmptyAnonymousObject(Checker checker)
+    {
+        CheckerType type = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(type, null, null, null, null);
+        return type;
+    }
+
+    private static void InitializeArrayTarget(Checker checker, CheckerType target)
+    {
+        CheckerType arrayParameter = checker.NewTypeParameter(null);
+        CheckerType arrayThis = checker.NewTypeParameter(null);
+        arrayThis.AsTypeParameter().IsThisTypeData = true;
+        arrayThis.AsTypeParameter().Constraint = target;
+        InterfaceType data = target.AsInterfaceType()!;
+        data.AllTypeParameters = [arrayParameter, arrayThis];
+        data.ThisTypeData = arrayThis;
+        data.Instantiations = new Dictionary<CacheHashKey, CheckerType>();
+        data.DeclaredMembersResolved = true;
+        data.DeclaredMembers = SymbolTable.NewSymbolTable();
+        data.DeclaredIndexInfos =
+        [
+            IndexInfo.NewIndexInfo(checker.NumberType!, arrayParameter, false, null),
+        ];
+        data.BaseTypesResolved = true;
     }
 
     private static SourceFile ParseAndBind(string source)
@@ -367,35 +489,17 @@ internal static class Program
     private static List<VariableDeclaration> CollectDeclarations(SourceFile file)
     {
         var result = new List<VariableDeclaration>();
-        Node[]? statements = file.Statements?.Nodes;
-        if (statements is null)
+        bool Visit(Node node)
         {
-            return result;
+            if (node is VariableDeclaration declaration)
+            {
+                result.Add(declaration);
+            }
+
+            return node.ForEachChild(Visit);
         }
 
-        foreach (Node statement in statements)
-        {
-            if (statement is not VariableStatement variableStatement ||
-                variableStatement.DeclarationList is not VariableDeclarationList declarationList)
-            {
-                throw new InvalidDataException("Fixture statement is not a variable statement.");
-            }
-
-            Node[]? declarations = declarationList.Declarations?.Nodes;
-            if (declarations is null)
-            {
-                continue;
-            }
-
-            foreach (Node declaration in declarations)
-            {
-                if (declaration is VariableDeclaration variableDeclaration)
-                {
-                    result.Add(variableDeclaration);
-                }
-            }
-        }
-
+        _ = file.ForEachChild(Visit);
         return result;
     }
 
@@ -424,8 +528,15 @@ internal static class Program
         [
             ("unannotated.empty", "let x;", "unannotated declaration type inference"),
             ("bindingPattern", "let { x }: any = null;", "binding-pattern variable declarations"),
-            ("typeReference", "let x: Missing;", "TypeReference"),
-            ("typeOperator", "let x: readonly string = \"x\";", "type operator annotations"),
+            ("conditionalType", "let x: string extends number ? true : false;", "ConditionalType"),
+            ("indexedAccessType", "interface Box { value: string; } let x: Box[\"value\"];", "IndexedAccessType"),
+            ("mappedType", "let x: { [K in \"a\"]: string };", "MappedType"),
+            ("uniqueSymbolType", "let x: unique symbol;", "Type operator"),
+            ("classReference", "class Box {} let x: Box;", "class declared type construction"),
+            ("qualifiedReference", "namespace N { export interface Box {} } let x: N.Box;", "qualified entity-name resolution"),
+            ("genericInterfaceArity", "interface Box<T> { value: T; } let x: Box;", "generic interface type-argument diagnostics"),
+            ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
+            ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),
             ("callInitializer", "let x: string = make();", "CallExpression"),
             ("varShadow", "var x: number = 1;", "var-declared name shadow checking"),
             ("exportEsModuleMarker", "export let __esModule: number = 1;", "__esModule exported binding-name"),
@@ -442,7 +553,7 @@ internal static class Program
         {
             SourceFile file = ParseAndBind(source);
             VariableDeclaration declaration = FindFirstVariableDeclaration(file);
-            Checker checker = NewChecker(strictNullChecks: true);
+            Checker checker = NewChecker(strictNullChecks: true, file: file);
             ExpectUnsupported(
                 () => checker.CheckVariableDeclaration(declaration),
                 expectedToken,
@@ -464,7 +575,7 @@ internal static class Program
 
         bindingFile.AsNode().ForEachChild(FindBinding);
         ExpectUnsupported(
-            () => NewChecker(strictNullChecks: true).CheckVariableLikeDeclaration(
+            () => NewChecker(strictNullChecks: true, file: bindingFile).CheckVariableLikeDeclaration(
                 bindingElement ?? throw new InvalidOperationException("Fixture has no binding element.")),
             "checkVariableLikeDeclaration for binding elements",
             "bindingElement");
@@ -482,7 +593,7 @@ internal static class Program
         {
             SourceFile file = ParseAndBind(source);
             VariableDeclaration declaration = FindFirstVariableDeclaration(file);
-            Checker checker = NewChecker(strictNullChecks: true, noImplicitAny: true);
+            Checker checker = NewChecker(strictNullChecks: true, noImplicitAny: true, file: file);
             ExpectUnsupported(
                 () => checker.CheckVariableDeclaration(declaration),
                 expectedToken,
@@ -521,6 +632,128 @@ internal static class Program
         }
 
         return 2;
+    }
+
+    private static int VerifyTypeNodeSemantics()
+    {
+        int checks = 0;
+        void Check(bool condition, string message)
+        {
+            if (!condition)
+            {
+                throw new InvalidDataException(message);
+            }
+
+            checks++;
+        }
+
+        (Checker Checker, VariableDeclaration Declaration) Run(string source, string variableName = "x")
+        {
+            SourceFile file = ParseAndBind(source);
+            List<VariableDeclaration> declarations = CollectDeclarations(file);
+            Checker checker = NewChecker(strictNullChecks: true, file: file);
+            foreach (VariableDeclaration declaration in declarations)
+            {
+                checker.CheckVariableDeclaration(declaration);
+            }
+
+            VariableDeclaration x = declarations.Single(declaration =>
+                NodeAccessors.Name(declaration) is { } name &&
+                NodeAccessors.Text(name) == variableName);
+            return (checker, x);
+        }
+
+        static bool HasDiagnostic(Checker checker, int code) =>
+            checker.Diagnostics.GetDiagnostics().Any(diagnostic => diagnostic.Code() == code);
+
+        static bool HasAnyDiagnostic(Checker checker) =>
+            checker.Diagnostics.GetDiagnostics().Length != 0;
+
+        static CheckerType ReadType(Checker checker, VariableDeclaration declaration) =>
+            checker.GetTypeOfSymbol(
+                NodeAccessors.DeclarationData(declaration)?.Symbol
+                ?? throw new InvalidOperationException("Fixture declaration has no symbol."));
+
+        (Checker missingChecker, _) = Run("let x: Missing;");
+        Check(HasDiagnostic(missingChecker, 2304), "Missing type reference must report TS2304.");
+
+        (Checker constraintChecker, _) = Run(
+            "interface Box<T extends string> { value: T; } let x: Box<number>;");
+        Check(HasDiagnostic(constraintChecker, 2344), "Generic constraint failure must report TS2344.");
+
+        (Checker nonGenericChecker, _) = Run(
+            "interface Box { value: string; } let x: Box<number>;");
+        Check(HasDiagnostic(nonGenericChecker, 2315), "Non-generic type arguments must report TS2315.");
+
+        (Checker genericChecker, VariableDeclaration genericDeclaration) = Run(
+            "interface Box<T> { value: T; } let x: Box<number>;");
+        CheckerType genericType = ReadType(genericChecker, genericDeclaration);
+        Check(!HasAnyDiagnostic(genericChecker), "Valid generic interface reference must not report diagnostics.");
+        Check((genericType.ObjectFlags() & ObjectFlags.Reference) != 0,
+            "Valid generic interface reference must be an eager TypeReference.");
+
+        (Checker aliasChecker, VariableDeclaration aliasDeclaration) = Run(
+            "type Id<T> = T; let x: Id<number>;");
+        Check(!HasAnyDiagnostic(aliasChecker), "Valid generic alias reference must not report diagnostics.");
+        Check(ReferenceEquals(ReadType(aliasChecker, aliasDeclaration), aliasChecker.NumberType),
+            "Generic alias Id<number> must instantiate to the shared number singleton.");
+
+        (Checker unresolvedParameterChecker, VariableDeclaration unresolvedParameterDeclaration) =
+            Run("let x: T;");
+        Check(HasDiagnostic(unresolvedParameterChecker, 2304),
+            "Out-of-scope type parameter reference must report TS2304.");
+        Check((ReadType(unresolvedParameterChecker, unresolvedParameterDeclaration).Flags() & TypeFlags.Any) != 0,
+            "Unresolved type parameter reference must produce an error type.");
+
+        (Checker localParameterChecker, VariableDeclaration localDeclaration) =
+            Run("function f<T>(p: T) { let x: T; }");
+        CheckerType localParameterType = ReadType(localParameterChecker, localDeclaration);
+        Check(!HasAnyDiagnostic(localParameterChecker) &&
+              (localParameterType.Flags() & TypeFlags.TypeParameter) != 0,
+            "In-scope type parameter reference must resolve to its declared TypeParameter.");
+
+        (Checker arrayChecker, VariableDeclaration arrayDeclaration) = Run("let x: string[];");
+        CheckerType arrayType = ReadType(arrayChecker, arrayDeclaration);
+        Check(!HasAnyDiagnostic(arrayChecker) && ReferenceEquals(arrayType.Target(), arrayChecker.GlobalArrayType),
+            "String array annotation must resolve to the real global Array target.");
+
+        (Checker tupleChecker, VariableDeclaration tupleDeclaration) = Run("let x: [string, number];");
+        CheckerType tupleType = ReadType(tupleChecker, tupleDeclaration);
+        Check(!HasAnyDiagnostic(tupleChecker) &&
+              (tupleType.ObjectFlags() & ObjectFlags.Reference) != 0 &&
+              (tupleType.Target()!.ObjectFlags() & ObjectFlags.Tuple) != 0,
+            "Tuple annotation must resolve to a real tuple TypeReference.");
+
+        (Checker literalChecker, VariableDeclaration literalDeclaration) = Run("let x: { value: string };");
+        CheckerType literalType = ReadType(literalChecker, literalDeclaration);
+        Check(!HasAnyDiagnostic(literalChecker) &&
+              (literalType.ObjectFlags() & (ObjectFlags.Anonymous | ObjectFlags.MembersResolved)) ==
+              (ObjectFlags.Anonymous | ObjectFlags.MembersResolved),
+            "Object literal type annotation must resolve and resolve its members.");
+
+        (Checker functionChecker, VariableDeclaration functionDeclaration) = Run(
+            "let x: (value: string) => number;");
+        CheckerType functionType = ReadType(functionChecker, functionDeclaration);
+        Check(!HasAnyDiagnostic(functionChecker) &&
+              (functionType.ObjectFlags() & ObjectFlags.Anonymous) != 0,
+            "Function type annotation must resolve to a real anonymous object type.");
+
+        (Checker queryChecker, VariableDeclaration queryDeclaration) = Run(
+            "const value = 1; let x: typeof value;");
+        CheckerType queryType = ReadType(queryChecker, queryDeclaration);
+        Check(!HasAnyDiagnostic(queryChecker) &&
+              (queryType.Flags() & TypeFlags.NumberLiteral) != 0 &&
+              queryType.AsLiteralType().ToString() == "1",
+            "Type query on an inferred constant must resolve through the shared symbol cache.");
+
+        (Checker parameterMissingChecker, _) = Run("let x: (value: Missing) => number;");
+        Check(HasDiagnostic(parameterMissingChecker, 2304),
+            "Missing function parameter type must report TS2304.");
+        (Checker returnMissingChecker, _) = Run("let x: (value: string) => Missing;");
+        Check(HasDiagnostic(returnMissingChecker, 2304),
+            "Missing function return type must report TS2304.");
+
+        return checks;
     }
 
     private static void ExpectUnsupported(Action action, string expectedToken, string key)
@@ -693,8 +926,19 @@ internal static class Program
             string? actualLine = index < actual.Count ? actual[index] : null;
             if (!string.Equals(expectedLine, actualLine, StringComparison.Ordinal))
             {
-                throw new InvalidDataException(
-                    $"Go oracle mismatch at line {index + 1}.\nC#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+                var detail = new StringBuilder();
+                detail.Append($"Go oracle mismatch at line {index + 1}.\n");
+                detail.Append($"C#: {expectedLine ?? "<missing>"}\n");
+                detail.Append($"Go: {actualLine ?? "<missing>"}");
+                int last = Math.Min(count, index + 10);
+                for (int follow = index + 1; follow < last; follow++)
+                {
+                    string? csharpFollow = follow < expected.Count ? expected[follow] : "<missing>";
+                    string? goFollow = follow < actual.Count ? actual[follow] : "<missing>";
+                    detail.Append($"\n[{follow + 1}] C#: {csharpFollow}\n[{follow + 1}] Go: {goFollow}");
+                }
+
+                throw new InvalidDataException(detail.ToString());
             }
         }
     }

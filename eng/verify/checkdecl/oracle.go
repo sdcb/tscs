@@ -111,6 +111,34 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"infer.const.null", "const x = null;"},
 	{"infer.let.multiple", `let a = "x", b = 1;`},
 	{"infer.exported.let", `export let x = "a";`},
+	{"typeReference.missing", "let x: Missing;"},
+	{"typeReference.interface", "interface Box { value: string; } let x: Box;"},
+	{"typeReference.genericInterface", "interface Box<T> { value: T; } let x: Box<number>;"},
+	{"typeReference.genericAlias", "type Id<T> = T; let x: Id<number>;"},
+	{"typeReference.typeParameter", "function f<T>(p: T) { let y: T; }"},
+	{"typeReference.nonGenericArgs", "interface Box { value: string; } let x: Box<number>;"},
+	{"typeReference.constraintPass", `interface Box<T extends string> { value: T; } let x: Box<"a">;`},
+	{"typeReference.constraintFail", "interface Box<T extends string> { value: T; } let x: Box<number>;"},
+	{"typeReference.nestedMissing", "interface Box<T> { value: T; } let x: Box<Missing>;"},
+	{"array.string", "let x: string[];"},
+	{"array.missing", "let x: Missing[];"},
+	{"tuple.mixed", "let x: [string, number];"},
+	{"tuple.missing", "let x: [string, Missing];"},
+	{"tuple.ordering", "let x: [first?: string, second: number];"},
+	{"tuple.readonly", "let x: readonly [string, number];"},
+	{"namedTuple.simple", "let x: [first: string, second?: number];"},
+	{"object.typeLiteral", "let x: { value: string };"},
+	{"object.typeLiteralOptional", "let x: { value?: number };"},
+	{"object.typeLiteralMissing", "let x: { value: Missing };"},
+	{"function.simple", "let x: (value: string) => number;"},
+	{"function.optionalParameter", "let x: (value?: string) => number;"},
+	{"function.missingParameter", "let x: (value: Missing) => number;"},
+	{"function.missingReturn", "let x: (value: string) => Missing;"},
+	{"function.generic", "let x: <T>(value: T) => T;"},
+	{"function.constructor", "interface Box { value: string; } let x: new (value: string) => Box;"},
+	{"typeQuery.value", "const value = 1; let x: typeof value;"},
+	{"typeQuery.missing", "let x: typeof missing;"},
+	{"typeOperator.readonlyInvalid", "let x: readonly string;"},
 }
 
 var checkDeclOracleNoImplicitAnyFixtures = []checkDeclOracleFixture{
@@ -211,6 +239,12 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.emptyStringType = c.getStringLiteralType("")
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+	// The supported slice has no distinct constraint-marker types. Reuse existing
+	// singletons so unconstrained type parameters preserve absence/cycle semantics
+	// without shifting the checker type-ID sequence.
+	c.noConstraintType = c.unknownType
+	c.circularConstraintType = c.errorType
+	c.resolvingDefaultType = c.intrinsicMarkerType
 
 	// Match Checker.InitializeExpressionTypes allocation order.
 	c.numberOrBigIntType = c.getUnionType([]*Type{c.numberType, c.bigintType})
@@ -233,9 +267,31 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 		c.nullType,
 		c.undefinedType,
 	})
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.errorTypes = make(map[CacheHashKey]*Type)
+	c.emptyGenericType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.emptyObjectType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	initializeArrayTargetOracle(c, c.globalArrayType)
+	c.globalReadonlyArrayType = c.newObjectType(ObjectFlagsInterface, nil)
+	initializeArrayTargetOracle(c, c.globalReadonlyArrayType)
+	c.anyArrayType = c.createTypeReference(c.globalArrayType, []*Type{c.anyType})
+	c.anyReadonlyArrayType = c.createTypeReference(c.globalReadonlyArrayType, []*Type{c.anyType})
+	c.emptyTypeLiteralType = c.newAnonymousType(
+		c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType),
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	c.unresolvedSymbols = make(map[string]*ast.Symbol)
 	c.globals.Set(c.undefinedSymbol.Name(), c.undefinedSymbol)
 	c.valueSymbolLinks.Get(c.undefinedSymbol).resolvedType = c.undefinedWideningType
 	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
+	c.compareSymbols = c.compareSymbolsWorker
+	c.compareSymbolChains = c.compareSymbolChainsWorker
+	c.resolveNameForSymbolSuggestion = c.createNameResolverForSuggestion().Resolve
 
 	c.globalStringType = c.anyType
 	c.globalNumberType = c.anyType
@@ -248,12 +304,28 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
 	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
 	c.compareTypesAssignable = c.compareTypesAssignableWorker
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
 
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
 	c.assignableRelation = &Relation{}
 	c.comparableRelation = &Relation{}
 	c.identityRelation = &Relation{}
+}
+
+func initializeArrayTargetOracle(c *Checker, target *Type) {
+	arrayParameter := c.newTypeParameter(nil)
+	arrayThis := c.newTypeParameter(nil)
+	arrayThis.AsTypeParameter().isThisType = true
+	arrayThis.AsTypeParameter().constraint = target
+	data := target.AsInterfaceType()
+	data.allTypeParameters = []*Type{arrayParameter, arrayThis}
+	data.thisType = arrayThis
+	data.instantiations = make(map[CacheHashKey]*Type)
+	data.declaredMembersResolved = true
+	data.declaredMembers = ast.NewSymbolTable()
+	data.declaredIndexInfos = []*IndexInfo{NewIndexInfo(c.numberType, arrayParameter, false, nil)}
+	data.baseTypesResolved = true
 }
 
 func parseCheckDeclOracleSource(source string) *ast.SourceFile {
@@ -267,11 +339,27 @@ func parseCheckDeclOracleSource(source string) *ast.SourceFile {
 
 func collectCheckDeclOracleDeclarations(file *ast.SourceFile) []*ast.Node {
 	var declarations []*ast.Node
-	for _, statement := range file.Statements.Nodes {
-		list := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
-		declarations = append(declarations, list.Declarations.Nodes...)
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == ast.KindVariableDeclaration {
+			declarations = append(declarations, node)
+		}
+		return node.ForEachChild(visit)
 	}
+	file.AsNode().ForEachChild(visit)
 	return declarations
+}
+
+func seedCheckDeclOracleGlobals(c *Checker, file *ast.SourceFile) {
+	if file.Locals == nil {
+		return
+	}
+
+	for name, symbol := range file.Locals.All() {
+		if symbol != nil {
+			c.globals.Set(name, symbol)
+		}
+	}
 }
 
 // RunTSCSCheckDeclOracle emits deterministic observations for comparison with
@@ -316,6 +404,7 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 		prefix := fixture.key + "." + modeName
 		c := &Checker{}
 		initializeCheckDeclOracle(c, strict, noImplicitAny)
+		seedCheckDeclOracleGlobals(c, file)
 		emit(prefix+".baseCount", c.TypeCount)
 
 		for _, declaration := range declarations {
@@ -326,16 +415,34 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 		emit(prefix+".assignable.size", c.assignableRelation.size())
 		emit(prefix+".reliability", uint32(c.reliabilityFlags))
 		failures := 0
-		otherDiagnostics := 0
+		var otherDiagnostics []*ast.Diagnostic
 		for _, diagnostic := range c.diagnostics.GetDiagnostics() {
 			if diagnostic.Code() == 2322 {
 				failures++
 			} else {
-				otherDiagnostics++
+				otherDiagnostics = append(otherDiagnostics, diagnostic)
 			}
 		}
 		emit(prefix+".failures", failures)
-		emit(prefix+".otherDiagnostics", otherDiagnostics)
+		emit(prefix+".otherDiagnostics", len(otherDiagnostics))
+		for index, diagnostic := range otherDiagnostics {
+			diagnosticPrefix := fmt.Sprintf("%s.diagnostic.%d", prefix, index)
+			emit(diagnosticPrefix+".code", int(diagnostic.Code()))
+			emit(diagnosticPrefix+".category", int(diagnostic.Category()))
+			emit(diagnosticPrefix+".pos", diagnostic.Pos())
+			emit(diagnosticPrefix+".end", diagnostic.End())
+			emit(diagnosticPrefix+".message", diagnostic.String())
+			related := diagnostic.RelatedInformation()
+			emit(diagnosticPrefix+".related.count", len(related))
+			for relatedIndex, item := range related {
+				relatedPrefix := fmt.Sprintf("%s.related.%d", diagnosticPrefix, relatedIndex)
+				emit(relatedPrefix+".code", int(item.Code()))
+				emit(relatedPrefix+".category", int(item.Category()))
+				emit(relatedPrefix+".pos", item.Pos())
+				emit(relatedPrefix+".end", item.End())
+				emit(relatedPrefix+".message", item.String())
+			}
+		}
 
 		for index, declaration := range declarations {
 			dp := fmt.Sprintf("%s.decl.%d", prefix, index)
