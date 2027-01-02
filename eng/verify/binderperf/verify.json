@@ -1,0 +1,19 @@
+{
+  "assemblyName": "BinderPerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/kind_generated.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "binder/binder.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": false,
+  "supportsAot": true
+}

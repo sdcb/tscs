@@ -1,0 +1,9 @@
+<!--
+  Apache-2.0 modifications: grants BinderPerfVerifier build-scoped access to the
+  real internal binder contracts without changing production assembly metadata.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="BinderPerfVerifier" />
+  </ItemGroup>
+</Project>

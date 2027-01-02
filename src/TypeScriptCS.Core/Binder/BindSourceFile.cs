@@ -3,7 +3,8 @@
 // variable/function/parameter binding, and flow helpers for the first file slice).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated to C# for TypeScriptCS; binder pool lifecycle,
-// container save/restore, function-first ordering, symbol slots, and diagnostics follow Go.
+// container save/restore, function-first ordering, symbol slots, and diagnostics follow Go;
+// each reusable Binder instance retains its own traversal visitor delegate.
 
 using System.Collections.Concurrent;
 using System.Globalization;
@@ -17,6 +18,14 @@ namespace TypeScriptCS.Binder;
 internal sealed partial class Binder
 {
     private static readonly ConcurrentBag<Binder> BinderPool = new();
+
+    private Visitor? _bindVisitor;
+
+    /// <summary>
+    /// Retains the traversal visitor for this binder instance across pooled resets.
+    /// The delegate targets only this binder and does not retain a source file.
+    /// </summary>
+    internal Visitor BindVisitor => _bindVisitor ??= Bind;
 
     /// <summary>Binds the source file once, returning immediately when it is already bound.</summary>
     internal static void BindSourceFile(SourceFile file)
@@ -886,7 +895,7 @@ internal sealed partial class Binder
 
     private void BindEachChild(Node node)
     {
-        node.ForEachChild(Bind);
+        node.ForEachChild(BindVisitor);
     }
 
     private void BindEach(Node[]? nodes)
