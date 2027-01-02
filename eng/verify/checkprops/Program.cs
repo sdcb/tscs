@@ -140,7 +140,8 @@ internal static class Program
             case Op.PropertyWrapper:
             {
                 Node access = FindNode(file, Kind.PropertyAccessExpression);
-                result = checker.CheckPropertyAccessExpression(access, CheckMode.Normal, writeOnly: false);
+                // Exercise the normal CheckExpressionWorker dispatch used by the checker.
+                result = checker.CheckExpression(access);
                 break;
             }
             case Op.Element:
@@ -148,7 +149,8 @@ internal static class Program
             case Op.ElementWrapper:
             {
                 Node access = FindNode(file, Kind.ElementAccessExpression);
-                result = checker.CheckIndexedAccess(access, CheckMode.Normal);
+                // Exercise the normal CheckExpressionWorker dispatch used by the checker.
+                result = checker.CheckExpression(access);
                 break;
             }
             default:

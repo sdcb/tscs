@@ -4,6 +4,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline oracle hook compiled only into a temporary
 // overlay of the pinned upstream checker package for unified indexed-access checks.
+// Element fixtures enter through checkExpression so the Go worker dispatch is covered.
 
 package checker
 
@@ -186,7 +187,7 @@ func RunTSCSCheckPropsCheckArrayOracle() []string {
 		var result *Type
 		var arrayLike *bool
 		if !fixture.query {
-			result = checker.checkIndexedAccess(access, CheckModeNormal)
+			result = checker.checkExpression(access)
 		} else {
 			indexNode := access.AsElementAccessExpression().ArgumentExpression
 			variable := findPropsArrayVariable(file.AsNode(), "value")

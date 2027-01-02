@@ -5,9 +5,14 @@ Apache-2.0 modifications: this package ports expression checking from
 `tsc/internal/checker/checker.go` and related checker helpers.
 
 The package owns primitive, literal, unary, update, conditional, `typeof`,
-non-null, template, binary, contextual, and identifier expression dispatch. It
-uses the shared parsed AST, binder flow nodes, Program, NameResolution, Symbols,
-Diagnostics, Types, and Relations implementations rather than parallel caches.
+non-null, template, binary, contextual, identifier, property-access, and
+element-access expression dispatch. `CheckExpressionWorker` delegates
+`PropertyAccessExpression` to `Checker/PropertyAccess`
+`CheckPropertyAccessExpression(node, checkMode, writeOnly: false)` and
+`ElementAccessExpression` to `CheckIndexedAccess(node, checkMode)`, matching
+Go's worker order and check-mode propagation. It uses the shared parsed AST,
+binder flow nodes, Program, NameResolution, Symbols, Diagnostics, Types, and
+Relations implementations rather than parallel caches.
 
 `IdentifierExpressions.cs` ports the source identifier path from `GetResolvedSymbol`
 through real symbol types. It preserves assignment-target validation, readonly

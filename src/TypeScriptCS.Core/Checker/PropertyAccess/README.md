@@ -7,7 +7,8 @@ member queries, name resolution, symbol-to-type links, relations, flow graph,
 type display, and diagnostic collection rather than introducing alternate type
 or symbol models.
 
-The slice provides these entry points for the later expression-dispatch wiring:
+The slice provides these entry points, dispatched from `CheckExpressionWorker` in
+`Checker/Expressions/LiteralExpressions.cs`:
 
 - `CheckPropertyAccessExpression`, `CheckPropertyAccessChain`, and
   `CheckPropertyAccessExpressionOrQualifiedName`
@@ -39,7 +40,10 @@ Identifier expression checking is reused from `Checker/Expressions`
 (`CheckIdentifier`), and property flow container resolution reuses the shared
 `GetControlFlowContainer` implementation in that same slice. The full entry
 points `CheckPropertyAccessExpression` and `CheckIndexedAccess` therefore run
-over parsed identifiers through the shared expression path. Callers that
+over parsed identifiers through the shared expression path. `CheckExpression`
+dispatches `PropertyAccessExpression` to `CheckPropertyAccessExpression` with
+`writeOnly: false` and `ElementAccessExpression` to `CheckIndexedAccess`, so
+top-level and nested accesses use the same Go worker path. Callers that
 already computed a receiver type may still use
 `CheckPropertyAccessExpressionOrQualifiedName`, `CheckElementAccessExpression`,
 `CheckNonNullAccessType`, and the type-level optional-chain helpers directly.

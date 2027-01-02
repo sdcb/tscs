@@ -9,10 +9,12 @@
 // Apache-2.0 modifications: ported the type-only literal-expression slice over the
 // existing checker types and literal caches for TypeScriptCS, and connected object,
 // array, omitted, and const-assertion expressions through the normal worker dispatch,
-// and wired the worker's FunctionExpression/ArrowFunction cases to
-// Checker/FunctionExpressions. Tracing, generic-call instantiation, non-const assertions,
-// and diagnostics outside the expression slice remain in their owning slices and fail
-// explicitly when reached.
+// wired the worker's FunctionExpression/ArrowFunction cases to
+// Checker/FunctionExpressions, and dispatched PropertyAccessExpression and
+// ElementAccessExpression through the shared Checker/PropertyAccess entries with
+// the same worker order, check mode, and write-only flag as Go.
+// Tracing, generic-call instantiation, non-const assertions, and diagnostics outside the
+// expression slice remain in their owning slices and fail explicitly when reached.
 
 using System;
 using TypeScriptCS.Ast;
@@ -190,6 +192,10 @@ internal partial class Checker
                 return CheckArrayLiteral(node, checkMode);
             case Kind.ObjectLiteralExpression:
                 return CheckObjectLiteral(node, checkMode);
+            case Kind.PropertyAccessExpression:
+                return CheckPropertyAccessExpression(node, checkMode, writeOnly: false);
+            case Kind.ElementAccessExpression:
+                return CheckIndexedAccess(node, checkMode);
             case Kind.AsExpression:
             case Kind.TypeAssertionExpression:
                 return CheckAssertionExpression(node, checkMode);

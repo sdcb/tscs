@@ -2,10 +2,11 @@
 
 Apache-2.0 modifications: this verifier exercises `Checker/PropertyAccess`
 against the pinned Go checker. It parses and binds real TypeScript sources,
-initializes the shared checker state, invokes the full property, optional-chain,
-and element-access entries through the shared identifier and flow slices, and
-compares returned type flags, display text, sorted diagnostics, diagnostic
-chains, related information, and UTF-8 byte offsets.
+initializes the shared checker state, and enters every fixture through
+`Checker.CheckExpression` -> `CheckExpressionWorker` -> the full property,
+optional-chain, and element-access entries, matching Go `checkExpression` ->
+`checkExpressionWorker`. It compares returned type flags, display text, sorted
+diagnostics, diagnostic chains, related information, and UTF-8 byte offsets.
 
 The corpus covers 30 fixtures and 277 differential observations over existing
 and optional interface members, missing-property TS2339 and TS2551 suggestions

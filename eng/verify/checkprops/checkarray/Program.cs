@@ -106,7 +106,8 @@ internal static class Program
         bool? arrayLike = null;
         if (fixture.Op == Op.Element)
         {
-            result = checker.CheckIndexedAccess(access, CheckMode.Normal);
+            // Exercise the normal CheckExpressionWorker element-access dispatch.
+            result = checker.CheckExpression(access);
         }
         else
         {
