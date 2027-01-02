@@ -1522,6 +1522,46 @@ func runMapperInstantiationOracle() []string {
 	substitutionRelationBase := inst.newSubstitutionType(inst.stringType, inst.stringType)
 	emit("instantiate.substitution.relationBase", inst.instantiateType(substitutionRelationBase, newSimpleTypeMapper(iC, inst.numberType)) == inst.stringType)
 
+	indexForInstantiation := inst.getIndexType(iA)
+	indexInstantiated := inst.instantiateType(indexForInstantiation, newSimpleTypeMapper(iA, inst.unknownType))
+	emit("instantiate.indexType.toNever", indexInstantiated == inst.neverType)
+	emit("instantiate.indexType.unchanged", inst.instantiateType(indexForInstantiation, newSimpleTypeMapper(iC, inst.stringType)) == indexForInstantiation)
+
+	indexedForInstantiation := inst.newIndexedAccessType(iA, iB, AccessFlagsNone)
+	indexedInstantiated := inst.instantiateType(indexedForInstantiation, newTypeMapper([]*Type{iA, iB}, []*Type{inst.wildcardType, inst.stringType}))
+	emit("instantiate.indexedType.wildcard", indexedInstantiated == inst.wildcardType)
+	emit("instantiate.indexedType.distinct", indexedInstantiated != indexedForInstantiation)
+
+	templateForInstantiation := inst.newTemplateLiteralType([]string{"prefix-", ""}, []*Type{iA})
+	templateInstantiated := inst.instantiateType(templateForInstantiation, newSimpleTypeMapper(iA, inst.getStringLiteralType("value")))
+	emit("instantiate.templateType.literal", templateInstantiated == inst.getStringLiteralType("prefix-value"))
+	emit("instantiate.templateType.distinct", templateInstantiated != templateForInstantiation)
+
+	conditionalFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	conditionalCheckNode := conditionalFactory.NewTypeReferenceNode(conditionalFactory.NewIdentifier("T"), nil)
+	conditionalExtendsNode := conditionalFactory.NewTypeReferenceNode(conditionalFactory.NewIdentifier("string"), nil)
+	conditionalTrueNode := conditionalFactory.NewTypeReferenceNode(conditionalFactory.NewIdentifier("trueBranch"), nil)
+	conditionalFalseNode := conditionalFactory.NewTypeReferenceNode(conditionalFactory.NewIdentifier("falseBranch"), nil)
+	conditionalContainer := conditionalFactory.NewTypeAliasDeclaration(nil, conditionalFactory.NewIdentifier("ConditionalContainer"), nil, nil)
+	conditionalTrueNode.Parent = conditionalContainer
+	conditionalFalseNode.Parent = conditionalContainer
+	inst.typeNodeLinks.Get(conditionalTrueNode).resolvedType = inst.stringType
+	inst.typeNodeLinks.Get(conditionalFalseNode).resolvedType = inst.numberType
+	conditionalNode := conditionalFactory.NewConditionalTypeNode(conditionalCheckNode, conditionalExtendsNode, conditionalTrueNode, conditionalFalseNode).AsConditionalTypeNode()
+	conditionalRoot := &ConditionalRoot{
+		node:                conditionalNode,
+		checkType:           iA,
+		extendsType:         inst.stringType,
+		isDistributive:      true,
+		outerTypeParameters: []*Type{iA},
+		instantiations:      make(map[CacheHashKey]*Type),
+	}
+	conditionalForInstantiation := inst.newConditionalType(conditionalRoot, nil, nil)
+	conditionalInstantiated := inst.instantiateType(conditionalForInstantiation, mAString)
+	emit("instantiate.conditionalType.trueBranch", conditionalInstantiated == inst.stringType)
+	emit("instantiate.conditionalType.cacheCount", len(conditionalRoot.instantiations))
+	emit("instantiate.conditionalType.repeat", inst.instantiateType(conditionalForInstantiation, mAString) == conditionalInstantiated)
+
 	tupleFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
 	tupleLabelA := tupleFactory.NewNamedTupleMember(nil, tupleFactory.NewIdentifier("first"), nil, nil)
 	tupleLabelB := tupleFactory.NewNamedTupleMember(nil, tupleFactory.NewIdentifier("second"), nil, nil)
@@ -2349,6 +2389,242 @@ func runMapperInstantiationOracle() []string {
 	emit("instantiate.anonymousMapped.fallbackSymbol", mappedFallbackOriginal.Symbol() == mappedFallbackParameterSymbol)
 	emit("instantiate.anonymousMapped.fallbackFreshTarget", mappedFallbackFresh.AsTypeParameter().target == mappedFallbackOriginal)
 	emit("instantiate.anonymousMapped.fallbackOuterMap", mappedFallbackResult.AsObjectType().mapper.Map(objTpA) == instObject.stringType)
+
+	lazyNoOuterDecl := objFactory.NewTypeLiteralNode(nil)
+	lazyNoOuterSymbol := instObject.newSymbol(ast.SymbolFlagsObjectLiteral, "lazyNoOuter")
+	lazyNoOuterSymbol.SetDeclarations([]*ast.Node{lazyNoOuterDecl})
+	lazyNoOuterObject := instObject.newObjectType(ObjectFlagsAnonymous, lazyNoOuterSymbol)
+	lazyNoOuterCount := instObject.TotalInstantiationCount
+	lazyNoOuterResult := instObject.instantiateType(lazyNoOuterObject, objMapperAString)
+	lazyNoOuterLinks := instObject.typeNodeLinks.Get(lazyNoOuterDecl).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.noParent.identity", lazyNoOuterResult == lazyNoOuterObject)
+	emit("instantiate.lazyOuter.noParent.links", lazyNoOuterLinks != nil)
+	emit("instantiate.lazyOuter.noParent.length", len(lazyNoOuterLinks))
+	emit("instantiate.lazyOuter.noParent.instantiationsNil", lazyNoOuterObject.AsObjectType().instantiations == nil)
+	emit("instantiate.lazyOuter.noParent.delta", instObject.TotalInstantiationCount-lazyNoOuterCount)
+
+	referencedParamDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	referencedParamSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	referencedParamDecl.AsTypeParameterDeclaration().Symbol = referencedParamSymbol
+	referencedParamSymbol.SetDeclarations([]*ast.Node{referencedParamDecl})
+	referencedParamType := instObject.getDeclaredTypeOfTypeParameter(referencedParamSymbol)
+	referencedTypeNode := objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), nil)
+	instObject.symbolNodeLinks.Get(referencedTypeNode).resolvedSymbol = referencedParamSymbol
+	referencedLiteralNode := objFactory.NewTypeLiteralNode(objFactory.NewNodeList([]*ast.Node{referencedTypeNode}))
+	referencedLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "referencedLiteral")
+	referencedLiteralSymbol.SetDeclarations([]*ast.Node{referencedLiteralNode})
+	referencedLiteralNode.AsTypeLiteralNode().Symbol = referencedLiteralSymbol
+	referencedAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("ReferencedAlias"), objFactory.NewNodeList([]*ast.Node{referencedParamDecl}), referencedLiteralNode)
+	referencedLiteralNode.Parent = referencedAliasDecl
+	referencedParamDecl.Parent = referencedAliasDecl
+	referencedLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, referencedLiteralSymbol)
+	referencedResult := instObject.instantiateType(referencedLiteralObject, newSimpleTypeMapper(referencedParamType, instObject.stringType))
+	referencedOuter := instObject.typeNodeLinks.Get(referencedLiteralNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.alias.distinct", referencedResult != referencedLiteralObject)
+	emit("instantiate.lazyOuter.alias.links", referencedOuter != nil && len(referencedOuter) == 1)
+	emit("instantiate.lazyOuter.alias.param", len(referencedOuter) == 1 && referencedOuter[0] == referencedParamType)
+	emit("instantiate.lazyOuter.alias.mapped", referencedResult.AsObjectType().mapper.Map(referencedParamType) == instObject.stringType)
+	emit("instantiate.lazyOuter.alias.cacheCount", len(referencedLiteralObject.AsObjectType().instantiations))
+	emit("instantiate.lazyOuter.alias.identity", instObject.instantiateType(referencedLiteralObject, newSimpleTypeMapper(referencedParamType, referencedParamType)) == referencedLiteralObject)
+	emit("instantiate.lazyOuter.alias.repeat", instObject.instantiateType(referencedLiteralObject, newSimpleTypeMapper(referencedParamType, instObject.stringType)) == referencedResult)
+
+	filteredTDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	filteredTSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	filteredTDecl.AsTypeParameterDeclaration().Symbol = filteredTSymbol
+	filteredTSymbol.SetDeclarations([]*ast.Node{filteredTDecl})
+	filteredTType := instObject.getDeclaredTypeOfTypeParameter(filteredTSymbol)
+	filteredUDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("U"), nil, nil, nil)
+	filteredUSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "U")
+	filteredUDecl.AsTypeParameterDeclaration().Symbol = filteredUSymbol
+	filteredUSymbol.SetDeclarations([]*ast.Node{filteredUDecl})
+	filteredUType := instObject.getDeclaredTypeOfTypeParameter(filteredUSymbol)
+	filteredTypeNode := objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), nil)
+	instObject.symbolNodeLinks.Get(filteredTypeNode).resolvedSymbol = filteredTSymbol
+	filteredLiteralNode := objFactory.NewTypeLiteralNode(objFactory.NewNodeList([]*ast.Node{filteredTypeNode}))
+	filteredLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "filteredLiteral")
+	filteredLiteralSymbol.SetDeclarations([]*ast.Node{filteredLiteralNode})
+	filteredLiteralNode.AsTypeLiteralNode().Symbol = filteredLiteralSymbol
+	filteredAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("FilteredAlias"), objFactory.NewNodeList([]*ast.Node{filteredTDecl, filteredUDecl}), filteredLiteralNode)
+	filteredLiteralNode.Parent = filteredAliasDecl
+	filteredTDecl.Parent = filteredAliasDecl
+	filteredUDecl.Parent = filteredAliasDecl
+	filteredLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, filteredLiteralSymbol)
+	filteredResult := instObject.instantiateType(filteredLiteralObject, newTypeMapper([]*Type{filteredTType, filteredUType}, []*Type{instObject.stringType, instObject.numberType}))
+	filteredOuter := instObject.typeNodeLinks.Get(filteredLiteralNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.filtered.links", filteredOuter != nil && len(filteredOuter) == 1)
+	emit("instantiate.lazyOuter.filtered.param", len(filteredOuter) == 1 && filteredOuter[0] == filteredTType)
+	emit("instantiate.lazyOuter.filtered.mapperT", filteredResult.AsObjectType().mapper.Map(filteredTType) == instObject.stringType)
+	emit("instantiate.lazyOuter.filtered.mapperU", filteredResult.AsObjectType().mapper.Map(filteredUType) == filteredUType)
+
+	unfilteredTDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	unfilteredTSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	unfilteredTDecl.AsTypeParameterDeclaration().Symbol = unfilteredTSymbol
+	unfilteredTSymbol.SetDeclarations([]*ast.Node{unfilteredTDecl})
+	unfilteredTType := instObject.getDeclaredTypeOfTypeParameter(unfilteredTSymbol)
+	unfilteredUDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("U"), nil, nil, nil)
+	unfilteredUSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "U")
+	unfilteredUDecl.AsTypeParameterDeclaration().Symbol = unfilteredUSymbol
+	unfilteredUSymbol.SetDeclarations([]*ast.Node{unfilteredUDecl})
+	unfilteredUType := instObject.getDeclaredTypeOfTypeParameter(unfilteredUSymbol)
+	unfilteredTypeNode := objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), nil)
+	instObject.symbolNodeLinks.Get(unfilteredTypeNode).resolvedSymbol = unfilteredTSymbol
+	unfilteredLiteralNode := objFactory.NewTypeLiteralNode(objFactory.NewNodeList([]*ast.Node{unfilteredTypeNode}))
+	unfilteredLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "unfilteredLiteral")
+	unfilteredLiteralSymbol.SetDeclarations([]*ast.Node{unfilteredLiteralNode})
+	unfilteredLiteralNode.AsTypeLiteralNode().Symbol = unfilteredLiteralSymbol
+	unfilteredAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("UnfilteredAlias"), objFactory.NewNodeList([]*ast.Node{unfilteredTDecl, unfilteredUDecl}), unfilteredLiteralNode)
+	unfilteredLiteralNode.Parent = unfilteredAliasDecl
+	unfilteredTDecl.Parent = unfilteredAliasDecl
+	unfilteredUDecl.Parent = unfilteredAliasDecl
+	unfilteredLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, unfilteredLiteralSymbol)
+	unfilteredAliasSymbol := instObject.newSymbol(ast.SymbolFlagsTypeAlias, "UnfilteredAlias")
+	unfilteredLiteralObject.alias = &TypeAlias{symbol: unfilteredAliasSymbol, typeArguments: []*Type{unfilteredTType, unfilteredUType}}
+	unfilteredResult := instObject.instantiateType(unfilteredLiteralObject, newTypeMapper([]*Type{unfilteredTType, unfilteredUType}, []*Type{instObject.stringType, instObject.numberType}))
+	unfilteredOuter := instObject.typeNodeLinks.Get(unfilteredLiteralNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.unfiltered.links", unfilteredOuter != nil && len(unfilteredOuter) == 2)
+	emit("instantiate.lazyOuter.unfiltered.first", len(unfilteredOuter) == 2 && unfilteredOuter[0] == unfilteredTType)
+	emit("instantiate.lazyOuter.unfiltered.second", len(unfilteredOuter) == 2 && unfilteredOuter[1] == unfilteredUType)
+	emit("instantiate.lazyOuter.unfiltered.mapperT", unfilteredResult.AsObjectType().mapper.Map(unfilteredTType) == instObject.stringType)
+	emit("instantiate.lazyOuter.unfiltered.mapperU", unfilteredResult.AsObjectType().mapper.Map(unfilteredUType) == instObject.numberType)
+	emit("instantiate.lazyOuter.unfiltered.aliasArgs", unfilteredResult.Alias() != nil && len(unfilteredResult.Alias().TypeArguments()) == 2 && unfilteredResult.Alias().TypeArguments()[0] == instObject.stringType && unfilteredResult.Alias().TypeArguments()[1] == instObject.numberType)
+
+	deferredOuterParamDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	deferredOuterParamSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	deferredOuterParamDecl.AsTypeParameterDeclaration().Symbol = deferredOuterParamSymbol
+	deferredOuterParamSymbol.SetDeclarations([]*ast.Node{deferredOuterParamDecl})
+	deferredOuterParamType := instObject.getDeclaredTypeOfTypeParameter(deferredOuterParamSymbol)
+	deferredOuterRefNode := objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), nil)
+	instObject.symbolNodeLinks.Get(deferredOuterRefNode).resolvedSymbol = deferredOuterParamSymbol
+	deferredOuterAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("DeferredAlias"), objFactory.NewNodeList([]*ast.Node{deferredOuterParamDecl}), deferredOuterRefNode)
+	deferredOuterRefNode.Parent = deferredOuterAliasDecl
+	deferredOuterParamDecl.Parent = deferredOuterAliasDecl
+	deferredOuterTarget := instObject.newObjectType(ObjectFlagsInterface, nil)
+	instObject.typeNodeLinks.Get(deferredOuterRefNode).resolvedType = deferredOuterTarget
+	deferredOuterInput := instObject.createDeferredTypeReference(deferredOuterTarget, deferredOuterRefNode, nil, nil)
+	deferredOuterResult := instObject.instantiateType(deferredOuterInput, newSimpleTypeMapper(deferredOuterParamType, instObject.stringType))
+	deferredOuterParameters := instObject.typeNodeLinks.Get(deferredOuterRefNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.reference.distinct", deferredOuterResult != deferredOuterInput)
+	emit("instantiate.lazyOuter.reference.links", deferredOuterParameters != nil && len(deferredOuterParameters) == 1)
+	emit("instantiate.lazyOuter.reference.param", len(deferredOuterParameters) == 1 && deferredOuterParameters[0] == deferredOuterParamType)
+	emit("instantiate.lazyOuter.reference.target", deferredOuterResult.Target() == deferredOuterTarget)
+	emit("instantiate.lazyOuter.reference.mapped", deferredOuterResult.AsObjectType().mapper.Map(deferredOuterParamType) == instObject.stringType)
+	emit("instantiate.lazyOuter.reference.cacheCount", len(deferredOuterTarget.AsObjectType().instantiations))
+
+	expressionOuterParamDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	expressionOuterParamSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	expressionOuterParamDecl.AsTypeParameterDeclaration().Symbol = expressionOuterParamSymbol
+	expressionOuterParamSymbol.SetDeclarations([]*ast.Node{expressionOuterParamDecl})
+	expressionOuterParamType := instObject.getDeclaredTypeOfTypeParameter(expressionOuterParamSymbol)
+	expressionOuterRefNode := objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), nil)
+	instObject.symbolNodeLinks.Get(expressionOuterRefNode).resolvedSymbol = expressionOuterParamSymbol
+	expressionOuterAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("ExpressionAlias"), objFactory.NewNodeList([]*ast.Node{expressionOuterParamDecl}), expressionOuterRefNode)
+	expressionOuterRefNode.Parent = expressionOuterAliasDecl
+	expressionOuterParamDecl.Parent = expressionOuterAliasDecl
+	expressionOuterSymbol := instObject.newSymbol(ast.SymbolFlagsObjectLiteral, "expressionOuter")
+	expressionOuterSymbol.SetDeclarations([]*ast.Node{expressionOuterRefNode})
+	expressionOuterObject := instObject.newObjectType(ObjectFlagsAnonymous|ObjectFlagsInstantiationExpressionType, expressionOuterSymbol)
+	expressionOuterObject.AsInstantiationExpressionType().node = expressionOuterRefNode
+	expressionOuterResult := instObject.instantiateType(expressionOuterObject, newSimpleTypeMapper(expressionOuterParamType, instObject.stringType))
+	expressionOuterParameters := instObject.typeNodeLinks.Get(expressionOuterRefNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.expression.distinct", expressionOuterResult != expressionOuterObject)
+	emit("instantiate.lazyOuter.expression.links", expressionOuterParameters != nil && len(expressionOuterParameters) == 1)
+	emit("instantiate.lazyOuter.expression.param", len(expressionOuterParameters) == 1 && expressionOuterParameters[0] == expressionOuterParamType)
+	emit("instantiate.lazyOuter.expression.node", expressionOuterResult.AsInstantiationExpressionType().node == expressionOuterRefNode)
+	emit("instantiate.lazyOuter.expression.mapped", expressionOuterResult.AsObjectType().mapper.Map(expressionOuterParamType) == instObject.stringType)
+
+	mappedOuterDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("Outer"), nil, nil, nil)
+	mappedOuterSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "Outer")
+	mappedOuterDecl.AsTypeParameterDeclaration().Symbol = mappedOuterSymbol
+	mappedOuterSymbol.SetDeclarations([]*ast.Node{mappedOuterDecl})
+	mappedOuterType := instObject.getDeclaredTypeOfTypeParameter(mappedOuterSymbol)
+	mappedInnerDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("P"), nil, nil, nil)
+	mappedInnerSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "P")
+	mappedInnerDecl.AsTypeParameterDeclaration().Symbol = mappedInnerSymbol
+	mappedInnerSymbol.SetDeclarations([]*ast.Node{mappedInnerDecl})
+	mappedInnerType := instObject.getDeclaredTypeOfTypeParameter(mappedInnerSymbol)
+	mappedInnerLiteralNode := objFactory.NewTypeLiteralNode(nil)
+	mappedInnerLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "mappedInnerLiteral")
+	mappedInnerLiteralSymbol.SetDeclarations([]*ast.Node{mappedInnerLiteralNode})
+	mappedInnerLiteralNode.AsTypeLiteralNode().Symbol = mappedInnerLiteralSymbol
+	mappedParentNode := objFactory.NewMappedTypeNode(nil, mappedInnerDecl, nil, nil, mappedInnerLiteralNode, nil)
+	mappedInnerLiteralNode.Parent = mappedParentNode
+	mappedInnerDecl.Parent = mappedParentNode
+	mappedOuterAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("MappedOuterAlias"), objFactory.NewNodeList([]*ast.Node{mappedOuterDecl}), mappedParentNode)
+	mappedParentNode.Parent = mappedOuterAliasDecl
+	mappedOuterDecl.Parent = mappedOuterAliasDecl
+	mappedInnerLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, mappedInnerLiteralSymbol)
+	mappedInnerLiteralObject.alias = &TypeAlias{symbol: instObject.newSymbol(ast.SymbolFlagsTypeAlias, "MappedInnerAlias"), typeArguments: []*Type{mappedOuterType, mappedInnerType}}
+	mappedInnerResult := instObject.instantiateType(mappedInnerLiteralObject, newTypeMapper([]*Type{mappedOuterType, mappedInnerType}, []*Type{instObject.stringType, instObject.numberType}))
+	mappedInnerOuter := instObject.typeNodeLinks.Get(mappedInnerLiteralNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.mapped.links", mappedInnerOuter != nil && len(mappedInnerOuter) == 2)
+	emit("instantiate.lazyOuter.mapped.outer", len(mappedInnerOuter) == 2 && mappedInnerOuter[0] == mappedOuterType)
+	emit("instantiate.lazyOuter.mapped.inner", len(mappedInnerOuter) == 2 && mappedInnerOuter[1] == mappedInnerType)
+	emit("instantiate.lazyOuter.mapped.mapperOuter", mappedInnerResult.AsObjectType().mapper.Map(mappedOuterType) == instObject.stringType)
+	emit("instantiate.lazyOuter.mapped.mapperInner", mappedInnerResult.AsObjectType().mapper.Map(mappedInnerType) == instObject.numberType)
+
+	conditionalOuterDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("Outer"), nil, nil, nil)
+	conditionalOuterSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "Outer")
+	conditionalOuterDecl.AsTypeParameterDeclaration().Symbol = conditionalOuterSymbol
+	conditionalOuterSymbol.SetDeclarations([]*ast.Node{conditionalOuterDecl})
+	conditionalOuterType := instObject.getDeclaredTypeOfTypeParameter(conditionalOuterSymbol)
+	conditionalInferSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "Infer")
+	conditionalInferType := instObject.getDeclaredTypeOfTypeParameter(conditionalInferSymbol)
+	conditionalParent := objFactory.NewConditionalTypeNode(objFactory.NewIdentifier("check"), nil, nil, nil)
+	conditionalParentNode := conditionalParent.AsConditionalTypeNode()
+	conditionalParentNode.Locals = ast.NewSymbolTable()
+	conditionalParentNode.Locals.Set("Infer", conditionalInferSymbol)
+	conditionalInnerLiteralNode := objFactory.NewTypeLiteralNode(nil)
+	conditionalInnerLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "conditionalInnerLiteral")
+	conditionalInnerLiteralSymbol.SetDeclarations([]*ast.Node{conditionalInnerLiteralNode})
+	conditionalInnerLiteralNode.AsTypeLiteralNode().Symbol = conditionalInnerLiteralSymbol
+	conditionalInnerLiteralNode.Parent = conditionalParent
+	conditionalOuterAliasDecl := objFactory.NewTypeAliasDeclaration(nil, objFactory.NewIdentifier("ConditionalOuterAlias"), objFactory.NewNodeList([]*ast.Node{conditionalOuterDecl}), conditionalParent)
+	conditionalParent.Parent = conditionalOuterAliasDecl
+	conditionalOuterDecl.Parent = conditionalOuterAliasDecl
+	conditionalInnerLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, conditionalInnerLiteralSymbol)
+	conditionalInnerLiteralObject.alias = &TypeAlias{symbol: instObject.newSymbol(ast.SymbolFlagsTypeAlias, "ConditionalInnerAlias"), typeArguments: []*Type{conditionalOuterType, conditionalInferType}}
+	conditionalInnerResult := instObject.instantiateType(conditionalInnerLiteralObject, newTypeMapper([]*Type{conditionalOuterType, conditionalInferType}, []*Type{instObject.stringType, instObject.numberType}))
+	conditionalInnerOuter := instObject.typeNodeLinks.Get(conditionalInnerLiteralNode).getOuterTypeParameters()
+	emit("instantiate.lazyOuter.conditional.links", conditionalInnerOuter != nil && len(conditionalInnerOuter) == 2)
+	emit("instantiate.lazyOuter.conditional.outer", len(conditionalInnerOuter) == 2 && conditionalInnerOuter[0] == conditionalOuterType)
+	emit("instantiate.lazyOuter.conditional.infer", len(conditionalInnerOuter) == 2 && conditionalInnerOuter[1] == conditionalInferType)
+	emit("instantiate.lazyOuter.conditional.mapperOuter", conditionalInnerResult.AsObjectType().mapper.Map(conditionalOuterType) == instObject.stringType)
+	emit("instantiate.lazyOuter.conditional.mapperInfer", conditionalInnerResult.AsObjectType().mapper.Map(conditionalInferType) == instObject.numberType)
+
+	thisOwnDecl := objFactory.NewTypeParameterDeclaration(nil, objFactory.NewIdentifier("T"), nil, nil, nil)
+	thisOwnSymbol := instObject.newSymbol(ast.SymbolFlagsTypeParameter, "T")
+	thisOwnDecl.AsTypeParameterDeclaration().Symbol = thisOwnSymbol
+	thisOwnSymbol.SetDeclarations([]*ast.Node{thisOwnDecl})
+	thisOwnType := instObject.getDeclaredTypeOfTypeParameter(thisOwnSymbol)
+	thisInterfaceNode := objFactory.NewInterfaceDeclaration(nil, objFactory.NewIdentifier("Container"), objFactory.NewNodeList([]*ast.Node{thisOwnDecl}), nil, nil)
+	thisInterfaceSymbol := instObject.newSymbol(ast.SymbolFlagsInterface, "Container")
+	thisInterfaceNode.AsInterfaceDeclaration().Symbol = thisInterfaceSymbol
+	thisInterfaceSymbol.SetDeclarations([]*ast.Node{thisInterfaceNode})
+	thisOwnDecl.Parent = thisInterfaceNode
+	thisLiteralNode := objFactory.NewTypeLiteralNode(nil)
+	thisLiteralSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "thisLiteral")
+	thisLiteralSymbol.SetDeclarations([]*ast.Node{thisLiteralNode})
+	thisLiteralNode.AsTypeLiteralNode().Symbol = thisLiteralSymbol
+	thisLiteralNode.Parent = thisInterfaceNode
+	thisLiteralObject := instObject.newObjectType(ObjectFlagsAnonymous, thisLiteralSymbol)
+	thisLiteralObject.alias = &TypeAlias{symbol: instObject.newSymbol(ast.SymbolFlagsTypeAlias, "ThisAlias"), typeArguments: []*Type{thisOwnType}}
+	thisResult := instObject.instantiateType(thisLiteralObject, newTypeMapper([]*Type{thisOwnType}, []*Type{instObject.stringType}))
+	_ = thisResult
+	thisOuter := instObject.typeNodeLinks.Get(thisLiteralNode).getOuterTypeParameters()
+	var discoveredThisType *Type
+	if len(thisOuter) == 2 {
+		discoveredThisType = thisOuter[1]
+	}
+	emit("instantiate.lazyOuter.this.links", thisOuter != nil && len(thisOuter) == 2)
+	emit("instantiate.lazyOuter.this.own", len(thisOuter) == 2 && thisOuter[0] == thisOwnType)
+	emit("instantiate.lazyOuter.this.flag", discoveredThisType != nil && discoveredThisType.AsTypeParameter().isThisType)
+	emit("instantiate.lazyOuter.this.symbol", discoveredThisType != nil && discoveredThisType.Symbol() == thisInterfaceSymbol)
+	if discoveredThisType != nil {
+		thisMappedResult := instObject.instantiateType(thisLiteralObject, newTypeMapper([]*Type{thisOwnType, discoveredThisType}, []*Type{instObject.numberType, instObject.booleanType}))
+		emit("instantiate.lazyOuter.this.mapped", thisMappedResult.AsObjectType().mapper.Map(discoveredThisType) == instObject.booleanType)
+	} else {
+		emit("instantiate.lazyOuter.this.mapped", false)
+	}
 
 	return lines
 }

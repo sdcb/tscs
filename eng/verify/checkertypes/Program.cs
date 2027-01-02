@@ -29,7 +29,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
                 "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, " +
-                "type references, type parameters, mappers, instantiation, substitutions, guards, and links.");
+                "type references, type parameters, mappers, lazy outer-parameter discovery, " +
+                "index/template/conditional instantiation, substitutions, guards, and links.");
             return 0;
         }
         catch (Exception exception) when (
@@ -1628,11 +1629,85 @@ internal static class Program
             throw new InvalidDataException("Type-variable substitution relation must fail explicitly until type-parameter relations exist.");
         }
 
-        Type indexForInstantiation = instChecker.NewIndexType(instA, IndexFlags.None);
-        if (!DidPanic(() => _ = instChecker.InstantiateType(indexForInstantiation, mapperAString)))
+        Type indexForInstantiation = instChecker.GetIndexType(instA);
+        Type indexInstantiated = instChecker.InstantiateType(
+            indexForInstantiation,
+            Checker.NewSimpleTypeMapper(instA, instChecker.UnknownType))!;
+        Emit("instantiate.indexType.toNever", ReferenceEquals(indexInstantiated, instChecker.NeverType));
+        Emit("instantiate.indexType.unchanged", ReferenceEquals(
+            instChecker.InstantiateType(
+                indexForInstantiation,
+                Checker.NewSimpleTypeMapper(instC, instChecker.StringType)),
+            indexForInstantiation));
+
+        Type indexedForInstantiation = instChecker.NewIndexedAccessType(
+            instA,
+            instB,
+            AccessFlags.None);
+        Type indexedInstantiated = instChecker.InstantiateType(
+            indexedForInstantiation,
+            Checker.NewTypeMapper(
+                [instA, instB],
+                [instChecker.WildcardType!, instChecker.StringType!]))!;
+        Emit("instantiate.indexedType.wildcard",
+            ReferenceEquals(indexedInstantiated, instChecker.WildcardType));
+        Emit("instantiate.indexedType.distinct",
+            !ReferenceEquals(indexedInstantiated, indexedForInstantiation));
+
+        Type templateForInstantiation = instChecker.NewTemplateLiteralType(
+            ["prefix-", ""],
+            [instA]);
+        Type templateInstantiated = instChecker.InstantiateType(
+            templateForInstantiation,
+            Checker.NewSimpleTypeMapper(instA, instChecker.GetStringLiteralType("value")))!;
+        Emit("instantiate.templateType.literal", ReferenceEquals(
+            templateInstantiated,
+            instChecker.GetStringLiteralType("prefix-value")));
+        Emit("instantiate.templateType.distinct",
+            !ReferenceEquals(templateInstantiated, templateForInstantiation));
+
+        var branchFactory = new NodeFactory();
+        Node conditionalCheckNode = branchFactory.NewTypeReferenceNode(branchFactory.NewIdentifier("T"), null);
+        Node conditionalExtendsNode = branchFactory.NewTypeReferenceNode(branchFactory.NewIdentifier("string"), null);
+        Node conditionalTrueNode = branchFactory.NewTypeReferenceNode(branchFactory.NewIdentifier("trueBranch"), null);
+        Node conditionalFalseNode = branchFactory.NewTypeReferenceNode(branchFactory.NewIdentifier("falseBranch"), null);
+        Node conditionalContainer = branchFactory.NewTypeAliasDeclaration(
+            null,
+            branchFactory.NewIdentifier("ConditionalContainer"),
+            null,
+            null);
+        conditionalTrueNode.Parent = conditionalContainer;
+        conditionalFalseNode.Parent = conditionalContainer;
+        instChecker.TypeNodeLinks.Get(conditionalTrueNode).ResolvedType = instChecker.StringType;
+        instChecker.TypeNodeLinks.Get(conditionalFalseNode).ResolvedType = instChecker.NumberType;
+        ConditionalTypeNode conditionalNode = NodeCasts.AsConditionalTypeNode(
+            branchFactory.NewConditionalTypeNode(
+                conditionalCheckNode,
+                conditionalExtendsNode,
+                conditionalTrueNode,
+                conditionalFalseNode));
+        var conditionalRoot = new ConditionalRoot
         {
-            throw new InvalidDataException("Index type instantiation must fail explicitly until index caching exists.");
-        }
+            NodeData = conditionalNode,
+            CheckTypeData = instA,
+            ExtendsTypeData = instChecker.StringType,
+            IsDistributiveData = true,
+            OuterTypeParametersData = [instA],
+            Instantiations = new Dictionary<CacheHashKey, Type>(),
+        };
+        Type conditionalForInstantiation = instChecker.NewConditionalType(
+            conditionalRoot,
+            mapper: null,
+            combinedMapper: null)!;
+        Type conditionalInstantiated = instChecker.InstantiateType(
+            conditionalForInstantiation,
+            mapperAString)!;
+        Emit("instantiate.conditionalType.trueBranch",
+            ReferenceEquals(conditionalInstantiated, instChecker.StringType));
+        Emit("instantiate.conditionalType.cacheCount", conditionalRoot.Instantiations!.Count);
+        Emit("instantiate.conditionalType.repeat", ReferenceEquals(
+            instChecker.InstantiateType(conditionalForInstantiation, mapperAString),
+            conditionalInstantiated));
 
         void InitializeTupleOracle(Checker checker)
         {
@@ -2884,13 +2959,460 @@ internal static class Program
             mappedFallbackResult.AsObjectType()!.Mapper!.Map(objTpA),
             instObject.StringType));
 
-        Node missingOuterDecl = objFactory.NewTypeLiteralNode(null);
-        Symbol missingOuterSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "missingOuter");
-        missingOuterSymbol.SetDeclarations([missingOuterDecl]);
-        Type missingOuterObject = instObject.NewObjectType(ObjectFlags.Anonymous, missingOuterSymbol);
-        if (!DidPanic(() => _ = instObject.InstantiateType(missingOuterObject, objMapperAString)))
+        Node lazyNoOuterDecl = objFactory.NewTypeLiteralNode(null);
+        Symbol lazyNoOuterSymbol = instObject.NewSymbol(SymbolFlags.ObjectLiteral, "lazyNoOuter");
+        lazyNoOuterSymbol.SetDeclarations([lazyNoOuterDecl]);
+        Type lazyNoOuterObject = instObject.NewObjectType(ObjectFlags.Anonymous, lazyNoOuterSymbol);
+        uint lazyNoOuterCount = instObject.TotalInstantiationCount;
+        Type lazyNoOuterResult = instObject.InstantiateType(lazyNoOuterObject, objMapperAString)!;
+        Type[]? lazyNoOuterLinks = instObject.TypeNodeLinks.Get(lazyNoOuterDecl).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.noParent.identity", ReferenceEquals(lazyNoOuterResult, lazyNoOuterObject));
+        Emit("instantiate.lazyOuter.noParent.links", lazyNoOuterLinks is not null);
+        Emit("instantiate.lazyOuter.noParent.length", lazyNoOuterLinks?.Length ?? -1);
+        Emit("instantiate.lazyOuter.noParent.instantiationsNil",
+            lazyNoOuterObject.AsObjectType()!.Instantiations is null);
+        Emit("instantiate.lazyOuter.noParent.delta", instObject.TotalInstantiationCount - lazyNoOuterCount);
+
+        Node referencedParamDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol referencedParamSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)referencedParamDecl).Symbol = referencedParamSymbol;
+        referencedParamSymbol.SetDeclarations([referencedParamDecl]);
+        Type referencedParamType = instObject.GetDeclaredTypeOfTypeParameter(referencedParamSymbol);
+        Node referencedTypeNode = objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), null);
+        instObject.SymbolNodeLinks.Get(referencedTypeNode).ResolvedSymbol = referencedParamSymbol;
+        TypeLiteralNode referencedLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(objFactory.NewNodeList([referencedTypeNode])));
+        Symbol referencedLiteralSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "referencedLiteral");
+        referencedLiteralSymbol.SetDeclarations([referencedLiteralNode]);
+        referencedLiteralNode.Symbol = referencedLiteralSymbol;
+        Node referencedAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("ReferencedAlias"),
+            objFactory.NewNodeList([referencedParamDecl]),
+            referencedLiteralNode);
+        referencedLiteralNode.Parent = referencedAliasDecl;
+        referencedParamDecl.Parent = referencedAliasDecl;
+        Type referencedLiteralObject = instObject.NewObjectType(ObjectFlags.Anonymous, referencedLiteralSymbol);
+        Type referencedResult = instObject.InstantiateType(
+            referencedLiteralObject,
+            Checker.NewSimpleTypeMapper(referencedParamType, instObject.StringType))!;
+        Type[]? referencedOuter = instObject.TypeNodeLinks.Get(referencedLiteralNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.alias.distinct", !ReferenceEquals(referencedResult, referencedLiteralObject));
+        Emit("instantiate.lazyOuter.alias.links", referencedOuter is not null && referencedOuter.Length == 1);
+        Emit("instantiate.lazyOuter.alias.param", referencedOuter is { Length: 1 } &&
+            ReferenceEquals(referencedOuter[0], referencedParamType));
+        Emit("instantiate.lazyOuter.alias.mapped", ReferenceEquals(
+            referencedResult.AsObjectType()!.Mapper!.Map(referencedParamType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.alias.cacheCount",
+            referencedLiteralObject.AsObjectType()!.Instantiations!.Count);
+        Emit("instantiate.lazyOuter.alias.identity", ReferenceEquals(
+            instObject.InstantiateType(
+                referencedLiteralObject,
+                Checker.NewSimpleTypeMapper(referencedParamType, referencedParamType)),
+            referencedLiteralObject));
+        Emit("instantiate.lazyOuter.alias.repeat", ReferenceEquals(
+            instObject.InstantiateType(
+                referencedLiteralObject,
+                Checker.NewSimpleTypeMapper(referencedParamType, instObject.StringType)),
+            referencedResult));
+
+        Node filteredTDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol filteredTSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)filteredTDecl).Symbol = filteredTSymbol;
+        filteredTSymbol.SetDeclarations([filteredTDecl]);
+        Type filteredTType = instObject.GetDeclaredTypeOfTypeParameter(filteredTSymbol);
+        Node filteredUDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("U"),
+            null,
+            null,
+            null);
+        Symbol filteredUSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "U");
+        ((TypeParameterDeclaration)filteredUDecl).Symbol = filteredUSymbol;
+        filteredUSymbol.SetDeclarations([filteredUDecl]);
+        Type filteredUType = instObject.GetDeclaredTypeOfTypeParameter(filteredUSymbol);
+        Node filteredTypeNode = objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), null);
+        instObject.SymbolNodeLinks.Get(filteredTypeNode).ResolvedSymbol = filteredTSymbol;
+        TypeLiteralNode filteredLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(objFactory.NewNodeList([filteredTypeNode])));
+        Symbol filteredLiteralSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "filteredLiteral");
+        filteredLiteralSymbol.SetDeclarations([filteredLiteralNode]);
+        filteredLiteralNode.Symbol = filteredLiteralSymbol;
+        Node filteredAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("FilteredAlias"),
+            objFactory.NewNodeList([filteredTDecl, filteredUDecl]),
+            filteredLiteralNode);
+        filteredLiteralNode.Parent = filteredAliasDecl;
+        filteredTDecl.Parent = filteredAliasDecl;
+        filteredUDecl.Parent = filteredAliasDecl;
+        Type filteredLiteralObject = instObject.NewObjectType(ObjectFlags.Anonymous, filteredLiteralSymbol);
+        Type filteredResult = instObject.InstantiateType(
+            filteredLiteralObject,
+            Checker.NewTypeMapper(
+                [filteredTType, filteredUType],
+                [instObject.StringType!, instObject.NumberType!]))!;
+        Type[]? filteredOuter = instObject.TypeNodeLinks.Get(filteredLiteralNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.filtered.links", filteredOuter is not null && filteredOuter.Length == 1);
+        Emit("instantiate.lazyOuter.filtered.param", filteredOuter is { Length: 1 } &&
+            ReferenceEquals(filteredOuter[0], filteredTType));
+        Emit("instantiate.lazyOuter.filtered.mapperT", ReferenceEquals(
+            filteredResult.AsObjectType()!.Mapper!.Map(filteredTType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.filtered.mapperU", ReferenceEquals(
+            filteredResult.AsObjectType()!.Mapper!.Map(filteredUType),
+            filteredUType));
+
+        Node unfilteredTDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol unfilteredTSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)unfilteredTDecl).Symbol = unfilteredTSymbol;
+        unfilteredTSymbol.SetDeclarations([unfilteredTDecl]);
+        Type unfilteredTType = instObject.GetDeclaredTypeOfTypeParameter(unfilteredTSymbol);
+        Node unfilteredUDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("U"),
+            null,
+            null,
+            null);
+        Symbol unfilteredUSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "U");
+        ((TypeParameterDeclaration)unfilteredUDecl).Symbol = unfilteredUSymbol;
+        unfilteredUSymbol.SetDeclarations([unfilteredUDecl]);
+        Type unfilteredUType = instObject.GetDeclaredTypeOfTypeParameter(unfilteredUSymbol);
+        Node unfilteredTypeNode = objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), null);
+        instObject.SymbolNodeLinks.Get(unfilteredTypeNode).ResolvedSymbol = unfilteredTSymbol;
+        TypeLiteralNode unfilteredLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(objFactory.NewNodeList([unfilteredTypeNode])));
+        Symbol unfilteredLiteralSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "unfilteredLiteral");
+        unfilteredLiteralSymbol.SetDeclarations([unfilteredLiteralNode]);
+        unfilteredLiteralNode.Symbol = unfilteredLiteralSymbol;
+        Node unfilteredAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("UnfilteredAlias"),
+            objFactory.NewNodeList([unfilteredTDecl, unfilteredUDecl]),
+            unfilteredLiteralNode);
+        unfilteredLiteralNode.Parent = unfilteredAliasDecl;
+        unfilteredTDecl.Parent = unfilteredAliasDecl;
+        unfilteredUDecl.Parent = unfilteredAliasDecl;
+        Type unfilteredLiteralObject = instObject.NewObjectType(ObjectFlags.Anonymous, unfilteredLiteralSymbol);
+        Symbol unfilteredAliasSymbol = instObject.NewSymbol(SymbolFlags.TypeAlias, "UnfilteredAlias");
+        unfilteredLiteralObject.AliasValue = new TypeAlias(
+            unfilteredAliasSymbol,
+            [unfilteredTType, unfilteredUType]);
+        Type unfilteredResult = instObject.InstantiateType(
+            unfilteredLiteralObject,
+            Checker.NewTypeMapper(
+                [unfilteredTType, unfilteredUType],
+                [instObject.StringType!, instObject.NumberType!]))!;
+        Type[]? unfilteredOuter = instObject.TypeNodeLinks.Get(unfilteredLiteralNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.unfiltered.links", unfilteredOuter is not null && unfilteredOuter.Length == 2);
+        Emit("instantiate.lazyOuter.unfiltered.first", unfilteredOuter is { Length: 2 } &&
+            ReferenceEquals(unfilteredOuter[0], unfilteredTType));
+        Emit("instantiate.lazyOuter.unfiltered.second", unfilteredOuter is { Length: 2 } &&
+            ReferenceEquals(unfilteredOuter[1], unfilteredUType));
+        Emit("instantiate.lazyOuter.unfiltered.mapperT", ReferenceEquals(
+            unfilteredResult.AsObjectType()!.Mapper!.Map(unfilteredTType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.unfiltered.mapperU", ReferenceEquals(
+            unfilteredResult.AsObjectType()!.Mapper!.Map(unfilteredUType),
+            instObject.NumberType));
+        Emit("instantiate.lazyOuter.unfiltered.aliasArgs",
+            unfilteredResult.AliasValue?.TypeArguments() is [var firstAliasArg, var secondAliasArg] &&
+            ReferenceEquals(firstAliasArg, instObject.StringType) &&
+            ReferenceEquals(secondAliasArg, instObject.NumberType));
+
+        Node deferredOuterParamDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol deferredOuterParamSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)deferredOuterParamDecl).Symbol = deferredOuterParamSymbol;
+        deferredOuterParamSymbol.SetDeclarations([deferredOuterParamDecl]);
+        Type deferredOuterParamType = instObject.GetDeclaredTypeOfTypeParameter(deferredOuterParamSymbol);
+        Node deferredOuterRefNode = objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), null);
+        instObject.SymbolNodeLinks.Get(deferredOuterRefNode).ResolvedSymbol = deferredOuterParamSymbol;
+        Node deferredOuterAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("DeferredAlias"),
+            objFactory.NewNodeList([deferredOuterParamDecl]),
+            deferredOuterRefNode);
+        deferredOuterRefNode.Parent = deferredOuterAliasDecl;
+        deferredOuterParamDecl.Parent = deferredOuterAliasDecl;
+        Type deferredOuterTarget = instObject.NewObjectType(ObjectFlags.Interface, null);
+        instObject.TypeNodeLinks.Get(deferredOuterRefNode).ResolvedType = deferredOuterTarget;
+        Type deferredOuterInput = instObject.CreateDeferredTypeReference(
+            deferredOuterTarget,
+            deferredOuterRefNode,
+            null,
+            null);
+        Type deferredOuterResult = instObject.InstantiateType(
+            deferredOuterInput,
+            Checker.NewSimpleTypeMapper(deferredOuterParamType, instObject.StringType))!;
+        Type[]? deferredOuterParameters =
+            instObject.TypeNodeLinks.Get(deferredOuterRefNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.reference.distinct", !ReferenceEquals(deferredOuterResult, deferredOuterInput));
+        Emit("instantiate.lazyOuter.reference.links", deferredOuterParameters is not null &&
+            deferredOuterParameters.Length == 1);
+        Emit("instantiate.lazyOuter.reference.param", deferredOuterParameters is { Length: 1 } &&
+            ReferenceEquals(deferredOuterParameters[0], deferredOuterParamType));
+        Emit("instantiate.lazyOuter.reference.target",
+            ReferenceEquals(deferredOuterResult.Target(), deferredOuterTarget));
+        Emit("instantiate.lazyOuter.reference.mapped", ReferenceEquals(
+            deferredOuterResult.AsObjectType()!.Mapper!.Map(deferredOuterParamType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.reference.cacheCount",
+            deferredOuterTarget.AsObjectType()!.Instantiations!.Count);
+
+        Node expressionOuterParamDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol expressionOuterParamSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)expressionOuterParamDecl).Symbol = expressionOuterParamSymbol;
+        expressionOuterParamSymbol.SetDeclarations([expressionOuterParamDecl]);
+        Type expressionOuterParamType = instObject.GetDeclaredTypeOfTypeParameter(expressionOuterParamSymbol);
+        Node expressionOuterRefNode = objFactory.NewTypeReferenceNode(objFactory.NewIdentifier("T"), null);
+        instObject.SymbolNodeLinks.Get(expressionOuterRefNode).ResolvedSymbol = expressionOuterParamSymbol;
+        Node expressionOuterAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("ExpressionAlias"),
+            objFactory.NewNodeList([expressionOuterParamDecl]),
+            expressionOuterRefNode);
+        expressionOuterRefNode.Parent = expressionOuterAliasDecl;
+        expressionOuterParamDecl.Parent = expressionOuterAliasDecl;
+        Symbol expressionOuterSymbol = instObject.NewSymbol(
+            SymbolFlags.ObjectLiteral,
+            "expressionOuter");
+        expressionOuterSymbol.SetDeclarations([expressionOuterRefNode]);
+        Type expressionOuterObject = instObject.NewObjectType(
+            ObjectFlags.Anonymous | ObjectFlags.InstantiationExpressionType,
+            expressionOuterSymbol);
+        expressionOuterObject.AsInstantiationExpressionType().Node = expressionOuterRefNode;
+        Type expressionOuterResult = instObject.InstantiateType(
+            expressionOuterObject,
+            Checker.NewSimpleTypeMapper(expressionOuterParamType, instObject.StringType))!;
+        Type[]? expressionOuterParameters =
+            instObject.TypeNodeLinks.Get(expressionOuterRefNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.expression.distinct",
+            !ReferenceEquals(expressionOuterResult, expressionOuterObject));
+        Emit("instantiate.lazyOuter.expression.links", expressionOuterParameters is not null &&
+            expressionOuterParameters.Length == 1);
+        Emit("instantiate.lazyOuter.expression.param", expressionOuterParameters is { Length: 1 } &&
+            ReferenceEquals(expressionOuterParameters[0], expressionOuterParamType));
+        Emit("instantiate.lazyOuter.expression.node", ReferenceEquals(
+            expressionOuterResult.AsInstantiationExpressionType().Node,
+            expressionOuterRefNode));
+        Emit("instantiate.lazyOuter.expression.mapped", ReferenceEquals(
+            expressionOuterResult.AsObjectType()!.Mapper!.Map(expressionOuterParamType),
+            instObject.StringType));
+
+        Node mappedOuterDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("Outer"),
+            null,
+            null,
+            null);
+        Symbol mappedOuterSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "Outer");
+        ((TypeParameterDeclaration)mappedOuterDecl).Symbol = mappedOuterSymbol;
+        mappedOuterSymbol.SetDeclarations([mappedOuterDecl]);
+        Type mappedOuterType = instObject.GetDeclaredTypeOfTypeParameter(mappedOuterSymbol);
+        Node mappedInnerDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("P"),
+            null,
+            null,
+            null);
+        Symbol mappedInnerSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "P");
+        ((TypeParameterDeclaration)mappedInnerDecl).Symbol = mappedInnerSymbol;
+        mappedInnerSymbol.SetDeclarations([mappedInnerDecl]);
+        Type mappedInnerType = instObject.GetDeclaredTypeOfTypeParameter(mappedInnerSymbol);
+        TypeLiteralNode mappedInnerLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(null));
+        Symbol mappedInnerLiteralSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "mappedInnerLiteral");
+        mappedInnerLiteralSymbol.SetDeclarations([mappedInnerLiteralNode]);
+        mappedInnerLiteralNode.Symbol = mappedInnerLiteralSymbol;
+        Node mappedParentNode = objFactory.NewMappedTypeNode(
+            null,
+            mappedInnerDecl,
+            null,
+            null,
+            mappedInnerLiteralNode,
+            null);
+        mappedInnerLiteralNode.Parent = mappedParentNode;
+        mappedInnerDecl.Parent = mappedParentNode;
+        Node mappedOuterAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("MappedOuterAlias"),
+            objFactory.NewNodeList([mappedOuterDecl]),
+            mappedParentNode);
+        mappedParentNode.Parent = mappedOuterAliasDecl;
+        mappedOuterDecl.Parent = mappedOuterAliasDecl;
+        Type mappedInnerLiteralObject = instObject.NewObjectType(
+            ObjectFlags.Anonymous,
+            mappedInnerLiteralSymbol);
+        mappedInnerLiteralObject.AliasValue = new TypeAlias(
+            instObject.NewSymbol(SymbolFlags.TypeAlias, "MappedInnerAlias"),
+            [mappedOuterType, mappedInnerType]);
+        Type mappedInnerResult = instObject.InstantiateType(
+            mappedInnerLiteralObject,
+            Checker.NewTypeMapper(
+                [mappedOuterType, mappedInnerType],
+                [instObject.StringType!, instObject.NumberType!]))!;
+        Type[]? mappedInnerOuter =
+            instObject.TypeNodeLinks.Get(mappedInnerLiteralNode).GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.mapped.links", mappedInnerOuter is not null &&
+            mappedInnerOuter.Length == 2);
+        Emit("instantiate.lazyOuter.mapped.outer", mappedInnerOuter is { Length: 2 } &&
+            ReferenceEquals(mappedInnerOuter[0], mappedOuterType));
+        Emit("instantiate.lazyOuter.mapped.inner", mappedInnerOuter is { Length: 2 } &&
+            ReferenceEquals(mappedInnerOuter[1], mappedInnerType));
+        Emit("instantiate.lazyOuter.mapped.mapperOuter", ReferenceEquals(
+            mappedInnerResult.AsObjectType()!.Mapper!.Map(mappedOuterType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.mapped.mapperInner", ReferenceEquals(
+            mappedInnerResult.AsObjectType()!.Mapper!.Map(mappedInnerType),
+            instObject.NumberType));
+
+        Node conditionalOuterDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("Outer"),
+            null,
+            null,
+            null);
+        Symbol conditionalOuterSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "Outer");
+        ((TypeParameterDeclaration)conditionalOuterDecl).Symbol = conditionalOuterSymbol;
+        conditionalOuterSymbol.SetDeclarations([conditionalOuterDecl]);
+        Type conditionalOuterType = instObject.GetDeclaredTypeOfTypeParameter(conditionalOuterSymbol);
+        Symbol conditionalInferSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "Infer");
+        Type conditionalInferType = instObject.GetDeclaredTypeOfTypeParameter(conditionalInferSymbol);
+        ConditionalTypeNode conditionalParentNode = NodeCasts.AsConditionalTypeNode(
+            objFactory.NewConditionalTypeNode(
+                objFactory.NewIdentifier("check"),
+                null,
+                null,
+                null));
+        conditionalParentNode.Locals = SymbolTable.NewSymbolTable();
+        conditionalParentNode.Locals.Set("Infer", conditionalInferSymbol);
+        TypeLiteralNode conditionalInnerLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(null));
+        Symbol conditionalInnerLiteralSymbol = instObject.NewSymbol(
+            SymbolFlags.TypeLiteral,
+            "conditionalInnerLiteral");
+        conditionalInnerLiteralSymbol.SetDeclarations([conditionalInnerLiteralNode]);
+        conditionalInnerLiteralNode.Symbol = conditionalInnerLiteralSymbol;
+        conditionalInnerLiteralNode.Parent = conditionalParentNode;
+        Node conditionalOuterAliasDecl = objFactory.NewTypeAliasDeclaration(
+            null,
+            objFactory.NewIdentifier("ConditionalOuterAlias"),
+            objFactory.NewNodeList([conditionalOuterDecl]),
+            conditionalParentNode);
+        conditionalParentNode.Parent = conditionalOuterAliasDecl;
+        conditionalOuterDecl.Parent = conditionalOuterAliasDecl;
+        Type conditionalInnerLiteralObject = instObject.NewObjectType(
+            ObjectFlags.Anonymous,
+            conditionalInnerLiteralSymbol);
+        conditionalInnerLiteralObject.AliasValue = new TypeAlias(
+            instObject.NewSymbol(SymbolFlags.TypeAlias, "ConditionalInnerAlias"),
+            [conditionalOuterType, conditionalInferType]);
+        Type conditionalInnerResult = instObject.InstantiateType(
+            conditionalInnerLiteralObject,
+            Checker.NewTypeMapper(
+                [conditionalOuterType, conditionalInferType],
+                [instObject.StringType!, instObject.NumberType!]))!;
+        Type[]? conditionalInnerOuter = instObject.TypeNodeLinks
+            .Get(conditionalInnerLiteralNode)
+            .GetOuterTypeParameters();
+        Emit("instantiate.lazyOuter.conditional.links", conditionalInnerOuter is not null &&
+            conditionalInnerOuter.Length == 2);
+        Emit("instantiate.lazyOuter.conditional.outer", conditionalInnerOuter is { Length: 2 } &&
+            ReferenceEquals(conditionalInnerOuter[0], conditionalOuterType));
+        Emit("instantiate.lazyOuter.conditional.infer", conditionalInnerOuter is { Length: 2 } &&
+            ReferenceEquals(conditionalInnerOuter[1], conditionalInferType));
+        Emit("instantiate.lazyOuter.conditional.mapperOuter", ReferenceEquals(
+            conditionalInnerResult.AsObjectType()!.Mapper!.Map(conditionalOuterType),
+            instObject.StringType));
+        Emit("instantiate.lazyOuter.conditional.mapperInfer", ReferenceEquals(
+            conditionalInnerResult.AsObjectType()!.Mapper!.Map(conditionalInferType),
+            instObject.NumberType));
+
+        Node thisOwnDecl = objFactory.NewTypeParameterDeclaration(
+            null,
+            objFactory.NewIdentifier("T"),
+            null,
+            null,
+            null);
+        Symbol thisOwnSymbol = instObject.NewSymbol(SymbolFlags.TypeParameter, "T");
+        ((TypeParameterDeclaration)thisOwnDecl).Symbol = thisOwnSymbol;
+        thisOwnSymbol.SetDeclarations([thisOwnDecl]);
+        Type thisOwnType = instObject.GetDeclaredTypeOfTypeParameter(thisOwnSymbol);
+        InterfaceDeclaration thisInterfaceNode = NodeCasts.AsInterfaceDeclaration(
+            objFactory.NewInterfaceDeclaration(
+                null,
+                objFactory.NewIdentifier("Container"),
+                objFactory.NewNodeList([thisOwnDecl]),
+                null,
+                null));
+        Symbol thisInterfaceSymbol = instObject.NewSymbol(SymbolFlags.Interface, "Container");
+        thisInterfaceNode.Symbol = thisInterfaceSymbol;
+        thisInterfaceSymbol.SetDeclarations([thisInterfaceNode]);
+        thisOwnDecl.Parent = thisInterfaceNode;
+        TypeLiteralNode thisLiteralNode = NodeCasts.AsTypeLiteralNode(
+            objFactory.NewTypeLiteralNode(null));
+        Symbol thisLiteralSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "thisLiteral");
+        thisLiteralSymbol.SetDeclarations([thisLiteralNode]);
+        thisLiteralNode.Symbol = thisLiteralSymbol;
+        thisLiteralNode.Parent = thisInterfaceNode;
+        Type thisLiteralObject = instObject.NewObjectType(ObjectFlags.Anonymous, thisLiteralSymbol);
+        thisLiteralObject.AliasValue = new TypeAlias(
+            instObject.NewSymbol(SymbolFlags.TypeAlias, "ThisAlias"),
+            [thisOwnType]);
+        Type thisResult = instObject.InstantiateType(
+            thisLiteralObject,
+            Checker.NewTypeMapper(
+                [thisOwnType],
+                [instObject.StringType!]))!;
+        Type[]? thisOuter = instObject.TypeNodeLinks.Get(thisLiteralNode).GetOuterTypeParameters();
+        Type? discoveredThisType = thisOuter is { Length: 2 } ? thisOuter[1] : null;
+        Emit("instantiate.lazyOuter.this.links", thisOuter is not null && thisOuter.Length == 2);
+        Emit("instantiate.lazyOuter.this.own", thisOuter is { Length: 2 } &&
+            ReferenceEquals(thisOuter[0], thisOwnType));
+        Emit("instantiate.lazyOuter.this.flag", discoveredThisType is not null &&
+            discoveredThisType.AsTypeParameter().IsThisTypeData);
+        Emit("instantiate.lazyOuter.this.symbol", discoveredThisType is not null &&
+            ReferenceEquals(discoveredThisType.SymbolValue, thisInterfaceSymbol));
+        if (discoveredThisType is not null)
         {
-            throw new InvalidDataException("Object instantiation without cached outer type parameters must fail explicitly.");
+            Type thisMappedResult = instObject.InstantiateType(
+                thisLiteralObject,
+                Checker.NewTypeMapper(
+                    [thisOwnType, discoveredThisType],
+                    [instObject.NumberType!, instObject.BooleanType!]))!;
+            Emit("instantiate.lazyOuter.this.mapped", ReferenceEquals(
+                thisMappedResult.AsObjectType()!.Mapper!.Map(discoveredThisType),
+                instObject.BooleanType));
+        }
+        else
+        {
+            Emit("instantiate.lazyOuter.this.mapped", false);
         }
 
         Symbol workerMappedSymbol = instObject.NewSymbol(SymbolFlags.TypeLiteral, "workerMapped");

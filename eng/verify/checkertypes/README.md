@@ -57,14 +57,16 @@ This verifier exercises the checker type contract against the real
   mapping, and mapper cache composition.
 - Eager type-reference, union/intersection, union-alias, tuple-reference, tuple
   target, optional/rest normalization, variadic tuple distribution, and
-  substitution instantiation; primitive/literal substitution assignability
+  substitution, index, indexed-access, template-literal, and conditional
+  instantiation; primitive/literal substitution assignability
   reduction to the base type or intersection; NoInfer and generic substitution
   caching; `CouldContainTypeVariables`; active mapper recursion caches and
   counters; permissive/restrictive instantiation caches; generic object/index
   flags.
 - Object instantiation for anonymous object shells, instantiation-expression
   objects, deferred references, and directly instantiated mapped shells:
-  outer-parameter mapping through composite mappers, target/mapper/alias links,
+  lazy outer-parameter discovery and syntactic reference filtering, outer-parameter
+  mapping through composite mappers, target/mapper/alias links,
   identity cache prepopulation, instantiation key byte streams, cache reuse,
   propagating alias flags, and deferred target/node/mapper/alias creation.
 - `IndexInfo` single and list instantiation, preserving key types, readonly and
@@ -121,22 +123,21 @@ extension points on the partial classes:
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those
   slices are available.
-- Deferred reference creation and instantiation work when the node's
-  `TypeNodeLinks` already contains its resolved target and outer type
-  parameters. Discovering outer type parameters, filtering them by syntactic
-  references, resolving bound type-alias metadata, and distributive conditional
-  context symbol lookup remain TypeNodes-owned and fail explicitly when absent.
-  Mapped-target instantiation through the worker still fails because mapped
+- Deferred reference creation and instantiation discover and cache outer type
+  parameters on first use, including filtering by syntactic references to
+  parameters in scope. Bound type-alias metadata and distributive conditional
+  context lookup use the shared symbol helpers. Mapped-target instantiation
+  through the worker still fails because mapped
   template/modifier resolution is incomplete; the anonymous mapped shell helper
-  is implemented and directly verified. Reverse-mapped inference, conditional
-  instantiations, array/tuple template mapped instantiations, AST constraint/
+  is implemented and directly verified. Reverse-mapped inference, string-mapping
+  instantiation, array/tuple template mapped instantiations, AST constraint/
   default resolution, and mapped/generic-tuple/template/string-mapping/
   indexed-access base constraints also fail explicitly.
 - Tuple normalization branches that need general indexed-access interning or
   structured assignability, the 10,000-element tuple diagnostic, and the
   100,000-element union cross-product diagnostic fail explicitly until their
-  dependency slices exist. Index, indexed-access, template-literal,
-  string-mapping, and conditional instantiation remain explicit failures.
+  dependency slices exist. String-mapping instantiation remains an explicit
+  failure.
   Substitution relation reduction supports primitive/literal relations;
   type-variable and structured-object relation fallback still fails explicitly.
   Instantiation-depth diagnostics remain explicit failures.

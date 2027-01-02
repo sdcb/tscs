@@ -3,9 +3,11 @@
 // caches, substitutions, permissive/restrictive instantiations) and
 // internal/checker/mapper.go (composite mapping helpers).
 // Apache-2.0 modifications: ported eager and deferred references, anonymous
-// object instantiation, index-info instantiation, primitive/literal, union,
-// intersection, substitution, generic string-like detection, and cache paths.
-// Mapped-template, reverse-mapped, and out-of-slice node branches fail explicitly.
+// object instantiation with lazy outer-type-parameter discovery, index-info
+// instantiation, primitive/literal, union, intersection, index, indexed-access,
+// template-literal, conditional, substitution, generic string-like detection,
+// and cache paths. Mapped-template, reverse-mapped, and out-of-slice node
+// branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -183,20 +185,36 @@ internal partial class Checker
 
         if ((flags & TypeFlags.Index) != 0)
         {
-            throw new InvalidOperationException(
-                "Index type instantiation requires index-type normalization and caching.");
+            return GetIndexType(RequireInitializedType(
+                InstantiateType(type.Target(), mapper),
+                "IndexType.Target"));
         }
 
         if ((flags & TypeFlags.IndexedAccess) != 0)
         {
-            throw new InvalidOperationException(
-                "Indexed-access type instantiation requires indexed-access interning.");
+            alias ??= InstantiateTypeAlias(type.AliasValue, mapper);
+            IndexedAccessType indexedAccess = type.AsIndexedAccessType();
+            return GetIndexedAccessTypeEx(
+                RequireInitializedType(
+                    InstantiateType(indexedAccess.ObjectTypeData, mapper),
+                    "IndexedAccessType.ObjectType"),
+                RequireInitializedType(
+                    InstantiateType(indexedAccess.IndexTypeData, mapper),
+                    "IndexedAccessType.IndexType"),
+                indexedAccess.AccessFlags,
+                accessNode: null,
+                alias: alias);
         }
 
         if ((flags & TypeFlags.TemplateLiteral) != 0)
         {
-            throw new InvalidOperationException(
-                "Template literal type instantiation requires template literal interning.");
+            TemplateLiteralType templateLiteral = type.AsTemplateLiteralType();
+            Type[] templateTypes = InstantiateTypes(templateLiteral.TypesData, mapper)
+                ?? throw new InvalidOperationException("TemplateLiteralType has no types.");
+            return GetTemplateLiteralType(
+                templateLiteral.TextsData
+                    ?? throw new InvalidOperationException("TemplateLiteralType has no texts."),
+                templateTypes);
         }
 
         if ((flags & TypeFlags.StringMapping) != 0)
@@ -211,7 +229,7 @@ internal partial class Checker
                 type,
                 CombineTypeMappers(type.AsConditionalType().Mapper, mapper),
                 forConstraint: false,
-                alias);
+                alias: alias);
         }
 
         if ((flags & TypeFlags.Substitution) != 0)
@@ -315,8 +333,47 @@ internal partial class Checker
         Type[]? typeParameters = links.GetOuterTypeParameters();
         if (typeParameters is null)
         {
-            throw new InvalidOperationException(
-                "Object type instantiation requires cached outer type parameters from TypeNode resolution.");
+            // The first time an anonymous type is instantiated, compute and store the type
+            // parameters in scope. Outside a generic type alias, reduce the set to parameters
+            // that the literal may actually reference.
+            typeParameters = GetObjectTypeOuterTypeParameters(declaration, includeThisTypes: true);
+            if (target.AliasValue?.TypeArguments() is not { Length: > 0 })
+            {
+                if ((type.ObjectFlags() &
+                     (ObjectFlags.Reference | ObjectFlags.InstantiationExpressionType)) != 0)
+                {
+                    typeParameters = FilterPossiblyReferencedObjectTypeParameters(
+                        typeParameters,
+                        candidate => IsTypeParameterPossiblyReferenced(candidate, declaration));
+                }
+                else if (target.SymbolValue is { } targetSymbol &&
+                         (targetSymbol.Flags() & (SymbolFlags.Method | SymbolFlags.TypeLiteral)) != 0)
+                {
+                    Node[]? targetDeclarations = type.SymbolValue?.Declarations();
+                    typeParameters = FilterPossiblyReferencedObjectTypeParameters(
+                        typeParameters,
+                        candidate =>
+                        {
+                            if (targetDeclarations is null)
+                            {
+                                return false;
+                            }
+
+                            for (int index = 0; index < targetDeclarations.Length; index++)
+                            {
+                                if (IsTypeParameterPossiblyReferenced(candidate, targetDeclarations[index]))
+                                {
+                                    return true;
+                                }
+                            }
+
+                            return false;
+                        });
+                }
+            }
+
+            typeParameters ??= Array.Empty<Type>();
+            links.SetOuterTypeParameters(this, typeParameters);
         }
 
         if (typeParameters.Length == 0)
@@ -344,7 +401,7 @@ internal partial class Checker
         if (targetObject.Instantiations is null)
         {
             targetObject.Instantiations = new Dictionary<CacheHashKey, Type>();
-            if (!IsInDistributiveContext(declaration))
+            if (!IsInDistributiveContext(declaration, symbol: null))
             {
                 targetObject.Instantiations[
                     GetTypeInstantiationKey(typeParameters, target.AliasValue, false)] = target;
@@ -354,7 +411,7 @@ internal partial class Checker
         if (!targetObject.Instantiations.TryGetValue(key, out Type? result))
         {
             TypeMapper newMapper = NewTypeMapper(typeParameters, typeArguments);
-            if (singleSignature)
+            if ((target.ObjectFlags() & ObjectFlags.SingleSignatureType) != 0)
             {
                 newMapper = CombineTypeMappers(newMapper, mapper)
                     ?? throw new InvalidOperationException("Combined mapper is null.");
@@ -485,23 +542,172 @@ internal partial class Checker
         return mapped.TypeParameterData;
     }
 
-    /// <summary>Detects distributive conditional contexts without performing name resolution.</summary>
-    private bool IsInDistributiveContext(Node node)
+    /// <summary>Detects distributive conditional contexts without an explicit symbol constraint.</summary>
+    private bool IsInDistributiveContext(Node node) =>
+        IsInDistributiveContext(node, symbol: null);
+
+    /// <summary>Ports upstream <c>getOuterTypeParameters</c> for object instantiation.</summary>
+    private Type[]? GetObjectTypeOuterTypeParameters(Node? node, bool includeThisTypes)
     {
-        for (Node? current = node; current is not null && !IsStatementNode(current); current = current.Parent)
+        for (Node? current = node?.Parent; current is not null; current = current.Parent)
         {
-            if (current.Kind == Kind.ConditionalType)
+            switch (current.Kind)
             {
-                Node? checkType = NodeCasts.AsConditionalTypeNode(current).CheckType;
-                if (IsSimpleIdentifierTypeReference(checkType))
+                case Kind.ClassDeclaration:
+                case Kind.ClassExpression:
+                case Kind.InterfaceDeclaration:
+                case Kind.CallSignature:
+                case Kind.ConstructSignature:
+                case Kind.MethodSignature:
+                case Kind.FunctionType:
+                case Kind.ConstructorType:
+                case Kind.FunctionDeclaration:
+                case Kind.MethodDeclaration:
+                case Kind.FunctionExpression:
+                case Kind.ArrowFunction:
+                case Kind.TypeAliasDeclaration:
+                case Kind.JSTypeAliasDeclaration:
+                case Kind.MappedType:
+                case Kind.ConditionalType:
                 {
-                    throw new InvalidOperationException(
-                        "Distributive object instantiation requires symbol resolution for its check type.");
+                    Type[]? outerTypeParameters =
+                        GetObjectTypeOuterTypeParameters(current, includeThisTypes);
+                    if ((current.Kind is Kind.FunctionExpression or Kind.ArrowFunction ||
+                         AstApi.IsObjectLiteralMethod(current)) &&
+                        IsContextSensitiveFunctionOrObjectLiteralMethod(current))
+                    {
+                        Symbol? symbol = GetSymbolOfDeclaration(current);
+                        Signature? signature = symbol is null
+                            ? null
+                            : GetSignaturesOfType(GetTypeOfSymbol(symbol), SignatureKind.Call) is { Length: > 0 } signatures
+                                ? signatures[0]
+                                : null;
+                        Type[]? signatureTypeParameters = signature?.TypeParameters();
+                        if (signatureTypeParameters is { Length: > 0 })
+                        {
+                            return AppendOuterTypeParameters(outerTypeParameters, signatureTypeParameters);
+                        }
+                    }
+
+                    if (current.Kind == Kind.MappedType)
+                    {
+                        Node parameterNode = NodeCasts.AsMappedTypeNode(current).TypeParameter
+                            ?? throw new InvalidOperationException("MappedTypeNode has no type parameter.");
+                        Symbol parameterSymbol = GetSymbolOfDeclaration(parameterNode)
+                            ?? throw new InvalidOperationException(
+                                "Mapped type parameter is not bound to a symbol.");
+                        return AppendOuterTypeParameter(
+                            outerTypeParameters,
+                            GetDeclaredTypeOfTypeParameter(parameterSymbol));
+                    }
+
+                    if (current.Kind == Kind.ConditionalType)
+                    {
+                        return AppendOuterTypeParameters(
+                            outerTypeParameters,
+                            GetInferTypeParameters(current));
+                    }
+
+                    List<Type>? outerAndOwn = outerTypeParameters is null
+                        ? null
+                        : new List<Type>(outerTypeParameters);
+                    outerAndOwn = AppendTypeParameters(
+                        outerAndOwn,
+                        NodeAccessors.TypeParameters(current));
+                    Type? thisType = null;
+                    if (includeThisTypes &&
+                        current.Kind is Kind.ClassDeclaration or Kind.ClassExpression or Kind.InterfaceDeclaration)
+                    {
+                        Symbol containerSymbol = GetSymbolOfDeclaration(current)
+                            ?? throw new InvalidOperationException(
+                                "Class or interface declaration has no symbol.");
+                        thisType = GetDeclaredTypeOfClassOrInterface(containerSymbol)
+                            .AsInterfaceType()?.ThisTypeData;
+                    }
+
+                    if (thisType is not null)
+                    {
+                        (outerAndOwn ??= new List<Type>()).Add(thisType);
+                    }
+
+                    return outerAndOwn?.ToArray();
                 }
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /// <summary>Appends a type-parameter slice using upstream slice growth semantics.</summary>
+    private static Type[]? AppendOuterTypeParameters(Type[]? outerTypeParameters, Type[]? additional)
+    {
+        if (additional is null || additional.Length == 0)
+        {
+            return outerTypeParameters;
+        }
+
+        if (outerTypeParameters is null || outerTypeParameters.Length == 0)
+        {
+            return (Type[])additional.Clone();
+        }
+
+        var result = new Type[outerTypeParameters.Length + additional.Length];
+        Array.Copy(outerTypeParameters, 0, result, 0, outerTypeParameters.Length);
+        Array.Copy(additional, 0, result, outerTypeParameters.Length, additional.Length);
+        return result;
+    }
+
+    /// <summary>Filters outer type parameters while preserving nil and unchanged-slice identity.</summary>
+    private static Type[]? FilterPossiblyReferencedObjectTypeParameters(
+        Type[]? typeParameters,
+        Func<Type, bool> predicate)
+    {
+        if (typeParameters is null)
+        {
+            return null;
+        }
+
+        int firstRemoved = -1;
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            if (!predicate(typeParameters[index]))
+            {
+                firstRemoved = index;
+                break;
+            }
+        }
+
+        if (firstRemoved < 0)
+        {
+            return typeParameters;
+        }
+
+        int nextKept = firstRemoved + 1;
+        while (nextKept < typeParameters.Length && !predicate(typeParameters[nextKept]))
+        {
+            nextKept++;
+        }
+
+        var filtered = new List<Type>(firstRemoved + typeParameters.Length - nextKept);
+        for (int index = 0; index < firstRemoved; index++)
+        {
+            filtered.Add(typeParameters[index]);
+        }
+
+        if (nextKept < typeParameters.Length)
+        {
+            filtered.Add(typeParameters[nextKept]);
+        }
+
+        for (int index = nextKept + 1; index < typeParameters.Length; index++)
+        {
+            if (predicate(typeParameters[index]))
+            {
+                filtered.Add(typeParameters[index]);
+            }
+        }
+
+        return filtered.ToArray();
     }
 
     private static bool IsSimpleIdentifierTypeReference(Node? node) =>
