@@ -1,13 +1,16 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/checker/checker.go (createNameResolver, getSymbol, getResolvedSymbol,
-// getReferencedValueOrAliasSymbol, symbolReferenced, scope-change links, merged/late-bound
+// getReferencedValueOrAliasSymbol, getCannotFindNameDiagnosticForName,
+// onFailedToResolveSymbol, symbolReferenced, scope-change links, merged/late-bound
 // symbol helpers) and tsc/internal/checker/exports.go (ResolveName).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated identifier resolution and symbol-reference links to C#
 // over the real AST, binder symbols, and checker link stores. Alias and late-bound destinations
 // share the canonical Program/Diagnostics state without duplicate Globals, CompilerOptions,
-// merged-symbol maps, or diagnostics collections. Alias and late-bound destinations remain
-// explicit unsupported boundaries until their checker slices populate the shared links.
+// merged-symbol maps, or diagnostics collections. Missing names retain the upstream
+// specialized hint, suggested-lib, spelling-suggestion, related-information, and JS
+// suggestion ordering. Alias and late-bound destinations remain explicit unsupported
+// boundaries until their checker slices populate the shared links.
 
 using System;
 using TypeScriptCS.Ast;
@@ -245,35 +248,143 @@ internal partial class Checker
         return symbol;
     }
 
-    private static Message GetCannotFindNameDiagnosticForName(Node node)
+    /// <summary>
+    /// Selects the upstream missing-name diagnostic for the identifier and its parent context.
+    /// </summary>
+    private Message GetCannotFindNameDiagnosticForName(Node node)
     {
-        string name = NodeAccessors.Text(node);
-        if (name is "document" or "console" or "$" or "beforeEach" or "describe" or
-            "suite" or "it" or "test" or "process" or "require" or "Buffer" or
-            "module" or "NodeJS" or "Bun" or "Map" or "Set" or "Promise" or
-            "Symbol" or "WeakMap" or "WeakSet" or "Iterator" or "AsyncIterator" or
-            "SharedArrayBuffer" or "Atomics" or "AsyncIterable" or
-            "AsyncIterableIterator" or "AsyncGenerator" or "AsyncGeneratorFunction" or
-            "BigInt" or "Reflect" or "BigInt64Array" or "BigUint64Array" ||
-            (name == "await" && node.Parent?.Kind == Kind.CallExpression))
+        CompilerOptions options = CompilerOptions ??= new CompilerOptions();
+        switch (NodeAccessors.Text(node))
         {
-            throw UnsupportedSymbolFeature("specialized missing-name hint diagnostics");
+            case "document" or "console":
+                return DiagnosticMessages.CannotFindName0DoYouNeedToChangeYourTargetLibraryTryChangingTheLibCompilerOptionToIncludeDom;
+            case "$":
+                return options.UsesWildcardTypes()
+                    ? DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForJQueryTryNpmISaveDevTypesSlashjquery
+                    : DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForJQueryTryNpmISaveDevTypesSlashjqueryAndThenAddJqueryToTheTypesFieldInYourTsconfig;
+            case "beforeEach" or "describe" or "suite" or "it" or "test":
+                return options.UsesWildcardTypes()
+                    ? DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForATestRunnerTryNpmISaveDevTypesSlashjestOrNpmISaveDevTypesSlashmocha
+                    : DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForATestRunnerTryNpmISaveDevTypesSlashjestOrNpmISaveDevTypesSlashmochaAndThenAddJestOrMochaToTheTypesFieldInYourTsconfig;
+            case "process" or "require" or "Buffer" or "module" or "NodeJS":
+                return options.UsesWildcardTypes()
+                    ? DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForNodeTryNpmISaveDevTypesSlashnode
+                    : DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForNodeTryNpmISaveDevTypesSlashnodeAndThenAddNodeToTheTypesFieldInYourTsconfig;
+            case "Bun":
+                return options.UsesWildcardTypes()
+                    ? DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForBunTryNpmISaveDevTypesSlashbun
+                    : DiagnosticMessages.CannotFindName0DoYouNeedToInstallTypeDefinitionsForBunTryNpmISaveDevTypesSlashbunAndThenAddBunToTheTypesFieldInYourTsconfig;
+            case "Map" or "Set" or "Promise" or "Symbol" or "WeakMap" or "WeakSet" or
+                "Iterator" or "AsyncIterator" or "SharedArrayBuffer" or "Atomics" or
+                "AsyncIterable" or "AsyncIterableIterator" or "AsyncGenerator" or
+                "AsyncGeneratorFunction" or "BigInt" or "Reflect" or "BigInt64Array" or
+                "BigUint64Array":
+                return DiagnosticMessages.CannotFindName0DoYouNeedToChangeYourTargetLibraryTryChangingTheLibCompilerOptionTo1OrLater;
+            case "await":
+                if (node.Parent?.Kind == Kind.CallExpression)
+                {
+                    return DiagnosticMessages.CannotFindName0DidYouMeanToWriteThisInAnAsyncFunction;
+                }
+
+                break;
+        }
+
+        if (node.Parent?.Kind == Kind.ShorthandPropertyAssignment)
+        {
+            return DiagnosticMessages.NoValueExistsInScopeForTheShorthandProperty0EitherDeclareOneOrProvideAnInitializer;
         }
 
         return DiagnosticMessages.CannotFindName0;
     }
 
+    /// <summary>
+    /// Reports an unresolved name using the upstream missing-lib, spelling-suggestion,
+    /// related-information, and unchecked-JavaScript suggestion pipeline.
+    /// </summary>
     private void OnFailedToResolveSymbol(
         Node? location,
         string name,
         SymbolFlags meaning,
         Message message)
     {
-        _ = meaning;
-        if (location is not null)
+        if (IsConstTypeReferenceName(location))
         {
-            Error(location, message, name);
+            return;
         }
+
+        if (location is not null && location.Parent?.Kind == Kind.JSDocLink)
+        {
+            return;
+        }
+
+        string declarationName = name;
+        if (location is not null &&
+            AstApi.IsIdentifier(location) &&
+            NodeAccessors.Text(location) == name)
+        {
+            declarationName = BinderApi.DeclarationNameToString(location);
+        }
+
+        // Missing library hints take precedence over lexical spelling suggestions.
+        string suggestedLib = GetSuggestedLibForNonExistentName(name);
+        if (suggestedLib.Length != 0)
+        {
+            _ = Error(location, message, declarationName, suggestedLib);
+            return;
+        }
+
+        Symbol? suggestion = GetSuggestedSymbolForNonexistentSymbol(location, name, meaning);
+        if (suggestion is not null &&
+            !(suggestion.ValueDeclaration() is { } suggestedDeclaration &&
+              AstApi.IsAmbientModule(suggestedDeclaration) &&
+              AstApi.IsGlobalScopeAugmentation(suggestedDeclaration)))
+        {
+            string suggestionName = GetSymbolNameForSuggestion(suggestion);
+            bool isUncheckedJS = IsUncheckedJSSuggestion(location, suggestion, excludeClasses: false);
+            Message diagnosticMessage = meaning == SymbolFlags.Namespace
+                ? DiagnosticMessages.CannotFindNamespace0DidYouMean1
+                : isUncheckedJS
+                    ? DiagnosticMessages.CouldNotFindName0DidYouMean1
+                    : DiagnosticMessages.CannotFindName0DidYouMean1;
+            Diagnostic diagnostic = NewDiagnosticForNode(
+                location,
+                diagnosticMessage,
+                declarationName,
+                suggestionName);
+            if (suggestion.ValueDeclaration() is { } valueDeclaration)
+            {
+                diagnostic.AddRelatedInfo(NewDiagnosticForNode(
+                    valueDeclaration,
+                    DiagnosticMessages.X0IsDeclaredHere,
+                    suggestionName));
+            }
+
+            AddErrorOrSuggestion(!isUncheckedJS, diagnostic);
+            return;
+        }
+
+        _ = Error(location, message, declarationName);
+    }
+
+    private static bool IsConstTypeReferenceName(Node? node)
+    {
+        if (node is null || !AstApi.IsIdentifier(node) || node.Parent is not { } typeReference)
+        {
+            return false;
+        }
+
+        if (!AstApi.IsTypeReferenceNode(typeReference) ||
+            typeReference.Parent is not { } assertion ||
+            assertion.Kind is not (Kind.AsExpression or Kind.TypeAssertionExpression))
+        {
+            return false;
+        }
+
+        var reference = (TypeReferenceNode)typeReference;
+        return (reference.TypeArguments?.Nodes?.Length ?? 0) == 0 &&
+            reference.TypeName is { } typeName &&
+            AstApi.IsIdentifier(typeName) &&
+            NodeAccessors.Text(typeName) == "const";
     }
 
     private enum AccessKind

@@ -14,6 +14,23 @@ reference links, resolved-symbol caching, and scope-change caches. The Go oracle
 compiled as a temporary overlay of the read-only upstream binder package; no upstream
 files are modified.
 
+The original 375 binder observations are retained. A second oracle builds the real Go
+`compiler.Program` in memory for 24 single-file diagnostic fixtures and emits 227
+observations (status, code, category, UTF-8 byte range, formatted message, and related
+information). The C# side runs `SourceChecker.CheckSourceFile` under the same `noLib`,
+strict, ES2022, ESNext, bundler, empty-types configuration. The cases cover unresolved
+callees and non-call identifiers, `undefined` suggestions without a library, nearest
+block-scope selection, declaration-order tie-breaking, primitive built-in suggestions,
+type-name suggestions, related `2728` diagnostics, source escape preservation, Unicode
+code-point/byte-length behavior, shorthand/`await` hints, target-library hints, and the
+`JSON` feature-map edge case that intentionally keeps the `2304` message text.
+
+Additional semantic checks cover wildcard-types missing-definition hints, unchecked and
+checked JavaScript error versus suggestion routing, and spelling suggestions whose
+candidate is an imported alias resolved through the checker's shared `ProgramGraph`.
+The alias project tests only add a shared two-file fixture; the existing alias cache
+assertions remain intact.
+
 `Checker.CreateNameResolver` shares the canonical Program compiler options, global
 table, special symbols, merged-symbol lookup, and Diagnostics collection with the
 rest of the checker; this verifier and `checksymbols`/`checktypenodes` therefore

@@ -1,6 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/binder/nameresolver.go,
-// checker/checker.go, checker/exports.go, parser/parser.go, and binder/binder.go.
+// checker/checker.go, checker/exports.go, parser/parser.go, binder/binder.go, and
+// compiler/program.go.
 // Apache-2.0 modifications: offline differential verifier for the TypeScriptCS
 // Checker/NameResolution slice using real parsed and bound files and a temporary
 // Go overlay of the read-only upstream binder package.
@@ -15,9 +16,11 @@ using TypeScriptCS.Checker;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Public.Checking;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs.OsVfs;
 using AstApi = TypeScriptCS.Ast.Ast;
+using Diagnostic = TypeScriptCS.Ast.Diagnostic;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 
@@ -45,6 +48,10 @@ internal static class Program
         bool VerbatimModuleSyntax,
         Tristate UseDefineForClassFields);
 
+    private readonly record struct DiagnosticFixture(string Id, string Source);
+
+    private const string DiagnosticMarker = "__DIAGNOSTICS__";
+
     private const string GlobalsSource =
         "declare var globalValue: number; declare function globalFunction(): void; " +
         "declare type GlobalType = string; declare namespace GlobalNamespace { export const member: number; }";
@@ -57,8 +64,21 @@ internal static class Program
             string upstreamInternal = ResolveUpstreamInternal(args);
             List<string> expected = BuildExpected();
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
-            Compare(expected, actual);
+            int markerIndex = actual.IndexOf(DiagnosticMarker);
+            if (markerIndex < 0 || actual.GetRange(markerIndex + 1, actual.Count - markerIndex - 1).Contains(DiagnosticMarker))
+            {
+                throw new InvalidDataException("Go oracle did not emit exactly one diagnostic-section marker.");
+            }
+
+            Compare(expected, actual.GetRange(0, markerIndex));
+            List<string> expectedDiagnostics = BuildExpectedDiagnostics();
+            List<string> actualDiagnostics = actual.GetRange(
+                markerIndex + 1,
+                actual.Count - markerIndex - 1);
+            Compare(expectedDiagnostics, actualDiagnostics);
+            VerifyRequiredSuggestionDiagnostics(expectedDiagnostics);
             int semanticChecks = VerifyWrapperAndUnsupportedBoundary();
+            semanticChecks += VerifySuggestionRuntimeBranches();
 
             Console.WriteLine(
                 $"PASS checker name resolution: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -66,7 +86,11 @@ internal static class Program
                 "function-scoped variables, modules/namespaces, enums, classes, conditional infer, " +
                 "decorators, export specifiers, JavaScript require fallback, deferred contexts, " +
                 "reference links, and scope-change caches; " +
-                $"{semanticChecks.ToString(CultureInfo.InvariantCulture)} wrapper, alias-integration, and explicit-boundary checks passed.");
+                $"{expectedDiagnostics.Count.ToString(CultureInfo.InvariantCulture)} diagnostic " +
+                "observations cover missing-name hints, noLib spelling suggestions, related information, " +
+                "scope-nearest candidates, tie-breaking, and primitive built-in suggestions; " +
+                $"{semanticChecks.ToString(CultureInfo.InvariantCulture)} wrapper, alias-integration, wildcard-hint, " +
+                "JavaScript-suggestion, and explicit-boundary checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -308,6 +332,223 @@ internal static class Program
             Q("C", 1, "C", valueMeaning, true, false, true, false)));
 
         return fixtures;
+    }
+
+    private static List<DiagnosticFixture> DiagnosticFixtures()
+    {
+        return
+        [
+            new(
+                "callee-no-lib",
+                "const result: number = notDefined(1);\n"),
+            new(
+                "identifier-no-lib",
+                "const result: number = notDefined;\n"),
+            new(
+                "fallback-no-suggestion",
+                "zzzzzzzzz;\n"),
+            new(
+                "local-spelling-related",
+                "const declaredValue = 1;\ndeclaredValu;\n"),
+            new(
+                "tie-break-declaration-order",
+                "const abcdef = 1;\nconst abcd = 2;\nabcde;\n"),
+            new(
+                "nearest-block-scope",
+                "const abcde = 1;\n{\n  const abzdx = 2;\n  abcdx;\n}\n"),
+            new(
+                "primitive-builtin-string",
+                "const String = 1;\nlet value: strng = 1;\n"),
+            new(
+                "missing-lib-promise",
+                "Promise;\n"),
+            new(
+                "missing-lib-console",
+                "console;\n"),
+            new(
+                "missing-lib-json-edge",
+                "JSON;\n"),
+            new(
+                "missing-lib-jquery",
+                "$;\n"),
+            new(
+                "missing-lib-test-runner",
+                "describe;\n"),
+            new(
+                "missing-lib-node",
+                "process;\n"),
+            new(
+                "missing-lib-bun",
+                "Bun;\n"),
+            new(
+                "missing-lib-bigint",
+                "BigInt;\n"),
+            new(
+                "type-spelling",
+                "type MissingType = number;\nlet value: MissingTyp = 1;\n"),
+            new(
+                "shorthand-no-value",
+                "({ missing });\n"),
+            new(
+                "await-call",
+                "await();\n"),
+            new(
+                "unicode-utf8",
+                "const cafex = 1;\ncaf\u00E9x;\n"),
+            new(
+                "unicode-short-fold",
+                "const \u00E9 = 1;\n\u00C9;\n"),
+            new(
+                "unicode-short-fold-sigma",
+                "const \u03C3 = 1;\n\u03C2;\n"),
+            new(
+                "unicode-short-nonfold",
+                "const \u0131 = 1;\ni;\n"),
+            new(
+                "escaped-spelling",
+                "const declared = 1;\ndecl\\u0061redX;\n"),
+            new(
+                "escaped-suggestion",
+                "const decl\\u0061red = 1;\ndeclaredX;\n"),
+        ];
+    }
+
+    private static List<string> BuildExpectedDiagnostics()
+    {
+        var lines = new List<string>();
+        foreach (DiagnosticFixture fixture in DiagnosticFixtures())
+        {
+            SourceCheckResult result = SourceChecker.CheckSourceFile(
+                fixture.Source,
+                "/__checknames__/src/main.ts",
+                ScriptKind.TS);
+            if (result.HasUnsupportedFeatures || result.HasSyntaxErrors)
+            {
+                string detail = result.Diagnostics.Count == 0
+                    ? result.Status.ToString()
+                    : result.Diagnostics[^1].Message;
+                throw new InvalidDataException(
+                    $"Diagnostic fixture '{fixture.Id}' did not complete semantic checking: {detail}");
+            }
+
+            string prefix = "diag." + fixture.Id;
+            string status = result.Succeeded ? "success" : "semantic";
+            lines.Add(prefix + ".status\t" + status);
+            lines.Add(prefix + ".count\t" + result.Diagnostics.Count.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < result.Diagnostics.Count; index++)
+            {
+                SourceCheckDiagnostic diagnostic = result.Diagnostics[index];
+                if (diagnostic.Code is not { } code)
+                {
+                    throw new InvalidDataException(
+                        $"Diagnostic fixture '{fixture.Id}' emitted an unsupported diagnostic entry.");
+                }
+
+                string itemPrefix = prefix + "." + index.ToString(CultureInfo.InvariantCulture);
+                lines.Add(itemPrefix + ".code\t" + code.ToString(CultureInfo.InvariantCulture));
+                lines.Add(itemPrefix + ".category\t" + ((int)diagnostic.Category).ToString(CultureInfo.InvariantCulture));
+                lines.Add(itemPrefix + ".pos\t" + diagnostic.Range.Pos.ToString(CultureInfo.InvariantCulture));
+                lines.Add(itemPrefix + ".end\t" + diagnostic.Range.End.ToString(CultureInfo.InvariantCulture));
+                lines.Add(itemPrefix + ".message\t" + EncodeDiagnosticText(diagnostic.Message));
+                lines.Add(itemPrefix + ".related.count\t" + diagnostic.RelatedInformation.Count.ToString(CultureInfo.InvariantCulture));
+                for (int relatedIndex = 0; relatedIndex < diagnostic.RelatedInformation.Count; relatedIndex++)
+                {
+                    SourceCheckDiagnostic related = diagnostic.RelatedInformation[relatedIndex];
+                    if (related.Code is not { } relatedCode)
+                    {
+                        throw new InvalidDataException(
+                            $"Diagnostic fixture '{fixture.Id}' emitted unsupported related information.");
+                    }
+
+                    string relatedPrefix = itemPrefix + ".related." + relatedIndex.ToString(CultureInfo.InvariantCulture);
+                    lines.Add(relatedPrefix + ".code\t" + relatedCode.ToString(CultureInfo.InvariantCulture));
+                    lines.Add(relatedPrefix + ".category\t" + ((int)related.Category).ToString(CultureInfo.InvariantCulture));
+                    lines.Add(relatedPrefix + ".pos\t" + related.Range.Pos.ToString(CultureInfo.InvariantCulture));
+                    lines.Add(relatedPrefix + ".end\t" + related.Range.End.ToString(CultureInfo.InvariantCulture));
+                    lines.Add(relatedPrefix + ".message\t" + EncodeDiagnosticText(related.Message));
+                }
+            }
+        }
+
+        return lines;
+    }
+
+    private static void VerifyRequiredSuggestionDiagnostics(IReadOnlyList<string> lines)
+    {
+        RequireLine(lines, "diag.callee-no-lib.0.code", "2552");
+        RequireLine(lines, "diag.identifier-no-lib.0.code", "2552");
+        RequireLine(lines, "diag.local-spelling-related.0.code", "2552");
+        RequireLine(lines, "diag.local-spelling-related.0.related.count", "1");
+        RequireLine(lines, "diag.local-spelling-related.0.related.0.code", "2728");
+        RequireLine(lines, "diag.tie-break-declaration-order.0.code", "2552");
+        RequireLine(
+            lines,
+            "diag.tie-break-declaration-order.0.message",
+            "Cannot find name 'abcde'. Did you mean 'abcdef'?");
+        RequireLine(lines, "diag.nearest-block-scope.0.code", "2552");
+        RequireLine(
+            lines,
+            "diag.nearest-block-scope.0.message",
+            "Cannot find name 'abcdx'. Did you mean 'abzdx'?");
+        RequireLine(lines, "diag.primitive-builtin-string.0.code", "2552");
+        RequireLine(
+            lines,
+            "diag.primitive-builtin-string.0.message",
+            "Cannot find name 'strng'. Did you mean 'string'?");
+        RequireLine(lines, "diag.missing-lib-promise.0.code", "2583");
+        RequireLine(lines, "diag.missing-lib-console.0.code", "2584");
+        RequireLine(lines, "diag.missing-lib-json-edge.0.code", "2304");
+        RequireLine(lines, "diag.missing-lib-jquery.0.code", "2592");
+        RequireLine(lines, "diag.missing-lib-test-runner.0.code", "2593");
+        RequireLine(lines, "diag.missing-lib-node.0.code", "2591");
+        RequireLine(lines, "diag.missing-lib-bun.0.code", "2868");
+        RequireLine(lines, "diag.missing-lib-bigint.0.code", "2583");
+        RequireLine(lines, "diag.type-spelling.0.code", "2552");
+        RequireLine(lines, "diag.shorthand-no-value.0.code", "18004");
+        RequireLine(lines, "diag.await-call.0.code", "2311");
+        RequireLine(lines, "diag.unicode-utf8.0.code", "2552");
+        RequireLine(
+            lines,
+            "diag.unicode-utf8.0.message",
+            "Cannot find name 'caf~C3~A9x'. Did you mean 'cafex'?");
+        RequireLine(lines, "diag.unicode-short-fold.0.code", "2552");
+        RequireLine(lines, "diag.unicode-short-fold-sigma.0.code", "2304");
+        RequireLine(lines, "diag.unicode-short-nonfold.0.code", "2304");
+        RequireLine(lines, "diag.escaped-spelling.0.code", "2552");
+        RequireLine(lines, "diag.escaped-suggestion.0.code", "2552");
+        RequireLine(
+            lines,
+            "diag.escaped-suggestion.0.message",
+            "Cannot find name 'declaredX'. Did you mean 'decl\\u0061red'?");
+    }
+
+    private static void RequireLine(IReadOnlyList<string> lines, string key, string expected)
+    {
+        string? found = lines.FirstOrDefault(line => line.StartsWith(key + "\t", StringComparison.Ordinal));
+        if (!string.Equals(found, key + "\t" + expected, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                $"Required diagnostic observation '{key}' was '{found ?? "<missing>"}', expected '{expected}'.\n" +
+                string.Join('\n', lines));
+        }
+    }
+
+    private static string EncodeDiagnosticText(string value)
+    {
+        var builder = new StringBuilder();
+        foreach (byte item in Encoding.UTF8.GetBytes(value))
+        {
+            if (item >= 0x20 && item <= 0x7E && item != (byte)'~')
+            {
+                builder.Append((char)item);
+            }
+            else
+            {
+                builder.Append('~').Append(item.ToString("X2", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return builder.ToString();
     }
 
     private static List<string> BuildExpected()
@@ -654,7 +895,7 @@ internal static class Program
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.WriteAllText(
                 Path.Combine(aliasRoot, "main.ts"),
-                "import { value as renamed } from \"./mod\";\nrenamed;\n",
+                "import { value as renamed, value as renamedVal } from \"./mod\";\nrenamed;\nrenamedValu;\n",
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
             RootedDirectoryPath rootDirectory = TsPathHelpers.RootedDirectoryPathFromAbsolute(aliasRoot);
@@ -691,13 +932,125 @@ internal static class Program
                 throw new InvalidDataException(
                     "ResolveName did not integrate with the mainline AliasResolution caches and target.");
             }
+
+            var fullChecker = Checker.NewChecker(new TypeScriptCS.Checker.Program(graph));
+            SourceFile fullMainFile = fullChecker.Files
+                .First(static file => file.FileName.AsString().Replace('\\', '/')
+                    .EndsWith("/main.ts", StringComparison.OrdinalIgnoreCase));
+            Node aliasTypo = FindIdentifier(fullMainFile.AsNode(), "renamedValu", 0);
+            _ = fullChecker.GetResolvedSymbol(aliasTypo);
+            Diagnostic aliasDiagnostic = RequireDiagnostic(
+                fullChecker.Diagnostics.GetDiagnosticsForFile(fullMainFile) ?? [],
+                2552,
+                Category.Error);
+            if (!aliasDiagnostic.ToString().Contains("'renamedVal'", StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Imported alias spelling suggestion did not resolve through the shared ProgramGraph target.");
+            }
         }
         finally
         {
             Directory.Delete(aliasRoot, recursive: true);
         }
 
-        return 4;
+        return 5;
+    }
+
+    private static int VerifySuggestionRuntimeBranches()
+    {
+        int checks = 0;
+        (string Name, int Code)[] wildcardHints =
+        [
+            ("$", 2581),
+            ("describe", 2582),
+            ("process", 2580),
+            ("Bun", 2867),
+        ];
+        foreach ((string name, int code) in wildcardHints)
+        {
+            SourceFile file = ParseAndBind("/oracle/wildcard.ts", name + ";", ScriptKind.TS);
+            Node usage = FindIdentifier(file.AsNode(), name, 0);
+            var checker = new Checker
+            {
+                CompilerOptions = new CompilerOptions
+                {
+                    Types = ["*"],
+                },
+            };
+            _ = checker.GetResolvedSymbol(usage);
+            RequireDiagnostic(checker.Diagnostics.GetDiagnostics(), code, Category.Error);
+            checks++;
+        }
+
+        const string jsSource = "const declaredValue = 1;\ndeclaredValu;\n";
+        SourceFile jsFile = ParseAndBind("/oracle/unchecked.js", jsSource, ScriptKind.JS);
+        Node jsUsage = FindIdentifier(jsFile.AsNode(), "declaredValu", 0);
+        var uncheckedChecker = new Checker
+        {
+            CompilerOptions = new CompilerOptions(),
+        };
+        SeedGlobals(uncheckedChecker.Globals, jsFile);
+        _ = uncheckedChecker.GetResolvedSymbol(jsUsage);
+        if (uncheckedChecker.Diagnostics.GetDiagnostics().Length != 0)
+        {
+            throw new InvalidDataException(
+                "Unchecked JavaScript spelling suggestions must not be emitted as errors.");
+        }
+
+        Diagnostic[] suggestions = uncheckedChecker.SuggestionDiagnostics.GetDiagnostics();
+        Diagnostic suggestion = RequireDiagnostic(suggestions, 2570, Category.Suggestion);
+        Diagnostic[]? related = suggestion.RelatedInformation();
+        if (related is not { Length: 1 } || related[0].Code() != 2728)
+        {
+            throw new InvalidDataException(
+                "Unchecked JavaScript spelling suggestion did not retain declared-here related information.");
+        }
+
+        checks++;
+
+        SourceFile checkedJsFile = ParseAndBind("/oracle/checked.js", jsSource, ScriptKind.JS);
+        Node checkedUsage = FindIdentifier(checkedJsFile.AsNode(), "declaredValu", 0);
+        var checkedChecker = new Checker
+        {
+            CompilerOptions = new CompilerOptions
+            {
+                CheckJs = Tristate.TSTrue,
+            },
+        };
+        SeedGlobals(checkedChecker.Globals, checkedJsFile);
+        _ = checkedChecker.GetResolvedSymbol(checkedUsage);
+        RequireDiagnostic(checkedChecker.Diagnostics.GetDiagnostics(), 2552, Category.Error);
+        if (checkedChecker.SuggestionDiagnostics.GetDiagnostics().Length != 0)
+        {
+            throw new InvalidDataException(
+                "Checked JavaScript spelling suggestions must be emitted as errors.");
+        }
+
+        checks++;
+        return checks;
+    }
+
+    private static Diagnostic RequireDiagnostic(
+        Diagnostic[] diagnostics,
+        int expectedCode,
+        Category expectedCategory)
+    {
+        if (diagnostics.Length != 1 ||
+            diagnostics[0].Code() != expectedCode ||
+            diagnostics[0].Category() != expectedCategory)
+        {
+            string observed = string.Join(
+                ", ",
+                diagnostics.Select(static diagnostic =>
+                    diagnostic.Code().ToString(CultureInfo.InvariantCulture) + "/" +
+                    diagnostic.Category().ToString()));
+            throw new InvalidDataException(
+                $"Expected one {expectedCategory.ToString()} diagnostic {expectedCode.ToString(CultureInfo.InvariantCulture)}, " +
+                $"observed [{observed}].");
+        }
+
+        return diagnostics[0];
     }
 
     private static string ResolveUpstreamInternal(string[] args)
@@ -745,6 +1098,7 @@ internal static class Program
             ?? throw new InvalidDataException("Upstream internal directory has no parent.");
         string goSumPath = Path.Combine(upstreamRoot, "go.sum");
         string hookPath = Path.Combine(AppContext.BaseDirectory, "oracle_hook.go");
+        string diagnosticsProbePath = Path.Combine(AppContext.BaseDirectory, "diagnostics_probe.go");
         if (!File.Exists(goSumPath))
         {
             throw new FileNotFoundException("Upstream go.sum was not found.", goSumPath);
@@ -753,6 +1107,13 @@ internal static class Program
         if (!File.Exists(hookPath))
         {
             throw new FileNotFoundException("Oracle hook source was not found.", hookPath);
+        }
+
+        if (!File.Exists(diagnosticsProbePath))
+        {
+            throw new FileNotFoundException(
+                "Diagnostic oracle probe source was not found.",
+                diagnosticsProbePath);
         }
 
         string tempDirectory = Path.Combine(
@@ -765,6 +1126,7 @@ internal static class Program
             Directory.CreateDirectory(overlayDirectory);
             string tempHookPath = Path.Combine(overlayDirectory, "oracle_hook.go");
             File.Copy(hookPath, tempHookPath);
+            File.Copy(diagnosticsProbePath, Path.Combine(tempDirectory, "diagnostics_probe.go"));
             File.Copy(goSumPath, Path.Combine(tempDirectory, "go.sum"));
             await File.WriteAllTextAsync(
                 Path.Combine(tempDirectory, "go.mod"),
@@ -773,6 +1135,16 @@ internal static class Program
             await File.WriteAllTextAsync(
                 Path.Combine(tempDirectory, "main.go"),
                 BuildOracleMain(),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            await File.WriteAllTextAsync(
+                Path.Combine(tempDirectory, "diagnostics.json"),
+                JsonSerializer.Serialize(
+                    DiagnosticFixtures().Select(static fixture => new
+                    {
+                        id = fixture.Id,
+                        source = fixture.Source,
+                    }),
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             string virtualPath = Path.Combine(upstreamInternal, "binder", "zz_tscs_checknames_oracle.go")
                 .Replace('\\', '/');
@@ -829,6 +1201,10 @@ internal static class Program
         "func main() {\n" +
         "\tw := bufio.NewWriter(os.Stdout)\n" +
         "\tfor _, line := range binder.RunTSCSCheckNamesOracle() {\n" +
+        "\t\tfmt.Fprintln(w, line)\n" +
+        "\t}\n" +
+        "\tfmt.Fprintln(w, \"" + DiagnosticMarker + "\")\n" +
+        "\tfor _, line := range runTSDiagnosticOracle(\"diagnostics.json\") {\n" +
         "\t\tfmt.Fprintln(w, line)\n" +
         "\t}\n" +
         "\tif err := w.Flush(); err != nil {\n" +

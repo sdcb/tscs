@@ -11,11 +11,18 @@
     "ast/utilities.go",
     "binder/binder.go",
     "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/nodebuilderimpl.go",
+    "checker/printer.go",
+    "checker/utilities.go",
+    "compiler/program.go",
     "core/compileroptions.go",
+    "core/core.go",
     "core/tristate.go",
     "diagnostics/diagnostics.go",
     "parser/parser.go",
-    "parser/utilities.go"
+    "parser/utilities.go",
+    "vfs/vfstest/vfstest.go"
   ],
   "needsGo": true,
   "supportsAot": false

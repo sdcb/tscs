@@ -16,6 +16,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <None Include="oracle_hook.go" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="diagnostics_probe.go" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
   </ItemGroup>
 </Project>
