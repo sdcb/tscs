@@ -19,5 +19,14 @@ array and tuple patterns, holes, defaults, nested patterns, rest elements, empty
 rest-only patterns, object shorthand and renamed properties, literal and numeric
 keys, dynamic computed identifier keys, type-literal object annotations, object rest
 types, `noUncheckedIndexedAccess`, `AssignBindingElementTypes`, and the
-`CheckVariableBinding` integration entry. A final set of checks requires explicit
+`CheckVariableBinding` integration entry. It also drives the real
+`CheckVariableDeclaration` entry for declared and unannotated object, array, nested,
+defaulted, rest, and multi-line realistic declarations, comparing every binding
+element symbol type and checker allocation count against Go. Diagnostic entry
+checks cover tuple type mismatches, defaulted-element mismatches, and UTF-8 byte
+ranges after non-ASCII source text. A final set of checks requires explicit
 `NotSupportedException` failures for boundaries owned by later slices.
+
+Structured object-to-object relation diagnostics still depend on shared
+`Checker/Relations` and `Checker/TypeDisplay` slices; the verifier therefore keeps
+its diagnostic comparisons on the tuple/relation forms those slices support.

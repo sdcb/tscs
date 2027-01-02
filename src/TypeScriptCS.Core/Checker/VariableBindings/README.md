@@ -14,6 +14,12 @@ partial `Checker` also exposes the upstream-named helpers `CheckBindingElement`,
 `GetTypeFromBindingPattern`, `GetTypeFromObjectBindingPattern`,
 `GetTypeFromArrayBindingPattern`, and `GetTypeFromBindingElement`.
 
+`Checker/Declarations` now routes real binding-pattern `VariableDeclaration` nodes
+through `CheckVariableLikeDeclarationForBindings` after its upstream grammar check.
+This is the same ordered path used by `CheckVariableBinding`: decorators, type-node
+checking, recursive binding-element checks, whole-pattern initializer checking, and
+assignment failures delivered through `TypeAssignabilityFailureSink`.
+
 The port reuses `Checker/TypeNodes` for explicit tuple and array annotations,
 `Checker/ObjectTypes` for property and index lookup, `Checker/Types` for tuple and
 union identities and caches, and `Checker/Declarations` for declaration initializer
@@ -26,11 +32,17 @@ rest elements, out-of-bounds access, and empty/rest-only patterns), object patte
 literal and identifier keys, nested patterns, simple property type-literal
 annotations, and non-generic object rest), and contextual binding
 types for defaulted destructuring parameters at the helper level.
+Object destructuring resolves flow types through synthetic `parent["property"]`
+element-access nodes at the upstream position, and binding-local type-fact
+evaluation covers the object and union branches needed by strict-null destructuring
+without duplicating the shared primitive-facts implementation. Array-like parents
+without a numeric index signature fall back to `any`, matching the outer upstream
+`checkIteratedTypeOrElementType` contract.
 
 The slice intentionally fails with `NotSupportedException` for unported behavior:
-arbitrary initializer expressions, parameter binding patterns, generic, mapped, or
+parameter binding patterns, generic, mapped, or
 multi-constituent union object rest types, iterable protocols outside arrays/tuples,
-control-flow narrowing through synthetic destructuring accesses, private or
-non-public property accessibility, non-public rest diagnostics, union computed keys,
-and unported diagnostics. These boundaries avoid placeholder results and can be
-replaced as the owning checker slices land.
+private or non-public property accessibility, non-public rest diagnostics, union
+computed keys, implicit-any reporting, non-object rest diagnostics, and unported
+diagnostics or expression forms. These boundaries avoid placeholder results and
+can be replaced as the owning checker slices land.

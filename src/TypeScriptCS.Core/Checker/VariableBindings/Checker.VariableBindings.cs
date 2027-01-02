@@ -8,10 +8,12 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports variable destructuring and binding-element type
 // analysis to C# over the shared Checker/ObjectTypes, TypeNodes, Types, and
-// Declarations slices. Array/tuple destructuring is supported first, followed by
-// object properties, defaulted elements, and object rest types. Expression
-// checking, diagnostics, control-flow narrowing, parameters, generic Omit-based
-// rest types, and other unported checker services fail explicitly.
+// Declarations slices. Binding-pattern variable declarations enter through the
+// shared declaration path; array/tuple and object destructuring reuse supported
+// expression checking and synthetic destructuring flow references, with assignment
+// failures delivered through the declaration sink. Parameter binding patterns,
+// implicit-any diagnostics, generic Omit-based rest types, and other unported
+// checker services fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -33,6 +35,7 @@ internal partial class Checker
 
     private readonly List<Node> _contextualBindingPatterns = new();
     private readonly Dictionary<Type, Node> _patternForType = new();
+    private NodeFactory? _bindingFactory;
     private SymbolLinkStore<MappedSymbolLinks> MappedSymbolLinksForBindings;
 
     /// <summary>Gets the active contextual binding-pattern depth after a completed call.</summary>
@@ -387,7 +390,9 @@ internal partial class Checker
         }
         else if (StrictNullChecks &&
                  NodeAccessors.Initializer(patternParent) is { } patternInitializer &&
-                 !HasTypeFacts(GetTypeOfInitializer(patternInitializer), TypeFacts.EQUndefined))
+                 !HasTypeFactsForBinding(
+                     GetTypeOfInitializer(patternInitializer),
+                     TypeFacts.EQUndefined))
         {
             parentType = FilterBindingType(
                 parentType,
@@ -517,7 +522,7 @@ internal partial class Checker
         if (NodeAccessors.Type(AstApi.WalkUpBindingElementsAndPatterns(declaration)) is not null)
         {
             if (StrictNullChecks &&
-                !HasTypeFacts(
+                !HasTypeFactsForBinding(
                     CheckDeclarationInitializer(declaration, CheckMode.Normal),
                     TypeFacts.IsUndefined))
             {
@@ -993,6 +998,83 @@ internal partial class Checker
         }
 
         return nonNullType;
+    }
+
+    /// <summary>
+    /// Evaluates the object and union branches of upstream <c>getTypeFactsWorker</c>
+    /// that can be reached while checking binding initializers. Primitive and other
+    /// non-object cases retain the shared Checker/Expressions implementation.
+    /// </summary>
+    private bool HasTypeFactsForBinding(Type type, TypeFacts mask) =>
+        GetTypeFactsForBinding(type, mask) != 0;
+
+    private TypeFacts GetTypeFactsForBinding(Type type, TypeFacts mask)
+    {
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.Union) != 0)
+        {
+            TypeFacts facts = TypeFacts.None;
+            foreach (Type constituent in type.Types() ?? [])
+            {
+                facts |= GetTypeFactsForBinding(constituent, mask);
+            }
+
+            return facts & mask;
+        }
+
+        if ((flags & TypeFlags.Object) == 0)
+        {
+            return GetTypeFacts(type, mask);
+        }
+
+        TypeFacts possibleFacts = StrictNullChecks
+            ? TypeFacts.EmptyObjectStrictFacts |
+              TypeFacts.FunctionStrictFacts |
+              TypeFacts.ObjectStrictFacts
+            : TypeFacts.EmptyObjectFacts |
+              TypeFacts.FunctionFacts |
+              TypeFacts.ObjectFacts;
+        if ((mask & possibleFacts) == 0)
+        {
+            return TypeFacts.None;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
+            IsEmptyObjectTypeForRelation(type))
+        {
+            return (StrictNullChecks
+                ? TypeFacts.EmptyObjectStrictFacts
+                : TypeFacts.EmptyObjectFacts) & mask;
+        }
+
+        if (IsFunctionObjectTypeForBinding(type))
+        {
+            return (StrictNullChecks
+                ? TypeFacts.FunctionStrictFacts
+                : TypeFacts.FunctionFacts) & mask;
+        }
+
+        return (StrictNullChecks
+            ? TypeFacts.ObjectStrictFacts
+            : TypeFacts.ObjectFacts) & mask;
+    }
+
+    /// <summary>Ports upstream <c>isFunctionObjectType</c> for binding facts.</summary>
+    private bool IsFunctionObjectTypeForBinding(Type type)
+    {
+        if ((type.ObjectFlags() & ObjectFlags.EvolvingArray) != 0)
+        {
+            return false;
+        }
+
+        if ((GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) != 0)
+        {
+            return true;
+        }
+
+        return GetPropertyOfType(type, "bind") is not null &&
+            GlobalFunctionType is not null &&
+            IsTypeSubtypeOf(type, GlobalFunctionType);
     }
 
     /// <summary>

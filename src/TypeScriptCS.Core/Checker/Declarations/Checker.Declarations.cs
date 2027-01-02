@@ -23,8 +23,10 @@
 // MappedTypes implementations in upstream order.
 // Initializer assignment failures are surfaced through a sink for the later checker
 // diagnostics slice; deprecation suggestions use the shared suggestion collection.
-// Unported declaration families, merged declarations, code-generation collisions, and
-// grammar-error diagnostics fail explicitly instead of fabricating results.
+// Binding-pattern variable declarations delegate to Checker/VariableBindings at the
+// upstream checkVariableLikeDeclaration position. Unported declaration families,
+// merged declarations, code-generation collisions, and grammar-error diagnostics
+// fail explicitly instead of fabricating results.
 
 using System;
 using System.Collections.Generic;
@@ -67,14 +69,24 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Ports the supported identifier-name path of upstream <c>checkVariableLikeDeclaration</c>.
-    /// Binding elements, binding-pattern names, and non-variable declarations fail explicitly.
+    /// Ports variable declarations and the supported identifier-name path of upstream
+    /// <c>checkVariableLikeDeclaration</c>. Binding-pattern variable declarations delegate to
+    /// Checker/VariableBindings; unsupported declaration forms fail explicitly.
     /// </summary>
     internal void CheckVariableLikeDeclaration(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
+        Node? declarationName = NodeAccessors.Name(node);
+        if (AstApi.IsVariableDeclaration(node) &&
+            declarationName is not null &&
+            AstApi.IsBindingPattern(declarationName))
+        {
+            CheckVariableLikeDeclarationForBindings(node);
+            return;
+        }
+
         CheckVariableLikeDecorators(node);
-        Node? name = NodeAccessors.Name(node);
+        Node? name = declarationName;
         if (name is null)
         {
             return;
@@ -95,11 +107,6 @@ internal partial class Checker
         if (AstApi.IsBindingElement(node))
         {
             throw UnsupportedDeclarationFeature("checkVariableLikeDeclaration for binding elements");
-        }
-
-        if (AstApi.IsBindingPattern(name))
-        {
-            throw UnsupportedDeclarationFeature("binding-pattern variable declarations");
         }
 
         if (node.Kind != Kind.VariableDeclaration)

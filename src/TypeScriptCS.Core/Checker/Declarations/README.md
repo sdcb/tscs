@@ -9,7 +9,13 @@ and post-relation declaration checks.
 
 Supported declarations use identifier names in a `VariableDeclarationList` with
 an explicit type annotation, or with an omitted annotation and a supported
-initializer. Supported annotations include primitives/literals, parenthesized,
+initializer. Binding-pattern `VariableDeclaration` names share the upstream
+`CheckVariableLikeDeclaration` order by delegating to `Checker/VariableBindings`
+after the grammar check, so object and array destructuring use the same symbol,
+element, initializer, and assignability-failure path as identifier declarations.
+Parameter binding patterns remain outside this entry.
+
+Supported annotations include primitives/literals, parenthesized,
 union, intersection, `readonly`, and `unique symbol` type-operator forms, local
 interfaces, type aliases and type parameters, valid eager generic interface/alias
 references with simple constraints, arrays, named/optional/rest tuples, simple
@@ -61,7 +67,7 @@ their codes, categories, UTF-8 byte ranges and messages are preserved.
 Unported branches block explicitly with `NotSupportedException`: uninitialized
 declarations without `NoImplicitAny`, the `NoImplicitAny` `AutoType` and
 `AutoArrayType` branches, JavaScript literal widening diagnostics, enum-like
-literal widening, binding patterns/elements, `var` shadow checking, exported
+literal widening, parameter binding patterns, `var` shadow checking, exported
 merged declarations, code-generation collision identifiers, type references and
 operators that need unported resolution, conditional types that require
 `infer` inference-context evaluation, deferred generic indexed accesses whose

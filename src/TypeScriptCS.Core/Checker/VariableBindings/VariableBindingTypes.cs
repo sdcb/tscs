@@ -16,6 +16,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using AstApi = TypeScriptCS.Ast.Ast;
+using BinderApi = TypeScriptCS.Binder.Binder;
 
 namespace TypeScriptCS.Checker;
 
@@ -257,8 +258,7 @@ internal partial class Checker
         arrayElementType ??= GetElementTypeOfArrayType(inputType);
         if (arrayElementType is null)
         {
-            throw UnsupportedBindingFeature(
-                "array-like destructuring parent without a numeric element index");
+            return RequireInitializedType(AnyType, nameof(AnyType));
         }
 
         if ((use & IterationUse.PossiblyOutOfBounds) != 0 &&
@@ -447,14 +447,50 @@ internal partial class Checker
 
     private Type GetFlowTypeOfDestructuringForBinding(Node node, Type declaredType)
     {
-        Node? parentAccess = GetParentElementAccessForBinding(node);
-        if (parentAccess is not null && GetFlowNodeOfNode(parentAccess) is not null)
+        Node? reference = GetSyntheticElementAccessForBinding(node);
+        if (reference is not null)
         {
-            throw UnsupportedBindingFeature(
-                "control-flow narrowing through synthetic destructuring accesses");
+            return GetFlowTypeOfReference(reference, declaredType);
         }
 
         return declaredType;
+    }
+
+    private Node? GetSyntheticElementAccessForBinding(Node node)
+    {
+        Node? parentAccess = GetParentElementAccessForBinding(node);
+        if (parentAccess is null ||
+            GetFlowNodeOfNode(parentAccess) is null ||
+            !GetDestructuringPropertyName(node, out string propertyName))
+        {
+            return null;
+        }
+
+        NodeFactory factory = _bindingFactory ??= new NodeFactory();
+        Node literal = factory.NewStringLiteral(propertyName, TokenFlags.None);
+        literal.Loc = node.Loc;
+        Node lhsExpression = parentAccess;
+        if (!AstApi.IsLeftHandSideExpression(parentAccess))
+        {
+            lhsExpression = factory.NewParenthesizedExpression(parentAccess);
+            lhsExpression.Loc = node.Loc;
+        }
+
+        Node result = factory.NewElementAccessExpression(
+            lhsExpression,
+            null,
+            literal,
+            NodeFlags.None);
+        result.Loc = node.Loc;
+        literal.Parent = result;
+        result.Parent = node;
+        if (!ReferenceEquals(lhsExpression, parentAccess))
+        {
+            lhsExpression.Parent = result;
+        }
+
+        BinderApi.SetFlowNode(result, GetFlowNodeOfNode(parentAccess));
+        return result;
     }
 
     private static Node? GetParentElementAccessForBinding(Node node)

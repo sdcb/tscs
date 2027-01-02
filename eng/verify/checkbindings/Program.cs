@@ -25,6 +25,8 @@ internal static class Program
 {
     private sealed record PatternDef(string Key, string Source, bool IncludePattern);
     private sealed record ElementDef(string Key, string Source, bool NoUnchecked = false);
+    private sealed record EntryDef(string Key, string Source);
+    private sealed record DiagnosticEntryDef(string Key, string Source);
     private sealed record PropertyDef(string Name, CheckerType Type, SymbolFlags Flags = SymbolFlags.Property);
 
     private static async Task<int> Main(string[] args)
@@ -104,6 +106,28 @@ internal static class Program
         new("element.objectTypeLiteral", "declare let {a, b: alias = \"x\", ...rest}: {a: string; b: number; c: boolean};"),
     ];
 
+    private static List<EntryDef> EntryDefs() =>
+    [
+        new("entry.declareArray", "declare let [a, b = 1]: [string, number | undefined];"),
+        new("entry.declareObject", "declare let {a, b = 1, ...rest}: {a: string; b?: number; c: boolean};"),
+        new("entry.objectTyped", "declare const source: {a: number; b: string};\nlet {a, b}: {a: number; b: string} = source;"),
+        new("entry.objectRenamed", "declare const source: {a: number; b?: string};\nconst {a: x, b: y = \"fallback\"}: {a: number; b?: string} = source;"),
+        new("entry.objectRest", "declare const source: {a: number; b: string; c: boolean};\nconst {a, ...rest}: {a: number; b: string; c: boolean} = source;"),
+        new("entry.objectUnannotated", "declare const source: {a: number; b: string};\nlet {a, b: renamed} = source;"),
+        new("entry.objectNested", "declare const source: {outer: {inner: string; list: [number, boolean, string]}};\nlet {outer: {inner, list: [first, ...tail]}}: {outer: {inner: string; list: [number, boolean, string]}} = source;"),
+        new("entry.arrayTyped", "declare const pair: [number, string];\nconst [n, s]: [number, string] = pair;"),
+        new("entry.arrayDefaultRest", "declare const values: [string, number | undefined, boolean, string];\nlet [first, second = 2, ...tail]: [string, number | undefined, boolean, string] = values;"),
+        new("entry.arrayUnannotated", "declare const pair: [number, string];\nlet [first, second] = pair;"),
+        new("entry.realistic", "declare const account: {id: number; profile: {name?: string}; tags: [string, string, string]};\nconst {\n  id,\n  profile: {name: displayName = \"guest\"},\n  tags: [primary, secondary],\n}: {id: number; profile: {name?: string}; tags: [string, string, string]} = account;"),
+    ];
+
+    private static List<DiagnosticEntryDef> DiagnosticEntryDefs() =>
+    [
+        new("diag.arrayMismatch", "declare const pair: [number, string];\nconst [n, s]: [string, number] = pair;"),
+        new("diag.defaultMismatch", "declare const values: [number | undefined];\nconst [value = \"wrong\"]: [number | undefined] = values;"),
+        new("diag.utf8ArrayMismatch", "// 坐标解析：保留内部 UTF-8 字节偏移\ndeclare const point: [number, string];\nconst [x, y]: [string, number] = point;"),
+    ];
+
     private static List<string> BuildExpected()
     {
         var lines = new List<string>();
@@ -181,6 +205,8 @@ internal static class Program
         RunManualAssignArray(lines, Emit);
         RunEntry(lines, Emit, "manual.entryArrayAmbient", "declare let [a, b = 1]: [string, number | undefined];");
         RunEntry(lines, Emit, "manual.entryObjectAny", "declare let {a, b = 1, ...rest}: any;");
+        RunDeclarationEntries(lines, Emit);
+        RunDiagnosticEntries(lines, Emit);
 
         return lines;
     }
@@ -367,6 +393,95 @@ internal static class Program
             CheckerType type = checker.GetTypeOfSymbol(symbol);
             EmitType(lines, key + ".symbol." + index.ToString(CultureInfo.InvariantCulture), type, checker);
             emit(key + ".symbol." + index.ToString(CultureInfo.InvariantCulture) + ".count", checker.TypeCount);
+        }
+    }
+
+    private static void RunDeclarationEntries(
+        List<string> lines,
+        Action<string, object?> emit)
+    {
+        foreach (EntryDef def in EntryDefs())
+        {
+            try
+            {
+                SourceFile file = ParseAndBind(def.Source);
+                VariableDeclaration declaration = FindBindingPatternVariableDeclaration(file);
+                Node pattern = NodeAccessors.Name(declaration)!;
+                Checker checker = NewOracleChecker(strict: true);
+                emit(def.Key + ".baseCount", checker.TypeCount);
+                checker.CheckVariableDeclaration(declaration);
+                emit(def.Key + ".checkCount", checker.TypeCount);
+
+                void EmitSymbols(Node currentPattern, string prefix)
+                {
+                    Node[] elements = NodeAccessors.Elements(currentPattern) ?? [];
+                    for (int index = 0; index < elements.Length; index++)
+                    {
+                        Node? elementName = NodeAccessors.Name(elements[index]);
+                        if (elementName is null)
+                        {
+                            continue;
+                        }
+
+                        string itemPrefix = prefix + "." + index.ToString(CultureInfo.InvariantCulture);
+                        if (Ast.IsBindingPattern(elementName))
+                        {
+                            EmitSymbols(elementName, itemPrefix);
+                            continue;
+                        }
+
+                        Symbol symbol = NodeAccessors.DeclarationData(elements[index])?.Symbol
+                            ?? throw new InvalidOperationException("Binding element has no symbol.");
+                        CheckerType type = checker.GetTypeOfSymbol(symbol);
+                        EmitType(lines, def.Key + itemPrefix, type, checker);
+                        emit(def.Key + itemPrefix + ".count", checker.TypeCount);
+                    }
+                }
+
+                EmitSymbols(pattern, ".symbol");
+                emit(def.Key + ".finalCount", checker.TypeCount);
+            }
+            catch (Exception exception) when (
+                exception is InvalidOperationException or NotSupportedException)
+            {
+                throw new InvalidOperationException(
+                    "Declaration entry '" + def.Key + "' failed: " + exception.Message,
+                    exception);
+            }
+        }
+    }
+
+    private static void RunDiagnosticEntries(
+        List<string> lines,
+        Action<string, object?> emit)
+    {
+        foreach (DiagnosticEntryDef def in DiagnosticEntryDefs())
+        {
+            SourceFile file = ParseAndBind(def.Source);
+            VariableDeclaration declaration = FindBindingPatternVariableDeclaration(file);
+            Checker checker = NewOracleChecker(strict: true);
+            checker.TypeAssignabilityFailureSink = failure =>
+            {
+                _ = checker.CheckTypeAssignableToAndOptionallyElaborate(
+                    failure.Source,
+                    failure.Target,
+                    failure.ErrorNode,
+                    failure.Expression,
+                    null,
+                    null);
+            };
+            checker.CheckVariableDeclaration(declaration);
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            emit(def.Key + ".count", diagnostics.Length);
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                Diagnostic diagnostic = diagnostics[index];
+                string prefix = def.Key + "." + index.ToString(CultureInfo.InvariantCulture);
+                emit(prefix + ".code", diagnostic.Code());
+                emit(prefix + ".category", (int)diagnostic.Category());
+                emit(prefix + ".pos", diagnostic.Pos());
+                emit(prefix + ".end", diagnostic.End());
+            }
         }
     }
 
@@ -648,6 +763,26 @@ internal static class Program
 
         file.AsNode().ForEachChild(Visit);
         return found ?? throw new InvalidOperationException("Fixture has no variable declaration.");
+    }
+
+    private static VariableDeclaration FindBindingPatternVariableDeclaration(SourceFile file)
+    {
+        VariableDeclaration? found = null;
+        bool Visit(Node node)
+        {
+            if (node is VariableDeclaration declaration &&
+                NodeAccessors.Name(declaration) is { } name &&
+                Ast.IsBindingPattern(name))
+            {
+                found = declaration;
+                return true;
+            }
+
+            return node.ForEachChild(Visit);
+        }
+
+        file.AsNode().ForEachChild(Visit);
+        return found ?? throw new InvalidOperationException("Fixture has no binding-pattern variable declaration.");
     }
 
     private static int VerifyUnsupportedPaths()

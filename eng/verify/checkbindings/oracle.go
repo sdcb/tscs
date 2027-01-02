@@ -72,6 +72,27 @@ var bindingOracleElementDefs = []bindingOracleElementDef{
 	{"element.objectTypeLiteral", `declare let {a, b: alias = "x", ...rest}: {a: string; b: number; c: boolean};`, false},
 }
 
+var bindingOracleEntryDefs = []bindingOraclePatternDef{
+	{"entry.declareArray", "declare let [a, b = 1]: [string, number | undefined];", false},
+	{"entry.declareObject", "declare let {a, b = 1, ...rest}: {a: string; b?: number; c: boolean};", false},
+	{"entry.objectTyped", "declare const source: {a: number; b: string};\nlet {a, b}: {a: number; b: string} = source;", false},
+	{"entry.objectRenamed", "declare const source: {a: number; b?: string};\nconst {a: x, b: y = \"fallback\"}: {a: number; b?: string} = source;", false},
+	{"entry.objectRest", "declare const source: {a: number; b: string; c: boolean};\nconst {a, ...rest}: {a: number; b: string; c: boolean} = source;", false},
+	{"entry.objectUnannotated", "declare const source: {a: number; b: string};\nlet {a, b: renamed} = source;", false},
+	{"entry.objectNested", "declare const source: {outer: {inner: string; list: [number, boolean, string]}};\nlet {outer: {inner, list: [first, ...tail]}}: {outer: {inner: string; list: [number, boolean, string]}} = source;", false},
+	{"entry.arrayTyped", "declare const pair: [number, string];\nconst [n, s]: [number, string] = pair;", false},
+	{"entry.arrayDefaultRest", "declare const values: [string, number | undefined, boolean, string];\nlet [first, second = 2, ...tail]: [string, number | undefined, boolean, string] = values;", false},
+	{"entry.arrayUnannotated", "declare const pair: [number, string];\nlet [first, second] = pair;", false},
+	{"entry.realistic", "declare const account: {id: number; profile: {name?: string}; tags: [string, string, string]};\nconst {\n  id,\n  profile: {name: displayName = \"guest\"},\n  tags: [primary, secondary],\n}: {id: number; profile: {name?: string}; tags: [string, string, string]} = account;", false},
+}
+
+var bindingOracleDiagnosticEntryDefs = []bindingOraclePatternDef{
+	{"diag.arrayMismatch", "declare const pair: [number, string];\nconst [n, s]: [string, number] = pair;", false},
+	{"diag.defaultMismatch", `declare const values: [number | undefined];
+const [value = "wrong"]: [number | undefined] = values;`, false},
+	{"diag.utf8ArrayMismatch", "// 坐标解析：保留内部 UTF-8 字节偏移\ndeclare const point: [number, string];\nconst [x, y]: [string, number] = point;", false},
+}
+
 type bindingOracleProperty struct {
 	name  string
 	type_ *Type
@@ -259,6 +280,23 @@ func findBindingOracleVariable(file *ast.SourceFile) *ast.Node {
 	file.AsNode().ForEachChild(visit)
 	if found == nil {
 		panic("fixture has no variable declaration")
+	}
+	return found
+}
+
+func findBindingOracleBindingVariable(file *ast.SourceFile) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == ast.KindVariableDeclaration && ast.IsBindingPattern(node.Name()) {
+			found = node
+			return true
+		}
+		return node.ForEachChild(visit)
+	}
+	file.AsNode().ForEachChild(visit)
+	if found == nil {
+		panic("fixture has no binding-pattern variable declaration")
 	}
 	return found
 }
@@ -571,6 +609,55 @@ func RunTSCSCheckBindingsOracle() ([]string, error) {
 			itemPrefix := fmt.Sprintf("%s.symbol.%d", entry.key, index)
 			emitType(c, itemPrefix, type_, 0)
 			emit(itemPrefix+".count", c.TypeCount)
+		}
+	}
+
+	for _, def := range bindingOracleEntryDefs {
+		file := parseBindingOracleSource(def.source)
+		declaration := findBindingOracleBindingVariable(file)
+		pattern := declaration.Name()
+		c := initializeBindingOracleChecker(true)
+		emit(def.key+".baseCount", c.TypeCount)
+		c.checkVariableDeclaration(declaration)
+		emit(def.key+".checkCount", c.TypeCount)
+		var emitSymbols func(string, *ast.Node)
+		emitSymbols = func(prefix string, currentPattern *ast.Node) {
+			for index, element := range currentPattern.Elements() {
+				name := element.Name()
+				if name == nil {
+					continue
+				}
+				itemPrefix := fmt.Sprintf("%s.%d", prefix, index)
+				if ast.IsBindingPattern(name) {
+					emitSymbols(itemPrefix, name)
+					continue
+				}
+				symbol := element.Symbol()
+				if symbol == nil {
+					panic("binding element has no symbol")
+				}
+				type_ := c.GetTypeOfSymbol(symbol)
+				emitType(c, def.key+itemPrefix, type_, 0)
+				emit(def.key+itemPrefix+".count", c.TypeCount)
+			}
+		}
+		emitSymbols(".symbol", pattern)
+		emit(def.key+".finalCount", c.TypeCount)
+	}
+
+	for _, def := range bindingOracleDiagnosticEntryDefs {
+		file := parseBindingOracleSource(def.source)
+		declaration := findBindingOracleBindingVariable(file)
+		c := initializeBindingOracleChecker(true)
+		c.checkVariableDeclaration(declaration)
+		diagnostics := c.diagnostics.GetDiagnostics()
+		emit(def.key+".count", len(diagnostics))
+		for index, diagnostic := range diagnostics {
+			prefix := fmt.Sprintf("%s.%d", def.key, index)
+			emit(prefix+".code", diagnostic.Code())
+			emit(prefix+".category", int32(diagnostic.Category()))
+			emit(prefix+".pos", diagnostic.Loc().Pos())
+			emit(prefix+".end", diagnostic.Loc().End())
 		}
 	}
 
