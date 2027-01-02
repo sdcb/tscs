@@ -25,11 +25,10 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   `getObjectLiteralIndexInfo`, effective property-name resolution, and
   `getPropertyNameFromType`. The fresh object type is distinct from its cached
   regular clone; regular cloning recursively removes freshness from nested
-  property types while preserving unchanged symbol identity. The existing
-  `Checker/Relations` placeholder still owns the name
-  `GetRegularTypeOfObjectLiteral`, so the complete implementation here is named
-  `GetRegularTypeOfObjectLiteralCore`. That placeholder should delegate to this
-  method when the relation file is next updated.
+  property types while preserving unchanged symbol identity. The complete
+  implementation is exposed as `GetRegularTypeOfObjectLiteralCore`, and
+  `Checker/Relations.GetRegularTypeOfObjectLiteral` now delegates directly to
+  it while retaining the upstream fast path for non-fresh types.
 - `Checker.ObjectLiteralSpreads.cs` ports `checkSpreadPropOverrides`,
   `getSpreadType`, `getIndexInfoWithReadonly`, `isValidSpreadType`,
   `tryMergeUnionOfObjectTypeAndEmptyObject`, `isSpreadableProperty`, and
@@ -50,12 +49,16 @@ behavior for literal unions: each constituent is widened to its primitive type
 and unique symbol widening is mapped separately. This stays inside the object
 literal slice while reusing the mainline literal/cache helpers.
 
+Shorthand property names and computed property-name identifiers now run through
+the merged `Checker/Expressions` identifier checker via the real
+`CheckExpressionEx` path. This slice did not add or modify an expression
+dispatch case; both identifier forms are compared directly with the pinned Go
+checker, including flow narrowing of the referenced variable.
+
 Unported branches fail explicitly:
 
 - object-literal methods and get/set accessors require function/deferred-node
   checking;
-- shorthand property `Identifier` expressions require the identifier-expression
-  slice;
 - inference-mode intra-expression inference sites require an inference context;
 - union contextual types require discriminant selection;
 - dynamic computed-property contextual lookup requires computed-index checking;
@@ -63,12 +66,12 @@ Unported branches fail explicitly:
   excess-property diagnostics, and deprecated-property contextual checks remain
   in their owning relation, assignment, and diagnostics slices.
 
-`Relations/Checker.Relations.cs` currently throws for a fresh object literal in
-its placeholder `GetRegularTypeOfObjectLiteral`. Relation checks against a
-single anonymous target, fresh-property excess detection, and regular-clone
-assignability work through the existing relation helpers; relation decomposition
-against a union target will keep reporting that explicit placeholder until it
-delegates to `GetRegularTypeOfObjectLiteralCore`.
+`Relations/Checker.Relations.cs` now delegates fresh object-literal
+regularization to `GetRegularTypeOfObjectLiteralCore`. Relation checks against a
+single anonymous target, fresh-property excess detection, regular-clone
+assignability, and call-applicability callers share the same cached regular
+clone. The existing `checkrelations` differential suite remains green after the
+wiring.
 
 `eng/verify/checkliteralobj` differentially compares this slice against the
 pinned Go checker using real parsed and bound source. It also asserts the core

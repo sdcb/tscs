@@ -47,6 +47,18 @@ internal static class Program
             "const value = { a: -0, b: null, c: 1 + 2, d: \"é😀\", e: false };",
             0),
         new(
+            "props.shorthandNumeric",
+            "let x: number = 1; const value = { x };",
+            0),
+        new(
+            "props.shorthandNullable",
+            "let x: number | undefined = 1; const value = { x };",
+            0),
+        new(
+            "props.shorthandLiteral",
+            "let x: \"a\" | \"b\" = \"a\"; const value = { x };",
+            0),
+        new(
             "props.nested",
             "const value = { outer: { inner: \"keep\", n: 3 } };",
             0),
@@ -57,6 +69,10 @@ internal static class Program
         new(
             "props.computedLiterals",
             "const value = { [\"a\"]: 1, [2]: \"n\" };",
+            0),
+        new(
+            "props.computedIdentifier",
+            "const key: \"a\" = \"a\"; const value = { [key]: 1 };",
             0),
         new(
             "props.computedWide",
@@ -248,12 +264,12 @@ internal static class Program
             }
         }
 
-        CheckerType regular = checker.GetRegularTypeOfObjectLiteralCore(result);
+        CheckerType regular = checker.GetRegularTypeOfObjectLiteral(result);
         Emit("regular.type", DescribeType(regular));
         Emit("regular.distinct", !ReferenceEquals(regular, result));
         Emit(
             "regular.repeatIdentity",
-            ReferenceEquals(regular, checker.GetRegularTypeOfObjectLiteralCore(result)));
+            ReferenceEquals(regular, checker.GetRegularTypeOfObjectLiteral(result)));
         Symbol[]? regularProperties = checker.GetPropertiesOfType(regular);
         Emit("regular.properties.names", DescribeNames(regularProperties));
         if (regularProperties is not null)
@@ -332,7 +348,7 @@ internal static class Program
             }
             case "regular":
             {
-                CheckerType regularSource = checker.GetRegularTypeOfObjectLiteralCore(result);
+                CheckerType regularSource = checker.GetRegularTypeOfObjectLiteral(result);
                 Symbol property = checker.NewSymbol(SymbolFlags.Property, "a");
                 checker.ValueSymbolLinks.Get(property).ResolvedType = checker.NumberType;
                 SymbolTable members = SymbolTable.NewSymbolTableWithCapacity(1);
@@ -385,6 +401,10 @@ internal static class Program
         bool isObjectLiteral = (result.ObjectFlags() & ObjectFlags.ObjectLiteral) != 0;
         bool isFresh = (result.ObjectFlags() & ObjectFlags.FreshLiteral) != 0;
         bool regularFresh = (regular.ObjectFlags() & ObjectFlags.FreshLiteral) != 0;
+        Require(
+            ReferenceEquals(regular, checker.GetRegularTypeOfObjectLiteral(result)) &&
+            ReferenceEquals(regular, checker.GetRegularTypeOfObjectLiteralCore(result)),
+            "GetRegularTypeOfObjectLiteral delegates to the object-literal core");
 
         switch (fixture.Key)
         {
@@ -416,6 +436,49 @@ internal static class Program
                     "unicode string widens to string");
                 Require(checker.GetTypeOfSymbol(Property(properties, "e")) == checker.BooleanType,
                     "boolean literal widens to boolean");
+                break;
+
+            case "props.shorthandNumeric":
+                Require(isObjectLiteral && isFresh && properties is { Length: 1 },
+                    "numeric shorthand object literal shape");
+                Require(Property(properties, "x").ValueDeclaration()?.Kind == Kind.ShorthandPropertyAssignment,
+                    "numeric shorthand preserves the shorthand declaration");
+                Require(checker.GetTypeOfSymbol(Property(properties, "x")) == checker.NumberType,
+                    "numeric shorthand checks the identifier reference");
+                break;
+
+            case "props.shorthandNullable":
+                Require(isObjectLiteral && isFresh && properties is { Length: 1 },
+                    "nullable shorthand object literal shape");
+                Require(checker.GetTypeOfSymbol(Property(properties, "x")) == checker.NumberType,
+                    "nullable shorthand narrows through its identifier initializer");
+                break;
+
+            case "props.shorthandLiteral":
+                Require(isObjectLiteral && isFresh && properties is { Length: 1 },
+                    "literal shorthand object literal shape");
+                CheckerType shorthandLiteralType = checker.GetTypeOfSymbol(Property(properties, "x"));
+                Require((shorthandLiteralType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(shorthandLiteralType) == "a" &&
+                        !Checker.IsFreshLiteralType(shorthandLiteralType),
+                    "literal shorthand narrows to the regular matching union constituent");
+                break;
+
+            case "props.computedIdentifier":
+                Require(isObjectLiteral && isFresh && properties is { Length: 1 },
+                    "identifier computed object literal shape");
+                Symbol computedIdentifierProperty = properties![0];
+                Require(computedIdentifierProperty.Name() == "a" &&
+                        (computedIdentifierProperty.CheckFlags() & CheckFlags.Late) != 0,
+                    "identifier computed name resolves to a late-bound property");
+                CheckerType? computedIdentifierNameType =
+                    checker.ValueSymbolLinks.Get(computedIdentifierProperty).GetNameType();
+                Require(computedIdentifierNameType is not null &&
+                        (computedIdentifierNameType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(computedIdentifierNameType) == "a",
+                    "identifier computed name records its literal name type");
+                Require(checker.GetTypeOfSymbol(computedIdentifierProperty) == checker.NumberType,
+                    "identifier computed property value type");
                 break;
 
             case "props.nested":
@@ -737,12 +800,12 @@ internal static class Program
     {
         (string Source, string ExpectedToken)[] cases =
         [
-            ("let x: number = 1; const value = { x };", "Identifier"),
             ("const value = { m() { return 1; } };", "Object-literal method"),
             ("const value = { get x() { return 1; } };", "Object-literal accessor"),
             ("interface A { a: number } interface B { b: string } const value: A | B = { a: 1 };",
                 "Discriminated object-literal contextual types"),
-            ("const value = { [foo]: 1 };", "Identifier"),
+            ("interface Target { [key: string]: number } let key: string = \"a\"; " +
+                "const value: Target = { [key]: 1 };", "Dynamic computed-property contextual lookup"),
         ];
 
         foreach ((string source, string expectedToken) in cases)

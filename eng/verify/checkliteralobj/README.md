@@ -11,8 +11,8 @@ the real `TypeScriptCS.Core` project, and is the sole target of the exact
 `src/TypeScriptCS.Core/Checker/ObjectLiterals/AssemblyInfo.cs`. It uses no
 reflection or dynamic code.
 
-Seventeen real parser/binder fixtures run in strict and loose null modes. The Go
-oracle emits 1,108 observations compared line-for-line with the C# transcript,
+Twenty-one real parser/binder fixtures run in strict and loose null modes. The Go
+oracle emits 1,276 observations compared line-for-line with the C# transcript,
 including type IDs and allocation counts relative to a shared deterministic
 checker initialization. Coverage includes:
 
@@ -21,6 +21,9 @@ checker initialization. Coverage includes:
 - property initializers evaluated through the real expression pipeline:
   numeric, string, bigint, boolean, null, unary, binary, conditional, and
   template expressions, plus UTF-8 text;
+- shorthand identifier properties and identifier-derived computed names through
+  the merged identifier-expression slice, including nullable and literal-union
+  flow narrowing;
 - `as const` readonly properties and preserved regular literal property types;
 - literal computed string/number names, late-bound symbol links, wide computed
   names, string index creation, component declarations, and subtype-reduced
@@ -33,16 +36,21 @@ checker initialization. Coverage includes:
 - fresh excess-property detection, matching assignment, regular-clone assignment
   bypassing excess checks, string-index acceptance, and empty-object acceptance.
 
+Regularization observations call the production
+`GetRegularTypeOfObjectLiteral` relation entry point and assert that it returns
+the same cached type as `GetRegularTypeOfObjectLiteralCore`.
+
 TypeScriptCS stores the internal symbol-name sentinel as UTF-16 U+00FE, while
 the Go compiler uses raw byte 0xFE. The verifier's transcript encoder normalizes
 that one sentinel to its upstream byte so identity comparisons remain meaningful
 without changing either production representation.
 
 Direct C# assertions separately require the critical flag, type, property,
-index, diagnostic, and relation outcomes. Five unsupported paths are also
-checked for explicit `NotSupportedException` failures: shorthand identifier
-checking, object-literal methods, accessors, discriminated union contextual
-types, and dynamic computed names.
+index, diagnostic, and relation outcomes. Four unsupported paths are checked for
+explicit `NotSupportedException` failures: object-literal methods, accessors,
+discriminated union contextual types, and dynamic computed-property contextual
+lookup. The former shorthand identifier and dynamic computed-name negative
+assertions were promoted to real Go differential fixtures.
 
 The Go oracle runs offline with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
 `GOPROXY=off`. `oracle_hook.go` is added to a temporary module through Go's
@@ -58,10 +66,9 @@ dotnet exec eng/verify/checkliteralobj/bin/Release/net11.0/CheckLiteralObjVerifi
 
 Current explicit boundaries: rich TS2353/TS2561 relation diagnostics are not yet
 reported by the relation slice, so the excess-property matrix verifies detection
-and assignability outcomes; object-literal methods/accessors, shorthand
-identifiers, inference contexts, dynamic computed contextual lookup,
-destructuring assignments, and union-discriminant contextual selection remain
-upstream gaps until their owning checker slices land. `Checker/Relations` also
-keeps its existing `GetRegularTypeOfObjectLiteral` placeholder; union-target
-relation decomposition will reuse this slice after that file delegates to
-`GetRegularTypeOfObjectLiteralCore`.
+and assignability outcomes; object-literal methods/accessors, inference contexts,
+dynamic computed contextual lookup, destructuring assignments, and
+union-discriminant contextual selection remain upstream gaps until their owning
+checker slices land. `Checker/Relations.GetRegularTypeOfObjectLiteral` delegates
+to `GetRegularTypeOfObjectLiteralCore`; the existing `checkrelations` verifier
+is also run as a regression check for this wiring.

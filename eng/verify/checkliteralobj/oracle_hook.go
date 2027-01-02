@@ -45,6 +45,10 @@ func initializeObjectLiteralOracle(c *Checker, file *ast.SourceFile, strictNullC
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
 	c.errorTypes = make(map[CacheHashKey]*Type)
 	c.unresolvedSymbols = make(map[string]*ast.Symbol)
+	c.assignmentReducedTypes = make(map[AssignmentReducedKey]*Type)
+	c.flowLoopCache = make(map[FlowLoopKey]*Type)
+	c.flowNodeReachable = make(map[*ast.FlowNode]bool)
+	c.flowNodePostSuper = make(map[*ast.FlowNode]bool)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)

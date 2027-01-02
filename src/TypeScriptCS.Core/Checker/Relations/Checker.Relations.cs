@@ -547,7 +547,7 @@ internal partial class Checker
             return type;
         }
 
-        throw UnsupportedRelation(type, type, "regular object literal");
+        return GetRegularTypeOfObjectLiteralCore(type);
     }
 
     /// <summary>Filters a union (or singleton type) by the supplied type flags.</summary>
