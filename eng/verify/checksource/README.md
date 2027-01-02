@@ -24,9 +24,18 @@ resolved and unresolved identifier expressions with UTF-8 byte offsets. JSDoc
 cases validate comment and inline-link checking at the upstream
 `checkSourceElementWorker` position, and modifier cases compare illegal
 variable-statement modifier diagnostics plus their following declaration
-diagnostics against Go. C#-only checks cover explicit failure boundaries,
-including grammatically valid modifiers whose semantics are not ported,
-repeated failure consistency, and the failure-sink-to-diagnostics bridge.
+diagnostics against Go. Function, interface, and type-alias cases compare the
+integrated `Checker/Functions` and `Checker/InterfaceChecking` source traversal,
+including deferred type-parameter checks. Exported and ambient variable cases
+cover `export`/`declare` modifiers, ambient initializers, and the external-module
+export pass. C#-only checks cover explicit failure boundaries, including
+grammatically valid modifiers whose semantics are not ported, repeated failure
+consistency, and the failure-sink-to-diagnostics bridge.
+Multi-file Go differential cases exercise real import declarations (named,
+namespace, default, and side-effect), missing exports and modules, named and
+star re-exports, export defaults and `export =`, and external-module export
+conflicts. Import-equals and namespace-export declarations remain explicit
+unsupported boundaries until their checker entries land.
 `Checker.GetSuggestionDiagnostics` enters
 the same source-checking path with upstream unused-check behavior; its current
 explicit `checkUnusedIdentifiers` boundary is checked separately. Failure

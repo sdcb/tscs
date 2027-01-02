@@ -21,8 +21,19 @@ before unreachable-code analysis and statement dispatch. Variable-statement
 modifiers are validated at the upstream `checkVariableStatement` position by
 the shared `Checker.Grammar.CheckGrammarModifiers` implementation: grammar
 diagnostics remain in the shared collection and declaration checking continues,
-while grammatically valid modifiers whose semantic checking is not ported fail
-explicitly instead of being ignored.
+while `export` and `declare` proceed through declaration and shared external-module
+checking and other modifiers whose semantics are not ported fail explicitly
+instead of being ignored. Ambient variable initializers use the shared
+`Checker.Grammar.CheckAmbientInitializer` implementation, and source files that
+are external or CommonJS modules run `checkExternalModuleExports` plus
+unused-identifier registration through the real checker state. Import
+declarations, export declarations, and export assignments dispatch into the
+landed `Checker.ModuleChecking` and `Checker.ExportChecking` entries; external
+module export checking is owned by `Checker.ExportChecking`. Function, interface,
+and type-alias declarations dispatch into the landed `Checker.Functions` and
+`Checker.InterfaceChecking` slices; their type-parameter deferred nodes execute
+through the supported deferred-node path, while unported variance marker checks
+fail explicitly.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -37,18 +48,26 @@ does not poison a retry with synthetic circularity state.
 
 This slice supports `let`/`const` variable statements (annotated or inferred),
 blocks, primitive-condition `if`/`else` nesting including block-scoped
-declaration grammar diagnostics, empty statements, and expression statements
-whose expressions are supported by the current expression slice. It explicitly
-throws `NotSupportedException` for:
+declaration grammar diagnostics, empty statements, expression statements whose
+expressions are supported by the current expression slice, ordinary function
+declarations supported by `Checker.Functions`, interfaces and type aliases
+supported by `Checker.InterfaceChecking`, import declarations and
+export declarations/assignments supported by `Checker.ModuleChecking` and
+`Checker.ExportChecking`, and external-module export checking over the shared
+module symbol and export table. It explicitly throws `NotSupportedException`
+for:
 
-- every other source-element kind, including functions, classes, interfaces,
-  imports, exports, loops, returns, throws, and other control flow;
+- every other source-element kind, including classes, enums, module
+  declarations, import-equals and namespace-export declarations, loops,
+  top-level returns, throws, and other control flow;
 - `var`, `using`, and `await using` declarations, plus `noImplicitAny`
   control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;
-- grammatically valid variable-statement modifiers whose semantic checks are
-  not ported; unsupported JSDoc resolution paths; ambient source grammar
-  diagnostics; deferred node checking; external-module export checking;
-  renamed binding elements; `checkUnusedIdentifiers`; and cancellation.
+- grammatically valid variable-statement modifiers other than `export` and
+  `declare`; unsupported JSDoc resolution paths; ambient source-file grammar
+  diagnostics; unsupported deferred-node kinds and interface variance marker
+  checks; unported function, interface, type-alias, import, and export
+  dependencies; renamed binding elements; `checkUnusedIdentifiers`; and
+  cancellation.
 
 Unsupported paths never silently skip checking or return partial success.

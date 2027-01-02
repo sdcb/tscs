@@ -1,7 +1,7 @@
 # Apache-2.0 modifications of microsoft/TypeScript v7.1.2
 # (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
-# Verifies that the committed single-file fixture reproduces the exact C#
-# checker diagnostic-entry unsupported branch recorded by the progress probe.
+# Verifies that the committed single-file exported-variable fixture completes
+# C# source checking with zero diagnostics in the progress probe.
 [CmdletBinding()]
 param(
     [switch]$SkipBuild
@@ -59,27 +59,25 @@ if ([int]$report.schemaVersion -ne 1 -or
     $report.kind -cne 'tscs-check-corpus-csharp-progress' -or
     $report.measurement.mode -cne 'single-project' -or
     $corpus.label -cne 'minimal-repro' -or
-    $corpus.outcome -cne 'unsupported' -or
-    $corpus.semanticComplete -ne $false -or
+    $corpus.outcome -cne 'checked' -or
+    $corpus.semanticComplete -ne $true -or
     [int]$corpus.graphLoad.fileCount -ne 1 -or
     $corpus.checker.created -ne $true -or
     $corpus.checker.cacheReused -ne $true -or
     $corpus.globalDiagnostics.succeeded -ne $true -or
     [int]$corpus.globalDiagnostics.count -ne 0 -or
     $corpus.sourceDiagnosticEntry.attempted -ne $true -or
-    $corpus.sourceDiagnosticEntry.succeeded -ne $false -or
+    $corpus.sourceDiagnosticEntry.succeeded -ne $true -or
     $corpus.sourceDiagnosticEntry.sourceFile -cne '<ROOT>/src/index.ts' -or
+    [int]$corpus.sourceDiagnosticEntry.count -ne 0 -or
     [int]$corpus.sourceCheckSweep.totalNonDeclarationFiles -ne 1 -or
-    [int]$corpus.sourceCheckSweep.checkedFiles -ne 0 -or
-    [int]$corpus.sourceCheckSweep.unsupportedFiles -ne 1 -or
+    [int]$corpus.sourceCheckSweep.checkedFiles -ne 1 -or
+    [int]$corpus.sourceCheckSweep.unsupportedFiles -ne 0 -or
     [int]$corpus.sourceCheckSweep.unexpectedFailureFiles -ne 0 -or
-    $corpus.sourceCheckSweep.completed -ne $false -or
-    $corpus.failure.stage -cne 'sourceDiagnosticEntry' -or
-    $corpus.failure.classification -cne 'unsupported_source_check' -or
-    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.CheckVariableStatement' -or
-    [int]$corpus.failure.line -ne 360 -or
-    $corpus.failure.branch -cne 'semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.') {
-    throw 'Minimal reproduction did not produce the expected classified failure.'
+    $corpus.sourceCheckSweep.completed -ne $true -or
+    [int]$corpus.sourceCheckSweep.totalDiagnostics -ne 0 -or
+    $null -ne $corpus.failure) {
+    throw 'Minimal reproduction did not complete source checking as expected.'
 }
 
 $stages = @{}
@@ -89,9 +87,9 @@ foreach ($stage in @($corpus.stages)) {
 if ($stages['checkerCreate'] -cne 'passed' -or
     $stages['globalMergeAndAugmentation'] -cne 'passed' -or
     $stages['globalDiagnostics'] -cne 'passed' -or
-    $stages['sourceDiagnosticEntry'] -cne 'unsupported' -or
-    $stages['sourceCheckSweep'] -cne 'unsupported') {
-    throw 'Minimal reproduction stages did not reach the expected diagnostic boundary.'
+    $stages['sourceDiagnosticEntry'] -cne 'passed' -or
+    $stages['sourceCheckSweep'] -cne 'passed') {
+    throw 'Minimal reproduction stages did not all pass.'
 }
 
-Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckVariableStatement'
+Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry outcome=checked diagnostics=0'

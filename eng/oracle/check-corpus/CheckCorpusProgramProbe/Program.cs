@@ -700,7 +700,7 @@ internal static class Program
             catch (Exception exception)
             {
                 FailureInfo failure = CreateFailure("sourceDiagnosticEntry", exception, root);
-                bool unsupported = exception is NotSupportedException;
+                bool unsupported = exception is NotSupportedException || IsExplicitUnportedDependency(exception);
                 string status = unsupported ? "unsupported" : "unexpected_error";
                 if (unsupported)
                 {
@@ -995,6 +995,10 @@ internal static class Program
             classification = "unsupported_source_check";
             branch = NormalizeText(exception.Message, root);
         }
+        else if (classification == "unsupported_missing_dependency")
+        {
+            branch = NormalizeText(branch, root);
+        }
         StackFrameProgress[] frames = captured.Take(16)
             .Select(static frame => new StackFrameProgress(frame.Method, frame.File, frame.Line))
             .ToArray();
@@ -1040,6 +1044,15 @@ internal static class Program
 
     private static string ClassifyException(Exception exception, out string branch)
     {
+        if (IsExplicitUnportedDependency(exception))
+        {
+            // These Types-slice guards represent unported dependencies but use
+            // InvalidOperationException rather than NotSupportedException. Keep them
+            // classified as unsupported evidence; never count them as checked.
+            branch = exception.Message;
+            return "unsupported_missing_dependency";
+        }
+
         if (exception is NotSupportedException)
         {
             string message = exception.Message;
@@ -1080,6 +1093,12 @@ internal static class Program
         branch = "unexpected";
         return "unexpected_exception";
     }
+
+    private static bool IsExplicitUnportedDependency(Exception exception) =>
+        exception is InvalidOperationException &&
+        exception.Message is
+            "Object intersection normalization requires structured member and signature resolution." or
+            "Object type instantiation requires cached outer type parameters from TypeNode resolution.";
 
     private static CapturedFrame[] CaptureFrames(Exception exception)
     {

@@ -104,47 +104,84 @@ unexpected failure counts separate:
 | Corpus | Non-declaration files attempted | Checked success | Unsupported | Unexpected errors | Successful diagnostics |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | vue | 124 | 0 | 124 | 0 | 0 |
-| hono | 157 | 0 | 157 | 0 | 0 |
+| hono | 157 | 15 | 142 | 0 | 0 |
 
-No unexpected exception is hidden or reclassified as unsupported. All 281
-files reach an explicit `NotSupportedException`. Each attempt is isolated:
+No unexpected exception is hidden. Of the 281 non-declaration files, 15 complete
+source checking with zero diagnostics and 266 reach an explicit unsupported
+dependency boundary; two explicit missing-dependency guards in unported Types
+slices use `InvalidOperationException` and are recorded as
+`unsupported_missing_dependency`, never as checked. Each attempt is isolated:
 checker and deferred-diagnostic state is restored on every failure so later
-files are still attempted; the independent
-`CheckSourceVerifier` also checks this isolation on a two-file fixture.
+files are still attempted; the independent `CheckSourceVerifier` also checks
+this isolation on a two-file fixture.
 
-The source-checking entry now runs JSDoc comment and tag checking through the
+The source-checking entry runs JSDoc comment and tag checking through the
 shared `Checker.JSDocChecking` implementation at the upstream position before
-unreachable-code analysis and statement dispatch. Variable-statement modifiers
-run through the shared `Checker.Grammar.CheckGrammarModifiers` implementation
-at the upstream `checkVariableStatement` position; illegal modifier diagnostics
-are preserved while declaration checking continues, and grammatically valid
-modifiers whose semantics are not yet ported fail explicitly at
-`CheckVariableStatement`. JSDoc checking is no longer a first-blocker category
-in either corpus.
+unreachable-code analysis and statement dispatch. Function, interface, and
+type-alias declarations dispatch into the landed `Checker/Functions` and
+`Checker/InterfaceChecking` slices, including their supported type-parameter
+deferred checks. Variable-statement modifiers run through the shared
+`Checker.Grammar.CheckGrammarModifiers` implementation at the upstream
+`checkVariableStatement` position. Illegal modifier diagnostics are preserved
+while declaration checking continues; `export` and `declare` proceed through
+declaration checking and ambient-initializer grammar, while other semantics
+that are not ported fail explicitly. Import declarations, export declarations,
+and export assignments dispatch to the real `Checker/ModuleChecking` and
+`Checker/ExportChecking` implementations; external modules run the shared
+`CheckExternalModuleExports` and unused-identifier registration. JSDoc,
+exported/declare-variable, function-declaration, interface-declaration,
+type-alias-declaration, import-declaration, export-declaration, export-
+assignment, and external-module entry blockers are no longer first-blocker
+categories.
 
 ### First unsupported branch per file
 
 | Branch | Method | Source line | Vue | Hono | Total | Share of all 281 files |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 107 | 115 | 222 | 79.0% |
-| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 3 | 15 | 18 | 6.4% |
-| `semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.` | `CheckVariableStatement` | `Checker.SourceChecking.cs:360` | 2 | 12 | 14 | 5.0% |
-| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 1 | 6 | 7 | 2.5% |
-| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 5 | 1 | 6 | 2.1% |
-| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 4 | 1 | 5 | 1.8% |
-| `checkSourceElement for KindClassDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 0 | 2 | 2 | 0.7% |
-| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 0 | 2 | 2 | 0.7% |
-| `Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 1 | 0 | 1 | 0.4% |
-| `Expression kind 'RegularExpressionLiteral' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 1 | 0 | 1 | 0.4% |
-| `Expression kind 'ArrowFunction' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 0 | 1 | 1 | 0.4% |
-| `Expression kind 'NewExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 0 | 1 | 1 | 0.4% |
-| `type node 'KindTypeReference' is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:283` | 0 | 1 | 1 | 0.4% |
+| `alias symbol resolution is outside the Checker/Symbols slice.` | `ResolveEntityName` | `Checker.Symbols.Names.cs:73` | 27 | 19 | 46 | 16.4% |
+| `Expression kind 'ArrowFunction' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 3 | 33 | 36 | 12.8% |
+| `function modifiers is outside the Checker/Functions slice.` | `CheckFunctionDecoratorsAndModifiers` | `Checker.Functions.cs:756` | 25 | 2 | 27 | 9.6% |
+| `type node 'KindTypeLiteral' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 1 | 22 | 23 | 8.2% |
+| `type node 'KindFunctionType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 10 | 9 | 19 | 6.8% |
+| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:267` | 11 | 2 | 13 | 4.6% |
+| `Expression kind 'NewExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 7 | 3 | 10 | 3.6% |
+| `checkSourceElement for KindClassDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:267` | 1 | 8 | 9 | 3.2% |
+| `Type node kind 'KindMappedType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 2 | 6 | 8 | 2.8% |
+| `checkSourceElement for KindModuleDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:267` | 0 | 7 | 7 | 2.5% |
+| `specialized missing-name hint diagnostics is outside the Checker/Symbols slice.` | `GetCannotFindNameDiagnosticForName` | `Checker.NameResolution.cs:260` | 3 | 4 | 7 | 2.5% |
+| `alias resolution and deprecation checks is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:42` | 6 | 0 | 6 | 2.1% |
+| `type node 'KindConditionalType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 2 | 4 | 6 | 2.1% |
+| `Type operator 'UniqueKeyword' is outside the Checker/TypeNodes slice.` | `GetTypeFromTypeOperatorNode` | `TypeNodes.cs:194` | 4 | 2 | 6 | 2.1% |
+| `Expression kind 'AsExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 1 | 3 | 4 | 1.4% |
+| `Expression kind 'RegularExpressionLiteral' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 2 | 2 | 4 | 1.4% |
+| `ArrayType target resolution requires an initialized global Array or ReadonlyArray type.` | `RequireGlobalArrayTarget` | `CompositeTypeNodes.cs:111` | 3 | 0 | 3 | 1.1% |
+| `checkUnusedIdentifiers is outside the Checker/SourceChecking slice.` | `CheckSourceFile` | `Checker.SourceChecking.cs:143` | 3 | 0 | 3 | 1.1% |
+| `Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 1 | 2 | 3 | 1.1% |
+| `Default or omitted generic type-argument filling is outside the Checker/Symbols slice.` | `FillMissingTypeArguments` | `Checker.Symbols.Declarations.cs:338` | 0 | 2 | 2 | 0.7% |
+| `Deferred tuple/array TypeReference resolution requires CreateDeferredTypeReference.` | `GetTypeFromArrayOrTupleTypeNode` | `CompositeTypeNodes.cs:46` | 0 | 2 | 2 | 0.7% |
+| `generic interface type-argument diagnostics is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:130` | 1 | 1 | 2 | 0.7% |
+| `interface heritage this-type analysis is outside the Checker/Symbols slice.` | `IsThislessInterface` | `Checker.Symbols.Declarations.cs:619` | 1 | 1 | 2 | 0.7% |
+| `JSDoc comment checking is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceSourceElement` | `Checker.InterfaceChecking.SourceElements.cs:42` | 0 | 2 | 2 | 0.7% |
+| `Late-bound computed member resolution requires computed-property checking.` | `GetMembersOfSymbol` | `Checker.ObjectTypes.cs:752` | 1 | 1 | 2 | 0.7% |
+| `type-query alias resolution is outside the Checker/Symbols slice.` | `GetTypeFromTypeQueryNode` | `Checker.Symbols.Declarations.cs:648` | 1 | 1 | 2 | 0.7% |
+| `class declared type construction is outside the Checker/Symbols slice.` | `GetTypeFromClassOrInterfaceReference` | `Checker.Symbols.Declarations.cs:117` | 1 | 0 | 1 | 0.4% |
+| `control flow across a function or module boundary is outside the Checker/Expressions identifier slice.` | `CheckIdentifier` | `IdentifierExpressions.cs:161` | 1 | 0 | 1 | 0.4% |
+| `enum or alias declared-type resolution is outside the Checker/Symbols slice.` | `TryGetDeclaredTypeOfSymbol` | `Checker.Symbols.Declarations.cs:367` | 1 | 0 | 1 | 0.4% |
+| `Expression kind 'ArrayLiteralExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:181` | 0 | 1 | 1 | 0.4% |
+| `Object intersection normalization requires structured member and signature resolution.` | `AddTypeToIntersection` | `IntersectionTypes.cs:287` | 1 | 0 | 1 | 0.4% |
+| `Object type instantiation requires cached outer type parameters from TypeNode resolution.` | `GetObjectTypeInstantiation` | `InstantiationTypes.cs:315` | 1 | 0 | 1 | 0.4% |
+| `type literal member KindIndexSignature checking is outside the Checker/Declarations slice.` | `CheckTypeLiteralForVariable` | `Checker.Declarations.cs:547` | 1 | 0 | 1 | 0.4% |
+| `type node 'KindIndexedAccessType' checking is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:339` | 1 | 0 | 1 | 0.4% |
+| `type node 'KindIndexedAccessType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 0 | 1 | 1 | 0.4% |
+| `type node 'KindMappedType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 1 | 0 | 1 | 0.4% |
+| `type node 'KindTemplateLiteralType' is outside the Checker/InterfaceChecking slice.` | `CheckInterfaceTypeNode` | `Checker.InterfaceChecking.SourceElements.cs:177` | 0 | 1 | 1 | 0.4% |
+| `Type node kind 'KindConditionalType' is not supported by the Checker/TypeNodes slice.` | `GetTypeFromTypeNodeWorker` | `TypeNodes.cs:115` | 0 | 1 | 1 | 0.4% |
 
 The first files demonstrate the corpus-specific ordering: Vue starts with
 `<ROOT>/packages/shared/src/codeframe.ts` and reaches
-`KindFunctionDeclaration`; Hono starts with
-`<ROOT>/src/utils/http-status.ts` and reaches `KindTypeAliasDeclaration` after
-passing JSDoc checking.
+`function modifiers`; Hono starts with `<ROOT>/src/utils/http-status.ts` and
+reaches `KindConditionalType` through `GetTypeFromTypeNodeWorker` after passing
+JSDoc and module/export checking.
 
 The two files that previously stopped at `noImplicitAny` declaration inference
 now pass ordinary initialized-local checking: Vue's
@@ -154,18 +191,20 @@ arrow-function expression boundary.
 
 The highest-impact next blockers by masked file count are:
 
-1. `KindImportDeclaration` source checking (222 files, 79.0%);
-2. `KindExportDeclaration` source checking (18 files, 6.4%);
-3. variable-statement modifier semantics (14 files, 5.0%);
-4. type-alias declarations (7 files, 2.5%);
-5. enum declarations (6 files, 2.1%) and function declarations (5 files, 1.8%);
-6. class and interface declarations (2 files each), followed by object-literal,
-   regular-expression, arrow-function, new-expression, and type-reference
-   branches (1 file each).
+1. alias symbol resolution (46 files, 16.4%);
+2. arrow-function expressions (36 files, 12.8%);
+3. function modifiers (27 files, 9.6%);
+4. interface type-literal and function-type nodes (23 and 19 files, 8.2% and 6.8%);
+5. enum declarations (13 files, 4.6%), `new` expressions (10 files, 3.6%),
+   and class declarations (9 files, 3.2%);
+6. mapped-type nodes, module declarations, and specialized missing-name hints
+   (7-8 files each, 2.5-2.8%);
+7. alias resolution in identifiers, conditional/unique types, and remaining
+   expression/type-node branches (1-6 files each).
 
-Import declarations alone mask 222 of 281 non-declaration files (79.0%), so
-removing that branch will expose the next layer of blockers in most files
-rather than completing source checking.
+Imports, export declarations, export assignments, and external-module export
+checks no longer mask the corpus; the remaining blockers are deeper Symbols,
+Functions, InterfaceChecking, Expressions, and TypeNodes dependencies.
 
 ## Minimal reproduction
 
@@ -189,7 +228,7 @@ export const value = 1;
 ~~~
 
 It creates the Checker, completes global diagnostics with zero diagnostics, and
-reproduces the first real source-checking failure after entry wiring:
+completes real source checking for the exported variable with zero diagnostics:
 
 ~~~powershell
 pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
@@ -198,7 +237,7 @@ pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
 Expected result:
 
 ~~~text
-CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckVariableStatement
+CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry outcome=checked diagnostics=0
 ~~~
 
 ## Artifacts and next boundary
@@ -211,9 +250,10 @@ CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=
   own exact `InternalsVisibleTo` declaration in `Checker.ModuleAugmentation.cs`.
 
 The diagnostic entry itself is no longer blocked. The next production work is
-the branch distribution above, led by import declarations, export declarations,
-and variable-statement modifier semantics. After each production slice, rerun
-the full per-file sweep and keep
+the branch distribution above, led by alias symbol resolution, function
+modifiers, expression handling, and missing interface/type-node dependencies.
+After each production slice,
+rerun the full per-file sweep and keep
 `checked`, `unsupported`, and `unexpected_error` counts separate; semantic parity
 with Go still requires a separate full-program C# observation and differential
 comparison.

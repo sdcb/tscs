@@ -30,7 +30,8 @@ internal sealed record DifferentialCase(
     string Id,
     string Config,
     Dictionary<string, string> Files,
-    int[]? ExpectedDiagnosticCodes = null);
+    int[]? ExpectedDiagnosticCodes = null,
+    int[][]? ExpectedPerFileDiagnosticCodes = null);
 
 internal static class Program
 {
@@ -110,6 +111,34 @@ internal static class Program
             "moduleResolution": "bundler"
           },
           "files": ["src/main.ts"]
+        }
+        """;
+
+    private const string MultiFileConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/target.ts", "src/main.ts"]
+        }
+        """;
+
+    private const string CommonJsMultiFileConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "target": "es2022",
+            "module": "commonjs",
+            "moduleResolution": "node"
+          },
+          "files": ["src/target.ts", "src/main.ts"]
         }
         """;
 
@@ -446,6 +475,172 @@ internal static class Program
                 ["src/main.ts"] = "async let x: number = 1;\n",
             },
             [1042]),
+        new DifferentialCase(
+            "function-declarations",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "function identity(value: number): number { return value; }\n" +
+                    "function mismatch(): number { return \"bad\"; }\n" +
+                    "function missing(): string {}\n",
+            },
+            [2322, 2355]),
+        new DifferentialCase(
+            "interface-and-type-alias",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "interface Base { x: string; }\n" +
+                    "interface Child extends Base { y: number; }\n" +
+                    "interface Box<T> { value: T; }\n" +
+                    "interface Merge { a: number; }\n" +
+                    "interface Merge { b: string; }\n" +
+                    "type Id<T> = T;\n" +
+                    "type Name = string;\n",
+            },
+            []),
+        new DifferentialCase(
+            "exported-interface-type-alias",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "export interface Entry { value: number; }\n" +
+                    "export interface Entry { extra: string; }\n" +
+                    "export type Id<T> = T;\n" +
+                    "export type Name = string;\n",
+            },
+            []),
+        new DifferentialCase(
+            "exported-variable",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "export const value: number = 1;\n" +
+                    "export const bad: number = \"bad\";\n",
+            },
+            [2322]),
+        new DifferentialCase(
+            "declare-variable",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const literal = 1;\n" +
+                    "declare const text = \"ok\";\n" +
+                    "declare const badLiteral = (1);\n" +
+                    "declare let mutable = 1;\n" +
+                    "declare const annotated: number = 1;\n",
+            },
+            [1254, 1039, 1039]),
+        new DifferentialCase(
+            "exported-declare-variable",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "export declare const value: number;\n" +
+                    "export declare let label: string;\n",
+            },
+            []),
+        new DifferentialCase(
+            "variance-annotation-type-alias",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "type Bad<out T> = T;\n",
+            },
+            [2637]),
+        new DifferentialCase(
+            "multi-file-imports",
+            MultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] =
+                    "export const alpha = 1;\n" +
+                    "export interface Shape { value: number; }\n" +
+                    "export type Alias = string;\n",
+                ["src/main.ts"] =
+                    "import { alpha, Shape, Alias } from \"./target\";\n" +
+                    "import * as target from \"./target\";\n" +
+                    "import \"./target\";\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], []]),
+        new DifferentialCase(
+            "multi-file-import-diagnostics",
+            MultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] = "export const alpha = 1;\n",
+                ["src/main.ts"] =
+                    "import { alpha } from \"./target\";\n" +
+                    "import { missing } from \"./target\";\n" +
+                    "import { gone } from \"./missing-module\";\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], [2305, 2307]]),
+        new DifferentialCase(
+            "multi-file-exports",
+            MultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] =
+                    "const local = 1;\n" +
+                    "export { local as exposed };\n" +
+                    "export const alpha = 1;\n" +
+                    "export interface Shape { x: number; }\n" +
+                    "export type Alias = string;\n",
+                ["src/main.ts"] =
+                    "export { alpha, Shape, Alias, exposed } from \"./target\";\n" +
+                    "export * from \"./target\";\n" +
+                    "export * as ns from \"./target\";\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], []]),
+        new DifferentialCase(
+            "multi-file-reexport-missing",
+            MultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] = "export const alpha = 1;\n",
+                ["src/main.ts"] = "export { missing } from \"./target\";\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], [2305]]),
+        new DifferentialCase(
+            "multi-file-export-default",
+            MultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] = "export const alpha = 1;\n",
+                ["src/main.ts"] =
+                    "import { alpha } from \"./target\";\n" +
+                    "export default alpha;\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], []]),
+        new DifferentialCase(
+            "multi-file-export-equals",
+            CommonJsMultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] = "export const alpha = 1;\n",
+                ["src/main.ts"] =
+                    "import { alpha } from \"./target\";\n" +
+                    "export = alpha;\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], []]),
+        new DifferentialCase(
+            "multi-file-export-conflict",
+            CommonJsMultiFileConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/target.ts"] = "export const alpha = 1;\n",
+                ["src/main.ts"] =
+                    "const local = 1;\n" +
+                    "export const exposed = 2;\n" +
+                    "export = local;\n",
+            },
+            ExpectedPerFileDiagnosticCodes: [[], [2309]]),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -473,20 +668,47 @@ internal static class Program
     {
         (string Id, string Source, string ExpectedToken, string? Config, bool Suggestion)[] cases =
         [
-            ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null, false),
+            (
+                "function-statement",
+                "function f(): number { while (0) {} return 1; }\nlet x: number = 1;",
+                "function body element",
+                null,
+                false
+            ),
             ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
             (
-                "export-modifier",
-                "export let x: number = 1;",
-                "semantic checking for variable statement modifiers",
+                "exported-function-modifier",
+                "export function f(): number { return 1; }",
+                "function modifiers",
                 null,
                 false
             ),
             (
-                "declare-modifier",
-                "declare let x: number = 1;",
-                "semantic checking for variable statement modifiers",
+                "type-alias-type-literal",
+                "type T = { x: number };",
+                "KindTypeLiteral",
+                null,
+                false
+            ),
+            (
+                "import-equals-declaration",
+                "import x = require(\"m\");",
+                "ImportEqualsDeclaration",
+                null,
+                false
+            ),
+            (
+                "namespace-export-declaration",
+                "export as namespace Sample;",
+                "NamespaceExportDeclaration",
+                null,
+                false
+            ),
+            (
+                "interface-variance-marker",
+                "interface Box<out T> { value: T; }",
+                "type-parameter variance marker checking",
                 null,
                 false
             ),
@@ -514,7 +736,13 @@ internal static class Program
                 """,
                 false
             ),
-            ("suggestion-function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null, true),
+            (
+                "suggestion-function-statement",
+                "function f(): number { while (0) {} return 1; }\nlet x: number = 1;",
+                "function body element",
+                null,
+                true
+            ),
             ("suggestion-unused-check", "let x: number = 1;", "checkUnusedIdentifiers", null, true),
         ];
 
@@ -550,9 +778,21 @@ internal static class Program
                 {
                     continue;
                 }
+                catch (NotSupportedException repeated)
+                {
+                    throw new InvalidDataException(
+                        $"Boundary '{id}' raised a different explicit failure on retry: {repeated.Message}",
+                        repeated);
+                }
 
                 throw new InvalidDataException(
                     $"Boundary '{id}' did not repeat its explicit failure on retry.");
+            }
+            catch (NotSupportedException exception)
+            {
+                throw new InvalidDataException(
+                    $"Boundary '{id}' raised an unexpected explicit failure: {exception.Message}",
+                    exception);
             }
 
             throw new InvalidDataException(
@@ -653,7 +893,7 @@ internal static class Program
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["tsconfig.json"] = TwoFileConfig,
-                ["src/a.ts"] = "function unsupported() {}\n",
+                ["src/a.ts"] = "function unsupported(): number { while (0) {} return 1; }\n",
                 ["src/b.ts"] = "let value: number = \"bad\";\n",
             });
         var request = new OracleRequest("failure-isolation", "tsconfig.json", projectRoot.Replace('\\', '/'));
@@ -690,13 +930,13 @@ internal static class Program
                 : checker.GetDiagnostics(file);
         }
         catch (NotSupportedException exception) when (
-            exception.Message.Contains("FunctionDeclaration", StringComparison.Ordinal))
+            exception.Message.Contains("function body element", StringComparison.Ordinal))
         {
             return;
         }
 
         throw new InvalidDataException(
-            "Unsupported file did not retain its explicit FunctionDeclaration boundary.");
+            "Unsupported file did not retain its explicit function body boundary.");
     }
 
     private static void AssertIsolatedDiagnostic(Diagnostic[]? diagnostics)
@@ -1120,47 +1360,77 @@ internal static class Program
         IReadOnlyList<OracleResponse> goSnapshots,
         IReadOnlyList<DifferentialCase> cases)
     {
-        const string prefix = "file.0.first.";
-        const string codeMarker = ".code\t";
         for (int caseIndex = 0; caseIndex < cases.Count; caseIndex++)
         {
-            if (cases[caseIndex].ExpectedDiagnosticCodes is not { } expected)
+            DifferentialCase item = cases[caseIndex];
+            if (item.ExpectedPerFileDiagnosticCodes is { } expectedFiles)
+            {
+                if (expectedFiles.Length != item.Files.Count)
+                {
+                    throw new InvalidDataException(
+                        $"Case '{item.Id}' expected diagnostics for {expectedFiles.Length} files, " +
+                        $"but declares {item.Files.Count} source files.");
+                }
+
+                for (int fileIndex = 0; fileIndex < expectedFiles.Length; fileIndex++)
+                {
+                    int[] actualFile = ReadGoDiagnosticCodes(goSnapshots[caseIndex].Lines, fileIndex);
+                    if (!actualFile.AsSpan().SequenceEqual(expectedFiles[fileIndex]))
+                    {
+                        throw new InvalidDataException(
+                            $"Go diagnostic code mismatch in case '{item.Id}' file {fileIndex}: " +
+                            $"expected [{string.Join(", ", expectedFiles[fileIndex])}], " +
+                            $"actual [{string.Join(", ", actualFile)}].");
+                    }
+                }
+
+                continue;
+            }
+
+            if (item.ExpectedDiagnosticCodes is not { } expected)
             {
                 continue;
             }
 
-            var indexedCodes = new List<(int Index, int Code)>();
-            foreach (string line in goSnapshots[caseIndex].Lines)
-            {
-                if (!line.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                int marker = line.IndexOf(codeMarker, StringComparison.Ordinal);
-                if (marker < 0)
-                {
-                    continue;
-                }
-
-                string indexText = line[prefix.Length..marker];
-                if (!int.TryParse(indexText, NumberStyles.None, CultureInfo.InvariantCulture, out int diagnosticIndex) ||
-                    !int.TryParse(line[(marker + codeMarker.Length)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int code))
-                {
-                    continue;
-                }
-
-                indexedCodes.Add((diagnosticIndex, code));
-            }
-
-            int[] actual = [.. indexedCodes.OrderBy(static item => item.Index).Select(static item => item.Code)];
+            int[] actual = ReadGoDiagnosticCodes(goSnapshots[caseIndex].Lines, 0);
             if (!actual.AsSpan().SequenceEqual(expected))
             {
                 throw new InvalidDataException(
-                    $"Go diagnostic code mismatch in case '{cases[caseIndex].Id}': " +
+                    $"Go diagnostic code mismatch in case '{item.Id}': " +
                     $"expected [{string.Join(", ", expected)}], actual [{string.Join(", ", actual)}].");
             }
         }
+    }
+
+    private static int[] ReadGoDiagnosticCodes(string[] lines, int fileIndex)
+    {
+        string prefix = "file." + fileIndex.ToString(CultureInfo.InvariantCulture) + ".first.";
+        const string codeMarker = ".code\t";
+        var indexedCodes = new List<(int Index, int Code)>();
+        foreach (string line in lines)
+        {
+            if (!line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            int marker = line.IndexOf(codeMarker, StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                continue;
+            }
+
+            string indexText = line[prefix.Length..marker];
+            if (!int.TryParse(indexText, NumberStyles.None, CultureInfo.InvariantCulture, out int diagnosticIndex) ||
+                !int.TryParse(line[(marker + codeMarker.Length)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int code))
+            {
+                continue;
+            }
+
+            indexedCodes.Add((diagnosticIndex, code));
+        }
+
+        return [.. indexedCodes.OrderBy(static item => item.Index).Select(static item => item.Code)];
     }
 
     private static void TryDeleteDirectory(string directory)

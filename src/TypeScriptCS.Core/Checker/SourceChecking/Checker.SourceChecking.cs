@@ -4,9 +4,10 @@
 // checkSourceElementUnreachable, checkDeferredNodes, checkDeferredNode,
 // checkBlock, checkIfStatement, checkExpressionStatement,
 // checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType,
-// checkVariableStatement, checkVariableDeclarationList) and
+// checkVariableStatement, checkVariableDeclarationList,
+// checkTypeParameterDeferred) and
 // internal/checker/grammarchecks.go (checkGrammarModifiers,
-// checkGrammarForDisallowedBlockScopedVariableStatement).
+// checkAmbientInitializer, checkGrammarForDisallowedBlockScopedVariableStatement).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: wires the real Program-bound Checker through the
 // upstream source-file and source-element traversal into the existing variable
@@ -19,9 +20,14 @@
 // and variable-statement modifiers run through the shared Checker/Grammar
 // checkGrammarModifiers at their upstream call position. Grammar errors retain
 // their diagnostics while declaration checking continues; grammatically valid
-// modifiers whose semantics are not ported are rejected explicitly. Unported
-// statements, ambient grammar, external-module export checking, deferred nodes,
-// unused checking, and reachability analysis fail explicitly.
+// export/declare variable modifiers proceed through declaration checking and the
+// external-module export pass, while other modifiers are rejected explicitly.
+// Function, interface, and type-alias declarations dispatch into the landed
+// Checker/Functions and Checker/InterfaceChecking slices. Import declarations,
+// export declarations, export assignments, and external-module export checks
+// delegate to the landed Checker/ModuleChecking and Checker/ExportChecking
+// implementations. Unported statements, source-file ambient grammar, deferred
+// node families, unused checking, and reachability analysis fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -105,8 +111,8 @@ internal partial class Checker
                 CheckDeferredNodes(sourceFile);
                 if (AstTools.IsExternalOrCommonJSModule(sourceFile))
                 {
-                    throw UnsupportedSourceChecking(
-                        "checkExternalModuleExports and unused-identifier registration for external modules");
+                    CheckExternalModuleExports(sourceFile);
+                    RegisterForUnusedIdentifiersCheck(sourceFile);
                 }
 
                 if (!sourceFile.IsDeclarationFile)
@@ -213,7 +219,32 @@ internal partial class Checker
                 return;
 
             case Kind.VariableDeclaration:
-                CheckVariableDeclaration(node);
+                CheckVariableDeclarationForSourceChecking(node);
+                return;
+
+            case Kind.FunctionDeclaration:
+                CheckFunctionDeclaration(node);
+                return;
+
+            case Kind.InterfaceDeclaration:
+                CheckInterfaceDeclaration(node);
+                return;
+
+            case Kind.TypeAliasDeclaration:
+                CheckTypeAliasDeclaration(node);
+                return;
+
+            case Kind.ImportDeclaration:
+            case Kind.JSImportDeclaration:
+                CheckImportDeclaration(NodeCasts.AsImportDeclaration(node));
+                return;
+
+            case Kind.ExportDeclaration:
+                CheckExportDeclaration(node);
+                return;
+
+            case Kind.ExportAssignment:
+                CheckExportAssignment(node);
                 return;
 
             case Kind.EmptyStatement:
@@ -320,7 +351,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Ports <c>checkDeferredNodes</c>; deferred checking itself is unported.</summary>
+    /// <summary>Ports <c>checkDeferredNodes</c> with the supported type-parameter deferred path.</summary>
     private void CheckDeferredNodes(SourceFile sourceFile)
     {
         SourceFileLinks links = GetSourceFileLinks(sourceFile);
@@ -336,9 +367,82 @@ internal partial class Checker
         links.DeferredNodes = new OrderedSet<Node>();
     }
 
-    /// <summary>Explicitly rejects a deferred node before the supported source traversal can claim success.</summary>
-    private static void CheckDeferredNode(Node node) =>
-        throw UnsupportedSourceChecking("checkDeferredNode for " + node.KindString());
+    /// <summary>Ports the supported deferred-node state save and type-parameter dispatch.</summary>
+    private void CheckDeferredNode(Node node)
+    {
+        Node? saveCurrentNode = CurrentNode;
+        CurrentNode = node;
+        InstantiationCount = 0;
+        try
+        {
+            switch (node.Kind)
+            {
+                case Kind.TypeParameter:
+                    CheckTypeParameterDeferredForSourceChecking(node);
+                    return;
+
+                default:
+                    throw UnsupportedSourceChecking("checkDeferredNode for " + node.KindString());
+            }
+        }
+        finally
+        {
+            CurrentNode = saveCurrentNode;
+        }
+    }
+
+    /// <summary>
+    /// Ports the supported branch of <c>checkTypeParameterDeferred</c>. Variance markers
+    /// themselves are not ported; their missing dependency is rejected explicitly.
+    /// </summary>
+    private void CheckTypeParameterDeferredForSourceChecking(Node node)
+    {
+        Node? parent = node.Parent;
+        if (parent is null ||
+            parent.Kind is not (Kind.InterfaceDeclaration or Kind.TypeAliasDeclaration))
+        {
+            throw UnsupportedSourceChecking(
+                "checkTypeParameterDeferred for " + (parent?.KindString() ?? "unparented") + " type parameters");
+        }
+
+        Symbol symbol = GetSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Bound type parameter has no symbol.");
+        _ = GetDeclaredTypeOfTypeParameter(symbol);
+        ModifierFlags modifiers = ModifierFlags.None;
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not null)
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                modifiers |= AstTools.GetCombinedModifierFlags(declarations[index]);
+            }
+        }
+
+        modifiers &= ModifierFlags.In | ModifierFlags.Out;
+        if (modifiers == ModifierFlags.None)
+        {
+            return;
+        }
+
+        if (parent.Kind == Kind.TypeAliasDeclaration)
+        {
+            Symbol parentSymbol = GetSymbolOfDeclaration(parent)
+                ?? throw new InvalidOperationException("Bound type alias has no symbol.");
+            Type declaredType = GetDeclaredTypeOfSymbol(parentSymbol);
+            if ((declaredType.ObjectFlags() & (ObjectFlags.Anonymous | ObjectFlags.Mapped)) == 0)
+            {
+                _ = Error(
+                    node,
+                    DiagnosticMessages.VarianceAnnotationsAreOnlySupportedInTypeAliasesForObjectFunctionConstructorAndMappedTypes);
+                return;
+            }
+        }
+
+        if (modifiers == ModifierFlags.In || modifiers == ModifierFlags.Out)
+        {
+            throw UnsupportedSourceChecking("type-parameter variance marker checking");
+        }
+    }
 
     /// <summary>
     /// The supported declaration and expression families never register renamed binding
@@ -358,9 +462,9 @@ internal partial class Checker
         }
 
         bool hasModifierError = CheckGrammarModifiers(statement);
-        if (!hasModifierError && statement.Modifiers?.Nodes is { Length: > 0 })
+        if (!hasModifierError)
         {
-            throw UnsupportedSourceChecking("semantic checking for variable statement modifiers");
+            VerifySupportedVariableStatementModifiers(statement);
         }
 
         bool hasDeclarationListError = !hasModifierError &&
@@ -379,6 +483,62 @@ internal partial class Checker
         }
 
         CheckVariableDeclarationList(declarationList);
+    }
+
+    /// <summary>
+    /// Accepts the export and declare modifier semantics handled by the shared symbol,
+    /// declaration, and external-module paths; other grammar-valid modifiers fail explicitly.
+    /// </summary>
+    private static void VerifySupportedVariableStatementModifiers(VariableStatement statement)
+    {
+        Node[]? modifiers = statement.Modifiers?.Nodes;
+        if (modifiers is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < modifiers.Length; index++)
+        {
+            Node modifier = modifiers[index];
+            if (modifier.Kind is Kind.ExportKeyword or Kind.DeclareKeyword)
+            {
+                continue;
+            }
+
+            throw UnsupportedSourceChecking(
+                "semantic checking for " + modifier.KindString() + " on variable statements");
+        }
+    }
+
+    /// <summary>
+    /// Ports the ambient-initializer route of <c>checkVariableDeclaration</c> through the
+    /// shared Grammar checker; all other variable declarations use Checker/Declarations.
+    /// </summary>
+    private void CheckVariableDeclarationForSourceChecking(Node node)
+    {
+        if (node is VariableDeclaration declaration &&
+            declaration.Initializer is not null &&
+            (GetCombinedNodeFlagsCached(node) & NodeFlags.Ambient) != 0)
+        {
+            _ = CheckAmbientInitializer(declaration);
+            if (declaration.ExclamationToken is not null)
+            {
+                _ = GrammarErrorOnNode(
+                    declaration.ExclamationToken,
+                    DiagnosticMessages.DeclarationsWithInitializersCannotAlsoHaveDefiniteAssignmentAssertions);
+            }
+
+            if ((GetCombinedNodeFlagsCached(node) & NodeFlags.BlockScoped) != 0 &&
+                declaration.Name is { } name)
+            {
+                _ = CheckGrammarNameInLetOrConstDeclarations(name);
+            }
+
+            CheckVariableLikeDeclaration(node);
+            return;
+        }
+
+        CheckVariableDeclaration(node);
     }
 
     /// <summary>Ports <c>checkVariableDeclarationList</c> for supported let/const lists.</summary>

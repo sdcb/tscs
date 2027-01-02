@@ -35,10 +35,10 @@ rerun or compare the Go semantic baseline.
   `Core/Checker/Program/CorpusFriend.cs`.
 - `run-csharp-progress.ps1`: lock-checked Release builder and runner that reuses
   graph-corpus loading and invokes the mainline C# Program and Checker.
-- `verify-minimal-repro.ps1`: verifies the single-file reproduction of the
-  first source-checking branch reached after diagnostic-entry wiring.
+- `verify-minimal-repro.ps1`: verifies that the single-file exported-variable
+  reproduction completes source checking with zero diagnostics.
 - `minimal-repro/source-diagnostic-entry/`: minimal TypeScript fixture for
-  that branch.
+  that completed path.
 - `csharp-progress.json` and `CSHARP_PROGRESS.md`: compact C# stage measurements,
   exact failure classification, and scope limits.
 
