@@ -36,6 +36,12 @@ Unique symbol types preserve upstream allocation order and naming: an eligible
 const variable, readonly property signature, or static readonly property gets
 one cached `UniqueESSymbol` type named with the internal symbol prefix, declaring
 symbol name, and 64-bit symbol ID; other uses return the shared `symbol` type
-or `error` type exactly where the Go checker does. Template literal types and
-inference-context conditional evaluation remain explicit boundaries owned by
-their respective slices.
+or `error` type exactly where the Go checker does.
+
+`TemplateLiteralType` nodes preserve upstream cache placement and segment order.
+`GetTypeFromTemplateTypeNode` reads the head and span literals, resolves each
+placeholder type through `GetTypeFromTypeNode`, and passes the resulting text
+and type arrays to the shared `GetTemplateLiteralType` implementation. The
+resolved type is stored on the node link, including when template construction
+normalizes or falls back to `string`. Conditional evaluation that needs an
+inference context remains an explicit boundary owned by its respective slice.

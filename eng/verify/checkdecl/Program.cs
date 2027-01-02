@@ -226,6 +226,8 @@ internal static class Program
         new("mapped.invalidNameType", "let x: { [K in \"a\" as boolean]: string };"),
         new("mapped.keyofConstraint", "let x: { [K in keyof { a: string }]: number };"),
         new("mapped.grammarMember", "let x: { [K in \"a\"]: string; extra: string };"),
+        new("valid-template-literal-type", "let x: `a${string}`;"),
+        new("invalid-template-literal-type", "let x: `a${symbol}`;"),
         new("infer.invalidPosition", "let x: infer U;"),
     ];
 
@@ -337,6 +339,26 @@ internal static class Program
                             type.AsUniqueESSymbolType().Name(),
                             expectedName,
                             StringComparison.Ordinal));
+                    break;
+                }
+                case TypeKind.TemplateLiteral:
+                {
+                    TemplateLiteralType template = type.AsTemplateLiteralType();
+                    string[] texts = template.TextsData ?? [];
+                    CheckerType[] types = template.TypesData ?? [];
+                    Emit(prefix + ".texts.length", texts.Length);
+                    for (int index = 0; index < texts.Length; index++)
+                    {
+                        Emit(prefix + $".text.{index}", texts[index]);
+                    }
+
+                    Emit(prefix + ".types.length", types.Length);
+                    for (int index = 0; index < types.Length; index++)
+                    {
+                        Emit(prefix + $".types.{index}.id", (uint)types[index].Id());
+                        Emit(prefix + $".types.{index}.flags", (uint)types[index].Flags());
+                    }
+
                     break;
                 }
                 case TypeKind.Union:
@@ -665,7 +687,6 @@ internal static class Program
         [
             ("unannotated.empty", "let x;", "unannotated declaration type inference"),
             ("conditionalInfer", "let x: string extends infer U ? true : false;", "infer type parameters"),
-            ("templateLiteralType", "let x: `a${string}`;", "TemplateLiteralType"),
             ("indexedAccess.deferred", "function f<T, K>(obj: T, key: K) { let x: T[K]; }", "Type flags 'Index'"),
             ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
             ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),
@@ -778,11 +799,14 @@ internal static class Program
             checks++;
         }
 
-        (Checker Checker, VariableDeclaration Declaration) Run(string source, string variableName = "x")
+        (Checker Checker, VariableDeclaration Declaration, List<TypeAssignabilityFailure> Failures)
+            RunWithFailures(string source, string variableName = "x")
         {
             SourceFile file = ParseAndBind(source);
             List<VariableDeclaration> declarations = CollectDeclarations(file);
             Checker checker = NewChecker(strictNullChecks: true, file: file);
+            var failures = new List<TypeAssignabilityFailure>();
+            checker.TypeAssignabilityFailureSink = failures.Add;
             foreach (VariableDeclaration declaration in declarations)
             {
                 checker.CheckVariableDeclaration(declaration);
@@ -791,7 +815,14 @@ internal static class Program
             VariableDeclaration x = declarations.Single(declaration =>
                 NodeAccessors.Name(declaration) is { } name &&
                 NodeAccessors.Text(name) == variableName);
-            return (checker, x);
+            return (checker, x, failures);
+        }
+
+        (Checker Checker, VariableDeclaration Declaration) Run(string source, string variableName = "x")
+        {
+            (Checker checker, VariableDeclaration declaration, _) =
+                RunWithFailures(source, variableName);
+            return (checker, declaration);
         }
 
         static bool HasDiagnostic(Checker checker, int code) =>
@@ -962,6 +993,39 @@ internal static class Program
             "let x: { [K in keyof { a: string }]: number };");
         Check(!HasAnyDiagnostic(mappedKeyofChecker),
             "A keyof-constrained mapped type must pass key assignability without diagnostics.");
+
+        (Checker templateChecker, VariableDeclaration templateDeclaration) = Run(
+            "let x: `a${string}`;");
+        CheckerType templateType = ReadType(templateChecker, templateDeclaration);
+        TemplateLiteralType templateData = templateType.AsTemplateLiteralType();
+        Node templateTypeNode = templateDeclaration.Type
+            ?? throw new InvalidOperationException("Template declaration has no type node.");
+        Check(!HasAnyDiagnostic(templateChecker) &&
+              templateType.Kind() == TypeKind.TemplateLiteral &&
+              templateData.TextsData is ["a", ""] &&
+              templateData.TypesData is { Length: 1 } templateTypes &&
+              ReferenceEquals(templateTypes[0], templateChecker.StringType) &&
+              ReferenceEquals(templateChecker.TypeNodeLinks.Get(templateTypeNode).ResolvedType, templateType),
+            "A valid template literal type must preserve its text spans, placeholder type, and node-link identity.");
+
+        (Checker invalidTemplateChecker, VariableDeclaration invalidTemplateDeclaration,
+            List<TypeAssignabilityFailure> invalidTemplateFailures) = RunWithFailures(
+                "let x: `a${symbol}`;");
+        CheckerType invalidTemplateType = ReadType(invalidTemplateChecker, invalidTemplateDeclaration);
+        TemplateLiteralTypeNode invalidTemplateNode = NodeCasts.AsTemplateLiteralTypeNode(
+            invalidTemplateDeclaration.Type
+            ?? throw new InvalidOperationException("Invalid template declaration has no type node."));
+        TemplateLiteralTypeSpan invalidTemplateSpan = NodeCasts.AsTemplateLiteralTypeSpan(
+            invalidTemplateNode.TemplateSpans?.Nodes?[0]
+            ?? throw new InvalidOperationException("Invalid template type has no span."));
+        Check(!HasAnyDiagnostic(invalidTemplateChecker) &&
+              invalidTemplateFailures.Count == 1 &&
+              ReferenceEquals(invalidTemplateFailures[0].Source, invalidTemplateChecker.ESSymbolType) &&
+              ReferenceEquals(invalidTemplateFailures[0].Target, invalidTemplateChecker.TemplateConstraintType) &&
+              ReferenceEquals(invalidTemplateFailures[0].ErrorNode, invalidTemplateSpan.Type) &&
+              invalidTemplateFailures[0].Expression is null &&
+              ReferenceEquals(invalidTemplateType, invalidTemplateChecker.StringType),
+            "An invalid template placeholder must report one deferred TS2322 failure and resolve to string.");
 
         (Checker inferChecker, _) = Run("let x: infer U;");
         Check(HasDiagnostic(inferChecker, 1338),

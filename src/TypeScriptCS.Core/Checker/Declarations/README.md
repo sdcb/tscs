@@ -35,6 +35,14 @@ at an invalid position emit TS1338 through the shared diagnostics collection;
 conditional types whose resolution requires the inference-context slice remain
 an explicit `NotSupportedException` boundary.
 
+Template literal type annotations run the upstream `checkTemplateLiteralType`
+order: each span type is source-checked, resolved, and checked for assignability
+to the shared template constraint type before the whole template node is
+resolved. A failed placeholder check uses the declaration assignability-failure
+sink at the span type node, while the resolved node type preserves the
+text-segment and placeholder-type arrays or the upstream `string` normalization
+when a placeholder is not a valid pattern constituent.
+
 A `unique symbol` annotation on an identifier in a
 `const` variable statement registers one cached unique-symbol type per canonical
 declaration symbol using the upstream internal name and 64-bit symbol ID.
@@ -81,7 +89,7 @@ merged declarations, code-generation collision identifiers, type references and
 operators that need unported resolution, conditional types that require
 `infer` inference-context evaluation, deferred generic indexed accesses whose
 key validation reaches the unsupported type-parameter relation flags,
-import/template/predicate/this type nodes, complex type-literal members and
+import/predicate/this type nodes, complex type-literal members and
 duplicate members, untyped/rest function-type parameters, structural
 variadic-tuple array-like checks, unsupported expressions, `using`
 disposable checks, merged declaration comparison, and grammar-error diagnostics.

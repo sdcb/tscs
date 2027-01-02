@@ -8,7 +8,7 @@
 // checkSourceElementWorker, checkTypeReferenceNode, checkTypeArgumentConstraints,
 // checkTypeQuery, checkTypeLiteral, checkArrayType, checkTupleType,
 // checkNamedTupleMember, checkTypeOperator, checkConditionalType, checkInferType,
-// checkIndexedAccessType, checkMappedType, checkTypeParameter, and the supported
+// checkTemplateLiteralType, checkIndexedAccessType, checkMappedType, checkTypeParameter, and the supported
 // signature/parameter/type-parameter checks; IsDeprecatedDeclaration,
 // getJSDocDeprecatedTag,
 // getDeprecatedSuggestionNode, addDeprecatedSuggestion, addDeprecatedSuggestionWorker,
@@ -24,6 +24,8 @@
 // Type-literal index signatures delegate member and parameter checks to
 // Checker/SignatureChecking, then run shared index-constraint and duplicate
 // index-signature checks in the upstream checkTypeLiteral order.
+// Template literal type nodes check span children and placeholder constraints in
+// upstream order before resolving their cached type through Checker/TypeNodes.
 // Initializer assignment failures are surfaced through a sink for the later checker
 // diagnostics slice; deprecation suggestions use the shared suggestion collection.
 // Binding-pattern variable declarations delegate to Checker/VariableBindings at the
@@ -356,6 +358,10 @@ internal partial class Checker
                 CheckInferTypeForVariable(node);
                 return;
 
+            case Kind.TemplateLiteralType:
+                CheckTemplateLiteralTypeForVariable(node);
+                return;
+
             case Kind.IndexedAccessType:
                 CheckIndexedAccessTypeForVariable(node);
                 return;
@@ -388,6 +394,41 @@ internal partial class Checker
     private void CheckConditionalTypeForVariable(Node node)
     {
         CheckVariableTypeNodeChildren(node);
+    }
+
+    /// <summary>Ports upstream <c>checkTemplateLiteralType</c>.</summary>
+    private void CheckTemplateLiteralTypeForVariable(Node node)
+    {
+        TemplateLiteralTypeNode template = NodeCasts.AsTemplateLiteralTypeNode(node);
+        Node[]? spans = template.TemplateSpans?.Nodes;
+        if (spans is null)
+        {
+            throw new InvalidOperationException("TemplateLiteralTypeNode has no template spans.");
+        }
+
+        if (TemplateConstraintType is null)
+        {
+            InitializeExpressionTypes();
+        }
+
+        Type constraint = RequireInitializedType(
+            TemplateConstraintType,
+            nameof(TemplateConstraintType));
+        for (int index = 0; index < spans.Length; index++)
+        {
+            TemplateLiteralTypeSpan span = NodeCasts.AsTemplateLiteralTypeSpan(spans[index]);
+            Node spanTypeNode = span.Type
+                ?? throw new InvalidOperationException("TemplateLiteralTypeSpan has no type.");
+            CheckSourceElementForVariableTypeNode(spanTypeNode);
+            Type spanType = GetTypeFromTypeNode(spanTypeNode);
+            _ = CheckTypeAssignableToForDeclaration(
+                spanType,
+                constraint,
+                spanTypeNode,
+                expression: null);
+        }
+
+        _ = GetTypeFromTypeNode(node);
     }
 
     /// <summary>Ports upstream <c>checkIndexedAccessType</c>.</summary>

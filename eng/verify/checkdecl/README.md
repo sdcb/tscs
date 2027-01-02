@@ -13,8 +13,9 @@ generics and constraints, default and partially omitted generic interface
 arguments, TS2314/TS2707 arity diagnostics with error-type identity and exact
 UTF-8 ranges, arrays, tuples, simple object and
 function/constructor types, `typeof` queries, `readonly` operators, and
-`unique symbol` annotations. It also compares concrete and generic-alias
-conditional types, concrete indexed accesses over interfaces, type literals,
+`unique symbol` annotations, and template literal types. It also compares
+concrete and generic-alias conditional types, concrete indexed accesses over
+interfaces, type literals,
 arrays and index signatures, missing-property and missing-object diagnostics,
 and mapped types with literal/union/number/invalid keys, readonly/optional
 modifiers, key remapping, `keyof` constraints, grammar-member TS7061, invalid
@@ -30,8 +31,12 @@ range, formatted message and related information against Go. The original
 positively against Go in strict and loose modes. It also verifies that
 `AutoType`, `AutoArrayType`, and other unported declaration branches throw
 `NotSupportedException`, including inference-context conditional types,
-deferred generic indexed-access relation checks, template-literal type nodes,
-and the retained declaration and grammar boundaries above. The fixture list is
+deferred generic indexed-access relation checks, and the retained declaration
+and grammar boundaries above. The `valid-template-literal-type`
+and `invalid-template-literal-type` fixtures compare Go and C# text segments,
+placeholder type identity, node-link identity and allocation counts, the
+invalid placeholder's deferred TS2322 failure at the span type node, and the
+upstream fallback to `string`. The fixture list is
 mirrored in `Program.cs` and the checked Go overlay `oracle.go`; the verifier
 also initializes the same upstream primitive
 key unions (`string | number | symbol`, `string | number`) on both sides so type

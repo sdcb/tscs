@@ -5,13 +5,13 @@
 // getConditionalFlowTypeOfType), internal/checker/utilities.go
 // (isValidESSymbolDeclaration), and internal/checker/checker.go
 // (getTypeFromConditionalTypeNode, getTypeFromInferTypeNode,
-// getTypeFromIndexedAccessTypeNode, and the keyof branch of
+// getTypeFromIndexedAccessTypeNode, getTypeFromTemplateTypeNode, and the keyof branch of
 // getTypeFromTypeOperatorNode).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the supported AST type-node slice to C#;
 // preserves cache placement, allocation order, literal freshness side effects,
 // reference identity, nullable unions, conditional-type dispatch, unique symbol
-// declaration eligibility, indexed-access/keyof dispatch, and conditional-flow
+// declaration eligibility, indexed-access/keyof/template dispatch, and conditional-flow
 // constraints for supported types. Expression checking and unsupported
 // type-node families fail explicitly instead of fabricating types; arrays,
 // tuples, named type references, and type queries use the shared
@@ -44,7 +44,7 @@ internal partial class Checker
     /// Resolves a real parsed type node to its checker type for the supported
     /// primitive, literal, union, intersection, parenthesized, operator,
     /// optional, nullable, predicate, array/tuple, and local type-parameter
-    /// reference, indexed-access, mapped, type-literal, function-type, and
+    /// reference, indexed-access, mapped, template-literal, type-literal, function-type, and
     /// constructor-type families.
     /// </summary>
     internal Type GetTypeFromTypeNode(Node node)
@@ -116,6 +116,8 @@ internal partial class Checker
                 return GetTypeFromConditionalTypeNode(node);
             case Kind.InferType:
                 return GetTypeFromInferTypeNode(node);
+            case Kind.TemplateLiteralType:
+                return GetTypeFromTemplateTypeNode(node);
             case Kind.TypeReference:
             case Kind.ExpressionWithTypeArguments:
                 return GetTypeFromTypeReference(node);
@@ -136,6 +138,37 @@ internal partial class Checker
                 throw new NotSupportedException(
                     $"Type node kind '{node.KindString()}' is not supported by the Checker/TypeNodes slice.");
         }
+    }
+
+    /// <summary>Ports upstream <c>getTypeFromTemplateTypeNode</c>.</summary>
+    private Type GetTypeFromTemplateTypeNode(Node node)
+    {
+        TypeNodeLinks links = TypeNodeLinks.Get(node);
+        if (links.ResolvedType is null)
+        {
+            TemplateLiteralTypeNode template = NodeCasts.AsTemplateLiteralTypeNode(node);
+            Node head = template.Head
+                ?? throw new InvalidOperationException("TemplateLiteralTypeNode has no head.");
+            Node[] spans = template.TemplateSpans?.Nodes
+                ?? throw new InvalidOperationException("TemplateLiteralTypeNode has no template spans.");
+            var texts = new string[spans.Length + 1];
+            var types = new Type[spans.Length];
+            texts[0] = NodeAccessors.Text(head);
+            for (int index = 0; index < spans.Length; index++)
+            {
+                TemplateLiteralTypeSpan span = NodeCasts.AsTemplateLiteralTypeSpan(spans[index]);
+                Node literal = span.Literal
+                    ?? throw new InvalidOperationException("TemplateLiteralTypeSpan has no literal.");
+                Node spanTypeNode = span.Type
+                    ?? throw new InvalidOperationException("TemplateLiteralTypeSpan has no type.");
+                texts[index + 1] = NodeAccessors.Text(literal);
+                types[index] = GetTypeFromTypeNode(spanTypeNode);
+            }
+
+            links.ResolvedType = GetTemplateLiteralType(texts, types);
+        }
+
+        return links.ResolvedType;
     }
 
     private Type GetTypeFromLiteralTypeNode(Node node)

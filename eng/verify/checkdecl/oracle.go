@@ -182,6 +182,8 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"mapped.invalidNameType", `let x: { [K in "a" as boolean]: string };`},
 	{"mapped.keyofConstraint", "let x: { [K in keyof { a: string }]: number };"},
 	{"mapped.grammarMember", `let x: { [K in "a"]: string; extra: string };`},
+	{"valid-template-literal-type", "let x: `a${string}`;"},
+	{"invalid-template-literal-type", "let x: `a${symbol}`;"},
 	{"infer.invalidPosition", "let x: infer U;"},
 }
 
@@ -478,6 +480,17 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 				nameValid = t.AsUniqueESSymbolType().Name() == expectedName
 			}
 			emitBool(prefix+".name.valid", nameValid)
+		case typeKindTemplateLiteral:
+			template := t.AsTemplateLiteralType()
+			emit(prefix+".texts.length", len(template.texts))
+			for index, text := range template.texts {
+				emit(fmt.Sprintf("%s.text.%d", prefix, index), text)
+			}
+			emit(prefix+".types.length", len(template.types))
+			for index, typ := range template.types {
+				emit(fmt.Sprintf("%s.types.%d.id", prefix, index), uint32(typ.id))
+				emit(fmt.Sprintf("%s.types.%d.flags", prefix, index), uint32(typ.flags))
+			}
 		case typeKindUnion, typeKindIntersection:
 			emitBool(prefix+".aliasNull", t.alias == nil)
 			constituents := t.Types()
