@@ -6,6 +6,7 @@
 // transformers fail explicitly.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.Compiler.RuntimeEmit;
 using TypeScriptCS.Core;
 using AstTools = TypeScriptCS.Ast.Ast;
 using TsPathApi = TypeScriptCS.TsPath.TsPath;
@@ -79,7 +80,7 @@ internal static class SupportedSubset
     }
 
     /// <summary>Validates one source file against the exact syntax handled by this slice.</summary>
-    internal static void ValidateSourceFile(SourceFile sourceFile, CompilerOptions options)
+    internal static RuntimeEmitSupportDecision? ValidateSourceFile(SourceFile sourceFile, CompilerOptions options)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
         ArgumentNullException.ThrowIfNull(options);
@@ -118,11 +119,24 @@ internal static class SupportedSubset
                 $"CommonJS module source '{sourceFile.FileName.AsString()}' is not supported by the ESNext module slice.");
         }
 
+        RuntimeEmitSupportDecision? runtimeDecision = null;
+        if (options.VerbatimModuleSyntax.IsTrue())
+        {
+            runtimeDecision = RuntimeEmitSupport.Analyze(sourceFile, options);
+            if (!runtimeDecision.CanRun)
+            {
+                throw new EmitUnsupportedException(
+                    runtimeDecision.Reason ?? "The source file requires an unsupported runtime-syntax transform.");
+            }
+        }
+
         ValidateUnsupportedSyntax(
             sourceFile,
             "source",
-            allowJsx: isTsxSource && options.GetJSXTransformEnabled());
+            allowJsx: isTsxSource && options.GetJSXTransformEnabled(),
+            allowRuntimeSyntax: runtimeDecision is not null);
         ValidateModuleDependencyBoundary(sourceFile, options);
+        return runtimeDecision;
     }
 
     /// <summary>Ensures the host selected an ES module output format rather than a missing module transformer.</summary>
@@ -140,7 +154,7 @@ internal static class SupportedSubset
     internal static void ValidateTransformedSourceFile(SourceFile sourceFile)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
-        ValidateUnsupportedSyntax(sourceFile, "transformed source", allowJsx: false);
+        ValidateUnsupportedSyntax(sourceFile, "transformed source", allowJsx: false, allowRuntimeSyntax: false);
 
         Walk(sourceFile, node =>
         {
@@ -217,14 +231,18 @@ internal static class SupportedSubset
         });
     }
 
-    private static void ValidateUnsupportedSyntax(SourceFile sourceFile, string context, bool allowJsx)
+    private static void ValidateUnsupportedSyntax(
+        SourceFile sourceFile,
+        string context,
+        bool allowJsx,
+        bool allowRuntimeSyntax)
     {
         Walk(sourceFile, node =>
         {
             string? reason = node.Kind switch
             {
-                Kind.EnumDeclaration or Kind.EnumMember => "enum runtime transform",
-                Kind.ModuleDeclaration => "namespace runtime transform",
+                Kind.EnumDeclaration or Kind.EnumMember => allowRuntimeSyntax ? null : "enum runtime transform",
+                Kind.ModuleDeclaration => allowRuntimeSyntax ? null : "namespace runtime transform",
                 Kind.NamespaceExportDeclaration => "namespace export declaration transform",
                 Kind.Decorator => "decorator transform",
                 Kind.JsxElement or Kind.JsxSelfClosingElement or Kind.JsxOpeningElement or Kind.JsxClosingElement or
@@ -246,7 +264,8 @@ internal static class SupportedSubset
                     $"decorator syntax on {node.KindString()} requires an unimplemented transform in {context} '{sourceFile.FileName.AsString()}'.");
             }
 
-            if (node.Kind == Kind.Parameter &&
+            if (!allowRuntimeSyntax &&
+                node.Kind == Kind.Parameter &&
                 AstTools.HasSyntacticModifier(node, ModifierFlags.ParameterPropertyModifier))
             {
                 throw new EmitUnsupportedException(

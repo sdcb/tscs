@@ -22,13 +22,16 @@ The verifier checks:
   type-only imports/exports, synthetic empty exports, star re-exports,
   `import.meta`, dynamic `import()`, forced-module `.mts` files, and
   `VerbatimModuleSyntax` preservation of runtime import/export bindings.
+- `VerbatimModuleSyntax` runtime lowering for enums (including preserved
+  const enums), namespaces with exported values, and constructor parameter
+  properties, each compared byte for byte with real Go `Program.Emit`.
 - The parse-error boundary against `Program.Emit` with `NoEmitOnError`: both
   paths skip output and report identical diagnostic code, category, message,
   and half-open UTF-8 byte range. A companion default-options oracle call
   confirms upstream normally continues after parse errors while the public
   facade deliberately fails.
 - Explicit `NotSupportedException` failures for checker-dependent value
-  imports/re-exports without `VerbatimModuleSyntax`, enums, namespaces,
-  parameter properties, decorators, `using`, auto-accessors, declaration files,
-  and non-`.ts`/`.mts` extensions.
+  imports/re-exports without `VerbatimModuleSyntax`, non-verbatim enums,
+  namespaces, and parameter properties, decorators, `using`, auto-accessors,
+  declaration files, and non-`.ts`/`.mts` extensions.
 - Argument contracts and the no-disk-write guarantee of the in-memory facade.

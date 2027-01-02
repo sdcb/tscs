@@ -1110,6 +1110,160 @@ internal static class Program
                 ],
                 CaptureWithCallback = true,
             },
+            new EmitCase
+            {
+                Name = "runtime-enum-verbatim",
+                Options = new OracleOptions
+                {
+                    VerbatimModuleSyntax = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-enum.ts",
+                        Text = """
+                            export enum Direction {
+                              Up,
+                              Down = 10,
+                              Left = Down + 2,
+                              Alias = Left,
+                              Neg = -1,
+                              AfterNeg,
+                            }
+                            export enum Label { A = "a", B = "b" + "c" }
+                            export const picked = Direction.Left + Direction.Up;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "runtime-namespace-verbatim",
+                Options = new OracleOptions
+                {
+                    VerbatimModuleSyntax = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-ns.ts",
+                        Text = """
+                            namespace Outer.Inner {
+                              export const n = 1;
+                              export let m = n + 1;
+                              export function f(): number { return m; }
+                              export class C { value = f(); }
+                              export enum E { A, B }
+                            }
+                            namespace Types { export interface Shape { x: number } }
+                            declare namespace Ambient { const hidden: string; }
+                            console.log(Outer.Inner.n, Outer.Inner.C, Outer.Inner.E.B);
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "runtime-parameter-properties-verbatim",
+                Options = new OracleOptions
+                {
+                    VerbatimModuleSyntax = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-params.ts",
+                        Text = """
+                            class Base { constructor(public a: number) {} }
+                            class Derived extends Base {
+                              constructor(public b: number, private readonly c = 3) {
+                                const prefix = 1;
+                                super(prefix + b);
+                                console.log(b, c);
+                              }
+                            }
+                            new Derived(2);
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "runtime-jsx-tsx-verbatim",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.ReactJSX,
+                    VerbatimModuleSyntax = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-jsx.tsx",
+                        Text = """
+                            export enum Tone { Plain, Strong }
+                            export class Badge {
+                              constructor(public tone: Tone, public label: string) {}
+                              render() { return <span data-tone={this.tone}>{this.label}</span>; }
+                            }
+                            export const view = new Badge(Tone.Strong, "hello").render();
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "runtime-external-sourcemap-verbatim",
+                Options = new OracleOptions
+                {
+                    VerbatimModuleSyntax = true,
+                    SourceMap = true,
+                    InlineSources = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-map.ts",
+                        Text = """
+                            export enum Mode { Read, Write }
+                            namespace RuntimeSpace { export const flag = Mode.Write; }
+                            export class Holder {
+                              constructor(public mode: Mode = RuntimeSpace.flag) {}
+                            }
+                            """,
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "runtime-inline-sourcemap-unicode-verbatim",
+                Options = new OracleOptions
+                {
+                    VerbatimModuleSyntax = true,
+                    InlineSourceMap = true,
+                    InlineSources = true,
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/runtime-inline-map.ts",
+                        Text = "/* 中文😀 */ export enum Edge { A = 3, B = A + 1 }\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
         ];
     }
 
@@ -1120,24 +1274,39 @@ internal static class Program
             (
                 new EmitCase
                 {
-                    Name = "unsupported-enum",
+                    Name = "unsupported-enum-nonverbatim",
                     Files = [new OracleFile { Name = "/src/enum.ts", Text = "enum Color { Red, Blue }\nconst c: Color = Color.Red;\n" }],
                 },
                 "enum"),
             (
                 new EmitCase
                 {
-                    Name = "unsupported-namespace",
+                    Name = "unsupported-namespace-nonverbatim",
                     Files = [new OracleFile { Name = "/src/ns.ts", Text = "namespace Runtime { export const value: number = 1; }\n" }],
                 },
                 "namespace"),
             (
                 new EmitCase
                 {
-                    Name = "unsupported-parameter-property",
+                    Name = "unsupported-parameter-property-nonverbatim",
                     Files = [new OracleFile { Name = "/src/param.ts", Text = "class C { constructor(public value: number) {} }\n" }],
                 },
                 "Parameter properties"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-verbatim-namespace-destructuring",
+                    Options = new OracleOptions { VerbatimModuleSyntax = true },
+                    Files =
+                    [
+                        new OracleFile
+                        {
+                            Name = "/src/namespace-destructuring.ts",
+                            Text = "namespace N { export const { a } = { a: 1 }; }\n",
+                        },
+                    ],
+                },
+                "binding-pattern"),
             (
                 new EmitCase
                 {
@@ -1821,6 +1990,67 @@ internal static class Program
             case "esnext-isolated-script":
                 Require(FirstText().StartsWith("\"use strict\";\n", StringComparison.Ordinal),
                     "Isolated global script did not receive a use-strict prologue.");
+                break;
+            case "runtime-enum-verbatim":
+            {
+                string text = FirstText();
+                Require(text.Contains("Direction[Direction[\"Left\"] = 12] = \"Left\";", StringComparison.Ordinal),
+                    "Runtime enum checker-evaluated member value was not lowered.");
+                Require(text.Contains("Label[\"B\"] = \"bc\";", StringComparison.Ordinal),
+                    "Runtime string enum constant folding was not lowered.");
+                Require(!text.Contains("export enum", StringComparison.Ordinal),
+                    "Enum declaration leaked into JavaScript.");
+                break;
+            }
+            case "runtime-namespace-verbatim":
+            {
+                string text = FirstText();
+                Require(text.Contains("Outer.Inner", StringComparison.Ordinal) &&
+                    text.Contains("Inner.E", StringComparison.Ordinal),
+                    "Instantiated namespace exports were not lowered.");
+                Require(!text.Contains("interface Shape", StringComparison.Ordinal) &&
+                    !text.Contains("declare namespace", StringComparison.Ordinal),
+                    "Type-only or ambient namespace survived runtime emit.");
+                break;
+            }
+            case "runtime-parameter-properties-verbatim":
+            {
+                string text = FirstText();
+                int superIndex = text.IndexOf("super(prefix + b);", StringComparison.Ordinal);
+                int bIndex = text.IndexOf("this.b = b;", StringComparison.Ordinal);
+                int cIndex = text.IndexOf("this.c = c;", StringComparison.Ordinal);
+                Require(superIndex >= 0 && bIndex > superIndex && cIndex > bIndex,
+                    "Parameter-property assignments were not inserted after super in source order.");
+                Require(!text.Contains("private readonly c", StringComparison.Ordinal),
+                    "Parameter-property modifiers leaked into JavaScript.");
+                break;
+            }
+            case "runtime-jsx-tsx-verbatim":
+            {
+                string text = FirstText();
+                Require(text.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    !text.Contains("<span", StringComparison.Ordinal),
+                    "Runtime-before-JSX TSX transform did not lower JSX with automatic runtime.");
+                Require(text.Contains("this.tone = tone;", StringComparison.Ordinal) &&
+                    text.Contains("this.label = label;", StringComparison.Ordinal) &&
+                    !text.Contains("export enum", StringComparison.Ordinal),
+                    "Runtime syntax was not lowered before JSX in TSX output.");
+                break;
+            }
+            case "runtime-external-sourcemap-verbatim":
+            {
+                string js = OutputText(FindOutput(local, "/src/runtime-map.js"));
+                Require(local.Files.Count == 2 && local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.Mappings.Length > 0 &&
+                    js.Contains("//# sourceMappingURL=runtime-map.js.map", StringComparison.Ordinal),
+                    "Runtime enum/namespace/parameter-property source map output mismatch.");
+                break;
+            }
+            case "runtime-inline-sourcemap-unicode-verbatim":
+                Require(local.Files.Count == 1 && local.SourceMaps.Count == 1 &&
+                    FirstText().Contains("//# sourceMappingURL=data:application/json;base64,", StringComparison.Ordinal) &&
+                    FirstText().Contains("Edge[Edge[\"B\"] = 4] = \"B\";", StringComparison.Ordinal),
+                    "Unicode runtime enum inline source map output mismatch.");
                 break;
         }
     }

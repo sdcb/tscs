@@ -8,8 +8,8 @@
 
 # Runtime emit stage
 
-This directory makes the ported Go runtime-syntax transformer connectable to the
-ESNext compiler emit path. Upstream `getScriptTransformers` places
+This directory connects the ported Go runtime-syntax transformer to the ESNext
+compiler emit path. Upstream `getScriptTransformers` places
 `NewRuntimeSyntaxTransformer` after type erasure and import elision, before
 use-strict, module emit, and const-enum inlining. The stage in this directory has
 the same position and shares the emitter's `EmitContext`.
@@ -30,31 +30,23 @@ identifier export containers are therefore resolved through the existing
 locally. When support analysis reports `NotRequired`, the stage returns the
 source file unchanged.
 
-The intended compiler wiring point is immediately after `TypeEraserTransformer`
-and before `UseStrictTransformer`:
+`RuntimeEmitChecker` builds a minimal `Checker.Program` view over the exact
+source-file nodes already parsed by `InMemoryEmitHost`; it avoids reparsing so
+the emitter's original-node mappings and the checker's node links share
+identity. `EmitHost.GetCheckerEnumResolver` exposes the lazily created adapter
+to `EmitterDriver`.
 
-```csharp
-RuntimeEmitSupportDecision decision = RuntimeEmitSupport.Analyze(sourceFile, options);
-if (!decision.CanRun)
-{
-    throw new RuntimeEmitUnsupportedException(decision.Reason!);
-}
+`SupportedSubset.ValidateSourceFile` invokes `RuntimeEmitSupport.Analyze` when
+`verbatimModuleSyntax` is enabled and rejects blocked shapes before any output
+is written. `Emitter.RunScriptTransformers` then runs `RuntimeEmitStage` after
+`TypeEraserTransformer` and before `JSXTransformer`, matching Go transformer
+order. Without `verbatimModuleSyntax`, runtime syntax remains on the explicit
+unsupported boundary.
 
-if (decision.RequiresStage)
-{
-    var stage = new RuntimeEmitStage(options, checker.EnumResolver, emitContext);
-    sourceFile = stage.TransformSourceFile(sourceFile);
-}
-```
-
-The existing `Compiler/Emit` guards and JSX path are intentionally unchanged by
-this slice; the emitter owner can replace their enum, namespace, and parameter
-property rejection branches with this decision and stage call once the checker
-is carried through emit.
-
-The supported integration scenario is single-file `Target = ESNext`,
-`Module = ESNext`, and `VerbatimModuleSyntax = true`. Options and stages outside
-the runtime transform remain the caller's responsibility; in particular, JSX,
+The supported integration scenario is `Target = ESNext`, `Module = ESNext`, and
+`VerbatimModuleSyntax = true`. TSX sources are accepted when the existing JSX
+stage is enabled; runtime lowering runs before JSX. Options and stages outside
+the runtime transform remain the caller's responsibility; in particular,
 decorators, downlevel transforms, import elision without verbatim module syntax,
 and declaration emit are validated by their owning compiler slices.
 

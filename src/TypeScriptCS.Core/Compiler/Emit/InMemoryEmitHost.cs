@@ -5,6 +5,8 @@
 // program-compatible common-source-directory and output retention behavior.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.Checker;
+using TypeScriptCS.Compiler.RuntimeEmit;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
 using AstTools = TypeScriptCS.Ast.Ast;
@@ -23,6 +25,7 @@ internal sealed class InMemoryEmitHost : EmitHost
     private readonly List<RootedFilePath> _writtenFiles = [];
     private RootedDirectoryPath _commonSourceDirectory;
     private bool _commonSourceDirectoryComputed;
+    private RuntimeEmitChecker? _runtimeEmitChecker;
 
     /// <summary>Initializes an in-memory host around parsed source files.</summary>
     internal InMemoryEmitHost(
@@ -98,6 +101,17 @@ internal sealed class InMemoryEmitHost : EmitHost
             Options.GetEmitModuleKind(),
             default);
         return implied != ModuleKind.None ? implied : Options.GetEmitModuleKind();
+    }
+
+    /// <summary>Lazily creates the checker-backed enum resolver over the parsed source files.</summary>
+    public CheckerEnumResolver GetCheckerEnumResolver()
+    {
+        _runtimeEmitChecker ??= RuntimeEmitChecker.Create(
+            _sourceFiles,
+            Options,
+            BaseDirectory,
+            CaseSensitivity);
+        return _runtimeEmitChecker.EnumResolver;
     }
 
     /// <summary>Stores one emitted output in memory and returns null on success.</summary>

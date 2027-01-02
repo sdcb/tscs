@@ -50,6 +50,14 @@ the real ESNext module transformer without checker decisions. Local checks also
 cover callback order, source identity, host storage, blocked outputs,
 cancellation, filtering, atomic preflight, and unsupported-feature messages.
 
+With `verbatimModuleSyntax`, differential cases also cover checker-backed
+runtime lowering for enums, preserved const enums, instantiated namespaces,
+constructor parameter properties, combined runtime-before-JSX TSX emission,
+external source maps with inline sources, and Unicode inline source maps. Each
+case is compared byte for byte with the real Go emitter; non-verbatim runtime
+syntax remains on the explicit unsupported boundary, and exported namespace
+destructuring is rejected with its concrete porting gap.
+
 From the repository root:
 
 ```powershell

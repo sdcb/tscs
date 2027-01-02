@@ -176,6 +176,35 @@ internal static class Program
             export default defaultThing as Model;
             """;
 
+        const string runtimeEnumVerbatim = """
+            export enum Direction {
+              Up,
+              Down = 10,
+              Left = Down + 2,
+            }
+            export const enum Edge { A = 3, B = A + 1 }
+            export const value: number = Direction.Left + Edge.B;
+            """;
+
+        const string runtimeNamespaceVerbatim = """
+            namespace Runtime.Nested {
+              export const value: number = 1;
+              export function read(): number { return value; }
+              export enum State { Ready, Done }
+            }
+            console.log(Runtime.Nested.read(), Runtime.Nested.State.Done);
+            """;
+
+        const string runtimeParameterPropertyVerbatim = """
+            class Base { constructor(public base: number) {} }
+            class Child extends Base {
+              constructor(public value: number, private readonly scale = 2) {
+                super(value * scale);
+              }
+            }
+            new Child(3);
+            """;
+
         return
         [
             new SuccessCase("erased-types-unicode", "/src/erased.ts", erasedTypesAndUnicode, default),
@@ -224,6 +253,21 @@ internal static class Program
                 "module-value-import-verbatim",
                 "/src/value-import.ts",
                 "import { value } from \"./other\";\nconst result: number = value;\n",
+                new SourceEmitOptions(verbatimModuleSyntax: true)),
+            new SuccessCase(
+                "runtime-enum-verbatim",
+                "/src/runtime-enum.ts",
+                runtimeEnumVerbatim,
+                new SourceEmitOptions(verbatimModuleSyntax: true)),
+            new SuccessCase(
+                "runtime-namespace-verbatim",
+                "/src/runtime-namespace.ts",
+                runtimeNamespaceVerbatim,
+                new SourceEmitOptions(verbatimModuleSyntax: true)),
+            new SuccessCase(
+                "runtime-parameter-property-verbatim",
+                "/src/runtime-parameter.ts",
+                runtimeParameterPropertyVerbatim,
                 new SourceEmitOptions(verbatimModuleSyntax: true)),
         ];
     }
@@ -383,17 +427,17 @@ internal static class Program
         List<(string Name, string FileName, string Text, string ExpectedMessage)> cases =
         [
             (
-                "enum",
+                "enum-nonverbatim",
                 "/src/enum.ts",
                 "enum Color { Red, Blue }\nconst color: Color = Color.Red;\n",
                 "enum runtime transform"),
             (
-                "namespace",
+                "namespace-nonverbatim",
                 "/src/namespace.ts",
                 "namespace Runtime { export const value: number = 1; }\n",
                 "namespace runtime transform"),
             (
-                "parameter-property",
+                "parameter-property-nonverbatim",
                 "/src/parameter.ts",
                 "class C { constructor(public value: number) {} }\n",
                 "Parameter properties"),

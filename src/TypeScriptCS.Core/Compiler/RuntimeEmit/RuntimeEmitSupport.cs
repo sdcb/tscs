@@ -21,12 +21,12 @@ internal static class RuntimeEmitSupport
         ArgumentNullException.ThrowIfNull(sourceFile);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (sourceFile.ScriptKind != ScriptKind.TS)
+        if (sourceFile.ScriptKind is not (ScriptKind.TS or ScriptKind.TSX))
         {
             return Unsupported(
                 sourceFile,
                 RuntimeEmitFeatures.None,
-                $"The runtime emit stage supports ScriptKind.TS source files; found {sourceFile.ScriptKind}.");
+                $"The runtime emit stage supports ScriptKind.TS and ScriptKind.TSX source files; found {sourceFile.ScriptKind}.");
         }
 
         if (sourceFile.IsDeclarationFile)

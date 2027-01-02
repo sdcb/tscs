@@ -5,6 +5,7 @@
 // contracts consumed by the guarded in-memory JavaScript emitter.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
 
@@ -39,6 +40,9 @@ internal interface EmitHost
 
     /// <summary>Returns the module format used for JavaScript emitted from the source file.</summary>
     ModuleKind GetEmitModuleFormatOfFile(SourceFile file);
+
+    /// <summary>Returns the checker-backed enum resolver used by runtime syntax emission.</summary>
+    CheckerEnumResolver GetCheckerEnumResolver();
 
     /// <summary>Writes one output file and returns a non-null exception on failure.</summary>
     Exception? WriteFile(RootedFilePath file, string text);

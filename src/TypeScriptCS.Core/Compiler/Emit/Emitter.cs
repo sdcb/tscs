@@ -5,6 +5,7 @@
 // sequence and program emit ordering for the guarded in-memory JavaScript slice.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.Compiler.RuntimeEmit;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Printer.Emit;
@@ -126,14 +127,13 @@ internal sealed class Emitter
 
     private SourceFile RunScriptTransformers(EmitContext emitContext, SourceFile sourceFile)
     {
-        // Upstream getScriptTransformers runs type erasure, runtime syntax,
-        // downleveling, use-strict, module emit, and const-enum inlining. The
-        // guards prove runtime syntax, decorators, JSX, downleveling, and
-        // const-enum inlining are identity for this input. The remaining stages
-        // use the real type eraser and merged ESNext module syntax transformer
-        // in the same order as upstream.
+        // Upstream getScriptTransformers runs type erasure, optional import
+        // elision, runtime syntax, JSX, downleveling, use-strict, module emit,
+        // and const-enum inlining. This guarded ESNext slice wires type erasure,
+        // checker-backed runtime syntax under verbatimModuleSyntax, JSX, and
+        // ESNext module syntax in that order.
         CompilerOptions options = _host.Options;
-        SupportedSubset.ValidateSourceFile(sourceFile, options);
+        RuntimeEmitSupportDecision? runtimeDecision = SupportedSubset.ValidateSourceFile(sourceFile, options);
         ModuleKind format = _host.GetEmitModuleFormatOfFile(sourceFile);
         SupportedSubset.ValidateModuleFormat(format, sourceFile);
 
@@ -144,6 +144,22 @@ internal sealed class Emitter
         {
             sourceFile = new EmptyNamedModuleElisionTransformer(options, emitContext)
                 .TransformSourceFile(sourceFile);
+        }
+
+        if (runtimeDecision is { RequiresStage: true })
+        {
+            var runtimeStage = new RuntimeEmitStage(
+                options,
+                _host.GetCheckerEnumResolver(),
+                emitContext);
+            try
+            {
+                sourceFile = runtimeStage.TransformSourceFile(sourceFile);
+            }
+            catch (RuntimeEmitUnsupportedException exception)
+            {
+                throw new EmitUnsupportedException(exception.Message);
+            }
         }
 
         if (options.GetJSXTransformEnabled() && sourceFile.LanguageVariant == LanguageVariant.JSX)

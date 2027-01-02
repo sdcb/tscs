@@ -13,14 +13,15 @@ This directory ports the JavaScript emit driver from upstream
 `internal/compiler/emitter.go` and the emit-entry part of `program.go`. It is a
 deliberately narrow slice: it closes the path from parsed TypeScript source to
 JavaScript text in memory using the repository's real `Parser`,
-`TypeEraserTransformer`, `JSXTransformer`, merged ESNext `ESModuleTransformer`,
-`Printer`, `TextWriter`, and AST node factory.
+`TypeEraserTransformer`, checker-backed `RuntimeEmitStage`, `JSXTransformer`,
+merged ESNext `ESModuleTransformer`, `Printer`, `TextWriter`, and AST node
+factory.
 
-It is not a complete transpiler. The upstream transformer chain includes
-checker-backed import elision and resolution, runtime syntax lowering,
-decorator transforms, preserved/React Native JSX modes, ES downleveling,
-non-ESNext module emit, and const-enum inlining. Those stages are outside this
-slice. `SupportedSubset` therefore rejects every input or option whose emitted
+It is not a complete transpiler. The upstream transformer chain also includes
+checker-backed import elision, full checker resolution, decorator transforms,
+preserved/React Native JSX modes, ES downleveling, non-ESNext module emit, and
+const-enum inlining. Those stages remain outside this slice. `SupportedSubset`
+and `RuntimeEmitSupport` therefore reject every input or option whose emitted
 bytes would depend on them instead of printing TypeScript syntax as if it were
 JavaScript.
 
@@ -41,15 +42,20 @@ JavaScript.
    `EmitResult.EmittedFiles`.
 6. For each emitter, create one `EmitContext`, run the real
    `TypeEraserTransformer`, the checker-independent empty-module elision subset,
-   and then the real `Transformer.Jsx.JSXTransformer` when JSX emission is
-   enabled for a JSX-language source file. Apply the upstream
+   then the checker-backed `RuntimeEmitStage` when `verbatimModuleSyntax`
+   requires runtime lowering, and then the real
+   `Transformer.Jsx.JSXTransformer` when JSX emission is enabled for a
+   JSX-language source file. `InMemoryEmitHost.GetCheckerEnumResolver` lazily
+   builds a `Checker.Program` over the exact parsed source-file nodes through
+   `RuntimeEmitChecker`, so enum values and export containers use the real
+   checker and `CheckerEnumResolver`. Apply the upstream
    `UseStrictTransformer` prologue rule and run the merged
    `Transformer.ModuleSyntax.ESModuleTransformer` in the same context. Calling
-   these stages directly preserves upstream transformer order, where JSX runs
-   before `UseStrict` and `UseStrict` precedes the module transformer. Verify
-   that no TypeScript-only node, modifier, type-only import/export marker, or
-   residual JSX node survived, and print with the real `Printer` into a
-   `TextWriter`.
+   these stages directly preserves upstream transformer order, where runtime
+   syntax runs before JSX, JSX runs before `UseStrict`, and `UseStrict`
+   precedes the module transformer. Verify that no TypeScript-only node,
+   modifier, type-only import/export marker, or residual JSX node survived,
+   and print with the real `Printer` into a `TextWriter`.
 7. When `SourceMap` or `InlineSourceMap` is enabled, create the real
    `SourceMap.Generator` with the JS base name, normalized `sourceRoot`, and
    upstream map directory selection, then let `Printer.Write` emit mappings.
@@ -110,6 +116,12 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
   specifiers are erased by the real type eraser; `import {} from`,
   `export {}`, and `export {} from` remain in source order. `import =` and
   `export =` are elided by the ESNext module stage.
+- With `verbatimModuleSyntax`, enum and preserved const-enum declarations,
+  instantiated namespaces, constructor parameter properties, and internal
+  `import =` aliases lower through `RuntimeEmitStage` and the real
+  `CheckerEnumResolver`. Ambient and type-only declarations are elided by the
+  type eraser. `RuntimeEmitSupport` rejects shapes outside the ported runtime
+  transformer before output, including exported namespace destructuring.
 - Without `verbatimModuleSyntax`, module syntax is accepted only where Go
   ImportElision is provably checker-independent on this slice: side-effect
   imports, fully type-only imports or import specifiers, fully type-only export
@@ -144,8 +156,9 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
 
 The following options or constructs throw `EmitUnsupportedException`:
 
-- enums and enum members, namespaces/modules, parameter properties, and
-  auto-accessor fields;
+- enums, namespaces/modules, and parameter properties without
+  `verbatimModuleSyntax`; unsupported runtime shapes such as exported
+  namespace destructuring; and auto-accessor fields;
 - decorators, `using` declarations, namespace export declarations, and CommonJS
   module indicators;
 - `JsxEmit.Preserve`, `JsxEmit.ReactNative`, TSX without a `react`,
@@ -162,10 +175,10 @@ The following options or constructs throw `EmitUnsupportedException`:
   `NoEmitOnError` diagnostics;
 - content-mapped files, and declaration-only or builder-signature emit modes.
 
-The missing upstream stages are checker-backed `ImportElision`, runtime syntax
-lowering, legacy and standard decorator transforms, all ES downlevel
-transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms, const-enum
-inlining, checker/emit-resolver integration, declaration transformers,
-declaration source-map generation, content mappers,
-project-reference redirection, build-info emit, tracing, and the parallel
-checker/emit scheduler.
+The missing upstream stages are checker-backed `ImportElision`, legacy and
+standard decorator transforms, all ES downlevel transforms,
+CommonJS/AMD/UMD/System/Node/Preserve module transforms, const-enum inlining,
+full checker/emit-resolver integration beyond the runtime enum resolver,
+exported namespace destructuring flattening, declaration transformers,
+declaration source-map generation, content mappers, project-reference
+redirection, build-info emit, tracing, and the parallel checker/emit scheduler.

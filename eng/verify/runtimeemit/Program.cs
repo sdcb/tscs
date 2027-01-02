@@ -393,6 +393,21 @@ internal static class Program
             options => options.Module = ModuleKind.CommonJS,
             "Module=ESNext");
 
+        CompilerOptions tsxOptions = CreateOptions();
+        tsxOptions.Jsx = JsxEmit.ReactJSX;
+        SourceFile tsxFile = ParseOnly(
+            "export enum E { A }\nconst view = <div />;\n",
+            "/builtin/runtime.tsx",
+            tsxOptions,
+            ScriptKind.TSX);
+        RuntimeEmitSupportDecision tsxDecision = RuntimeEmitSupport.Analyze(tsxFile, tsxOptions);
+        if (tsxDecision.Status != RuntimeEmitSupportStatus.Supported ||
+            (tsxDecision.Features & RuntimeEmitFeatures.Enum) == 0)
+        {
+            throw new InvalidOperationException(
+                $"Expected supported TSX runtime decision, got {tsxDecision.Status}: {tsxDecision.Reason}");
+        }
+
         return new SupportTotals(enumFiles, namespaceFiles, parameterFiles, noStageFiles);
     }
 
@@ -611,7 +626,11 @@ internal static class Program
         return fileSystem;
     }
 
-    private static SourceFile ParseOnly(string sourceText, string logicalPath, CompilerOptions options)
+    private static SourceFile ParseOnly(
+        string sourceText,
+        string logicalPath,
+        CompilerOptions options,
+        ScriptKind scriptKind = ScriptKind.TS)
     {
         RootedFilePath fileName = new(logicalPath);
         var metadata = new SourceFileMetaData();
@@ -621,7 +640,7 @@ internal static class Program
             PathKey = CaseSensitivity.CaseSensitive.PathKey(fileName.AsPath()),
             ExternalModuleIndicatorOptions = Ast.GetExternalModuleIndicatorOptions(fileName, options, metadata),
         };
-        return TypeScriptCS.Parser.Parser.ParseSourceFile(parseOptions, sourceText, ScriptKind.TS);
+        return TypeScriptCS.Parser.Parser.ParseSourceFile(parseOptions, sourceText, scriptKind);
     }
 
     private static string? ResolveCorpusRoot(string? argument, string environmentName)

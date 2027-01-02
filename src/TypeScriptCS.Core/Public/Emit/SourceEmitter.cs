@@ -58,7 +58,7 @@ public static class SourceEmitter
     /// <exception cref="NotSupportedException">
     /// The file name, syntax, or options request a path outside the migrated guarded emit subset, such as a
     /// declaration file, checker-dependent import elision without <see cref="SourceEmitOptions.VerbatimModuleSyntax"/>,
-    /// enum, decorator, JSX, or a runtime-transform-dependent construct.
+    /// decorator, JSX, non-verbatim runtime lowering, or an unsupported runtime-syntax shape.
     /// </exception>
     public static SourceEmitResult EmitSourceFile(
         string sourceText,
