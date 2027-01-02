@@ -58,23 +58,23 @@
         },
         {
           "name": "checkerCreate",
-          "status": "failed",
-          "detail": "Initialization stopped at globalMergeAndAugmentation."
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "globalMergeAndAugmentation",
-          "status": "unsupported",
-          "detail": "unsupported_external_module_augmentation"
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "globalDiagnostics",
-          "status": "blocked",
-          "detail": "Waiting for an earlier stage."
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "sourceDiagnosticEntry",
-          "status": "blocked",
-          "detail": "Waiting for an earlier stage."
+          "status": "unsupported",
+          "detail": "unsupported_source_check"
         }
       ],
       "graphLoad": {
@@ -132,43 +132,57 @@
         "globalScopeAugmentations": 24,
         "externalModuleAugmentations": 1
       },
-      "checker": null,
-      "globalDiagnostics": null,
-      "sourceDiagnosticEntry": null,
+      "checker": {
+        "created": true,
+        "cacheReused": true,
+        "programIdentityMatches": true,
+        "optionsIdentityMatches": true,
+        "fileCount": 307,
+        "fileIndexMapCount": 307,
+        "globalsSymbolCount": 2421,
+        "globalThisPresent": true,
+        "patternAmbientModuleCount": 1,
+        "primitiveTypesInitialized": true
+      },
+      "globalDiagnostics": {
+        "entryPoint": "Checker.GetGlobalDiagnostics",
+        "attempted": true,
+        "succeeded": true,
+        "sourceFile": null,
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": null
+      },
+      "sourceDiagnosticEntry": {
+        "entryPoint": "Checker.GetDiagnostics",
+        "attempted": true,
+        "succeeded": false,
+        "sourceFile": "\u003CROOT\u003E/packages/shared/src/codeframe.ts",
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": "unsupported_source_check"
+      },
       "failure": {
-        "stage": "globalMergeAndAugmentation",
-        "classification": "unsupported_external_module_augmentation",
+        "stage": "sourceDiagnosticEntry",
+        "classification": "unsupported_source_check",
         "exceptionType": "System.NotSupportedException",
-        "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
-        "sourceFile": "Checker.GlobalMerge.cs",
-        "line": 623,
-        "branch": "Checker.MergeModuleAugmentation.ExternalModuleAugmentation",
-        "message": "External module augmentations are outside the Checker/Program initialization slice.",
+        "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",
+        "sourceFile": "Checker.Diagnostics.cs",
+        "line": 101,
+        "branch": "Checker.GetDiagnostics.CheckSourceFileUnavailable",
+        "message": "Checker.GetDiagnostics requires checkSourceFile from the checker core slice.",
         "frames": [
           {
-            "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
-            "file": "Checker.GlobalMerge.cs",
-            "line": 623
-          },
-          {
-            "method": "TypeScriptCS.Checker.Checker.InitializeGlobals",
-            "file": "Checker.GlobalMerge.cs",
-            "line": 134
-          },
-          {
-            "method": "TypeScriptCS.Checker.Checker.NewChecker",
-            "file": "Checker.Context.cs",
-            "line": 156
-          },
-          {
-            "method": "TypeScriptCS.Checker.Program.GetTypeChecker",
-            "file": "Program.cs",
-            "line": 140
+            "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",
+            "file": "Checker.Diagnostics.cs",
+            "line": 101
           },
           {
             "method": "TypeScriptCS.CheckCorpusProgramProbe.Program.RunCorpus",
             "file": "Program.cs",
-            "line": 468
+            "line": 552
           }
         ]
       }
@@ -206,23 +220,23 @@
         },
         {
           "name": "checkerCreate",
-          "status": "failed",
-          "detail": "Initialization stopped at globalMergeAndAugmentation."
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "globalMergeAndAugmentation",
-          "status": "unsupported",
-          "detail": "unsupported_external_module_augmentation"
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "globalDiagnostics",
-          "status": "blocked",
-          "detail": "Waiting for an earlier stage."
+          "status": "passed",
+          "detail": ""
         },
         {
           "name": "sourceDiagnosticEntry",
-          "status": "blocked",
-          "detail": "Waiting for an earlier stage."
+          "status": "unsupported",
+          "detail": "unsupported_source_check"
         }
       ],
       "graphLoad": {
@@ -280,43 +294,57 @@
         "globalScopeAugmentations": 21,
         "externalModuleAugmentations": 6
       },
-      "checker": null,
-      "globalDiagnostics": null,
-      "sourceDiagnosticEntry": null,
+      "checker": {
+        "created": true,
+        "cacheReused": true,
+        "programIdentityMatches": true,
+        "optionsIdentityMatches": true,
+        "fileCount": 331,
+        "fileIndexMapCount": 331,
+        "globalsSymbolCount": 2437,
+        "globalThisPresent": true,
+        "patternAmbientModuleCount": 0,
+        "primitiveTypesInitialized": true
+      },
+      "globalDiagnostics": {
+        "entryPoint": "Checker.GetGlobalDiagnostics",
+        "attempted": true,
+        "succeeded": true,
+        "sourceFile": null,
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": null
+      },
+      "sourceDiagnosticEntry": {
+        "entryPoint": "Checker.GetDiagnostics",
+        "attempted": true,
+        "succeeded": false,
+        "sourceFile": "\u003CROOT\u003E/src/utils/http-status.ts",
+        "count": 0,
+        "codeCounts": [],
+        "categoryCounts": [],
+        "failureClassification": "unsupported_source_check"
+      },
       "failure": {
-        "stage": "globalMergeAndAugmentation",
-        "classification": "unsupported_external_module_augmentation",
+        "stage": "sourceDiagnosticEntry",
+        "classification": "unsupported_source_check",
         "exceptionType": "System.NotSupportedException",
-        "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
-        "sourceFile": "Checker.GlobalMerge.cs",
-        "line": 623,
-        "branch": "Checker.MergeModuleAugmentation.ExternalModuleAugmentation",
-        "message": "External module augmentations are outside the Checker/Program initialization slice.",
+        "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",
+        "sourceFile": "Checker.Diagnostics.cs",
+        "line": 101,
+        "branch": "Checker.GetDiagnostics.CheckSourceFileUnavailable",
+        "message": "Checker.GetDiagnostics requires checkSourceFile from the checker core slice.",
         "frames": [
           {
-            "method": "TypeScriptCS.Checker.Checker.MergeModuleAugmentation",
-            "file": "Checker.GlobalMerge.cs",
-            "line": 623
-          },
-          {
-            "method": "TypeScriptCS.Checker.Checker.InitializeGlobals",
-            "file": "Checker.GlobalMerge.cs",
-            "line": 134
-          },
-          {
-            "method": "TypeScriptCS.Checker.Checker.NewChecker",
-            "file": "Checker.Context.cs",
-            "line": 156
-          },
-          {
-            "method": "TypeScriptCS.Checker.Program.GetTypeChecker",
-            "file": "Program.cs",
-            "line": 140
+            "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",
+            "file": "Checker.Diagnostics.cs",
+            "line": 101
           },
           {
             "method": "TypeScriptCS.CheckCorpusProgramProbe.Program.RunCorpus",
             "file": "Program.cs",
-            "line": 468
+            "line": 552
           }
         ]
       }

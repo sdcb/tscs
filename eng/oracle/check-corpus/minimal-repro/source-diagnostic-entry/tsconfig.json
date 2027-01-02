@@ -6,6 +6,6 @@
     "moduleResolution": "bundler"
   },
   "files": [
-    "src/augment.ts"
+    "src/index.ts"
   ]
 }

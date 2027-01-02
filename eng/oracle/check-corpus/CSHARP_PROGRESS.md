@@ -7,8 +7,9 @@ Measured on 2027-01-02 against microsoft/TypeScript v7.1.2 commit
 This slice measures C# initialization progress only. It reuses the existing
 graph-corpus lock and `ProgramGraphLoader`, then drives the mainline
 `TypeScriptCS.Checker.Program` and `Checker` code. It does not rerun the Go
-semantic baseline, compare semantic results with Go, modify production checker
-behavior, or substitute fallback state when an unsupported path is reached.
+semantic baseline, compare C# semantic results with Go, modify production
+checker behavior outside external-module augmentation, or substitute fallback
+state when an unsupported path is reached.
 
 ## Measurement path
 
@@ -24,17 +25,42 @@ order:
 5. collect the actual global-collection and augmentation inputs from the bound
    files in Program order;
 6. call `Program.GetTypeChecker()`, which invokes `Checker.NewChecker`, creates
-   the checker, initializes primitive types, and runs `InitializeGlobals`;
-7. only if creation succeeds, inspect cached checker state, call
-   `Checker.GetGlobalDiagnostics()`, and probe `Checker.GetDiagnostics()` on the
-   first non-declaration file;
-8. stop at the first exception, classify it, and leave every downstream stage
+   the checker, initializes primitive types, attaches the real ProgramGraph to
+   alias resolution, and runs `InitializeGlobals` including external-module
+   augmentation merging;
+7. since Checker creation succeeds, inspect cached checker state and call
+   `Checker.GetGlobalDiagnostics()`;
+8. call `Checker.GetDiagnostics()` on the first non-declaration file to measure
+   source-diagnostic entry availability;
+9. stop at the first exception, classify it, and leave downstream stages
    explicitly `blocked`.
 
 The probe captures only method names, source basenames, line numbers, exception
 classification, graph/Program/binding counts, and diagnostic counts/codes.
 Project roots are normalized to `<ROOT>`; host absolute paths and source text
 are not stored.
+
+## External-module augmentation repair
+
+The prior initialization blocker was `MergeModuleAugmentation` rejecting every
+non-global augmentation. The implementation now:
+
+- attaches `Program.Graph` to the existing Checker/AliasResolution slice before
+  global collection;
+- resolves relative and ambient augmentation targets through real graph
+  resolution edges, ambient globals, and pattern ambient modules;
+- resolves aliases in `ResolveSymbol` through the Checker/AliasResolution slice;
+- merges non-pattern targets in the normal direction, pattern ambient targets
+  unidirectionally into checker-owned augmentation tables, and `export *`
+  targets through the resolved module export table;
+- reports missing augmentation targets, untyped modules, and non-module targets
+  through normal checker diagnostics.
+
+The independent `CheckAugmentationVerifier` compares eight real projects and 90
+observations against Go: relative augmentation with combined declarations,
+multiple files augmenting one relative target, ambient target, pattern ambient
+target, `export *` target, aliased re-export target, non-module target
+diagnostic 2671, and missing-target diagnostic 2664. All observations match.
 
 ## Locked-project results
 
@@ -54,36 +80,46 @@ for every file.
 | vue | 1 | 25 | 24 | 1 | 2553 | 122 |
 | hono | 0 | 27 | 21 | 6 | 2607 | 113 |
 
-Neither project reaches a usable Checker: both fail in the same external module
-augmentation branch during `InitializeGlobals`. Global scope collection,
-primitive type initialization, and the earlier global-scope augmentation pass
-run first; the call stack reaches the final augmentation loop in
-`Checker.GlobalMerge.cs` before throwing.
+After the augmentation repair, both programs create and cache a real Checker:
 
-## Exact failure
+| Corpus | Checker created | Cache reused | Program identity | Options identity | Checker files | File index map | Globals symbols | `globalThis` present | Pattern ambient modules retained | Primitive types initialized |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| vue | yes | yes | yes | yes | 307 | 307 | 2421 | yes | 1 | yes |
+| hono | yes | yes | yes | yes | 331 | 331 | 2437 | yes | 0 | yes |
 
-Both corpora record the same first failure:
+`Checker.GetGlobalDiagnostics()` completes for both corpora with zero global
+diagnostics. Global merging, global-scope augmentation merging, pattern ambient
+module merging, and non-global external-module augmentation merging therefore
+complete for both locked inputs.
+
+## Current first failure
+
+After Checker creation and global diagnostics succeed, both corpora hit the
+same explicit source-check boundary when the probe calls
+`Checker.GetDiagnostics()` on the first non-declaration file:
 
 - outcome: `unsupported`; `semanticComplete: false`;
-- stage: `globalMergeAndAugmentation`;
-- classification: `unsupported_external_module_augmentation`;
+- stage: `sourceDiagnosticEntry`;
+- classification: `unsupported_source_check`;
 - exception: `System.NotSupportedException`;
-- method: `TypeScriptCS.Checker.Checker.MergeModuleAugmentation`;
-- branch: `Checker.MergeModuleAugmentation.ExternalModuleAugmentation`;
-- source: `Checker.GlobalMerge.cs:623`;
-- call chain: `MergeModuleAugmentation` -> `InitializeGlobals` -> `NewChecker`
-  -> `Program.GetTypeChecker`;
-- message: `External module augmentations are outside the Checker/Program initialization slice.`
+- method: `TypeScriptCS.Checker.Checker.GetDiagnostics`;
+- branch: `Checker.GetDiagnostics.CheckSourceFileUnavailable`;
+- source: `Checker.Diagnostics.cs:101`;
+- message: `Checker.GetDiagnostics requires checkSourceFile from the checker core slice.`;
 
-The `checker` result is null because `GetTypeChecker()` threw before caching a
-Checker. `globalDiagnostics` and `sourceDiagnosticEntry` are blocked and
-unmeasured. No global or source diagnostic count is fabricated for this
-business failure.
+| Corpus | Diagnostic entry file | Result |
+| --- | --- | --- |
+| vue | `<ROOT>/packages/shared/src/codeframe.ts` | `unsupported_source_check` |
+| hono | `<ROOT>/src/utils/http-status.ts` | `unsupported_source_check` |
+
+No per-file semantic diagnostic count is fabricated for this failure. The
+binding diagnostics and global diagnostics completed successfully with counts
+of zero; source semantic checking remains unmeasured.
 
 ## Minimal reproduction
 
-The committed fixture
-`minimal-repro/external-module-augmentation` contains one project file:
+The committed fixture `minimal-repro/source-diagnostic-entry` contains one
+project file:
 
 ~~~json
 {
@@ -93,23 +129,16 @@ The committed fixture
     "module": "esnext",
     "moduleResolution": "bundler"
   },
-  "files": ["src/augment.ts"]
+  "files": ["src/index.ts"]
 }
 ~~~
 
 ~~~ts
-export {};
-
-declare module "target" {
-  interface Target {
-    extra: string;
-  }
-}
+export const value = 1;
 ~~~
 
-It produces one Program file, one external-module augmentation input, and the
-same exception, stage, classification, method, branch, source line, and blocked
-downstream stages:
+It creates the Checker, completes global diagnostics with zero diagnostics, and
+reproduces the exact source diagnostic-entry failure:
 
 ~~~powershell
 pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
@@ -118,7 +147,7 @@ pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
 Expected result:
 
 ~~~text
-CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 stage=globalMergeAndAugmentation classification=unsupported_external_module_augmentation method=TypeScriptCS.Checker.Checker.MergeModuleAugmentation
+CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.GetDiagnostics
 ~~~
 
 ## Artifacts and next boundary
@@ -127,11 +156,10 @@ CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 stage=globalMer
 - `artifacts/reports/csharp-progress-report.json`, the summary copy, and
   `csharp-minimal-repro.json` are ignored runtime outputs.
 - `CheckCorpusProgramProbe` is the unique assembly name granted access by
-  `Core/Checker/Program/CorpusFriend.cs`; that file only adds the IVT attribute.
+  `Core/Checker/Program/CorpusFriend.cs`; `CheckAugmentationVerifier` has its
+  own exact `InternalsVisibleTo` declaration in `Checker.ModuleAugmentation.cs`.
 
-The next production gap is the external-module augmentation branch in
-`Checker.GlobalMerge.cs`. After that branch is implemented, rerun this progress
-probe: the next observable boundary may be checker initialization continuation,
-global diagnostics, or the already explicit `Checker.GetDiagnostics`
-`checkSourceFile` boundary. Those later stages remain unmeasured until the
-current blocker is removed.
+The next production gap is `Checker.GetDiagnostics`/`checkSourceFile` source
+checking. Once that slice exists, rerun this initialization probe to observe
+the next real checker boundary; semantic parity with Go still requires a
+separate full-program C# observation and differential comparison.

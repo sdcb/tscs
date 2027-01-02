@@ -1,7 +1,7 @@
 # Apache-2.0 modifications of microsoft/TypeScript v7.1.2
 # (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
 # Verifies that the committed single-file fixture reproduces the exact C#
-# checker initialization unsupported branch recorded by the progress probe.
+# checker diagnostic-entry unsupported branch recorded by the progress probe.
 [CmdletBinding()]
 param(
     [switch]$SkipBuild
@@ -40,7 +40,7 @@ else {
     throw 'CheckCorpusProgramProbe output not found.'
 }
 
-$fixtureRoot = Resolve-UserPath (Join-Path $checkCorpusRoot 'minimal-repro/external-module-augmentation')
+$fixtureRoot = Resolve-UserPath (Join-Path $checkCorpusRoot 'minimal-repro/source-diagnostic-entry')
 $reportRoot = Join-Path $checkCorpusRoot 'artifacts/reports'
 [System.IO.Directory]::CreateDirectory($reportRoot) | Out-Null
 $reportPath = Join-Path $reportRoot 'csharp-minimal-repro.json'
@@ -62,12 +62,17 @@ if ([int]$report.schemaVersion -ne 1 -or
     $corpus.outcome -cne 'unsupported' -or
     $corpus.semanticComplete -ne $false -or
     [int]$corpus.graphLoad.fileCount -ne 1 -or
-    [int]$corpus.globalInputs.externalModuleAugmentations -ne 1 -or
-    $null -ne $corpus.checker -or
-    $corpus.failure.stage -cne 'globalMergeAndAugmentation' -or
-    $corpus.failure.classification -cne 'unsupported_external_module_augmentation' -or
-    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.MergeModuleAugmentation' -or
-    $corpus.failure.branch -cne 'Checker.MergeModuleAugmentation.ExternalModuleAugmentation') {
+    $corpus.checker.created -ne $true -or
+    $corpus.checker.cacheReused -ne $true -or
+    $corpus.globalDiagnostics.succeeded -ne $true -or
+    [int]$corpus.globalDiagnostics.count -ne 0 -or
+    $corpus.sourceDiagnosticEntry.attempted -ne $true -or
+    $corpus.sourceDiagnosticEntry.succeeded -ne $false -or
+    $corpus.sourceDiagnosticEntry.sourceFile -cne '<ROOT>/src/index.ts' -or
+    $corpus.failure.stage -cne 'sourceDiagnosticEntry' -or
+    $corpus.failure.classification -cne 'unsupported_source_check' -or
+    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.GetDiagnostics' -or
+    $corpus.failure.branch -cne 'Checker.GetDiagnostics.CheckSourceFileUnavailable') {
     throw 'Minimal reproduction did not produce the expected classified failure.'
 }
 
@@ -75,8 +80,11 @@ $stages = @{}
 foreach ($stage in @($corpus.stages)) {
     $stages[[string]$stage.name] = [string]$stage.status
 }
-if ($stages['globalDiagnostics'] -cne 'blocked' -or $stages['sourceDiagnosticEntry'] -cne 'blocked') {
-    throw 'Minimal reproduction did not stop and block downstream stages.'
+if ($stages['checkerCreate'] -cne 'passed' -or
+    $stages['globalMergeAndAugmentation'] -cne 'passed' -or
+    $stages['globalDiagnostics'] -cne 'passed' -or
+    $stages['sourceDiagnosticEntry'] -cne 'unsupported') {
+    throw 'Minimal reproduction stages did not reach the expected diagnostic boundary.'
 }
 
-Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 stage=globalMergeAndAugmentation classification=unsupported_external_module_augmentation method=TypeScriptCS.Checker.Checker.MergeModuleAugmentation'
+Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.GetDiagnostics'

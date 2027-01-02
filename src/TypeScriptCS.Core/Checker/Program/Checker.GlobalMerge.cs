@@ -24,6 +24,11 @@ internal partial class Checker
     /// </summary>
     internal void InitializeGlobals()
     {
+        if (Program is not null)
+        {
+            AttachProgramGraph(Program.Graph);
+        }
+
         var ambientModuleSymbols = new List<Symbol>();
         var augmentations = new List<Node[]?>(Files.Length);
 
@@ -299,8 +304,8 @@ internal partial class Checker
     {
         if (IsNonLocalAlias(symbol, SymbolFlags.Value | SymbolFlags.Type | SymbolFlags.Namespace))
         {
-            throw new NotSupportedException(
-                "Alias resolution is outside the Checker/Program initialization slice.");
+            (Symbol? resolved, bool ok) = ResolveAlias(symbol);
+            return ok && resolved is not null ? resolved : UnknownSymbol!;
         }
 
         return symbol;
@@ -591,37 +596,6 @@ internal partial class Checker
             default:
                 return false;
         }
-    }
-
-    private void MergeModuleAugmentation(Node moduleName)
-    {
-        Node moduleNode = moduleName.Parent
-            ?? throw new InvalidOperationException("Module augmentation has no module declaration parent.");
-        if (moduleNode is not ModuleDeclaration moduleAugmentation)
-        {
-            throw new InvalidOperationException("Module augmentation parent is not a module declaration.");
-        }
-
-        Symbol? symbol = moduleAugmentation.Symbol;
-        Node[]? declarations = symbol?.Declarations();
-        if (symbol is null || declarations is not { Length: > 0 } ||
-            !ReferenceEquals(declarations[0], moduleNode))
-        {
-            return;
-        }
-
-        if (AstApi.IsGlobalScopeAugmentation(moduleNode))
-        {
-            if (symbol.Exports() is { } exports)
-            {
-                MergeSymbolTable(Globals, exports, false, null);
-            }
-
-            return;
-        }
-
-        throw new NotSupportedException(
-            "External module augmentations are outside the Checker/Program initialization slice.");
     }
 
     private void MergePatternAmbientModules()
