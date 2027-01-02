@@ -17,8 +17,8 @@
 // Elements and spreads use normal CheckExpressionEx dispatch rather than a local
 // recursive array/assertion dispatcher.
 // Global Array and ReadonlyArray targets are resolved from real bound library
-// declarations; unsupported iterable, mapped-type, inference-context, and
-// mapped indexed-access paths fail explicitly.
+// declarations; generic mapped-type detection delegates to Checker/MappedTypes, while
+// unsupported iterable, inference-context, and mapped indexed-access paths fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -549,16 +549,9 @@ internal partial class Checker
         return false;
     }
 
-    private static bool IsArrayLiteralGenericMappedType(Type type)
-    {
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
-        {
-            throw new NotSupportedException(
-                "Generic mapped-type detection for array literals requires the mapped-type constraint slice.");
-        }
-
-        return false;
-    }
+    /// <summary>Ports the array-literal use of upstream <c>isGenericMappedType</c>.</summary>
+    private bool IsArrayLiteralGenericMappedType(Type type) =>
+        IsGenericMappedTypeFromMappedTypes(type);
 
     /// <summary>Ports upstream <c>checkIteratedTypeOrElementType</c> for array-like values.</summary>
     internal Type CheckIteratedTypeOrElementType(

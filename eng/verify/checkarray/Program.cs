@@ -339,7 +339,57 @@ internal static class Program
         ExpectBoundary(
             () => structuredChecker.CheckExpressionEx(structuredLiteral, CheckMode.Normal),
             "structured subtype-relation");
-        return 2;
+
+        string mappedRoot = CreateFixture(
+            Path.Combine(temporaryDirectory, "boundary-mapped-property"),
+            new DifferentialCase(
+                "boundary-mapped-property",
+                StrictConfig,
+                "const value: { [K in \"0\" | \"1\"]: K } = [\"0\", \"1\"];"));
+        var mappedRequest = new OracleRequest(
+            "boundary-mapped-property",
+            "tsconfig.json",
+            mappedRoot.Replace('\\', '/'),
+            (int)CheckMode.Normal);
+        RootedDirectoryPath mappedRootDirectory =
+            TsPathUtil.RootedDirectoryPathFromAbsolute(mappedRequest.Root);
+        ProgramGraph mappedGraph = ProgramGraphLoader.LoadFromConfigFile(
+            mappedRootDirectory.ResolveFile(mappedRequest.Config),
+            OsVfs.FS());
+        var mappedProgram = new CheckerProgram(mappedGraph);
+        CheckerApi mappedChecker = CheckerApi.NewChecker(mappedProgram);
+        SourceFile mappedFile = mappedProgram.SourceFiles().Single(static source =>
+            source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
+        ArrayLiteralExpression mappedLiteral = FindFirstArrayLiteral(mappedFile);
+        ExpectBoundary(
+            () => mappedChecker.CheckExpressionEx(mappedLiteral, CheckMode.Normal),
+            "Circular mapped-property detection");
+
+        string genericMappedRoot = CreateFixture(
+            Path.Combine(temporaryDirectory, "boundary-generic-mapped-property"),
+            new DifferentialCase(
+                "boundary-generic-mapped-property",
+                StrictConfig,
+                "type Flags<T> = { [K in keyof T]: boolean }; function f<T extends unknown[]>(value: Flags<T>[]) { const result: Flags<T>[] = [{ x: true }]; }"));
+        var genericMappedRequest = new OracleRequest(
+            "boundary-generic-mapped-property",
+            "tsconfig.json",
+            genericMappedRoot.Replace('\\', '/'),
+            (int)CheckMode.Normal);
+        RootedDirectoryPath genericMappedRootDirectory =
+            TsPathUtil.RootedDirectoryPathFromAbsolute(genericMappedRequest.Root);
+        ProgramGraph genericMappedGraph = ProgramGraphLoader.LoadFromConfigFile(
+            genericMappedRootDirectory.ResolveFile(genericMappedRequest.Config),
+            OsVfs.FS());
+        var genericMappedProgram = new CheckerProgram(genericMappedGraph);
+        CheckerApi genericMappedChecker = CheckerApi.NewChecker(genericMappedProgram);
+        SourceFile genericMappedFile = genericMappedProgram.SourceFiles().Single(static source =>
+            source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
+        ArrayLiteralExpression genericMappedLiteral = FindFirstArrayLiteral(genericMappedFile);
+        ExpectBoundary(
+            () => genericMappedChecker.CheckExpressionEx(genericMappedLiteral, CheckMode.Normal),
+            "Generic mapped contextual properties");
+        return 4;
     }
 
     private static int VerifyUnifiedObjectLiteralIntegration(string temporaryDirectory)

@@ -20,6 +20,10 @@ identifier array/tuple spreads, contextual literal and nested-array typing, and
 strict-versus-loose empty-array element types. It also covers contextual arrays
 inside object properties, arrays in conditional branches, and object elements
 whose readonly literal typing propagates through an enclosing const assertion.
+Mapped contextual types exercise both branches of the shared mapped-type
+predicate. A concrete mapped property advances to the separate
+`IsCircularMappedProperty` boundary, and a generic homomorphic mapped element
+type advances to the contextual mapped-property instantiation boundary.
 Every semantic observation is compared with a temporary read-only-upstream Go
 overlay that enters the pinned Go expression worker for the same node.
 
