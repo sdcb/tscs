@@ -13,7 +13,10 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
 - `Checker.ObjectLiterals.cs` ports `checkObjectLiteral`,
   `checkPropertyAssignment`, `checkShorthandPropertyAssignment`,
   `checkObjectLiteralMethod`, `checkExpressionForMutableLocation`,
-  `hasDefaultValue`, the supported contextual-type element and method lookup,
+  `hasDefaultValue`, `getApparentTypeOfContextualType`,
+  `discriminateContextualTypeByObjectMembers`,
+  `getMatchingUnionConstituentForObjectLiteral`, `isPossiblyDiscriminantValue`,
+  `getContextualTypeForObjectLiteralElement`, `getContextualTypeForObjectLiteralMethod`,
   and `checkGrammarObjectLiteralExpression`.
   Object flags, readonly `as const` properties, computed names, optional
   defaults, property declaration copying, symbol target links, and insertion
@@ -22,6 +25,15 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   arrays, omitted expressions, and const assertions. Object literals therefore
   have no local recursive dispatch path; `CheckExpressionWorker` in
   `Checker/Expressions/LiteralExpressions.cs` owns the entry point.
+- Union object-literal contextual types are discriminated in upstream order:
+  explicit literal/shorthand discriminant properties first, then omitted optional
+  discriminant properties (`undefined`), with the discriminator cache keyed by
+  node ID and contextual type ID. Selection follows Go's `Ternary` refinement so
+  erroneous discriminants do not eliminate every constituent. Unions of at least
+  ten object constituents also build the upstream key-property candidate and
+  constituent map. Contextual element lookup uses `getTypeOfPropertyOfContextualType`
+  and maps index-signature lookup across union constituents, including dynamic
+  computed property expressions.
 - `Checker.ObjectLiteralMembers.cs` ports object-literal method and accessor
   checking: `checkFunctionExpressionOrObjectLiteralMethod`,
   `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`,
@@ -101,14 +113,14 @@ Unported or cross-slice branches fail explicitly:
 - return-expression narrowing of a generic method's type-parameter value
   requires the `Checker/Flow` constraint-substitution slice and fails
   explicitly;
-- union contextual types require discriminant selection;
-- dynamic computed-property contextual lookup requires computed-index checking;
-- non-const type assertions require the assertion checker slice;
 - binding-pattern member parameters, accessor decorators, and late-bindable
   computed accessor names fail explicitly;
 - destructuring assignment (`checkObjectLiteralAssignment`), rich TS2353/TS2561
   excess-property diagnostics, and deprecated-property contextual checks remain
   in their owning relation, assignment, and diagnostics slices.
+- relation checks of a fresh object literal against a union target still reach
+  `Relations.FindExcessPropertyForRelation`'s explicit union-target boundary;
+  discriminated contextual lookup itself does not depend on that relation branch.
 
 `Relations/Checker.Relations.cs` now delegates fresh object-literal
 regularization to `GetRegularTypeOfObjectLiteralCore`. Relation checks against a
@@ -120,6 +132,7 @@ wiring.
 `eng/verify/checkliteralobj` differentially compares this slice against the
 pinned Go checker through the normal expression worker using real parsed and
 bound source. It covers methods and accessors in strict and loose null modes,
+explicit and omitted optional discriminants, dynamic computed contextual lookup,
 asserts signature, flag, type, and diagnostic invariants directly, and runs real
-`SourceChecker` Program scenes for `check-smoke`-style object-method calls and
-accessor declarations.
+`SourceChecker` Program scenes for `check-smoke`-style object-method calls,
+accessor declarations, and valid/invalid omitted-optional-discriminant contexts.

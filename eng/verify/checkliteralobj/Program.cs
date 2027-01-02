@@ -29,7 +29,8 @@ internal static class Program
         string Source,
         int ObjectIndex,
         string Relation = "",
-        bool Deferred = false);
+        bool Deferred = false,
+        bool StrictOnly = false);
 
     private sealed record OracleRequest(
         string Key,
@@ -90,6 +91,11 @@ internal static class Program
             "const value = { [`${true ? \"a\" : \"b\"}`]: 1, static: true };",
             0),
         new(
+            "props.contextDynamicComputed",
+            "interface Target { [key: string]: number } let key: string = \"a\"; " +
+            "const value: Target = { [key]: 1 };",
+            0),
+        new(
             "props.spread",
             "const value = { c: true, ...{ a: 1, b: \"x\" }, b: \"override\" };",
             0),
@@ -106,6 +112,36 @@ internal static class Program
             "props.contextObject",
             "const value: object = { a: 1 };",
             0),
+        new(
+            "context.discriminatedProperties",
+            "interface Alpha { tag: \"alpha\"; payload: \"ok\"; } " +
+            "interface Beta { tag: \"beta\"; payload: \"bad\"; } " +
+            "type Choice = Alpha | Beta; " +
+            "const value: Choice = { tag: \"alpha\", payload: \"ok\" };",
+            0),
+        new(
+            "context.discriminatedShorthand",
+            "interface Alpha { tag: \"alpha\"; payload: \"ok\"; } " +
+            "interface Beta { tag: \"beta\"; payload: \"bad\"; } " +
+            "type Choice = Alpha | Beta; const tag: \"alpha\" = \"alpha\"; " +
+            "const value: Choice = { tag, payload: \"ok\" };",
+            0),
+        new(
+            "context.discriminatedOptionalValid",
+            "interface Alpha { tag?: \"alpha\"; payload?: \"ok\"; } " +
+            "interface Beta { tag: \"beta\"; payload?: \"bad\"; } " +
+            "type Choice = Alpha | Beta; " +
+            "const value: Choice = { payload: \"ok\" };",
+            0,
+            StrictOnly: true),
+        new(
+            "context.discriminatedOptionalInvalid",
+            "interface Alpha { tag?: \"alpha\"; payload?: \"ok\"; } " +
+            "interface Beta { tag: \"beta\"; payload?: \"bad\"; } " +
+            "type Choice = Alpha | Beta; " +
+            "const value: Choice = { payload: \"wrong\" };",
+            0,
+            StrictOnly: true),
         new(
             "props.empty",
             "const value = {};",
@@ -247,6 +283,11 @@ internal static class Program
             string mode = strict ? "strict" : "loose";
             foreach (Fixture fixture in Fixtures)
             {
+                if (fixture.StrictOnly && !strict)
+                {
+                    continue;
+                }
+
                 string prefix = mode + "." + fixture.Key;
                 lines.AddRange(RunFixture(prefix, fixture, strict));
                 requests.Add(new OracleRequest(
@@ -402,6 +443,7 @@ internal static class Program
             fixture,
             strict,
             checker,
+            node,
             result,
             regular,
             properties,
@@ -487,6 +529,7 @@ internal static class Program
         Fixture fixture,
         bool strict,
         Checker checker,
+        Node node,
         CheckerType result,
         CheckerType regular,
         Symbol[]? properties,
@@ -724,6 +767,57 @@ internal static class Program
                 Require(checker.GetTypeOfSymbol(Property(properties, "a")) == checker.NumberType,
                     "object contextual type still widens numeric property");
                 break;
+
+            case "context.discriminatedProperties":
+            case "context.discriminatedShorthand":
+            {
+                Require(properties is { Length: 2 } && diagnostics.Length == 0,
+                    "discriminated union literal has both properties and no diagnostics");
+                CheckerType? selected = checker.GetApparentTypeOfContextualType(node, ContextFlags.None);
+                Require(selected?.Symbol()?.Name() == "Alpha",
+                    "discriminant property selects the Alpha contextual constituent");
+                CheckerType tagType = checker.GetTypeOfSymbol(Property(properties, "tag"));
+                Require((tagType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(tagType) == "alpha" &&
+                        !Checker.IsFreshLiteralType(tagType),
+                    "discriminant property preserves the selected regular literal type");
+                CheckerType payloadType = checker.GetTypeOfSymbol(Property(properties, "payload"));
+                Require((payloadType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(payloadType) == "ok" &&
+                        !Checker.IsFreshLiteralType(payloadType),
+                    "discriminated payload preserves Alpha's contextual literal");
+                break;
+            }
+
+            case "context.discriminatedOptionalValid":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "omitted optional discriminant chooses Alpha without diagnostics");
+                CheckerType? selected = checker.GetApparentTypeOfContextualType(node, ContextFlags.None);
+                Require(selected?.Symbol()?.Name() == "Alpha",
+                    "omitted optional discriminant selects the Alpha contextual constituent");
+                CheckerType payloadType = checker.GetTypeOfSymbol(Property(properties, "payload"));
+                Require((payloadType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(payloadType) == "ok" &&
+                        !Checker.IsFreshLiteralType(payloadType),
+                    "optional member lookup uses Alpha's contextual literal type");
+                break;
+            }
+
+            case "context.discriminatedOptionalInvalid":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "invalid optional member is checked against the selected Alpha constituent");
+                CheckerType? selected = checker.GetApparentTypeOfContextualType(node, ContextFlags.None);
+                Require(selected?.Symbol()?.Name() == "Alpha",
+                    "omitted optional discriminant selects Alpha before checking the member");
+                CheckerType payloadType = checker.GetTypeOfSymbol(Property(properties, "payload"));
+                Require((payloadType.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        Checker.GetStringLiteralValue(payloadType) == "wrong" &&
+                        !Checker.IsFreshLiteralType(payloadType),
+                    "invalid optional member retains its regular literal for assignment elaboration");
+                break;
+            }
 
             case "props.empty":
                 Require(isObjectLiteral && isFresh && (properties?.Length ?? 0) == 0,
@@ -1091,10 +1185,6 @@ internal static class Program
     {
         (string Source, string ExpectedToken)[] cases =
         [
-            ("interface A { a: number } interface B { b: string } const value: A | B = { a: 1 };",
-                "Discriminated object-literal contextual types"),
-            ("interface Target { [key: string]: number } let key: string = \"a\"; " +
-                "const value: Target = { [key]: 1 };", "Dynamic computed-property contextual lookup"),
             ("const value = { m(flag: boolean): number { while (flag) { return 1; } return 0; } };",
                 "Return statements nested in control-flow"),
             ("const value = { identity<T>(input: T): T { return input; } };",
@@ -1175,6 +1265,29 @@ internal static class Program
                 SourceCheckStatus.Unsupported,
                 null,
                 "getTypeOfAccessors"),
+            (
+                "interface Alpha { tag?: \"alpha\"; format(value: string): number; } " +
+                "interface Beta { tag: \"beta\"; format(value: number): string; } " +
+                "type Choice = Alpha | Beta; " +
+                "const value = { format(value) { return 1; } } as Choice;",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "interface Alpha { tag?: \"alpha\"; format(value: string): number; } " +
+                "interface Beta { tag: \"beta\"; format(value: number): string; } " +
+                "type Choice = Alpha | Beta; " +
+                "const value = { format(value): number { return value; } } as Choice;",
+                SourceCheckStatus.SemanticErrors,
+                2322,
+                "Type 'string' is not assignable to type 'number'"),
+            (
+                "interface Alpha { tag?: \"alpha\"; payload?: \"ok\"; } " +
+                "interface Beta { tag: \"beta\"; payload?: \"bad\"; } " +
+                "type Choice = Alpha | Beta; const value = { payload: \"ok\" } as Choice;",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
         ];
 
         for (int index = 0; index < scenes.Length; index++)
@@ -1387,8 +1500,28 @@ internal static class Program
             string? actualLine = index < actual.Count ? actual[index] : null;
             if (!string.Equals(expectedLine, actualLine, StringComparison.Ordinal))
             {
+                var context = new StringBuilder();
+                int first = Math.Max(0, index - 4);
+                int last = Math.Min(count - 1, index + 4);
+                for (int contextIndex = first; contextIndex <= last; contextIndex++)
+                {
+                    string? contextExpected = contextIndex < expected.Count ? expected[contextIndex] : null;
+                    string? contextActual = contextIndex < actual.Count ? actual[contextIndex] : null;
+                    if (contextIndex == index)
+                    {
+                        context.Append("\n> ");
+                    }
+                    else
+                    {
+                        context.Append("\n  ");
+                    }
+
+                    context.Append((contextIndex + 1).ToString(CultureInfo.InvariantCulture))
+                        .Append(" C#: ").Append(contextExpected ?? "<missing>")
+                        .Append(" | Go: ").Append(contextActual ?? "<missing>");
+                }
                 throw new InvalidDataException(
-                    $"Go oracle mismatch at line {index + 1}.\nC#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+                    $"Go oracle mismatch at line {index + 1}.\nC#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}" + context);
             }
         }
     }

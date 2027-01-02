@@ -11,8 +11,9 @@ the real `TypeScriptCS.Core` project, and is the sole target of the exact
 `src/TypeScriptCS.Core/Checker/ObjectLiterals/AssemblyInfo.cs`. It uses no
 reflection or dynamic code.
 
-Thirty-five real parser/binder fixtures run in strict and loose null modes. The Go
-oracle emits 2,090 observations compared line-for-line with the C# transcript,
+Forty real parser/binder fixtures (78 fixture runs; two omitted-optional-discriminant
+fixtures run under strict null checks only) compare with the Go oracle. The Go
+oracle emits 2,298 observations compared line-for-line with the C# transcript,
 including type IDs and allocation counts relative to a shared deterministic
 checker initialization. Coverage includes:
 
@@ -36,6 +37,11 @@ checker initialization. Coverage includes:
   `ContainsSpread`, override diagnostics TS2783/TS2785, and regular clones;
 - contextual interface and `object` typing, literal-preserving versus widened
   property types, and contextual element lookup;
+- direct, shorthand, and omitted-optional-member discriminated object-literal
+  contextual types with exact discriminated-context selection, token-order
+  caching, and literal-valued member contextual typing in strict and loose modes;
+- dynamic computed-property contextual lookup through constituent index-signature
+  mapping;
 - duplicate-name grammar diagnostics (TS1117) checked at exact UTF-8 byte ranges;
 - fresh excess-property detection, matching assignment, regular-clone assignment
   bypassing excess checks, string-index acceptance, and empty-object acceptance.
@@ -49,7 +55,8 @@ checker initialization. Coverage includes:
   literal that widens through the anonymous-object path;
 - real `SourceChecker` Program scenes for valid and invalid object-method calls,
   inferred method returns, getter declarations, getter return errors, accessor
-  pairs, and the remaining property-read boundary.
+  pairs, valid/invalid omitted-optional-discriminant method contexts under a
+  union type assertion, and the remaining property-read boundary.
 
 Regularization observations call the production
 `GetRegularTypeOfObjectLiteral` relation entry point and assert that it returns
@@ -61,12 +68,11 @@ that one sentinel to its upstream byte so identity comparisons remain meaningful
 without changing either production representation.
 
 Direct C# assertions separately require the critical flag, type, property,
-signature, parameter, return, index, diagnostic, and relation outcomes. Four
+signature, parameter, return, index, diagnostic, and relation outcomes. Two
 unsupported paths are checked for explicit `NotSupportedException` failures:
-discriminated union contextual types, dynamic computed-property contextual
-lookup, return statements nested in non-block/if control flow inside
-object-literal member bodies, and generic type-parameter return narrowing owned
-by the Flow constraint slice.
+return statements nested in non-block/if control flow inside object-literal
+member bodies, and generic type-parameter return narrowing owned by the Flow
+constraint slice.
 
 The Go oracle runs offline with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
 `GOPROXY=off`. `oracle_hook.go` is added to a temporary module through Go's
@@ -85,10 +91,19 @@ reported by the relation slice, so the excess-property matrix verifies detection
 and assignability outcomes. General property reads of object-literal accessors
 still reach the `Checker/Symbols.getTypeOfAccessors` stub; accessor checking and
 all object-literal-internal queries resolve through the dedicated accessor entry.
-Return-bearing member bodies outside block/`if` traversal, dynamic computed
-contextual lookup, destructuring assignments, inferential method inference, and
-union-discriminant contextual selection remain explicit gaps until their owning
-checker slices land. `Checker/Relations.GetRegularTypeOfObjectLiteral` delegates
+Return-bearing member bodies outside block/`if` traversal,
+destructuring assignments, and inferential method inference remain explicit gaps
+until their owning checker slices land. Full `SourceChecker` declaration
+assignment of a fresh object literal to a union target still reaches the
+separate `Relations.FindExcessPropertyForRelation` union-target boundary, so the
+Program optional-discriminant scenes exercise the contextual entry through type
+assertions while direct fixtures verify declaration contextual typing. Omitting
+an optional discriminant narrows under `strictNullChecks`; in loose mode Go's
+relation treats `undefined` as assignable to every literal constituent, leaving
+the union unfiltered. Function-valued union members also expose the pre-existing
+`Checker/Symbols` eager signature allocation difference (Go resolves signatures
+lazily), so differential discrimination fixtures use literal-valued members and
+Program scenes cover the contextual method signatures. `Checker/Relations.GetRegularTypeOfObjectLiteral` delegates
 to `GetRegularTypeOfObjectLiteralCore`; the existing `checkrelations` verifier
 is also run as a regression check for this wiring.
 
@@ -96,7 +111,9 @@ The Go oracle embeds a minimal `Program` adapter implementing only the emission
 format query reached by method/accessor parameter collision checks; it replaces
 no binder, checker, relation, or type algorithm. Deferred checks run through the
 real upstream `checkDeferredNodes` queue only for fixtures marked deferred, so
-the original 22 fixture transcripts remain unchanged.
+the deferred fixture transcripts preserve upstream queue order. The oracle
+initializer also seeds the upstream `contextFreeTypes` and
+`discriminatedContextualTypes` maps used by discriminant selection.
 
 Object-literal return and Program variable-initializer widening calls the shared
 `Checker/Symbols/Checker.Symbols.Widening.cs` implementation. The companion

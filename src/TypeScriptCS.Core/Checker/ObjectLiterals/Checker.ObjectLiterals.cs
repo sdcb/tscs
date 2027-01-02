@@ -2,15 +2,19 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkObjectLiteral, checkPropertyAssignment, checkShorthandPropertyAssignment,
 // checkObjectLiteralMethod, checkExpressionForMutableLocation, hasDefaultValue,
-// getApparentTypeOfContextualType, getContextualTypeForObjectLiteralElement,
-// instantiateContextualType) and grammarchecks.go
+// getApparentTypeOfContextualType, discriminateContextualTypeByObjectMembers,
+// getMatchingUnionConstituentForObjectLiteral, isPossiblyDiscriminantValue,
+// getContextualTypeForObjectLiteralElement, getTypeOfPropertyOrIndexSignatureOfType,
+// getTypeOfPropertyOfContextualType, instantiateContextualType), relater.go
+// (isDiscriminantProperty, getKeyPropertyName, getConstituentTypeForKeyType,
+// discriminateTypeByDiscriminableItems), and grammarchecks.go
 // (checkGrammarObjectLiteralExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported object-literal type construction, property,
 // shorthand, method, and accessor member checking, contextual property typing,
 // freshness flags, spread composition, and literal grammar checks. Object and
-// nested expressions use the normal CheckExpressionEx worker dispatch. Unported
-// union-discriminant and dynamic computed-property branches fail explicitly.
+// nested expressions use the normal CheckExpressionEx worker dispatch. Union
+// contextual types are discriminated by object-literal members in source order.
 
 using System;
 using System.Collections.Generic;
@@ -26,6 +30,68 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
+    private readonly Dictionary<DiscriminatedContextualTypeKey, Type> _discriminatedContextualTypes = [];
+
+    private readonly record struct DiscriminatedContextualTypeKey(NodeId NodeId, TypeId TypeId);
+
+    private sealed class ObjectLiteralDiscriminator
+    {
+        private readonly Checker _checker;
+        private readonly Node[] _props;
+        private readonly Symbol[] _members;
+
+        internal ObjectLiteralDiscriminator(Checker checker, Node[] props, Symbol[] members)
+        {
+            _checker = checker;
+            _props = props;
+            _members = members;
+        }
+
+        internal int Len => _props.Length + _members.Length;
+
+        internal string Name(int index) => index < _props.Length
+            ? (NodeAccessors.DeclarationData(_props[index])?.Symbol ?? throw new InvalidOperationException(
+                "Object-literal discriminant property has no symbol.")).Name()
+            : _members[index - _props.Length].Name();
+
+        internal bool Matches(int index, Type type)
+        {
+            Type propType;
+            if (index < _props.Length)
+            {
+                Node prop = _props[index];
+                if (AstApi.IsPropertyAssignment(prop) || AstApi.IsJsxAttribute(prop))
+                {
+                    Node? initializer = NodeAccessors.Initializer(prop);
+                    propType = initializer is not null
+                        ? _checker.GetContextFreeTypeOfExpression(initializer)
+                        : RequireInitializedType(_checker.TrueType, nameof(TrueType));
+                }
+                else
+                {
+                    propType = _checker.GetContextFreeTypeOfExpression(
+                        NodeAccessors.Name(prop) ?? throw new InvalidOperationException(
+                            "Object-literal discriminant property has no name."));
+                }
+            }
+            else
+            {
+                propType = RequireInitializedType(_checker.UndefinedType, nameof(UndefinedType));
+            }
+
+            Type[] distributed = propType.Distributed() ?? [];
+            for (int distributedIndex = 0; distributedIndex < distributed.Length; distributedIndex++)
+            {
+                if (_checker.IsTypeAssignableTo(distributed[distributedIndex], type))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Ports upstream <c>checkObjectLiteral</c> over bound object-literal AST nodes.</summary>
     internal Type CheckObjectLiteral(Node node, CheckMode checkMode)
     {
@@ -598,14 +664,10 @@ internal partial class Checker
                     : GetApparentType(type),
                 noReductions: true)
             ?? throw new InvalidOperationException("Contextual apparent-type mapping returned null.");
-        if ((apparentType.Flags() & TypeFlags.Union) != 0 &&
-            node.Kind == Kind.ObjectLiteralExpression)
-        {
-            throw new NotSupportedException(
-                "Discriminated object-literal contextual types require the union-discriminant slice.");
-        }
-
-        return apparentType;
+        return (apparentType.Flags() & TypeFlags.Union) != 0 &&
+               AstApi.IsObjectLiteralExpression(node)
+            ? DiscriminateContextualTypeByObjectMembers(node, apparentType)
+            : apparentType;
     }
 
     /// <summary>Ports upstream <c>getContextualTypeForObjectLiteralMethod</c>.</summary>
@@ -637,7 +699,7 @@ internal partial class Checker
         return contextualType;
     }
 
-    /// <summary>Ports the supported branch of <c>getContextualTypeForObjectLiteralElement</c>.</summary>
+    /// <summary>Ports upstream <c>getContextualTypeForObjectLiteralElement</c>.</summary>
     internal Type? GetContextualTypeForObjectLiteralElement(Node element, ContextFlags contextFlags)
     {
         Node? explicitType = NodeAccessors.Type(element);
@@ -647,71 +709,195 @@ internal partial class Checker
         }
 
         Node? objectLiteral = element.Parent;
-        if (objectLiteral is null)
-        {
-            return null;
-        }
-
-        Type? contextualType = GetApparentTypeOfContextualType(objectLiteral, contextFlags);
+        Type? contextualType = objectLiteral is null
+            ? null
+            : GetApparentTypeOfContextualType(objectLiteral, contextFlags);
         if (contextualType is null)
         {
             return null;
         }
 
-        Node? name = NodeAccessors.Name(element);
-        if (name is null)
+        if (HasBindableName(element))
+        {
+            Symbol symbol = GetSymbolOfDeclaration(element)
+                ?? throw new InvalidOperationException(
+                    "Bindable object-literal element has no declaration symbol.");
+            return GetTypeOfPropertyOfContextualType(
+                contextualType,
+                symbol.Name(),
+                ValueSymbolLinks.Get(symbol).GetNameType());
+        }
+
+        if (AstApi.HasDynamicName(element))
+        {
+            Node? name = AstApi.GetNameOfDeclaration(element);
+            if (name is not null && AstApi.IsComputedPropertyName(name))
+            {
+                Node expression = NodeAccessors.Expression(name)
+                    ?? throw new InvalidOperationException("Computed property name has no expression.");
+                Type exprType = CheckExpression(expression);
+                if (IsTypeUsableAsPropertyNameForObjectLiteral(exprType))
+                {
+                    Type? propType = GetTypeOfPropertyOfContextualType(
+                        contextualType,
+                        GetPropertyNameFromType(exprType),
+                        nameType: null);
+                    if (propType is not null)
+                    {
+                        return propType;
+                    }
+                }
+            }
+        }
+
+        Node? elementName = NodeAccessors.Name(element);
+        if (elementName is not null)
+        {
+            Type nameType = GetLiteralTypeFromPropertyNameForObjectLiteral(elementName);
+            return MapTypeEx(
+                contextualType,
+                type =>
+                {
+                    IndexInfo? indexInfo = FindApplicableIndexInfo(
+                        GetIndexInfosOfStructuredType(type),
+                        nameType);
+                    return indexInfo?.ValueTypeData;
+                },
+                noReductions: true);
+        }
+
+        return null;
+    }
+
+    private Type GetLiteralTypeFromPropertyNameForObjectLiteral(Node name)
+    {
+        if (AstApi.IsPrivateIdentifier(name))
+        {
+            return RequireInitializedType(NeverType, nameof(NeverType));
+        }
+
+        if (AstApi.IsNumericLiteral(name))
+        {
+            return GetRegularTypeOfLiteralType(CheckExpression(name))
+                ?? throw new InvalidOperationException(
+                    "Numeric property name has no regular literal type.");
+        }
+
+        if (AstApi.IsComputedPropertyName(name))
+        {
+            return GetRegularTypeOfLiteralType(CheckComputedPropertyName(name))
+                ?? throw new InvalidOperationException(
+                    "Computed property name has no regular literal type.");
+        }
+
+        string propertyName = AstApi.GetPropertyNameForPropertyNameNode(name);
+        if (propertyName != AstApi.InternalSymbolNameMissing)
+        {
+            return GetStringLiteralType(propertyName);
+        }
+
+        if (AstApi.IsExpression(name))
+        {
+            return GetRegularTypeOfLiteralType(CheckExpression(name))
+                ?? throw new InvalidOperationException(
+                    "Expression property name has no regular literal type.");
+        }
+
+        return RequireInitializedType(NeverType, nameof(NeverType));
+    }
+
+    /// <summary>
+    /// Ports upstream <c>discriminateContextualTypeByObjectMembers</c> and its
+    /// object-member discriminator, preserving cache identity and member order.
+    /// </summary>
+    private Type DiscriminateContextualTypeByObjectMembers(Node node, Type contextualType)
+    {
+        var key = new DiscriminatedContextualTypeKey(
+            AstApi.GetNodeId(node),
+            contextualType.Id());
+        if (_discriminatedContextualTypes.TryGetValue(key, out Type? cached))
+        {
+            return cached;
+        }
+
+        Type? discriminated = GetMatchingUnionConstituentForObjectLiteral(contextualType, node);
+        if (discriminated is null)
+        {
+            Node[] literalProperties = ((ObjectLiteralExpression)node).Properties?.Nodes ?? [];
+            var discriminantProperties = new List<Node>();
+            for (int index = 0; index < literalProperties.Length; index++)
+            {
+                Node property = literalProperties[index];
+                Symbol? symbol = NodeAccessors.DeclarationData(property)?.Symbol;
+                if (symbol is null)
+                {
+                    continue;
+                }
+
+                if (AstApi.IsPropertyAssignment(property))
+                {
+                    Node? initializer = NodeAccessors.Initializer(property);
+                    if (initializer is not null &&
+                        IsPossiblyDiscriminantValue(initializer) &&
+                        IsDiscriminantProperty(contextualType, symbol.Name()))
+                    {
+                        discriminantProperties.Add(property);
+                    }
+                }
+                else if (AstApi.IsShorthandPropertyAssignment(property) &&
+                         IsDiscriminantProperty(contextualType, symbol.Name()))
+                {
+                    discriminantProperties.Add(property);
+                }
+            }
+
+            SymbolTable? literalMembers = NodeAccessors.DeclarationData(node)?.Symbol?.Members();
+            Symbol[] layoutProperties = GetLayoutPropertiesOfType(contextualType) ?? [];
+            var discriminantMembers = new List<Symbol>();
+            for (int index = 0; index < layoutProperties.Length; index++)
+            {
+                Symbol member = layoutProperties[index];
+                if ((member.Flags() & SymbolFlags.Optional) != 0 &&
+                    literalMembers?.Get(member.Name()) is null &&
+                    IsDiscriminantProperty(contextualType, member.Name()))
+                {
+                    discriminantMembers.Add(member);
+                }
+            }
+
+            var discriminator = new ObjectLiteralDiscriminator(
+                this,
+                discriminantProperties.ToArray(),
+                discriminantMembers.ToArray());
+            discriminated = DiscriminateTypeByDiscriminableItems(contextualType, discriminator);
+        }
+
+        _discriminatedContextualTypes[key] = discriminated;
+        return discriminated;
+    }
+
+    private Type? GetMatchingUnionConstituentForObjectLiteral(Type unionType, Node node)
+    {
+        string keyPropertyName = GetKeyPropertyNameForObjectLiteralDiscrimination(unionType);
+        if (keyPropertyName.Length == 0)
         {
             return null;
         }
 
-        string? propertyName;
-        Type? nameType = null;
-        if (name.Kind == Kind.ComputedPropertyName)
+        Node[] properties = ((ObjectLiteralExpression)node).Properties?.Nodes ?? [];
+        for (int index = 0; index < properties.Length; index++)
         {
-            Type computedType = CheckComputedPropertyName(name);
-            if (!IsTypeUsableAsPropertyNameForObjectLiteral(computedType))
+            Node property = properties[index];
+            Symbol? symbol = NodeAccessors.DeclarationData(property)?.Symbol;
+            if (symbol is not null &&
+                AstApi.IsPropertyAssignment(property) &&
+                symbol.Name() == keyPropertyName)
             {
-                throw new NotSupportedException(
-                    "Dynamic computed-property contextual lookup requires the computed-index slice.");
-            }
-
-            nameType = computedType;
-            propertyName = GetPropertyNameFromType(computedType);
-        }
-        else
-        {
-            propertyName = AstApi.GetPropertyNameForPropertyNameNode(name);
-        }
-
-        if (propertyName is not null && propertyName != AstApi.InternalSymbolNameMissing)
-        {
-            Symbol? property = GetPropertyOfType(contextualType, propertyName);
-            if (property is not null)
-            {
-                return RemoveMissingType(
-                    GetTypeOfSymbol(property),
-                    isOptional: (property.Flags() & SymbolFlags.Optional) != 0);
-            }
-
-            IndexInfo[]? indexInfos = GetIndexInfosOfStructuredType(contextualType);
-            if (indexInfos is null || indexInfos.Length == 0)
-            {
-                return null;
-            }
-
-            Type? literalNameType = nameType ?? GetLiteralTypeFromPropertyNameForObjectLiteral(name);
-            if (literalNameType is not null)
-            {
-                if ((contextualType.Flags() & TypeFlags.UnionOrIntersection) != 0)
+                Node? initializer = NodeAccessors.Initializer(property);
+                if (initializer is not null && IsPossiblyDiscriminantValue(initializer))
                 {
-                    throw new NotSupportedException(
-                        "Contextual union index lookup requires the discriminator checker slice.");
-                }
-
-                IndexInfo? indexInfo = FindApplicableIndexInfo(indexInfos, literalNameType);
-                if (indexInfo is not null)
-                {
-                    return indexInfo.ValueTypeData;
+                    Type propType = GetContextFreeTypeOfExpression(initializer);
+                    return GetConstituentTypeForKeyTypeForObjectLiteral(unionType, propType);
                 }
             }
         }
@@ -719,21 +905,288 @@ internal partial class Checker
         return null;
     }
 
-    private Type? GetLiteralTypeFromPropertyNameForObjectLiteral(Node name)
+    private static bool IsPossiblyDiscriminantValue(Node node)
     {
-        if (name.Kind == Kind.NumericLiteral)
+        switch (node.Kind)
         {
-            return GetRegularTypeOfLiteralType(
-                GetNumberLiteralType(Number.FromString(NodeAccessors.Text(name))));
+            case Kind.StringLiteral:
+            case Kind.NumericLiteral:
+            case Kind.BigIntLiteral:
+            case Kind.NoSubstitutionTemplateLiteral:
+            case Kind.TemplateExpression:
+            case Kind.TrueKeyword:
+            case Kind.FalseKeyword:
+            case Kind.NullKeyword:
+            case Kind.Identifier:
+            case Kind.UndefinedKeyword:
+                return true;
+            case Kind.PropertyAccessExpression:
+            case Kind.ParenthesizedExpression:
+                return IsPossiblyDiscriminantValue(
+                    NodeAccessors.Expression(node) ?? throw new InvalidOperationException(
+                        "Discriminant expression has no operand."));
+            case Kind.JsxExpression:
+            {
+                Node? expression = NodeAccessors.Expression(node);
+                return expression is null || IsPossiblyDiscriminantValue(expression);
+            }
+            default:
+                return false;
+        }
+    }
+
+    private bool IsDiscriminantProperty(Type? type, string name)
+    {
+        if (type is not null && (type.Flags() & TypeFlags.Union) != 0)
+        {
+            Symbol? prop = GetUnionOrIntersectionProperty(
+                type,
+                name,
+                skipObjectFunctionPropertyAugment: false);
+            if (prop is not null && (prop.CheckFlags() & CheckFlags.SyntheticProperty) != 0)
+            {
+                if ((prop.CheckFlags() & CheckFlags.IsDiscriminantComputed) == 0)
+                {
+                    prop.SetCheckFlags(prop.CheckFlags() | CheckFlags.IsDiscriminantComputed);
+                    if ((prop.CheckFlags() & CheckFlags.NonUniformAndLiteral) ==
+                            CheckFlags.NonUniformAndLiteral &&
+                        !IsGenericType(GetTypeOfSymbol(prop)))
+                    {
+                        prop.SetCheckFlags(prop.CheckFlags() | CheckFlags.IsDiscriminant);
+                    }
+                }
+
+                return (prop.CheckFlags() & CheckFlags.IsDiscriminant) != 0;
+            }
         }
 
-        if (name.Kind is Kind.Identifier or Kind.StringLiteral or
-            Kind.NoSubstitutionTemplateLiteral or Kind.BigIntLiteral)
+        return false;
+    }
+
+    private Type? GetTypeOfPropertyOrIndexSignatureOfType(Type type, string name)
+    {
+        Type? propType = GetTypeOfPropertyOfType(type, name);
+        if (propType is not null)
         {
-            return GetStringLiteralType(AstApi.GetPropertyNameForPropertyNameNode(name));
+            return propType;
+        }
+
+        IndexInfo? indexInfo = GetApplicableIndexInfoForName(type, name);
+        return indexInfo is null
+            ? null
+            : AddOptionalityEx(
+                indexInfo.ValueTypeData ?? throw new InvalidOperationException(
+                    "Applicable index info has no value type."),
+                isProperty: true,
+                isOptional: true);
+    }
+
+    private Type DiscriminateTypeByDiscriminableItems(
+        Type target,
+        ObjectLiteralDiscriminator discriminator)
+    {
+        Type[] types = target.Types() ?? [];
+        var include = new Ternary[types.Length];
+        for (int index = 0; index < types.Length; index++)
+        {
+            Type type = types[index];
+            if ((type.Flags() & TypeFlags.Primitive) == 0 &&
+                (GetReducedType(type).Flags() & TypeFlags.Never) == 0)
+            {
+                include[index] = Ternary.True;
+            }
+        }
+
+        for (int discriminatorIndex = 0; discriminatorIndex < discriminator.Len; discriminatorIndex++)
+        {
+            bool matched = false;
+            for (int typeIndex = 0; typeIndex < types.Length; typeIndex++)
+            {
+                if (include[typeIndex] == Ternary.False)
+                {
+                    continue;
+                }
+
+                Type? targetType = GetTypeOfPropertyOrIndexSignatureOfType(
+                    types[typeIndex],
+                    discriminator.Name(discriminatorIndex));
+                if (targetType is null)
+                {
+                    continue;
+                }
+
+                if (discriminator.Matches(discriminatorIndex, targetType))
+                {
+                    matched = true;
+                }
+                else
+                {
+                    include[typeIndex] = Ternary.Maybe;
+                }
+            }
+
+            for (int typeIndex = 0; typeIndex < types.Length; typeIndex++)
+            {
+                if (include[typeIndex] == Ternary.Maybe)
+                {
+                    include[typeIndex] = matched ? Ternary.False : Ternary.True;
+                }
+            }
+        }
+
+        if (include.Contains(Ternary.False))
+        {
+            var filteredTypes = new List<Type>(types.Length);
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (include[index] == Ternary.True)
+                {
+                    filteredTypes.Add(types[index]);
+                }
+            }
+
+            Type filtered = GetUnionTypeEx(
+                filteredTypes.ToArray(),
+                UnionReduction.None,
+                alias: null,
+                origin: null);
+            if ((filtered.Flags() & TypeFlags.Never) == 0)
+            {
+                return filtered;
+            }
+        }
+
+        return target;
+    }
+
+    /// <summary>Ports upstream <c>getKeyPropertyName</c> for discriminated object literals.</summary>
+    private string GetKeyPropertyNameForObjectLiteralDiscrimination(Type type)
+    {
+        UnionType union = type.AsUnionType();
+        if (union.KeyPropertyName.Length == 0)
+        {
+            (union.KeyPropertyName, union.ConstituentMap) =
+                ComputeKeyPropertyNameAndMapForObjectLiteral(type);
+        }
+
+        return union.KeyPropertyName == AstApi.InternalSymbolNameMissing
+            ? string.Empty
+            : union.KeyPropertyName;
+    }
+
+    private Type? GetConstituentTypeForKeyTypeForObjectLiteral(Type type, Type keyType)
+    {
+        UnionType union = type.AsUnionType();
+        _ = GetKeyPropertyNameForObjectLiteralDiscrimination(type);
+        Type regularKeyType = GetRegularTypeOfLiteralType(keyType) ?? keyType;
+        if (union.ConstituentMap is not null &&
+            union.ConstituentMap.TryGetValue(regularKeyType, out Type? result) &&
+            !ReferenceEquals(result, UnknownType))
+        {
+            return result;
         }
 
         return null;
+    }
+
+    private (string Name, Dictionary<Type, Type>? Map) ComputeKeyPropertyNameAndMapForObjectLiteral(Type type)
+    {
+        Type[] types = type.Types() ?? [];
+        int nonPrimitiveCount = 0;
+        for (int index = 0; index < types.Length; index++)
+        {
+            if ((types[index].Flags() & (TypeFlags.Object | TypeFlags.InstantiableNonPrimitive)) != 0)
+            {
+                nonPrimitiveCount++;
+            }
+        }
+
+        if (types.Length < 10 ||
+            (type.ObjectFlags() & ObjectFlags.PrimitiveUnion) != 0 ||
+            nonPrimitiveCount < 10)
+        {
+            return (AstApi.InternalSymbolNameMissing, null);
+        }
+
+        string keyPropertyName = GetKeyPropertyCandidateNameForObjectLiteral(types);
+        if (keyPropertyName.Length == 0)
+        {
+            return (AstApi.InternalSymbolNameMissing, null);
+        }
+
+        Dictionary<Type, Type>? mapByKeyProperty = MapTypesByKeyPropertyForObjectLiteral(types, keyPropertyName);
+        return mapByKeyProperty is null
+            ? (AstApi.InternalSymbolNameMissing, null)
+            : (keyPropertyName, mapByKeyProperty);
+    }
+
+    private string GetKeyPropertyCandidateNameForObjectLiteral(Type[] types)
+    {
+        for (int typeIndex = 0; typeIndex < types.Length; typeIndex++)
+        {
+            Type type = types[typeIndex];
+            if ((type.Flags() & (TypeFlags.Object | TypeFlags.InstantiableNonPrimitive)) != 0)
+            {
+                Symbol[] properties = GetPropertiesOfType(type) ?? [];
+                for (int propertyIndex = 0; propertyIndex < properties.Length; propertyIndex++)
+                {
+                    Symbol property = properties[propertyIndex];
+                    if (IsUnitType(GetTypeOfSymbol(property)))
+                    {
+                        return property.Name();
+                    }
+                }
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private Dictionary<Type, Type>? MapTypesByKeyPropertyForObjectLiteral(
+        Type[] types,
+        string keyPropertyName)
+    {
+        var typesByKey = new Dictionary<Type, Type>();
+        int count = 0;
+        for (int typeIndex = 0; typeIndex < types.Length; typeIndex++)
+        {
+            Type type = types[typeIndex];
+            if ((type.Flags() &
+                 (TypeFlags.Object | TypeFlags.Intersection | TypeFlags.InstantiableNonPrimitive)) == 0)
+            {
+                continue;
+            }
+
+            Type? discriminant = GetTypeOfPropertyOfType(type, keyPropertyName);
+            if (discriminant is null || !IsLiteralType(discriminant))
+            {
+                return null;
+            }
+
+            bool duplicate = false;
+            Type[] distributed = discriminant.Distributed() ?? [];
+            for (int distributedIndex = 0; distributedIndex < distributed.Length; distributedIndex++)
+            {
+                Type key = GetRegularTypeOfLiteralType(distributed[distributedIndex])
+                    ?? distributed[distributedIndex];
+                if (!typesByKey.TryGetValue(key, out Type? existing))
+                {
+                    typesByKey[key] = type;
+                }
+                else if (!ReferenceEquals(existing, UnknownType))
+                {
+                    typesByKey[key] = RequireInitializedType(UnknownType, nameof(UnknownType));
+                    duplicate = true;
+                }
+            }
+
+            if (!duplicate)
+            {
+                count++;
+            }
+        }
+
+        return count >= 10 && count * 2 >= types.Length ? typesByKey : null;
     }
 
     private static bool IsJsonFile(Node node) =>
