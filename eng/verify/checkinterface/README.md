@@ -13,11 +13,14 @@ upstream overlay and invokes the production `checkInterfaceDeclaration` and
 objects, relations, and name-resolution state.
 
 The differential corpus covers interface and type-alias grammar, type parameters,
-constraints and defaults, reserved names, merged export/local diagnostics,
-compatible heritage and base resolution, inherited property identity, duplicate
-properties and index signatures, index constraints, call/construct/method/property
-members, supported type nodes, circular aliases, intrinsic aliases, bound union
-and intersection alias metadata, generic union alias type arguments, cached
+constraints and defaults, partially supplied and omitted defaulted generic
+arguments, dependent defaults, nested generic conditional alias instantiation,
+reserved names, merged export/local diagnostics, compatible heritage and base
+resolution, inherited property identity, duplicate properties and index
+signatures, index constraints, rest-parameter assignability for arrays, readonly
+arrays, tuples, and invalid annotations, call/construct/method/property members,
+supported type nodes, circular aliases, intrinsic aliases, bound union and
+intersection alias metadata, generic union alias type arguments, cached
 type-node/declared-type identity, type-literal properties and index signatures,
 function and constructor types, callable and constructable alias signatures,
 resolved property/signature/parameter/return/index shapes, and no-implicit-any

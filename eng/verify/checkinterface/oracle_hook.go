@@ -39,6 +39,13 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"interface.generic", "interface Box<T> { value: T; }", false},
 	{"interface.genericConstraint", "interface Box<T extends string> { value: T; }", false},
 	{"interface.genericDefault", "interface Box<T = string> { value: T; }", false},
+	{"interface.restArray", "interface I { f(...args: number[]): void; }", false},
+	{"interface.restReadonlyArray", "interface I { f(...args: readonly number[]): void; }", false},
+	{"interface.restTuple", "interface I { f(...args: [number, string]): void; }", false},
+	{"interface.restInvalidPrimitive", "interface I { f(...args: number): void; }", false},
+	{"interface.partialDefaultValid", `interface Box<T extends string = "x", U extends T = T> { first: T; second: U; } type B = Box<"y">;`, false},
+	{"interface.partialDefaultConstraintFailure", `interface Box<T extends string = "x", U extends T = T> { first: T; second: U; } type B = Box<1>;`, false},
+	{"interface.defaultDependentValid", `interface Pair<T extends string = "x", U extends T = T> { first: T; second: U; } type P = Pair;`, false},
 	{"interface.extendsSingle", "interface A { x: string; } interface B extends A { y: number; }", false},
 	{"interface.extendsMultiple", "interface A { x: string; } interface B { y: number; } interface C extends A, B {}", false},
 	{"interface.inheritedIdentical", "interface A { x: string; } interface B { x: string; } interface C extends A, B {}", false},
@@ -67,6 +74,7 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.typeLiteralIndex", "type T = { [key: string]: number; count: number; };", false},
 	{"alias.typeLiteralIndexMismatch", "type T = { [key: string]: number; name: string; };", false},
 	{"alias.functionType", "type Fn = (x: number, y?: string) => boolean;", false},
+	{"alias.functionRestInvalid", "type F = (...args: string) => void;", false},
 	{"alias.genericFunctionType", "type Fn<T extends string> = (x: T) => T;", false},
 	{"alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };", false},
 	{"alias.conditionalConcrete", "type C = string extends string ? number : boolean;", false},
@@ -88,6 +96,8 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.generic", "type Id<T> = T;", false},
 	{"alias.genericConstraintDefault", `type Id<T extends string = "x"> = T;`, false},
 	{"alias.genericConstraintDefaultMismatch", "type Id<T extends string = number> = T;", false},
+	{"alias.partialGenericDefault", `interface Box<T extends string = "x", U extends T = T> { value: U; } type A<U extends string = "y"> = Box<U>; type B = A;`, false},
+	{"alias.nestedGenericInstantiation", `type IsString<T> = T extends string ? true : false; type R = IsString<"x" | number>;`, false},
 	{"alias.requiredAfterOptional", "type A<T = string, U> = T;", false},
 	{"alias.defaultForwardReference", "type A<T = U, U = string> = T;", false},
 	{"alias.duplicateTypeParam", "type A<T, T> = T;", false},
@@ -249,6 +259,12 @@ func newInterfaceOracleChecker(fixture interfaceOracleFixture, file *ast.SourceF
 	globalESSymbolType := interfaceOracleNewResolvedObject(c)
 	c.getGlobalBigIntType = func() *Type { return globalBigIntType }
 	c.getGlobalESSymbolType = func() *Type { return globalESSymbolType }
+	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, c.newSymbol(ast.SymbolFlagsInterface, "Array"))
+	interfaceOracleInitializeArrayTarget(c, c.globalArrayType)
+	c.globalReadonlyArrayType = c.newObjectType(ObjectFlagsInterface, c.newSymbol(ast.SymbolFlagsInterface, "ReadonlyArray"))
+	interfaceOracleInitializeArrayTarget(c, c.globalReadonlyArrayType)
+	c.anyArrayType = c.createTypeReference(c.globalArrayType, []*Type{c.anyType})
+	c.anyReadonlyArrayType = c.createTypeReference(c.globalReadonlyArrayType, []*Type{c.anyType})
 	c.anyBaseTypeIndexInfo = NewIndexInfo(c.unknownType, c.anyType, false, nil)
 
 	resolver := c.createNameResolver()
@@ -266,6 +282,21 @@ func newInterfaceOracleChecker(fixture interfaceOracleFixture, file *ast.SourceF
 		}
 	}
 	return c
+}
+
+func interfaceOracleInitializeArrayTarget(c *Checker, target *Type) {
+	arrayParameter := c.newTypeParameter(nil)
+	arrayThis := c.newTypeParameter(nil)
+	arrayThis.AsTypeParameter().isThisType = true
+	arrayThis.AsTypeParameter().constraint = target
+	data := target.AsInterfaceType()
+	data.allTypeParameters = []*Type{arrayParameter, arrayThis}
+	data.thisType = arrayThis
+	data.instantiations = make(map[CacheHashKey]*Type)
+	data.declaredMembersResolved = true
+	data.declaredMembers = ast.NewSymbolTable()
+	data.declaredIndexInfos = []*IndexInfo{NewIndexInfo(c.numberType, arrayParameter, false, nil)}
+	data.baseTypesResolved = true
 }
 
 func parseAndBindInterfaceOracleSource(source string) *ast.SourceFile {

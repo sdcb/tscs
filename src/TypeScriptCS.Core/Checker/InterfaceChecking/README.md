@@ -15,6 +15,12 @@ Type literals, function types, constructor types, conditional/infer nodes,
 `keyof`, indexed access, and unique-symbol operators route through the shared
 landed TypeNodes, ObjectTypes, Signatures, ConditionalTypes, IndexedAccess,
 PropertyAccess, and JSDocChecking implementations.
+Rest parameters use the shared relation pipeline to check assignability to
+`ReadonlyArray<any>`, preserving the upstream `A rest parameter must be of an
+array type` diagnostic. Generic type-reference constraints obtain effective
+arguments through the shared TypeArguments and Symbols default-resolution
+logic, including omitted trailing arguments and defaults that instantiate
+earlier explicit arguments.
 
 The implementation reuses the existing Grammar, JSDocChecking, Symbols, TypeNodes,
 Types, ObjectTypes, Signatures, NameResolution, Relations, and Diagnostics slices.
@@ -35,8 +41,13 @@ type aliases whose RHS uses supported primitive, literal, reference, array-shell
 parenthesized, union, intersection, type-literal, function, constructor, or local
 type-parameter forms. Conditional type children, infer declarations with supported
 type-reference inferred constraints, `keyof` operators, indexed-access validation,
-valid or invalid `unique symbol` declarations, and nested type-alias instantiations
+and valid or invalid `unique symbol` declarations, and nested type-alias instantiations
 with enclosing alias metadata are checked in upstream order.
+Rest parameters accept array, readonly-array, and tuple types, while invalid rest
+parameter annotations report the upstream diagnostic. Partially supplied generic
+type arguments with defaults, omitted defaulted arguments, and constraint checks
+against instantiated defaults are resolved through the shared TypeArguments and
+Symbols slices.
 Bound union and intersection aliases use the shared real
 `TypeAlias` metadata, type-argument identity, and type-node cache so declared-type
 resolution returns the same cached type. String, numeric, union, intersection,
@@ -45,8 +56,7 @@ paths.
 
 The checker explicitly throws `NotSupportedException` when a branch depends on an
 unported subsystem: structured relation diagnostics, mapped/template types, type
-predicates, interface accessors, `this` types, rest-parameter assignability,
-late-bound computed names, relation over `TypeFlags.Index`, inference-context
-evaluation/remaining inferred constraint branches, and generic indexed-access
-identity constraints. No placeholder type or empty diagnostic result is returned
-for those branches.
+predicates, interface accessors, `this` types, late-bound computed names,
+relation over `TypeFlags.Index`, inference-context evaluation/remaining inferred
+constraint branches, and generic indexed-access identity constraints. No
+placeholder type or empty diagnostic result is returned for those branches.

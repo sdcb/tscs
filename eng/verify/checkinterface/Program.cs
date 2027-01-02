@@ -39,7 +39,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker interface: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential observations cover interface and type-alias grammar, " +
-                "type parameters and constraints/defaults, reserved names, merged exports, " +
+                "type parameters, constraints/defaults, partial defaulted arguments, rest parameters, " +
+                "reserved names, merged exports, " +
                 "heritage/base resolution, inherited properties, duplicate members/index signatures, " +
                 "index constraints, members, supported type nodes, and diagnostics; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly.");
@@ -71,6 +72,13 @@ internal static class Program
         new("interface.generic", "interface Box<T> { value: T; }"),
         new("interface.genericConstraint", "interface Box<T extends string> { value: T; }"),
         new("interface.genericDefault", "interface Box<T = string> { value: T; }"),
+        new("interface.restArray", "interface I { f(...args: number[]): void; }"),
+        new("interface.restReadonlyArray", "interface I { f(...args: readonly number[]): void; }"),
+        new("interface.restTuple", "interface I { f(...args: [number, string]): void; }"),
+        new("interface.restInvalidPrimitive", "interface I { f(...args: number): void; }"),
+        new("interface.partialDefaultValid", "interface Box<T extends string = \"x\", U extends T = T> { first: T; second: U; } type B = Box<\"y\">;"),
+        new("interface.partialDefaultConstraintFailure", "interface Box<T extends string = \"x\", U extends T = T> { first: T; second: U; } type B = Box<1>;"),
+        new("interface.defaultDependentValid", "interface Pair<T extends string = \"x\", U extends T = T> { first: T; second: U; } type P = Pair;"),
         new("interface.extendsSingle", "interface A { x: string; } interface B extends A { y: number; }"),
         new("interface.extendsMultiple", "interface A { x: string; } interface B { y: number; } interface C extends A, B {}"),
         new("interface.inheritedIdentical", "interface A { x: string; } interface B { x: string; } interface C extends A, B {}"),
@@ -99,6 +107,7 @@ internal static class Program
         new("alias.typeLiteralIndex", "type T = { [key: string]: number; count: number; };"),
         new("alias.typeLiteralIndexMismatch", "type T = { [key: string]: number; name: string; };"),
         new("alias.functionType", "type Fn = (x: number, y?: string) => boolean;"),
+        new("alias.functionRestInvalid", "type F = (...args: string) => void;"),
         new("alias.genericFunctionType", "type Fn<T extends string> = (x: T) => T;"),
         new("alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };"),
         new("alias.conditionalConcrete", "type C = string extends string ? number : boolean;"),
@@ -120,6 +129,8 @@ internal static class Program
         new("alias.generic", "type Id<T> = T;"),
         new("alias.genericConstraintDefault", "type Id<T extends string = \"x\"> = T;"),
         new("alias.genericConstraintDefaultMismatch", "type Id<T extends string = number> = T;"),
+        new("alias.partialGenericDefault", "interface Box<T extends string = \"x\", U extends T = T> { value: U; } type A<U extends string = \"y\"> = Box<U>; type B = A;"),
+        new("alias.nestedGenericInstantiation", "type IsString<T> = T extends string ? true : false; type R = IsString<\"x\" | number>;"),
         new("alias.requiredAfterOptional", "type A<T = string, U> = T;"),
         new("alias.defaultForwardReference", "type A<T = U, U = string> = T;"),
         new("alias.duplicateTypeParam", "type A<T, T> = T;"),
@@ -549,8 +560,48 @@ internal static class Program
         };
         checker.InitializePrimitiveTypes();
         InitializeObjectSentinels(checker);
+        InitializeArrayTargets(checker);
         SeedGlobalSymbols(checker, file);
         return checker;
+    }
+
+    private static void InitializeArrayTargets(Checker checker)
+    {
+        CheckerType arrayTarget = checker.NewObjectType(
+            ObjectFlags.Interface,
+            checker.NewSymbol(SymbolFlags.Interface, "Array"));
+        InitializeArrayTarget(checker, arrayTarget);
+        checker.GlobalArrayType = arrayTarget;
+
+        CheckerType readonlyArrayTarget = checker.NewObjectType(
+            ObjectFlags.Interface,
+            checker.NewSymbol(SymbolFlags.Interface, "ReadonlyArray"));
+        InitializeArrayTarget(checker, readonlyArrayTarget);
+        checker.GlobalReadonlyArrayType = readonlyArrayTarget;
+
+        checker.AnyArrayType = checker.CreateTypeReference(arrayTarget, [checker.AnyType!]);
+        checker.AnyReadonlyArrayType = checker.CreateTypeReference(
+            readonlyArrayTarget,
+            [checker.AnyType!]);
+    }
+
+    private static void InitializeArrayTarget(Checker checker, CheckerType target)
+    {
+        CheckerType arrayParameter = checker.NewTypeParameter(null);
+        CheckerType arrayThis = checker.NewTypeParameter(null);
+        arrayThis.AsTypeParameter().IsThisTypeData = true;
+        arrayThis.AsTypeParameter().Constraint = target;
+        InterfaceType data = target.AsInterfaceType()!;
+        data.AllTypeParameters = [arrayParameter, arrayThis];
+        data.ThisTypeData = arrayThis;
+        data.Instantiations = new Dictionary<CacheHashKey, CheckerType>();
+        data.DeclaredMembersResolved = true;
+        data.DeclaredMembers = SymbolTable.NewSymbolTable();
+        data.DeclaredIndexInfos =
+        [
+            IndexInfo.NewIndexInfo(checker.NumberType!, arrayParameter, false, null),
+        ];
+        data.BaseTypesResolved = true;
     }
 
     private static void InitializeObjectSentinels(Checker checker)

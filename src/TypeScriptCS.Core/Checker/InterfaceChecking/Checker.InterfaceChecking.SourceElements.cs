@@ -1,7 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7,
 // .reference/TypeScript/tsc/internal/checker/checker.go (checkPropertySignature,
 // checkPropertyDeclaration, checkSignatureDeclaration, checkMethodDeclaration,
-// checkTypeReferenceNode, checkTypeReferenceOrImport, checkTypeArgumentConstraints,
+// checkParameter, checkTypeReferenceNode, checkTypeReferenceOrImport, checkTypeArgumentConstraints,
 // checkTypeLiteral, checkArrayType, checkTupleType, checkUnionOrIntersectionType,
 // checkTypeOperator, checkConditionalType, checkInferType, checkNamedTupleMember,
 // checkIndexedAccessType, checkTypeQuery, and the supported type-node dispatch).
@@ -586,15 +586,26 @@ internal partial class Checker
         }
     }
 
-    /// <summary>Ports the supported annotated-parameter path of upstream <c>checkParameter</c>.</summary>
+    /// <summary>Ports the interface-signature parameter path of upstream <c>checkParameter</c>.</summary>
     private void CheckInterfaceParameter(Node node)
     {
         _ = CheckGrammarModifiers(node);
         CheckInterfaceVariableLikeDeclaration(node);
         ParameterDeclaration parameter = NodeCasts.AsParameterDeclaration(node);
-        if (parameter.DotDotDotToken is not null)
+        if (parameter.DotDotDotToken is not null &&
+            parameter.Name is not null &&
+            !AstApi.IsBindingPattern(parameter.Name))
         {
-            throw UnsupportedInterfaceChecking("rest-parameter assignability");
+            Symbol symbol = GetSymbolOfDeclaration(node)
+                ?? throw new InvalidOperationException("Bound rest parameter declaration has no symbol.");
+            Type parameterType = GetReducedType(GetTypeOfSymbol(symbol));
+            Type readonlyArrayType = RequireInitializedType(
+                AnyReadonlyArrayType,
+                nameof(AnyReadonlyArrayType));
+            if (!IsTypeAssignableTo(parameterType, readonlyArrayType))
+            {
+                _ = Error(node, DiagnosticMessages.ARestParameterMustBeOfAnArrayType);
+            }
         }
     }
 
@@ -810,13 +821,7 @@ internal partial class Checker
 
             if (typeArguments is null)
             {
-                typeArguments = GetTypeArgumentsFromNode(node)
-                    ?? throw UnsupportedInterfaceChecking("omitted generic type arguments with defaults");
-                if (typeArguments.Length != typeParameters.Length)
-                {
-                    throw UnsupportedInterfaceChecking("partially supplied generic type arguments with defaults");
-                }
-
+                typeArguments = GetEffectiveTypeArguments(node, typeParameters);
                 mapper = NewTypeMapper(typeParameters, typeArguments);
             }
 
