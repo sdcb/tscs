@@ -1,0 +1,31 @@
+# CheckInterfaceVerifier
+
+Apache-2.0 modifications: this standalone verifier compares the
+`Checker/InterfaceChecking` slice with the pinned TypeScript v7.1.2 Go checker.
+
+The C# side parses and binds real source fixtures, invokes
+`CheckInterfaceDeclaration` and `CheckTypeAliasDeclaration` on top-level
+declarations, and records diagnostic code, category, UTF-8 byte range, message key,
+rendered text, message chain, related information, and declared-interface cache
+state. The Go side uses the same parsed fixtures through a temporary read-only
+upstream overlay and invokes the production `checkInterfaceDeclaration` and
+`checkTypeAliasDeclaration` functions on a checker initialized with matching
+objects, relations, and name-resolution state.
+
+The differential corpus covers interface and type-alias grammar, type parameters,
+constraints and defaults, reserved names, merged export/local diagnostics,
+compatible heritage and base resolution, inherited property identity, duplicate
+properties and index signatures, index constraints, call/construct/method/property
+members, supported type nodes, circular aliases, intrinsic aliases, and
+no-implicit-any diagnostics. Unsupported dependency boundaries are asserted to
+throw explicit `NotSupportedException` instances whose messages identify the
+missing subsystem.
+
+Run it from the repository root:
+
+```powershell
+pwsh eng/verify/run.ps1 -Name checkinterface -Upstream .reference/TypeScript/tsc/internal
+```
+
+The project assembly name is `CheckInterfaceVerifier`, matching the directory and
+the exact `InternalsVisibleTo` grant in `Checker/InterfaceChecking`.

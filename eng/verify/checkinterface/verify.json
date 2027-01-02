@@ -1,0 +1,29 @@
+{
+  "assemblyName": "CheckInterfaceVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/grammarchecks.go",
+    "checker/inference.go",
+    "checker/links.go",
+    "checker/mapper.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "diagnostics/diagnostics.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
