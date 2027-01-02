@@ -509,11 +509,13 @@ internal partial class Checker
         bool leftOk = CheckArithmeticOperandType(
             left,
             leftType,
-            DiagnosticMessages.TheLeftHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+            DiagnosticMessages.TheLeftHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType,
+            isAwaitValid: true);
         bool rightOk = CheckArithmeticOperandType(
             right,
             rightType,
-            DiagnosticMessages.TheRightHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+            DiagnosticMessages.TheRightHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType,
+            isAwaitValid: true);
 
         Type resultType;
         if ((IsTypeAssignableToKind(leftType, TypeFlags.AnyOrUnknown) &&
@@ -627,38 +629,5 @@ internal partial class Checker
         }
 
         return resultType;
-    }
-
-    private bool CheckForDisallowedESSymbolOperand(
-        Node left,
-        Node right,
-        Type leftType,
-        Type rightType,
-        Kind @operator)
-    {
-        Node? offendingSymbolOperand;
-        if (MaybeTypeOfKindConsideringBaseConstraint(leftType, TypeFlags.ESSymbolLike))
-        {
-            offendingSymbolOperand = left;
-        }
-        else if (MaybeTypeOfKindConsideringBaseConstraint(rightType, TypeFlags.ESSymbolLike))
-        {
-            offendingSymbolOperand = right;
-        }
-        else
-        {
-            offendingSymbolOperand = null;
-        }
-
-        if (offendingSymbolOperand is not null)
-        {
-            _ = Error(
-                offendingSymbolOperand,
-                DiagnosticMessages.The0OperatorCannotBeAppliedToTypeSymbol,
-                ScannerClass.TokenToString(@operator));
-            return false;
-        }
-
-        return true;
     }
 }

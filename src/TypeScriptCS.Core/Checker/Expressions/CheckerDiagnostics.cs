@@ -99,18 +99,6 @@ internal partial class Checker
         _ => throw new InvalidOperationException($"Node kind '{node.Kind}' has no literal text."),
     };
 
-    /// <summary>Reports the arithmetic operand diagnostic when the operand cannot be number or bigint.</summary>
-    internal bool CheckArithmeticOperandType(Node operand, Type type, Message diagnostic)
-    {
-        if (!IsTypeAssignableTo(type, NumberOrBigIntType!))
-        {
-            _ = Error(operand, diagnostic);
-            return false;
-        }
-
-        return true;
-    }
-
     /// <summary>Ports upstream <c>checkReferenceExpression</c> for supported expression nodes.</summary>
     internal bool CheckReferenceExpression(
         Node expression,

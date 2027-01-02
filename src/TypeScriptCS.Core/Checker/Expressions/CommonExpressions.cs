@@ -6,13 +6,17 @@
 // removeDefinitelyFalsyTypes, getDefinitelyFalsyPartOfType, and base literal helpers).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports conditional, typeof, non-null, unary-update, and primitive
-// binary-expression typing with supported diagnostics for TypeScriptCS. TypeToString-rich and
-// object/relater-dependent diagnostics remain explicit later-slice boundaries.
+// binary-expression typing plus operator diagnostics through BinaryOperatorDiagnostics for
+// TypeScriptCS. Promise/thenable awaited types, destructuring assignments, and enum base types
+// remain explicit later-slice boundaries.
 
 using System;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.JsNum;
 using AstHelpers = TypeScriptCS.Ast.Ast;
+using BinderHelpers = TypeScriptCS.Binder.Binder;
 
 namespace TypeScriptCS.Checker;
 
@@ -115,15 +119,34 @@ internal partial class Checker
         CheckMode checkMode,
         Node errorNode)
     {
-        _ = errorNode;
         Kind @operator = operatorToken.Kind;
         Type leftType = CheckExpressionEx(left, checkMode);
         Type rightType = CheckExpressionEx(right, checkMode);
 
-        if (AstHelpers.IsLogicalOrCoalescingBinaryOperator(@operator) &&
-            AstHelpers.IsLogicalBinaryOperator(@operator))
+        if (AstHelpers.IsLogicalOrCoalescingBinaryOperator(@operator))
         {
-            _ = CheckTruthinessOfType(leftType, left);
+            Node? parent = left.Parent?.Parent;
+            while (parent is not null &&
+                   (AstHelpers.IsParenthesizedExpression(parent) ||
+                    IsLogicalOrCoalescingBinaryExpression(parent)))
+            {
+                parent = parent.Parent;
+            }
+
+            if (@operator == Kind.AmpersandAmpersandToken ||
+                (parent is not null && AstHelpers.IsIfStatement(parent)))
+            {
+                Node? body = parent is IfStatement ifStatement ? ifStatement.ThenStatement : null;
+                CheckTestingKnownTruthyCallableOrAwaitableOrEnumMemberTypeForSlice(
+                    left,
+                    leftType,
+                    body);
+            }
+
+            if (AstHelpers.IsLogicalBinaryOperator(@operator))
+            {
+                _ = CheckTruthinessOfType(leftType, left);
+            }
         }
 
         switch (@operator)
@@ -173,11 +196,13 @@ internal partial class Checker
                 bool leftOk = CheckArithmeticOperandType(
                     left,
                     leftType,
-                    DiagnosticMessages.TheLeftHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+                    DiagnosticMessages.TheLeftHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType,
+                    isAwaitValid: true);
                 bool rightOk = CheckArithmeticOperandType(
                     right,
                     rightType,
-                    DiagnosticMessages.TheRightHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType);
+                    DiagnosticMessages.TheRightHandSideOfAnArithmeticOperationMustBeOfTypeAnyNumberBigintOrAnEnumType,
+                    isAwaitValid: true);
 
                 Type resultType;
                 if ((IsTypeAssignableToKind(leftType, TypeFlags.AnyOrUnknown) &&
@@ -189,16 +214,71 @@ internal partial class Checker
                 }
                 else if (BothAreBigIntLike(leftType, rightType))
                 {
+                    switch (@operator)
+                    {
+                        case Kind.GreaterThanGreaterThanGreaterThanToken:
+                        case Kind.GreaterThanGreaterThanGreaterThanEqualsToken:
+                            ReportOperatorError(leftType, @operator, rightType, errorNode, null);
+                            break;
+                        case Kind.AsteriskAsteriskToken:
+                        case Kind.AsteriskAsteriskEqualsToken:
+                            if (LanguageVersion < ScriptTarget.ES2016)
+                            {
+                                _ = Error(
+                                    errorNode,
+                                    DiagnosticMessages.ExponentiationCannotBePerformedOnBigintValuesUnlessTheTargetOptionIsSetToEs2016OrLater);
+                            }
+
+                            break;
+                    }
+
                     resultType = BigIntType!;
                 }
                 else
                 {
+                    ReportOperatorError(leftType, @operator, rightType, errorNode, BothAreBigIntLike);
                     resultType = ErrorType!;
                 }
 
                 if (leftOk && rightOk)
                 {
                     CheckAssignmentOperator(left, @operator, right, leftType, resultType);
+                    switch (@operator)
+                    {
+                        case Kind.LessThanLessThanToken:
+                        case Kind.LessThanLessThanEqualsToken:
+                        case Kind.GreaterThanGreaterThanToken:
+                        case Kind.GreaterThanGreaterThanEqualsToken:
+                        case Kind.GreaterThanGreaterThanGreaterThanToken:
+                        case Kind.GreaterThanGreaterThanGreaterThanEqualsToken:
+                        {
+                            EvaluatorResult rhsEval = Evaluate(right, right);
+                            if (rhsEval.Value is Number numValue && numValue.Abs() >= 32)
+                            {
+                                Node? enumNode = right.Parent?.Parent;
+                                while (enumNode is not null &&
+                                       AstHelpers.IsParenthesizedExpression(enumNode))
+                                {
+                                    enumNode = enumNode.Parent;
+                                }
+
+                                bool isEnumMember = enumNode is not null &&
+                                                    AstHelpers.IsEnumMember(enumNode);
+                                SourceFile sourceFile = AstHelpers.GetSourceFileOfNode(left)
+                                    ?? throw new InvalidOperationException(
+                                        "Shift-expression node is not parented to a source file.");
+                                ErrorOrSuggestion(
+                                    isEnumMember,
+                                    errorNode,
+                                    DiagnosticMessages.ThisOperationCanBeSimplifiedThisShiftIsIdenticalTo012,
+                                    BinderHelpers.GetSourceTextOfNodeFromSourceFile(sourceFile, left, includeTrivia: false),
+                                    TypeScriptCS.Scanner.Scanner.TokenToString(@operator),
+                                    numValue.Remainder(32));
+                            }
+
+                            break;
+                        }
+                    }
                 }
 
                 return resultType;
@@ -241,8 +321,24 @@ internal partial class Checker
                         : AnyType!;
                 }
 
+                if (resultType is not null &&
+                    !CheckForDisallowedESSymbolOperand(left, right, leftType, rightType, @operator))
+                {
+                    return resultType;
+                }
+
                 if (resultType is null)
                 {
+                    const TypeFlags closeEnoughKind =
+                        TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.StringLike | TypeFlags.AnyOrUnknown;
+                    ReportOperatorError(
+                        leftType,
+                        @operator,
+                        rightType,
+                        errorNode,
+                        (leftCandidate, rightCandidate) =>
+                            IsTypeAssignableToKind(leftCandidate, closeEnoughKind) &&
+                            IsTypeAssignableToKind(rightCandidate, closeEnoughKind));
                     return AnyType!;
                 }
 
@@ -258,15 +354,34 @@ internal partial class Checker
             case Kind.LessThanEqualsToken:
             case Kind.GreaterThanEqualsToken:
             {
-                if (!MaybeTypeOfKindConsideringBaseConstraint(leftType, TypeFlags.ESSymbolLike) &&
-                    !MaybeTypeOfKindConsideringBaseConstraint(rightType, TypeFlags.ESSymbolLike))
+                if (CheckForDisallowedESSymbolOperand(left, right, leftType, rightType, @operator))
                 {
                     leftType = GetBaseTypeOfLiteralTypeForComparisonExpression(
                         CheckNonNullType(leftType, left));
                     rightType = GetBaseTypeOfLiteralTypeForComparisonExpression(
                         CheckNonNullType(rightType, right));
-                    _ = leftType;
-                    _ = rightType;
+                    ReportOperatorErrorUnless(
+                        leftType,
+                        @operator,
+                        rightType,
+                        errorNode,
+                        (leftCandidate, rightCandidate) =>
+                        {
+                            if (IsTypeAny(leftCandidate) || IsTypeAny(rightCandidate))
+                            {
+                                return true;
+                            }
+
+                            bool leftAssignableToNumber = IsTypeAssignableTo(
+                                leftCandidate,
+                                RequireInitializedType(NumberOrBigIntType, nameof(NumberOrBigIntType)));
+                            bool rightAssignableToNumber = IsTypeAssignableTo(
+                                rightCandidate,
+                                RequireInitializedType(NumberOrBigIntType, nameof(NumberOrBigIntType)));
+                            return (leftAssignableToNumber && rightAssignableToNumber) ||
+                                   (!leftAssignableToNumber && !rightAssignableToNumber &&
+                                    AreTypesComparable(leftCandidate, rightCandidate));
+                        });
                 }
 
                 return BooleanType!;
@@ -275,6 +390,14 @@ internal partial class Checker
             case Kind.ExclamationEqualsToken:
             case Kind.EqualsEqualsEqualsToken:
             case Kind.ExclamationEqualsEqualsToken:
+                CheckEqualityBinaryOperator(
+                    left,
+                    right,
+                    errorNode,
+                    @operator,
+                    leftType,
+                    rightType,
+                    checkMode);
                 return BooleanType!;
             case Kind.AmpersandAmpersandToken:
             case Kind.AmpersandAmpersandEqualsToken:
@@ -321,6 +444,11 @@ internal partial class Checker
             case Kind.QuestionQuestionToken:
             case Kind.QuestionQuestionEqualsToken:
             {
+                if (@operator == Kind.QuestionQuestionToken)
+                {
+                    CheckNullishCoalesceOperands(left, right);
+                }
+
                 Type resultType = leftType;
                 if (HasTypeFacts(leftType, TypeFacts.EQUndefinedOrNull))
                 {
@@ -342,7 +470,42 @@ internal partial class Checker
                 CheckAssignmentOperator(left, @operator, right, leftType, rightType);
                 return rightType;
             case Kind.CommaToken:
+            {
+                if (CompilerOptions?.AllowUnreachableCode != Tristate.TSTrue &&
+                    IsSideEffectFree(left) &&
+                    (left.Parent is null || !IsIndirectCall(left.Parent)))
+                {
+                    SourceFile sourceFile = AstHelpers.GetSourceFileOfNode(left)
+                        ?? throw new InvalidOperationException(
+                            "Comma-expression operand is not parented to a source file.");
+                    int start = TypeScriptCS.Scanner.Scanner.SkipTrivia(sourceFile.Text, left.Pos());
+                    bool isInDiag2657 = false;
+                    Diagnostic[]? diagnostics = sourceFile.Diagnostics();
+                    if (diagnostics is not null)
+                    {
+                        for (int index = 0; index < diagnostics.Length; index++)
+                        {
+                            Diagnostic diagnostic = diagnostics[index];
+                            if (diagnostic.Code() ==
+                                    DiagnosticMessages.JSXExpressionsMustHaveOneParentElement.Code &&
+                                diagnostic.Loc().Contains(start))
+                            {
+                                isInDiag2657 = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!isInDiag2657)
+                    {
+                        _ = Error(
+                            left,
+                            DiagnosticMessages.LeftSideOfCommaOperatorIsUnusedAndHasNoSideEffects);
+                    }
+                }
+
                 return rightType;
+            }
             default:
                 throw new NotSupportedException(
                     $"Binary operator '{@operator}' is outside Checker/Expressions primitive slice.");

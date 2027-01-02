@@ -229,6 +229,43 @@ internal static class Program
         "true & false;",
         "+\"x\";",
         "1 < 2;",
+        "1 === \"1\";",
+        "1 == \"1\";",
+        "true === false;",
+        "1 === 1;",
+        "1 === 2;",
+        "\"a\" === \"a\";",
+        "\"a\" === \"b\";",
+        "1 < \"1\";",
+        "true < false;",
+        "true < 1;",
+        "\"a\" < \"b\";",
+        "true + false;",
+        "true + \"x\";",
+        "1, 2;",
+        "(1, 2);",
+        "\"x\", 2;",
+        "(1 + 2, 3);",
+        "(!true, 2);",
+        "(-1, 2);",
+        "(1 << 2, 3);",
+        "((1), 2);",
+        "(1, (2, 3));",
+        "1 ?? 2;",
+        "\"x\" ?? \"y\";",
+        "true ?? false;",
+        "null ?? 2;",
+        "null ?? null;",
+        "(null ?? 2) ?? 3;",
+        "(0 ? null : 1) ?? 2;",
+        "1 << 32;",
+        "2 >> 33;",
+        "1 << 64;",
+        "1 << 31;",
+        "(-1) << 32;",
+        "1 << (32 + 1);",
+        "1 << 2 + 30;",
+        "1 << -32;",
     ];
 
     private static string ExpressionSource => string.Join('\n', ExpressionSourceLines) + "\n";
@@ -260,7 +297,9 @@ internal static class Program
             Console.WriteLine(
                 $"PASS literal expressions: {expected.Count} differential observations cover " +
                 $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), template evaluation and literal types, " +
-                "contextual freshness, diagnostics with UTF-8 ranges, signed literals, conditional/typeof/non-null/update/binary " +
+                "contextual freshness, binary diagnostics with UTF-8 ranges/messages/related information and TypeOnly suppression, " +
+                "comma/nullish diagnostics, shift-simplification suggestions, " +
+                "signed literals, conditional/typeof/non-null/update/binary " +
                 "results, the shared tuple/template cross-product boundary, non-nullable filtering, primitive kind checks, " +
                 "assignability, and type facts.");
             return 0;
@@ -566,12 +605,84 @@ internal static class Program
             lines.Add($"diagnostics.{modeName}.count\t{diagnostics.Length.ToString(CultureInfo.InvariantCulture)}");
             for (int index = 0; index < diagnostics.Length; index++)
             {
-                Diagnostic diagnostic = diagnostics[index];
                 lines.Add(FormattableString.Invariant(
-                    $"diagnostics.{modeName}.{index:D2}\t{diagnostic.Code()}:{diagnostic.Pos()}:{diagnostic.End()}:{(int)diagnostic.Category()}"));
+                    $"diagnostics.{modeName}.{index:D2}\t{DescribeDiagnostic(diagnostics[index])}"));
+            }
+
+            Diagnostic[] suggestions = checker.SuggestionDiagnostics.GetDiagnostics();
+            lines.Add($"suggestions.{modeName}.count\t{suggestions.Length.ToString(CultureInfo.InvariantCulture)}");
+            for (int index = 0; index < suggestions.Length; index++)
+            {
+                lines.Add(FormattableString.Invariant(
+                    $"suggestions.{modeName}.{index:D2}\t{DescribeDiagnostic(suggestions[index])}"));
+            }
+
+            Checker typeOnlyChecker = CreateChecker(strict);
+            foreach (Node statement in statements)
+            {
+                ExpressionStatement expressionStatement = (ExpressionStatement)statement;
+                _ = typeOnlyChecker.GetTypeOfExpression(
+                    expressionStatement.Expression
+                    ?? throw new InvalidDataException("Diagnostic expression statement is empty."));
+            }
+
+            Diagnostic[] typeOnlyDiagnostics = typeOnlyChecker.Diagnostics.GetDiagnostics();
+            lines.Add(
+                $"diagnostics.{modeName}.typeOnly.count\t{typeOnlyDiagnostics.Length.ToString(CultureInfo.InvariantCulture)}");
+            for (int index = 0; index < typeOnlyDiagnostics.Length; index++)
+            {
+                lines.Add(FormattableString.Invariant(
+                    $"diagnostics.{modeName}.typeOnly.{index:D2}\t{DescribeDiagnostic(typeOnlyDiagnostics[index])}"));
+            }
+
+            Diagnostic[] typeOnlySuggestions = typeOnlyChecker.SuggestionDiagnostics.GetDiagnostics();
+            lines.Add(
+                $"suggestions.{modeName}.typeOnly.count\t{typeOnlySuggestions.Length.ToString(CultureInfo.InvariantCulture)}");
+            for (int index = 0; index < typeOnlySuggestions.Length; index++)
+            {
+                lines.Add(FormattableString.Invariant(
+                    $"suggestions.{modeName}.typeOnly.{index:D2}\t{DescribeDiagnostic(typeOnlySuggestions[index])}"));
             }
         }
     }
+
+    private static string DescribeDiagnostic(Diagnostic diagnostic)
+    {
+        Diagnostic[]? related = diagnostic.RelatedInformation();
+        var builder = new StringBuilder();
+        builder.Append(diagnostic.Code().ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(diagnostic.Pos().ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(diagnostic.End().ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(((int)diagnostic.Category()).ToString(CultureInfo.InvariantCulture))
+            .Append(':')
+            .Append(EncodeDiagnosticText(diagnostic.ToString()))
+            .Append(':')
+            .Append((related?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
+        if (related is not null)
+        {
+            foreach (Diagnostic item in related)
+            {
+                builder.Append('|')
+                    .Append(item.Code().ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(item.Pos().ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(item.End().ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(((int)item.Category()).ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(EncodeDiagnosticText(item.ToString()));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static string EncodeDiagnosticText(string text) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
 
     private static void BuildBoundaryExpected(List<string> lines)
     {

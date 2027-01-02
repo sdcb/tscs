@@ -6,6 +6,7 @@
 package checker
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -489,30 +490,59 @@ func runLiteralDiagnosticsOracle(source string, strict bool) ([]string, error) {
 	if sourceFile.Statements == nil {
 		return nil, fmt.Errorf("diagnostics oracle source has no statement list")
 	}
+	modeName := "loose"
+	if strict {
+		modeName = "strict"
+	}
+	lines := make([]string, 0, 64)
 	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
 	initializeLiteralOracle(checker)
 	for _, statement := range sourceFile.Statements.Nodes {
 		checker.checkExpression(statement.AsExpressionStatement().Expression.AsNode())
 	}
-	modeName := "loose"
-	if strict {
-		modeName = "strict"
+	lines = appendLiteralDiagnosticLines(lines, "diagnostics."+modeName, checker.diagnostics.GetDiagnostics())
+	lines = appendLiteralDiagnosticLines(lines, "suggestions."+modeName, checker.suggestionDiagnostics.GetDiagnostics())
+
+	typeOnlyChecker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(typeOnlyChecker)
+	for _, statement := range sourceFile.Statements.Nodes {
+		typeOnlyChecker.getTypeOfExpression(statement.AsExpressionStatement().Expression.AsNode())
 	}
-	diagnostics := checker.diagnostics.GetDiagnostics()
-	lines := make([]string, 0, len(diagnostics)+1)
-	lines = append(lines, fmt.Sprintf("diagnostics.%s.count\t%d", modeName, len(diagnostics)))
+	lines = appendLiteralDiagnosticLines(lines, "diagnostics."+modeName+".typeOnly", typeOnlyChecker.diagnostics.GetDiagnostics())
+	lines = appendLiteralDiagnosticLines(lines, "suggestions."+modeName+".typeOnly", typeOnlyChecker.suggestionDiagnostics.GetDiagnostics())
+	return lines, nil
+}
+
+func appendLiteralDiagnosticLines(lines []string, prefix string, diagnostics []*ast.Diagnostic) []string {
+	lines = append(lines, fmt.Sprintf("%s.count\t%d", prefix, len(diagnostics)))
 	for index, diagnostic := range diagnostics {
-		lines = append(lines, fmt.Sprintf(
-			"diagnostics.%s.%02d\t%d:%d:%d:%d",
-			modeName,
-			index,
-			diagnostic.Code(),
-			diagnostic.Pos(),
-			diagnostic.End(),
-			int(diagnostic.Category()),
+		lines = append(lines, fmt.Sprintf("%s.%02d\t%s", prefix, index, literalDescribeDiagnostic(diagnostic)))
+	}
+	return lines
+}
+
+func literalDescribeDiagnostic(diagnostic *ast.Diagnostic) string {
+	var builder strings.Builder
+	builder.WriteString(fmt.Sprintf(
+		"%d:%d:%d:%d:%s:%d",
+		diagnostic.Code(),
+		diagnostic.Pos(),
+		diagnostic.End(),
+		int(diagnostic.Category()),
+		base64.StdEncoding.EncodeToString([]byte(diagnostic.String())),
+		len(diagnostic.RelatedInformation()),
+	))
+	for _, related := range diagnostic.RelatedInformation() {
+		builder.WriteString(fmt.Sprintf(
+			"|%d:%d:%d:%d:%s",
+			related.Code(),
+			related.Pos(),
+			related.End(),
+			int(related.Category()),
+			base64.StdEncoding.EncodeToString([]byte(related.String())),
 		))
 	}
-	return lines, nil
+	return builder.String()
 }
 
 func runLiteralBoundaryOracle(source string, strict bool) ([]string, error) {
