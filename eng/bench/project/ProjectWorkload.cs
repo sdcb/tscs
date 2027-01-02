@@ -7,6 +7,7 @@
 // Apache-2.0 modifications: original C# workload capture and canonical
 // equivalence fingerprinting around the real production loader and binder.
 
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -87,6 +88,7 @@ internal static class ProjectWorkload
         long inputTextBytes = 0;
         long parserFactoryNodeCount = 0;
         var physicalFiles = new List<string>(files.Length);
+        var nodeCounter = new AstNodeCounter();
 
         using (var graphHash = new CanonicalHash())
         {
@@ -119,10 +121,21 @@ internal static class ProjectWorkload
                     bundledCount++;
                 }
 
-                byte[] textBytes = Utf8NoBom.GetBytes(file.Text);
-                byte[] textDigest = SHA256.HashData(textBytes);
-                inputTextBytes += textBytes.LongLength;
-                int astNodeCount = CountAstNodes(file);
+                byte[] textBuffer = ArrayPool<byte>.Shared.Rent(Utf8NoBom.GetMaxByteCount(file.Text.Length));
+                byte[] textDigest;
+                int textByteCount;
+                try
+                {
+                    textByteCount = Utf8NoBom.GetBytes(file.Text.AsSpan(), textBuffer);
+                    textDigest = SHA256.HashData(textBuffer.AsSpan(0, textByteCount));
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(textBuffer);
+                }
+
+                inputTextBytes += textByteCount;
+                int astNodeCount = nodeCounter.Count(file);
                 nodeCount += astNodeCount;
                 parserFactoryNodeCount += file.NodeCount;
                 textCount += file.TextCount;
@@ -275,15 +288,34 @@ internal static class ProjectWorkload
         return new WorkloadAnalysis(summary, physicalFiles.ToArray(), parserFactoryNodeCount);
     }
 
-    private static int CountAstNodes(Node node)
+    private sealed class AstNodeCounter
     {
-        int count = 1;
-        node.ForEachChild(child =>
+        private readonly Visitor _visitor;
+        private int _count;
+
+        internal AstNodeCounter()
         {
-            count += CountAstNodes(child);
+            _visitor = Visit;
+        }
+
+        internal int Count(Node node)
+        {
+            _count = 0;
+            CountNode(node);
+            return _count;
+        }
+
+        private void CountNode(Node node)
+        {
+            _count++;
+            node.ForEachChild(_visitor);
+        }
+
+        private bool Visit(Node node)
+        {
+            CountNode(node);
             return false;
-        });
-        return count;
+        }
     }
 
     internal static string Normalize(string value, string root)

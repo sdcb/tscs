@@ -35,6 +35,8 @@ func main() {
 		err = runVerifyCommand(os.Args[2:])
 	case "measure":
 		err = runMeasureCommand(os.Args[2:])
+	case "profile":
+		err = runProfileCommand(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -46,9 +48,10 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: project-benchmark-go <verify|measure> [options]")
+	fmt.Fprintln(os.Stderr, "usage: project-benchmark-go <verify|measure|profile> [options]")
 	fmt.Fprintln(os.Stderr, "  verify  --corpus <vue|hono> --root <project-root> --output <json>")
 	fmt.Fprintln(os.Stderr, "  measure --corpus <vue|hono> --root <project-root> --expected <workload.json> --warmup <n> --output <json>")
+	fmt.Fprintln(os.Stderr, "  profile --corpus <vue|hono> --root <project-root> --expected <workload.json> --warmup <n> --iterations <n> --output <json> [--cpuprofile <pprof>] [--memprofile <pprof>]")
 }
 
 func runVerifyCommand(args []string) error {
@@ -85,6 +88,31 @@ func runMeasureCommand(args []string) error {
 		return fmt.Errorf("measure requires positive --warmup so equivalence is verified before timing")
 	}
 	return runMeasure(corpus, root, expected, output, warmup)
+}
+
+func runProfileCommand(args []string) error {
+	var corpus, root, expected, output, cpuProfile, memProfile string
+	var warmup, iterations, memProfileRate int
+	fs := flag.NewFlagSet("profile", flag.ContinueOnError)
+	fs.StringVar(&corpus, "corpus", "", "corpus label (vue or hono)")
+	fs.StringVar(&root, "root", "", "root containing the locked project and its resolved inputs")
+	fs.StringVar(&expected, "expected", "", "verified workload summary JSON path")
+	fs.StringVar(&output, "output", "", "profiling report JSON path")
+	fs.StringVar(&cpuProfile, "cpuprofile", "", "optional Go pprof CPU profile output path")
+	fs.StringVar(&memProfile, "memprofile", "", "optional Go pprof allocation profile output path")
+	fs.IntVar(&warmup, "warmup", -1, "untimed steady-state load-and-bind warmup passes")
+	fs.IntVar(&iterations, "iterations", -1, "profiled load-and-bind passes")
+	fs.IntVar(&memProfileRate, "memprofilerate", 65536, "allocation sampling interval in bytes (0 keeps the runtime default)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || corpus == "" || root == "" || expected == "" || output == "" {
+		return fmt.Errorf("profile requires --corpus, --root, --expected, --output, --warmup, and --iterations")
+	}
+	if warmup < 1 || iterations < 1 || memProfileRate < 0 {
+		return fmt.Errorf("profile requires positive --warmup, positive --iterations, and non-negative --memprofilerate")
+	}
+	return runProfile(corpus, root, expected, output, warmup, iterations, cpuProfile, memProfile, memProfileRate)
 }
 
 type resourceLimits struct {

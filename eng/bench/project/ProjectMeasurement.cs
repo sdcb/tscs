@@ -63,7 +63,7 @@ internal sealed record MeasureReport(
     WorkloadSummary Workload,
     long ParserFactoryNodeCount);
 
-internal static class ProjectMeasurement
+internal static partial class ProjectMeasurement
 {
     public static void RunVerify(Options options)
     {
@@ -226,7 +226,7 @@ internal static class ProjectMeasurement
         }
     }
 
-    private static WorkloadSummary ReadExpectedWorkload(string path, string corpus)
+    internal static WorkloadSummary ReadExpectedWorkload(string path, string corpus)
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
         JsonElement root = document.RootElement;
@@ -325,7 +325,7 @@ internal static class ProjectMeasurement
         output.WriteByte((byte)'\n');
     }
 
-    private static FileStream OpenReport(string path)
+    internal static FileStream OpenReport(string path)
     {
         string fullPath = Path.GetFullPath(path);
         string? directory = Path.GetDirectoryName(fullPath);
@@ -337,7 +337,7 @@ internal static class ProjectMeasurement
         return new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024);
     }
 
-    private static void WriteResourceLimits(Utf8JsonWriter writer, string propertyName, ResourceLimits limits)
+    internal static void WriteResourceLimits(Utf8JsonWriter writer, string propertyName, ResourceLimits limits)
     {
         writer.WriteStartObject(propertyName);
         writer.WriteNumber("maxCores", limits.MaxCores);
@@ -347,7 +347,7 @@ internal static class ProjectMeasurement
         writer.WriteEndObject();
     }
 
-    private static void WriteWorkload(Utf8JsonWriter writer, string propertyName, WorkloadSummary workload)
+    internal static void WriteWorkload(Utf8JsonWriter writer, string propertyName, WorkloadSummary workload)
     {
         writer.WriteStartObject(propertyName);
         writer.WriteNumber("schemaVersion", workload.SchemaVersion);
@@ -373,7 +373,7 @@ internal static class ProjectMeasurement
         writer.WriteEndObject();
     }
 
-    private static void WriteLoadMetric(Utf8JsonWriter writer, string propertyName, LoadMetric metric)
+    internal static void WriteLoadMetric(Utf8JsonWriter writer, string propertyName, LoadMetric metric)
     {
         writer.WriteStartObject(propertyName);
         writer.WriteNumber("elapsedNs", metric.ElapsedNs);
@@ -382,7 +382,7 @@ internal static class ProjectMeasurement
         writer.WriteEndObject();
     }
 
-    private static void WriteBindMetric(Utf8JsonWriter writer, string propertyName, BindMetric metric)
+    internal static void WriteBindMetric(Utf8JsonWriter writer, string propertyName, BindMetric metric)
     {
         writer.WriteStartObject(propertyName);
         writer.WriteNumber("elapsedNs", metric.ElapsedNs);
@@ -392,7 +392,7 @@ internal static class ProjectMeasurement
         writer.WriteEndObject();
     }
 
-    private static void WriteTotalMetric(Utf8JsonWriter writer, string propertyName, TotalMetric metric)
+    internal static void WriteTotalMetric(Utf8JsonWriter writer, string propertyName, TotalMetric metric)
     {
         writer.WriteStartObject(propertyName);
         writer.WriteNumber("elapsedNs", metric.ElapsedNs);
@@ -433,7 +433,7 @@ internal static class ProjectMeasurement
         return value.GetString() ?? string.Empty;
     }
 
-    private static long TicksToNanoseconds(long ticks)
+    internal static long TicksToNanoseconds(long ticks)
     {
         return (long)(ticks * (1_000_000_000.0 / Stopwatch.Frequency));
     }

@@ -25,6 +25,9 @@ internal static class Program
                 case "measure":
                     ProjectMeasurement.RunMeasure(options);
                     return 0;
+                case "profile":
+                    ProjectMeasurement.RunProfile(options);
+                    return 0;
                 default:
                     PrintUsage();
                     return 2;
@@ -39,8 +42,9 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.Error.WriteLine("usage: ProjectBenchmark <verify|measure> [options]");
+        Console.Error.WriteLine("usage: ProjectBenchmark <verify|measure|profile> [options]");
         Console.Error.WriteLine("  verify  --corpus <vue|hono> --root <project-root> --output <json>");
         Console.Error.WriteLine("  measure --corpus <vue|hono> --root <project-root> --expected <workload.json> --warmup <n> --output <json>");
+        Console.Error.WriteLine("  profile --corpus <vue|hono> --root <project-root> --expected <workload.json> --warmup <n> --iterations <n> --output <json>");
     }
 }

@@ -100,6 +100,11 @@ The total interval is the sum of the load and bind intervals. The GC remains
 enabled with its normal runtime configuration; the harness never calls a
 forced collection or disables/concurrency-tunes the GC.
 
+The post-pass `Analyze` workload fingerprint hashes in-memory source text,
+counts reachable AST nodes, and canonicalizes resolution tables. It performs no
+file I/O and is never inside the load or bind timers. The runner's I/O prewarm
+and the preflight/warmup graph passes are outside the measured interval too.
+
 Both runtimes report, separately for load, bind, and total:
 
 - elapsed nanoseconds;
@@ -146,6 +151,34 @@ under this directory, `-Batches` for the number of isolated samples per runtime
 and corpus, `-Warmup` for untimed full passes per sample, and `-Report` for an
 alternate output path. `-SkipBuild` still reruns upstream validation, lock
 validation, workload verification, I/O prewarming, and isolated measurements.
+
+## Profiling mode
+
+Both probes also expose a diagnostic `profile` subcommand. It is explicitly
+separate from the official workload-verified `measure` entry point:
+
+```powershell
+dotnet eng/bench/project/bin/Release/net11.0/ProjectBenchmark.dll profile `
+  --corpus vue --root '<vue-root>' --expected '<workload.json>' `
+  --warmup 10 --iterations 10 --output '<profile.json>'
+
+eng/bench/project/.scratch/project-benchmark/bin/project-benchmark-go.exe profile `
+  --corpus vue --root '<vue-root>' --expected '<workload.json>' `
+  --warmup 10 --iterations 10 --cpuprofile '<cpu.pprof>' `
+  --memprofile '<alloc.pprof>' --output '<profile.json>'
+```
+
+`profile` performs one untimed preflight load, bind, and workload audit, then
+`--warmup` complete load-and-bind passes without the hash/AST summary, followed
+by `--iterations` measured-scope load-and-bind passes. Its `verificationAudit`
+object reports the time and allocation cost of the benchmark's own workload
+fingerprint separately. The C# report records `profileWindowStartUtc` and
+`profileWindowEndUtc` so an EventPipe trace collected from process start can be
+filtered to the post-warmup window; the C# probe can be launched under
+`dotnet-trace collect --profile dotnet-sampled-thread-time,gc-verbose -- ...`
+for allocation-tick and sampled-thread stacks. Go CPU profiling starts and stops around
+the same measured iterations; Go allocation profiles cover the complete
+steady load-and-bind process.
 
 The runner creates an ignored offline modfile and sum file under
 `eng/bench/project/.scratch/project-benchmark/`, verifies through `go list` that
