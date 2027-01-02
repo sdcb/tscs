@@ -1022,21 +1022,102 @@ internal static class Program
         Emit("inter.regularUnion.unchangedCache", ReferenceEquals(interRawRegularUnion.AsUnionType().RegularType, interRawRegularUnion));
 
         Type objectForIntersection = intersections.NewObjectType(ObjectFlags.Anonymous, null);
-        if (!DidPanic(() => _ = intersections.GetIntersectionType([objectForIntersection, interSA])))
-        {
-            throw new InvalidDataException("Object intersection normalization must fail explicitly until member resolution exists.");
-        }
+        Type objectIntersection = intersections.GetIntersectionType([objectForIntersection, interSA]);
+        Emit("inter.object.unresolvedCount", objectIntersection.Types()?.Length ?? -1);
+        Emit("inter.object.unresolvedFirst", ReferenceEquals(objectIntersection.Types()?[0], objectForIntersection));
+        Emit("inter.object.unresolvedSecond", ReferenceEquals(objectIntersection.Types()?[1], interSA));
+        Emit("inter.object.unresolvedFlags", (uint)objectIntersection.ObjectFlags());
+
+        Type emptyObjectForIntersection = intersections.NewObjectType(ObjectFlags.Anonymous, null);
+        emptyObjectForIntersection.ObjectFlagsValue |= ObjectFlags.MembersResolved;
+        Type emptyObjectIntersection = intersections.GetIntersectionType([emptyObjectForIntersection, interSA]);
+        Emit("inter.object.emptySupertypeReduction", ReferenceEquals(emptyObjectIntersection, interSA));
+
+        Type unconstrainedTypeParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        Type unconstrainedIntersection = intersections.GetIntersectionType([unconstrainedTypeParameter, intersections.StringType!]);
+        Emit("inter.typeVar.unconstrainedCount", unconstrainedIntersection.Types()?.Length ?? -1);
+        Emit("inter.typeVar.unconstrainedFirst", ReferenceEquals(unconstrainedIntersection.Types()?[0], unconstrainedTypeParameter));
+        Emit("inter.typeVar.unconstrainedFlags", (uint)unconstrainedIntersection.ObjectFlags());
+        Type unconstrainedEmptyObjectIntersection = intersections.GetIntersectionType(
+            [unconstrainedTypeParameter, emptyObjectForIntersection]);
+        Emit("inter.typeVar.emptyObjectCount", unconstrainedEmptyObjectIntersection.Types()?.Length ?? -1);
+        Emit("inter.typeVar.emptyObjectSecond", ReferenceEquals(unconstrainedEmptyObjectIntersection.Types()?[1], emptyObjectForIntersection));
+
+        Type literalConstrainedParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        literalConstrainedParameter.AsTypeParameter().Constraint = interSA;
+        Emit("inter.typeVar.literalString", ReferenceEquals(
+            intersections.GetIntersectionType([literalConstrainedParameter, intersections.StringType!]),
+            literalConstrainedParameter));
+        Emit("inter.typeVar.stringLiteralReversed", ReferenceEquals(
+            intersections.GetIntersectionType([intersections.StringType!, literalConstrainedParameter]),
+            literalConstrainedParameter));
+        Emit("inter.typeVar.literalSame", ReferenceEquals(
+            intersections.GetIntersectionType([literalConstrainedParameter, interSA]),
+            literalConstrainedParameter));
+        Emit("inter.typeVar.literalConflict", ReferenceEquals(
+            intersections.GetIntersectionType([literalConstrainedParameter, interSB]),
+            intersections.NeverType));
+        Emit("inter.typeVar.literalNumberConflict", ReferenceEquals(
+            intersections.GetIntersectionType([literalConstrainedParameter, intersections.NumberType!]),
+            intersections.NeverType));
+
+        Type noConstraintReduction = intersections.GetIntersectionTypeEx(
+            [literalConstrainedParameter, intersections.StringType!],
+            IntersectionFlags.NoConstraintReduction,
+            null);
+        Emit("inter.typeVar.noConstraintCount", noConstraintReduction.Types()?.Length ?? -1);
+        Emit("inter.typeVar.noConstraintFlags", (uint)noConstraintReduction.ObjectFlags());
+
+        Type choiceConstraint = intersections.GetUnionType([interSA, interSB]);
+        Type choiceParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        choiceParameter.AsTypeParameter().Constraint = choiceConstraint;
+        Emit("inter.typeVar.choiceString", ReferenceEquals(
+            intersections.GetIntersectionType([choiceParameter, intersections.StringType!]),
+            choiceParameter));
+        Type choiceAndLiteral = intersections.GetIntersectionType([choiceParameter, interSA]);
+        TypeKind choiceFlags = choiceAndLiteral.Kind();
+        Emit("inter.typeVar.choiceConstrainedKind", (byte)choiceFlags);
+        Emit("inter.typeVar.choiceConstrainedCount", choiceAndLiteral.Types()?.Length ?? -1);
+        Emit("inter.typeVar.choiceConstrainedFlags", (uint)choiceAndLiteral.ObjectFlags());
+        Emit("inter.typeVar.choiceConstrainedCache", ReferenceEquals(
+            intersections.GetIntersectionType([choiceParameter, interSA]),
+            choiceAndLiteral));
+        Emit("inter.typeVar.choiceNumberConflict", ReferenceEquals(
+            intersections.GetIntersectionType([choiceParameter, intersections.NumberType!]),
+            intersections.NeverType));
+
+        Type wideConstraint = intersections.GetUnionType([intersections.StringType!, intersections.NumberType!]);
+        Type wideParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        wideParameter.AsTypeParameter().Constraint = wideConstraint;
+        Type wideAndLiteral = intersections.GetIntersectionType([wideParameter, interSA]);
+        Emit("inter.typeVar.wideConstrainedCount", wideAndLiteral.Types()?.Length ?? -1);
+        Emit("inter.typeVar.wideConstrainedFlags", (uint)wideAndLiteral.ObjectFlags());
+        Type wideAndNumber = intersections.GetIntersectionType([wideParameter, intersections.NumberType!]);
+        Emit("inter.typeVar.wideNumberConstrainedCount", wideAndNumber.Types()?.Length ?? -1);
+        Emit("inter.typeVar.wideNumberConstrainedFlags", (uint)wideAndNumber.ObjectFlags());
+        Emit("inter.typeVar.wideBooleanConflict", ReferenceEquals(
+            intersections.GetIntersectionType([wideParameter, intersections.BooleanType!]),
+            intersections.NeverType));
+
+        Type objectConstrainedParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        objectConstrainedParameter.AsTypeParameter().Constraint = intersections.NonPrimitiveType;
+        Emit("inter.typeVar.objectConstraint", ReferenceEquals(
+            intersections.GetIntersectionType([objectConstrainedParameter, intersections.NonPrimitiveType!]),
+            objectConstrainedParameter));
+        Emit("inter.typeVar.objectStringConflict", ReferenceEquals(
+            intersections.GetIntersectionType([objectConstrainedParameter, intersections.StringType!]),
+            intersections.NeverType));
+
+        Type emptyObjectConstrainedParameter = intersections.NewTypeParameter(Symbol.NewSymbol());
+        emptyObjectConstrainedParameter.AsTypeParameter().Constraint = emptyObjectForIntersection;
+        Emit("inter.typeVar.emptyObjectConstraint", ReferenceEquals(
+            intersections.GetIntersectionType([emptyObjectConstrainedParameter, emptyObjectForIntersection]),
+            emptyObjectConstrainedParameter));
 
         Type templateForIntersection = intersections.NewIntrinsicType(TypeFlags.TemplateLiteral, "template");
         if (!DidPanic(() => _ = intersections.GetIntersectionType([templateForIntersection, interSA])))
         {
             throw new InvalidDataException("Template literal intersection reduction must fail explicitly until template matching exists.");
-        }
-
-        Type typeParameterForIntersection = intersections.NewTypeParameter(Symbol.NewSymbol());
-        if (!DidPanic(() => _ = intersections.GetIntersectionType([typeParameterForIntersection, intersections.StringType!])))
-        {
-            throw new InvalidDataException("Type-variable intersection reduction must fail explicitly until relations exist.");
         }
 
         if (!DidPanic(() => _ = literals.GetUnionTypeEx([unionSA, unionN2], UnionReduction.Subtype, null, null)))

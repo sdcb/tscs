@@ -4,8 +4,8 @@
 // internal/checker/mapper.go (composite mapping helpers).
 // Apache-2.0 modifications: ported eager and deferred references, anonymous
 // object instantiation, index-info instantiation, primitive/literal, union,
-// intersection, substitution, and cache paths. Mapped-template, reverse-mapped,
-// and out-of-slice node branches fail explicitly.
+// intersection, substitution, generic string-like detection, and cache paths.
+// Mapped-template, reverse-mapped, and out-of-slice node branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -1090,14 +1090,59 @@ internal partial class Checker
         return false;
     }
 
+    /// <summary>Returns whether a template or string-mapping type still contains generic placeholders.</summary>
     private static bool IsGenericStringLikeType(Type type)
     {
-        if ((type.Flags() & (TypeFlags.TemplateLiteral | TypeFlags.StringMapping)) != 0)
+        return (type.Flags() & (TypeFlags.TemplateLiteral | TypeFlags.StringMapping)) != 0 &&
+               !IsPatternLiteralTypeForGenericStringLike(type);
+    }
+
+    /// <summary>Ports the pattern-literal test used by generic string-like detection.</summary>
+    private static bool IsPatternLiteralTypeForGenericStringLike(Type type)
+    {
+        if ((type.Flags() & TypeFlags.TemplateLiteral) != 0)
         {
-            throw new InvalidOperationException(
-                "Generic string-like detection requires pattern-literal resolution.");
+            Type[] types = type.AsTemplateLiteralType().TypesData ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (!IsPatternLiteralPlaceholderTypeForGenericStringLike(types[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
-        return false;
+        return (type.Flags() & TypeFlags.StringMapping) != 0 &&
+               IsPatternLiteralPlaceholderTypeForGenericStringLike(type.Target()!);
+    }
+
+    /// <summary>Ports placeholder recognition for pattern template and string-mapping types.</summary>
+    private static bool IsPatternLiteralPlaceholderTypeForGenericStringLike(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            bool seenPlaceholder = false;
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                Type constituent = types[index];
+                if ((constituent.Flags() & (TypeFlags.Literal | TypeFlags.Nullable)) != 0 ||
+                    IsPatternLiteralPlaceholderTypeForGenericStringLike(constituent))
+                {
+                    seenPlaceholder = true;
+                }
+                else if ((constituent.Flags() & TypeFlags.Object) == 0)
+                {
+                    return false;
+                }
+            }
+
+            return seenPlaceholder;
+        }
+
+        return (type.Flags() & (TypeFlags.Any | TypeFlags.String | TypeFlags.Number | TypeFlags.BigInt)) != 0 ||
+               IsPatternLiteralTypeForGenericStringLike(type);
     }
 }

@@ -1,9 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream file: internal/checker/checker.go (intersection construction,
 // normalization, distributive union expansion, and cache).
-// Apache-2.0 modifications: ported the primitive, literal, union, and
-// intersection normalization pipeline. Object member resolution, template
-// matching, and relation-based type-variable reductions fail explicitly.
+// Apache-2.0 modifications: ported the primitive, literal, object, union,
+// and intersection normalization pipeline, including constrained type-variable
+// reduction against base constraints. Template matching still fails explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -173,13 +173,41 @@ internal partial class Checker
 
         if (typeSet.Count == 2 && (flags & IntersectionFlags.NoConstraintReduction) == 0)
         {
-            bool hasTypeVariable =
-                (typeSet[0].Flags() & TypeFlags.TypeVariable) != 0 ||
-                (typeSet[1].Flags() & TypeFlags.TypeVariable) != 0;
-            if (hasTypeVariable)
+            int typeVarIndex = 0;
+            if ((typeSet[0].Flags() & TypeFlags.TypeVariable) == 0)
             {
-                throw new InvalidOperationException(
-                    "Type-variable intersection reduction requires constraint and relation resolution.");
+                typeVarIndex = 1;
+            }
+
+            Type typeVariable = typeSet[typeVarIndex];
+            Type primitiveType = typeSet[1 - typeVarIndex];
+            if ((typeVariable.Flags() & TypeFlags.TypeVariable) != 0 &&
+                (((primitiveType.Flags() & (TypeFlags.Primitive | TypeFlags.NonPrimitive)) != 0 &&
+                  !IsGenericStringLikeType(primitiveType)) ||
+                 (includes & TypeFlags.IncludesEmptyObject) != 0))
+            {
+                // T & P or P & T, where T is a type variable and P is a primitive,
+                // the object type, or an empty object type. Reduce only when T's
+                // base constraint is itself composed of those types.
+                Type? constraint = GetBaseConstraintOfType(typeVariable);
+                if (constraint is not null && EveryType(constraint, IsPrimitiveOrObjectOrEmptyType))
+                {
+                    if (IsTypeStrictSubtypeOf(constraint, primitiveType))
+                    {
+                        return typeVariable;
+                    }
+
+                    if (!((constraint.Flags() & TypeFlags.Union) != 0 &&
+                          SomeType(constraint, constituent => IsTypeStrictSubtypeOf(constituent, primitiveType))))
+                    {
+                        if (!IsTypeStrictSubtypeOf(primitiveType, constraint))
+                        {
+                            return RequireInitializedType(NeverType, nameof(NeverType));
+                        }
+                    }
+
+                    objectFlags = ObjectFlags.IsConstrainedTypeVariable;
+                }
             }
         }
 
@@ -280,12 +308,6 @@ internal partial class Checker
         if ((flags & TypeFlags.Intersection) != 0)
         {
             return AddTypesToIntersection(typeSet, includes, type.Types() ?? []);
-        }
-
-        if ((flags & TypeFlags.Object) != 0)
-        {
-            throw new InvalidOperationException(
-                "Object intersection normalization requires structured member and signature resolution.");
         }
 
         if (IsEmptyAnonymousObjectType(type))
@@ -674,9 +696,25 @@ internal partial class Checker
             return false;
         }
 
-        throw new InvalidOperationException(
-            "Empty anonymous object detection requires structured member and signature resolution.");
+        if ((type.ObjectFlags() & ObjectFlags.MembersResolved) != 0)
+        {
+            StructuredType structured = type.AsStructuredType()!;
+            return !ReferenceEquals(type, AnyFunctionType) &&
+                   !structured.HasProperties() &&
+                   (structured.GetSignatures()?.Length ?? 0) == 0 &&
+                   (structured.GetIndexInfos()?.Length ?? 0) == 0;
+        }
+
+        Symbol? symbol = type.SymbolValue;
+        return symbol is not null &&
+               (symbol.Flags() & SymbolFlags.TypeLiteral) != 0 &&
+               GetMembersOfSymbol(symbol).Len() == 0;
     }
+
+    /// <summary>Tests whether a constraint constituent is primitive, object, or an empty object.</summary>
+    private bool IsPrimitiveOrObjectOrEmptyType(Type type) =>
+        (type.Flags() & (TypeFlags.Primitive | TypeFlags.NonPrimitive)) != 0 ||
+        IsEmptyAnonymousObjectType(type);
 
     private static bool IsPrimitiveUnion(Type type) =>
         (type.ObjectFlags() & ObjectFlags.PrimitiveUnion) != 0;

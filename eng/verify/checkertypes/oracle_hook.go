@@ -484,7 +484,7 @@ func initializePrimitiveOracle(c *Checker) {
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
 	c.restrictiveMapper = newFunctionTypeMapper(c.restrictiveMapperWorker)
 	c.permissiveMapper = newFunctionTypeMapper(c.permissiveMapperWorker)
-	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.initializeClosures()
 }
 
 func runPrimitiveTypeOracle() []string {
@@ -890,6 +890,12 @@ func runIntersectionTypeOracle() []string {
 
 	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
 	initializePrimitiveOracle(c)
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
+	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
 	emit("inter.init.cacheSize", len(c.intersectionTypes))
 	emit("inter.empty.nilUnknown", c.getIntersectionType(nil) == c.unknownType)
 	emit("inter.empty.sliceUnknown", c.getIntersectionType([]*Type{}) == c.unknownType)
@@ -1018,6 +1024,70 @@ func runIntersectionTypeOracle() []string {
 	regularRegularUnion := c.getRegularTypeOfLiteralType(rawRegularUnion)
 	emit("inter.regularUnion.unchangedIdentity", regularRegularUnion == rawRegularUnion)
 	emit("inter.regularUnion.unchangedCache", rawRegularUnion.AsUnionType().regularType == rawRegularUnion)
+
+	objectForIntersection := c.newObjectType(ObjectFlagsAnonymous, nil)
+	objectIntersection := c.getIntersectionType([]*Type{objectForIntersection, sA})
+	emit("inter.object.unresolvedCount", len(objectIntersection.Types()))
+	emit("inter.object.unresolvedFirst", objectIntersection.Types()[0] == objectForIntersection)
+	emit("inter.object.unresolvedSecond", objectIntersection.Types()[1] == sA)
+	emit("inter.object.unresolvedFlags", uint32(objectIntersection.objectFlags))
+
+	emptyObjectForIntersection := c.newObjectType(ObjectFlagsAnonymous, nil)
+	emptyObjectForIntersection.objectFlags |= ObjectFlagsMembersResolved
+	emptyObjectIntersection := c.getIntersectionType([]*Type{emptyObjectForIntersection, sA})
+	emit("inter.object.emptySupertypeReduction", emptyObjectIntersection == sA)
+
+	unconstrainedTypeParameter := c.newTypeParameter(ast.NewSymbol())
+	unconstrainedIntersection := c.getIntersectionType([]*Type{unconstrainedTypeParameter, c.stringType})
+	emit("inter.typeVar.unconstrainedCount", len(unconstrainedIntersection.Types()))
+	emit("inter.typeVar.unconstrainedFirst", unconstrainedIntersection.Types()[0] == unconstrainedTypeParameter)
+	emit("inter.typeVar.unconstrainedFlags", uint32(unconstrainedIntersection.objectFlags))
+	unconstrainedEmptyObjectIntersection := c.getIntersectionType([]*Type{unconstrainedTypeParameter, emptyObjectForIntersection})
+	emit("inter.typeVar.emptyObjectCount", len(unconstrainedEmptyObjectIntersection.Types()))
+	emit("inter.typeVar.emptyObjectSecond", unconstrainedEmptyObjectIntersection.Types()[1] == emptyObjectForIntersection)
+
+	literalConstrainedParameter := c.newTypeParameter(ast.NewSymbol())
+	literalConstrainedParameter.AsTypeParameter().constraint = sA
+	emit("inter.typeVar.literalString", c.getIntersectionType([]*Type{literalConstrainedParameter, c.stringType}) == literalConstrainedParameter)
+	emit("inter.typeVar.stringLiteralReversed", c.getIntersectionType([]*Type{c.stringType, literalConstrainedParameter}) == literalConstrainedParameter)
+	emit("inter.typeVar.literalSame", c.getIntersectionType([]*Type{literalConstrainedParameter, sA}) == literalConstrainedParameter)
+	emit("inter.typeVar.literalConflict", c.getIntersectionType([]*Type{literalConstrainedParameter, sB}) == c.neverType)
+	emit("inter.typeVar.literalNumberConflict", c.getIntersectionType([]*Type{literalConstrainedParameter, c.numberType}) == c.neverType)
+
+	noConstraintReduction := c.getIntersectionTypeEx([]*Type{literalConstrainedParameter, c.stringType}, IntersectionFlagsNoConstraintReduction, nil)
+	emit("inter.typeVar.noConstraintCount", len(noConstraintReduction.Types()))
+	emit("inter.typeVar.noConstraintFlags", uint32(noConstraintReduction.objectFlags))
+
+	choiceConstraint := c.getUnionType([]*Type{sA, sB})
+	choiceParameter := c.newTypeParameter(ast.NewSymbol())
+	choiceParameter.AsTypeParameter().constraint = choiceConstraint
+	emit("inter.typeVar.choiceString", c.getIntersectionType([]*Type{choiceParameter, c.stringType}) == choiceParameter)
+	choiceAndLiteral := c.getIntersectionType([]*Type{choiceParameter, sA})
+	emit("inter.typeVar.choiceConstrainedKind", uint8(choiceAndLiteral.kind))
+	emit("inter.typeVar.choiceConstrainedCount", len(choiceAndLiteral.Types()))
+	emit("inter.typeVar.choiceConstrainedFlags", uint32(choiceAndLiteral.objectFlags))
+	emit("inter.typeVar.choiceConstrainedCache", c.getIntersectionType([]*Type{choiceParameter, sA}) == choiceAndLiteral)
+	emit("inter.typeVar.choiceNumberConflict", c.getIntersectionType([]*Type{choiceParameter, c.numberType}) == c.neverType)
+
+	wideConstraint := c.getUnionType([]*Type{c.stringType, c.numberType})
+	wideParameter := c.newTypeParameter(ast.NewSymbol())
+	wideParameter.AsTypeParameter().constraint = wideConstraint
+	wideAndLiteral := c.getIntersectionType([]*Type{wideParameter, sA})
+	emit("inter.typeVar.wideConstrainedCount", len(wideAndLiteral.Types()))
+	emit("inter.typeVar.wideConstrainedFlags", uint32(wideAndLiteral.objectFlags))
+	wideAndNumber := c.getIntersectionType([]*Type{wideParameter, c.numberType})
+	emit("inter.typeVar.wideNumberConstrainedCount", len(wideAndNumber.Types()))
+	emit("inter.typeVar.wideNumberConstrainedFlags", uint32(wideAndNumber.objectFlags))
+	emit("inter.typeVar.wideBooleanConflict", c.getIntersectionType([]*Type{wideParameter, c.booleanType}) == c.neverType)
+
+	objectConstrainedParameter := c.newTypeParameter(ast.NewSymbol())
+	objectConstrainedParameter.AsTypeParameter().constraint = c.nonPrimitiveType
+	emit("inter.typeVar.objectConstraint", c.getIntersectionType([]*Type{objectConstrainedParameter, c.nonPrimitiveType}) == objectConstrainedParameter)
+	emit("inter.typeVar.objectStringConflict", c.getIntersectionType([]*Type{objectConstrainedParameter, c.stringType}) == c.neverType)
+
+	emptyObjectConstrainedParameter := c.newTypeParameter(ast.NewSymbol())
+	emptyObjectConstrainedParameter.AsTypeParameter().constraint = emptyObjectForIntersection
+	emit("inter.typeVar.emptyObjectConstraint", c.getIntersectionType([]*Type{emptyObjectConstrainedParameter, emptyObjectForIntersection}) == emptyObjectConstrainedParameter)
 
 	return lines
 }
