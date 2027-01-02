@@ -4,18 +4,28 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`), derived only from the pinned Go
 implementation under `.reference/TypeScript/tsc/internal`.
 
-This slice adds `GetReturnTypeFromBodyForFunctions`, the real internal entry
-that `Checker/Functions` can call when unannotated function return inference is
-wired. The entry is intentionally not connected to the existing Functions
-declaration or signature paths in this change.
+This slice owns `GetReturnTypeFromBodyForFunctions`, now used by
+`Checker/Functions` for unannotated function-declaration return inference.
+`CheckFunctionOrMethodDeclaration` resolves the inferred signature at the end of
+the body, while `CheckReturnStatement` resolves it before checking a return
+expression so a bare self-call observes the same resolved signature that
+upstream obtains through `getReturnTypeOfSignature`.
 
 The implementation reuses the existing `FunctionExpressions` return-expression
-cache adapter, contextual return and literal-widening helpers, return-statement
-traversal, and `MayReturnNever`; `Functions.GetFunctionFlags`,
+adapter for arrows and function expressions, contextual return and
+literal-widening helpers, return-statement traversal, and `MayReturnNever`;
+`Functions.GetFunctionFlags`,
 `FunctionHasImplicitReturn`, and `UnwrapReturnType`; shared checker type
 widening, literal freshness, union construction, widening diagnostics, and
 resolution helpers; and the existing Expressions, Invocation, Identifier,
 Flow, Symbols, and Signature slices.
+
+`CheckReturnExpressionForInference` is the single return-expression entry shared
+by Functions return checking and body inference. For function declarations it
+uses the normal expression cache while preserving un-narrowed type-parameter
+identifiers; arrows and function expressions retain the existing
+FunctionExpressions adapter. The earlier duplicate type-parameter helper in
+Functions is removed.
 
 It ports the synchronous non-generator body of upstream
 `getReturnTypeFromBody` and `checkAndAggregateReturnExpressionTypes`. This
@@ -27,10 +37,9 @@ ordinary call-expression returns, and bare self-call inference to `never`.
 Return types are appended only when reference-identical types are not already
 present. Bare self-calls cover function declarations, named function
 expressions, and unannotated constant or unassigned mutable function/arrow
-initializers. The latter publishes the anonymous function type into the shared
-Symbols and expression caches before checking the callee, which preserves
-upstream identity while avoiding the currently unported initializer and
-outer-flow adapters.
+initializers. Callee types come from the shared Symbols initializer inference
+and are published into the shared expression cache, preserving upstream
+identity without a local variable-link bridge.
 
 Explicit unsupported boundaries remain for async functions, generators,
 promises, `await` unwrapping, and `yield` inference. These paths throw

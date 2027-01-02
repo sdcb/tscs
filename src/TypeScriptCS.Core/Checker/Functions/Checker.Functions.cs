@@ -16,9 +16,12 @@
 // Checker/Symbols.ReturnTypes implementations, plus Calls.GetEffectiveCheckNode.
 // Explicit export, default, and declare function modifiers, function overload
 // signatures, and explicitly annotated optional/default parameters follow the
-// Go declaration and overload checks. Generators, async functions, generics,
-// rest/destructured parameters, contextual signatures, inference, and other
-// body statements fail explicitly instead of returning partial success.
+// Go declaration and overload checks. Unannotated declaration returns delegate
+// to ReturnInference.GetReturnTypeFromBodyForFunctions and share its
+// CheckReturnExpressionForInference adapter with ordinary return checking.
+// Generators, async functions, rest/destructured parameters, contextual
+// signatures, and unported body statements fail explicitly instead of returning
+// partial success.
 
 using System;
 using System.Collections.Generic;
@@ -573,15 +576,23 @@ internal partial class Checker
         ReturnStatement statement = node as ReturnStatement
             ?? throw new ArgumentException("Expected a ReturnStatement node.", nameof(node));
 
+        Node? container = GetContainingFunctionForReturn(statement);
         Node? expression = statement.Expression;
         Type expressionType = RequireInitializedType(UndefinedType, nameof(UndefinedType));
         if (expression is not null)
         {
-            expressionType = CheckFunctionReturnExpression(expression);
+            if (container is { Kind: Kind.FunctionDeclaration } inferredContainer &&
+                GetReturnTypeFromAnnotation(inferredContainer) is null)
+            {
+                // Resolve an unannotated declaration before checking a bare self-call;
+                // upstream reaches the same body inference through GetReturnTypeOfSignature.
+                EnsureFunctionReturnTypeFromBody(inferredContainer);
+            }
+
+            expressionType = CheckReturnExpressionForInference(expression, CheckMode.Normal);
         }
 
         _ = CheckGrammarStatementInAmbientContextForSlice(statement);
-        Node? container = GetContainingFunctionForReturn(statement);
         if (container is not null && AstTools.IsClassStaticBlockDeclaration(container))
         {
             _ = Error(statement, DiagnosticMessages.AReturnStatementCannotBeUsedInsideAClassStaticBlock);
@@ -637,7 +648,7 @@ internal partial class Checker
         Signature signature = GetSignatureFromDeclaration(declaration);
         if (signature.ResolvedReturnType is null)
         {
-            signature.ResolvedReturnType = GetReturnTypeFromBody(declaration, CheckMode.Normal);
+            signature.ResolvedReturnType = GetReturnTypeFromBodyForFunctions(declaration, CheckMode.Normal);
         }
     }
 
@@ -675,14 +686,14 @@ internal partial class Checker
                     unwrappedReturnType,
                     node,
                     whenTrue,
-                    CheckFunctionReturnExpression(whenTrue),
+                    CheckReturnExpressionForInference(whenTrue, CheckMode.Normal),
                     inConditionalExpression: true);
                 CheckReturnExpression(
                     container,
                     unwrappedReturnType,
                     node,
                     whenFalse,
-                    CheckFunctionReturnExpression(whenFalse),
+                    CheckReturnExpressionForInference(whenFalse, CheckMode.Normal),
                     inConditionalExpression: true);
                 return;
             }
@@ -782,33 +793,6 @@ internal partial class Checker
             GetTypeNameForErrorDisplay(target),
             sourceType));
         return true;
-    }
-
-    /// <summary>
-    /// Checks a return expression while preserving un-narrowed type-parameter
-    /// identifiers when the shared flow slice cannot yet construct generic
-    /// constraint-substitution state.
-    /// </summary>
-    private Type CheckFunctionReturnExpression(Node expression)
-    {
-        if (expression.Kind == Kind.Identifier)
-        {
-            Symbol symbol = GetResolvedSymbol(expression);
-            if (!ReferenceEquals(symbol, UnknownSymbol) &&
-                (symbol.Flags() & SymbolFlags.Alias) == 0)
-            {
-                Symbol localOrExportSymbol = GetExportSymbolOfValueSymbolIfExported(symbol) ?? symbol;
-                Type symbolType = GetTypeOfSymbol(localOrExportSymbol);
-                if ((symbolType.Flags() & TypeFlags.TypeParameter) != 0)
-                {
-                    TypeNodeLinks links = TypeNodeLinks.Get(expression);
-                    links.ResolvedType ??= symbolType;
-                    return links.ResolvedType;
-                }
-            }
-        }
-
-        return CheckExpressionCached(expression);
     }
 
     /// <summary>Ports <c>checkAllCodePathsInNonVoidFunctionReturnOrThrow</c> for block functions.</summary>

@@ -13,8 +13,9 @@ Its unique assembly name is `CheckReturnVerifier`; the matching
 
 The harness parses and binds real TypeScript sources, initializes the real
 checker primitives and script globals, and invokes
-`GetReturnTypeFromBodyForFunctions` directly. The Functions call site remains
-intentionally unwired in this slice.
+`GetReturnTypeFromBodyForFunctions` directly. The same entry is now used by the
+production Functions path; `eng/verify/checkfunc` verifies the integrated
+Program and signature behavior against Go, including its SourceChecking path.
 
 Coverage includes:
 
@@ -64,5 +65,4 @@ identity/cache checks.
 Remaining gaps are recorded in
 `src/TypeScriptCS.Core/Checker/ReturnInference/README.md`: async/generator,
 promise/await/yield inference, structured subtype union reduction through the
-relation slice, reassigned mutable self-initialized variables, and mainline
-Functions wiring.
+relation slice, and reassigned mutable self-initialized variables.

@@ -29,8 +29,12 @@ Optional, default-initialized, rest, `this`/`new`, and parameter-property
 identifier parameters are checked through the shared signature slice. Untyped
 identifier parameters infer a type from a default initializer, or use `any` /
 `any[]` with TS7006/TS7019 or suggestion diagnostics according to
-`noImplicitAny`. Missing return annotations use the shared
-`GetReturnTypeFromBody` inference path.
+`noImplicitAny`. Missing return annotations use
+`ReturnInference.GetReturnTypeFromBodyForFunctions`, including multiple branch
+returns, loop and switch traversal, empty and bare returns, contextual and
+strict-null handling, ordinary calls, and bare self-call inference to `never`.
+Functions and ReturnInference share one `CheckReturnExpressionForInference`
+adapter instead of maintaining separate type-parameter and cache paths.
 
 Function bodies delegate directly to the shared `SourceChecking.CheckSourceElement`
 traversal and therefore support `let`/`const` variable statements, nested blocks,
@@ -53,8 +57,9 @@ files, unused checking, generators, async functions, merged non-function
 symbols, binding-pattern and decorated parameters, ambient or overload
 signatures without return annotations, unannotated generic return inference,
 unsupported type nodes such as `keyof`/indexed-access constraints, unsupported
-expressions, and body statements other than the shared `SourceChecking`
-dispatch set, such as `var`, loops, and throws.
+expressions, and body statements outside the shared `SourceChecking` and
+`StatementChecking` dispatch sets, such as `var` declarations.
 The verifier in `eng/verify/checkfunc` compares diagnostics, signature state,
 parameter/return types, and cached return-expression types against the pinned
-Go checker and checks these boundaries directly in C#.
+Go checker, including branch and recursive return-inference cases, and checks
+these boundaries directly in C#.

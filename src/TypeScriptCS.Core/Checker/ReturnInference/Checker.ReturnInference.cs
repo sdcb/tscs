@@ -23,12 +23,9 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    private readonly record struct ReturnInferenceAggregatedTypes(Type[]? Types, bool IsNeverReturning);
-
     /// <summary>
-    /// Real entry for the future <c>Checker/Functions</c> call site, corresponding to
-    /// upstream <c>getReturnTypeFromBody</c>. It intentionally is not wired into the
-    /// Functions declaration checker in this slice.
+    /// Production entry used by <c>Checker/Functions</c>, corresponding to upstream
+    /// <c>getReturnTypeFromBody</c>.
     /// </summary>
     internal Type GetReturnTypeFromBodyForFunctions(Node fn, CheckMode checkMode)
     {
@@ -53,7 +50,7 @@ internal partial class Checker
         Type? returnType = null;
         if (!AstTools.IsBlock(body))
         {
-            returnType = CheckReturnExpressionCachedEx(
+            returnType = CheckReturnExpressionForInference(
                 body,
                 checkMode & ~CheckMode.SkipGenericFunctions);
             if (IsConstContext(body))
@@ -64,7 +61,7 @@ internal partial class Checker
         }
         else
         {
-            ReturnInferenceAggregatedTypes aggregated =
+            AggregatedReturnExpressionTypes aggregated =
                 CheckAndAggregateReturnExpressionTypesForReturnInference(fn, checkMode);
             if (aggregated.IsNeverReturning)
             {
@@ -128,7 +125,7 @@ internal partial class Checker
     /// in source order through <c>ForEachReturnStatement</c>, and types are appended only
     /// when no reference-identical type is already present.
     /// </summary>
-    private ReturnInferenceAggregatedTypes CheckAndAggregateReturnExpressionTypesForReturnInference(
+    private AggregatedReturnExpressionTypes CheckAndAggregateReturnExpressionTypesForReturnInference(
         Node fn,
         CheckMode checkMode)
     {
@@ -155,7 +152,7 @@ internal partial class Checker
                 return false;
             }
 
-            Type type = CheckReturnExpressionCachedEx(
+            Type type = CheckReturnExpressionForInference(
                 expression,
                 checkMode & ~CheckMode.SkipGenericFunctions);
             if ((functionFlags & FunctionFlags.Async) != 0)
@@ -186,7 +183,7 @@ internal partial class Checker
             !hasReturnWithNoExpression &&
             (hasReturnOfTypeNever || MayReturnNever(fn)))
         {
-            return new ReturnInferenceAggregatedTypes(null, IsNeverReturning: true);
+            return new AggregatedReturnExpressionTypes(null, IsNeverReturning: true);
         }
 
         if (StrictNullChecks &&
@@ -197,7 +194,7 @@ internal partial class Checker
             aggregatedTypes.Add(RequireInitializedType(UndefinedType, nameof(UndefinedType)));
         }
 
-        return new ReturnInferenceAggregatedTypes(
+        return new AggregatedReturnExpressionTypes(
             aggregatedTypes?.ToArray(),
             IsNeverReturning: false);
     }
@@ -249,13 +246,7 @@ internal partial class Checker
         Type calleeType;
         if (canPublishFunctionType)
         {
-            calleeType = GetTypeOfSymbol(functionSymbol);
-            if (isSelfInitializedVariable)
-            {
-                ValueSymbolLinks variableLinks = ValueSymbolLinks.Get(resolvedCallee);
-                variableLinks.ResolvedType ??= calleeType;
-            }
-
+            calleeType = GetTypeOfSymbol(resolvedCallee);
             TypeNodeLinks calleeLinks = TypeNodeLinks.Get(callee);
             calleeLinks.ResolvedType ??= calleeType;
         }
@@ -273,6 +264,43 @@ internal partial class Checker
 
         return !isFunctionExpressionOrArrow ||
             IsConstantReferenceForReturnInference(callee);
+    }
+
+    /// <summary>
+    /// Shared return-expression checking entry for ordinary functions and body
+    /// inference. Normal mode uses the expression cache; type-parameter identifiers keep
+    /// their un-narrowed symbol type while the shared flow slice cannot construct generic
+    /// constraint-substitution state.
+    /// </summary>
+    internal Type CheckReturnExpressionForInference(Node expression, CheckMode checkMode)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        Node? containingFunction = GetContainingFunctionForFunctionExpressions(expression);
+        if (containingFunction is null || containingFunction.Kind != Kind.FunctionDeclaration)
+        {
+            return CheckReturnExpressionCachedEx(expression, checkMode);
+        }
+
+        if (checkMode == CheckMode.Normal && expression.Kind == Kind.Identifier)
+        {
+            Symbol symbol = GetResolvedSymbol(expression);
+            if (!ReferenceEquals(symbol, UnknownSymbol) &&
+                (symbol.Flags() & SymbolFlags.Alias) == 0)
+            {
+                Symbol localOrExportSymbol = GetExportSymbolOfValueSymbolIfExported(symbol) ?? symbol;
+                Type symbolType = GetTypeOfSymbol(localOrExportSymbol);
+                if ((symbolType.Flags() & TypeFlags.TypeParameter) != 0)
+                {
+                    TypeNodeLinks links = TypeNodeLinks.Get(expression);
+                    links.ResolvedType ??= symbolType;
+                    return links.ResolvedType;
+                }
+            }
+        }
+
+        return checkMode == CheckMode.Normal
+            ? CheckExpressionCached(expression)
+            : CheckExpressionEx(expression, checkMode);
     }
 
     /// <summary>

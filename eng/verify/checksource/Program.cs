@@ -950,7 +950,7 @@ internal static class Program
             (
                 "jsdoc-before-kind-dispatch",
                 "/** {@link C.prototype} */\nclass C { prototype = 1; }",
-                "getTypeOfFuncClassEnumModule",
+                "Class base-type resolution requires constructor and heritage checker services.",
                 null,
                 false
             ),

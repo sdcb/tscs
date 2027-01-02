@@ -12,7 +12,10 @@ intersection annotations, parameter signatures, TS2322 mismatches, conditional
 return branches, strict and non-strict bare returns, code-path diagnostics,
 Generic function declarations, constraints, rest parameters, untyped-parameter
 TS7006/TS7019 diagnostics, default-parameter inference, and body-inferred
-return types are also compared with Go.
+return types are also compared with Go. Return-inference cases cover multiple
+`if`/`switch` branches, loop returns, bare and empty bodies, partial-return
+`undefined` unions, direct and mixed bare self-recursion to `never`, and the
+integrated SourceChecking function path.
 
 An array literal returned from a numeric function is compared with the real Go
 Program diagnostic, including its wrapper-object message chain, rather than

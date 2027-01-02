@@ -493,6 +493,45 @@ internal static class Program
                 "}\n" +
                 "function complete() { return 1; }\n")),
         new DifferentialCase(
+            "return-inference-branches",
+            StrictConfig,
+            MainFile(
+                "function choose(flag: boolean) {\n" +
+                "  if (flag) { return \"yes\"; }\n" +
+                "  if (!flag) { return 1; }\n" +
+                "  return true;\n" +
+                "}\n" +
+                "function switchValue(value: number) {\n" +
+                "  switch (value) {\n" +
+                "    case 1: return \"one\";\n" +
+                "    default: return 2;\n" +
+                "  }\n" +
+                "}\n" +
+                "function loopValue(flag: boolean) {\n" +
+                "  while (flag) { return 1; }\n" +
+                "}\n" +
+                "function bare() { return; }\n" +
+                "function partial(flag: boolean) {\n" +
+                "  if (flag) { return \"value\"; }\n" +
+                "}\n")),
+        new DifferentialCase(
+            "return-inference-recursion",
+            StrictConfig,
+            MainFile(
+                "function direct() { return direct(); }\n" +
+                "function both(flag: boolean) {\n" +
+                "  if (flag) { return both(flag); }\n" +
+                "  return both(!flag);\n" +
+                "}\n" +
+                "function mixed(flag: boolean) {\n" +
+                "  if (flag) { return 1; }\n" +
+                "  return mixed(flag);\n" +
+                "}\n" +
+                "function recursiveBare(flag: boolean) {\n" +
+                "  if (flag) { return recursiveBare(flag); }\n" +
+                "  return;\n" +
+                "}\n")),
+        new DifferentialCase(
             "this-and-parameter-property",
             StrictConfig,
             MainFile(
@@ -688,12 +727,6 @@ internal static class Program
                 null
             ),
             (
-                "while-statement",
-                "function f(): number { while (false) {} return 1; }",
-                "checkSourceElement for KindWhileStatement",
-                null
-            ),
-            (
                 "function-var-statement",
                 "function f(): number { var x: number = 1; return x; }",
                 "var variable declarations",
@@ -770,7 +803,16 @@ internal static class Program
             "export function collect(prefix: string, ...values: number[]): number { return 0; }\n" +
             "export function word() {\n" +
             "  return \"hello\";\n" +
-            "}\n";
+            "}\n" +
+            "export function branches(flag: boolean) {\n" +
+            "  if (flag) { return 1; }\n" +
+            "  return \"fallback\";\n" +
+            "}\n" +
+            "export function recursive(flag: boolean) {\n" +
+            "  if (flag) { return recursive(!flag); }\n" +
+            "  return 0;\n" +
+            "}\n" +
+            "export function empty() {}\n";
         string projectRoot = CreateFixture(
             Path.Combine(fixtureContainer, "source-checking-integration"),
             new Dictionary<string, string>(StringComparer.Ordinal)
