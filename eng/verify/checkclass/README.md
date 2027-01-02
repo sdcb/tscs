@@ -56,10 +56,11 @@ mixin base type variables, static-block property inference, wide computed
 property index constraints, conditional constructor property flow,
 function/constructor type annotations, binding-pattern parameters,
 generator/async class members, and body statements other than block, empty,
-expression, return, if, and variable statements. The verifier also retains its
-constructor-`this` boundary fixture; integrated `this`/`super` expression
-checking is verified separately by `eng/verify/checkthis`, and `new`
-expressions use the shared `Checker/NewExpressions` slice.
+expression, return, if, and variable statements. Constructor `this` property
+assignments are checked as ordinary strict differential cases against the Go
+oracle. Integrated `this`/`super` expression checking is also verified by
+`eng/verify/checkthis`, and `new` expressions use the shared
+`Checker/NewExpressions` slice.
 The standalone checker setup keeps `AutoArrayType` as a unique marker distinct
 from `any`, matching the fallback used by upstream global-type initialization.
 The verifier also checks that valid static readonly properties receive distinct

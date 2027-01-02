@@ -243,6 +243,7 @@ internal static class Program
             new("ctor.optionalParameter", "class C { constructor(x?: number) {} }", "constructor", K(Kind.Constructor)),
             new("ctor.optionalBeforeRequired", "class C { constructor(a?: number, b: number) {} }", "constructor", K(Kind.Constructor)),
             new("ctor.ifStatementBody", "class C { constructor(b: boolean) { if (b) {} } }", "constructor", K(Kind.Constructor)),
+            new("ctor.thisExpression", "class C { x: string; constructor() { this.x = \"a\"; } }", "class", K(Kind.ClassDeclaration)),
 
             new("accessor.getterValid", "class C { get x(): number { return 1; } }", "accessor", K(Kind.GetAccessor)),
             new("accessor.getterMismatch", "class C { get x(): string { return 42; } }", "accessor", K(Kind.GetAccessor)),
@@ -554,8 +555,6 @@ internal static class Program
         ExpectUnsupported("decorators", "@dec class C {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
         ExpectUnsupported("method decorator", "class C { @dec m(): void {} }", (checker, _, node) => checker.CheckClassDeclaration(node));
-        count++;
-        ExpectUnsupported("constructor this expression", "class C { x: string; constructor() { this.x = \"a\"; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
         ExpectUnsupported("method body throw statement", "class C { m(): void { throw 1; } }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
