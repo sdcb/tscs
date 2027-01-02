@@ -23,15 +23,17 @@ import (
 )
 
 type request struct {
-	Name               string `json:"name"`
-	Source             string `json:"source"`
-	ScriptKind         int    `json:"scriptKind"`
-	Target             int    `json:"target"`
-	Jsx                int    `json:"jsx"`
-	ReactNamespace     string `json:"reactNamespace"`
-	JsxFactory         string `json:"jsxFactory"`
-	JsxFragmentFactory string `json:"jsxFragmentFactory"`
-	FileName           string `json:"fileName"`
+	Name                string `json:"name"`
+	Source              string `json:"source"`
+	ScriptKind          int    `json:"scriptKind"`
+	Target              int    `json:"target"`
+	Jsx                 int    `json:"jsx"`
+	ReactNamespace      string `json:"reactNamespace"`
+	JsxFactory          string `json:"jsxFactory"`
+	JsxFragmentFactory  string `json:"jsxFragmentFactory"`
+	JsxImportSource     string `json:"jsxImportSource"`
+	FileName            string `json:"fileName"`
+	CustomPrologueCount int    `json:"customPrologueCount"`
 }
 
 type response struct {
@@ -41,8 +43,8 @@ type response struct {
 }
 
 // verificationResolver embeds the full upstream interface and overrides only
-// the JSX-related methods used by a classic createElement transform. It models
-// the checker's option and pragma selection without depending on type checking.
+// the JSX-related methods used by the transform. It models the checker's option
+// and pragma selection without depending on type checking.
 type verificationResolver struct {
 	upprinter.EmitResolver
 	emitContext     *upprinter.EmitContext
@@ -106,7 +108,7 @@ func markAsSynthetic(node *ast.Node) bool {
 	return false
 }
 
-func parseSource(item request) *ast.SourceFile {
+func parseSource(item request, compilerOptions *core.CompilerOptions) *ast.SourceFile {
 	fileName := item.FileName
 	if fileName == "" {
 		switch core.ScriptKind(item.ScriptKind) {
@@ -123,8 +125,9 @@ func parseSource(item request) *ast.SourceFile {
 	rooted := tspath.RootedFilePathFromNormalized(fileName)
 	return parser.ParseSourceFile(
 		ast.SourceFileParseOptions{
-			FileName: rooted,
-			PathKey:  tspath.CaseSensitive.PathKey(tspath.RootedPath(rooted)),
+			FileName:                       rooted,
+			PathKey:                        tspath.CaseSensitive.PathKey(tspath.RootedPath(rooted)),
+			ExternalModuleIndicatorOptions: ast.GetExternalModuleIndicatorOptions(rooted, compilerOptions, ast.SourceFileMetaData{}),
 		},
 		item.Source,
 		core.ScriptKind(item.ScriptKind),
@@ -169,18 +172,25 @@ func appendTrace(
 }
 
 func run(item request) response {
-	file := parseSource(item)
-	originals := make(map[*ast.Node]bool)
-	collectOriginal(file.AsNode(), originals)
-
 	compilerOptions := &core.CompilerOptions{
 		Target:             core.ScriptTarget(item.Target),
 		Jsx:                core.JsxEmit(item.Jsx),
 		ReactNamespace:     item.ReactNamespace,
 		JsxFactory:         item.JsxFactory,
 		JsxFragmentFactory: item.JsxFragmentFactory,
+		JsxImportSource:    item.JsxImportSource,
 	}
+	file := parseSource(item, compilerOptions)
+	originals := make(map[*ast.Node]bool)
+	collectOriginal(file.AsNode(), originals)
+
 	emitContext := upprinter.NewEmitContext()
+	if item.CustomPrologueCount > 0 && file.Statements != nil {
+		limit := min(item.CustomPrologueCount, len(file.Statements.Nodes))
+		for i := 0; i < limit; i++ {
+			emitContext.AddEmitFlags(file.Statements.Nodes[i], upprinter.EFCustomPrologue)
+		}
+	}
 	resolver := &verificationResolver{
 		emitContext:     emitContext,
 		compilerOptions: compilerOptions,

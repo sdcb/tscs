@@ -1,7 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/{parser,printer,transformers/jsxtransforms}.
 // Apache-2.0 modifications: offline byte and node-trace differential verifier
-// for the classic JSX transformer slice.
+// for the JSX transformer slice.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -14,6 +14,7 @@ using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Scanner;
 using TypeScriptCS.Transformer.Jsx;
 using TypeScriptCS.TsPath;
+using AstTools = TypeScriptCS.Ast.Ast;
 using ParserClass = TypeScriptCS.Parser.Parser;
 using PrinterImpl = TypeScriptCS.Printer.Emit.Printer;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
@@ -63,7 +64,9 @@ internal static class Program
                     ReactNamespace = jsxCase.ReactNamespace,
                     JsxFactory = jsxCase.JsxFactory,
                     JsxFragmentFactory = jsxCase.JsxFragmentFactory,
+                    JsxImportSource = jsxCase.JsxImportSource,
                     FileName = jsxCase.FileName,
+                    CustomPrologueCount = jsxCase.CustomPrologueCount,
                 });
             }
 
@@ -93,7 +96,7 @@ internal static class Program
 
             VerifyContractBoundaries();
             Console.WriteLine(
-                $"PASS jsxtransform ({cases.Count} real Go classic-JSX byte differentials, " +
+                $"PASS jsxtransform ({cases.Count} real Go JSX byte differentials, " +
                 $"{totalEmittedBytes} emitted UTF-8 bytes, {totalNodes} transformed AST nodes compared).");
             return 0;
         }
@@ -127,10 +130,6 @@ internal static class Program
     {
         try
         {
-            SourceFile sourceFile = ParseSource(jsxCase);
-            var originals = new HashSet<Node>(ReferenceEqualityComparer.Instance);
-            CollectOriginal(sourceFile.AsNode(), originals);
-
             var compilerOptions = new CompilerOptions
             {
                 Target = jsxCase.Target,
@@ -138,8 +137,23 @@ internal static class Program
                 ReactNamespace = jsxCase.ReactNamespace,
                 JsxFactory = jsxCase.JsxFactory,
                 JsxFragmentFactory = jsxCase.JsxFragmentFactory,
+                JsxImportSource = jsxCase.JsxImportSource,
             };
+            SourceFile sourceFile = ParseSource(jsxCase, compilerOptions);
+            var originals = new HashSet<Node>(ReferenceEqualityComparer.Instance);
+            CollectOriginal(sourceFile.AsNode(), originals);
+
             EmitContext emitContext = EmitContext.NewEmitContext();
+            if (jsxCase.CustomPrologueCount > 0 &&
+                sourceFile.Statements?.Nodes is { Length: > 0 } statements)
+            {
+                int limit = Math.Min(jsxCase.CustomPrologueCount, statements.Length);
+                for (int index = 0; index < limit; index++)
+                {
+                    emitContext.AddEmitFlags(statements[index], EmitFlags.CustomPrologue);
+                }
+            }
+
             var resolver = new VerificationResolver(compilerOptions, emitContext.Factory);
             JSXTransformer transformer = JSXTransformer.NewJSXTransformer(
                 new JsxTransformOptions
@@ -177,7 +191,7 @@ internal static class Program
         }
     }
 
-    private static SourceFile ParseSource(JsxCase jsxCase)
+    private static SourceFile ParseSource(JsxCase jsxCase, CompilerOptions compilerOptions)
     {
         string fileName = jsxCase.FileName;
         if (fileName.Length == 0)
@@ -191,11 +205,16 @@ internal static class Program
             };
         }
 
+        var rootedFileName = new RootedFilePath(fileName);
         return ParserClass.ParseSourceFile(
             new SourceFileParseOptions
             {
-                FileName = new RootedFilePath(fileName),
+                FileName = rootedFileName,
                 PathKey = new PathKey(fileName),
+                ExternalModuleIndicatorOptions = AstTools.GetExternalModuleIndicatorOptions(
+                    rootedFileName,
+                    compilerOptions,
+                    default),
             },
             jsxCase.Source,
             jsxCase.ScriptKind);
@@ -264,7 +283,7 @@ internal static class Program
         if (!string.Equals(expected.Hex, actual.Hex, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"Go classic-JSX byte mismatch for {jsxCase.Name}:\n" +
+                $"Go JSX byte mismatch for {jsxCase.Name}:\n" +
                 $"  source:   {JsonSerializer.Serialize(jsxCase.Source)}\n" +
                 $"  C# bytes: {actual.Hex}\n" +
                 $"  Go bytes: {expected.Hex}\n" +
@@ -282,42 +301,37 @@ internal static class Program
                 $"Unexpected verifier assembly name '{assemblyName}'.");
         }
 
-        const string sourceText = "const view = <div />;";
-        var sourceFile = ParserClass.ParseSourceFile(
-            new SourceFileParseOptions
-            {
-                FileName = new RootedFilePath("/automatic.tsx"),
-                PathKey = new PathKey("/automatic.tsx"),
-            },
-            sourceText,
-            ScriptKind.TSX);
         var options = new CompilerOptions
         {
             Target = ScriptTarget.ES2022,
             Jsx = JsxEmit.ReactJSX,
             JsxImportSource = "react",
         };
+        SourceFile sourceFile = ParseSource(
+            new JsxCase(
+                "automatic-without-jsx",
+                "const view: number = 1;",
+                ScriptKind.TS,
+                ScriptTarget.ES2022,
+                JsxEmit.ReactJSX)
+            with
+            {
+                FileName = "/automatic.ts",
+            },
+            options);
         EmitContext emitContext = EmitContext.NewEmitContext();
-        JSXTransformer transformer = JSXTransformer.NewJSXTransformer(
+        var transformer = JSXTransformer.NewJSXTransformer(
             new JsxTransformOptions
             {
                 CompilerOptions = options,
                 Context = emitContext,
                 EmitResolver = new VerificationResolver(options, emitContext.Factory),
             });
-        try
+        SourceFile transformed = transformer.TransformSourceFile(sourceFile);
+        if (!ReferenceEquals(sourceFile, transformed))
         {
-            transformer.TransformSourceFile(sourceFile);
-            throw new InvalidOperationException("Automatic JSX runtime unexpectedly succeeded.");
-        }
-        catch (NotSupportedException exception)
-        {
-            if (!exception.Message.Contains("Automatic JSX runtime emit", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    "Automatic JSX runtime raised an unexpected NotSupportedException.",
-                    exception);
-            }
+            throw new InvalidOperationException(
+                "A source file without JSX should preserve identity under automatic options.");
         }
     }
 
@@ -366,6 +380,51 @@ internal static class Program
             new("fragment-inline-text", "const x = <> text </>;", Target: latest),
             new("exported-jsx", "export const view = <div />;", Target: latest),
             new("boolean-shorthand-and-string-children", "const x = <input disabled>text &amp; more</input>;", ScriptKind: ScriptKind.JSX, Target: latest),
+            new("automatic-self-closing", "const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-props-and-key", "const x = <div id=\"a\" key=\"k\" count={1} />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-single-child", "const x = <div>Hello</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-multiple-children", "const x = <div><span />text{value}</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-single-spread-child", "const x = <div>{...items}</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-spread-props-es2018", "const x = <div {...props} a={1} key={k} />;", Target: ScriptTarget.ES2018, Jsx: JsxEmit.ReactJSX),
+            new("automatic-spread-downlevel-es2017", "const x = <div a={1} {...props} b={2} key=\"k\" />;", Target: ScriptTarget.ES2017, Jsx: JsxEmit.ReactJSX),
+            new("automatic-children-prop-es2017", "const x = <div a={1} {...props}>{child}</div>;", Target: ScriptTarget.ES2017, Jsx: JsxEmit.ReactJSX),
+            new("automatic-spread-proto-es2017", "const x = <div {...{ __proto__: proto, a: 1 }} />;", Target: ScriptTarget.ES2017, Jsx: JsxEmit.ReactJSX),
+            new("automatic-key-after-spread", "const x = <div {...props} key=\"k\" />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-key-after-inline-object", "const x = <div {...{ a: 1 }} key=\"k\" />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-key-after-inline-spread", "const x = <div {...{ ...props }} key=\"k\" />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-mixed-imports", "const x = <><div {...props} key=\"k\" /><span /></>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-fragment-empty", "const x = <></>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-fragment-children", "const x = <><span />tail{value}</>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-member-tag-attributes", "const x = <UI.Button xlink:href=\"#x\" />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-whitespace-only-child", "const x = <div>   </div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-whitespace-and-nested", "const x = <div>\n    line\n    <span>  spaced  </span>\n    {value}\n</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-entities", "const x = <div title=\"a &amp; b\">&#x1F600; &copy;</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-key-expression", "const x = <Comp key={id} />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-key-shorthand", "const x = <Comp key />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-nested-jsx-attribute", "const x = <Panel header={<Title>Hi</Title>} />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-custom-import-source", "const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX, JsxImportSource: "preact"),
+            new("automatic-import-source-pragma", "/** @jsxImportSource @emotion/react */\nconst x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-pragma-from-classic-with-export", "/** @jsxRuntime automatic */\nexport const x = <div />;", Target: latest, Jsx: JsxEmit.React),
+            new("automatic-commonjs-runtime-import", "module.exports = <div />;", ScriptKind: ScriptKind.JSX, Target: latest, Jsx: JsxEmit.React, JsxImportSource: "preact"),
+            new("automatic-script-no-import", "const x = <div />;", ScriptKind: ScriptKind.JSX, Target: latest, Jsx: JsxEmit.React, JsxImportSource: "preact"),
+            new("automatic-collision-identifier", "const _jsx = 1, _jsx_1 = 2;\nconst x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-collision-string", "const s = \"_jsx\";\nconst x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-multiple-specifier-sort", "export const x = <><div {...props} key=\"k\" /><span /><b /></>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-dev-basic", "const café = \"😀\"; const x = <div id=\"x\">Hello</div>;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-multiline", "const a = 1;\r\nconst x = (\r\n  <><span /></>\r\n);", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-multi-children-key", "const x = <div key=\"k\"><span />tail{value}</div>;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-prologue", "\"use strict\";\nconst x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-fragment", "const x = <><span /></>;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-custom-runtime", "const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSXDev, JsxImportSource: "preact"),
+            new("automatic-dev-collisions", "const _jsxDEV = 0, _jsxDEV_1 = 1, _jsxDEV_2 = 2, _Fragment = 3, _Fragment_1 = 4, _jsxFileName = 5, _jsxFileName_1 = 6;\nconst x = <><span /></>;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-dev-nested-attribute", "const x = <Panel header={<Title>Hi</Title>} />;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("automatic-commonjs-mixed-imports", "module.exports = <><div {...props} key=\"k\" /><span /><b /></>;", ScriptKind: ScriptKind.JSX, Target: latest, Jsx: JsxEmit.React, JsxImportSource: "preact"),
+            new("automatic-spread-es5", "const x = <div a={1} {...props}>{child}</div>;", Target: ScriptTarget.ES5, Jsx: JsxEmit.ReactJSX),
+            new("automatic-empty-expression-child", "const x = <div>{/* comment */}</div>;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-direct-jsx-attribute", "const x = <Panel icon=<Icon /> />;", Target: latest, Jsx: JsxEmit.ReactJSX),
+            new("automatic-custom-prologue-insertion", "const prologue = 1;\nconst second = 2;\nexport const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSXDev, CustomPrologueCount: 2),
+            new("automatic-dev-unicode-line-and-column", "const a = 1;\u2028const s = \"😀café\"; const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSXDev),
+            new("classic-runtime-pragma-overrides-import-source", "/** @jsxRuntime classic */\nexport const x = <div />;", Target: latest, Jsx: JsxEmit.ReactJSX, JsxImportSource: "preact"),
         ];
     }
 
@@ -758,7 +817,11 @@ internal sealed class OracleRequest
 
     public string JsxFragmentFactory { get; set; } = string.Empty;
 
+    public string JsxImportSource { get; set; } = string.Empty;
+
     public string FileName { get; set; } = string.Empty;
+
+    public int CustomPrologueCount { get; set; }
 }
 
 internal sealed class OracleResponse
@@ -779,4 +842,6 @@ internal sealed record JsxCase(
     string ReactNamespace = "",
     string JsxFactory = "",
     string JsxFragmentFactory = "",
-    string FileName = "");
+    string JsxImportSource = "",
+    string FileName = "",
+    int CustomPrologueCount = 0);

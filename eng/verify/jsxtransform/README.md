@@ -4,7 +4,7 @@
 -->
 # JSX transformer verification
 
-This verifier exercises the classic `React.createElement` JSX transform through the real
+This verifier exercises the classic, automatic, and development JSX transforms through the real
 `TypeScriptCS.Core` AST, generated `NodeFactory`, `NodeVisitor`, and `EmitContext`. Its unique
 assembly name is `JsxTransformVerifier`.
 
@@ -20,11 +20,19 @@ quoted and non-identifier names; object and positional spreads on ES5, ES2017, E
 ES2022; `__proto__` flattening guards; whitespace normalization; named, decimal, hexadecimal,
 invalid, and lone-surrogate entities; expressions and expression children; nested elements and
 fragments; JSX in attribute values; UTF-8 byte ranges; default, namespaced, configured, and
-pragma-selected factory and fragment contracts; and classic-runtime pragma selection.
+pragma-selected factory and fragment contracts; classic-runtime pragma selection; automatic
+`jsx`/`jsxs`/`jsxDEV` calls; scalar and array children; static spread children; key extraction and
+key-after-spread fallback; ESM import sorting and prologue insertion; custom import sources and
+runtime pragmas; CommonJS `require` binding emission; script no-import behavior; unique-name
+collisions; dev `_jsxFileName`, `void 0`, static flags, and `this`; and UTF-16 source columns with
+CRLF, emoji, and Unicode line separators.
 
 The verifier supplies a small test adapter for the JSX-facing `EmitResolver` contract because the
-checker's full `EmitResolver` is not yet ported. The adapter only reproduces the upstream
-`JsxFactory`, `JsxFragmentFactory`, and pragma selection used by the transformer.
+checker's full `EmitResolver` is not yet ported. The adapter reproduces the upstream
+`JsxFactory`, `JsxFragmentFactory`, and pragma selection used by the transformer and accepts the
+transactional `SetReferencedImportDeclaration` call. Parse options also use the upstream
+external-module indicator calculation so `react-jsx` sources containing JSX become modules while
+classic/JSX-import-source combinations retain CommonJS and script behavior.
 
 Run from the repository root:
 

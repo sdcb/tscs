@@ -1,10 +1,12 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// .reference/TypeScript/tsc/internal/transformers/jsxtransforms/jsx.go.
+// .reference/TypeScript/tsc/internal/{transformers/jsxtransforms/jsx.go,scanner/scanner.go}.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translates JSX whitespace normalization and entity decoding
-// while retaining UTF-8 byte widths and lone-surrogate behavior.
+// Apache-2.0 modifications: translates JSX whitespace normalization, entity decoding,
+// and ECMAScript UTF-16 source-position lookup while retaining UTF-8 byte widths.
 
 using System.Text;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
 using TypeScriptCS.Scanner;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
 
@@ -13,6 +15,31 @@ namespace TypeScriptCS.Transformer.Jsx;
 /// <summary>Implements the upstream JSX text whitespace and entity algorithms.</summary>
 internal static class JsxTextUtilities
 {
+    /// <summary>Returns the zero-based line and UTF-16 character offset for a UTF-8 byte position.</summary>
+    internal static (int Line, int Character) GetECMALineAndUTF16CharacterOfPosition(
+        SourceFile sourceFile,
+        int pos)
+    {
+        ECMALineStarts lineMap = sourceFile.ECMALineMap();
+        (int line, _) = ECMALineStarts.PositionToLineAndByteOffset(pos, lineMap);
+        int lineStart = lineMap[line].Value;
+        byte[] bytes = ScannerUTF8.Encode(sourceFile.Text);
+        int character = 0;
+        for (int index = lineStart; index < pos;)
+        {
+            (int rune, int size) = ScannerUTF8.DecodeRune(bytes.AsSpan(index, pos - index));
+            if (size == 0)
+            {
+                break;
+            }
+
+            character += rune >= 0x10000 ? 2 : 1;
+            index += size;
+        }
+
+        return (line, character);
+    }
+
     /// <summary>Trims JSX multiline whitespace and decodes entities using upstream byte semantics.</summary>
     internal static string FixupWhitespaceAndDecodeEntities(string text)
     {

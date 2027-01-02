@@ -1,10 +1,12 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// .reference/TypeScript/tsc/internal/transformers/jsxtransforms/jsx.go.
+// .reference/TypeScript/tsc/internal/{transformers/jsxtransforms/jsx.go,
+// printer/factory.go,scanner/scanner.go,ast/utilities.go}.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translated the classic React.createElement JSX transform,
-// including attributes, spreads, fragments, whitespace, entities, nesting, and byte ranges,
-// to C# using the Core AST, NodeFactory, NodeVisitor, and EmitContext.
+// Apache-2.0 modifications: translated classic, automatic, and development JSX transforms,
+// including attributes, spreads, fragments, whitespace, entities, nesting, runtime imports,
+// source locations, and byte ranges, to C# using the Core AST and EmitContext.
 
+using System.Globalization;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
@@ -12,17 +14,22 @@ using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Transformer.Visitor;
 using AstTools = TypeScriptCS.Ast.Ast;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
+using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
 using TransformerBase = TypeScriptCS.Transformer.Visitor.Transformer;
 
 namespace TypeScriptCS.Transformer.Jsx;
 
-/// <summary>Transforms classic JSX syntax into calls to the configured JSX factory.</summary>
+/// <summary>Transforms classic, automatic, and development JSX syntax.</summary>
 internal sealed class JSXTransformer : TransformerBase
 {
     private readonly CompilerOptions _compilerOptions;
     private readonly IJsxEmitResolver _emitResolver;
 
     private string _importSpecifier = string.Empty;
+    private Node? _filenameDeclaration;
+    private readonly List<string> _utilizedImportSources = [];
+    private readonly Dictionary<string, Dictionary<string, Node>> _utilizedImplicitRuntimeImports =
+        new(StringComparer.Ordinal);
     private bool _inJsxChild;
     private SourceFile? _currentSourceFile;
     private readonly Dictionary<Node, bool> _subtreeContainsJsx = new(ReferenceEqualityComparer.Instance);
@@ -136,6 +143,171 @@ internal sealed class JSXTransformer : TransformerBase
         return _importSpecifier.Length == 0 || HasKeyAfterPropsSpread(node);
     }
 
+    private Node GetCurrentFileNameExpression()
+    {
+        if (_filenameDeclaration is not null)
+        {
+            return ((VariableDeclaration)_filenameDeclaration).Name!;
+        }
+
+        Node declaration = FactoryImpl.NewVariableDeclaration(
+            NewFileLevelOptimisticUniqueName("_jsxFileName"),
+            null,
+            null,
+            FactoryImpl.NewStringLiteral(CurrentSourceFile.FileName.AsString(), TokenFlags.None));
+        _filenameDeclaration = declaration;
+        return ((VariableDeclaration)declaration).Name!;
+    }
+
+    private string GetJsxFactoryCalleePrimitive(bool isStaticChildren)
+    {
+        if (_compilerOptions.Jsx == JsxEmit.ReactJSXDev)
+        {
+            return "jsxDEV";
+        }
+
+        if (isStaticChildren)
+        {
+            return "jsxs";
+        }
+
+        return "jsx";
+    }
+
+    private Node GetJsxFactoryCallee(bool isStaticChildren)
+    {
+        return GetImplicitImportForName(GetJsxFactoryCalleePrimitive(isStaticChildren));
+    }
+
+    private Node GetImplicitJsxFragmentReference()
+    {
+        return GetImplicitImportForName("Fragment");
+    }
+
+    private Node GetImplicitImportForName(string name)
+    {
+        string importSource = _importSpecifier;
+        if (name != "createElement")
+        {
+            importSource = ProgramGraphModes.GetJSXRuntimeImport(importSource, _compilerOptions);
+        }
+
+        if (_utilizedImplicitRuntimeImports.TryGetValue(importSource, out var existing))
+        {
+            if (existing.TryGetValue(name, out Node? existingSpecifier))
+            {
+                return ((ImportSpecifier)existingSpecifier).Name!;
+            }
+        }
+        else
+        {
+            existing = new Dictionary<string, Node>(StringComparer.Ordinal);
+            _utilizedImplicitRuntimeImports.Add(importSource, existing);
+            _utilizedImportSources.Add(importSource);
+        }
+
+        Node generatedName = NewFileLevelOptimisticUniqueName("_" + name);
+        Node specifier = FactoryImpl.NewImportSpecifier(
+            false,
+            FactoryImpl.NewIdentifier(name),
+            generatedName);
+        _emitResolver.SetReferencedImportDeclaration(generatedName, specifier);
+        existing.Add(name, specifier);
+        return ((ImportSpecifier)specifier).Name!;
+    }
+
+    /// <summary>
+    /// Resolves the final text of an optimistic file-level unique name at transform time.
+    /// Core does not yet expose the printer's lazy generated-identifier interface.
+    /// </summary>
+    private Node NewFileLevelOptimisticUniqueName(string text)
+    {
+        string baseName = text.Length > 0 && text[0] == '#' ? text[1..] : text;
+        if (IsFileLevelNameAvailable(baseName))
+        {
+            return FactoryImpl.NewIdentifier(baseName);
+        }
+
+        if (baseName.Length > 0 && baseName[^1] != '_')
+        {
+            baseName += "_";
+        }
+
+        int suffix = 1;
+        while (true)
+        {
+            string fullName = baseName + suffix.ToString(CultureInfo.InvariantCulture);
+            if (IsFileLevelNameAvailable(fullName))
+            {
+                return FactoryImpl.NewIdentifier(fullName);
+            }
+
+            suffix++;
+        }
+    }
+
+    private bool IsFileLevelNameAvailable(string name)
+    {
+        return ContextImpl.IsFileLevelUniqueName(CurrentSourceFile, name, null);
+    }
+
+    private void ClearUtilizedImplicitRuntimeImports()
+    {
+        _utilizedImportSources.Clear();
+        _utilizedImplicitRuntimeImports.Clear();
+    }
+
+    private bool IsAnyPrologueDirective(Node node)
+    {
+        return AstTools.IsPrologueDirective(node) ||
+            (ContextImpl.EmitFlags(node) & EmitFlags.CustomPrologue) != 0;
+    }
+
+    private void InsertStatementAfterCustomPrologue(List<Node> statements, Node statement)
+    {
+        int statementIndex = 0;
+        while (statementIndex < statements.Count && IsAnyPrologueDirective(statements[statementIndex]))
+        {
+            statementIndex++;
+        }
+
+        statements.Insert(statementIndex, statement);
+    }
+
+    private static int SortImportSpecifiers(Node a, Node b)
+    {
+        var left = (ImportSpecifier)a;
+        var right = (ImportSpecifier)b;
+        int result = (int)StringUtilities.CompareStringsCaseSensitive(
+            NodeAccessors.Text(left.PropertyName!),
+            NodeAccessors.Text(right.PropertyName!));
+        if (result != 0)
+        {
+            return result;
+        }
+
+        return (int)StringUtilities.CompareStringsCaseSensitive(
+            NodeAccessors.Text(left.Name!),
+            NodeAccessors.Text(right.Name!));
+    }
+
+    private static Node[] GetSortedSpecifiers(Dictionary<string, Node> specifiers)
+    {
+        var result = new List<Node>(specifiers.Values);
+        result.Sort(SortImportSpecifiers);
+        return result.ToArray();
+    }
+
+    private static void SetParentInChildren(Node node)
+    {
+        node.ForEachChild(child =>
+        {
+            child.Parent = node;
+            SetParentInChildren(child);
+            return false;
+        });
+    }
+
     private Node VisitSourceFile(SourceFile file)
     {
         if (file.IsDeclarationFile)
@@ -145,59 +317,172 @@ internal sealed class JSXTransformer : TransformerBase
 
         _currentSourceFile = file;
         _importSpecifier = ProgramGraphModes.GetJSXImplicitImportBase(_compilerOptions, file);
+        _filenameDeclaration = null;
+        ClearUtilizedImplicitRuntimeImports();
         try
         {
-            // The classic transform does not generate emit helpers or implicit runtime imports.
-            // Automatic runtime activation is rejected at the first JSX node that needs it.
-            return VisitorImpl.VisitEachChild(file.AsNode())!;
+            Node visited = VisitorImpl.VisitEachChild(file.AsNode())!;
+            var statements = new List<Node>(visited.AsSourceFile().Statements?.Nodes ?? []);
+            bool statementsUpdated = false;
+            if (_filenameDeclaration is not null)
+            {
+                Node declarationList = FactoryImpl.NewVariableDeclarationList(
+                    FactoryImpl.NewNodeList([_filenameDeclaration]),
+                    NodeFlags.Const);
+                InsertStatementAfterCustomPrologue(
+                    statements,
+                    FactoryImpl.NewVariableStatement(null, declarationList));
+                statementsUpdated = true;
+            }
+
+            if (_utilizedImportSources.Count > 0)
+            {
+                if (AstTools.IsExternalModule(file))
+                {
+                    statementsUpdated = true;
+                    var newStatements = new List<Node>(_utilizedImportSources.Count);
+                    foreach (string importSource in _utilizedImportSources)
+                    {
+                        Node namedImports = FactoryImpl.NewNamedImports(FactoryImpl.NewNodeList(
+                            GetSortedSpecifiers(_utilizedImplicitRuntimeImports[importSource])));
+                        Node importClause = FactoryImpl.NewImportClause(Kind.Unknown, null, namedImports);
+                        Node statement = FactoryImpl.NewImportDeclaration(
+                            null,
+                            importClause,
+                            FactoryImpl.NewStringLiteral(importSource, TokenFlags.None),
+                            null);
+                        SetParentInChildren(statement);
+                        newStatements.Add(statement);
+                    }
+
+                    foreach (Node statement in newStatements)
+                    {
+                        InsertStatementAfterCustomPrologue(statements, statement);
+                    }
+                }
+                else if (AstTools.IsExternalOrCommonJSModule(file))
+                {
+                    statementsUpdated = true;
+                    var newStatements = new List<Node>(_utilizedImportSources.Count);
+                    foreach (string importSource in _utilizedImportSources)
+                    {
+                        Node[] sorted = GetSortedSpecifiers(_utilizedImplicitRuntimeImports[importSource]);
+                        var bindingElements = new List<Node>(sorted.Length);
+                        foreach (Node element in sorted)
+                        {
+                            var specifier = (ImportSpecifier)element;
+                            bindingElements.Add(FactoryImpl.NewBindingElement(
+                                null,
+                                specifier.PropertyName,
+                                specifier.Name,
+                                null));
+                        }
+
+                        Node requireCall = FactoryImpl.NewCallExpression(
+                            FactoryImpl.NewIdentifier("require"),
+                            null,
+                            null,
+                            FactoryImpl.NewNodeList([
+                                FactoryImpl.NewStringLiteral(importSource, TokenFlags.None),
+                            ]),
+                            NodeFlags.None);
+                        Node declaration = FactoryImpl.NewVariableDeclaration(
+                            FactoryImpl.NewBindingPattern(
+                                Kind.ObjectBindingPattern,
+                                FactoryImpl.NewNodeList(bindingElements.ToArray())),
+                            null,
+                            null,
+                            requireCall);
+                        Node declarationList = FactoryImpl.NewVariableDeclarationList(
+                            FactoryImpl.NewNodeList([declaration]),
+                            NodeFlags.Const);
+                        Node statement = FactoryImpl.NewVariableStatement(null, declarationList);
+                        SetParentInChildren(statement);
+                        newStatements.Add(statement);
+                    }
+
+                    foreach (Node statement in newStatements)
+                    {
+                        InsertStatementAfterCustomPrologue(statements, statement);
+                    }
+                }
+            }
+
+            if (statementsUpdated)
+            {
+                visited = FactoryImpl.UpdateSourceFile(
+                    file,
+                    FactoryImpl.NewNodeList(statements.ToArray()),
+                    file.EndOfFileToken);
+            }
+
+            return visited;
         }
         finally
         {
             _currentSourceFile = null;
             _importSpecifier = string.Empty;
+            _filenameDeclaration = null;
+            ClearUtilizedImplicitRuntimeImports();
         }
     }
 
     private Node VisitJsxElement(JsxElement element)
     {
-        if (!ShouldUseCreateElement(element.AsNode()))
-        {
-            throw AutomaticJsxNotSupported();
-        }
-
         TextRange location = new(
             ScannerClass.SkipTrivia(CurrentSourceFile.Text, element.Pos()),
             element.End());
+        if (!ShouldUseCreateElement(element.AsNode()))
+        {
+            return VisitJsxOpeningLikeElementJSX(element.OpeningElement!, element.Children, location);
+        }
+
         return VisitJsxOpeningLikeElementCreateElement(element.OpeningElement!, element.Children, location);
     }
 
     private Node VisitJsxSelfClosingElement(JsxSelfClosingElement element)
     {
-        if (!ShouldUseCreateElement(element.AsNode()))
-        {
-            throw AutomaticJsxNotSupported();
-        }
-
         TextRange location = new(
             ScannerClass.SkipTrivia(CurrentSourceFile.Text, element.Pos()),
             element.End());
+        if (!ShouldUseCreateElement(element.AsNode()))
+        {
+            return VisitJsxOpeningLikeElementJSX(element, null, location);
+        }
+
         return VisitJsxOpeningLikeElementCreateElement(element, null, location);
     }
 
     private Node VisitJsxFragment(JsxFragment fragment)
     {
-        if (_importSpecifier.Length != 0)
-        {
-            throw AutomaticJsxNotSupported();
-        }
-
         TextRange location = new(
             ScannerClass.SkipTrivia(CurrentSourceFile.Text, fragment.Pos()),
             fragment.End());
+        if (_importSpecifier.Length != 0)
+        {
+            return VisitJsxOpeningFragmentJSX(
+                (JsxOpeningFragment)fragment.OpeningFragment!,
+                fragment.Children,
+                location);
+        }
+
         return VisitJsxOpeningFragmentCreateElement(
             (JsxOpeningFragment)fragment.OpeningFragment!,
             fragment.Children,
             location);
+    }
+
+    private Node? ConvertJsxChildrenToChildrenPropObject(NodeList children)
+    {
+        Node? prop = ConvertJsxChildrenToChildrenPropAssignment(children);
+        if (prop is null)
+        {
+            return null;
+        }
+
+        return FactoryImpl.NewObjectLiteralExpression(
+            FactoryImpl.NewNodeList([prop]),
+            false);
     }
 
     private Node? TransformJsxChildToExpression(Node node)
@@ -212,6 +497,93 @@ internal sealed class JSXTransformer : TransformerBase
         {
             SetInChild(previous);
         }
+    }
+
+    private Node? ConvertJsxChildrenToChildrenPropAssignment(NodeList children)
+    {
+        Node[] nonWhitespaceChildren = GetSemanticJsxChildren(children.Nodes);
+        if (nonWhitespaceChildren.Length == 1 &&
+            (nonWhitespaceChildren[0].Kind != Kind.JsxExpression ||
+             ((JsxExpression)nonWhitespaceChildren[0]).DotDotDotToken is null))
+        {
+            Node? result = TransformJsxChildToExpression(nonWhitespaceChildren[0]);
+            if (result is null)
+            {
+                return null;
+            }
+
+            return FactoryImpl.NewPropertyAssignment(
+                null,
+                FactoryImpl.NewIdentifier("children"),
+                null,
+                null,
+                result);
+        }
+
+        // The children array is single-line, so nested calls must not start on a new line.
+        var results = new List<Node>(nonWhitespaceChildren.Length);
+        foreach (Node child in nonWhitespaceChildren)
+        {
+            Node? result = TransformJsxChildToExpression(child);
+            if (result is null)
+            {
+                continue;
+            }
+
+            ContextImpl.SetEmitFlags(
+                result,
+                ContextImpl.EmitFlags(result) & ~EmitFlags.StartOnNewLine);
+            results.Add(result);
+        }
+
+        if (results.Count == 0)
+        {
+            return null;
+        }
+
+        return FactoryImpl.NewPropertyAssignment(
+            null,
+            FactoryImpl.NewIdentifier("children"),
+            null,
+            null,
+            FactoryImpl.NewArrayLiteralExpression(
+                FactoryImpl.NewNodeList(results.ToArray()),
+                false));
+    }
+
+    private static Node[] GetSemanticJsxChildren(Node[]? children)
+    {
+        if (children is null)
+        {
+            return [];
+        }
+
+        var result = new List<Node>(children.Length);
+        foreach (Node child in children)
+        {
+            switch (child.Kind)
+            {
+                case Kind.JsxExpression:
+                    if (((JsxExpression)child).Expression is not null)
+                    {
+                        result.Add(child);
+                    }
+
+                    break;
+                case Kind.JsxText:
+                    if (!((JsxText)child).ContainsOnlyTriviaWhiteSpaces)
+                    {
+                        result.Add(child);
+                    }
+
+                    break;
+                default:
+                    result.Add(child);
+                    break;
+            }
+        }
+
+        return result.ToArray();
     }
 
     private Node GetTagName(Node node)
@@ -243,6 +615,63 @@ internal sealed class JSXTransformer : TransformerBase
         }
 
         throw new InvalidOperationException("unhandled node kind passed to GetTagName: " + node.KindString());
+    }
+
+    private Node VisitJsxOpeningLikeElementJSX(
+        Node element,
+        NodeList? children,
+        TextRange location)
+    {
+        Node tagName = GetTagName(element);
+        Node? childrenProp = null;
+        if (children?.Nodes is { Length: > 0 })
+        {
+            childrenProp = ConvertJsxChildrenToChildrenPropAssignment(children);
+        }
+
+        Node? keyAttr = null;
+        Node[] attrs = GetAttributeProperties(element);
+        for (int index = 0; index < attrs.Length; index++)
+        {
+            Node prop = attrs[index];
+            if (prop.Kind == Kind.JsxAttribute &&
+                ((JsxAttribute)prop).Name is { } name &&
+                AstTools.IsIdentifier(name) &&
+                NodeAccessors.Text(name) == "key")
+            {
+                keyAttr = prop;
+                var cloned = new Node[attrs.Length - 1];
+                Array.Copy(attrs, 0, cloned, 0, index);
+                Array.Copy(attrs, index + 1, cloned, index, attrs.Length - index - 1);
+                attrs = cloned;
+                break;
+            }
+        }
+
+        Node objectProps;
+        if (attrs.Length > 0)
+        {
+            objectProps = TransformJsxAttributesToObjectProps(attrs, childrenProp);
+        }
+        else
+        {
+            var objectChildren = new List<Node>(childrenProp is null ? 0 : 1);
+            if (childrenProp is not null)
+            {
+                objectChildren.Add(childrenProp);
+            }
+
+            objectProps = FactoryImpl.NewObjectLiteralExpression(
+                FactoryImpl.NewNodeList(objectChildren.ToArray()),
+                false);
+        }
+
+        return VisitJsxOpeningLikeElementOrFragmentJSX(
+            tagName,
+            objectProps,
+            keyAttr,
+            children,
+            location);
     }
 
     private Node CreateExpressionFromEntityName(Node node)
@@ -537,16 +966,120 @@ internal sealed class JSXTransformer : TransformerBase
         return CreateJsxPseudoFactoryExpression(parent, entity, "Fragment");
     }
 
+    private Node VisitJsxOpeningLikeElementOrFragmentJSX(
+        Node tagName,
+        Node objectProps,
+        Node? keyAttr,
+        NodeList? children,
+        TextRange location)
+    {
+        Node[] nonWhitespaceChildren = children is null
+            ? []
+            : GetSemanticJsxChildren(children.Nodes);
+        bool isStaticChildren = nonWhitespaceChildren.Length > 1 ||
+            (nonWhitespaceChildren.Length == 1 &&
+             nonWhitespaceChildren[0].Kind == Kind.JsxExpression &&
+             ((JsxExpression)nonWhitespaceChildren[0]).DotDotDotToken is not null);
+        var args = new List<Node>(3)
+        {
+            tagName,
+            objectProps,
+        };
+
+        // jsx(type, config, maybeKey); maybeKey is optional in non-development emit.
+        if (keyAttr is not null)
+        {
+            args.Add(TransformJsxAttributeInitializer(((JsxAttribute)keyAttr).Initializer)!);
+        }
+
+        if (_compilerOptions.Jsx == JsxEmit.ReactJSXDev)
+        {
+            Node? originalFile = ContextImpl.MostOriginal(CurrentSourceFile.AsNode());
+            if (originalFile is SourceFile sourceFile)
+            {
+                if (keyAttr is null)
+                {
+                    args.Add(NewVoidZeroExpression());
+                }
+
+                args.Add(isStaticChildren ? NewTrueExpression() : NewFalseExpression());
+                (int line, int character) =
+                    JsxTextUtilities.GetECMALineAndUTF16CharacterOfPosition(sourceFile, location.Pos);
+                var sourceProperties = new List<Node>(3)
+                {
+                    FactoryImpl.NewPropertyAssignment(
+                        null,
+                        FactoryImpl.NewIdentifier("fileName"),
+                        null,
+                        null,
+                        GetCurrentFileNameExpression()),
+                    FactoryImpl.NewPropertyAssignment(
+                        null,
+                        FactoryImpl.NewIdentifier("lineNumber"),
+                        null,
+                        null,
+                        FactoryImpl.NewNumericLiteral(
+                            (line + 1).ToString(CultureInfo.InvariantCulture),
+                            TokenFlags.None)),
+                    FactoryImpl.NewPropertyAssignment(
+                        null,
+                        FactoryImpl.NewIdentifier("columnNumber"),
+                        null,
+                        null,
+                        FactoryImpl.NewNumericLiteral(
+                            (character + 1).ToString(CultureInfo.InvariantCulture),
+                            TokenFlags.None)),
+                };
+                args.Add(FactoryImpl.NewObjectLiteralExpression(
+                    FactoryImpl.NewNodeList(sourceProperties.ToArray()),
+                    false));
+                args.Add(NewThisExpression());
+            }
+        }
+
+        Node element = FactoryImpl.NewCallExpression(
+            GetJsxFactoryCallee(isStaticChildren),
+            null,
+            null,
+            FactoryImpl.NewNodeList(args.ToArray()),
+            NodeFlags.None);
+        element.Loc = location;
+
+        if (_inJsxChild)
+        {
+            ContextImpl.AddEmitFlags(element, EmitFlags.StartOnNewLine);
+        }
+
+        return element;
+    }
+
+    private Node VisitJsxOpeningFragmentJSX(
+        JsxOpeningFragment fragment,
+        NodeList? children,
+        TextRange location)
+    {
+        Node? childrenProps = null;
+        if (children?.Nodes is { Length: > 0 })
+        {
+            childrenProps = ConvertJsxChildrenToChildrenPropObject(children);
+        }
+
+        childrenProps ??= FactoryImpl.NewObjectLiteralExpression(
+            FactoryImpl.NewNodeList([]),
+            false);
+        return VisitJsxOpeningLikeElementOrFragmentJSX(
+            GetImplicitJsxFragmentReference(),
+            childrenProps,
+            null,
+            children,
+            location);
+    }
+
     private Node VisitJsxOpeningLikeElementCreateElement(
         Node element,
         NodeList? children,
         TextRange location)
     {
-        if (_importSpecifier.Length != 0)
-        {
-            throw AutomaticJsxNotSupported();
-        }
-
         Node tagName = GetTagName(element);
         Node[] attrs = GetAttributeProperties(element);
         Node objectProperties;
@@ -560,7 +1093,9 @@ internal sealed class JSXTransformer : TransformerBase
             objectProperties = FactoryImpl.NewKeywordExpression(Kind.NullKeyword);
         }
 
-        Node callee = CreateJsxFactoryExpression(element);
+        Node callee = _importSpecifier.Length == 0
+            ? CreateJsxFactoryExpression(element)
+            : GetImplicitImportForName("createElement");
         var newChildren = new List<Node>();
         if (children?.Nodes is { Length: > 0 } childNodes)
         {
@@ -698,6 +1233,27 @@ internal sealed class JSXTransformer : TransformerBase
             NodeFlags.None);
     }
 
+    private Node NewVoidZeroExpression()
+    {
+        return FactoryImpl.NewVoidExpression(
+            FactoryImpl.NewNumericLiteral("0", TokenFlags.None));
+    }
+
+    private Node NewTrueExpression()
+    {
+        return FactoryImpl.NewKeywordExpression(Kind.TrueKeyword);
+    }
+
+    private Node NewFalseExpression()
+    {
+        return FactoryImpl.NewKeywordExpression(Kind.FalseKeyword);
+    }
+
+    private Node NewThisExpression()
+    {
+        return FactoryImpl.NewKeywordExpression(Kind.ThisKeyword);
+    }
+
     private static bool ContainsSpreadAssignment(ObjectLiteralExpression obj)
     {
         foreach (Node prop in obj.Properties?.Nodes ?? [])
@@ -769,11 +1325,4 @@ internal sealed class JSXTransformer : TransformerBase
 
     private SourceFile CurrentSourceFile =>
         _currentSourceFile ?? throw new InvalidOperationException("JSX transformer has no active source file.");
-
-    private static NotSupportedException AutomaticJsxNotSupported()
-    {
-        return new NotSupportedException(
-            "Automatic JSX runtime emit requires generated identifiers, implicit runtime imports, and " +
-            "emit-helper transfer support that are not yet available in Core EmitContext.");
-    }
 }
