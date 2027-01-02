@@ -27,6 +27,12 @@ names use the shared `ResolveName` scope pipeline. A namespace import whose
 module has a default export, or whose `export =` target supplies call/construct
 signatures or a default property, creates the upstream metadata clone of the
 module symbol; module type materialization remains with the type-checker slices.
+Export assignment targets follow upstream `getTargetOfAliasLikeExpression`:
+class expressions take the symbol of `CheckExpressionCached`, and entity names
+without an immediate alias target are checked through `CheckExpressionCached`
+and resolved with `GetResolvedSymbolOrNil`, preserving diagnostics, type links,
+and the shared unknown symbol. Export assignments contained by a namespace bail
+out before expression checking, matching upstream `getTargetOfExportAssignment`.
 Alias links cache immediate targets, transitive targets, and type-only
 declarations. Structured failures are exposed through
 `AliasResolutionFailureSink` for the checker diagnostics owner.
@@ -37,6 +43,5 @@ from `export =` values, Node20+ `module.exports` interop, Node16/NodeNext
 ESM-to-CommonJS synthetic-default format selection, JavaScript and complex
 dependent-type namespace wrappers, late-bound export tables, or complete
 diagnostic text, module-not-found chains, `@types/` guidance, and related-info
-attachment. Alias cycles use a dedicated `AliasTarget` resolution stack because
-the current Checker/Symbols resolution stack recognizes only its `Type`
-property; the stacks must become one when that owner adds `AliasTarget`.
+attachment. Alias cycles share the checker type-resolution stack through
+`TypeSystemPropertyName.AliasTarget`.

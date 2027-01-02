@@ -37,6 +37,18 @@ internal static class Program
             const actualDefault = 1;
             export default actualDefault;
             """),
+        ("missing-default.ts", """
+            export default missingDefaultValue;
+            """),
+        ("missing-equals.ts", """
+            export = missingEqualsValue;
+            """),
+        ("contained-export-assignment.ts", """
+            namespace Contained {
+              const local = 1;
+              export = local;
+            }
+            """),
         ("bridge-b.ts", """
             export { alpha as middle, default as defaultAlias } from "./a";
             export { default as expressionMiddle } from "./default-expression";
@@ -367,6 +379,9 @@ internal static class Program
             new("a.alpha", "a.ts", (int)Kind.VariableDeclaration, "alpha"),
             new("a.root-default-class", "a.ts", (int)Kind.ClassDeclaration, "RootDefault"),
             new("default-expression.actual", "default-expression.ts", (int)Kind.VariableDeclaration, "actualDefault"),
+            new("missing-default.export-assignment", "missing-default.ts", (int)Kind.ExportAssignment, ""),
+            new("missing-equals.export-assignment", "missing-equals.ts", (int)Kind.ExportAssignment, ""),
+            new("contained-export-assignment.export-assignment", "contained-export-assignment.ts", (int)Kind.ExportAssignment, ""),
             new("local.hidden", "local.ts", (int)Kind.VariableDeclaration, "hidden"),
             new("local.default-binding", "local.ts", (int)Kind.VariableDeclaration, "localHiddenDefault"),
             new("star-base.starValue", "star-base.ts", (int)Kind.VariableDeclaration, "starValue"),
@@ -569,6 +584,34 @@ internal static class Program
             runs["main.missing-node-core"].Immediate is not null)
         {
             throw new InvalidDataException("Missing targets must produce a null immediate target.");
+        }
+
+        ProbeRun missingDefaultAssignment = runs["missing-default.export-assignment"];
+        ProbeRun missingEqualsAssignment = runs["missing-equals.export-assignment"];
+        ProbeRun containedAssignment = runs["contained-export-assignment.export-assignment"];
+        if (missingDefaultAssignment.Immediate is null ||
+            missingDefaultAssignment.Target is null ||
+            !ReferenceEquals(missingDefaultAssignment.Immediate, missingDefaultAssignment.Target) ||
+            missingDefaultAssignment.ResolvedOk ||
+            missingEqualsAssignment.Immediate is null ||
+            missingEqualsAssignment.Target is null ||
+            !ReferenceEquals(missingEqualsAssignment.Immediate, missingEqualsAssignment.Target) ||
+            missingEqualsAssignment.ResolvedOk ||
+            !ReferenceEquals(missingDefaultAssignment.Target, missingEqualsAssignment.Target) ||
+            missingDefaultAssignment.Target.Name() != "unknown" ||
+            (missingDefaultAssignment.Target.Flags() & SymbolFlags.Property) == 0)
+        {
+            throw new InvalidDataException(
+                "Missing export assignment aliases did not resolve through expression checking to the shared unknown symbol.");
+        }
+
+        if (containedAssignment.Immediate is not null ||
+            containedAssignment.Target is null ||
+            containedAssignment.ResolvedOk ||
+            !ReferenceEquals(containedAssignment.Target, missingDefaultAssignment.Target))
+        {
+            throw new InvalidDataException(
+                "Namespace-contained export assignment alias did not preserve Go's null immediate target.");
         }
 
         if (runs["main.imported-type-shape"].TypeOnly is null ||

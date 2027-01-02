@@ -855,6 +855,11 @@ internal partial class Checker
 
     private Symbol? GetTargetOfExportAssignment(Node node)
     {
+        if (IsExportAssignmentContainedByNamespace(node))
+        {
+            return null;
+        }
+
         var assignment = (ExportAssignment)node;
         Symbol? resolved = GetTargetOfAliasLikeExpression(assignment.Expression!);
         MarkSymbolOfAliasDeclarationIfTypeOnly(node, exportStarDeclaration: null);
@@ -872,8 +877,7 @@ internal partial class Checker
     {
         if (AstApi.IsClassExpression(expression))
         {
-            throw new NotSupportedException(
-                "class-expression alias targets are outside the Checker/AliasResolution slice.");
+            return CheckExpressionCached(expression).Symbol();
         }
 
         if (!AstApi.IsEntityName(expression) && !AstApi.IsEntityNameExpression(expression))
@@ -892,8 +896,8 @@ internal partial class Checker
             return aliasLike;
         }
 
-        throw new NotSupportedException(
-            "checked-expression alias targets are outside the Checker/AliasResolution slice.");
+        _ = CheckExpressionCached(expression);
+        return GetResolvedSymbolOrNil(expression);
     }
 
     private Symbol? GetTargetOfNamespaceExportDeclaration(Node node)

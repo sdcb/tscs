@@ -175,6 +175,7 @@ internal static class Program
                 """),
             ("default-expression.ts", "export default 42;\n"),
             ("default-missing.ts", "export default missingValue;\n"),
+            ("equals-missing.ts", "export = missingEqualsValue;\n"),
             ("default-type.ts", """
                 import { OnlyType } from "./target";
                 export default OnlyType;
@@ -1158,6 +1159,43 @@ internal static class Program
         {
             throw new InvalidDataException("ImportAttributes type links did not cache the object-literal type.");
         }
+
+        CaseRun assignments = runs["assignments-conflicts"];
+        Symbol defaultMissingTarget = AssertMissingExportAssignmentTarget(
+            assignments,
+            "default-missing.ts",
+            "default-missing");
+        Symbol equalsMissingTarget = AssertMissingExportAssignmentTarget(
+            assignments,
+            "equals-missing.ts",
+            "equals-missing");
+        if (!ReferenceEquals(defaultMissingTarget, equalsMissingTarget))
+        {
+            throw new InvalidDataException(
+                "Missing export assignment targets did not share the checker's unknown symbol.");
+        }
+    }
+
+    private static Symbol AssertMissingExportAssignmentTarget(
+        CaseRun run,
+        string fileName,
+        string label)
+    {
+        Node assignment = FindFirstNode(GetSourceFile(run, fileName), Kind.ExportAssignment)
+            ?? throw new InvalidDataException($"{label} fixture has no export assignment.");
+        Symbol symbol = BinderApi.GetSymbol(assignment)
+            ?? throw new InvalidDataException($"{label} export assignment has no bound symbol.");
+        Symbol? target = run.Checker.AliasSymbolLinks.Get(symbol).AliasTarget;
+        if (target is null ||
+            target.Name() != "unknown" ||
+            (target.Flags() & SymbolFlags.Property) == 0 ||
+            !ReferenceEquals(run.Checker.GetImmediateAliasedSymbol(symbol), target))
+        {
+            throw new InvalidDataException(
+                $"{label} export assignment did not resolve through expression checking to the unknown symbol.");
+        }
+
+        return target;
     }
 
     private static int VerifyExplicitBoundaries(string fixtureRoot)

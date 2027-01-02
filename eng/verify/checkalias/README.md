@@ -16,7 +16,11 @@ chains, missing targets, and cycles, along with alias-link cache identity. The
 fixture also covers exact ambient modules, best-match pattern ambient modules,
 ambient and external-module augmentations, `export =` class/function/variable
 namespaces, internal import-equals, missing node-core failures, and transient
-module-symbol clones for namespace imports.
+module-symbol clones for namespace imports. Missing default and `export =`
+export-assignment expressions verify the upstream checked-expression alias
+fallback through the shared unknown symbol, while a namespace-contained export
+assignment verifies the upstream null immediate-target bail-out. Each new case
+is compared against the real Go checker oracle.
 
 Run it from the repository root:
 

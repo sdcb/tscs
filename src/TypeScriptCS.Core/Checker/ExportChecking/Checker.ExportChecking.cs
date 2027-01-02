@@ -1511,7 +1511,7 @@ internal partial class Checker
         return options.ErasableSyntaxOnly.IsTrue() && !AstApi.IsInJSFile(node);
     }
 
-    private bool IsExportAssignmentContainedByNamespace(Node node)
+    internal bool IsExportAssignmentContainedByNamespace(Node node)
     {
         Node? container = node.Parent;
         if (container is not null && !AstApi.IsSourceFile(container))
