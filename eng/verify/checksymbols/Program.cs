@@ -146,6 +146,7 @@ internal static class Program
         new("alias.blockLocal", "function f() { type A = number; let v: A; }", NodeSelector.Variable),
         new("alias.circular", "type A = A; let v: A;", NodeSelector.Variable),
         new("alias.mutualCircular", "type A = B; type B = A; let v: A;", NodeSelector.Variable),
+        new("alias.unionMetadata", "type A = string | number; let x: A;", NodeSelector.Variable),
         new("interface.basic", "interface I { x: string; } let v: I;", NodeSelector.Variable),
         new("interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", NodeSelector.Variable),
         new("interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", NodeSelector.Variable),
@@ -672,7 +673,6 @@ internal static class Program
         [
             ("let x: Missing.Inner;", NodeSelector.Variable, "qualified entity-name resolution"),
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
-            ("type A = string | number; let x: A;", NodeSelector.Variable, "Bound type-alias metadata"),
             ("interface G<T> {} let x: G;", NodeSelector.Variable, "generic interface type-argument diagnostics"),
             ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
             ("type G<T = string> = T; let x: G;", NodeSelector.Variable, "Default or omitted generic type-argument filling"),

@@ -8,7 +8,8 @@ link, symbol-node, declared-type, type-alias, and type-node link caching, and
 checks that unported paths fail explicitly.
 
 The corpus covers explicit type aliases (forward chains, exported and block
-local aliases, eager generic instantiations, self and mutual circularity),
+local aliases, eager generic instantiations, bound union-alias metadata, self
+and mutual circularity),
 interfaces (non-generic declarations, eager generic references, and type
 argument diagnostics), annotated function and method symbols, interface member
 tables, callable interfaces, overloaded function and method signatures,

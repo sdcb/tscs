@@ -84,6 +84,7 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"alias.blockLocal", "function f() { type A = number; let v: A; }", "variable"},
 	{"alias.circular", "type A = A; let v: A;", "variable"},
 	{"alias.mutualCircular", "type A = B; type B = A; let v: A;", "variable"},
+	{"alias.unionMetadata", "type A = string | number; let x: A;", "variable"},
 	{"interface.basic", "interface I { x: string; } let v: I;", "variable"},
 	{"interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", "variable"},
 	{"interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", "variable"},
