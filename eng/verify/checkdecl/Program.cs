@@ -126,6 +126,7 @@ internal static class Program
         new("initializer.nullToObject", "let x: object = null;"),
         new("initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"),
         new("initializer.unresolvedCall", "let x: string = make();"),
+        new("bindingPattern", "let { x }: any = null;"),
         new("infer.let.string", "let x = \"hello\";"),
         new("infer.const.string", "const x = \"hello\";"),
         new("infer.let.stringEscapes", "let x = \"a\\n\";"),
@@ -663,7 +664,6 @@ internal static class Program
         (string Key, string Source, string ExpectedToken)[] cases =
         [
             ("unannotated.empty", "let x;", "unannotated declaration type inference"),
-            ("bindingPattern", "let { x }: any = null;", "binding-pattern variable declarations"),
             ("conditionalInfer", "let x: string extends infer U ? true : false;", "infer type parameters"),
             ("templateLiteralType", "let x: `a${string}`;", "TemplateLiteralType"),
             ("indexedAccess.deferred", "function f<T, K>(obj: T, key: K) { let x: T[K]; }", "Type flags 'Index'"),

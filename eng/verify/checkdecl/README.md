@@ -25,8 +25,10 @@ parenthesized declarations against Go, and verify distinct cached unique types,
 declaring-symbol identity, and upstream symbol-ID naming. It compares
 symbol types, symbol/type/expression links, assignability cache state,
 strict/loose relation failures, and non-TS2322 diagnostic code, category, UTF-8
-range, formatted message and related information against Go. It also verifies
-that `AutoType`, `AutoArrayType`, and other unported declaration branches throw
+range, formatted message and related information against Go. The original
+`let { x }: any = null;` binding-pattern declaration sample is compared
+positively against Go in strict and loose modes. It also verifies that
+`AutoType`, `AutoArrayType`, and other unported declaration branches throw
 `NotSupportedException`, including inference-context conditional types,
 deferred generic indexed-access relation checks, template-literal type nodes,
 and the retained declaration and grammar boundaries above. The fixture list is
