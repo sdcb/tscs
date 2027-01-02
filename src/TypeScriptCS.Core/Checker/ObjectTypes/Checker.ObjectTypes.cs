@@ -6,13 +6,16 @@
 // Apache-2.0 modifications: translated ordered property enumeration, lazy
 // structured member resolution, apparent-type dispatch, and index signature
 // selection to the existing C# checker models. Class base-type resolution
-// delegates to the shared Checker/ClassChecking implementation so class value
-// and member queries observe the same resolved heritage state. Unported
-// signature, reverse-mapped, and interface heritage branches fail explicitly.
+// delegates to the shared Checker/ClassChecking implementation, while interface
+// base-type resolution follows resolveBaseTypesOfInterface through the shared
+// type-reference symbol resolver. Mapped-type member resolution follows the
+// shared mapped-type services. Unported signature, reverse-mapped, and tuple
+// base-type branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
 using JsNumber = TypeScriptCS.JsNum.Number;
 
@@ -615,51 +618,217 @@ internal partial class Checker
         InterfaceType data = type.AsInterfaceType()!;
         if (!data.BaseTypesResolved)
         {
-            if ((type.ObjectFlags() & ObjectFlags.Tuple) != 0)
+            if (!PushClassTypeResolution(type, ClassTypeResolutionKind.ResolvedBaseTypes))
             {
-                throw new NotSupportedException(
-                    "Tuple base-type resolution requires array type construction.");
+                return data.ResolvedBaseTypes;
             }
 
-            if (type.SymbolValue is not { } symbol ||
-                (symbol.Flags() & SymbolFlags.Interface) == 0)
+            try
             {
-                throw new InvalidOperationException("Unhandled case in getBaseTypes.");
-            }
-
-            Node[]? declarations = symbol.Declarations();
-            if (declarations is not null)
-            {
-                for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+                if ((type.ObjectFlags() & ObjectFlags.Tuple) != 0)
                 {
-                    if (declarations[declarationIndex] is not InterfaceDeclaration declaration)
-                    {
-                        continue;
-                    }
+                    throw new NotSupportedException(
+                        "Tuple base-type resolution requires array type construction.");
+                }
 
-                    Node[]? clauses = declaration.HeritageClauses?.Nodes;
-                    if (clauses is not null)
+                Symbol? symbol = type.SymbolValue;
+                if (symbol is null || (symbol.Flags() & SymbolFlags.Interface) == 0)
+                {
+                    throw new InvalidOperationException("Unhandled case in getBaseTypes.");
+                }
+
+                ResolveBaseTypesOfInterface(type);
+                if (!PopClassTypeResolution() && symbol.Declarations() is { } declarations)
+                {
+                    for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
                     {
-                        for (int clauseIndex = 0; clauseIndex < clauses.Length; clauseIndex++)
+                        Node declaration = declarations[declarationIndex];
+                        if (AstApi.IsClassDeclaration(declaration) ||
+                            AstApi.IsInterfaceDeclaration(declaration))
                         {
-                            if (clauses[clauseIndex] is HeritageClause clause &&
-                                clause.Token == Kind.ExtendsKeyword &&
-                                clause.Types?.Nodes is { Length: > 0 })
-                            {
-                                throw new NotSupportedException(
-                                    "Interface extends-clause resolution requires TypeReference symbol resolution.");
-                            }
+                            ReportCircularBaseTypeForObjectTypes(declaration, type);
                         }
                     }
                 }
             }
+            catch
+            {
+                PopClassTypeResolutionAfterFailure(type, ClassTypeResolutionKind.ResolvedBaseTypes);
+                throw;
+            }
 
-            data.ResolvedBaseTypes = null;
             type.ObjectFlagsValue &= ~ObjectFlags.MembersResolved;
             data.BaseTypesResolved = true;
         }
 
         return data.ResolvedBaseTypes;
+    }
+
+    /// <summary>Ports upstream <c>resolveBaseTypesOfInterface</c>.</summary>
+    private void ResolveBaseTypesOfInterface(Type type)
+    {
+        InterfaceType data = type.AsInterfaceType()!;
+        Node[]? declarations = type.SymbolValue?.Declarations();
+        if (declarations is null)
+        {
+            return;
+        }
+
+        for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+        {
+            Node declaration = declarations[declarationIndex];
+            if (!AstApi.IsInterfaceDeclaration(declaration))
+            {
+                continue;
+            }
+
+            foreach (Node node in GetExtendsHeritageClauseElementsForObjectTypes(declaration))
+            {
+                Type baseType = GetReducedType(GetTypeFromTypeNode(node));
+                if (IsErrorType(baseType))
+                {
+                    continue;
+                }
+
+                if (IsValidBaseTypeForObjectTypes(baseType))
+                {
+                    if (!ReferenceEquals(type, baseType) &&
+                        !HasBaseTypeForObjectTypes(baseType, type))
+                    {
+                        data.ResolvedBaseTypes = data.ResolvedBaseTypes is null
+                            ? [baseType]
+                            : [.. data.ResolvedBaseTypes, baseType];
+                    }
+                    else
+                    {
+                        ReportCircularBaseTypeForObjectTypes(declaration, type);
+                    }
+                }
+                else
+                {
+                    _ = Error(
+                        node,
+                        DiagnosticMessages.AnInterfaceCanOnlyExtendAnObjectTypeOrIntersectionOfObjectTypesWithStaticallyKnownMembers);
+                }
+            }
+        }
+    }
+
+    /// <summary>Returns the elements of the first extends heritage clause, matching upstream.</summary>
+    private static List<Node> GetExtendsHeritageClauseElementsForObjectTypes(Node node)
+    {
+        if (node is not InterfaceDeclaration declaration ||
+            declaration.HeritageClauses?.Nodes is not { } clauses)
+        {
+            return [];
+        }
+
+        for (int index = 0; index < clauses.Length; index++)
+        {
+            if (clauses[index] is HeritageClause clause && clause.Token == Kind.ExtendsKeyword)
+            {
+                return clause.Types?.Nodes is { } elements ? [.. elements] : [];
+            }
+        }
+
+        return [];
+    }
+
+    /// <summary>Ports upstream <c>isValidBaseType</c>.</summary>
+    private bool IsValidBaseTypeForObjectTypes(Type type)
+    {
+        if ((type.Flags() & TypeFlags.TypeParameter) != 0)
+        {
+            Type? constraint = GetBaseConstraintOfType(type);
+            if (constraint is not null)
+            {
+                return IsValidBaseTypeForObjectTypes(constraint);
+            }
+        }
+
+        if ((type.Flags() & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Any)) != 0 &&
+            !IsGenericMappedTypeFromMappedTypes(type))
+        {
+            return true;
+        }
+
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (!IsValidBaseTypeForObjectTypes(types[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>reportCircularBaseType</c> for the object-type resolver.</summary>
+    private void ReportCircularBaseTypeForObjectTypes(Node node, Type type)
+    {
+        _ = Error(
+            node,
+            DiagnosticMessages.Type0RecursivelyReferencesItselfAsABaseType,
+            TypeToStringEx(type, null, TypeFormatFlags.WriteArrayAsGenericType, null));
+    }
+
+    /// <summary>Ports upstream <c>hasBaseType</c> for interface resolution.</summary>
+    private bool HasBaseTypeForObjectTypes(Type type, Type checkBase)
+    {
+        var visited = new HashSet<Type>(ReferenceEqualityComparer.Instance);
+        bool Check(Type current)
+        {
+            if ((current.ObjectFlags() & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) != 0)
+            {
+                Type target = GetTargetType(current);
+                if (ReferenceEquals(target, checkBase))
+                {
+                    return true;
+                }
+
+                Type[]? baseTypes = GetBaseTypes(target);
+                if ((baseTypes is null || baseTypes.Length < 2 || visited.Add(target)) &&
+                    SomeBaseType(baseTypes, Check))
+                {
+                    return true;
+                }
+
+                return false;
+            }
+
+            if ((current.Flags() & TypeFlags.Intersection) != 0)
+            {
+                return visited.Add(current) && SomeBaseType(current.Types(), Check);
+            }
+
+            return false;
+        }
+
+        return Check(type);
+    }
+
+    private static bool SomeBaseType(Type[]? types, Func<Type, bool> predicate)
+    {
+        if (types is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < types.Length; index++)
+        {
+            if (predicate(types[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Adds inherited members that do not shadow a base value member.</summary>

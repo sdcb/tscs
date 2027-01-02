@@ -42,10 +42,42 @@ compare 185 observations covering:
 - aliased value/type meanings and type-only alias exclusion through the shared
   alias-resolution slice.
 
-Every boolean emitted by the C# transcript is asserted to be true before the
-comparison, so a shared setup mistake cannot silently pass as two `false`
-values. The Go oracle runs in a temporary directory with `GOTOOLCHAIN=go1.27.4`,
-`GOWORK=off`, and `GOPROXY=off`; the upstream tree is never modified.
+The verifier also parses and binds 16 real TypeScript fixtures and compares 324
+additional observations for the interface `extends` path: the real
+`TypeReference` symbol resolver, base ordering, generic and `this` type
+arguments, qualified names, alias intersections, unconstrained type
+parameters, invalid alias-to-primitive bases, missing names, self and indirect
+cycles, diamonds, merged declarations, class bases, strict-null arguments,
+inherited property tables, repeated-call identity, base-type cache flags, and
+UTF-8 diagnostic positions and message payloads. Without corpus arguments the
+run compares 466 observations total.
+
+Vue and Hono corpus roots can be supplied with `--vue-root`/`--hono-root` or
+`TSCS_OBJECT_VUE_ROOT`/`TSCS_OBJECT_HONO_ROOT` (with `TSCS_COMPUTED_*` accepted
+as fallback environment names). Each parsed interface declaration with an
+extends clause is discovered from real bound symbols; merged declarations are
+deduplicated by symbol identity. On the locked corpora the verifier compares 56
+of 74 Vue candidates and 54 of 68 Hono candidates, producing 28,014 total
+observations. The remaining 18 Vue and 14 Hono candidates are explicitly
+skipped because their imported base aliases need `Checker.AttachProgramGraph`,
+which is outside this slice; skips are reported separately and never counted
+as passes.
+
+For nested intersection constituents, the type transcript masks only the
+`MembersResolved` cache bit because the adjacent `Relations.GetReducedType`
+slice does not yet run upstream property-never probing. Top-level object flags
+and all base type, symbol, argument, order, identity, property, and diagnostic
+observations remain exact. Primitive keyword bases such as `extends string`
+hit a separate `NameResolution` diagnostic gap; the curated invalid-base case
+uses a same-file alias to a primitive so it exercises this slice's validity
+check and diagnostic directly.
+
+Every boolean in the original synthetic transcript is asserted to be true
+before comparison, so a shared setup mistake cannot silently pass as two
+`false` values. The real-source interface transcript compares exact `true` and
+`false` values, including positive identity and cache assertions. The Go oracle
+runs in a temporary directory with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
+`GOPROXY=off`; the upstream tree is never modified.
 
 The verifier runs against the merged mainline checker slices and confirms that
 the object-type partial members share their real implementations without
@@ -57,4 +89,13 @@ Run from the repository root with serialized MSBuild and no node reuse:
 dotnet build src/TypeScriptCS.Core/TypeScriptCS.Core.csproj -c Release -m:1 -nr:false
 dotnet build eng/verify/checkobject/CheckObjectVerifier.csproj -c Release -m:1 -nr:false
 dotnet exec eng/verify/checkobject/bin/Release/net11.0/CheckObjectVerifier.dll --upstream .reference/TypeScript/tsc/internal
+```
+
+Include the locked corpora in the same differential process with:
+
+```powershell
+dotnet exec eng/verify/checkobject/bin/Release/net11.0/CheckObjectVerifier.dll `
+  --upstream .reference/TypeScript/tsc/internal `
+  --vue-root <vue-root> `
+  --hono-root <hono-root>
 ```

@@ -3,16 +3,24 @@
 // types.go, utilities.go, and mapper.go.
 // Apache-2.0 modifications: offline oracle hook compiled into a temporary
 // overlay of the pinned Go checker package to exercise the production object
-// member resolution and property/index query paths.
+// member resolution and property/index query paths, and to bind real source
+// files for interface extends-clause base-type comparison.
 
 package checker
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/binder"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
+	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 func oracleObjectBool(value bool) string {
@@ -684,5 +692,332 @@ func RunTSCObjectOracle() []string {
 	emit("base.class.membersCleared", oracleObjectBool(bareClassType.objectFlags&ObjectFlagsMembersResolved == 0))
 	emit("base.class.repeatNoBases", oracleObjectBool(c.getBaseTypes(bareClassType) == nil))
 
+	lines = append(lines, runTSCObjectInterfaceOracle()...)
+	return lines
+}
+
+type objectInterfaceRequest struct {
+	Key              string
+	Source           string
+	DeclarationIndex int
+	Strict           bool
+	IsTsx            bool
+}
+
+type objectInterfaceOracleProgram struct {
+	Program
+	options *core.CompilerOptions
+}
+
+func (p *objectInterfaceOracleProgram) GetEmitModuleFormatOfFile(ast.HasFileName) core.ModuleKind {
+	return core.ModuleKindESNext
+}
+
+func (p *objectInterfaceOracleProgram) GetSourceFileMetaData(tspath.PathKey) ast.SourceFileMetaData {
+	return ast.SourceFileMetaData{}
+}
+
+func (p *objectInterfaceOracleProgram) Options() *core.CompilerOptions {
+	return p.options
+}
+
+func objectInterfaceNormalizeName(name string) string {
+	if len(name) >= 2 && name[0] == 0xFE && name[1] == '@' {
+		payload := name[2:]
+		separator := strings.LastIndexByte(payload, '@')
+		if separator > 0 && separator+1 < len(payload) {
+			numeric := true
+			for index := separator + 1; index < len(payload); index++ {
+				if payload[index] < '0' || payload[index] > '9' {
+					numeric = false
+					break
+				}
+			}
+			if numeric {
+				payload = payload[:separator]
+			}
+		}
+		return "<unique:" + payload + ">"
+	}
+	return name
+}
+
+func objectInterfaceHex(value string) string {
+	return fmt.Sprintf("%x", []byte(value))
+}
+
+func objectInterfaceFormatDiagnostic(d *ast.Diagnostic, parent *ast.Diagnostic) string {
+	args := ""
+	if values := d.MessageArgs(); len(values) > 0 {
+		args = strings.Join(values, "\x1f")
+	}
+	related := "-"
+	if parent == nil {
+		related = fmt.Sprintf("%d", len(d.RelatedInformation()))
+	}
+	fileFlag := 0
+	if d.File() != nil {
+		fileFlag = 1
+	}
+	return fmt.Sprintf(
+		"file=%d;pos=%d;end=%d;code=%d;category=%d;key=%s;args=%s;related=%s",
+		fileFlag,
+		d.Pos(),
+		d.End(),
+		int64(d.Code()),
+		int(d.Category()),
+		base64.StdEncoding.EncodeToString([]byte(string(d.MessageKey()))),
+		base64.StdEncoding.EncodeToString([]byte(args)),
+		related,
+	)
+}
+
+func newObjectSourceOracleChecker(strictNullChecks bool, file *ast.SourceFile) *Checker {
+	options := &core.CompilerOptions{}
+	c := &Checker{
+		strictNullChecks:           strictNullChecks,
+		exactOptionalPropertyTypes: false,
+		noImplicitAny:              false,
+		useUnknownInCatchVariables: false,
+		languageVersion:            core.ScriptTargetESNext,
+		moduleKind:                 core.ModuleKindESNext,
+		program:                    &objectInterfaceOracleProgram{options: options},
+		compilerOptions:            options,
+	}
+	c.getGlobalPromiseType = func() *Type { return nil }
+	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
+	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalAwaitedSymbolOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalNaNSymbolOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalESSymbolConstructorSymbolOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalESSymbolConstructorTypeSymbolOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalPromiseConstructorSymbolOrNil = func() *ast.Symbol { return nil }
+	c.getGlobalNoInferSymbolOrNil = func() *ast.Symbol { return nil }
+	initializeObjectPrimitiveOracle(c)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.stringMappingTypes = make(map[StringMappingKey]*Type)
+	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
+	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.errorTypes = make(map[CacheHashKey]*Type)
+	c.unresolvedSymbols = make(map[string]*ast.Symbol)
+	c.globals = ast.NewSymbolTable()
+	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
+	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
+	c.initializeClosures()
+	c.compareSymbols = c.compareSymbolsWorker
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
+	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
+	c.memberLayoutCache = make(map[CacheHashKey]*MemberLayout)
+	c.patternForType = make(map[*Type]*ast.Node)
+	empty := oracleNewResolvedObject(c)
+	c.emptyObjectType = empty
+	c.globalObjectType = oracleNewResolvedObject(c)
+	c.globalFunctionType = oracleNewResolvedObject(c)
+	c.globalCallableFunctionType = oracleNewResolvedObject(c)
+	c.globalNewableFunctionType = oracleNewResolvedObject(c)
+	c.globalStringType = oracleNewResolvedObject(c)
+	c.globalNumberType = oracleNewResolvedObject(c)
+	globalBigIntType := oracleNewResolvedObject(c)
+	globalESSymbolType := oracleNewResolvedObject(c)
+	c.globalBooleanType = oracleNewResolvedObject(c)
+	c.getGlobalBigIntType = func() *Type { return globalBigIntType }
+	c.getGlobalESSymbolType = func() *Type { return globalESSymbolType }
+	c.anyBaseTypeIndexInfo = NewIndexInfo(c.unknownType, c.anyType, false, nil)
+	c.resolveName = c.createNameResolver().Resolve
+	c.resolveNameForSymbolSuggestion = c.createNameResolverForSuggestion().Resolve
+	if file != nil && !ast.IsExternalOrCommonJSModule(file) && file.Locals != nil {
+		for _, symbol := range file.Locals.All() {
+			c.mergeGlobalSymbol(symbol)
+		}
+	}
+	return c
+}
+
+func objectInterfaceParseAndBind(source string, isTsx bool) *ast.SourceFile {
+	fileName := tspath.RootedFilePathFromNormalized("/oracle/interface.ts")
+	scriptKind := core.ScriptKindTS
+	if isTsx {
+		fileName = tspath.RootedFilePathFromNormalized("/oracle/interface.tsx")
+		scriptKind = core.ScriptKindTSX
+	}
+	file := parser.ParseSourceFile(ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}, source, scriptKind)
+	if diagnostics := file.Diagnostics(); len(diagnostics) != 0 {
+		panic(fmt.Sprintf("object oracle source has %d parse diagnostics", len(diagnostics)))
+	}
+	binder.BindSourceFile(file)
+	return file
+}
+
+func objectInterfaceCandidates(file *ast.SourceFile) []*ast.Node {
+	var candidates []*ast.Node
+	seen := make(map[*ast.Symbol]bool)
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == ast.KindInterfaceDeclaration && len(ast.GetExtendsHeritageClauseElements(node)) != 0 {
+			if symbol := node.Symbol(); symbol != nil && !seen[symbol] {
+				seen[symbol] = true
+				candidates = append(candidates, node)
+			}
+		}
+		return node.ForEachChild(visit)
+	}
+	file.AsNode().ForEachChild(visit)
+	return candidates
+}
+
+func objectInterfaceDescribeType(c *Checker, t *Type, depth int) string {
+	if t == nil {
+		return "<nil>"
+	}
+	var builder strings.Builder
+	objectFlags := uint32(t.objectFlags)
+	if depth < 2 {
+		objectFlags &^= uint32(ObjectFlagsMembersResolved)
+	}
+	fmt.Fprintf(&builder, "kind=%d;flags=%d;objectFlags=%d", uint8(t.kind), uint32(t.flags), objectFlags)
+	if symbol := t.Symbol(); symbol == nil {
+		builder.WriteString(";symbol=<nil>")
+	} else {
+		builder.WriteString(";symbol=")
+		builder.WriteString(objectInterfaceHex(objectInterfaceNormalizeName(symbol.Name())))
+	}
+	if t.objectFlags&ObjectFlagsReference != 0 {
+		if target := t.Target(); target != nil && target != t {
+			targetObjectFlags := uint32(target.objectFlags)
+			if depth < 2 {
+				targetObjectFlags &^= uint32(ObjectFlagsMembersResolved)
+			}
+			fmt.Fprintf(&builder, ";targetKind=%d;targetFlags=%d;targetObjectFlags=%d", uint8(target.kind), uint32(target.flags), targetObjectFlags)
+			builder.WriteString(";targetSymbol=")
+			if targetSymbol := target.Symbol(); targetSymbol == nil {
+				builder.WriteString("<nil>")
+			} else {
+				builder.WriteString(objectInterfaceHex(objectInterfaceNormalizeName(targetSymbol.Name())))
+			}
+		}
+	}
+	var typeArguments []*Type
+	if t.objectFlags&ObjectFlagsReference != 0 {
+		typeArguments = c.getTypeArguments(t)
+	}
+	fmt.Fprintf(&builder, ";args=%d", len(typeArguments))
+	if depth > 0 {
+		for index, argument := range typeArguments {
+			fmt.Fprintf(&builder, ";arg%d=%s", index, objectInterfaceDescribeType(c, argument, depth-1))
+		}
+	}
+	if t.flags&TypeFlagsUnionOrIntersection != 0 {
+		types := t.Types()
+		fmt.Fprintf(&builder, ";constituents=%d", len(types))
+		if depth > 0 {
+			for index, constituent := range types {
+				fmt.Fprintf(&builder, ";c%d=%s", index, objectInterfaceDescribeType(c, constituent, depth-1))
+			}
+		}
+	}
+	return builder.String()
+}
+
+func runObjectInterfaceObservation(request objectInterfaceRequest) []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s.%s\t%v", request.Key, key, value))
+	}
+	file := objectInterfaceParseAndBind(request.Source, request.IsTsx)
+	c := newObjectSourceOracleChecker(request.Strict, file)
+	candidates := objectInterfaceCandidates(file)
+	if request.DeclarationIndex < 0 || request.DeclarationIndex >= len(candidates) {
+		panic(fmt.Sprintf("interface declaration index %d not found in %s", request.DeclarationIndex, request.Key))
+	}
+	declaration := candidates[request.DeclarationIndex]
+	symbol := declaration.Symbol()
+	declared := c.getDeclaredTypeOfSymbol(symbol)
+	data := declared.AsInterfaceType()
+	emit("name", objectInterfaceHex(objectInterfaceNormalizeName(symbol.Name())))
+	emit("before.baseTypesResolved", oracleObjectBool(data.baseTypesResolved))
+	emit("before.reference", oracleObjectBool(declared.objectFlags&ObjectFlagsReference != 0))
+	emit("before.membersResolved", oracleObjectBool(declared.objectFlags&ObjectFlagsMembersResolved != 0))
+	baseTypes := c.getBaseTypes(declared)
+	emit("bases.null", oracleObjectBool(baseTypes == nil))
+	emit("bases.count", len(baseTypes))
+	emit("after.baseTypesResolved", oracleObjectBool(data.baseTypesResolved))
+	emit("after.membersResolved", oracleObjectBool(declared.objectFlags&ObjectFlagsMembersResolved != 0))
+	for index, baseType := range baseTypes {
+		emit(fmt.Sprintf("base.%d", index), objectInterfaceDescribeType(c, baseType, 2))
+	}
+	heritage := ast.GetExtendsHeritageClauseElements(declaration)
+	emit("heritage.count", len(heritage))
+	for index, element := range heritage {
+		heredityType := c.getTypeFromTypeNode(element)
+		matchedBase := -1
+		for baseIndex, baseType := range baseTypes {
+			if baseType == heredityType {
+				matchedBase = baseIndex
+				break
+			}
+		}
+		item := fmt.Sprintf("heritage.%d", index)
+		emit(item+".type", objectInterfaceDescribeType(c, heredityType, 2))
+		emit(item+".baseIndex", matchedBase)
+	}
+	repeated := c.getBaseTypes(declared)
+	emit("repeat.count", len(repeated))
+	count := len(baseTypes)
+	if len(repeated) < count {
+		count = len(repeated)
+	}
+	for index := 0; index < count; index++ {
+		emit(fmt.Sprintf("repeat.%d.sameIdentity", index), oracleObjectBool(baseTypes[index] == repeated[index]))
+	}
+	properties := c.getPropertiesOfType(declared)
+	emit("properties.null", oracleObjectBool(properties == nil))
+	emit("properties.count", len(properties))
+	for index, property := range properties {
+		item := fmt.Sprintf("properties.%d", index)
+		emit(item+".name", objectInterfaceHex(objectInterfaceNormalizeName(property.Name())))
+		emit(item+".flags", uint32(property.Flags()))
+		emit(item+".checkFlags", uint32(property.CheckFlags()))
+	}
+	diagnostics := c.diagnostics.GetDiagnostics()
+	emit("diagnostics.count", len(diagnostics))
+	for index, diagnostic := range diagnostics {
+		emit(fmt.Sprintf("diagnostics.%d", index), objectInterfaceFormatDiagnostic(diagnostic, nil))
+	}
+	return lines
+}
+
+func runTSCObjectInterfaceOracle() []string {
+	requestsPath := os.Getenv("TSCS_OBJECT_REQUESTS")
+	if requestsPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(requestsPath)
+	if err != nil {
+		panic(err)
+	}
+	var requests []objectInterfaceRequest
+	if err := json.Unmarshal(data, &requests); err != nil {
+		panic(err)
+	}
+	var lines []string
+	for _, request := range requests {
+		lines = append(lines, runObjectInterfaceObservation(request)...)
+	}
 	return lines
 }

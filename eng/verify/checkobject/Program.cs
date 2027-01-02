@@ -4,19 +4,48 @@
 // Apache-2.0 modifications: offline differential verifier for object member
 // storage, lazy reference layouts, inherited and instantiated members, union
 // and intersection properties, index signatures, apparent types including
-// mapped types, and global Object/Function member augmentation.
+// mapped types, global Object/Function member augmentation, real parser/binder
+// interface extends-clause base-type resolution, and Vue/Hono corpus comparisons.
 
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
+using TypeScriptCS.Core;
+using TypeScriptCS.TsPath;
 using Type = TypeScriptCS.Checker.Type;
+using AstApi = TypeScriptCS.Ast.Ast;
+using Diagnostic = TypeScriptCS.Ast.Diagnostic;
+using InternalParser = TypeScriptCS.Parser.Parser;
+using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 
 namespace CheckObjectVerifier;
 
 internal static class Program
 {
+    private sealed record InterfaceRequest(
+        string Key,
+        string Source,
+        int DeclarationIndex,
+        bool Strict,
+        bool IsTsx = false);
+
+    private sealed class CorpusReport
+    {
+        internal string Label = string.Empty;
+        internal string Root = string.Empty;
+        internal int Files;
+        internal int Parsed;
+        internal int Candidates;
+        internal int Compared;
+        internal int Skipped;
+        internal readonly SortedDictionary<string, int> SkipReasons = new(StringComparer.Ordinal);
+        internal readonly List<string> ComparedSamples = new();
+    }
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -24,14 +53,45 @@ internal static class Program
             Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             string upstreamInternal = ResolveUpstreamInternal(args);
             List<string> expected = BuildExpected();
-            List<string> actual = await RunGoOracleAsync(upstreamInternal);
+            var requests = new List<InterfaceRequest>();
+            AddCuratedInterfaceRequests(expected, requests);
+            var corpusReports = new List<CorpusReport>();
+            string? vueRoot = GetOptionValue(args, "--vue-root") ??
+                NullIfEmpty(Environment.GetEnvironmentVariable("TSCS_OBJECT_VUE_ROOT")) ??
+                NullIfEmpty(Environment.GetEnvironmentVariable("TSCS_COMPUTED_VUE_ROOT"));
+            string? honoRoot = GetOptionValue(args, "--hono-root") ??
+                NullIfEmpty(Environment.GetEnvironmentVariable("TSCS_OBJECT_HONO_ROOT")) ??
+                NullIfEmpty(Environment.GetEnvironmentVariable("TSCS_COMPUTED_HONO_ROOT"));
+            if (vueRoot is not null)
+            {
+                AddCorpusInterfaceRequests("vue", vueRoot, expected, requests, corpusReports);
+            }
+
+            if (honoRoot is not null)
+            {
+                AddCorpusInterfaceRequests("hono", honoRoot, expected, requests, corpusReports);
+            }
+
+            List<string> actual = await RunGoOracleAsync(upstreamInternal, requests);
             Compare(expected, actual);
 
             Console.WriteLine(
                 $"PASS check object: {expected.Count} differential observations cover ordered members, " +
                 "lazy generic references, inherited and instantiated symbols, union/intersection properties, " +
                 "index selection and merging, apparent types including mapped generic resolution and " +
-                "modifier inheritance, signatures, and Object/Function augmentation.");
+                "modifier inheritance, signatures, Object/Function augmentation, and interface " +
+                "extends-clause symbol/base-type resolution.");
+            foreach (CorpusReport report in corpusReports)
+            {
+                Console.WriteLine(
+                    $"CORPUS {report.Label}: files={report.Files} parsed={report.Parsed} " +
+                    $"candidates={report.Candidates} compared={report.Compared} skipped={report.Skipped}");
+                foreach ((string reason, int count) in report.SkipReasons)
+                {
+                    Console.WriteLine($"  skipped {count}: {reason}");
+                }
+            }
+
             return 0;
         }
         catch (Exception exception) when (
@@ -804,6 +864,594 @@ internal static class Program
         return lines;
     }
 
+    private sealed record InterfaceFixture(
+        string Key,
+        string Source,
+        int DeclarationIndex = 0,
+        bool Strict = true,
+        bool IsTsx = false);
+
+    private static void AddCuratedInterfaceRequests(
+        List<string> expected,
+        List<InterfaceRequest> requests)
+    {
+        InterfaceFixture[] fixtures =
+        [
+            new(
+                "iface.extends.basic",
+                "interface Base { a: string; } interface Derived extends Base { b: number; }"),
+            new(
+                "iface.extends.multipleOrder",
+                "interface A { a: string; } interface B { b: number; } interface C extends B, A { c: boolean; }"),
+            new(
+                "iface.extends.genericReference",
+                "interface Box<T> { value: T; } interface StringBox extends Box<string> {}"),
+            new(
+                "iface.extends.genericThis",
+                "interface SelfBox<T> { self: this; value: T; } interface NumericBox extends SelfBox<number> {}"),
+            new(
+                "iface.extends.qualifiedReference",
+                "namespace N { export interface Base { x: string; } } interface Derived extends N.Base {}"),
+            new(
+                "iface.extends.typeAliasIntersection",
+                "interface A { a: string; } interface B { b: number; } type AB = A & B; interface C extends AB {}"),
+            new(
+                "iface.extends.typeParameter",
+                "interface Derived<T> extends T {}"),
+            new(
+                "iface.extends.invalidPrimitive",
+                "type Primitive = string; interface Invalid extends Primitive {}"),
+            new(
+                "iface.extends.missing",
+                "interface Missing extends MissingBase {}"),
+            new(
+                "iface.extends.selfCycle",
+                "interface Loop extends Loop {}"),
+            new(
+                "iface.extends.indirectCycle",
+                "interface A extends B {} interface B extends A {}"),
+            new(
+                "iface.extends.diamond",
+                "interface Root { r: string; } interface Left extends Root {} interface Right extends Root {} interface Bottom extends Left, Right {}",
+                DeclarationIndex: 2),
+            new(
+                "iface.extends.merged",
+                "interface Base { x: string; } interface M { a: number; } interface M extends Base { b: boolean; }"),
+            new(
+                "iface.extends.classBase",
+                "declare class Base { x: string; } interface Derived extends Base {}"),
+            new(
+                "iface.extends.strictNullArgument.off",
+                "interface Box<T> {} interface Derived extends Box<string | null> {}",
+                Strict: false),
+            new(
+                "iface.extends.strictNullArgument.on",
+                "interface Box<T> {} interface Derived extends Box<string | null> {}",
+                Strict: true),
+        ];
+
+        foreach (InterfaceFixture fixture in fixtures)
+        {
+            var request = new InterfaceRequest(
+                fixture.Key,
+                fixture.Source,
+                fixture.DeclarationIndex,
+                fixture.Strict,
+                fixture.IsTsx);
+            try
+            {
+                expected.AddRange(RunInterfaceObservation(request));
+            }
+            catch (Exception exception) when (exception is not InvalidDataException)
+            {
+                throw new InvalidOperationException(
+                    $"C# interface fixture '{fixture.Key}' failed: {exception.Message}",
+                    exception);
+            }
+            requests.Add(request);
+        }
+    }
+
+    private static List<string> RunInterfaceObservation(InterfaceRequest request)
+    {
+        var lines = new List<string>();
+        void Emit(string key, object? value)
+        {
+            string text = value switch
+            {
+                bool boolean => boolean ? "true" : "false",
+                IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+                _ => value?.ToString() ?? "<nil>",
+            };
+            lines.Add(request.Key + "." + key + "\t" + text);
+        }
+
+        SourceFile file = ParseAndBindSource(request.Source, request.IsTsx);
+        Checker checker = NewSourceOracleChecker(request.Strict, file);
+        List<(Node Node, Symbol Symbol)> candidates = CollectInterfaceCandidates(file);
+        if ((uint)request.DeclarationIndex >= (uint)candidates.Count)
+        {
+            throw new InvalidDataException(
+                $"Interface declaration index {request.DeclarationIndex.ToString(CultureInfo.InvariantCulture)} " +
+                $"was not found in '{request.Key}'.");
+        }
+
+        (Node declaration, Symbol symbol) = candidates[request.DeclarationIndex];
+        Type declared = checker.GetDeclaredTypeOfSymbol(symbol);
+        InterfaceType data = declared.AsInterfaceType()
+            ?? throw new InvalidCastException("Declared interface symbol did not produce an interface type.");
+        Emit("name", Hex(NormalizeName(symbol.Name())));
+        Emit("before.baseTypesResolved", data.BaseTypesResolved);
+        Emit("before.reference", (declared.ObjectFlags() & ObjectFlags.Reference) != 0);
+        Emit("before.membersResolved", (declared.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+
+        Type[]? baseTypes = checker.GetBaseTypes(declared);
+        Emit("bases.null", baseTypes is null);
+        Emit("bases.count", baseTypes?.Length ?? 0);
+        Emit("after.baseTypesResolved", data.BaseTypesResolved);
+        Emit("after.membersResolved", (declared.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+        if (baseTypes is not null)
+        {
+            for (int index = 0; index < baseTypes.Length; index++)
+            {
+                Emit(
+                    "base." + index.ToString(CultureInfo.InvariantCulture),
+                    DescribeSourceType(checker, baseTypes[index], depth: 2));
+            }
+        }
+
+        List<Node> heritage = GetExtendsElements(declaration);
+        Emit("heritage.count", heritage.Count);
+        for (int index = 0; index < heritage.Count; index++)
+        {
+            Type heritageType = checker.GetTypeFromTypeNode(heritage[index]);
+            int matchedBase = -1;
+            if (baseTypes is not null)
+            {
+                for (int baseIndex = 0; baseIndex < baseTypes.Length; baseIndex++)
+                {
+                    if (ReferenceEquals(baseTypes[baseIndex], heritageType))
+                    {
+                        matchedBase = baseIndex;
+                        break;
+                    }
+                }
+            }
+
+            string item = "heritage." + index.ToString(CultureInfo.InvariantCulture);
+            Emit(item + ".type", DescribeSourceType(checker, heritageType, depth: 2));
+            Emit(item + ".baseIndex", matchedBase);
+        }
+
+        Type[]? repeated = checker.GetBaseTypes(declared);
+        Emit("repeat.count", repeated?.Length ?? 0);
+        if (baseTypes is not null && repeated is not null)
+        {
+            int count = Math.Min(baseTypes.Length, repeated.Length);
+            for (int index = 0; index < count; index++)
+            {
+                Emit(
+                    "repeat." + index.ToString(CultureInfo.InvariantCulture) + ".sameIdentity",
+                    ReferenceEquals(baseTypes[index], repeated[index]));
+            }
+        }
+
+        Symbol[]? properties = checker.GetPropertiesOfType(declared);
+        Emit("properties.null", properties is null);
+        Emit("properties.count", properties?.Length ?? 0);
+        if (properties is not null)
+        {
+            for (int index = 0; index < properties.Length; index++)
+            {
+                Symbol property = properties[index];
+                string item = "properties." + index.ToString(CultureInfo.InvariantCulture);
+                Emit(item + ".name", Hex(NormalizeName(property.Name())));
+                Emit(item + ".flags", (uint)property.Flags());
+                Emit(item + ".checkFlags", (uint)property.CheckFlags());
+            }
+        }
+
+        Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+        Emit("diagnostics.count", diagnostics.Length);
+        for (int index = 0; index < diagnostics.Length; index++)
+        {
+            Emit(
+                "diagnostics." + index.ToString(CultureInfo.InvariantCulture),
+                FormatDiagnostic(diagnostics[index], null));
+        }
+
+        return lines;
+    }
+
+    private static Checker NewSourceOracleChecker(bool strictNullChecks, SourceFile file)
+    {
+        var checker = new Checker
+        {
+            StrictNullChecks = strictNullChecks,
+            ExactOptionalPropertyTypes = false,
+            NoImplicitAny = false,
+            UseUnknownInCatchVariables = false,
+            LanguageVersion = ScriptTarget.ESNext,
+            CompilerOptions = new CompilerOptions(),
+        };
+        checker.InitializePrimitiveTypes();
+        checker.InitializeExpressionTypes();
+        checker.InitializeObjectLiteralTypes();
+        Type empty = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(empty, null, null, null, null);
+        checker.EmptyObjectType = empty;
+        checker.GlobalObjectType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalFunctionType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalCallableFunctionType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalNewableFunctionType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalStringType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalNumberType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalBigIntType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalBooleanType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.GlobalESSymbolType = checker.NewAnonymousType(null, null, null, null, null);
+        checker.AnyBaseTypeIndexInfo = IndexInfo.NewIndexInfo(
+            checker.UnknownType!,
+            checker.AnyType!,
+            isReadonly: false,
+            declaration: null);
+        if (!AstApi.IsExternalOrCommonJSModule(file) && file.Locals is not null)
+        {
+            foreach ((_, Symbol? symbol) in file.Locals.All())
+            {
+                if (symbol is not null)
+                {
+                    checker.MergeGlobalSymbol(symbol);
+                }
+            }
+        }
+
+        return checker;
+    }
+
+    private static SourceFile ParseAndBindSource(string source, bool isTsx)
+    {
+        SourceFile file = ParseSource(source, isTsx);
+        if (file.Diagnostics() is { Length: > 0 } diagnostics)
+        {
+            throw new InvalidDataException(
+                $"Source produced {diagnostics.Length.ToString(CultureInfo.InvariantCulture)} parse diagnostics.");
+        }
+
+        Binder.BindSourceFile(file);
+        return file;
+    }
+
+    private static SourceFile ParseSource(string source, bool isTsx)
+    {
+        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized(
+            isTsx ? "/oracle/interface.tsx" : "/oracle/interface.ts");
+        var options = new SourceFileParseOptions
+        {
+            FileName = filePath,
+            PathKey = CaseSensitivity.CaseSensitive.PathKey(filePath.AsPath()),
+        };
+        return InternalParser.ParseSourceFile(
+            options,
+            source,
+            isTsx ? ScriptKind.TSX : ScriptKind.TS);
+    }
+
+    private static List<(Node Node, Symbol Symbol)> CollectInterfaceCandidates(SourceFile file)
+    {
+        var candidates = new List<(Node Node, Symbol Symbol)>();
+        var seen = new HashSet<Symbol>(ReferenceEqualityComparer.Instance);
+        void Visit(Node node)
+        {
+            if (node.Kind == Kind.InterfaceDeclaration &&
+                GetExtendsElements(node).Count != 0 &&
+                NodeAccessors.DeclarationData(node)?.Symbol is { } symbol &&
+                seen.Add(symbol))
+            {
+                candidates.Add((node, symbol));
+            }
+
+            node.ForEachChild(child =>
+            {
+                Visit(child);
+                return false;
+            });
+        }
+
+        file.ForEachChild(node =>
+        {
+            Visit(node);
+            return false;
+        });
+        return candidates;
+    }
+
+    private static List<Node> GetExtendsElements(Node node)
+    {
+        var result = new List<Node>();
+        if (node is not InterfaceDeclaration declaration || declaration.HeritageClauses?.Nodes is not { } clauses)
+        {
+            return result;
+        }
+
+        for (int index = 0; index < clauses.Length; index++)
+        {
+            if (clauses[index] is HeritageClause clause && clause.Token == Kind.ExtendsKeyword)
+            {
+                if (clause.Types?.Nodes is { } elements)
+                {
+                    result.AddRange(elements);
+                }
+
+                break;
+            }
+        }
+
+        return result;
+    }
+
+    private static string DescribeSourceType(Checker checker, Type? type, int depth)
+    {
+        if (type is null)
+        {
+            return "<nil>";
+        }
+
+        var builder = new StringBuilder();
+        builder.Append("kind=").Append(((byte)type.Kind()).ToString(CultureInfo.InvariantCulture));
+        builder.Append(";flags=").Append(((uint)type.Flags()).ToString(CultureInfo.InvariantCulture));
+        uint objectFlags = (uint)type.ObjectFlags();
+        if (depth < 2)
+        {
+            objectFlags &= ~(uint)ObjectFlags.MembersResolved;
+        }
+
+        builder.Append(";objectFlags=").Append(objectFlags.ToString(CultureInfo.InvariantCulture));
+        Symbol? symbol = type.Symbol();
+        builder.Append(";symbol=");
+        builder.Append(symbol is null ? "<nil>" : Hex(NormalizeName(symbol.Name())));
+        Type? target = (type.ObjectFlags() & ObjectFlags.Reference) != 0 ? type.Target() : null;
+        if (target is not null && !ReferenceEquals(target, type))
+        {
+            builder.Append(";targetKind=").Append(((byte)target.Kind()).ToString(CultureInfo.InvariantCulture));
+            builder.Append(";targetFlags=").Append(((uint)target.Flags()).ToString(CultureInfo.InvariantCulture));
+            uint targetObjectFlags = (uint)target.ObjectFlags();
+            if (depth < 2)
+            {
+                targetObjectFlags &= ~(uint)ObjectFlags.MembersResolved;
+            }
+
+            builder.Append(";targetObjectFlags=").Append(targetObjectFlags.ToString(CultureInfo.InvariantCulture));
+            Symbol? targetSymbol = target.Symbol();
+            builder.Append(";targetSymbol=");
+            builder.Append(targetSymbol is null ? "<nil>" : Hex(NormalizeName(targetSymbol.Name())));
+        }
+
+        Type[]? typeArguments = (type.ObjectFlags() & ObjectFlags.Reference) != 0
+            ? checker.GetTypeArguments(type)
+            : null;
+        builder.Append(";args=").Append((typeArguments?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
+        if (depth > 0 && typeArguments is not null)
+        {
+            for (int index = 0; index < typeArguments.Length; index++)
+            {
+                builder.Append(";arg").Append(index.ToString(CultureInfo.InvariantCulture)).Append('=');
+                builder.Append(DescribeSourceType(checker, typeArguments[index], depth - 1));
+            }
+        }
+
+        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            builder.Append(";constituents=").Append(types.Length.ToString(CultureInfo.InvariantCulture));
+            if (depth > 0)
+            {
+                for (int index = 0; index < types.Length; index++)
+                {
+                    builder.Append(";c").Append(index.ToString(CultureInfo.InvariantCulture)).Append('=');
+                    builder.Append(DescribeSourceType(checker, types[index], depth - 1));
+                }
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static void AddCorpusInterfaceRequests(
+        string label,
+        string root,
+        List<string> expected,
+        List<InterfaceRequest> requests,
+        List<CorpusReport> reports)
+    {
+        string fullRoot = Path.GetFullPath(root);
+        if (!Directory.Exists(fullRoot))
+        {
+            throw new DirectoryNotFoundException($"Corpus root for '{label}' was not found.");
+        }
+
+        var files = new List<string>();
+        CollectSourceFiles(fullRoot, files);
+        files.Sort(StringComparer.Ordinal);
+        var report = new CorpusReport
+        {
+            Label = label,
+            Root = fullRoot,
+            Files = files.Count,
+        };
+        foreach (string path in files)
+        {
+            string source = File.ReadAllText(path);
+            bool isTsx = path.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase);
+            SourceFile file = ParseSource(source, isTsx);
+            if (file.Diagnostics() is { Length: > 0 })
+            {
+                continue;
+            }
+
+            report.Parsed++;
+            Binder.BindSourceFile(file);
+            List<(Node Node, Symbol Symbol)> candidates = CollectInterfaceCandidates(file);
+            for (int index = 0; index < candidates.Count; index++)
+            {
+                report.Candidates++;
+                string relativePath = Path.GetRelativePath(fullRoot, path).Replace('\\', '/');
+                string prefix = label + "/" + relativePath + "#" +
+                    index.ToString(CultureInfo.InvariantCulture) + ".interface";
+                var request = new InterfaceRequest(prefix, source, index, Strict: true, isTsx);
+                try
+                {
+                    expected.AddRange(RunInterfaceObservation(request));
+                    requests.Add(request);
+                    report.Compared++;
+                    report.ComparedSamples.Add(relativePath + " #" + index.ToString(CultureInfo.InvariantCulture));
+                }
+                catch (Exception exception) when (
+                    exception is NotSupportedException or InvalidOperationException or InvalidCastException)
+                {
+                    report.Skipped++;
+                    string message = exception.Message;
+                    int newline = message.IndexOf('\n');
+                    if (newline >= 0)
+                    {
+                        message = message[..newline];
+                    }
+
+                    report.SkipReasons[message] = report.SkipReasons.TryGetValue(message, out int count)
+                        ? count + 1
+                        : 1;
+                }
+            }
+        }
+
+        reports.Add(report);
+    }
+
+    private static void CollectSourceFiles(string directory, List<string> files)
+    {
+        foreach (string file in Directory.EnumerateFiles(directory))
+        {
+            if (file.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".tsx", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".mts", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".cts", StringComparison.OrdinalIgnoreCase))
+            {
+                files.Add(file);
+            }
+        }
+
+        foreach (string child in Directory.EnumerateDirectories(directory))
+        {
+            string name = Path.GetFileName(child);
+            if (name is "node_modules" or ".git")
+            {
+                continue;
+            }
+
+            CollectSourceFiles(child, files);
+        }
+    }
+
+    private static string FormatDiagnostic(Diagnostic diagnostic, Diagnostic? parent)
+    {
+        string args = string.Join('\u001f', diagnostic.MessageArgs() ?? []);
+        string key = Convert.ToBase64String(Encoding.UTF8.GetBytes(diagnostic.MessageKey().Value));
+        string encodedArgs = Convert.ToBase64String(Encoding.UTF8.GetBytes(args));
+        string related = parent is null
+            ? (diagnostic.RelatedInformation()?.Length ?? 0).ToString(CultureInfo.InvariantCulture)
+            : "-";
+        return string.Join(
+            ';',
+            "file=" + (diagnostic.File() is null ? "0" : "1"),
+            "pos=" + diagnostic.Pos().ToString(CultureInfo.InvariantCulture),
+            "end=" + diagnostic.End().ToString(CultureInfo.InvariantCulture),
+            "code=" + diagnostic.Code().ToString(CultureInfo.InvariantCulture),
+            "category=" + ((int)diagnostic.Category()).ToString(CultureInfo.InvariantCulture),
+            "key=" + key,
+            "args=" + encodedArgs,
+            "related=" + related);
+    }
+
+    private static string NormalizeName(string name)
+    {
+        const char prefix = '\u00FE';
+        if (name.Length >= 2 && name[0] == prefix && name[1] == '@')
+        {
+            string payload = name[2..];
+            int separator = payload.LastIndexOf('@');
+            if (separator > 0 && separator + 1 < payload.Length)
+            {
+                bool numeric = true;
+                for (int index = separator + 1; index < payload.Length; index++)
+                {
+                    if (!char.IsAsciiDigit(payload[index]))
+                    {
+                        numeric = false;
+                        break;
+                    }
+                }
+
+                if (numeric)
+                {
+                    payload = payload[..separator];
+                }
+            }
+
+            return "<unique:" + payload + ">";
+        }
+
+        return name;
+    }
+
+    private static string Hex(string value)
+    {
+        const char internalMarker = '\u00FE';
+        if (!value.Contains(internalMarker))
+        {
+            return Convert.ToHexString(Encoding.UTF8.GetBytes(value)).ToLowerInvariant();
+        }
+
+        var bytes = new List<byte>(value.Length);
+        int start = 0;
+        for (int index = 0; index < value.Length; index++)
+        {
+            if (value[index] != internalMarker)
+            {
+                continue;
+            }
+
+            if (index > start)
+            {
+                bytes.AddRange(Encoding.UTF8.GetBytes(value[start..index]));
+            }
+
+            bytes.Add(0xFE);
+            start = index + 1;
+        }
+
+        if (start < value.Length)
+        {
+            bytes.AddRange(Encoding.UTF8.GetBytes(value[start..]));
+        }
+
+        return Convert.ToHexString(bytes.ToArray()).ToLowerInvariant();
+    }
+
+    private static string? GetOptionValue(string[] args, string name)
+    {
+        for (int index = 0; index < args.Length; index++)
+        {
+            if (args[index] == name && index + 1 < args.Length)
+            {
+                return args[index + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NullIfEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
     private static Checker NewOracleChecker(bool strictNullChecks)
     {
         var checker = new Checker { StrictNullChecks = strictNullChecks };
@@ -1104,9 +1752,14 @@ internal static class Program
             {
                 explicitPath = args[++index];
             }
+            else if (args[index] is "--vue-root" or "--hono-root" && index + 1 < args.Length)
+            {
+                index++;
+            }
             else
             {
-                throw new ArgumentException("Usage: --upstream <tsc/internal>");
+                throw new ArgumentException(
+                    "Usage: --upstream <tsc/internal> [--vue-root <root>] [--hono-root <root>]");
             }
         }
 
@@ -1132,7 +1785,9 @@ internal static class Program
             "for example --upstream .reference/TypeScript/tsc/internal.");
     }
 
-    private static async Task<List<string>> RunGoOracleAsync(string upstreamInternal)
+    private static async Task<List<string>> RunGoOracleAsync(
+        string upstreamInternal,
+        List<InterfaceRequest> requests)
     {
         string upstreamRoot = Directory.GetParent(upstreamInternal)?.FullName
             ?? throw new InvalidDataException("Upstream internal directory has no parent.");
@@ -1167,6 +1822,11 @@ internal static class Program
                 Path.Combine(tempDirectory, "main.go"),
                 BuildOracleMain(),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            string requestsPath = Path.Combine(tempDirectory, "requests.json");
+            await File.WriteAllTextAsync(
+                requestsPath,
+                JsonSerializer.Serialize(requests),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             string virtualPath = Path.Combine(upstreamInternal, "checker", "zz_tscs_object_oracle.go")
                 .Replace('\\', '/');
             string backingPath = tempHookPath.Replace('\\', '/');
@@ -1184,6 +1844,7 @@ internal static class Program
                     ["GOTOOLCHAIN"] = "go1.27.4",
                     ["GOWORK"] = "off",
                     ["GOPROXY"] = "off",
+                    ["TSCS_OBJECT_REQUESTS"] = requestsPath,
                 });
             return output.Replace("\r\n", "\n", StringComparison.Ordinal)
                 .TrimEnd('\n')
