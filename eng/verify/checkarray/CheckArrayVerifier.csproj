@@ -1,0 +1,21 @@
+<!--
+  Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
+  Apache-2.0 modifications: differential verifier for Checker/ArrayLiterals.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>CheckArrayVerifier</AssemblyName>
+    <RootNamespace>CheckArrayVerifier</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="oracle_hook.go" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="oracle/main.go" CopyToOutputDirectory="PreserveNewest" Link="oracle/main.go" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
