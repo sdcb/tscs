@@ -1,0 +1,31 @@
+{
+  "assemblyName": "CheckFlowVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/flow.go",
+    "ast/parseoptions.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/flow.go",
+    "checker/links.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "core/compileroptions.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "evaluator/evaluator.go",
+    "parser/parser.go",
+    "parser/utilities.go",
+    "tspath/path.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
