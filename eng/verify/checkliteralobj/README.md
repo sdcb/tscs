@@ -11,8 +11,8 @@ the real `TypeScriptCS.Core` project, and is the sole target of the exact
 `src/TypeScriptCS.Core/Checker/ObjectLiterals/AssemblyInfo.cs`. It uses no
 reflection or dynamic code.
 
-Twenty-one real parser/binder fixtures run in strict and loose null modes. The Go
-oracle emits 1,276 observations compared line-for-line with the C# transcript,
+Twenty-two real parser/binder fixtures run in strict and loose null modes. The Go
+oracle emits 1,338 observations compared line-for-line with the C# transcript,
 including type IDs and allocation counts relative to a shared deterministic
 checker initialization. Coverage includes:
 
@@ -25,6 +25,8 @@ checker initialization. Coverage includes:
   the merged identifier-expression slice, including nullable and literal-union
   flow narrowing;
 - `as const` readonly properties and preserved regular literal property types;
+- const-context propagation from an enclosing array and assertion into object
+  literals, including readonly nested literal properties;
 - literal computed string/number names, late-bound symbol links, wide computed
   names, string index creation, component declarations, and subtype-reduced
   index value unions;
@@ -46,11 +48,12 @@ that one sentinel to its upstream byte so identity comparisons remain meaningful
 without changing either production representation.
 
 Direct C# assertions separately require the critical flag, type, property,
-index, diagnostic, and relation outcomes. Four unsupported paths are checked for
+index, diagnostic, and relation outcomes. Five unsupported paths are checked for
 explicit `NotSupportedException` failures: object-literal methods, accessors,
 discriminated union contextual types, and dynamic computed-property contextual
-lookup. The former shorthand identifier and dynamic computed-name negative
-assertions were promoted to real Go differential fixtures.
+lookup, plus non-const type assertions. The former shorthand identifier and
+dynamic computed-name negative assertions were promoted to real Go differential
+fixtures.
 
 The Go oracle runs offline with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
 `GOPROXY=off`. `oracle_hook.go` is added to a temporary module through Go's

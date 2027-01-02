@@ -23,23 +23,23 @@ constructs the generic references through `CreateTypeReference`. It never
 creates synthetic globals.
 
 The slice reuses mainline implementations instead of defining parallel helpers:
-`PushContextualType`, `GetApparentTypeOfContextualType`,
-`CheckExpressionForMutableLocation`, the shared literal-widening helpers, and
-`CreateArrayType` / `CreateArrayTypeEx`. The shared contextual helper only
-derives object-literal element contexts, so `CheckArrayLiteral` seeds the shared
-contextual stack with Go array-element semantics before calling it. Ordinary
-array elements then use the shared mutable-location checker, while one narrowly
-scoped adapter preserves Go const propagation and nested-array/assertion
-dispatch that the shared expression worker does not yet own.
+`PushCachedContextualType`, `GetContextualTypeForLiteralExpression`,
+`GetApparentTypeOfContextualType`, `CheckExpressionForMutableLocation`, the
+shared literal-widening helpers, and `CreateArrayType` / `CreateArrayTypeEx`.
+`CheckArrayLiteral` seeds the shared contextual stack once before checking its
+elements. Elements and spread operands are then checked through the normal
+`CheckExpressionEx` worker, which dispatches nested arrays, object literals,
+omitted expressions, and const assertions. Const-context propagation walks the
+same parent chain as Go, including spreads, parentheses, property assignments,
+and object literals inside arrays.
 
 The following neighboring checker slices are not duplicated here and fail with
 an explicit `NotSupportedException` when a tested path reaches them: async/general
 iteration protocol resolution, inference
 contexts for intra-expression inference sites, mapped-type instantiation, and
-the full structured indexed-access diagnostic path. Array-literal checking
-itself is exposed through `Checker.CheckArrayLiteral`; dispatch from
-`CheckExpressionWorker` belongs to `Checker/Expressions` and is intentionally
-outside this module's write scope.
+the full structured indexed-access diagnostic path. Array-literal checking is
+exposed through `Checker.CheckArrayLiteral` and connected to normal expression
+dispatch by `Checker/Expressions/LiteralExpressions.cs`.
 
 Run the independent differential verifier with:
 
@@ -49,4 +49,4 @@ pwsh eng/verify/run.ps1 -Name checkarray
 
 The verifier uses the dedicated `CheckArrayVerifier` assembly, a real
 ProgramGraph/Checker.Program load of the bundled library declarations, and a
-read-only-upstream Go overlay that calls the pinned Go `checkArrayLiteral`.
+read-only-upstream Go overlay that enters the pinned Go expression worker.

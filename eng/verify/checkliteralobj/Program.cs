@@ -67,6 +67,10 @@ internal static class Program
             "const value = { a: \"keep\", b: 1, nested: { c: true } } as const;",
             0),
         new(
+            "props.arrayConst",
+            "const value = [{ a: \"keep\", nested: { b: 1 } }] as const;",
+            0),
+        new(
             "props.computedLiterals",
             "const value = { [\"a\"]: 1, [2]: \"n\" };",
             0),
@@ -203,7 +207,7 @@ internal static class Program
         SourceFile file = ParseAndBind(fixture.Source);
         Checker checker = NewChecker(strict, file);
         Node node = FindObjectLiteral(file, fixture.ObjectIndex);
-        CheckerType result = checker.CheckObjectLiteral(node, CheckMode.Normal);
+        CheckerType result = checker.CheckExpression(node);
         Emit("type", DescribeType(result));
         Emit("typeCount", checker.TypeCount);
         Emit("emptyIdentity", checker.EmptyObjectType is not null);
@@ -506,6 +510,23 @@ internal static class Program
                     "nested const property is readonly");
                 break;
 
+            case "props.arrayConst":
+                Require(isFresh, "const object inside array remains fresh");
+                Symbol arrayConstA = Property(properties, "a");
+                Require((arrayConstA.CheckFlags() & CheckFlags.Readonly) != 0,
+                    "array-propagated const property is readonly");
+                CheckerType arrayConstLiteral = checker.GetTypeOfSymbol(arrayConstA);
+                Require((arrayConstLiteral.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        !Checker.IsFreshLiteralType(arrayConstLiteral) &&
+                        Checker.GetStringLiteralValue(arrayConstLiteral) == "keep",
+                    "array-propagated const string stays literal and regular");
+                CheckerType arrayConstNested = checker.GetTypeOfSymbol(Property(properties, "nested"));
+                CheckerType arrayConstB = checker.GetTypeOfSymbol(Property(checker.GetPropertiesOfType(arrayConstNested), "b"));
+                Require((arrayConstB.Flags() & TypeFlags.NumberLiteral) != 0 &&
+                        !Checker.IsFreshLiteralType(arrayConstB),
+                    "nested array-propagated const number stays literal");
+                break;
+
             case "props.computedLiterals":
                 Require(properties is { Length: 2 }, "computed literal property count");
                 Symbol[] computedProperties = properties is { Length: 2 }
@@ -806,6 +827,7 @@ internal static class Program
                 "Discriminated object-literal contextual types"),
             ("interface Target { [key: string]: number } let key: string = \"a\"; " +
                 "const value: Target = { [key]: 1 };", "Dynamic computed-property contextual lookup"),
+            ("const value = { a: 1 as number };", "Non-const type assertions"),
         ];
 
         foreach ((string source, string expectedToken) in cases)
@@ -815,7 +837,7 @@ internal static class Program
             Node node = FindObjectLiteral(file, 0);
             try
             {
-                _ = checker.CheckObjectLiteral(node, CheckMode.Normal);
+                _ = checker.CheckExpression(node);
             }
             catch (NotSupportedException exception) when (
                 exception.Message.Contains(expectedToken, StringComparison.Ordinal))

@@ -3,12 +3,13 @@
 // (checkObjectLiteral, checkPropertyAssignment, checkShorthandPropertyAssignment,
 // checkObjectLiteralMethod, checkExpressionForMutableLocation, hasDefaultValue,
 // getApparentTypeOfContextualType, getContextualTypeForObjectLiteralElement,
-// pushCachedContextualType, instantiateContextualType) and grammarchecks.go
+// instantiateContextualType) and grammarchecks.go
 // (checkGrammarObjectLiteralExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported object-literal type construction, property and
 // shorthand initialization checking, contextual property typing, freshness flags,
-// spread composition, and literal grammar checks. Unported method/accessor,
+// spread composition, and literal grammar checks. Object and nested expressions use
+// the normal CheckExpressionEx worker dispatch. Unported method/accessor,
 // inference-site, and union-discriminant branches fail explicitly.
 
 using System;
@@ -69,7 +70,7 @@ internal partial class Checker
                 contextualTypeHasPattern = true;
             }
 
-            bool inConstContext = IsConstContext(node);
+            bool inConstContext = IsLiteralConstContext(node);
             CheckFlags checkFlags = inConstContext ? CheckFlags.Readonly : CheckFlags.None;
             ObjectFlags objectFlags = ObjectFlags.FreshLiteral;
             bool patternWithComputedProperties = false;
@@ -91,7 +92,7 @@ internal partial class Checker
             Type CreateObjectLiteralType()
             {
                 var indexInfos = new List<IndexInfo>();
-                bool isReadOnly = IsConstContext(node);
+                bool isReadOnly = IsLiteralConstContext(node);
                 Symbol[] segment = propertiesArray.GetRange(
                     offset,
                     propertiesArray.Count - offset).ToArray();
@@ -302,7 +303,7 @@ internal partial class Checker
                     Node spreadExpression = spreadAssignment.Expression
                         ?? throw new InvalidOperationException("Spread assignment has no expression.");
                     Type spreadType = GetReducedType(
-                        CheckExpressionForObjectLiteralSlice(
+                        CheckExpressionEx(
                             spreadExpression,
                             checkMode & CheckMode.Inferential));
                     if (IsValidSpreadType(spreadType))
@@ -461,8 +462,8 @@ internal partial class Checker
     /// <summary>Ports upstream <c>checkExpressionForMutableLocation</c> for supported expressions.</summary>
     internal Type CheckExpressionForMutableLocation(Node node, CheckMode checkMode)
     {
-        Type type = CheckExpressionForObjectLiteralSlice(node, checkMode);
-        if (IsConstContext(node))
+        Type type = CheckExpressionEx(node, checkMode);
+        if (IsLiteralConstContext(node))
         {
             return GetRegularTypeOfLiteralType(type)
                 ?? throw new InvalidOperationException("Regular literal type resolution returned null.");
@@ -474,37 +475,10 @@ internal partial class Checker
         }
 
         Type? contextualType = InstantiateContextualTypeForObjectLiteral(
-            GetContextualTypeForMutableLocation(node),
+            GetContextualTypeForLiteralExpression(node, ContextFlags.None),
             node,
             ContextFlags.None);
         return GetWidenedLiteralLikeTypeForObjectLiteral(type, contextualType);
-    }
-
-    private Type CheckExpressionForObjectLiteralSlice(Node node, CheckMode checkMode)
-    {
-        if (node.Kind == Kind.ObjectLiteralExpression)
-        {
-            return CheckObjectLiteral(node, checkMode);
-        }
-
-        if (node.Kind == Kind.ParenthesizedExpression)
-        {
-            Node inner = NodeCasts.AsParenthesizedExpression(node).Expression
-                ?? throw new InvalidOperationException("Parenthesized expression has no expression.");
-            Node unwrapped = inner;
-            while (unwrapped.Kind == Kind.ParenthesizedExpression)
-            {
-                unwrapped = NodeCasts.AsParenthesizedExpression(unwrapped).Expression
-                    ?? throw new InvalidOperationException("Parenthesized expression has no expression.");
-            }
-
-            if (unwrapped.Kind == Kind.ObjectLiteralExpression)
-            {
-                return CheckExpressionForObjectLiteralSlice(inner, checkMode);
-            }
-        }
-
-        return CheckExpressionEx(node, checkMode);
     }
 
     private static bool IsTypeAssertionForObjectLiteral(Node node) =>
@@ -556,9 +530,6 @@ internal partial class Checker
         return StringNumberSymbolType;
     }
 
-    private void PushCachedContextualType(Node node) =>
-        PushContextualType(node, GetContextualTypeForObjectLiteralNode(node), isCache: true);
-
     /// <summary>Returns the apparent contextual type for object-literal element checking.</summary>
     internal Type? GetApparentTypeOfContextualType(Node node, ContextFlags contextFlags)
     {
@@ -569,7 +540,7 @@ internal partial class Checker
                 "Object-literal method contextual typing requires the function checker slice.");
         }
 
-        contextualType = GetContextualTypeForObjectLiteralNode(node);
+        contextualType = GetContextualTypeForLiteralExpression(node, contextFlags);
         Type? instantiatedType = InstantiateContextualTypeForObjectLiteral(
             contextualType,
             node,
@@ -614,70 +585,6 @@ internal partial class Checker
         }
 
         return contextualType;
-    }
-
-    private Type? GetContextualTypeForObjectLiteralNode(Node node)
-    {
-        Type? contextualType = GetContextualType(node);
-        if (contextualType is not null)
-        {
-            return contextualType;
-        }
-
-        Node outer = node;
-        while (outer.Parent is { } parent &&
-               parent.Kind is Kind.ParenthesizedExpression or Kind.NonNullExpression)
-        {
-            outer = parent;
-        }
-
-        if (outer.Parent is { } element &&
-            AstApi.IsObjectLiteralElement(element) &&
-            IsObjectLiteralElementValue(element, outer))
-        {
-            return GetContextualTypeForObjectLiteralElement(element, ContextFlags.None);
-        }
-
-        return null;
-    }
-
-    private Type? GetContextualTypeForMutableLocation(Node node)
-    {
-        Type? contextualType = GetContextualType(node);
-        if (contextualType is not null)
-        {
-            return contextualType;
-        }
-
-        Node outer = node;
-        while (outer.Parent is { } parent &&
-               parent.Kind is Kind.ParenthesizedExpression or Kind.NonNullExpression)
-        {
-            outer = parent;
-        }
-
-        if (outer.Parent is { } element &&
-            AstApi.IsObjectLiteralElement(element) &&
-            IsObjectLiteralElementValue(element, outer))
-        {
-            return GetContextualTypeForObjectLiteralElement(element, ContextFlags.None);
-        }
-
-        return null;
-    }
-
-    private static bool IsObjectLiteralElementValue(Node element, Node value)
-    {
-        switch (element)
-        {
-            case PropertyAssignment assignment:
-                return ReferenceEquals(assignment.Initializer, value);
-            case ShorthandPropertyAssignment shorthand:
-                return ReferenceEquals(shorthand.ObjectAssignmentInitializer, value) ||
-                       ReferenceEquals(shorthand.Name, value);
-            default:
-                return false;
-        }
     }
 
     /// <summary>Ports the supported branch of <c>getContextualTypeForObjectLiteralElement</c>.</summary>

@@ -2,7 +2,8 @@
 // Upstream files: internal/checker/checker.go and internal/checker/utilities.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: read-only-upstream Go overlay oracle that calls the
-// real upstream checkArrayLiteral and emits structural type observations.
+// real upstream expression worker for array and const-assertion expressions and
+// emits structural type observations.
 
 package checker
 
@@ -128,9 +129,13 @@ func RunTSCSCheckArrayOracle(program Program, c *Checker, fileNameSuffix string,
 		return []string{"oracle.error\tmissing array literal"}
 	}
 
+	checked := literal
+	for checked.Parent != nil && ast.IsConstAssertion(checked.Parent) {
+		checked = checked.Parent
+	}
 	checkMode := CheckMode(mode)
-	first := c.checkArrayLiteral(literal, checkMode)
-	second := c.checkArrayLiteral(literal, checkMode)
+	first := c.checkExpressionEx(checked, checkMode)
+	second := c.checkExpressionEx(checked, checkMode)
 	lines := []string{"case\t" + strings.TrimSuffix(fileNameSuffix, "/main.ts")}
 	checkArrayOracleEmitType(&lines, "type", c, first, 0)
 	checkArrayOracleEmit(&lines, "repeat.identity", first == second)

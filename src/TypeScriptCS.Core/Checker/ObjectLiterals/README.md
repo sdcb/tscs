@@ -17,9 +17,10 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   Object flags, readonly `as const` properties, computed names, optional
   defaults, property declaration copying, symbol target links, and insertion
   order follow the Go implementation. Scalar initializers run through the real
-  `CheckExpressionEx` pipeline; direct nested object literals are routed back
-  into `CheckObjectLiteral` because the expression-worker dispatch belongs to
-  `Checker/Expressions`.
+  `CheckExpressionEx` pipeline, which also dispatches nested object literals,
+  arrays, omitted expressions, and const assertions. Object literals therefore
+  have no local recursive dispatch path; `CheckExpressionWorker` in
+  `Checker/Expressions/LiteralExpressions.cs` owns the entry point.
 - `Checker.ObjectLiteralFreshness.cs` ports `newAnonymousType`,
   `getRegularTypeOfObjectLiteral`, `transformTypeOfMembers`,
   `getObjectLiteralIndexInfo`, effective property-name resolution, and
@@ -49,11 +50,13 @@ behavior for literal unions: each constituent is widened to its primitive type
 and unique symbol widening is mapped separately. This stays inside the object
 literal slice while reusing the mainline literal/cache helpers.
 
-Shorthand property names and computed property-name identifiers now run through
-the merged `Checker/Expressions` identifier checker via the real
-`CheckExpressionEx` path. This slice did not add or modify an expression
-dispatch case; both identifier forms are compared directly with the pinned Go
-checker, including flow narrowing of the referenced variable.
+Shorthand property names, computed property-name identifiers, and nested
+literals run through the merged `Checker/Expressions` checker via the real
+`CheckExpressionEx` path. `CheckExpressionWorker` dispatches both object and
+array literals, and const-context propagation reaches object literals inside
+arrays, spreads, parentheses, and property assignments. The direct forms are
+compared with the pinned Go checker, including flow narrowing of referenced
+variables.
 
 Unported branches fail explicitly:
 
@@ -62,6 +65,7 @@ Unported branches fail explicitly:
 - inference-mode intra-expression inference sites require an inference context;
 - union contextual types require discriminant selection;
 - dynamic computed-property contextual lookup requires computed-index checking;
+- non-const type assertions require the assertion checker slice;
 - destructuring assignment (`checkObjectLiteralAssignment`), rich TS2353/TS2561
   excess-property diagnostics, and deprecated-property contextual checks remain
   in their owning relation, assignment, and diagnostics slices.
@@ -74,5 +78,6 @@ clone. The existing `checkrelations` differential suite remains green after the
 wiring.
 
 `eng/verify/checkliteralobj` differentially compares this slice against the
-pinned Go checker using real parsed and bound source. It also asserts the core
-C# invariants directly so a shared setup mistake cannot pass silently.
+pinned Go checker through the normal expression worker using real parsed and
+bound source. It also asserts the core C# invariants directly so a shared setup
+mistake cannot pass silently.

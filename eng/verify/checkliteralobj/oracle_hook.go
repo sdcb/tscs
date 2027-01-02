@@ -5,8 +5,8 @@
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline temporary-overlay oracle for the
 // Checker/ObjectLiterals verifier. It parses and binds real source, invokes the
-// locked checker's object-literal and excess-property paths, and emits a stable
-// transcript shared with the C# verifier.
+// locked checker's normal expression worker for object literals and its
+// excess-property path, and emits a stable transcript shared with the C# verifier.
 
 package checker
 
@@ -319,7 +319,7 @@ func RunTSCObjectLiteralFixtureOracle(
 	c := &Checker{}
 	initializeObjectLiteralOracle(c, file, strictNullChecks)
 	node := findObjectLiteralOracleNode(file.AsNode(), objectIndex)
-	result := c.checkObjectLiteral(node, CheckModeNormal)
+	result := c.checkExpression(node)
 	emit("type", objectLiteralOracleType(result))
 	emit("typeCount", c.TypeCount)
 	emit("emptyIdentity", objectLiteralOracleBool(c.emptyObjectType != nil))

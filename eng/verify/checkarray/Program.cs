@@ -129,7 +129,7 @@ internal static class Program
                     $"PASS check array: {cases.Length.ToString(CultureInfo.InvariantCulture)} real Go differential cases " +
                     $"({expected.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations) and " +
                     $"{boundaries.ToString(CultureInfo.InvariantCulture)} explicit dependency boundaries, and " +
-                    $"{integrations.ToString(CultureInfo.InvariantCulture)} unified object-literal integration check.");
+                    $"{integrations.ToString(CultureInfo.InvariantCulture)} unified object-literal integration checks.");
                 return 0;
             }
             finally
@@ -175,6 +175,8 @@ internal static class Program
         new("omitted-loose", StrictConfig, "const value = [1, , 3];"),
         new("omitted-exact", ExactConfig, "const value = [1, , 3];"),
         new("const-numeric-negative", StrictConfig, "const value = [-1, +2] as const;"),
+        new("contextual-array-in-object", StrictConfig, "const value: { items: string[] } = { items: [\"a\", \"b\"] };"),
+        new("conditional-array-context", StrictConfig, "const value: string[] = 0 ? [\"a\"] : [\"b\"];"),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -187,14 +189,27 @@ internal static class Program
         SourceFile file = program.SourceFiles().Single(static source =>
             source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
         ArrayLiteralExpression literal = FindFirstArrayLiteral(file);
+        Node checkedExpression = GetCheckedExpression(literal);
         CheckMode mode = (CheckMode)request.Mode;
-        CheckerType first = checker.CheckArrayLiteral(literal, mode);
-        CheckerType second = checker.CheckArrayLiteral(literal, mode);
+        CheckerType first = checker.CheckExpressionEx(checkedExpression, mode);
+        CheckerType second = checker.CheckExpressionEx(checkedExpression, mode);
         var lines = new List<string>();
         Emit(lines, "case", request.Id);
         EmitType(lines, "type", checker, first, depth: 0);
         EmitBool(lines, "repeat.identity", ReferenceEquals(first, second));
         return lines;
+    }
+
+    private static Node GetCheckedExpression(ArrayLiteralExpression literal)
+    {
+        Node expression = literal;
+        while (expression.Parent is { Kind: Kind.AsExpression or Kind.TypeAssertionExpression } assertion &&
+               CheckerApi.IsConstAssertion(assertion))
+        {
+            expression = assertion;
+        }
+
+        return expression;
     }
 
     private static ArrayLiteralExpression FindFirstArrayLiteral(SourceFile file)
@@ -321,9 +336,26 @@ internal static class Program
             source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
         ArrayLiteralExpression structuredLiteral = FindFirstArrayLiteral(structuredFile);
         ExpectBoundary(
-            () => structuredChecker.CheckArrayLiteral(structuredLiteral, CheckMode.Normal),
+            () => structuredChecker.CheckExpressionEx(structuredLiteral, CheckMode.Normal),
             "structured subtype-relation");
-        return 2;
+
+        string assertionRoot = CreateFixture(
+            Path.Combine(temporaryDirectory, "boundary-nonconst-assertion"),
+            new DifferentialCase("boundary-nonconst-assertion", StrictConfig, "const value = [[1] as number[]];"));
+        RootedDirectoryPath assertionRootDirectory =
+            TsPathUtil.RootedDirectoryPathFromAbsolute(assertionRoot.Replace('\\', '/'));
+        ProgramGraph assertionGraph = ProgramGraphLoader.LoadFromConfigFile(
+            assertionRootDirectory.ResolveFile("tsconfig.json"),
+            OsVfs.FS());
+        var assertionProgram = new CheckerProgram(assertionGraph);
+        CheckerApi assertionChecker = CheckerApi.NewChecker(assertionProgram);
+        SourceFile assertionFile = assertionProgram.SourceFiles().Single(static source =>
+            source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
+        ArrayLiteralExpression assertionLiteral = FindFirstArrayLiteral(assertionFile);
+        ExpectBoundary(
+            () => assertionChecker.CheckExpression(assertionLiteral),
+            "Non-const type assertions");
+        return 3;
     }
 
     private static int VerifyUnifiedObjectLiteralIntegration(string temporaryDirectory)
@@ -344,8 +376,8 @@ internal static class Program
         SourceFile file = program.SourceFiles().Single(static source =>
             source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
         ArrayLiteralExpression literal = FindFirstArrayLiteral(file);
-        CheckerType type = checker.CheckArrayLiteral(literal, CheckMode.Normal);
-        CheckerType repeated = checker.CheckArrayLiteral(literal, CheckMode.Normal);
+        CheckerType type = checker.CheckExpression(literal);
+        CheckerType repeated = checker.CheckExpression(literal);
         CheckerType[]? arguments = checker.GetTypeArguments(type);
         CheckerType element = arguments is { Length: 1 }
             ? arguments[0]
@@ -366,7 +398,61 @@ internal static class Program
                 $"propertyNull={property is null}, propertySameNumber={ReferenceEquals(propertyType, checker.NumberType)}).");
         }
 
-        return 1;
+        string assertedRoot = CreateFixture(
+            Path.Combine(temporaryDirectory, "integration-object-element-const"),
+            new DifferentialCase(
+                "integration-object-element-const",
+                StrictConfig,
+                "const value = [{ a: \"keep\", nested: { b: 1 } }] as const;"));
+        RootedDirectoryPath assertedRootDirectory =
+            TsPathUtil.RootedDirectoryPathFromAbsolute(assertedRoot.Replace('\\', '/'));
+        ProgramGraph assertedGraph = ProgramGraphLoader.LoadFromConfigFile(
+            assertedRootDirectory.ResolveFile("tsconfig.json"),
+            OsVfs.FS());
+        var assertedProgram = new CheckerProgram(assertedGraph);
+        CheckerApi assertedChecker = CheckerApi.NewChecker(assertedProgram);
+        SourceFile assertedFile = assertedProgram.SourceFiles().Single(static source =>
+            source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
+        ArrayLiteralExpression assertedLiteral = FindFirstArrayLiteral(assertedFile);
+        Node assertedExpression = GetCheckedExpression(assertedLiteral);
+        CheckerType assertedType = assertedChecker.CheckExpressionEx(assertedExpression, CheckMode.Normal);
+        CheckerType[]? assertedArguments = assertedChecker.GetTypeArguments(assertedType);
+        CheckerType assertedElement = assertedArguments is { Length: 1 }
+            ? assertedArguments[0]
+            : throw new InvalidDataException("Const-asserted object-element array did not have one type argument.");
+        Symbol? assertedA = assertedChecker.GetPropertyOfType(assertedElement, "a");
+        CheckerType? assertedAType = assertedA is null ? null : assertedChecker.GetTypeOfSymbol(assertedA);
+        Symbol? assertedNested = assertedChecker.GetPropertyOfType(assertedElement, "nested");
+        CheckerType? assertedNestedType = assertedNested is null ? null : assertedChecker.GetTypeOfSymbol(assertedNested);
+        Symbol? assertedB = assertedNestedType is null ? null : assertedChecker.GetPropertyOfType(assertedNestedType, "b");
+        CheckerType? assertedBType = assertedB is null ? null : assertedChecker.GetTypeOfSymbol(assertedB);
+        if (!CheckerApi.IsTupleType(assertedType) ||
+            assertedType.TargetTupleType()?.Readonly != true ||
+            (assertedType.ObjectFlags() & ObjectFlags.ArrayLiteral) == 0 ||
+            (assertedElement.ObjectFlags() & ObjectFlags.ObjectLiteral) == 0 ||
+            assertedA is null ||
+            (assertedA.CheckFlags() & CheckFlags.Readonly) == 0 ||
+            assertedAType is null ||
+            (assertedAType.Flags() & TypeFlags.StringLiteral) == 0 ||
+            CheckerApi.IsFreshLiteralType(assertedAType) ||
+            CheckerApi.GetStringLiteralValue(assertedAType) != "keep" ||
+            assertedBType is null ||
+            (assertedBType.Flags() & TypeFlags.NumberLiteral) == 0 ||
+            CheckerApi.IsFreshLiteralType(assertedBType))
+        {
+            throw new InvalidDataException(
+                "Const-asserted array did not propagate readonly literal typing through nested object dispatch " +
+                $"(tuple={CheckerApi.IsTupleType(assertedType)}, " +
+                $"readonly={assertedType.TargetTupleType()?.Readonly}, arrayFlags=0x{(uint)assertedType.ObjectFlags():X}, " +
+                $"elementFlags=0x{(uint)assertedElement.ObjectFlags():X}, aNull={assertedA is null}, " +
+                $"aCheck=0x{(assertedA is null ? 0u : (uint)assertedA.CheckFlags()):X}, " +
+                $"aFlags={(assertedAType is null ? 0u : (uint)assertedAType.Flags())}, " +
+                $"aFresh={(assertedAType is not null && CheckerApi.IsFreshLiteralType(assertedAType))}, " +
+                $"bFlags={(assertedBType is null ? 0u : (uint)assertedBType.Flags())}, " +
+                $"bFresh={(assertedBType is not null && CheckerApi.IsFreshLiteralType(assertedBType))}).");
+        }
+
+        return 2;
     }
 
     private static void ExpectBoundary(Action action, string messageToken)

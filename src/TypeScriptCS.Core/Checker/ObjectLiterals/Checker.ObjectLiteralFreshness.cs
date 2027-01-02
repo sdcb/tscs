@@ -266,7 +266,7 @@ internal partial class Checker
 
             Node expression = NodeCasts.AsComputedPropertyName(node).Expression
                 ?? throw new InvalidOperationException("Computed property name has no expression.");
-            Type expressionType = GetTypeOfExpressionForObjectLiteral(expression);
+            Type expressionType = GetTypeOfExpression(expression);
             (string resolvedName, bool exists) = TryGetNameFromType(expressionType);
             links.Name = resolvedName;
             links.HasName = exists ? Tristate.TSTrue : Tristate.TSFalse;
@@ -374,18 +374,4 @@ internal partial class Checker
             : GetUnionType([.. remaining]);
     }
 
-    /// <summary>
-    /// Dispatches through the real expression checker and connects direct nested
-    /// object literals to this slice because the expression worker dispatch is owned
-    /// by Checker/Expressions.
-    /// </summary>
-    private Type GetTypeOfExpressionForObjectLiteral(Node node)
-    {
-        if (node.Kind == Kind.ObjectLiteralExpression)
-        {
-            return CheckObjectLiteral(node, CheckMode.Normal);
-        }
-
-        return GetTypeOfExpression(node);
-    }
 }

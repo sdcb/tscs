@@ -6,14 +6,14 @@
 // getContextualTypeForElementExpression, getSpreadIndices,
 // getTypeOfPropertyOfContextualType, getTypeOfConcretePropertyOfContextualType,
 // getTypeFromIndexInfosOfContextualType, getApparentTypeOfContextualType,
-// instantiateContextualType, pushCachedContextualType, isValidConstAssertionArgument,
-// isConstContext, isConstTypeVariable, and getIndexedAccessTypeOrUndefined) and
+// instantiateContextualType, and getIndexedAccessTypeOrUndefined) and
 // internal/checker/utilities.go (isTypeAssertion).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports array literal checking, spread and tuple inference,
-// const-assertion context propagation, array-literal type caching, and focused indexed
-// access/context helpers to TypeScriptCS. Reuses the shared contextual-type stack,
-// mutable-location checker, array constructors, and ObjectLiterals helpers.
+// array-literal type caching, and focused indexed access/context helpers to
+// TypeScriptCS. Elements and spreads use normal CheckExpressionEx dispatch rather than
+// a local recursive array/assertion dispatcher, and reuse the shared contextual-type
+// stack, mutable-location checker, array constructors, and ObjectLiterals helpers.
 // Global Array and ReadonlyArray targets are resolved from real bound library
 // declarations; unsupported iterable, mapped-type, inference-context, and
 // structured indexed-access paths fail explicitly.
@@ -51,13 +51,9 @@ internal partial class Checker
         Node[] elements = NodeCasts.AsArrayLiteralExpression(node).Elements?.Nodes ?? [];
         var elementTypes = new Type[elements.Length];
         var elementInfos = new TupleElementInfo[elements.Length];
-        // The shared PushCachedContextualType only derives object-literal element
-        // contexts. Seed the shared contextual stack with Go array-element semantics
-        // before invoking the unified apparent-type helper.
-        Type? cachedContextualType = GetArrayLiteralContextualType(node, ContextFlags.None);
-        PushContextualType(node, cachedContextualType, isCache: true);
+        PushCachedContextualType(node);
         bool inDestructuringPattern = AstHelpers.IsAssignmentTarget(node);
-        bool inConstContext = IsArrayLiteralConstContext(node);
+        bool inConstContext = IsLiteralConstContext(node);
         Type? contextualType = GetApparentTypeOfContextualType(node, ContextFlags.None);
         bool inTupleContext = IsSpreadIntoCallOrNew(node) ||
             (contextualType is not null && SomeType(contextualType, type =>
@@ -77,7 +73,7 @@ internal partial class Checker
                     throw new InvalidOperationException("Spread element has no expression.");
                 }
 
-                Type spreadType = CheckArrayLiteralChildExpression(spreadExpressionNode, checkMode);
+                Type spreadType = CheckExpressionEx(spreadExpressionNode, checkMode);
                 if (IsArrayLikeType(spreadType))
                 {
                     elementTypes[index] = spreadType;
@@ -124,7 +120,7 @@ internal partial class Checker
             }
             else
             {
-                Type type = CheckArrayLiteralElementForMutableLocation(element, checkMode);
+                Type type = CheckExpressionForMutableLocation(element, checkMode);
                 elementTypes[index] = AddOptionalityEx(type, isProperty: true, hasOmittedExpression);
                 elementInfos[index] = new TupleElementInfo(
                     hasOmittedExpression ? ElementFlags.Optional : ElementFlags.Required);
@@ -274,345 +270,6 @@ internal partial class Checker
                parent.Kind == Kind.SpreadElement &&
                parent.Parent is not null &&
                parent.Parent.Kind is Kind.CallExpression or Kind.NewExpression;
-    }
-
-    /// <summary>Returns a narrowed element, spread, or literal type in array context.</summary>
-    private Type CheckArrayLiteralChildExpression(Node node, CheckMode checkMode)
-    {
-        Node unwrapped = node;
-        while (unwrapped.Kind == Kind.ParenthesizedExpression)
-        {
-            unwrapped = NodeCasts.AsParenthesizedExpression(unwrapped).Expression
-                ?? throw new InvalidOperationException("Parenthesized expression has no inner expression.");
-        }
-
-        if (unwrapped.Kind == Kind.ArrayLiteralExpression)
-        {
-            return CheckArrayLiteral(unwrapped, checkMode);
-        }
-
-        if (IsConstAssertionExpression(unwrapped))
-        {
-            return CheckConstAssertionExpression(unwrapped, checkMode);
-        }
-
-        if (unwrapped.Kind == Kind.OmittedExpression)
-        {
-            return RequireInitializedType(UndefinedWideningType, nameof(UndefinedWideningType));
-        }
-
-        return CheckExpressionEx(node, checkMode);
-    }
-
-    /// <summary>
-    /// Ports the const-assertion branch used by expressions nested inside an array literal.
-    /// The array checker already provides the const-context propagation and literal freshness.
-    /// </summary>
-    internal Type CheckConstAssertionExpression(Node node, CheckMode checkMode)
-    {
-        if (!IsConstAssertionExpression(node))
-        {
-            throw new ArgumentException("Expected an assertion expression with a const type reference.", nameof(node));
-        }
-
-        Node expression = NodeAccessors.Expression(node)
-            ?? throw new InvalidOperationException("Assertion expression has no inner expression.");
-        Type expressionType = CheckArrayLiteralChildExpression(expression, checkMode);
-        if (!IsValidConstAssertionArgument(expression))
-        {
-            _ = Error(
-                expression,
-                DiagnosticMessages.AConstAssertionCanOnlyBeAppliedToReferencesToEnumMembersOrStringNumberBooleanArrayOrObjectLiterals);
-        }
-
-        return GetRegularTypeOfLiteralType(expressionType)
-            ?? throw new InvalidOperationException("Regular literal type resolution returned null.");
-    }
-
-    /// <summary>Returns whether an assertion expression is the upstream <c>as const</c> or <c>&lt;const&gt;</c> form.</summary>
-    private static bool IsConstAssertionExpression(Node node) =>
-        node.Kind is Kind.AsExpression or Kind.TypeAssertionExpression &&
-        IsConstAssertion(node);
-
-    /// <summary>
-    /// Ports upstream <c>isValidConstAssertionArgument</c> for literal and array arguments.
-    /// Property/element enum-member cases require entity-name resolution and fail explicitly.
-    /// </summary>
-    private bool IsValidConstAssertionArgument(Node node)
-    {
-        switch (node.Kind)
-        {
-            case Kind.StringLiteral:
-            case Kind.NoSubstitutionTemplateLiteral:
-            case Kind.NumericLiteral:
-            case Kind.BigIntLiteral:
-            case Kind.TrueKeyword:
-            case Kind.FalseKeyword:
-            case Kind.ArrayLiteralExpression:
-            case Kind.ObjectLiteralExpression:
-            case Kind.TemplateExpression:
-                return true;
-            case Kind.ParenthesizedExpression:
-                return IsValidConstAssertionArgument(
-                    NodeCasts.AsParenthesizedExpression(node).Expression
-                    ?? throw new InvalidOperationException("Parenthesized expression has no inner expression."));
-            case Kind.PrefixUnaryExpression:
-            {
-                PrefixUnaryExpression prefix = NodeCasts.AsPrefixUnaryExpression(node);
-                Node operand = prefix.Operand
-                    ?? throw new InvalidOperationException("Prefix unary expression has no operand.");
-                return (prefix.Operator == Kind.MinusToken &&
-                        operand.Kind is Kind.NumericLiteral or Kind.BigIntLiteral) ||
-                       (prefix.Operator == Kind.PlusToken && operand.Kind == Kind.NumericLiteral);
-            }
-            case Kind.PropertyAccessExpression:
-            case Kind.ElementAccessExpression:
-                throw new NotSupportedException(
-                    "Const assertions on enum references require entity-name resolution outside Checker/ArrayLiterals.");
-            default:
-                return false;
-        }
-    }
-
-    /// <summary>
-    /// Ports the array-relevant branches of upstream <c>isConstContext</c>, including
-    /// propagation through nested arrays, spreads, parentheses, and property assignments.
-    /// </summary>
-    internal bool IsArrayLiteralConstContext(Node node)
-    {
-        Node? parent = node.Parent;
-        if (parent is null)
-        {
-            return false;
-        }
-
-        if (IsConstAssertion(parent))
-        {
-            return true;
-        }
-
-        if (IsValidConstAssertionArgument(node) &&
-            IsConstTypeVariable(GetArrayLiteralContextualType(node, ContextFlags.None), depth: 0))
-        {
-            return true;
-        }
-
-        if (parent.Kind is Kind.ParenthesizedExpression or Kind.ArrayLiteralExpression or Kind.SpreadElement &&
-            IsArrayLiteralConstContext(parent))
-        {
-            return true;
-        }
-
-        return parent.Kind is Kind.PropertyAssignment or Kind.ShorthandPropertyAssignment or Kind.TemplateSpan &&
-               parent.Parent is not null &&
-               IsArrayLiteralConstContext(parent.Parent);
-    }
-
-    /// <summary>Ports upstream <c>isConstTypeVariable</c> for the supported constrained type kinds.</summary>
-    private bool IsConstTypeVariable(Type? type, int depth)
-    {
-        if (depth >= 5 || type is null)
-        {
-            return false;
-        }
-
-        TypeFlags flags = type.Flags();
-        if ((flags & TypeFlags.TypeParameter) != 0)
-        {
-            Symbol? symbol = type.SymbolValue;
-            Node[]? declarations = symbol?.Declarations();
-            if (declarations is null)
-            {
-                return false;
-            }
-
-            for (int index = 0; index < declarations.Length; index++)
-            {
-                if (AstHelpers.HasSyntacticModifier(declarations[index], ModifierFlags.Const))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        if ((flags & TypeFlags.UnionOrIntersection) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (IsConstTypeVariable(types[index], depth))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        if ((flags & TypeFlags.IndexedAccess) != 0)
-        {
-            return IsConstTypeVariable(type.AsIndexedAccessType().ObjectTypeData, depth + 1);
-        }
-
-        if ((flags & TypeFlags.Conditional) != 0)
-        {
-            throw new NotSupportedException(
-                "Conditional const type variables require conditional-type constraint resolution.");
-        }
-
-        if ((flags & TypeFlags.Substitution) != 0)
-        {
-            return IsConstTypeVariable(type.AsSubstitutionType().BaseTypeData, depth);
-        }
-
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
-        {
-            Type? typeVariable = GetArrayLiteralHomomorphicTypeVariable(type);
-            return typeVariable is not null && IsConstTypeVariable(typeVariable, depth);
-        }
-
-        if (IsGenericTupleType(type))
-        {
-            Type[] elements = GetElementTypes(type) ?? [];
-            TupleElementInfo[] infos = type.TargetTupleType()!.ElementInfosData ?? [];
-            for (int index = 0; index < elements.Length; index++)
-            {
-                if (index < infos.Length &&
-                    (infos[index].FlagsData & ElementFlags.Variadic) != 0 &&
-                    IsConstTypeVariable(elements[index], depth))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Adapts the shared mutable-location checker to array elements. Ordinary elements
-    /// delegate to the unified <c>CheckExpressionForMutableLocation</c>; array literals,
-    /// const assertions, omitted elements, and const contexts remain array-specific so
-    /// Go parent-array contextual propagation is preserved.
-    /// </summary>
-    private Type CheckArrayLiteralElementForMutableLocation(Node node, CheckMode checkMode)
-    {
-        bool inConstContext = IsArrayLiteralConstContext(node);
-        bool requiresArrayDispatch = RequiresArrayLiteralDispatch(node);
-        Type? contextualType = GetArrayLiteralContextualType(node, ContextFlags.None);
-        PushContextualType(node, contextualType, isCache: false);
-        try
-        {
-            if (!inConstContext && !requiresArrayDispatch)
-            {
-                return CheckExpressionForMutableLocation(node, checkMode);
-            }
-
-            Type type = requiresArrayDispatch
-                ? CheckArrayLiteralChildExpression(node, checkMode)
-                : CheckExpressionForObjectLiteralSlice(node, checkMode);
-            if (inConstContext)
-            {
-                return GetRegularTypeOfLiteralType(type)
-                    ?? throw new InvalidOperationException("Regular literal type resolution returned null.");
-            }
-
-            if (IsTypeAssertionForObjectLiteral(node))
-            {
-                return type;
-            }
-
-            Type? instantiatedContextualType = InstantiateContextualTypeForObjectLiteral(
-                contextualType,
-                node,
-                ContextFlags.None);
-            return GetWidenedLiteralLikeTypeForObjectLiteral(type, instantiatedContextualType);
-        }
-        finally
-        {
-            PopContextualType();
-        }
-    }
-
-    private static bool RequiresArrayLiteralDispatch(Node node)
-    {
-        Node unwrapped = node;
-        while (unwrapped.Kind == Kind.ParenthesizedExpression)
-        {
-            unwrapped = NodeCasts.AsParenthesizedExpression(unwrapped).Expression
-                ?? throw new InvalidOperationException("Parenthesized expression has no inner expression.");
-        }
-
-        return unwrapped.Kind is Kind.ArrayLiteralExpression or Kind.OmittedExpression ||
-               IsConstAssertionExpression(unwrapped);
-    }
-
-    /// <summary>Resolves contextual types for array elements using the shared contextual stack.</summary>
-    private Type? GetArrayLiteralContextualType(Node node, ContextFlags contextFlags)
-    {
-        if ((node.Flags & NodeFlags.InWithStatement) != 0)
-        {
-            return null;
-        }
-
-        int cachedIndex = FindContextualNode(node, includeCaches: contextFlags == ContextFlags.None);
-        if (cachedIndex >= 0)
-        {
-            return _contextualInfos[cachedIndex].Type;
-        }
-
-        Node? parent = node.Parent;
-        if (parent is null)
-        {
-            return null;
-        }
-
-        switch (parent.Kind)
-        {
-            case Kind.ArrayLiteralExpression:
-            {
-                // The parent array literal seeded its contextual cache before checking
-                // elements, so the shared apparent-type helper sees the Go parent type.
-                Type? contextualType = GetApparentTypeOfContextualType(parent, contextFlags);
-                Node[] elements = NodeCasts.AsArrayLiteralExpression(parent).Elements?.Nodes ?? [];
-                int elementIndex = Array.IndexOf(elements, node);
-                if (elementIndex < 0)
-                {
-                    return null;
-                }
-
-                (int firstSpreadIndex, int lastSpreadIndex) = GetSpreadIndices(parent);
-                return GetContextualTypeForElementExpression(
-                    contextualType,
-                    elementIndex,
-                    elements.Length,
-                    firstSpreadIndex,
-                    lastSpreadIndex);
-            }
-            case Kind.TypeAssertionExpression:
-            case Kind.AsExpression:
-                if (IsConstAssertion(parent))
-                {
-                    return GetArrayLiteralContextualType(parent, contextFlags);
-                }
-
-                return NodeAccessors.Type(parent) is { } typeNode
-                    ? GetTypeFromTypeNode(typeNode)
-                    : null;
-            case Kind.ParenthesizedExpression:
-            case Kind.NonNullExpression:
-                return GetArrayLiteralContextualType(parent, contextFlags);
-            default:
-                if (contextFlags == ContextFlags.None)
-                {
-                    return GetContextualType(node);
-                }
-
-                throw new NotSupportedException(
-                    "Context flags other than ContextFlags.None require the full contextual-type slice.");
-        }
     }
 
     /// <summary>Returns first and last spread element indices, cached on the array-literal node links.</summary>
