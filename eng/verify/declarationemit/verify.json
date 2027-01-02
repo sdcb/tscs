@@ -1,0 +1,27 @@
+{
+  "assemblyName": "DeclarationEmitVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "compiler/program.go",
+    "compiler/emitter.go",
+    "compiler/emitHost.go",
+    "compiler/host.go",
+    "outputpaths/outputpaths.go",
+    "transformers/declarations/transform.go",
+    "transformers/declarations/tracker.go",
+    "transformers/declarations/util.go",
+    "transformers/declarations/diagnostics.go",
+    "transformers/declarations/supplementalreferences.go",
+    "checker/emitresolver.go",
+    "printer/emitresolver.go",
+    "parser/parser.go",
+    "binder/binder.go",
+    "tsoptions/parsedcommandline.go",
+    "vfs/vfstest/vfstest.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
