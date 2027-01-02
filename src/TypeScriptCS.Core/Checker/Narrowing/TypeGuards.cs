@@ -1,15 +1,18 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream file: .reference/TypeScript/tsc/internal/checker/flow.go
+// Upstream files: .reference/TypeScript/tsc/internal/checker/flow.go and
+// .reference/TypeScript/tsc/internal/checker/checker.go
 // (narrowType, narrowTypeByAssertion, narrowTypeByOptionality,
 // narrowTypeByTruthiness, narrowTypeByBinaryExpression, narrowTypeByEquality,
 // narrowTypeByTypeof, typeofNEFacts, narrowTypeByLiteralExpression,
 // narrowTypeByTypeName, narrowTypeByTypeFacts, narrowTypeByBooleanComparison,
-// and narrowTypeByOptionalChainContainment).
+// narrowTypeByOptionalChainContainment, isConstantReference, isSomeSymbolAssigned,
+// and checker inlineLevel).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the initial type-fact, typeof, truthiness/falsiness,
-// equality, and null narrowing slice over Checker/Types and Checker/Expressions. Call
-// predicates, discriminant properties, instanceof/in, global Function/NonNullable types,
-// and aliased conditional inlining fail explicitly until their checker slices exist.
+// equality, and null narrowing slice over Checker/Types and Checker/Expressions,
+// including up to five levels of aliased conditional identifier inlining for constant
+// references. Call predicates, discriminant properties, instanceof/in, and global
+// Function/NonNullable types fail explicitly until their checker slices exist.
 
 using System;
 using TypeScriptCS.Ast;
@@ -38,19 +41,24 @@ internal partial class Checker
         switch (expression.Kind)
         {
             case Kind.Identifier:
-                if (!IsMatchingReference(reference, expression))
+                if (!IsMatchingReference(reference, expression) && _inlineLevel < 5)
                 {
-                    Symbol? symbol = GetResolvedSymbolForNarrowing(expression);
-                    if (symbol is null)
+                    Symbol symbol = GetResolvedSymbol(expression);
+                    if (IsConstantVariable(symbol))
                     {
-                        throw new InvalidOperationException(
-                            "Identifier narrowing requires resolved SymbolNodeLinks for non-reference identifiers.");
-                    }
-
-                    if (symbol.ValueDeclaration() is not null)
-                    {
-                        throw new NotSupportedException(
-                            "Inlining aliased conditional identifiers requires resolved constant-variable declarations.");
+                        Node? declaration = symbol.ValueDeclaration();
+                        Node? initializer = declaration is not null &&
+                            declaration.Kind == Kind.VariableDeclaration &&
+                            NodeAccessors.Type(declaration) is null
+                            ? NodeAccessors.Initializer(declaration)
+                            : null;
+                        if (initializer is not null && IsConstantReference(reference))
+                        {
+                            _inlineLevel++;
+                            Type result = NarrowType(reference, type, initializer, assumeTrue);
+                            _inlineLevel--;
+                            return result;
+                        }
                     }
                 }
 
@@ -578,6 +586,98 @@ internal partial class Checker
         return removeNullable
             ? GetAdjustedTypeWithFacts(type, TypeFacts.NEUndefinedOrNull)
             : type;
+    }
+
+    /// <summary>Ports upstream <c>isConstantReference</c> for aliased condition inlining.</summary>
+    private bool IsConstantReference(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.ThisKeyword:
+                return true;
+            case Kind.Identifier:
+                if (!IsThisInTypeQuery(node))
+                {
+                    Symbol symbol = GetResolvedSymbol(node);
+                    return IsConstantVariable(symbol) ||
+                        (IsParameterOrMutableLocalVariable(symbol) && !IsSymbolAssigned(symbol)) ||
+                        (symbol.ValueDeclaration() is not null &&
+                         AstHelpers.IsFunctionExpression(symbol.ValueDeclaration()!));
+                }
+
+                break;
+            case Kind.PropertyAccessExpression:
+            case Kind.ElementAccessExpression:
+                // The property or element access checker initializes ResolvedSymbol before flow analysis.
+                if (IsConstantReference(
+                    NodeAccessors.Expression(node)
+                        ?? throw new InvalidOperationException("Access expression has no base expression.")))
+                {
+                    Symbol? symbol = GetResolvedSymbolOrNil(node);
+                    if (symbol is not null)
+                    {
+                        return IsReadonlySymbol(symbol);
+                    }
+                }
+
+                break;
+            case Kind.ObjectBindingPattern:
+            case Kind.ArrayBindingPattern:
+            {
+                Node parent = node.Parent
+                    ?? throw new InvalidOperationException("Binding pattern has no parent declaration.");
+                Node rootDeclaration = AstHelpers.GetRootDeclaration(parent);
+                if (AstHelpers.IsParameterDeclaration(rootDeclaration) ||
+                    (AstHelpers.IsVariableDeclaration(rootDeclaration) &&
+                     rootDeclaration.Parent is not null &&
+                     AstHelpers.IsCatchClause(rootDeclaration.Parent)))
+                {
+                    return !IsSomeSymbolAssigned(rootDeclaration);
+                }
+
+                return AstHelpers.IsVariableDeclaration(rootDeclaration) && IsVarConstLike(rootDeclaration);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>isSomeSymbolAssigned</c> over a declaration's bound name.</summary>
+    private bool IsSomeSymbolAssigned(Node rootDeclaration)
+    {
+        Node name = NodeAccessors.Name(rootDeclaration)
+            ?? throw new InvalidOperationException("Declaration has no name.");
+        return IsSomeSymbolAssignedWorker(name);
+    }
+
+    private bool IsSomeSymbolAssignedWorker(Node node)
+    {
+        if (node.Kind == Kind.Identifier)
+        {
+            Node parent = node.Parent
+                ?? throw new InvalidOperationException("Declaration name has no parent.");
+            Symbol symbol = GetSymbolOfDeclaration(parent)
+                ?? throw new InvalidOperationException("Declaration name has no bound symbol.");
+            return IsSymbolAssigned(symbol);
+        }
+
+        if (node.Kind is Kind.ObjectBindingPattern or Kind.ArrayBindingPattern)
+        {
+            Node[]? elements = NodeAccessors.Elements(node);
+            if (elements is not null)
+            {
+                foreach (Node element in elements)
+                {
+                    Node? name = NodeAccessors.Name(element);
+                    if (name is not null && IsSomeSymbolAssignedWorker(name))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private void ThrowIfDiscriminantPropertyNarrowingRequired(Node reference, Node expression)

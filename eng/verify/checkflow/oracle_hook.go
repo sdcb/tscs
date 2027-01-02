@@ -124,6 +124,7 @@ func initializeCheckFlowOracle(c *Checker, strict bool, noImplicitAny bool) {
 	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
 	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
 	c.resolveName = c.createNameResolver().Resolve
+	c.markNodeAssignments = c.markNodeAssignmentsWorker
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
@@ -199,7 +200,7 @@ func describeCheckFlowType(t *Type) string {
 func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("panic: %v", recovered)
+			err = fmt.Errorf("panic: %v\n%s", recovered, debug.Stack())
 		}
 	}()
 
@@ -233,7 +234,7 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 	var reference *ast.Node
 	var visit func(*ast.Node)
 	visit = func(node *ast.Node) {
-		if node.Kind == ast.KindVariableDeclaration {
+		if ast.IsVariableDeclaration(node) || ast.IsParameterDeclaration(node) {
 			if name := node.Name(); name != nil && name.Text() == "x" && declaration == nil {
 				declaration = node
 			}
@@ -414,7 +415,7 @@ func wireCheckFlowSceneSymbols(c *Checker, sourceFile *ast.SourceFile) []*ast.Sy
 	symbolsByName := make(map[string]*ast.Symbol)
 	var collect func(*ast.Node)
 	collect = func(node *ast.Node) {
-		if node.Kind == ast.KindVariableDeclaration {
+		if ast.IsVariableDeclaration(node) || ast.IsParameterDeclaration(node) {
 			if name := node.Name(); name != nil && name.Kind == ast.KindIdentifier {
 				if symbol := node.Symbol(); symbol != nil {
 					declarations = append(declarations, symbol)

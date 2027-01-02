@@ -29,7 +29,8 @@ Implemented paths:
   fallback, and manifest array finalization.
 - Condition narrowing through the existing `NarrowType` implementation for `typeof`,
   `null` equality, truthiness/falsiness, logical expressions, and parenthesized or
-  non-null conditions.
+  non-null conditions, including up to five levels of aliased conditional identifier
+  inlining for unannotated constant-variable initializers and constant references.
 - Branch-label merging with reference-identity de-duplication, declared-type
   fast paths, evolving-array element unions, primitive union construction (including
   primitive-only subtype reduction through equivalent literal reduction), and

@@ -27,7 +27,12 @@ constant entity-name keys, stable mutable keys, and the assigned-key non-dotted
 fallback), `NoImplicitAny` auto typing, empty evolving arrays, array-mutation flow for
 declared unions and evolving arrays (`push`, `unshift`, and numeric element assignments,
 while non-numeric element assignments leave the evolving type unchanged), variable
-initializer inference, and circular-inference diagnostics. Diagnostic code, category,
+initializer inference, circular-inference diagnostics, and aliased conditional
+identifier inlining. Alias cases assert their C# result shapes independently before
+differential comparison and cover positive, negative, and negated branches; `typeof`,
+null, literal, and truthy initializers; the five-level cap; annotated and mutable-alias
+fallbacks; assignment-marking fallback; function-local mutable references; and
+non-assigned parameters. Diagnostic code, category,
 UTF-8 byte range, message text, order, and count are compared for the symbol cases. It
 also asserts explicit `NotSupportedException` failures for switch-clause,
 call-condition, and property-condition flow paths.

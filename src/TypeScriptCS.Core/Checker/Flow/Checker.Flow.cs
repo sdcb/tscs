@@ -34,6 +34,7 @@ internal partial class Checker
     private SymbolLinkStore<MarkedAssignmentSymbolLinks> _markedAssignmentSymbolLinks;
     private bool _flowAnalysisDisabled;
     private long _flowInvocationCount;
+    private int _inlineLevel;
 
     /// <summary>Allocates or reuses a flow-analysis state from the upstream checker pool.</summary>
     private FlowState GetFlowState()

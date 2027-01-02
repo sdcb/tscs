@@ -24,7 +24,8 @@ internal static class Program
         bool Strict,
         string Source,
         bool NoImplicitAny = false,
-        string Mode = "flow");
+        string Mode = "flow",
+        string? ExpectedShape = null);
 
     private static readonly CaseSpec[] Cases =
     [
@@ -48,6 +49,51 @@ internal static class Program
             "let x: string | number = \"a\"; x;"),
         new("declaration_initializer_literal", true,
             "let x: \"a\" | \"b\" = \"a\"; x;"),
+        new("alias_const_typeof_true", true,
+            "declare const x: string | number; const isString = typeof x === \"string\"; if (isString) { x; }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_const_typeof_false", true,
+            "declare const x: string | number; const isString = typeof x === \"string\"; if (isString) { 0; } else { x; }",
+            ExpectedShape: "intrinsic:number"),
+        new("alias_const_null_not_equal", true,
+            "declare const x: string | null; const present = x !== null; if (present) { x; }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_const_truthy_initializer", true,
+            "declare const x: string | null | undefined; const present = x; if (present) { x; }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_const_equal_literal", true,
+            "declare const x: \"a\" | \"b\"; const isA = x === \"a\"; if (isA) { x; }",
+            ExpectedShape: "string:61:"),
+        new("alias_const_negated_true", true,
+            "declare const x: string | number; const isString = typeof x === \"string\"; if (!isString) { x; }",
+            ExpectedShape: "intrinsic:number"),
+        new("alias_const_negated_else", true,
+            "declare const x: string | number; const isString = typeof x === \"string\"; if (!isString) { 0; } else { x; }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_const_chain_five", true,
+            "declare const x: string | number; const c1 = typeof x === \"string\"; const c2 = c1; " +
+            "const c3 = c2; const c4 = c3; const c5 = c4; if (c5) { x; }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_const_chain_six_stops", true,
+            "declare const x: string | number; const c1 = typeof x === \"string\"; const c2 = c1; " +
+            "const c3 = c2; const c4 = c3; const c5 = c4; const c6 = c5; if (c6) { x; }",
+            ExpectedShape: "union:["),
+        new("alias_const_annotated_no_inline", true,
+            "declare const x: string | number; const isString: boolean = typeof x === \"string\"; if (isString) { x; }",
+            ExpectedShape: "union:["),
+        new("alias_let_condition_no_inline", true,
+            "declare const x: string | number; let isString = typeof x === \"string\"; if (isString) { x; }",
+            ExpectedShape: "union:["),
+        new("alias_function_local_let_reference", true,
+            "function f() { let x: string | number; const isString = typeof x === \"string\"; if (isString) { x; } }",
+            ExpectedShape: "intrinsic:string"),
+        new("alias_function_local_assigned_falls_back", true,
+            "function f() { let x: string | number; if (false) { x = 1; } " +
+            "const isString = typeof x === \"string\"; if (isString) { x; } }",
+            ExpectedShape: "union:["),
+        new("alias_parameter_nonassigned", true,
+            "function f(x: string | number) { const isString = typeof x === \"string\"; if (isString) { x; } }",
+            ExpectedShape: "intrinsic:string"),
         new("typeof_string_true", true,
             "let x: string | number; if (typeof x === \"string\") { x; }"),
         new("typeof_string_false", true,
@@ -224,10 +270,33 @@ internal static class Program
         var lines = new List<string>(Cases.Length);
         foreach (CaseSpec item in Cases)
         {
-            lines.Add(item.Name + "\t" + EvaluateCase(item));
+            string value = EvaluateCase(item);
+            if (item.ExpectedShape is not null)
+            {
+                string shape = ExtractShape(value);
+                if (!shape.StartsWith(item.ExpectedShape, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        $"C# case '{item.Name}' produced shape '{shape}', expected prefix '{item.ExpectedShape}'.");
+                }
+            }
+
+            lines.Add(item.Name + "\t" + value);
         }
 
         return lines;
+    }
+
+    private static string ExtractShape(string description)
+    {
+        const string marker = ";shape=";
+        int index = description.IndexOf(marker, StringComparison.Ordinal);
+        if (index < 0)
+        {
+            throw new InvalidDataException("Type description has no shape field: " + description);
+        }
+
+        return description[(index + marker.Length)..];
     }
 
     private static string EvaluateCase(CaseSpec item)
@@ -434,7 +503,7 @@ internal static class Program
         Node? reference = null;
         void VisitReference(Node node)
         {
-            if (node.Kind == Kind.VariableDeclaration &&
+            if (node.Kind is Kind.VariableDeclaration or Kind.Parameter &&
                 NodeAccessors.Name(node) is { Kind: Kind.Identifier } name &&
                 NodeAccessors.Text(name) == "x" &&
                 declaration is null)
@@ -508,7 +577,7 @@ internal static class Program
         var symbolsByName = new Dictionary<string, Symbol>(StringComparer.Ordinal);
         void Visit(Node node)
         {
-            if (node.Kind == Kind.VariableDeclaration &&
+            if (node.Kind is Kind.VariableDeclaration or Kind.Parameter &&
                 NodeAccessors.Name(node) is { Kind: Kind.Identifier } name &&
                 NodeAccessors.DeclarationData(node)?.Symbol is { } symbol)
             {
