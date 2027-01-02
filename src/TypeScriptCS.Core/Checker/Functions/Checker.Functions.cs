@@ -2,6 +2,7 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkFunctionDeclaration, checkFunctionOrMethodDeclaration,
 // checkSignatureDeclaration, checkParameter,
+// checkFunctionOrConstructorSymbol, isImplementationCompatibleWithOverload,
 // checkAllCodePathsInNonVoidFunctionReturnOrThrow, checkReturnStatement,
 // checkReturnExpression, and functionHasImplicitReturn),
 // and ast/functionflags.go (GetFunctionFlags).
@@ -13,8 +14,10 @@
 // conditional-return branch order, reachability, and TS2322/TS2355/TS2366/
 // TS2534/TS7030 reporting while reusing the shared Checker/Grammar and
 // Checker/Symbols.ReturnTypes implementations, plus Calls.GetEffectiveCheckNode.
-// Generators, async functions,
-// overloads, modifiers, generics, contextual signatures, inference, and other
+// Explicit export, default, and declare function modifiers, function overload
+// signatures, and explicitly annotated optional/default parameters follow the
+// Go declaration and overload checks. Generators, async functions, generics,
+// rest/destructured parameters, contextual signatures, inference, and other
 // body statements fail explicitly instead of returning partial success.
 
 using System;
@@ -23,6 +26,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using AstTools = TypeScriptCS.Ast.Ast;
+using BinderTools = TypeScriptCS.Binder.Binder;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
 
 namespace TypeScriptCS.Checker;
@@ -30,6 +34,9 @@ namespace TypeScriptCS.Checker;
 internal partial class Checker
 {
     private readonly HashSet<SourceFile> _functionSliceCheckedFiles =
+        new(ReferenceEqualityComparer.Instance);
+
+    private readonly HashSet<Symbol> _functionSymbolChecked =
         new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
@@ -78,11 +85,7 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("checkGrammarTopLevelElementsForRequiredDeclareModifier");
         }
 
-        if (AstTools.IsExternalOrCommonJSModule(sourceFile))
-        {
-            throw UnsupportedFunctionFeature(
-                "checkExternalModuleExports for external or CommonJS modules");
-        }
+        bool isExternalModule = AstTools.IsExternalOrCommonJSModule(sourceFile);
 
         try
         {
@@ -106,6 +109,11 @@ internal partial class Checker
 
                     CheckFunctionSliceSourceElement(statement);
                 }
+            }
+
+            if (isExternalModule)
+            {
+                CheckExternalModuleExports(sourceFile);
             }
 
             ProduceDeferredDiagnostics();
@@ -239,39 +247,31 @@ internal partial class Checker
 
         CheckFunctionOrMethodDeclaration(node);
         _ = CheckGrammarForGenerator(node);
-        CheckFunctionDeclarationNameCollisions(node);
+        CheckCollisionsForDeclarationName(node, NodeAccessors.Name(node));
     }
 
     /// <summary>
-    /// Ports <c>checkFunctionOrMethodDeclaration</c> for a single unmodified,
-    /// non-ambient function declaration with a block body.
+    /// Ports <c>checkFunctionOrMethodDeclaration</c> for supported exported,
+    /// default, ambient, and ordinary function declarations, including overload
+    /// signatures and block implementations.
     /// </summary>
     private void CheckFunctionOrMethodDeclaration(Node node)
     {
         FunctionDeclaration declaration = node as FunctionDeclaration
             ?? throw new ArgumentException("Expected a FunctionDeclaration node.", nameof(node));
 
-        CheckFunctionDecoratorsAndModifiers(declaration);
-        FunctionFlags preFlags = GetFunctionFlags(declaration);
-        if ((preFlags & FunctionFlags.Generator) != 0)
-        {
-            throw UnsupportedFunctionFeature("generator functions");
-        }
-
-        if ((preFlags & FunctionFlags.Async) != 0)
-        {
-            throw UnsupportedFunctionFeature("async functions");
-        }
-
-        if ((preFlags & FunctionFlags.Invalid) != 0 || declaration.Body is null)
-        {
-            throw UnsupportedFunctionFeature("function declarations without implementation bodies");
-        }
-
         CheckSignatureDeclaration(declaration);
 
         Node? name = declaration.Name;
-        if (name is null || !AstTools.IsIdentifier(name))
+        if (name is null)
+        {
+            if (!AstTools.HasSyntacticModifier(declaration, ModifierFlags.Export) ||
+                !AstTools.HasSyntacticModifier(declaration, ModifierFlags.Default))
+            {
+                throw UnsupportedFunctionFeature("anonymous function declarations without export default");
+            }
+        }
+        else if (!AstTools.IsIdentifier(name))
         {
             throw UnsupportedFunctionFeature("non-identifier function names");
         }
@@ -284,20 +284,32 @@ internal partial class Checker
         Symbol symbol = GetSymbolOfDeclaration(declaration)
             ?? throw new InvalidOperationException("Bound function declaration has no symbol.");
         Symbol localSymbol = declaration.LocalSymbol ?? symbol;
-        CheckFunctionOrConstructorSymbol(localSymbol);
+        if ((declaration.Flags & NodeFlags.JavaScriptFile) == 0)
+        {
+            CheckFunctionOrConstructorSymbol(localSymbol);
+        }
+
         if (symbol.Parent() is not null)
         {
-            throw UnsupportedFunctionFeature("exported function symbol checking");
+            CheckFunctionOrConstructorSymbol(symbol);
         }
 
-        Node body = declaration.Body
-            ?? throw new InvalidOperationException("Supported function declaration has no body.");
-        if (!AstTools.IsBlock(body))
+        Node? body = declaration.Body;
+        if (body is not null)
         {
-            throw UnsupportedFunctionFeature("non-block function bodies");
+            if ((declaration.Flags & NodeFlags.Ambient) != 0)
+            {
+                throw UnsupportedFunctionFeature("ambient function bodies");
+            }
+
+            if (!AstTools.IsBlock(body))
+            {
+                throw UnsupportedFunctionFeature("non-block function bodies");
+            }
+
+            CheckFunctionSliceSourceElement(body);
         }
 
-        CheckFunctionSliceSourceElement(body);
         Type? annotationReturnType = GetReturnTypeFromAnnotation(declaration);
         CheckAllCodePathsInNonVoidFunctionReturnOrThrow(declaration, annotationReturnType);
 
@@ -320,7 +332,7 @@ internal partial class Checker
             ?? throw UnsupportedFunctionFeature(
                 "signature checking for " + node.KindString());
 
-        CheckFunctionDecoratorsAndModifiers(declaration);
+        _ = CheckGrammarFunctionLikeDeclaration(declaration);
         FunctionFlags functionFlags = GetFunctionFlags(declaration);
         if ((functionFlags & FunctionFlags.Generator) != 0)
         {
@@ -330,11 +342,6 @@ internal partial class Checker
         if ((functionFlags & FunctionFlags.Async) != 0)
         {
             throw UnsupportedFunctionFeature("async functions");
-        }
-
-        if ((functionFlags & FunctionFlags.Invalid) != 0)
-        {
-            throw UnsupportedFunctionFeature("function declarations without implementation bodies");
         }
 
         if (declaration.TypeParameters is not null)
@@ -365,13 +372,17 @@ internal partial class Checker
         CheckFunctionSliceSourceElement(returnTypeNode);
     }
 
-    /// <summary>Ports <c>checkParameter</c> for unmodified, explicitly annotated identifier parameters.</summary>
+    /// <summary>
+    /// Ports <c>checkParameter</c> for explicitly annotated identifier parameters,
+    /// including optional and default-initialized parameters.
+    /// </summary>
     internal void CheckParameter(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
         ParameterDeclaration parameter = node as ParameterDeclaration
             ?? throw new ArgumentException("Expected a ParameterDeclaration node.", nameof(node));
 
+        _ = CheckGrammarModifiers(parameter);
         if (parameter.Modifiers?.Nodes is { Length: > 0 })
         {
             throw UnsupportedFunctionFeature("parameter modifiers");
@@ -380,16 +391,6 @@ internal partial class Checker
         if (parameter.DotDotDotToken is not null)
         {
             throw UnsupportedFunctionFeature("rest parameters");
-        }
-
-        if (parameter.QuestionToken is not null)
-        {
-            throw UnsupportedFunctionFeature("optional parameters");
-        }
-
-        if (parameter.Initializer is not null)
-        {
-            throw UnsupportedFunctionFeature("default parameter initializers");
         }
 
         Node name = parameter.Name
@@ -418,6 +419,17 @@ internal partial class Checker
 
         CheckFunctionSliceSourceElement(typeNode);
 
+        Node? initializer = parameter.Initializer;
+        if (initializer is not null &&
+            parameter.Parent is { } containingFunction &&
+            NodeAccessors.Body(containingFunction) is null)
+        {
+            _ = Error(
+                parameter,
+                DiagnosticMessages.AParameterInitializerIsOnlyAllowedInAFunctionOrConstructorImplementation);
+            return;
+        }
+
         Symbol symbol = GetSymbolOfDeclaration(parameter)
             ?? throw new InvalidOperationException("Bound parameter declaration has no symbol.");
         if ((symbol.Flags() & SymbolFlags.Alias) != 0)
@@ -425,10 +437,22 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("alias parameter symbols");
         }
 
-        _ = ConvertAutoToAny(GetTypeOfSymbol(symbol));
+        Type type = ConvertAutoToAny(GetTypeOfSymbol(symbol));
         if (!ReferenceEquals(parameter, symbol.ValueDeclaration()))
         {
             throw UnsupportedFunctionFeature("secondary parameter declaration checking");
+        }
+
+        if (initializer is not null)
+        {
+            Type initializerType = CheckExpressionCached(initializer);
+            _ = CheckTypeAssignableToAndOptionallyElaborate(
+                initializerType,
+                type,
+                parameter,
+                initializer,
+                headMessage: null,
+                diagnosticOutput: null);
         }
 
         Node[]? declarations = symbol.Declarations();
@@ -442,7 +466,7 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("exported parameter symbol checking");
         }
 
-        CheckFunctionIdentifierCollision(parameterName);
+        CheckCollisionsForDeclarationName(parameter, name);
     }
 
     /// <summary>Ports <c>unwrapReturnType</c> for ordinary functions.</summary>
@@ -712,70 +736,348 @@ internal partial class Checker
         return null;
     }
 
-    /// <summary>
-    /// Ports the no-error outcome of <c>checkFunctionOrConstructorSymbolWorker</c>
-    /// for a single non-merged implementation.
-    /// </summary>
+    /// <summary>Ports <c>checkFunctionOrConstructorSymbol</c> once per symbol identity.</summary>
     internal void CheckFunctionOrConstructorSymbol(Symbol symbol)
     {
         ArgumentNullException.ThrowIfNull(symbol);
-        Node[]? declarations = symbol.Declarations();
-        if (declarations is null || declarations.Length != 1)
+        if (_functionSymbolChecked.Add(symbol))
         {
-            throw UnsupportedFunctionFeature("merged function declarations and overload checking");
-        }
-
-        Node declaration = declarations[0];
-        if (declaration.Kind != Kind.FunctionDeclaration ||
-            NodeAccessors.Body(declaration) is null ||
-            (declaration.Flags & NodeFlags.Ambient) != 0 ||
-            IsOptionalDeclaration(declaration))
-        {
-            throw UnsupportedFunctionFeature("ambient, optional, or overload function symbols");
+            CheckFunctionOrConstructorSymbolWorker(symbol);
         }
     }
 
-    /// <summary>Rejects decorators and modifiers before signature checking.</summary>
-    private static void CheckFunctionDecoratorsAndModifiers(FunctionDeclaration declaration)
+    /// <summary>
+    /// Ports the function-declaration branches of
+    /// <c>checkFunctionOrConstructorSymbolWorker</c>: duplicate implementations,
+    /// missing implementations, modifier and optional-token agreement, and
+    /// overload compatibility with the implementation signature.
+    /// </summary>
+    private void CheckFunctionOrConstructorSymbolWorker(Symbol symbol)
     {
-        Node[]? modifiers = declaration.Modifiers?.Nodes;
-        if (modifiers is null || modifiers.Length == 0)
+        const ModifierFlags flagsToCheck =
+            ModifierFlags.Export |
+            ModifierFlags.Ambient |
+            ModifierFlags.Private |
+            ModifierFlags.Protected |
+            ModifierFlags.Abstract;
+
+        ModifierFlags someNodeFlags = ModifierFlags.None;
+        ModifierFlags allNodeFlags = flagsToCheck;
+        bool someHaveQuestionToken = false;
+        bool allHaveQuestionToken = true;
+        bool hasOverloads = false;
+        bool duplicateFunctionDeclaration = false;
+        Node? bodyDeclaration = null;
+        Node? lastSeenNonAmbientDeclaration = null;
+        Node? previousDeclaration = null;
+        Node[] declarations = symbol.Declarations() ?? [];
+        var functionDeclarations = new List<Node>(declarations.Length);
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            if (declarations[index].Kind != Kind.FunctionDeclaration)
+            {
+                throw UnsupportedFunctionFeature(
+                    "merged function and " + declarations[index].KindString() + " declarations");
+            }
+        }
+
+        Node GetCanonicalOverload(IReadOnlyList<Node> overloads, Node? implementation)
+        {
+            if (implementation is not null &&
+                overloads.Count > 0 &&
+                ReferenceEquals(implementation.Parent, overloads[0].Parent))
+            {
+                return implementation;
+            }
+
+            return overloads[0];
+        }
+
+        void CheckFlagAgreementBetweenOverloads(
+            Node[] overloads,
+            Node? implementation,
+            ModifierFlags someOverloadFlags,
+            ModifierFlags allOverloadFlags)
+        {
+            ModifierFlags someButNotAllOverloadFlags = someOverloadFlags ^ allOverloadFlags;
+            if (someButNotAllOverloadFlags == ModifierFlags.None)
+            {
+                return;
+            }
+
+            ModifierFlags canonicalFlags = GetEffectiveDeclarationFlags(
+                GetCanonicalOverload(overloads, implementation),
+                flagsToCheck);
+            var groups = new Dictionary<SourceFile, List<Node>>(ReferenceEqualityComparer.Instance);
+            for (int index = 0; index < overloads.Length; index++)
+            {
+                SourceFile sourceFile = AstTools.GetSourceFileOfNode(overloads[index])
+                    ?? throw new InvalidOperationException("Function overload has no source file.");
+                if (!groups.TryGetValue(sourceFile, out List<Node>? group))
+                {
+                    group = [];
+                    groups.Add(sourceFile, group);
+                }
+
+                group.Add(overloads[index]);
+            }
+
+            foreach (List<Node> overloadsInFile in groups.Values)
+            {
+                ModifierFlags canonicalFlagsForFile = GetEffectiveDeclarationFlags(
+                    GetCanonicalOverload(overloadsInFile, implementation),
+                    flagsToCheck);
+                for (int index = 0; index < overloadsInFile.Count; index++)
+                {
+                    Node overload = overloadsInFile[index];
+                    ModifierFlags effectiveFlags =
+                        GetEffectiveDeclarationFlags(overload, flagsToCheck);
+                    ModifierFlags deviation = effectiveFlags ^ canonicalFlags;
+                    ModifierFlags deviationInFile = effectiveFlags ^ canonicalFlagsForFile;
+                    if ((deviationInFile & ModifierFlags.Export) != 0)
+                    {
+                        _ = Error(
+                            AstTools.GetNameOfDeclaration(overload),
+                            DiagnosticMessages.OverloadSignaturesMustAllBeExportedOrNonExported);
+                    }
+                    else if ((deviationInFile & ModifierFlags.Ambient) != 0)
+                    {
+                        _ = Error(
+                            AstTools.GetNameOfDeclaration(overload),
+                            DiagnosticMessages.OverloadSignaturesMustAllBeAmbientOrNonAmbient);
+                    }
+                    else if ((deviation & (ModifierFlags.Private | ModifierFlags.Protected)) != 0)
+                    {
+                        _ = Error(
+                            AstTools.GetNameOfDeclaration(overload) ?? overload,
+                            DiagnosticMessages.OverloadSignaturesMustAllBePublicPrivateOrProtected);
+                    }
+                    else if ((deviation & ModifierFlags.Abstract) != 0)
+                    {
+                        _ = Error(
+                            AstTools.GetNameOfDeclaration(overload),
+                            DiagnosticMessages.OverloadSignaturesMustAllBeAbstractOrNonAbstract);
+                    }
+                }
+            }
+        }
+
+        void CheckQuestionTokenAgreementBetweenOverloads(
+            Node[] overloads,
+            Node? implementation,
+            bool someHaveQuestion,
+            bool allHaveQuestion)
+        {
+            if (someHaveQuestion == allHaveQuestion)
+            {
+                return;
+            }
+
+            bool canonicalHasQuestionToken = IsOptionalDeclaration(
+                GetCanonicalOverload(overloads, implementation));
+            for (int index = 0; index < overloads.Length; index++)
+            {
+                Node overload = overloads[index];
+                if (IsOptionalDeclaration(overload) != canonicalHasQuestionToken)
+                {
+                    _ = Error(
+                        AstTools.GetNameOfDeclaration(overload),
+                        DiagnosticMessages.OverloadSignaturesMustAllBeOptionalOrRequired);
+                }
+            }
+        }
+
+        void ReportImplementationExpectedError(Node declaration)
+        {
+            Node? name = NodeAccessors.Name(declaration);
+            if (name is not null && BinderTools.NodeIsMissing(name))
+            {
+                return;
+            }
+
+            bool seen = false;
+            Node? subsequentNode = null;
+            declaration.Parent?.ForEachChild(child =>
+            {
+                if (seen)
+                {
+                    subsequentNode = child;
+                    return true;
+                }
+
+                seen = ReferenceEquals(child, declaration);
+                return false;
+            });
+
+            if (subsequentNode is not null &&
+                subsequentNode.Pos() == declaration.End() &&
+                subsequentNode.Kind == declaration.Kind)
+            {
+                Node? subsequentName = NodeAccessors.Name(subsequentNode);
+                Node errorNode = subsequentName ?? subsequentNode;
+                if (name is not null &&
+                    subsequentName is not null &&
+                    AstTools.IsPropertyNameLiteral(name) &&
+                    AstTools.IsPropertyNameLiteral(subsequentName) &&
+                    NodeAccessors.Text(name) == NodeAccessors.Text(subsequentName))
+                {
+                    return;
+                }
+
+                if (NodeAccessors.Body(subsequentNode) is not null &&
+                    !AstTools.HasSyntacticModifier(declaration, ModifierFlags.Abstract))
+                {
+                    _ = Error(
+                        errorNode,
+                        DiagnosticMessages.FunctionImplementationNameMustBe0,
+                        BinderTools.DeclarationNameToString(name));
+                    return;
+                }
+            }
+
+            Node implementationNode = name ?? declaration;
+            if (AstTools.HasSyntacticModifier(declaration, ModifierFlags.Abstract))
+            {
+                _ = Error(
+                    implementationNode,
+                    DiagnosticMessages.AllDeclarationsOfAnAbstractMethodMustBeConsecutive);
+            }
+            else
+            {
+                _ = Error(
+                    implementationNode,
+                    DiagnosticMessages.FunctionImplementationIsMissingOrNotImmediatelyFollowingTheDeclaration);
+            }
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node declaration = declarations[index];
+            bool inAmbientContext = (declaration.Flags & NodeFlags.Ambient) != 0;
+            Node? parent = declaration.Parent;
+            bool inAmbientContextOrInterface = inAmbientContext ||
+                (parent is not null &&
+                 (AstTools.IsInterfaceDeclaration(parent) || AstTools.IsTypeLiteralNode(parent)));
+            if (inAmbientContextOrInterface)
+            {
+                previousDeclaration = null;
+            }
+
+            functionDeclarations.Add(declaration);
+            ModifierFlags currentNodeFlags = GetEffectiveDeclarationFlags(declaration, flagsToCheck);
+            someNodeFlags |= currentNodeFlags;
+            allNodeFlags &= currentNodeFlags;
+            someHaveQuestionToken = someHaveQuestionToken || IsOptionalDeclaration(declaration);
+            allHaveQuestionToken = allHaveQuestionToken && IsOptionalDeclaration(declaration);
+            Node? body = NodeAccessors.Body(declaration);
+            bool bodyIsPresent = BinderTools.NodeIsPresent(body);
+            if (bodyIsPresent && bodyDeclaration is not null)
+            {
+                duplicateFunctionDeclaration = true;
+            }
+            else if (previousDeclaration is not null &&
+                     ReferenceEquals(previousDeclaration.Parent, declaration.Parent) &&
+                     previousDeclaration.End() != declaration.Pos() &&
+                     (previousDeclaration.Flags & NodeFlags.Reparsed) == 0)
+            {
+                ReportImplementationExpectedError(previousDeclaration);
+            }
+
+            if (bodyIsPresent)
+            {
+                bodyDeclaration ??= declaration;
+            }
+            else
+            {
+                hasOverloads = true;
+            }
+
+            previousDeclaration = declaration;
+            if (!inAmbientContextOrInterface)
+            {
+                lastSeenNonAmbientDeclaration = declaration;
+            }
+        }
+
+        if (duplicateFunctionDeclaration)
+        {
+            for (int index = 0; index < functionDeclarations.Count; index++)
+            {
+                Node declaration = functionDeclarations[index];
+                _ = Error(
+                    AstTools.GetNameOfDeclaration(declaration) ?? declaration,
+                    DiagnosticMessages.DuplicateFunctionImplementation);
+            }
+        }
+
+        if (lastSeenNonAmbientDeclaration is not null &&
+            NodeAccessors.Body(lastSeenNonAmbientDeclaration) is null &&
+            !AstTools.HasSyntacticModifier(lastSeenNonAmbientDeclaration, ModifierFlags.Abstract) &&
+            !IsOptionalDeclaration(lastSeenNonAmbientDeclaration))
+        {
+            ReportImplementationExpectedError(lastSeenNonAmbientDeclaration);
+        }
+
+        if (!hasOverloads)
         {
             return;
         }
 
-        for (int index = 0; index < modifiers.Length; index++)
+        Node[] functionDeclarationArray = functionDeclarations.ToArray();
+        CheckFlagAgreementBetweenOverloads(
+            functionDeclarationArray,
+            bodyDeclaration,
+            someNodeFlags,
+            allNodeFlags);
+        CheckQuestionTokenAgreementBetweenOverloads(
+            functionDeclarationArray,
+            bodyDeclaration,
+            someHaveQuestionToken,
+            allHaveQuestionToken);
+        if (bodyDeclaration is null)
         {
-            if (modifiers[index].Kind == Kind.Decorator)
-            {
-                throw UnsupportedFunctionFeature("function decorators");
-            }
+            return;
+        }
 
-            if (modifiers[index].Kind != Kind.AsyncKeyword)
+        Signature[]? signatures = GetSignaturesOfSymbol(symbol);
+        Signature bodySignature = GetSignatureFromDeclaration(bodyDeclaration);
+        if (signatures is not null)
+        {
+            for (int index = 0; index < signatures.Length; index++)
             {
-                throw UnsupportedFunctionFeature("function modifiers");
+                Signature signature = signatures[index];
+                if (!IsImplementationCompatibleWithOverload(bodySignature, signature))
+                {
+                    _ = Error(
+                        signature.Declaration(),
+                        DiagnosticMessages.ThisOverloadSignatureIsNotCompatibleWithItsImplementationSignature)
+                        .AddRelatedInfo(CreateDiagnosticForNode(
+                            bodyDeclaration,
+                            DiagnosticMessages.TheImplementationSignatureIsDeclaredHere));
+                    break;
+                }
             }
         }
     }
 
-    /// <summary>Ports collision checks only to their explicit unsupported boundary.</summary>
-    private static void CheckFunctionDeclarationNameCollisions(Node node)
+    /// <summary>Ports <c>isImplementationCompatibleWithOverload</c>.</summary>
+    private bool IsImplementationCompatibleWithOverload(
+        Signature implementation,
+        Signature overload)
     {
-        Node? name = NodeAccessors.Name(node);
-        if (name is not null && AstTools.IsIdentifier(name))
+        Signature erasedSource = GetErasedSignature(implementation);
+        Signature erasedTarget = GetErasedSignature(overload);
+        Type sourceReturnType = GetReturnTypeOfSignature(erasedSource);
+        Type targetReturnType = GetReturnTypeOfSignature(erasedTarget);
+        if (ReferenceEquals(targetReturnType, RequireInitializedType(VoidType, nameof(VoidType))) ||
+            IsTypeRelatedTo(targetReturnType, sourceReturnType, AssignableRelation) ||
+            IsTypeRelatedTo(sourceReturnType, targetReturnType, AssignableRelation))
         {
-            CheckFunctionIdentifierCollision(NodeAccessors.Text(name));
+            return IsSignatureAssignableTo(erasedSource, erasedTarget, ignoreReturnTypes: true);
         }
-    }
 
-    private static void CheckFunctionIdentifierCollision(string text)
-    {
-        if (text is "require" or "exports" or "Object" or "Promise" or
-            "WeakMap" or "WeakSet" or "Reflect")
-        {
-            throw UnsupportedFunctionFeature(
-                "code-generation collision check for '" + text + "'");
-        }
+        return false;
     }
 
     private CompilerOptions RequireFunctionCheckingOptions()

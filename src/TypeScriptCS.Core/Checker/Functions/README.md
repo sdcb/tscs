@@ -13,11 +13,16 @@ function declarations. It reuses the real `Checker.Signatures`, `Declarations`,
 defining local return-type or generator-grammar duplicates, and uses the
 shared `Calls.GetEffectiveCheckNode` implementation for return-expression
 unwrapping. A
-supported declaration has an identifier name, no modifiers or type parameters,
-a block body, simple identifier parameters with explicit annotations, and an
-explicit return annotation. Parameter and return annotations use the existing
-supported primitive, literal, union, intersection, parenthesized, optional,
-and nullable type-node families.
+supported declaration has an identifier name, or no name for `export default`,
+no type parameters, simple identifier parameters with explicit annotations, and
+an explicit return annotation. Parameter and return annotations use the
+existing supported primitive, literal, type-reference, union, intersection,
+object-literal, function-type, array/tuple, parenthesized, optional, and
+nullable type-node families. Explicit `export`, `default`, and `declare`
+function modifiers follow the shared grammar checker and external-module export
+path. Optional parameters and default-initialized parameters with explicit type
+annotations are checked through their parameter symbols and initializer
+assignability.
 
 Function bodies may contain nested blocks, empty statements, supported
 expression statements, and `return` statements. Return expression checking
@@ -27,14 +32,17 @@ expressions for elaboration, and report assignability through the shared
 relation diagnostic path (including TS2322). Lazy signature return resolution,
 parameter symbol types, reachability, and TS2355/TS2366/TS2534/TS7030 code-path
 diagnostics follow the Go functions. Repeated calls return the same cached
-diagnostics.
+diagnostics. Function symbols execute the upstream overload worker once per
+symbol: duplicate implementations, missing implementations, modifier agreement,
+optional-token agreement, and implementation compatibility with each overload
+are checked in Go order.
 
 Unsupported paths throw `NotSupportedException`: parse diagnostics, JavaScript
-files, external modules, unused checking, function modifiers/decorators,
-generators, async functions, generics, missing bodies, overloads and merged
-symbols, typed-inference paths, rest/optional/default/destructured/`this`
-parameters, unannotated parameters or returns, unsupported type nodes,
-unsupported expressions, and body statements other than the supported set.
+files, unused checking, generators, async functions, generics, merged
+non-function symbols, typed-inference paths, rest/destructured/`this`
+parameters, unannotated parameters or returns, ambient implementations,
+unsupported type nodes, unsupported expressions, and body statements other
+than the supported set.
 The verifier in `eng/verify/checkfunc` compares diagnostics, signature state,
 parameter/return types, and cached return-expression types against the pinned
 Go checker and checks these boundaries directly in C#.

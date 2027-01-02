@@ -136,12 +136,14 @@ internal static class Program
                 requests);
             CompareSnapshots(csharpSnapshots, goSnapshots);
             int boundaryChecks = VerifyBoundaries(fixtureContainer);
+            VerifySourceCheckingIntegration(fixtureContainer);
 
             int observations = csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length);
             Console.WriteLine(
                 $"PASS checker functions: {cases.Length.ToString(CultureInfo.InvariantCulture)} Go differential cases " +
                 $"({observations.ToString(CultureInfo.InvariantCulture)} observations) and " +
-                $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} explicit unsupported boundaries.");
+                $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} explicit unsupported boundaries, " +
+                "plus SourceChecking integration.");
             return 0;
         }
         catch (Exception exception) when (
@@ -295,6 +297,57 @@ internal static class Program
                 "  return true ? \"ok\" : 1;\n" +
                 "}\n" +
                 "function second(): number { function third(): string { return 1; } return 2; }\n")),
+        new DifferentialCase(
+            "export-default-declare-modifiers",
+            StrictConfig,
+            MainFile(
+                "export function exported(value: string): string { return value; }\n" +
+                "export declare function ambient(value: number): number;\n" +
+                "export default function namedDefault(value: boolean): boolean { return value; }\n" +
+                "declare function localAmbient(value: \"ok\"): \"ok\";\n")),
+        new DifferentialCase(
+            "anonymous-default-export",
+            StrictConfig,
+            MainFile(
+                "export default function (value: string): string { return value; }\n")),
+        new DifferentialCase(
+            "ambient-script-function",
+            StrictConfig,
+            MainFile(
+                "declare function ambient(value: string): string;\n")),
+        new DifferentialCase(
+            "valid-function-overloads",
+            StrictConfig,
+            MainFile(
+                "export function pick(value: string): string;\n" +
+                "export function pick(value: number): number;\n" +
+                "export function pick(value: string | number): string | number { return value; }\n")),
+        new DifferentialCase(
+            "overload-diagnostics",
+            StrictConfig,
+            MainFile(
+                "export function duplicate(): number { return 1; }\n" +
+                "export function duplicate(): number { return 2; }\n" +
+                "export function incompatible(value: string): string;\n" +
+                "export function incompatible(value: number): number;\n" +
+                "export function incompatible(value: string): string { return value; }\n" +
+                "export function missing(value: string): string;\n" +
+                "export function missing(value: number): number;\n")),
+        new DifferentialCase(
+            "overload-modifier-agreement",
+            StrictConfig,
+            MainFile(
+                "export function mixed(value: string): string;\n" +
+                "function mixed(value: number): number;\n" +
+                "export function mixed(value: string | number): string | number { return value; }\n")),
+        new DifferentialCase(
+            "optional-default-parameters",
+            StrictConfig,
+            MainFile(
+                "export function optional(value: string, count?: number): string { return value; }\n" +
+                "export function defaults(value: string, count: number = 1): string { return value; }\n" +
+                "export function badDefault(value: string, count: number = \"bad\"): string { return value; }\n" +
+                "export declare function ambientDefault(value: number = 1): void;\n")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -438,6 +491,12 @@ internal static class Program
                 null
             ),
             (
+                "exported-unannotated-default-parameter",
+                "export function f(source: string, start = 0): string { return source; }",
+                "parameters without explicit type annotations",
+                null
+            ),
+            (
                 "unannotated-parameter",
                 "function f(a): number { return 1; }",
                 "parameters without explicit type annotations",
@@ -462,39 +521,27 @@ internal static class Program
                 null
             ),
             (
-                "exported-function",
-                "export function f(): number { return 1; }",
-                "external or CommonJS modules",
-                null
-            ),
-            (
-                "ambient-function",
-                "declare function f(): number;",
-                "function modifiers",
-                null
-            ),
-            (
-                "missing-body",
-                "function f(): number;",
-                "without implementation bodies",
-                null
-            ),
-            (
                 "rest-parameter",
                 "function f(...a: number): number { return 1; }",
                 "rest parameters",
                 null
             ),
             (
-                "default-parameter",
-                "function f(a: number = 1): number { return 1; }",
-                "default parameter initializers",
+                "unannotated-default-parameter",
+                "function f(a = 1): number { return 1; }",
+                "parameters without explicit type annotations",
                 null
             ),
             (
-                "optional-parameter",
-                "function f(a?: number): number { return 1; }",
-                "optional parameters",
+                "unannotated-optional-parameter",
+                "function f(a?): number { return 1; }",
+                "parameters without explicit type annotations",
+                null
+            ),
+            (
+                "ambient-implementation",
+                "declare function f(): number { return 1; }",
+                "ambient function bodies",
                 null
             ),
             (
@@ -530,31 +577,19 @@ internal static class Program
             (
                 "array-return-type",
                 "function f(): string[] { return \"x\"; }",
-                "KindArrayType",
+                "ArrayType target resolution requires an initialized global Array",
                 null
             ),
             (
-                "type-reference-return",
-                "function f(): Missing { return 1; }",
-                "KindTypeReference",
+                "conditional-return-type",
+                "function f(): string extends string ? string : number { return \"x\"; }",
+                "KindConditionalType",
                 null
             ),
             (
                 "array-literal-expression",
                 "function f(): number { return [1]; }",
                 "Expression kind 'ArrayLiteralExpression'",
-                null
-            ),
-            (
-                "merged-implementations",
-                "function f(): number { return 1; }\nfunction f(): number { return 2; }",
-                "merged function declarations",
-                null
-            ),
-            (
-                "overload-declaration",
-                "function f(): number;\nfunction f(): number { return 1; }",
-                "without implementation bodies",
                 null
             ),
             (
@@ -581,12 +616,6 @@ internal static class Program
                 "top-level KindVariableStatement",
                 null
             ),
-            (
-                "collision-name",
-                "function Object(): number { return 1; }",
-                "code-generation collision",
-                null
-            ),
         ];
 
         foreach ((string id, string source, string expectedToken, string? config) in cases)
@@ -608,6 +637,40 @@ internal static class Program
         }
 
         return cases.Length;
+    }
+
+    private static void VerifySourceCheckingIntegration(string fixtureContainer)
+    {
+        const string source =
+            "export function exported(value: string): string { return value; }\n" +
+            "export function optional(value: string, count?: number): string { return value; }\n" +
+            "export function defaults(value: string, count: number = 1): string { return value; }\n" +
+            "export function pick(value: string): string;\n" +
+            "export function pick(value: number): number;\n" +
+            "export function pick(value: string | number): string | number { return value; }\n" +
+            "export declare function ambient(value: boolean): boolean;\n" +
+            "export default function namedDefault(value: boolean): boolean { return value; }\n";
+        string projectRoot = CreateFixture(
+            Path.Combine(fixtureContainer, "source-checking-integration"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = StrictConfig,
+                ["src/main.ts"] = source,
+            });
+        var request = new OracleRequest(
+            "source-checking-integration",
+            "tsconfig.json",
+            projectRoot.Replace('\\', '/'));
+        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        SourceFile file = program.SourceFiles().Single();
+        Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
+        Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
+        if (first is not null || second is not null)
+        {
+            string firstText = first is null ? "<none>" : string.Join("; ", first.Select(static item => item.ToString()));
+            throw new InvalidDataException(
+                "SourceChecking integration produced unexpected diagnostics: " + firstText);
+        }
     }
 
     private static void ExpectUnsupported(Action action, string expectedToken, string id)
