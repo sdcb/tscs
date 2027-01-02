@@ -174,6 +174,12 @@ internal partial class Checker
             return false;
         }
 
+        if (node.Kind is not (Kind.ClassDeclaration or Kind.EnumDeclaration or Kind.EnumMember) &&
+            IsStatementCheckingKind(node.Kind))
+        {
+            return CheckStatement(node);
+        }
+
         Node? saveCurrentNode = CurrentNode;
         bool saveWithinUnreachableCode = _withinUnreachableCode;
         int saveResolutionCount = _typeResolutions?.Count ?? 0;
@@ -204,6 +210,19 @@ internal partial class Checker
 
         return false;
     }
+
+    /// <summary>Returns whether <c>Checker/StatementChecking</c> owns this source-element kind.</summary>
+    private static bool IsStatementCheckingKind(Kind kind) => kind is
+        Kind.Block or Kind.VariableStatement or Kind.ExpressionStatement or
+        Kind.IfStatement or Kind.DoStatement or Kind.WhileStatement or
+        Kind.ForStatement or Kind.ForInStatement or Kind.ForOfStatement or
+        Kind.ContinueStatement or Kind.BreakStatement or Kind.ReturnStatement or
+        Kind.WithStatement or Kind.SwitchStatement or Kind.LabeledStatement or
+        Kind.ThrowStatement or Kind.TryStatement or Kind.VariableDeclaration or
+        Kind.FunctionDeclaration or Kind.InterfaceDeclaration or Kind.TypeAliasDeclaration or
+        Kind.ImportDeclaration or Kind.JSImportDeclaration or Kind.ExportDeclaration or
+        Kind.ExportAssignment or Kind.EmptyStatement or Kind.DebuggerStatement or
+        Kind.BindingElement;
 
     /// <summary>Ports the supported dispatch of <c>checkSourceElementWorker</c>.</summary>
     private void CheckSourceElementWorker(Node node)

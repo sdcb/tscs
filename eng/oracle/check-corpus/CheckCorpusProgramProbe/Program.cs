@@ -1099,7 +1099,9 @@ internal static class Program
         exception.Message is
             "Object intersection normalization requires structured member and signature resolution." or
             "Object type instantiation requires cached outer type parameters from TypeNode resolution." or
-            "Comparing nodes from different source files requires the checker file index map.";
+            "Comparing nodes from different source files requires the checker file index map." or
+            "Type-variable intersection reduction requires constraint and relation resolution." or
+            "Conditional type instantiation requires conditional type resolution.";
 
     private static CapturedFrame[] CaptureFrames(Exception exception)
     {

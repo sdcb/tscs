@@ -33,6 +33,9 @@ cover `export`/`declare` modifiers, ambient initializers, and the external-modul
 export pass. C#-only checks cover explicit failure boundaries, including
 grammatically valid modifiers whose semantics are not ported, repeated failure
 consistency, and the failure-sink-to-diagnostics bridge.
+Control-flow statement cases compare the integrated `Checker/StatementChecking`
+dispatch for loops, `switch`, `try`/`catch`/`finally`, `for...in`, `for...of`, and
+function bodies, including the preserved `while` function-statement sample.
 Multi-file Go differential cases exercise real import declarations (named,
 namespace, default, and side-effect), missing exports and modules, named and
 star re-exports, export defaults and `export =`, and external-module export

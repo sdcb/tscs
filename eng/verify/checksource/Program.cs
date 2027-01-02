@@ -538,6 +538,80 @@ internal static class Program
             },
             [1108]),
         new DifferentialCase(
+            "function-statement",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "function f(): number { while (0) {} return 1; }\n" +
+                    "let x: number = 1;",
+            },
+            []),
+        new DifferentialCase(
+            "while-statement",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "while (0) {}\nlet x: number = 1;",
+            },
+            []),
+        new DifferentialCase(
+            "statement-loop-sequences",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "while (true) { let bad: string = 1; break; }\n" +
+                    "do { let bad: number = \"x\"; continue; } while (false);\n" +
+                    "for (let i: number = \"bad\"; true; 1 + 2) { let bad: boolean = 3; break; }\n",
+            },
+            [2322, 2322, 2322, 2322]),
+        new DifferentialCase(
+            "statement-switch-clauses",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "switch (1) { default: break; default: break; case \"a\": break; }\n",
+            },
+            [1113, 2678]),
+        new DifferentialCase(
+            "statement-try-catch-finally",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "try { let bad: number = \"x\"; }\n" +
+                    "catch (e: unknown) { let ok: unknown = e; let bad: string = e; }\n" +
+                    "finally { let bad: string = 1; }\n",
+            },
+            [2322, 2322, 2322]),
+        new DifferentialCase(
+            "statement-for-in-of-string",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const source: any;\n" +
+                    "for (const key in source) { let ok: string = \"value\"; let bad: number = \"bad\"; }\n" +
+                    "for (const ch of \"ab\") { let bad: number = \"bad\"; }\n",
+            },
+            [2322, 2322]),
+        new DifferentialCase(
+            "function-body-statements",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "function run(): number {\n" +
+                    "  let value: number = 1;\n" +
+                    "  while (value) { return value; }\n" +
+                    "  if (value) { return value; }\n" +
+                    "  return 0;\n" +
+                    "}\n",
+            },
+            []),
+        new DifferentialCase(
             "interface-and-type-alias",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -851,14 +925,6 @@ internal static class Program
     {
         (string Id, string Source, string ExpectedToken, string? Config, bool Suggestion)[] cases =
         [
-            (
-                "function-statement",
-                "function f(): number { while (0) {} return 1; }\nlet x: number = 1;",
-                "function body element",
-                null,
-                false
-            ),
-            ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
             (
                 "import-equals-declaration",
@@ -906,9 +972,9 @@ internal static class Program
                 false
             ),
             (
-                "suggestion-function-statement",
-                "function f(): number { while (0) {} return 1; }\nlet x: number = 1;",
-                "function body element",
+                "suggestion-class-accessor",
+                "class C { get x(): number { return 1; } }\nlet x: number = 1;",
+                "source checking for class member kind",
                 null,
                 true
             ),
@@ -1062,7 +1128,7 @@ internal static class Program
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["tsconfig.json"] = TwoFileConfig,
-                ["src/a.ts"] = "function unsupported(): number { while (0) {} return 1; }\n",
+                ["src/a.ts"] = "import x = require(\"m\");\n",
                 ["src/b.ts"] = "let value: number = \"bad\";\n",
             });
         var request = new OracleRequest("failure-isolation", "tsconfig.json", projectRoot.Replace('\\', '/'));
@@ -1099,13 +1165,13 @@ internal static class Program
                 : checker.GetDiagnostics(file);
         }
         catch (NotSupportedException exception) when (
-            exception.Message.Contains("function body element", StringComparison.Ordinal))
+            exception.Message.Contains("ImportEqualsDeclaration", StringComparison.Ordinal))
         {
             return;
         }
 
         throw new InvalidDataException(
-            "Unsupported file did not retain its explicit function body boundary.");
+            "Unsupported file did not retain its explicit import-equals boundary.");
     }
 
     private static void AssertIsolatedDiagnostic(Diagnostic[]? diagnostics)

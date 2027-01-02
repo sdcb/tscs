@@ -39,7 +39,10 @@ type-parameter deferred nodes execute through the supported deferred-node path,
 while unported variance marker checks fail explicitly. Class declarations and
 enum declarations/members dispatch into the landed `Checker.ClassChecking` and
 `Checker.Enums` slices, preserving upstream declaration, member, and enum-value
-checking order.
+checking order. `CheckSourceElement` routes all statement kinds owned by
+`Checker.StatementChecking` (blocks, conditionals, loops, switch/try/labels,
+throw/with, expression/variable/return statements) to its real `CheckStatement`
+dispatch, including function bodies.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -62,18 +65,21 @@ export declarations/assignments supported by `Checker.ModuleChecking` and
 `Checker.ExportChecking`, and external-module export checking over the shared
 module symbol and export table, plus return statements and deferred function
 expressions/arrows plus class declarations and enum declarations/members
-supported by `Checker.ClassChecking` and `Checker.Enums`. It explicitly throws
+supported by `Checker.ClassChecking` and `Checker.Enums`, and control-flow
+statements supported by `Checker.StatementChecking`. It explicitly throws
 `NotSupportedException` for:
 
 - every other source-element kind, including module declarations, import-equals
-  and namespace-export declarations, loops, throws, and other control flow;
+  and namespace-export declarations;
 - `var`, `using`, and `await using` declarations, plus `noImplicitAny`
   control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;
 - grammatically valid variable-statement modifiers other than `export` and
   `declare`; unsupported JSDoc resolution paths; ambient source-file grammar
   diagnostics; unsupported deferred-node kinds and interface variance marker
-  checks; unported function, interface, type-alias, import, and export
+  checks; unported StatementChecking dependencies (non-array iterables,
+  binding-pattern loop/catch declarations, loop-flow fixed points); unported
+  function, interface, type-alias, import, and export
   dependencies; unported class/enum dependencies such as class JSDoc,
   class type-parameter constraints/defaults, and unsupported class member
   kinds; renamed binding elements; `checkUnusedIdentifiers`; and cancellation.
