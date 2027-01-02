@@ -11,6 +11,9 @@ parents, declarations, type-only markers, diagnostics, UTF-8 byte ranges,
 declared type references, unresolved-symbol interning, missing aliases and
 circular aliases with the real Go `resolveEntityName`,
 `resolveTypeReferenceName`, alias resolver and type-reference path.
+It also compares alias value types through `GetTypeOfSymbol`, covering value,
+namespace, re-exported, type-only, default, missing and circular aliases, the
+error-type fallback, and cached value-link identity.
 
 Run it from the repository root:
 

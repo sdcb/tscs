@@ -123,6 +123,11 @@ func main() {
 			symbol = checker.TSCSResolveTypeReferenceName(c, node, ast.SymbolFlags(probe.Meaning), probe.IgnoreErrors)
 		case "type":
 			typ = checker.TSCSGetTypeFromTypeNode(c, node)
+		case "symboltype":
+			symbol = checker.TSCSResolveEntityName(c, node, ast.SymbolFlags(probe.Meaning), probe.IgnoreErrors, probe.DontResolveAlias, nil)
+			if symbol != nil {
+				typ = c.GetTypeOfSymbol(symbol)
+			}
 		default:
 			panic("unknown probe mode: " + probe.Mode)
 		}

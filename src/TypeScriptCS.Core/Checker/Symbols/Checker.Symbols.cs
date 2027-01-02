@@ -1,7 +1,8 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/exports.go,
 // checker.go (GetTypeOfSymbol, getTypeOfSymbol, getTypeOfInstantiatedSymbol,
-// getTypeOfFuncClassEnumModule, getTypeOfEnumMember, resolveAnonymousTypeMembers
+// getTypeOfFuncClassEnumModule, getTypeOfEnumMember, getTypeOfAlias,
+// resolveAnonymousTypeMembers
 // function/method/enum/module branch, module export resolution, numeric enum
 // index info, getTypeOfVariableOrParameterOrProperty,
 // getTypeForVariableLikeDeclaration, widenTypeForVariableLikeDeclaration,
@@ -12,7 +13,8 @@
 // preserving dispatch order, check-flag precedence, value/type-node link reuse,
 // optional-type allocation order, and circular-resolution tracking. Named
 // declarations, name resolution, and diagnostics live in sibling files; unported
-// inference, accessor, import-alias, mapped, class, and diagnostic paths fail explicitly.
+// inference, accessor, mapped, class, and remaining import-alias diagnostic paths
+// fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -388,9 +390,60 @@ internal partial class Checker
         return links.ResolvedType;
     }
 
+    /// <summary>
+    /// Resolves and caches the value type of an alias symbol from its resolved target,
+    /// returning the error type when the target has no value meaning or the resolution
+    /// stack reports a circularity.
+    /// </summary>
     private Type GetTypeOfAlias(Symbol symbol)
     {
-        throw UnsupportedSymbolFeature("getTypeOfAlias");
+        ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
+        if (links.ResolvedType is null)
+        {
+            if (!PushTypeResolution(symbol, TypeSystemPropertyName.Type))
+            {
+                return RequireInitializedType(ErrorType, nameof(ErrorType));
+            }
+
+            try
+            {
+                Symbol targetSymbol = ResolveAlias(symbol).Symbol ?? GetUnknownSymbol();
+                Symbol? exportSymbol = GetTargetOfAliasDeclaration(
+                    GetDeclarationOfAliasSymbol(symbol),
+                    dontRecursivelyResolve: false);
+
+                // It only makes sense to get the type of a value symbol. If the result of
+                // resolving the alias is not a value, then it has no type. To get the type
+                // associated with a type symbol, call getDeclaredTypeOfSymbol. This check
+                // also prevents recursive getTypeOfAlias calls from overflowing the stack.
+                if (links.ResolvedType is null)
+                {
+                    if ((GetSymbolFlagsForAliasResolution(targetSymbol) & SymbolFlags.Value) != 0)
+                    {
+                        links.ResolvedType = GetTypeOfSymbol(targetSymbol);
+                    }
+                    else
+                    {
+                        links.ResolvedType = RequireInitializedType(ErrorType, nameof(ErrorType));
+                    }
+                }
+
+                if (!PopTypeResolution())
+                {
+                    _ = ReportCircularityError(exportSymbol ?? symbol);
+                    links.ResolvedType ??= RequireInitializedType(ErrorType, nameof(ErrorType));
+                    return links.ResolvedType;
+                }
+            }
+            catch
+            {
+                PopTypeResolutionAfterFailure(symbol, TypeSystemPropertyName.Type);
+                throw;
+            }
+        }
+
+        return links.ResolvedType
+            ?? throw new InvalidOperationException("Alias symbol type resolved to null.");
     }
 
     /// <summary>Resolves and caches a variable, parameter, or property symbol's type.</summary>

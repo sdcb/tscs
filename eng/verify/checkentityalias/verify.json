@@ -12,6 +12,7 @@
     "binder/binder.go",
     "binder/nameresolver.go",
     "checker/checker.go",
+    "checker/exports.go",
     "checker/links.go",
     "checker/nodebuilderimpl.go",
     "checker/printer.go",

@@ -266,6 +266,24 @@ internal static class Program
             DontResolveAlias: false,
             CheckDiagnostics: true);
 
+    private static EntityProbe AT(
+        string id,
+        string file,
+        string text,
+        int occurrence = 0,
+        bool checkDiagnostics = true) =>
+        new(
+            id,
+            file,
+            (int)Kind.Identifier,
+            text,
+            occurrence,
+            "symboltype",
+            (uint)SymbolFlags.Alias,
+            IgnoreErrors: false,
+            DontResolveAlias: true,
+            CheckDiagnostics: checkDiagnostics);
+
     private static List<EntityProbe> WriteFixture(string root)
     {
         foreach ((string path, string source) in FixtureFiles)
@@ -386,6 +404,19 @@ internal static class Program
             TR("errors.missing-namespace-tr", "errors.ts", "CompletelyMissingNs.Member"),
             TR("errors.value-member-tr", "errors.ts", "leafNs.value.Inner"),
             T("errors.good-type", "errors.ts", "leafNs.Leaf"),
+
+            AT("alias.type.imported-value", "main.ts", "importedValue", 1),
+            AT("alias.type.mid-value", "main.ts", "midValue", 1),
+            AT("alias.type.namespace", "main.ts", "api", 1),
+            AT("alias.type.imported-ns", "main.ts", "ImportedNs", 1),
+            AT("alias.type.reexport-ns", "main.ts", "MidInner", 1),
+            AT("alias.type.interface", "main.ts", "ImportedLeaf", 1),
+            AT("alias.type.type-only", "main.ts", "TypeOnlyLeaf", 1),
+            AT("alias.type.type-alias-target", "main.ts", "MidAlias", 1),
+            AT("alias.type.default-interface", "main.ts", "MidDefault", 1),
+            AT("alias.type.default-shape", "main.ts", "DefaultShape", 1),
+            AT("alias.type.missing", "missing-alias.ts", "missingImport", 1, checkDiagnostics: false),
+            AT("alias.type.cycle", "cycle-main.ts", "cycleA", 1, checkDiagnostics: false),
         };
 
         File.WriteAllText(
@@ -451,6 +482,19 @@ internal static class Program
                     break;
                 case "type":
                     type = checker.GetTypeFromTypeNode(node);
+                    break;
+                case "symboltype":
+                    symbol = checker.ResolveEntityName(
+                        node,
+                        (SymbolFlags)probe.Meaning,
+                        probe.IgnoreErrors,
+                        probe.DontResolveAlias,
+                        location: null);
+                    if (symbol is not null)
+                    {
+                        type = checker.GetTypeOfSymbol(symbol);
+                    }
+
                     break;
                 default:
                     throw new InvalidDataException("Unknown probe mode: " + probe.Mode);
@@ -591,6 +635,49 @@ internal static class Program
             throw new InvalidDataException("Namespace import did not resolve to the canonical module symbol.");
         }
 
+        AssertAliasTypeIs(runs, checker, "alias.type.imported-value", checker.NumberType, "the number type");
+        AssertAliasTypeIs(runs, checker, "alias.type.mid-value", checker.NumberType, "the number type");
+        CheckerType apiType = RequireAliasType(runs, checker, "alias.type.namespace");
+        if (ReferenceEquals(apiType, checker.ErrorType))
+        {
+            throw new InvalidDataException("Namespace alias unexpectedly returned the checker error type.");
+        }
+
+        if (apiType.Symbol() is null || !ReferenceEquals(apiType.Symbol(), moduleSymbol))
+        {
+            throw new InvalidDataException("Namespace alias type did not retain its module symbol.");
+        }
+
+        CheckerType importedNamespaceType = RequireAliasType(runs, checker, "alias.type.imported-ns");
+        if (ReferenceEquals(importedNamespaceType, checker.ErrorType))
+        {
+            throw new InvalidDataException("Imported namespace alias unexpectedly returned the checker error type.");
+        }
+
+        if (importedNamespaceType.Symbol()?.Name() != "Inner")
+        {
+            throw new InvalidDataException("Imported namespace alias type did not retain the Inner symbol.");
+        }
+
+        CheckerType reexportNamespaceType = RequireAliasType(runs, checker, "alias.type.reexport-ns");
+        if (ReferenceEquals(reexportNamespaceType, checker.ErrorType))
+        {
+            throw new InvalidDataException("Re-exported namespace alias unexpectedly returned the checker error type.");
+        }
+
+        if (reexportNamespaceType.Symbol()?.Name() != "Inner")
+        {
+            throw new InvalidDataException("Re-exported namespace alias type did not retain the Inner symbol.");
+        }
+
+        AssertAliasTypeIs(runs, checker, "alias.type.interface", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.type-only", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.type-alias-target", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.default-interface", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.default-shape", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.missing", checker.ErrorType, "the error type");
+        AssertAliasTypeIs(runs, checker, "alias.type.cycle", checker.ErrorType, "the error type");
+
         Symbol? repeated = checker.ResolveEntityName(
             runs["main.imported-leaf"].Node,
             SymbolFlags.Type,
@@ -690,6 +777,46 @@ internal static class Program
     private static Symbol RequireSymbol(Dictionary<string, ProbeRun> runs, string id)
     {
         return runs[id].Symbol ?? throw new InvalidDataException("Expected a resolved symbol for probe: " + id);
+    }
+
+    private static CheckerType RequireAliasType(
+        Dictionary<string, ProbeRun> runs,
+        CheckerApi checker,
+        string id)
+    {
+        Symbol symbol = RequireSymbol(runs, id);
+        if ((symbol.Flags() & SymbolFlags.Alias) == 0)
+        {
+            throw new InvalidDataException("Alias type probe did not resolve an alias symbol: " + id);
+        }
+
+        CheckerType type = runs[id].Type
+            ?? throw new InvalidDataException("Expected a resolved type for alias probe: " + id);
+        if (!ReferenceEquals(checker.GetTypeOfSymbol(symbol), type))
+        {
+            throw new InvalidDataException("Alias type was not stable by reference identity: " + id);
+        }
+
+        if (!ReferenceEquals(checker.ValueSymbolLinks.Get(symbol).ResolvedType, type))
+        {
+            throw new InvalidDataException("Alias value link did not cache the resolved type: " + id);
+        }
+
+        return type;
+    }
+
+    private static void AssertAliasTypeIs(
+        Dictionary<string, ProbeRun> runs,
+        CheckerApi checker,
+        string id,
+        CheckerType? expected,
+        string description)
+    {
+        CheckerType actual = RequireAliasType(runs, checker, id);
+        if (expected is null || !ReferenceEquals(actual, expected))
+        {
+            throw new InvalidDataException("Alias type probe did not return " + description + ": " + id);
+        }
     }
 
     private static void AssertSame(
