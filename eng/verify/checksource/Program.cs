@@ -487,6 +487,57 @@ internal static class Program
             },
             [2322, 2355]),
         new DifferentialCase(
+            "exported-function-modifier",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "export function f(): number { return 1; }\n",
+            },
+            []),
+        new DifferentialCase(
+            "function-modifiers-and-overloads",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "export function exported(value: string): string { return value; }\n" +
+                    "export declare function ambient(value: number): number;\n" +
+                    "export default function namedDefault(value: boolean): boolean { return value; }\n" +
+                    "declare function localAmbient(value: \"ok\"): \"ok\";\n" +
+                    "export function pick(value: string): string;\n" +
+                    "export function pick(value: number): number;\n" +
+                    "export function pick(value: string | number): string | number { return value; }\n",
+            },
+            []),
+        new DifferentialCase(
+            "function-expression-bodies",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "((value: number): number => { return value; });\n" +
+                    "(function (): void {});\n",
+            },
+            []),
+        new DifferentialCase(
+            "function-expression-return-mismatch",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "((value: number): string => { return value; });\n" +
+                    "(function (): number { return \"bad\"; });\n",
+            },
+            [2322, 2322]),
+        new DifferentialCase(
+            "top-level-return",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "return 1;\n",
+            },
+            [1108]),
+        new DifferentialCase(
             "interface-and-type-alias",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -759,13 +810,6 @@ internal static class Program
             ),
             ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
-            (
-                "exported-function-modifier",
-                "export function f(): number { return 1; }",
-                "function modifiers",
-                null,
-                false
-            ),
             (
                 "type-alias-type-literal",
                 "type T = { x: number };",

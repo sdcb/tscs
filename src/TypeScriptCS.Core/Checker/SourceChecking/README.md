@@ -31,9 +31,12 @@ declarations, export declarations, and export assignments dispatch into the
 landed `Checker.ModuleChecking` and `Checker.ExportChecking` entries; external
 module export checking is owned by `Checker.ExportChecking`. Function, interface,
 and type-alias declarations dispatch into the landed `Checker.Functions` and
-`Checker.InterfaceChecking` slices; their type-parameter deferred nodes execute
-through the supported deferred-node path, while unported variance marker checks
-fail explicitly.
+`Checker.InterfaceChecking` slices; exported/default/declare modifiers and
+overloads use the real function checks. Deferred function expressions and
+arrow functions dispatch into `Checker.FunctionExpressions`, and return
+statements in their block bodies use the shared return-expression path; other
+type-parameter deferred nodes execute through the supported deferred-node path,
+while unported variance marker checks fail explicitly.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -54,12 +57,13 @@ declarations supported by `Checker.Functions`, interfaces and type aliases
 supported by `Checker.InterfaceChecking`, import declarations and
 export declarations/assignments supported by `Checker.ModuleChecking` and
 `Checker.ExportChecking`, and external-module export checking over the shared
-module symbol and export table. It explicitly throws `NotSupportedException`
-for:
+module symbol and export table, plus return statements and deferred function
+expressions/arrows supported by those slices. It explicitly throws
+`NotSupportedException` for:
 
 - every other source-element kind, including classes, enums, module
-  declarations, import-equals and namespace-export declarations, loops,
-  top-level returns, throws, and other control flow;
+  declarations, import-equals and namespace-export declarations, loops, throws,
+  and other control flow;
 - `var`, `using`, and `await using` declarations, plus `noImplicitAny`
   control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;

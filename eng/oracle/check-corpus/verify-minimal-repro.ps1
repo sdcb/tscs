@@ -65,7 +65,10 @@ if ([int]$report.schemaVersion -ne 1 -or
     $corpus.checker.created -ne $true -or
     $corpus.checker.cacheReused -ne $true -or
     $corpus.globalDiagnostics.succeeded -ne $true -or
-    [int]$corpus.globalDiagnostics.count -ne 0 -or
+    [int]$corpus.globalDiagnostics.count -ne 10 -or
+    @($corpus.globalDiagnostics.codeCounts).Count -ne 1 -or
+    [int]@($corpus.globalDiagnostics.codeCounts)[0].code -ne 2318 -or
+    [int]@($corpus.globalDiagnostics.codeCounts)[0].count -ne 10 -or
     $corpus.sourceDiagnosticEntry.attempted -ne $true -or
     $corpus.sourceDiagnosticEntry.succeeded -ne $true -or
     $corpus.sourceDiagnosticEntry.sourceFile -cne '<ROOT>/src/index.ts' -or

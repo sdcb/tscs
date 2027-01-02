@@ -27,9 +27,11 @@
 // export declarations, export assignments, and external-module export checks
 // delegate to the landed Checker/ModuleChecking and Checker/ExportChecking
 // implementations. Deferred call expressions recheck their arguments through
-// ResolveUntypedCall at the upstream position. Unported statements, source-file
-// ambient grammar, other deferred-node families, unused checking, and reachability
-// analysis fail explicitly.
+// ResolveUntypedCall at the upstream position, and deferred function expressions
+// and arrow functions delegate to Checker/FunctionExpressions. Return statements
+// in those block bodies use the shared return-expression checking path. Unported
+// statements, source-file ambient grammar, other deferred-node families, unused
+// checking, and reachability analysis fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -265,6 +267,10 @@ internal partial class Checker
                 CheckExpressionStatement(node);
                 return;
 
+            case Kind.ReturnStatement:
+                CheckReturnStatementForSourceChecking(node);
+                return;
+
             default:
                 throw UnsupportedSourceChecking(
                     "checkSourceElement for " + node.KindString());
@@ -387,6 +393,11 @@ internal partial class Checker
                     _ = ResolveUntypedCall(node);
                     return;
 
+                case Kind.FunctionExpression:
+                case Kind.ArrowFunction:
+                    CheckFunctionExpressionOrObjectLiteralMethodDeferred(node);
+                    return;
+
                 default:
                     throw UnsupportedSourceChecking("checkDeferredNode for " + node.KindString());
             }
@@ -394,6 +405,55 @@ internal partial class Checker
         finally
         {
             CurrentNode = saveCurrentNode;
+        }
+    }
+
+    /// <summary>
+    /// Ports the function-expression and arrow-function branches of
+    /// <c>checkReturnStatement</c>; other containers delegate to Checker/Functions.
+    /// </summary>
+    private void CheckReturnStatementForSourceChecking(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node is not ReturnStatement statement)
+        {
+            throw new ArgumentException("Expected a ReturnStatement node.", nameof(node));
+        }
+
+        Node? container = GetContainingFunctionForReturn(statement);
+        if (container is null || container.Kind is not (Kind.FunctionExpression or Kind.ArrowFunction))
+        {
+            CheckReturnStatement(node);
+            return;
+        }
+
+        Node? expression = statement.Expression;
+        Type expressionType = expression is null
+            ? RequireInitializedType(UndefinedType, nameof(UndefinedType))
+            : CheckExpressionCached(expression);
+        _ = CheckGrammarStatementInAmbientContextForSlice(statement);
+
+        Signature signature = GetSignatureFromDeclaration(container);
+        Type returnType = GetReturnTypeOfSignature(signature);
+        FunctionFlags functionFlags = GetFunctionFlags(container);
+        if (StrictNullChecks || expression is not null || (returnType.Flags() & TypeFlags.Never) != 0)
+        {
+            if (GetReturnTypeFromAnnotation(container) is not null)
+            {
+                Type unwrappedReturnType = UnwrapReturnType(returnType, functionFlags);
+                CheckReturnExpression(
+                    container,
+                    unwrappedReturnType,
+                    statement,
+                    expression,
+                    expressionType,
+                    inConditionalExpression: false);
+            }
+        }
+        else if (RequireSourceCheckingOptions().NoImplicitReturns.IsTrue() &&
+                 !IsUnwrappedReturnTypeUndefinedVoidOrAny(container, returnType))
+        {
+            _ = Error(statement, DiagnosticMessages.NotAllCodePathsReturnAValue);
         }
     }
 

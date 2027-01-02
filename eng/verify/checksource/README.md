@@ -26,7 +26,8 @@ cases validate comment and inline-link checking at the upstream
 variable-statement modifier diagnostics plus their following declaration
 diagnostics against Go. Function, interface, and type-alias cases compare the
 integrated `Checker/Functions` and `Checker/InterfaceChecking` source traversal,
-including deferred type-parameter checks. Exported and ambient variable cases
+including exported/default/declare function modifiers, overloads, function
+expression/arrow deferred bodies, and deferred type-parameter checks. Exported and ambient variable cases
 cover `export`/`declare` modifiers, ambient initializers, and the external-module
 export pass. C#-only checks cover explicit failure boundaries, including
 grammatically valid modifiers whose semantics are not ported, repeated failure
