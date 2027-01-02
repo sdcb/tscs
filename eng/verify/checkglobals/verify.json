@@ -1,0 +1,23 @@
+{
+  "assemblyName": "CheckGlobalsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/exports.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "compiler/checkerpool.go",
+    "compiler/program.go",
+    "parser/parser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
