@@ -112,10 +112,7 @@ internal partial class Checker
         }
 
         AddUndefinedToGlobalsOrErrorOnRedeclaration();
-        ValueSymbolLinks.Get(UndefinedSymbol!).ResolvedType = UndefinedWideningType;
-        ValueSymbolLinks.Get(UnknownSymbol!).ResolvedType = ErrorType;
-        ValueSymbolLinks.Get(GlobalThisSymbol!).ResolvedType =
-            NewObjectType(ObjectFlags.Anonymous, GlobalThisSymbol);
+        InitializeGlobalTypes();
 
         for (int index = 0; index < ambientModuleSymbols.Count; index++)
         {

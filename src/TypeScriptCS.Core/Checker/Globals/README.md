@@ -19,13 +19,16 @@ stages:
   `Function`, `CallableFunction`, `NewableFunction`, `String`, `Number`,
   `Boolean`, `RegExp`, `ReadonlyArray`, `ThisType`, `Symbol`, `BigInt`, and
   `Iterable`, creates the `Array<any>`, `Array<auto>`, and
-  `ReadonlyArray<any>` references, and keeps the automatic-array marker unique.
+  `ReadonlyArray<any>` references, and keeps the automatic-array marker unique;
+  it also installs the `undefined`, `arguments`, `unknown`, and `globalThis`
+  value-symbol links in upstream order.
 
 The implementation consumes the existing `Program.Globals` symbol table,
-`GetDeclaredTypeOfSymbol`, name-resolution, object-type member, and type factory
-implementations. It does not synthesize core library interfaces or duplicate
-the existing `CreateArrayType`, `InitializeObjectLiteralTypes`, or symbol
-declaration-resolution methods.
+`GetDeclaredTypeForInterfaceChecking` (which delegates non-heritage interfaces
+to `GetDeclaredTypeOfSymbol`), name-resolution, object-type member, and type
+factory implementations. It does not synthesize core library interfaces or
+duplicate the existing `CreateArrayType`, `InitializeObjectLiteralTypes`, or
+symbol declaration-resolution methods.
 
 When an interface symbol has multiple merged declarations, the existing
 declaration-type slice can collect one local type parameter per declaration
@@ -43,12 +46,17 @@ reports failed lookups only at source nodes, so `GetGlobalSymbol` supplies the
 null-location fallback after resolution fails. Suggestion-lib and typo-suggestion
 diagnostic selection remain with the shared name-resolution slice.
 
-The Program context owns the call site in `NewChecker`. Within this slice's
-write boundary, verification creates a real `Checker.Program`, loads the
-bundled `lib.d.ts` dependency graph, acquires its cached checker, and invokes
-`InitializeGlobalTypes` before querying global symbols and types. The method is
-idempotent so a later Program integration can add the same initialization call
-without changing type identity.
+`Checker/Program` invokes `InitializeGlobalTypes` from `InitializeGlobals`
+immediately after global-scope augmentation merging and before deferred ambient
+module, pattern ambient module, and non-global module augmentation merging.
+This matches the `initializeChecker` order in the pinned Go source. Checker
+creation is cached once by `Program.GetTypeChecker`, and the method's guard
+keeps repeated calls idempotent without changing type identity or diagnostics.
+
+Missing-library diagnostics produced during this initialization remain
+checker-global diagnostics. Per-file `GetDiagnostics`, `GetSuggestionDiagnostics`,
+and the public source-only preview API continue to return only diagnostics for
+their requested source file.
 
 Run the multi-file Go differential verifier with:
 
@@ -60,11 +68,10 @@ the repository's default `.reference/TypeScript` location.
 The verifier uses its own `CheckGlobalsVerifier` assembly and exercises real
 library loading, merged globals, core type identities, object member access,
 alias and symbol resolvers, arity/kind errors, and missing-global diagnostics.
-The full-library fixture disables `strictBindCallApply` because resolving the
-bundled `CallableFunction extends Function` hits the existing `Checker/Symbols`
-unsupported heritage-analysis boundary; a strict custom-library fixture covers
-the strict resolver path without heritage clauses. Member enumeration for
-`Function`, `Array`, `String`, and `Number` is likewise skipped in the full
-library fixture because `lib.dom.d.ts` pulls ES2015 computed-key augmentations
-that the existing `Checker/ObjectTypes` slice rejects. Object members and
-merged project interfaces remain verified through the real object-type slice.
+Full-library fixtures cover non-strict callable/newable fallback and strict
+resolution of the real `CallableFunction extends Function` and
+`NewableFunction extends Function` heritage types. Member enumeration for
+`Function`, `Array`, `String`, and `Number` is skipped in those fixtures because
+`lib.dom.d.ts` pulls ES2015 computed-key augmentations that the existing
+`Checker/ObjectTypes` slice rejects. Object members and merged project
+interfaces remain verified through the real object-type slice.

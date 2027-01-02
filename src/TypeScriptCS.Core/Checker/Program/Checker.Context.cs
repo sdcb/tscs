@@ -105,8 +105,8 @@ internal partial class Checker
 
     /// <summary>
     /// Creates a checker context for a bound Program. This entry performs the upstream
-    /// identity, option, primitive-cache, and global-scope initialization slices that are
-    /// available in the current port; later checker stages remain outside this slice.
+    /// identity, option, primitive-cache, global-scope, and special global-type initialization
+    /// slices available in the current port; later checker stages remain outside this slice.
     /// </summary>
     internal static Checker NewChecker(Program program)
     {

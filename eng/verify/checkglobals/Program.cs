@@ -12,6 +12,7 @@ using System.Text.Json;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
+using TypeScriptCS.Public.Checking;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs.OsVfs;
 using AstApi = TypeScriptCS.Ast.Ast;
@@ -84,10 +85,12 @@ internal static class Program
                     temporaryDirectory,
                     requests);
                 CompareSnapshots(csharpSnapshots, goSnapshots);
+                VerifyPreviewDiagnosticIsolation();
 
                 Console.WriteLine(
                     $"PASS check globals: {cases.Length.ToString(CultureInfo.InvariantCulture)} Go differential cases " +
-                    $"({csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations).");
+                    $"({csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations), " +
+                    "preview global diagnostics isolated.");
                 return 0;
             }
             finally
@@ -183,11 +186,34 @@ internal static class Program
                         "export const moduleOnly = 1;\n",
                 }),
             new DifferentialCase(
+                "lib-strict-multifile",
+                """
+                {
+                  "compilerOptions": { "target": "es5", "strict": true },
+                  "files": ["src/left.ts", "src/right.ts", "src/module.ts"]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/left.ts"] =
+                        "interface ProgramGlobal { left: string; }\n" +
+                        "type LocalAlias<T> = T;\n" +
+                        "type AliasOnly = string;\n" +
+                        "interface WrongArity { value: string; }\n" +
+                        "interface PairTypes<A, B> { first: A; second: B; }\n",
+                    ["src/right.ts"] =
+                        "interface ProgramGlobal { right: number; }\n" +
+                        "interface ExtraSecond { active: boolean; }\n",
+                    ["src/module.ts"] =
+                        "export interface HiddenGlobal { hidden: boolean; }\n" +
+                        "export const moduleOnly = 1;\n",
+                }),
+            new DifferentialCase(
                 "lib-custom-errors",
                 """
                 {
                   "compilerOptions": { "noLib": true, "strict": true },
-                  "files": ["src/types.d.ts", "src/use.ts"]
+                  "files": ["src/types.d.ts", "src/use.ts", "src/augment.ts"]
                 }
                 """,
                 new Dictionary<string, string>(StringComparer.Ordinal)
@@ -213,6 +239,12 @@ internal static class Program
                         "interface WrongArity { value: string; }\n" +
                         "interface PairTypes<A, B> { first: A; second: B; }\n",
                     ["src/use.ts"] = "const used: string = \"custom\";\n",
+                    ["src/augment.ts"] =
+                        "export {};\n" +
+                        "declare global {\n" +
+                        "  interface Array<T> { orderCheck: boolean; }\n" +
+                        "  interface ProgramGlobal { augmented: boolean; }\n" +
+                        "}\n",
                 }),
             new DifferentialCase(
                 "lib-missing-diagnostics",
@@ -248,12 +280,26 @@ internal static class Program
         ProgramGraph graph = ProgramGraphLoader.LoadFromConfigFile(configFileName, OsVfs.FS());
         var program = new CheckerProgram(graph);
         CheckerApi checker = program.GetTypeChecker();
-        checker.InitializeGlobalTypes();
-        CheckerType? initializedArrayType = checker.GlobalArrayType;
-        checker.InitializeGlobalTypes();
-        if (!ReferenceEquals(initializedArrayType, checker.GlobalArrayType))
+        if (checker.GlobalArrayType is null ||
+            checker.GlobalObjectType is null ||
+            checker.GlobalFunctionType is null ||
+            checker.EmptyObjectType is null ||
+            checker.EmptyGenericType is null ||
+            checker.ValueSymbolLinks.Get(checker.UndefinedSymbol!).ResolvedType is null ||
+            checker.ValueSymbolLinks.Get(checker.ArgumentsSymbol!).ResolvedType is null ||
+            checker.ValueSymbolLinks.Get(checker.UnknownSymbol!).ResolvedType is null ||
+            checker.ValueSymbolLinks.Get(checker.GlobalThisSymbol!).ResolvedType is null)
         {
-            throw new InvalidDataException("InitializeGlobalTypes changed the Array identity on a repeated call.");
+            throw new InvalidDataException("Program.GetTypeChecker did not run global type initialization.");
+        }
+
+        CheckerType? initializedArrayType = checker.GlobalArrayType;
+        CheckerType? initializedGlobalThisType = checker.ValueSymbolLinks.Get(checker.GlobalThisSymbol!).ResolvedType;
+        checker.InitializeGlobalTypes();
+        if (!ReferenceEquals(initializedArrayType, checker.GlobalArrayType) ||
+            !ReferenceEquals(initializedGlobalThisType, checker.ValueSymbolLinks.Get(checker.GlobalThisSymbol!).ResolvedType))
+        {
+            throw new InvalidDataException("InitializeGlobalTypes changed initialized type identity on a repeated call.");
         }
 
         SourceFile[] files = program.SourceFiles();
@@ -427,6 +473,12 @@ internal static class Program
         Emit("fallback.missingValue.nil", missingValue is null);
         Emit("fallback.missingTypeSymbol.nil", missingTypeSymbol is null);
 
+        SourceFile diagnosticIsolationFile = FindDiagnosticIsolationFile(files);
+        Diagnostic[]? globalDiagnostics = checker.GetGlobalDiagnostics();
+        Diagnostic[]? fileDiagnostics = checker.Diagnostics.GetDiagnosticsForFile(diagnosticIsolationFile);
+        Emit("diagnostics.global.count", globalDiagnostics?.Length ?? 0);
+        Emit("diagnostics.file.count", fileDiagnostics?.Length ?? 0);
+
         Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
         Emit("diagnostics.count", diagnostics.Length);
         for (int index = 0; index < diagnostics.Length; index++)
@@ -451,6 +503,49 @@ internal static class Program
                ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture) + "|" +
                ((byte)type.Kind()).ToString(CultureInfo.InvariantCulture) + "|" +
                symbolName;
+    }
+
+    private static SourceFile FindDiagnosticIsolationFile(SourceFile[] files)
+    {
+        for (int index = 0; index < files.Length; index++)
+        {
+            string name = files[index].FileName.AsString().Replace('\\', '/');
+            if (name.EndsWith("/src/left.ts", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("/src/use.ts", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("/src/empty.ts", StringComparison.OrdinalIgnoreCase))
+            {
+                return files[index];
+            }
+        }
+
+        throw new InvalidDataException("Fixture has no source file for diagnostic isolation observation.");
+    }
+
+    private static void VerifyPreviewDiagnosticIsolation()
+    {
+        SourceCheckResult preview = SourceChecker.CheckSourceFile(
+            "let value = 1;\n",
+            "/__checkglobals__/preview.ts",
+            ScriptKind.TS);
+        if (!preview.Succeeded || preview.Diagnostics.Count != 0)
+        {
+            throw new InvalidDataException(
+                "Global diagnostics leaked into the source-only preview result.");
+        }
+
+        CheckerApi? previewChecker = preview.ProductionChecker;
+        SourceFile? previewFile = preview.ProductionSourceFile;
+        Diagnostic[]? globalDiagnostics = previewChecker?.GetGlobalDiagnostics();
+        if (previewChecker is null ||
+            previewFile is null ||
+            globalDiagnostics is null ||
+            !globalDiagnostics.Any(static diagnostic =>
+                diagnostic.File() is null && diagnostic.Code() == 2318) ||
+            previewChecker.Diagnostics.GetDiagnosticsForFile(previewFile) is { Length: > 0 })
+        {
+            throw new InvalidDataException(
+                "The noLib preview checker did not keep missing-library diagnostics global-only.");
+        }
     }
 
     private static string SymbolSummary(Symbol? symbol)

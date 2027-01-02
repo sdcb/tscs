@@ -27,17 +27,24 @@ current Core slices:
   merging, including members/exports, declaration ordering, value-declaration
   precedence, and cross-file duplicate diagnostics;
 - deferred ambient modules, global-scope augmentations, undefined redeclaration
-  checks, and pattern ambient modules without import attributes.
+  checks, and pattern ambient modules without import attributes;
+- special symbol links and core global array/object/function/string/number/
+  boolean/RegExp/collection types initialized through `Checker/Globals` at the
+  upstream `initializeChecker` position between global augmentations and
+  deferred ambient-module merging;
 - canonical name-resolution state consumed by `Checker/NameResolution`: compiler
   options, global table, checker-owned special symbols, merged-symbol identity
   storage, and diagnostics are shared without duplicate stores.
 
 This is an initialization slice rather than a full compiler entry. Name lookup
-delegates to `Checker/NameResolution`; alias target resolution, external module augmentations, pattern
-ambient modules with import attributes, global built-in type loading
-(`Array`, `IArguments`, and related types), expression checking, and emit remain
-owned by later checker slices. Reaching an unported alias or external augmentation
-path throws `NotSupportedException` instead of returning fabricated state.
+delegates to `Checker/NameResolution`; alias target resolution, external module
+augmentations, pattern ambient modules with import attributes, global built-in
+type loading beyond the migrated core set, expression checking, and emit remain
+owned by later checker slices. Reaching an unported alias or external
+augmentation path throws `NotSupportedException` instead of returning fabricated
+state. Missing-library diagnostics added during global initialization remain in
+the checker-global diagnostic set and are excluded from per-file source
+diagnostic queries.
 The reused `InitializePrimitiveTypes` slice covers the upstream primitive prefix
 through `NonPrimitive`; the later composite string/number/template singletons and
 reserved global types advance the upstream type counter and are left for their

@@ -3,7 +3,7 @@
 // getGlobalTypeAliasResolver, getGlobalValueSymbolResolver, getGlobalTypeSymbolResolver,
 // getGlobalTypesResolver, getGlobalTypeAliasSymbol, GetTypeAliasTypeParameters,
 // getGlobalType, getGlobalTypeDeclaration, getGlobalSymbol, createTypeFromGenericGlobalType,
-// getGlobalStrictFunctionType, and the global-type initialization block of initializeChecker).
+// getGlobalStrictFunctionType, and the special/global-type initialization block of initializeChecker).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: splits the upstream deferred global-type initialization into
 // InitializeGlobalTypes, preserves memoized resolver identity, symbol lookup meanings,
@@ -198,7 +198,7 @@ internal partial class Checker
         {
             if ((symbol.Flags() & (SymbolFlags.Class | SymbolFlags.Interface)) != 0)
             {
-                Type type = GetDeclaredTypeOfSymbol(symbol);
+                Type type = GetDeclaredTypeForInterfaceChecking(symbol);
                 NormalizeMergedTypeParameters(type);
                 int typeParameterCount = type.AsInterfaceType()?.TypeParameters()?.Length ?? 0;
                 if (typeParameterCount == arity)
@@ -383,9 +383,23 @@ internal partial class Checker
         InitializeObjectLiteralTypes();
         EmptyGenericType ??= NewAnonymousType(null, null, null, null, null);
 
-        ValueSymbolLinks.Get(
-            ArgumentsSymbol ?? throw new InvalidOperationException("Checker symbol 'arguments' is not initialized."))
-            .ResolvedType = GetGlobalType("IArguments", 0, reportErrors: true);
+        Symbol undefinedSymbol = UndefinedSymbol ??
+            throw new InvalidOperationException("Checker symbol 'undefined' is not initialized.");
+        Symbol argumentsSymbol = ArgumentsSymbol ??
+            throw new InvalidOperationException("Checker symbol 'arguments' is not initialized.");
+        Symbol unknownSymbol = UnknownSymbol ??
+            throw new InvalidOperationException("Checker symbol 'unknown' is not initialized.");
+        Symbol globalThisSymbol = GlobalThisSymbol ??
+            throw new InvalidOperationException("Checker symbol 'globalThis' is not initialized.");
+
+        ValueSymbolLinks.Get(undefinedSymbol).ResolvedType =
+            RequireInitializedType(UndefinedWideningType, nameof(UndefinedWideningType));
+        ValueSymbolLinks.Get(argumentsSymbol).ResolvedType =
+            GetGlobalType("IArguments", 0, reportErrors: true);
+        ValueSymbolLinks.Get(unknownSymbol).ResolvedType =
+            RequireInitializedType(ErrorType, nameof(ErrorType));
+        ValueSymbolLinks.Get(globalThisSymbol).ResolvedType =
+            NewObjectType(ObjectFlags.Anonymous, globalThisSymbol);
 
         GlobalArrayType = GetGlobalType("Array", 1, reportErrors: true);
         GlobalObjectType = GetGlobalType("Object", 0, reportErrors: true);

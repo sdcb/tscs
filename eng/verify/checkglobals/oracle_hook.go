@@ -180,6 +180,12 @@ func RunTSCSCheckGlobalsOracle(c *Checker, program Program, normalizeRoot string
 	emit("fallback.missingValue.nil", missingValue == nil)
 	emit("fallback.missingTypeSymbol.nil", missingTypeSymbol == nil)
 
+	diagnosticIsolationFile := oracleGlobalsFindDiagnosticIsolationFile(files)
+	globalDiagnostics := c.GetGlobalDiagnostics()
+	fileDiagnostics := c.diagnostics.GetDiagnosticsForFile(diagnosticIsolationFile)
+	emit("diagnostics.global.count", len(globalDiagnostics))
+	emit("diagnostics.file.count", len(fileDiagnostics))
+
 	diagnostics := c.diagnostics.GetDiagnostics()
 	emit("diagnostics.count", len(diagnostics))
 	for index, diagnostic := range diagnostics {
@@ -225,6 +231,18 @@ func oracleGlobalsTargetArgumentEquals(t *Type, index int, expected *Type) bool 
 	}
 	arguments := t.AsTypeReference().resolvedTypeArguments
 	return index >= 0 && index < len(arguments) && arguments[index] == expected
+}
+
+func oracleGlobalsFindDiagnosticIsolationFile(files []*ast.SourceFile) *ast.SourceFile {
+	for _, file := range files {
+		name := strings.ToLower(strings.ReplaceAll(file.FileName().AsString(), "\\", "/"))
+		if strings.HasSuffix(name, "/src/left.ts") ||
+			strings.HasSuffix(name, "/src/use.ts") ||
+			strings.HasSuffix(name, "/src/empty.ts") {
+			return file
+		}
+	}
+	panic("fixture has no source file for diagnostic isolation observation")
 }
 
 func oracleGlobalsTypeParameterCount(t *Type) int {
