@@ -70,6 +70,10 @@ internal static class Program
             "const value = { a: \"keep\", b: 1, nested: { c: true } } as const;",
             0),
         new(
+            "props.typeAssertion",
+            "const value = { a: 1 as number };",
+            0),
+        new(
             "props.arrayConst",
             "const value = [{ a: \"keep\", nested: { b: 1 } }] as const;",
             0),
@@ -215,7 +219,8 @@ internal static class Program
                 "differential observations cover real parsed and bound object literals, property " +
                 "initialization, nested literals, const contexts, computed names and index infos, " +
                 "spread composition and overrides, contextual typing, fresh-to-regular identity, " +
-                "grammar diagnostics with UTF-8 ranges, and excess-property relation outcomes; " +
+                "non-const type assertions, grammar diagnostics with UTF-8 ranges, and " +
+                "excess-property relation outcomes; " +
                 $"critical C# semantics and {programScenes.ToString(CultureInfo.InvariantCulture)} " +
                 "real-Program scene outcomes are asserted directly; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths fail explicitly.");
@@ -621,6 +626,14 @@ internal static class Program
                 Symbol nestedC = Property(checker.GetPropertiesOfType(constNested), "c");
                 Require((nestedC.CheckFlags() & CheckFlags.Readonly) != 0,
                     "nested const property is readonly");
+                break;
+
+            case "props.typeAssertion":
+                Require(isObjectLiteral && isFresh && properties is { Length: 1 } &&
+                        diagnostics.Length == 0,
+                    "non-const type assertion preserves the fresh object literal shape");
+                Require(checker.GetTypeOfSymbol(Property(properties, "a")) == checker.NumberType,
+                    "non-const type assertion resolves its asserted property type");
                 break;
 
             case "props.arrayConst":
@@ -1082,7 +1095,6 @@ internal static class Program
                 "Discriminated object-literal contextual types"),
             ("interface Target { [key: string]: number } let key: string = \"a\"; " +
                 "const value: Target = { [key]: 1 };", "Dynamic computed-property contextual lookup"),
-            ("const value = { a: 1 as number };", "Non-const type assertions"),
             ("const value = { m(flag: boolean): number { while (flag) { return 1; } return 0; } };",
                 "Return statements nested in control-flow"),
             ("const value = { identity<T>(input: T): T { return input; } };",
