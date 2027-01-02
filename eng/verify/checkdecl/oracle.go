@@ -47,6 +47,7 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"annotation.ambient", "declare const x: string | number;"},
 	{"annotation.definite", "let x!: string;"},
 	{"initializer.string", `let x: string = "hello";`},
+	{"initializer.identifier", "let x: string = undefined;"},
 	{"initializer.stringLiteral", `let x: "hello" = "hello";`},
 	{"initializer.stringLiteralMismatch", `let x: "hello" = "world";`},
 	{"initializer.number", "let x: number = 1;"},
@@ -153,6 +154,12 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	// testing the identifier; ES-next format makes that branch a no-op.
 	c.languageVersion = core.ScriptTargetESNext
 	c.getGlobalESSymbolConstructorTypeSymbolOrNil = func() *ast.Symbol { return nil }
+	c.globals = ast.NewSymbolTable()
+	c.undefinedSymbol = c.newSymbol(ast.SymbolFlagsProperty, "undefined")
+	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
+	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
+	c.resolveName = c.createNameResolver().Resolve
 
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -226,6 +233,9 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 		c.nullType,
 		c.undefinedType,
 	})
+	c.globals.Set(c.undefinedSymbol.Name(), c.undefinedSymbol)
+	c.valueSymbolLinks.Get(c.undefinedSymbol).resolvedType = c.undefinedWideningType
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
 
 	c.globalStringType = c.anyType
 	c.globalNumberType = c.anyType

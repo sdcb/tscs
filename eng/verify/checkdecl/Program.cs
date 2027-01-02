@@ -87,6 +87,7 @@ internal static class Program
         new("annotation.ambient", "declare const x: string | number;"),
         new("annotation.definite", "let x!: string;"),
         new("initializer.string", "let x: string = \"hello\";"),
+        new("initializer.identifier", "let x: string = undefined;"),
         new("initializer.stringLiteral", "let x: \"hello\" = \"hello\";"),
         new("initializer.stringLiteralMismatch", "let x: \"hello\" = \"world\";"),
         new("initializer.number", "let x: number = 1;"),
@@ -341,8 +342,12 @@ internal static class Program
             NoImplicitAny = noImplicitAny,
             UseUnknownInCatchVariables = false,
         };
+        Symbol undefinedSymbol = checker.NewSymbol(SymbolFlags.Property, "undefined");
+        checker.UndefinedSymbol = undefinedSymbol;
         checker.InitializePrimitiveTypes();
         checker.InitializeExpressionTypes();
+        checker.Globals.Set(undefinedSymbol.Name(), undefinedSymbol);
+        checker.ValueSymbolLinks.Get(undefinedSymbol).ResolvedType = checker.UndefinedWideningType;
         return checker;
     }
 
@@ -422,7 +427,6 @@ internal static class Program
             ("typeReference", "let x: Missing;", "TypeReference"),
             ("typeOperator", "let x: readonly string = \"x\";", "type operator annotations"),
             ("callInitializer", "let x: string = make();", "CallExpression"),
-            ("identifierInitializer", "let x: string = undefined;", "Identifier"),
             ("varShadow", "var x: number = 1;", "var-declared name shadow checking"),
             ("exportEsModuleMarker", "export let __esModule: number = 1;", "__esModule exported binding-name"),
             ("collisionObject", "let Object: string = \"x\";", "code-generation collision check for 'Object'"),
