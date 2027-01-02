@@ -35,6 +35,7 @@ internal static class Program
         MainlineExpression,
         MainlineDiagnostics,
         MainlineContextual,
+        MainlineCall,
         MainlineCorpus,
     }
 
@@ -57,23 +58,28 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int gapChecks = VerifyExplicitGaps();
-            int boundaryChecks = VerifyMainlineBoundaries();
+            int callbackChecks = VerifyMainlineCallbackCall();
             int identityChecks = VerifyCacheAndIdentity();
             int genericChecks = VerifyGenericIdentityAndDiagnostics();
             const int legacyObservationCount = 158;
             const int existingMainlineObservationCount = 44;
-            int genericObservationCount = expected.Count - legacyObservationCount - existingMainlineObservationCount;
+            const int callbackCallObservationCount = 9;
+            int genericObservationCount = expected.Count -
+                legacyObservationCount -
+                existingMainlineObservationCount -
+                callbackCallObservationCount;
 
             Console.WriteLine(
                 $"PASS checkarrow: {legacyObservationCount.ToString(CultureInfo.InvariantCulture)} legacy + " +
                 $"{existingMainlineObservationCount.ToString(CultureInfo.InvariantCulture)} mainline + " +
+                $"{callbackCallObservationCount.ToString(CultureInfo.InvariantCulture)} callback-call + " +
                 $"{genericObservationCount.ToString(CultureInfo.InvariantCulture)} generic differential observations " +
                 "cover CheckExpressionWorker dispatch, contextual signatures, union signatures, " +
                 "parameter contextual typing, return-expression aggregation, literal widening, " +
-                "deferred return checks, callback typing, generic type-parameter constraints/defaults, " +
+                "deferred return checks, callback typing, callback calls, generic type-parameter constraints/defaults, " +
                 "generic contextual typing, and return contextual types; " +
                 $"{gapChecks.ToString(CultureInfo.InvariantCulture)} explicit gap checks and " +
-                $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} mainline boundary checks and " +
+                $"{callbackChecks.ToString(CultureInfo.InvariantCulture)} callback-call positive checks and " +
                 $"{identityChecks.ToString(CultureInfo.InvariantCulture)} identity/cache checks and " +
                 $"{genericChecks.ToString(CultureInfo.InvariantCulture)} generic identity/diagnostic checks passed.");
             return 0;
@@ -211,6 +217,10 @@ internal static class Program
             "worker.callback.return.mismatch",
             "let expected: (x: number) => string; const callback = (x: number) => 1;",
             FixtureMode.MainlineContextual),
+        new(
+            "worker.callback.call",
+            "let take: (cb: (x: number) => string) => void; take(x => \"ok\");",
+            FixtureMode.MainlineCall),
         new(
             "generic.arrow.annotated",
             "const identity = <T>(x: T): T => x;",
@@ -392,6 +402,7 @@ internal static class Program
         Node node = fixture.Mode switch
         {
             FixtureMode.ExplicitContext => FindNodes(file, Kind.ArrowFunction)[^1],
+            FixtureMode.MainlineCall => FindNodes(file, Kind.CallExpression)[0],
             _ => FindNodes(file, Kind.ArrowFunction, Kind.FunctionExpression)[0],
         };
 
@@ -465,6 +476,35 @@ internal static class Program
             Emit(
                 "result.signature",
                 SignatureSummary(checker, FirstCallSignature(checker, result)));
+            return;
+        }
+
+        if (fixture.Mode == FixtureMode.MainlineCall)
+        {
+            Symbol takeSymbol = file.Locals.Get("take")
+                ?? throw new InvalidOperationException("Callback call fixture has no top-level take symbol.");
+            checker.Globals.Set("take", takeSymbol);
+            CheckerType callType = checker.CheckExpression(node);
+            Emit("result.type", TypeSummary(checker, callType));
+            Signature resolvedSignature = checker.SignatureLinks.Get(node).ResolvedSignature
+                ?? throw new InvalidDataException("Callback call fixture did not resolve a signature.");
+            Emit("resolved.signature", SignatureSummary(checker, resolvedSignature));
+            Node callback = FindNodes(file, Kind.ArrowFunction)[0];
+            CheckerType callbackType = checker.CheckExpression(callback);
+            Emit("callback.type", TypeSummary(checker, callbackType));
+            Emit(
+                "callback.signature",
+                SignatureSummary(checker, FirstCallSignature(checker, callbackType)));
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnosticsForFile(file) ?? [];
+            Emit("diagnostics.count", diagnostics.Length);
+            string diagnosticCodes = string.Join(",", diagnostics.Select(diagnostic =>
+                diagnostic.Code().ToString(CultureInfo.InvariantCulture) +
+                "@" + diagnostic.Loc().Pos.ToString(CultureInfo.InvariantCulture) +
+                ".." + diagnostic.Loc().End.ToString(CultureInfo.InvariantCulture)));
+            Emit(
+                "diagnostics.codes",
+                diagnosticCodes);
+
             return;
         }
 
@@ -999,7 +1039,7 @@ internal static class Program
         }
     }
 
-    private static int VerifyMainlineBoundaries()
+    private static int VerifyMainlineCallbackCall()
     {
         SourceFile callbackFile = ParseAndBindSource(
             "let take: (cb: (x: number) => string) => void; take(x => \"ok\");");
@@ -1008,24 +1048,55 @@ internal static class Program
             ?? throw new InvalidOperationException("Callback fixture has no top-level take symbol.");
         callbackChecker.Globals.Set("take", takeSymbol);
         Node call = FindNodes(callbackFile, Kind.CallExpression)[0];
-        ExpectNotSupported(
-            "callback call signature relation",
-            () => callbackChecker.CheckExpression(call));
-        return 1;
-    }
+        Node callback = FindNodes(callbackFile, Kind.ArrowFunction)[0];
+        Node callee = NodeAccessors.Expression(call)
+            ?? throw new InvalidOperationException("Callback call has no callee.");
 
-    private static void ExpectNotSupported(string name, Action action)
-    {
-        try
+        int checks = 0;
+        void Require(bool condition, string message)
         {
-            action();
-        }
-        catch (NotSupportedException)
-        {
-            return;
+            if (!condition)
+            {
+                throw new InvalidDataException(message);
+            }
+
+            checks++;
         }
 
-        throw new InvalidDataException($"Expected explicit mainline boundary for {name}.");
+        CheckerType callResult = callbackChecker.CheckExpression(call);
+        Signature resolvedSignature = callbackChecker.SignatureLinks.Get(call).ResolvedSignature
+            ?? throw new InvalidDataException("Callback call did not resolve a signature.");
+        Signature resolvedAgain = callbackChecker.GetResolvedSignature(call, null, CheckMode.Normal);
+        CheckerType calleeType = callbackChecker.CheckExpression(callee);
+        Signature takeSignature = FirstCallSignature(callbackChecker, calleeType);
+        CheckerType callbackType = callbackChecker.CheckExpression(callback);
+        Signature callbackSignature = FirstCallSignature(callbackChecker, callbackType);
+        CheckerType parameterType = callbackChecker.GetTypeAtPosition(callbackSignature, 0);
+        CheckerType returnType = callbackChecker.GetFunctionExpressionReturnTypeOfSignature(callbackSignature);
+        Diagnostic[] diagnostics = callbackChecker.Diagnostics.GetDiagnosticsForFile(callbackFile) ?? [];
+
+        Require(
+            ReferenceEquals(callResult, callbackChecker.VoidType),
+            "Callback call did not return void.");
+        Require(
+            ReferenceEquals(resolvedSignature, resolvedAgain),
+            "Callback call did not preserve resolved-signature identity.");
+        Require(
+            ReferenceEquals(resolvedSignature, takeSignature),
+            "Callback call did not select the take signature.");
+        Require(
+            ReferenceEquals(parameterType, callbackChecker.NumberType),
+            "Contextual callback parameter did not resolve to number.");
+        Require(
+            ReferenceEquals(returnType, callbackChecker.StringType),
+            "Contextual callback return did not resolve to string.");
+        Require(
+            diagnostics.Length == 1 &&
+            diagnostics[0].Code() == 2454 &&
+            diagnostics[0].Loc().Pos == 47 &&
+            diagnostics[0].Loc().End == 51,
+            "Callback call did not preserve the expected take-before-assignment diagnostic.");
+        return checks;
     }
 
     private static Symbol GetSymbolOfDeclaration(Node node) =>

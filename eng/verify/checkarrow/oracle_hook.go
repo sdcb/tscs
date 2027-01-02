@@ -75,6 +75,7 @@ var checkArrowOracleFixtures = []checkArrowOracleFixture{
 	{"worker.callback.contextual", "let expected: (x: number) => string; const callback = x => \"ok\";", "mainlineContextual", false, false, false, false},
 	{"worker.callback.function", "let expected: (x: number) => string; const callback = function (x) { return \"ok\"; };", "mainlineContextual", false, false, false, false},
 	{"worker.callback.return.mismatch", "let expected: (x: number) => string; const callback = (x: number) => 1;", "mainlineContextual", false, false, false, false},
+	{"worker.callback.call", "let take: (cb: (x: number) => string) => void; take(x => \"ok\");", "mainlineCall", false, false, false, false},
 	{"generic.arrow.annotated", "const identity = <T>(x: T): T => x;", "mainline", false, false, false, false},
 	{"generic.arrow.inferred", "const identity = <T>(x: T) => x;", "check", true, true, false, false},
 	{"generic.function.annotated", "const identity = function <T>(x: T): T { return x; };", "mainline", false, false, false, false},
@@ -421,6 +422,9 @@ func RunTSCSCheckArrowOracle() []string {
 		case "explicit":
 			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction)
 			node = matches[len(matches)-1]
+		case "mainlineCall":
+			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindCallExpression)
+			node = matches[0]
 		default:
 			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction, ast.KindFunctionExpression)
 			node = matches[0]
@@ -463,6 +467,28 @@ func RunTSCSCheckArrowOracle() []string {
 			result := c.checkExpressionWithContextualType(node, contextualType, nil, CheckModeNormal)
 			emit("result.type", checkArrowTypeSummary(c, result, 0))
 			emit("result.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
+			continue
+		case "mainlineCall":
+			takeSymbol := file.AsNode().Locals().Get("take")
+			if takeSymbol == nil {
+				panic("callback call fixture has no top-level take symbol")
+			}
+			c.globals.Set("take", takeSymbol)
+			result := c.checkExpression(node)
+			emit("result.type", checkArrowTypeSummary(c, result, 0))
+			resolvedSignature := c.signatureLinks.Get(node).resolvedSignature
+			if resolvedSignature == nil {
+				panic("callback call fixture did not resolve a signature")
+			}
+			emit("resolved.signature", checkArrowSignatureSummary(c, resolvedSignature))
+			callbacks := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction)
+			if len(callbacks) == 0 {
+				panic("callback call fixture has no callback arrow")
+			}
+			callbackType := c.checkExpression(callbacks[0])
+			emit("callback.type", checkArrowTypeSummary(c, callbackType, 0))
+			emit("callback.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, callbackType)))
+			emitDiagnostics()
 			continue
 		}
 

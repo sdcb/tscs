@@ -27,6 +27,12 @@ The harness parses and binds real TypeScript source files, then covers:
   return-type diagnostics;
 - mainline `CheckExpressionWithContextualType` callback typing for both arrows
   and function expressions, including inferred callback return types;
+- a strict positive mainline callback-call fixture that compares Go and C#
+  call resolution, void result, resolved `take` signature, contextual callback
+  type and signature, and the exact upstream `2454@47..51` take-before-assignment
+  diagnostic for the preserved `take(x => "ok")` sample, together with
+  resolved-signature identity, callback parameter/return identities, and exact
+  diagnostic code and UTF-8 span in the C# positive check;
 - generic arrows and function expressions with explicit or inferred returns,
   multiple type parameters, constraints, defaults, defaults and constraints
   referencing earlier type parameters, generic contextual typing, generic union
@@ -44,9 +50,6 @@ The harness parses and binds real TypeScript source files, then covers:
 - six explicit unsupported boundaries (unannotated non-contextual parameters,
   call-argument contexts, named collision checks, async returns, generator
   returns, and object-literal methods).
-- one mainline boundary check confirming that complete callback call
-  applicability reaches the unmigrated function-signature relation in
-  `Relater.SignaturesRelatedTo` after contextual callback typing succeeds.
 
 The oracle is `oracle_hook.go`. It is compiled only through a temporary Go
 overlay in the system temporary directory; it never writes into the upstream
@@ -70,9 +73,10 @@ dotnet build eng/verify/checkarrow/CheckArrowVerifier.csproj -c Release -m:1 -nr
 dotnet eng/verify/checkarrow/bin/Release/net11.0/CheckArrowVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-A successful run reports 158 legacy, 44 mainline, and 165 generic differential
-observations, 6 explicit slice gap checks, 1 mainline boundary check, 2
-identity/cache checks, and 21 generic identity/diagnostic checks. The temporary
+A successful run reports 158 legacy, 44 mainline, 9 callback-call, and 165
+generic differential observations, 6 explicit slice gap checks, 6 callback-call
+positive checks, 2 identity/cache checks, and 21 generic identity/diagnostic
+checks. The temporary
 Go module and overlay are removed on both success and failure. Build outputs
 remain ignored by the repository and are not staged.
 
