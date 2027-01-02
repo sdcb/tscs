@@ -511,7 +511,8 @@ internal partial class Checker
         }
 
         Type? resolvedDefault = GetFunctionExpressionResolvedTypeParameterDefault(typeParameter);
-        if (ReferenceEquals(resolvedDefault, GetFunctionExpressionCircularDefaultType()))
+        if (resolvedDefault is not null &&
+            ReferenceEquals(resolvedDefault, GetFunctionExpressionCircularDefaultType()))
         {
             _ = Error(
                 declaration.DefaultType,
