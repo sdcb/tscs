@@ -81,6 +81,7 @@ var propsArrayFixtures = []propsArrayFixture{
 	{"tuple.negative", `declare let value: [number, string]; value[-1];`, false},
 	{"tuple.unionIndex", `declare let value: [number, string]; declare let key: 0 | 1; value[key];`, false},
 	{"tuple.optionalChain", `declare let value: [number, string] | null; value?.[0];`, false},
+	{"tuple.variadic", `declare let value: [number, ...string[]]; value[1];`, false},
 	{"tuple.invalidBoolean", `declare let value: [number, string]; value[true];`, false},
 	{"tuple.readonlyWrite", `declare let value: readonly [number, string]; value[0] = 1;`, false},
 	{"query.tuple0", `declare let value: [number, string]; value[0];`, true},

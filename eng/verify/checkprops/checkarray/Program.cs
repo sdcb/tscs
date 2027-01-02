@@ -48,6 +48,7 @@ internal static class Program
         F("tuple.negative", "declare let value: [number, string]; value[-1];", Op.Element),
         F("tuple.unionIndex", "declare let value: [number, string]; declare let key: 0 | 1; value[key];", Op.Element),
         F("tuple.optionalChain", "declare let value: [number, string] | null; value?.[0];", Op.Element),
+        F("tuple.variadic", "declare let value: [number, ...string[]]; value[1];", Op.Element),
         F("tuple.invalidBoolean", "declare let value: [number, string]; value[true];", Op.Element),
         F("tuple.readonlyWrite", "declare let value: readonly [number, string]; value[0] = 1;", Op.Element),
         F("query.tuple0", "declare let value: [number, string]; value[0];", Op.IndexedQuery),
@@ -187,14 +188,6 @@ internal static class Program
         checker.Globals.Set(checker.GlobalThisSymbol.Name(), checker.GlobalThisSymbol);
         checker.InitializePrimitiveTypes();
         checker.InitializeGlobals();
-        CheckerType globalObjectType = checker.NewObjectType(ObjectFlags.Anonymous, symbol: null);
-        checker.SetStructuredTypeMembers(globalObjectType, null, null, null, null);
-        checker.GlobalObjectType = globalObjectType;
-        checker.GlobalStringType = globalObjectType;
-        checker.GlobalNumberType = globalObjectType;
-        checker.GlobalBigIntType = globalObjectType;
-        checker.GlobalBooleanType = globalObjectType;
-        checker.GlobalESSymbolType = globalObjectType;
         return checker;
     }
 

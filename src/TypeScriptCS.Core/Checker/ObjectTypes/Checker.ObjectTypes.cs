@@ -9,8 +9,9 @@
 // delegates to the shared Checker/ClassChecking implementation, while interface
 // base-type resolution follows resolveBaseTypesOfInterface through the shared
 // type-reference symbol resolver. Mapped-type member resolution follows the
-// shared mapped-type services. Unported signature, reverse-mapped, and tuple
-// base-type branches fail explicitly.
+// shared mapped-type services. Tuple base types follow getTupleBaseType through
+// the shared array constructor. Unported signature and reverse-mapped branches
+// fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -625,20 +626,22 @@ internal partial class Checker
 
             try
             {
+                Symbol? symbol = type.SymbolValue;
                 if ((type.ObjectFlags() & ObjectFlags.Tuple) != 0)
                 {
-                    throw new NotSupportedException(
-                        "Tuple base-type resolution requires array type construction.");
+                    data.ResolvedBaseTypes = [GetTupleBaseType(type)];
                 }
-
-                Symbol? symbol = type.SymbolValue;
-                if (symbol is null || (symbol.Flags() & SymbolFlags.Interface) == 0)
+                else
                 {
-                    throw new InvalidOperationException("Unhandled case in getBaseTypes.");
+                    if (symbol is null || (symbol.Flags() & SymbolFlags.Interface) == 0)
+                    {
+                        throw new InvalidOperationException("Unhandled case in getBaseTypes.");
+                    }
+
+                    ResolveBaseTypesOfInterface(type);
                 }
 
-                ResolveBaseTypesOfInterface(type);
-                if (!PopClassTypeResolution() && symbol.Declarations() is { } declarations)
+                if (!PopClassTypeResolution() && symbol?.Declarations() is { } declarations)
                 {
                     for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
                     {
@@ -662,6 +665,26 @@ internal partial class Checker
         }
 
         return data.ResolvedBaseTypes;
+    }
+
+    /// <summary>Ports upstream <c>getTupleBaseType</c> by constructing the tuple's Array base.</summary>
+    private Type GetTupleBaseType(Type type)
+    {
+        TupleType tuple = type.AsTupleType()
+            ?? throw new InvalidCastException("Expected a tuple type.");
+        Type[] typeParameters = tuple.TypeParameters() ?? [];
+        TupleElementInfo[] elementInfos = tuple.ElementInfosData ?? [];
+        var elementTypes = new Type[typeParameters.Length];
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            elementTypes[index] = (elementInfos[index].FlagsData & ElementFlags.Variadic) != 0
+                ? GetIndexedAccessType(
+                    typeParameters[index],
+                    RequireInitializedType(NumberType, nameof(NumberType)))
+                : typeParameters[index];
+        }
+
+        return CreateArrayTypeEx(GetUnionType(elementTypes), tuple.IsReadonly());
     }
 
     /// <summary>Ports upstream <c>resolveBaseTypesOfInterface</c>.</summary>
