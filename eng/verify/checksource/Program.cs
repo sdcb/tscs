@@ -476,6 +476,17 @@ internal static class Program
             },
             []),
         new DifferentialCase(
+            "jsdoc-interface-heritage",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "/** {@link Derived.field} */\n" +
+                    "interface Base { field: number; }\n" +
+                    "interface Derived extends Base { own: string; }",
+            },
+            []),
+        new DifferentialCase(
             "grammar-illegal-modifiers",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -1066,15 +1077,6 @@ internal static class Program
                 "interface-variance-marker",
                 "interface Box<out T> { value: T; }",
                 "type-parameter variance marker checking",
-                null,
-                false
-            ),
-            (
-                "jsdoc-interface-heritage-boundary",
-                "/** {@link Derived.field} */\n" +
-                "interface Base { field: number; }\n" +
-                "interface Derived extends Base { own: string; }",
-                "Interface extends-clause resolution",
                 null,
                 false
             ),
