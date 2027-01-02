@@ -37,7 +37,7 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker type display: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover primitives, literals, unions, intersections, " +
-                "type parameters, arrays, tuples, flags, and UTF-8 truncation; " +
+                "type parameters, arrays, tuples, basic anonymous objects, flags, and UTF-8 truncation; " +
                 $"real parser nodes and synthesized node structure verified; {explicitFailures.ToString(CultureInfo.InvariantCulture)} " +
                 "unsupported families failed explicitly.");
             return 0;
@@ -66,7 +66,7 @@ internal static class Program
                 IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
                 _ => value?.ToString() ?? string.Empty,
             };
-            lines.Add(key + "\t" + text);
+            lines.AddRange((key + "\t" + text).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'));
         }
 
         Checker c = NewChecker();
@@ -259,6 +259,75 @@ internal static class Program
         Plain("tuple.labeledVariadic", labeledVariadicTuple);
         Plain("tuple.readonly", readonlyTuple);
 
+        CheckerType objectEmpty = c.EmptyObjectType!;
+        Plain("object.empty", objectEmpty);
+        Symbol alpha = MakeProperty(
+            c,
+            "alpha",
+            c.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol beta = MakeProperty(
+            c,
+            "beta",
+            c.NumberType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.None);
+        CheckerType objectBasic = MakeAnonymous(c, "BasicObject", beta, alpha);
+        Plain("object.basic", objectBasic);
+        Symbol readonlyGamma = MakeProperty(
+            c,
+            "gamma",
+            c.BooleanType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.Readonly);
+        Plain("object.readonlyOptional", MakeAnonymous(c, "ReadonlyObject", readonlyGamma));
+        Symbol specialString = MakeProperty(
+            c,
+            "not valid",
+            c.GetStringLiteralType("x"),
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol numericName = MakeProperty(
+            c,
+            "7",
+            c.NumberType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol unicodeName = MakeProperty(
+            c,
+            "café",
+            c.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol nestedProperty = MakeProperty(
+            c,
+            "nested",
+            objectEmpty,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Plain(
+            "object.specialNames",
+            MakeAnonymous(c, "SpecialObject", specialString, numericName, unicodeName, nestedProperty));
+        var truncatedProperties = new Symbol[8];
+        for (int index = 0; index < truncatedProperties.Length; index++)
+        {
+            truncatedProperties[index] = MakeProperty(
+                c,
+                string.Create(CultureInfo.InvariantCulture, $"property{index:00}"),
+                c.GetStringLiteralType(
+                    string.Create(CultureInfo.InvariantCulture, $"literal-{index:00}-abcdefghijklmnop")),
+                SymbolFlags.Property,
+                CheckFlags.None);
+        }
+
+        Plain("object.truncated", MakeAnonymous(c, "TruncatedObject", truncatedProperties));
+        Emit("object.multiline", c.TypeToStringEx(
+            objectBasic,
+            null,
+            baseFlags | TypeFormatFlags.MultilineObjectLiterals,
+            null));
+
         Emit("flags.singleQuotes", c.TypeToStringEx(
             c.GetStringLiteralType("hello"),
             null,
@@ -314,8 +383,8 @@ internal static class Program
             CompilerOptions = new CompilerOptions(),
         };
         checker.InitializePrimitiveTypes();
-        checker.EmptyGenericType = checker.NewObjectType(ObjectFlags.Anonymous, null);
-        checker.EmptyObjectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.EmptyGenericType = CreateResolvedEmptyAnonymousObject(checker);
+        checker.EmptyObjectType = CreateResolvedEmptyAnonymousObject(checker);
         checker.GlobalArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
         InitializeArrayTarget(checker, checker.GlobalArrayType);
         checker.GlobalReadonlyArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
@@ -325,6 +394,43 @@ internal static class Program
             checker.GlobalReadonlyArrayType,
             [checker.AnyType!]);
         return checker;
+    }
+
+    private static CheckerType CreateResolvedEmptyAnonymousObject(Checker checker)
+    {
+        // Mirrors upstream newAnonymousType(nil, nil, nil, nil, nil) through
+        // the real allocation and structured-member APIs.
+        CheckerType type = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(type, null, null, null, null);
+        return type;
+    }
+
+    private static CheckerType MakeAnonymous(Checker checker, string name, params Symbol[] properties)
+    {
+        // Leaves MembersResolved clear so TypeToString must resolve members
+        // through Checker/ObjectTypes before rendering the property object.
+        Symbol symbol = checker.NewSymbol(SymbolFlags.TypeLiteral, name);
+        SymbolTable members = SymbolTable.NewSymbolTableWithCapacity(properties.Length);
+        for (int index = 0; index < properties.Length; index++)
+        {
+            Symbol property = properties[index];
+            members.Set(property.Name(), property);
+        }
+
+        symbol.SetMembers(members, new SymbolExtraArena());
+        return checker.NewObjectType(ObjectFlags.Anonymous, symbol);
+    }
+
+    private static Symbol MakeProperty(
+        Checker checker,
+        string name,
+        CheckerType type,
+        SymbolFlags flags,
+        CheckFlags checkFlags)
+    {
+        Symbol symbol = checker.NewSymbolEx(flags, name, checkFlags);
+        checker.ValueSymbolLinks.Get(symbol).ResolvedType = type;
+        return symbol;
     }
 
     private static void InitializeArrayTarget(Checker checker, CheckerType target)
@@ -378,8 +484,8 @@ internal static class Program
         checker.StrictNullChecks = true;
         checker.ExactOptionalPropertyTypes = false;
         checker.InitializePrimitiveTypes();
-        checker.EmptyGenericType = checker.NewObjectType(ObjectFlags.Anonymous, null);
-        checker.EmptyObjectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.EmptyGenericType = CreateResolvedEmptyAnonymousObject(checker);
+        checker.EmptyObjectType = CreateResolvedEmptyAnonymousObject(checker);
         checker.GlobalArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
         InitializeArrayTarget(checker, checker.GlobalArrayType);
         checker.GlobalReadonlyArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
@@ -419,6 +525,47 @@ internal static class Program
         {
             throw new InvalidDataException("String literal type node lost its exact text.");
         }
+
+        Node emptyObjectNode = checker.TypeToTypeNode(
+            checker.EmptyObjectType,
+            null,
+            NodeBuilderFlags.IgnoreErrors)
+            ?? throw new InvalidOperationException("Empty object display produced no type node.");
+        if (emptyObjectNode.Kind != Kind.TypeLiteral ||
+            NodeCasts.AsTypeLiteralNode(emptyObjectNode).Members?.Nodes?.Length != 0)
+        {
+            throw new InvalidDataException("Empty object display did not produce an empty type literal node.");
+        }
+
+        Symbol nodeAlpha = MakeProperty(
+            checker,
+            "alpha",
+            checker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol nodeBeta = MakeProperty(
+            checker,
+            "beta",
+            checker.NumberType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.None);
+        Node objectNode = checker.TypeToTypeNode(
+            MakeAnonymous(checker, "ObjectNode", nodeBeta, nodeAlpha),
+            null,
+            NodeBuilderFlags.IgnoreErrors)
+            ?? throw new InvalidOperationException("Object display produced no type node.");
+        Node[] objectMembers = NodeCasts.AsTypeLiteralNode(objectNode).Members?.Nodes
+            ?? throw new InvalidDataException("Object display node has no member list.");
+        if (objectMembers.Length != 2 ||
+            objectMembers[0] is not PropertySignatureDeclaration alphaSignature ||
+            objectMembers[1] is not PropertySignatureDeclaration betaSignature ||
+            alphaSignature.PostfixToken is not null ||
+            alphaSignature.Type?.Kind != Kind.StringKeyword ||
+            betaSignature.PostfixToken?.Kind != Kind.QuestionToken ||
+            betaSignature.Type?.Kind != Kind.NumberKeyword)
+        {
+            throw new InvalidDataException("Object display node lost ordered or optional property structure.");
+        }
     }
 
     private static int VerifyUnsupportedFailures()
@@ -436,6 +583,7 @@ internal static class Program
             new TypeAlias(),
             null);
         CheckerType unique = checker.NewUniqueESSymbolType(Symbol.NewSymbol(), "u");
+        CheckerType unresolvedAnonymous = checker.NewObjectType(ObjectFlags.Anonymous, null);
 
         (string Key, Action Work, string ExpectedToken)[] cases =
         [
@@ -447,6 +595,11 @@ internal static class Program
                 "uniqueAccessibility",
                 () => _ = checker.TypeToStringEx(unique, null, TypeFormatFlags.None, null),
                 "unique-symbol"
+            ),
+            (
+                "unresolvedAnonymous",
+                () => _ = checker.TypeToString(unresolvedAnonymous),
+                "Unresolved anonymous object"
             ),
         ];
 
@@ -558,7 +711,7 @@ internal static class Program
                 tempDirectory,
                 new Dictionary<string, string>
                 {
-                    ["GOTOOLCHAIN"] = "go1.27.4",
+                    ["GOTOOLCHAIN"] = Path.IsPathRooted(goCommand) ? "local" : "go1.27.4",
                     ["GOWORK"] = "off",
                     ["GOPROXY"] = "off",
                     ["GOSUMDB"] = "off",

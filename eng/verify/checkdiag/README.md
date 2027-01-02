@@ -5,8 +5,8 @@ against the pinned Microsoft TypeScript v7.1.2 Go implementation. It parses and
 binds minimal TypeScript programs, resolves primitive/literal type annotations and
 literal initializers, and compares TS2322/TS2820/TS2345/TS2678 diagnostics,
 UTF-8 byte ranges, message chains, related information, checker-local storage,
-diagnostic output capture, deterministic sorting, and basic empty-object to
-primitive TS2322 reporting.
+diagnostic output capture, deterministic sorting, and resolved empty/property
+anonymous-object to primitive TS2322 reporting.
 
 The Go oracle is compiled through a temporary read-only overlay of the upstream
 `checker` package. The verifier never modifies the upstream tree and runs Go
@@ -28,14 +28,16 @@ and global diagnostics, node error ranges, assignment/comparability relation
 diagnostics, relation error chains, spelling suggestions, and sorting through
 `Ast.DiagnosticsCollection`. Diagnostic type names and serialization are
 delegated to the shared `Checker/TypeDisplay` implementation; the same
-`SerializationLevel` suppresses nested diagnostics during display. Basic empty
-anonymous objects receive the upstream `{}` diagnostic spelling when assigned
-to primitive targets.
+`SerializationLevel` suppresses nested diagnostics during display. Resolved
+empty anonymous objects and basic-property anonymous objects (including optional
+properties) use the real TypeDisplay spelling when assigned to primitive targets.
+Bare anonymous allocations without a type-literal symbol or resolved members are
+rejected explicitly as unresolved objects.
 
 Full `Checker.GetDiagnostics` execution still needs `checkSourceFile` from the
-checker core slice and fails explicitly. Relation diagnostics beyond basic empty
+checker core slice and fails explicitly. Relation diagnostics beyond basic
 anonymous objects to primitive targets remain explicit boundaries: primitive-to-
-object targets, structured members, wrapper objects, signatures, generics,
+object targets, complex structured members, wrapper objects, signatures, generics,
 mapped types, and JSX. Type aliases and symbol printing, enum formatting,
 context-sensitive symbol display, and instantiable-type formatting constraints
 are also outside this slice. Nested relation elaboration is reported at the outer

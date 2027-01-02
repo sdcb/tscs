@@ -26,17 +26,28 @@ variadic, labeled, nested, literal, union-element, and readonly forms. Tuple
 labels use the shared `Checker/Signatures` label helper, and optional element
 missing types use the shared checker helper.
 
+Anonymous object display resolves members through the shared `Checker/ObjectTypes`
+queries. It supports a truly resolved empty object (`{}`) and basic property
+objects, including property ordering, optional and readonly markers, identifier,
+string, and numeric property names, nested supported property types, multiline
+layout, and node-builder truncation. A null-symbol allocation without resolved
+members is an invalid unresolved object and throws explicitly instead of being
+treated as `{}`. Signature, index-signature, mapped, computed-name, accessor,
+method, and other complex object branches remain explicit boundaries.
+
 The display printer extends the existing `Printer` partial class from this
 directory. It reuses the real printer state machine, writer, token scanner,
 literal escaping, expression emitter, lists, comments, and emit context. Only
 the type-node layout needed by this basic slice is added, with upstream
 `TypePrecedence` parenthesization and synthesized positions (`-1`).
 
-The verifier compares 87 observations against the pinned Go implementation,
+The verifier compares 97 observations against the pinned Go implementation,
 including Unicode/escape literals, signed numeric and bigint literals, union
 normalization and ordering, tuple labels, array generic flags, single-quote
 flags, default/node-builder truncation, `NoTruncation`, and verbosity
-truncation. It also checks a real parser-to-checker union, synthesized node
+truncation, empty and basic-property anonymous objects, optional/readonly
+properties, special property names, nested empty objects, and multiline object
+layout. It also checks a real parser-to-checker union, synthesized node
 flags/positions, and explicit failures for unsupported families.
 
 ## Explicit dependency boundaries
@@ -48,7 +59,8 @@ The following upstream branches are intentionally not approximated and throw
   fully qualified collision recovery for named/generic `TypeReference`,
   class/interface, enum, and alias display.
 - Declared-enum base-type formatting and enum-like union expansion.
-- Anonymous/mapped object literals and signature/member serialization.
+- Mapped objects; anonymous object signatures, index signatures, accessors,
+  methods, computed names, reverse mappings, and other complex members.
 - Template-literal, string-mapping, index/`keyof`, indexed-access,
   conditional, and substitution type-node construction.
 - Intersection reduction that requires discriminant-property resolution.

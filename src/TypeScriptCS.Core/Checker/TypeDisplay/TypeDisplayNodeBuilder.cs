@@ -1,24 +1,35 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: internal/checker/nodebuilderimpl.go (typeToTypeNode,
 // mapToTypeNodes, arrayOrTupleTypeToNode, newStringLiteral/newStringLiteralEx,
-// checkTruncationLength), internal/checker/checker.go
+// checkTruncationLength, createAnonymousTypeNode, createAnonymousTypeNodeEx,
+// createTypeNodeFromObjectType, createTypeNodesFromResolvedType,
+// addPropertyToElementList, getPropertyNameNodeForSymbol,
+// getPropertyNameNodeForSymbolFromNameType,
+// createPropertyNameNodeForIdentifierOrLiteral, classifyPropertyName,
+// isStringNamed, isSingleQuotedStringNamed, serializeTypeForDeclaration),
+// internal/checker/checker.go
 // (getNonDistributedTypeParameter), and internal/checker/printer.go
 // (formatUnionTypes).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the basic type-node construction path for
-// primitive, literal, union, intersection, array, tuple, and simple type
-// parameter display. Node order, UTF-8 approximate lengths, truncation
-// elisions, tuple label handling, reference identity checks, and emit flags are
-// preserved. Unported symbol, alias, enum, and object-literal branches throw.
+// primitive, literal, union, intersection, array, tuple, simple type parameter,
+// empty anonymous object, and basic-property anonymous object display. Node
+// order, UTF-8 approximate lengths, truncation elisions, property-name
+// classification, optional/readonly markers, tuple label handling, reference
+// identity checks, and emit flags are preserved. Unported symbol, alias, enum,
+// signature, index-signature, mapped, and complex object branches throw.
 
 using System;
 using System.Collections.Generic;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Collections;
+using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using TypeScriptCS.Printer.Emit;
 using AstApi = TypeScriptCS.Ast.Ast;
+using JsNumber = TypeScriptCS.JsNum.Number;
+using ScannerUtilities = TypeScriptCS.Scanner.Scanner;
 
 namespace TypeScriptCS.Checker;
 
@@ -31,6 +42,7 @@ internal sealed class TypeDisplayNodeBuilder
     private readonly Checker _checker;
     private readonly EmitContext _emitter;
     private readonly NodeFactory _factory;
+    private readonly HashSet<Type> _anonymousTypeStack = new();
 
     private NodeBuilderFlags _flags;
     private int _approximateLength;
@@ -316,8 +328,14 @@ internal sealed class TypeDisplayNodeBuilder
 
         if ((objectFlags & (ObjectFlags.Anonymous | ObjectFlags.Mapped)) != 0)
         {
-            throw new NotSupportedException(
-                "Anonymous and mapped object display requires member and signature serialization outside Checker/TypeDisplay.");
+            if ((objectFlags & ObjectFlags.Mapped) != 0 ||
+                (objectFlags & ObjectFlags.Anonymous) == 0)
+            {
+                throw new NotSupportedException(
+                    "Anonymous and mapped object display requires member and signature serialization outside Checker/TypeDisplay.");
+            }
+
+            return CreateAnonymousTypeNode(type);
         }
 
         if ((flags & TypeFlags.Index) != 0)
@@ -504,6 +522,361 @@ internal sealed class TypeDisplayNodeBuilder
 
         _encounteredError = true;
         return null;
+    }
+
+    private Node CreateAnonymousTypeNode(Type type)
+    {
+        if (!_anonymousTypeStack.Add(type))
+        {
+            throw new NotSupportedException(
+                "Recursive anonymous object display requires cycle-elision services outside Checker/TypeDisplay.");
+        }
+
+        try
+        {
+            if (!_checker.TryResolveSupportedAnonymousObjectForDisplay(
+                    type,
+                    out StructuredType? resolved,
+                    out string? unsupportedBranch) ||
+                resolved is null)
+            {
+                throw new NotSupportedException(
+                    unsupportedBranch ??
+                    "Anonymous and mapped object display requires member and signature serialization outside Checker/TypeDisplay.");
+            }
+
+            return CreateTypeNodeFromObjectType(resolved);
+        }
+        finally
+        {
+            _anonymousTypeStack.Remove(type);
+        }
+    }
+
+    private Node CreateTypeNodeFromObjectType(StructuredType resolved)
+    {
+        Signature[] callSignatures = resolved.CallSignatures() ?? [];
+        Signature[] constructSignatures = resolved.ConstructSignatures() ?? [];
+        Symbol[] properties = resolved.GetProperties() ?? [];
+        IndexInfo[] indexInfos = resolved.GetIndexInfos() ?? [];
+        if (properties.Length == 0 && indexInfos.Length == 0)
+        {
+            if (callSignatures.Length == 0 && constructSignatures.Length == 0)
+            {
+                _approximateLength += 2;
+                Node emptyObject = _factory.NewTypeLiteralNode(
+                    _factory.NewNodeList(Array.Empty<Node>()));
+                _emitter.SetEmitFlags(emptyObject, EmitFlags.SingleLine);
+                return emptyObject;
+            }
+
+            throw new NotSupportedException(
+                "Anonymous function and constructor type display requires signature serialization outside Checker/TypeDisplay.");
+        }
+
+        if (callSignatures.Length != 0 || constructSignatures.Length != 0 || indexInfos.Length != 0)
+        {
+            throw new NotSupportedException(
+                "Anonymous object signature and index display requires signature serialization outside Checker/TypeDisplay.");
+        }
+
+        NodeBuilderFlags restoreFlags = _flags;
+        NodeList members;
+        _flags |= NodeBuilderFlags.InObjectTypeLiteral;
+        try
+        {
+            members = CreateTypeNodesFromResolvedType(resolved);
+        }
+        finally
+        {
+            _flags = restoreFlags;
+        }
+
+        Node typeLiteral = _factory.NewTypeLiteralNode(members);
+        _approximateLength += 2;
+        _emitter.SetEmitFlags(
+            typeLiteral,
+            (_flags & NodeBuilderFlags.MultilineObjectLiterals) != 0
+                ? EmitFlags.None
+                : EmitFlags.SingleLine);
+        return typeLiteral;
+    }
+
+    private NodeList CreateTypeNodesFromResolvedType(StructuredType resolvedType)
+    {
+        if (CheckTruncationLength())
+        {
+            if ((_flags & NodeBuilderFlags.NoTruncation) != 0)
+            {
+                Node elem = _factory.NewNotEmittedTypeElement();
+                return _factory.NewNodeList(
+                [
+                    _emitter.AddSyntheticTrailingComment(
+                        elem,
+                        Kind.MultiLineCommentTrivia,
+                        "elided",
+                        false),
+                ]);
+            }
+
+            return _factory.NewNodeList(
+            [
+                _factory.NewPropertySignatureDeclaration(
+                    null,
+                    _factory.NewIdentifier("..."),
+                    null,
+                    null,
+                    null),
+            ]);
+        }
+
+        Symbol[] properties = resolvedType.GetProperties() ?? [];
+        if (properties.Length == 0)
+        {
+            return _factory.NewNodeList(Array.Empty<Node>());
+        }
+
+        var typeElements = new List<Node>(properties.Length);
+        int propertyIndex = 0;
+        for (int index = 0; index < properties.Length; index++)
+        {
+            Symbol propertySymbol = properties[index];
+            propertyIndex++;
+            if (CheckTruncationLength() && propertyIndex + 2 < properties.Length - 1)
+            {
+                int remaining = properties.Length - propertyIndex;
+                if ((_flags & NodeBuilderFlags.NoTruncation) != 0)
+                {
+                    typeElements[^1] = _emitter.AddSyntheticTrailingComment(
+                        typeElements[^1],
+                        Kind.MultiLineCommentTrivia,
+                        $"... {remaining} more elided ...",
+                        false);
+                }
+                else
+                {
+                    typeElements.Add(
+                        _factory.NewPropertySignatureDeclaration(
+                            null,
+                            _factory.NewIdentifier($"... {remaining} more ..."),
+                            null,
+                            null,
+                            null));
+                }
+
+                AddPropertyToElementList(properties[^1], typeElements);
+                break;
+            }
+
+            AddPropertyToElementList(propertySymbol, typeElements);
+        }
+
+        if (typeElements.Count == 0)
+        {
+            return _factory.NewNodeList(Array.Empty<Node>());
+        }
+
+        return _factory.NewNodeList(typeElements.ToArray());
+    }
+
+    private void AddPropertyToElementList(Symbol propertySymbol, List<Node> typeElements)
+    {
+        Type propertyType = _checker.GetNonMissingTypeOfSymbol(propertySymbol);
+        Node propertyName = GetPropertyNameNodeForSymbol(propertySymbol, null);
+        _approximateLength += Encoding.UTF8.GetByteCount(propertySymbol.Name()) + 1;
+
+        Node? optionalToken = (propertySymbol.Flags() & SymbolFlags.Optional) != 0
+            ? _factory.NewToken(Kind.QuestionToken)
+            : null;
+        Node propertyTypeNode = SerializeTypeForDeclaration(propertyType, propertySymbol);
+
+        ModifierList? modifiers = null;
+        if (_checker.IsReadonlySymbolForRelation(propertySymbol))
+        {
+            modifiers = _factory.NewModifierList([_factory.NewToken(Kind.ReadonlyKeyword)]);
+            _approximateLength += 9;
+        }
+
+        Node propertySignature = _factory.NewPropertySignatureDeclaration(
+            modifiers,
+            propertyName,
+            optionalToken,
+            propertyTypeNode,
+            null);
+        typeElements.Add(propertySignature);
+    }
+
+    private Node SerializeTypeForDeclaration(Type type, Symbol symbol)
+    {
+        NodeBuilderFlags restoreFlags = _flags;
+        if ((type.Flags() & TypeFlags.UniqueESSymbol) != 0 &&
+            ReferenceEquals(type.SymbolValue, symbol))
+        {
+            _flags |= NodeBuilderFlags.AllowUniqueESSymbolType;
+        }
+
+        try
+        {
+            return TypeToTypeNodeCore(type) ??
+                _factory.NewKeywordTypeNode(Kind.AnyKeyword);
+        }
+        finally
+        {
+            _flags = restoreFlags;
+        }
+    }
+
+    private Node GetPropertyNameNodeForSymbol(Symbol symbol, Node? enclosingDeclaration)
+    {
+        _ = enclosingDeclaration;
+        if (symbol.ValueDeclaration() is { } valueDeclaration &&
+            NodeAccessors.Name(valueDeclaration) is { Kind: Kind.PrivateIdentifier })
+        {
+            throw new NotSupportedException(
+                "Private identifier property display requires declaration cloning outside Checker/TypeDisplay.");
+        }
+
+        bool stringNamed = IsStringNamed(symbol);
+        bool singleQuote = IsSingleQuotedStringNamed(symbol);
+        bool isMethod = (symbol.Flags() & SymbolFlags.Method) != 0;
+        Node? fromNameType = GetPropertyNameNodeForSymbolFromNameType(
+            symbol,
+            enclosingDeclaration,
+            singleQuote,
+            stringNamed,
+            isMethod);
+        if (fromNameType is not null)
+        {
+            return fromNameType;
+        }
+
+        string name = symbol.Name();
+        string privateNamePrefix = AstApi.InternalSymbolNamePrefix + "#";
+        if (name.StartsWith(privateNamePrefix, StringComparison.Ordinal))
+        {
+            throw new NotSupportedException(
+                "Private symbol-name normalization requires symbol-chain services outside Checker/TypeDisplay.");
+        }
+
+        return CreatePropertyNameNodeForIdentifierOrLiteral(
+            name,
+            singleQuote,
+            stringNamed,
+            isMethod,
+            symbol);
+    }
+
+    private Node? GetPropertyNameNodeForSymbolFromNameType(
+        Symbol symbol,
+        Node? enclosingDeclaration,
+        bool singleQuote,
+        bool stringNamed,
+        bool isMethod)
+    {
+        _ = enclosingDeclaration;
+        ValueSymbolLinks? links = _checker.ValueSymbolLinks.TryGet(symbol);
+        Type? nameType = links?.GetNameType();
+        if (nameType is null)
+        {
+            return null;
+        }
+
+        throw new NotSupportedException(
+            "Computed property-name display requires symbol and expression construction outside Checker/TypeDisplay for " +
+            $"singleQuote={singleQuote}, stringNamed={stringNamed}, isMethod={isMethod}.");
+    }
+
+    private static bool IsStringNamed(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null || declarations.Length == 0)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node? name = NodeAccessors.Name(declarations[index]);
+            if (name is null)
+            {
+                return false;
+            }
+
+            if (name.Kind == Kind.ComputedPropertyName ||
+                name.Kind == Kind.ElementAccessExpression)
+            {
+                throw new NotSupportedException(
+                    "Computed property-name classification requires expression checking outside Checker/TypeDisplay.");
+            }
+
+            if (name.Kind != Kind.StringLiteral)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsSingleQuotedStringNamed(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null || declarations.Length == 0)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node? name = NodeAccessors.Name(declarations[index]);
+            if (name is not StringLiteral stringLiteral ||
+                (stringLiteral.TokenFlags & TokenFlags.SingleQuote) == 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static PropertyNameNodeKind ClassifyPropertyName(
+        string name,
+        bool stringNamed,
+        bool isMethod)
+    {
+        if (isMethod && string.Equals(name, "new", StringComparison.Ordinal))
+        {
+            return PropertyNameNodeKind.StringLiteral;
+        }
+
+        if (ScannerUtilities.IsIdentifierText(name, LanguageVariant.Standard))
+        {
+            return PropertyNameNodeKind.Identifier;
+        }
+
+        return !stringNamed &&
+               JsNumber.IsNumericLiteralName(name) &&
+               JsNumber.FromString(name).Value >= 0
+            ? PropertyNameNodeKind.NumericLiteral
+            : PropertyNameNodeKind.StringLiteral;
+    }
+
+    private Node CreatePropertyNameNodeForIdentifierOrLiteral(
+        string name,
+        bool singleQuote,
+        bool stringNamed,
+        bool isMethod,
+        Symbol symbol)
+    {
+        _ = symbol;
+        return ClassifyPropertyName(name, stringNamed, isMethod) switch
+        {
+            PropertyNameNodeKind.Identifier => _factory.NewIdentifier(name),
+            PropertyNameNodeKind.NumericLiteral => _factory.NewNumericLiteral(name, TokenFlags.None),
+            _ => _factory.NewStringLiteral(
+                name,
+                singleQuote ? TokenFlags.SingleQuote : TokenFlags.None),
+        };
     }
 
     private int GetTypeReferenceArity(Type type)

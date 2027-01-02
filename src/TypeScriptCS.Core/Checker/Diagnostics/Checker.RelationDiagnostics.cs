@@ -10,8 +10,9 @@
 // tryElaborateErrorsForPrimitivesAndObjects, ErrorChain).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports diagnostic reporting and error-chain composition
-// over the existing primitive-capable relation engine. Basic empty anonymous objects
-// can report against primitive targets; nested relation elaboration that requires
+// over the existing primitive-capable relation engine. Resolved anonymous objects
+// with empty or basic property member sets can report against primitive targets;
+// nested relation elaboration that requires
 // Relater-owned error state is currently reported at the outer relation boundary, and
 // unsupported structured, object-literal, signature, generic, and JSX branches fail
 // explicitly.
@@ -400,13 +401,32 @@ internal sealed class RelationDiagnosticReporter
         Type target,
         Message? headMessage)
     {
-        bool basicObjectToPrimitive =
+        bool basicObjectToPrimitiveCandidate =
             (originalSource.Flags() & TypeFlags.Object) != 0 &&
-            Checker.IsBasicEmptyAnonymousObjectForDiagnostic(originalSource) &&
+            Checker.IsAnonymousObjectTypeForDisplay(originalSource) &&
             (source.Flags() & TypeFlags.Object) != 0 &&
-            Checker.IsBasicEmptyAnonymousObjectForDiagnostic(source) &&
+            Checker.IsAnonymousObjectTypeForDisplay(source) &&
             (target.Flags() & TypeFlags.Primitive) != 0 &&
             (originalTarget.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) == 0;
+        bool basicObjectToPrimitive = false;
+        if (basicObjectToPrimitiveCandidate)
+        {
+            if (!Checker.TryResolveSupportedAnonymousObjectForDisplay(
+                    originalSource,
+                    out _,
+                    out string? unsupportedBranch) ||
+                !Checker.TryResolveSupportedAnonymousObjectForDisplay(
+                    source,
+                    out _,
+                    out unsupportedBranch))
+            {
+                throw UnsupportedRelationDiagnostic(
+                    unsupportedBranch ?? "structured object, generic, or JSX relation diagnostics");
+            }
+
+            basicObjectToPrimitive = true;
+        }
+
         if (!basicObjectToPrimitive &&
             ((originalSource.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) != 0 ||
              (originalTarget.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) != 0))
@@ -445,19 +465,22 @@ internal sealed class RelationDiagnosticReporter
         }
     }
 
-    /// <summary>
-    /// Ports the primitive/object diagnostic elaboration precondition. Upstream compares
-    /// the source with initialized global String, Number, Boolean, and Symbol wrapper
-    /// constructors. Those globals belong to the checker program slice; an admitted basic
-    /// empty anonymous object cannot be one of them, so only that path returns without
-    /// adding a wrapper diagnostic.
-    /// </summary>
+    /// <summary>Ports upstream primitive and global wrapper-object diagnostic elaboration.</summary>
     private void TryElaborateErrorsForPrimitivesAndObjects(Type source, Type target)
     {
-        if (!Checker.IsBasicEmptyAnonymousObjectForDiagnostic(source) ||
-            (target.Flags() & TypeFlags.Primitive) == 0)
+        if ((ReferenceEquals(source, Checker.GlobalStringType) &&
+             ReferenceEquals(target, Checker.StringType)) ||
+            (ReferenceEquals(source, Checker.GlobalNumberType) &&
+             ReferenceEquals(target, Checker.NumberType)) ||
+            (ReferenceEquals(source, Checker.GlobalBooleanType) &&
+             ReferenceEquals(target, Checker.BooleanType)) ||
+            (ReferenceEquals(source, Checker.GlobalESSymbolType) &&
+             ReferenceEquals(target, Checker.ESSymbolType)))
         {
-            throw UnsupportedRelationDiagnostic("global primitive wrapper object elaboration");
+            ReportError(
+                DiagnosticMessages.X0IsAPrimitiveBut1IsAWrapperObjectPreferUsing0WhenPossible,
+                Checker.TypeToString(target),
+                Checker.TypeToString(source));
         }
     }
 
@@ -666,8 +689,11 @@ internal sealed class RelationDiagnosticReporter
     private int GetExactOptionalUnassignablePropertyCount(Type source, Type target)
     {
         // Go filters target properties by whether the source has a property type;
-        // an empty anonymous object therefore has no exact-optional mismatches.
-        if (Checker.IsBasicEmptyAnonymousObjectForDiagnostic(source) &&
+        // a basic anonymous object therefore has no exact-optional mismatches here.
+        if (Checker.TryResolveSupportedAnonymousObjectForDisplay(
+                source,
+                out _,
+                out _) &&
             (target.Flags() & TypeFlags.Primitive) != 0)
         {
             return 0;
@@ -732,5 +758,5 @@ internal sealed class RelationDiagnosticReporter
         ReferenceEquals(message, DiagnosticMessages.ItsElementType0IsNotAValidJSXElement);
 
     internal static NotSupportedException UnsupportedRelationDiagnostic(string branch) =>
-        new($"Checker relation diagnostic branch '{branch}' is outside the primitive, literal, union, intersection, and basic empty anonymous object slice.");
+        new($"Checker relation diagnostic branch '{branch}' is outside the primitive, literal, union, intersection, and basic anonymous object slice.");
 }

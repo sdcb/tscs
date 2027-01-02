@@ -22,10 +22,12 @@ symbols, union ordering and simplification, nullable tails, raw intersections,
 plain and `this` type parameters, arrays, readonly and generic-array flags,
 empty/required/optional/rest/variadic/labeled/nested/readonly tuples, single
 quote flags, node-builder and outer UTF-8 truncation, `NoTruncation`, and
-verbosity truncation. It also parses a real source file to resolve a union,
+verbosity truncation, resolved `{}` objects, basic property objects, optional
+and readonly properties, special property names, nested empty objects, and
+multiline object literals. It also parses a real source file to resolve a union,
 checks synthesized node kinds/flags/UTF-8 spans, and verifies explicit failures
-for enum, interface, named reference, alias, and unique-symbol accessibility
-dependencies that are outside this slice.
+for enum, interface, named reference, alias, unique-symbol accessibility, and
+bare unresolved anonymous objects.
 
 Run from the repository root:
 
@@ -48,9 +50,10 @@ directory and removed after each run.
 ## Deferred dependencies
 
 - Named/generic type references, aliases, enums, classes/interfaces, and
-  object/mapped/template/conditional/indexed types need the future shared
-  symbol-chain, accessibility, member, signature, and specialized node-builder
-  slices. They throw explicit `NotSupportedException`s here.
+  mapped/template/conditional/indexed types need the future shared symbol-chain,
+  accessibility, member, signature, and specialized node-builder slices. Object
+  signatures, index signatures, accessors, methods, computed names, and complex
+  anonymous members throw explicit `NotSupportedException`s here.
 - `TypeToStringEx` consumes the shared checker-wide `CompilerOptions` binding;
   a standalone test checker with no attached options behaves as `TSUnknown`.
   Both `CompilerOptions.NoErrorTruncation` and `TypeFormatFlags.NoTruncation`

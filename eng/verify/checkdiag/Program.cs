@@ -19,6 +19,7 @@ using TypeScriptCS.TsPath;
 using AstTools = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
+using Symbol = TypeScriptCS.Ast.Symbol;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 
@@ -43,7 +44,7 @@ internal static class Program
                 $"PASS checker diagnostics: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential lines cover parsed/bound TS2322/TS2820/TS2345/TS2678 reports, UTF-8 ranges, " +
                 "message chains, related information, suggestion/error/deferred routing, capture, deduplication, " +
-                "basic object-to-primitive TS2322, and sorting; " + boundaryChecks.ToString(CultureInfo.InvariantCulture) +
+                "resolved empty/property object-to-primitive TS2322, and sorting; " + boundaryChecks.ToString(CultureInfo.InvariantCulture) +
                 " explicit boundary checks passed.");
             return 0;
         }
@@ -463,7 +464,7 @@ internal static class Program
         const string source = "let value: number = \"text\";";
         (Checker checker, SourceFile file, Node declaration, _, _) =
             PrepareFixture(source, strictNullChecks: true);
-        CheckerType objectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        CheckerType objectType = CreateResolvedEmptyAnonymousObject(checker);
         bool ok = checker.CheckTypeAssignableTo(
             objectType,
             checker.StringType!,
@@ -478,7 +479,7 @@ internal static class Program
         (Checker exactOptionalChecker, SourceFile exactOptionalFile, Node exactOptionalDeclaration, _, _) =
             PrepareFixture(source, strictNullChecks: true);
         exactOptionalChecker.ExactOptionalPropertyTypes = true;
-        CheckerType exactOptionalObjectType = exactOptionalChecker.NewObjectType(ObjectFlags.Anonymous, null);
+        CheckerType exactOptionalObjectType = CreateResolvedEmptyAnonymousObject(exactOptionalChecker);
         bool exactOptionalOk = exactOptionalChecker.CheckTypeAssignableTo(
             exactOptionalObjectType,
             exactOptionalChecker.StringType!,
@@ -489,6 +490,36 @@ internal static class Program
             lines,
             "objectPrimitive.exactOptional.stored",
             exactOptionalChecker.Diagnostics.GetDiagnosticsForFile(exactOptionalFile));
+
+        (Checker propertyChecker, SourceFile propertyFile, Node propertyDeclaration, _, _) =
+            PrepareFixture(source, strictNullChecks: true);
+        Symbol alpha = CreateObjectProperty(
+            propertyChecker,
+            "alpha",
+            propertyChecker.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Symbol beta = CreateObjectProperty(
+            propertyChecker,
+            "beta",
+            propertyChecker.NumberType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.None);
+        CheckerType propertyObjectType = CreateAnonymousObject(
+            propertyChecker,
+            "DiagnosticObject",
+            beta,
+            alpha);
+        bool propertyOk = propertyChecker.CheckTypeAssignableTo(
+            propertyObjectType,
+            propertyChecker.StringType!,
+            propertyDeclaration,
+            null);
+        Emit(lines, "objectPrimitive.properties.ok", propertyOk);
+        EmitDiagnostics(
+            lines,
+            "objectPrimitive.properties.stored",
+            propertyChecker.Diagnostics.GetDiagnosticsForFile(propertyFile));
     }
 
     private static int VerifyExplicitBoundaries()
@@ -502,7 +533,7 @@ internal static class Program
         count++;
 
         CheckerType objectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
-        ExpectUnsupported(() => checker.TypeToString(objectType), "Anonymous and mapped object");
+        ExpectUnsupported(() => checker.TypeToString(objectType), "Unresolved anonymous object");
         count++;
         CheckerType enumLiteral = checker.GetEnumLiteralType(new Number(1), null, null);
         ExpectUnsupported(() => checker.TypeToString(enumLiteral), "Enum type display");
@@ -514,24 +545,9 @@ internal static class Program
             () => checker.TypeToString(rawIntersection),
             "Intersection display reduction");
         count++;
-        bool basicObjectAssignable = checker.CheckTypeAssignableTo(
-            objectType,
-            checker.StringType!,
-            declaration,
-            null);
-        Diagnostic[]? basicObjectDiagnostics = checker.Diagnostics.GetDiagnosticsForFile(file);
-        if (basicObjectAssignable ||
-            basicObjectDiagnostics is not { Length: 1 } ||
-            basicObjectDiagnostics[0].Code() != DiagnosticMessages.Type0IsNotAssignableToType1.Code ||
-            !string.Equals(
-                basicObjectDiagnostics[0].ToString(),
-                DiagnosticMessages.Type0IsNotAssignableToType1.Format("{}", "string"),
-                StringComparison.Ordinal))
-        {
-            throw new InvalidDataException(
-                "Basic empty anonymous object assignability did not report TS2322 for '{}' to 'string'.");
-        }
-
+        ExpectUnsupported(
+            () => checker.CheckTypeAssignableTo(objectType, checker.StringType!, declaration, null),
+            "Unresolved anonymous object");
         count++;
         var reporter = new RelationDiagnosticReporter(checker, checker.AssignableRelation, declaration);
         ExpectUnsupported(
@@ -570,7 +586,7 @@ internal static class Program
                 jsxAttributesType,
                 checker.StringType!,
                 null),
-            "structured object, generic, or JSX relation diagnostics");
+            "Structured anonymous object display");
         count++;
 
         bool rejectedMessageCategory = false;
@@ -620,6 +636,46 @@ internal static class Program
         };
         checker.InitializePrimitiveTypes();
         return checker;
+    }
+
+    private static CheckerType CreateResolvedEmptyAnonymousObject(Checker checker)
+    {
+        // Mirrors upstream newAnonymousType(nil, nil, nil, nil, nil) through
+        // the real allocation and structured-member APIs.
+        CheckerType type = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(type, null, null, null, null);
+        return type;
+    }
+
+    private static CheckerType CreateAnonymousObject(
+        Checker checker,
+        string name,
+        params Symbol[] properties)
+    {
+        // Leaves MembersResolved clear so TypeDisplay must resolve members
+        // through Checker/ObjectTypes before rendering the property object.
+        Symbol symbol = checker.NewSymbol(SymbolFlags.TypeLiteral, name);
+        SymbolTable members = SymbolTable.NewSymbolTableWithCapacity(properties.Length);
+        for (int index = 0; index < properties.Length; index++)
+        {
+            Symbol property = properties[index];
+            members.Set(property.Name(), property);
+        }
+
+        symbol.SetMembers(members, new SymbolExtraArena());
+        return checker.NewObjectType(ObjectFlags.Anonymous, symbol);
+    }
+
+    private static Symbol CreateObjectProperty(
+        Checker checker,
+        string name,
+        CheckerType type,
+        SymbolFlags flags,
+        CheckFlags checkFlags)
+    {
+        Symbol symbol = checker.NewSymbolEx(flags, name, checkFlags);
+        checker.ValueSymbolLinks.Get(symbol).ResolvedType = type;
+        return symbol;
     }
 
     private static SourceFile ParseAndBind(string source)

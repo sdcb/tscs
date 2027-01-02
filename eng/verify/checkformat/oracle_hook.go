@@ -219,6 +219,37 @@ func RunTSCCheckFormatOracle() []string {
 	plain("tuple.labeledVariadic", labeledVariadicTuple)
 	plain("tuple.readonly", readonlyTuple)
 
+	objectEmpty := c.emptyObjectType
+	plain("object.empty", objectEmpty)
+	alpha := newCheckFormatProperty(c, "alpha", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	beta := newCheckFormatProperty(c, "beta", c.numberType, ast.SymbolFlagsProperty|ast.SymbolFlagsOptional, ast.CheckFlagsNone)
+	objectBasic := newCheckFormatAnonymous(c, "BasicObject", beta, alpha)
+	plain("object.basic", objectBasic)
+	readonlyGamma := newCheckFormatProperty(c, "gamma", c.booleanType, ast.SymbolFlagsProperty|ast.SymbolFlagsOptional, ast.CheckFlagsReadonly)
+	plain("object.readonlyOptional", newCheckFormatAnonymous(c, "ReadonlyObject", readonlyGamma))
+	specialString := newCheckFormatProperty(c, "not valid", c.getStringLiteralType("x"), ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	numericName := newCheckFormatProperty(c, "7", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	unicodeName := newCheckFormatProperty(c, "caf\u00e9", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	nestedProperty := newCheckFormatProperty(c, "nested", objectEmpty, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	plain("object.specialNames", newCheckFormatAnonymous(c, "SpecialObject", specialString, numericName, unicodeName, nestedProperty))
+	truncatedProperties := make([]*ast.Symbol, 8)
+	for i := range truncatedProperties {
+		truncatedProperties[i] = newCheckFormatProperty(
+			c,
+			fmt.Sprintf("property%02d", i),
+			c.getStringLiteralType(fmt.Sprintf("literal-%02d-abcdefghijklmnop", i)),
+			ast.SymbolFlagsProperty,
+			ast.CheckFlagsNone,
+		)
+	}
+	plain("object.truncated", newCheckFormatAnonymous(c, "TruncatedObject", truncatedProperties...))
+	emit("object.multiline", c.TypeToStringEx(
+		objectBasic,
+		nil,
+		baseFlags|TypeFormatFlagsMultilineObjectLiterals,
+		nil,
+	))
+
 	// Format flags: single-quoted string literal types.
 	emit("flags.singleQuotes", c.TypeToStringEx(
 		c.getStringLiteralType("hello"),
@@ -281,8 +312,8 @@ func newCheckFormatChecker() *Checker {
 	c.identityRelation = &Relation{}
 	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
 	c.tupleTypes = make(map[CacheHashKey]*Type)
-	c.emptyGenericType = c.newObjectType(ObjectFlagsAnonymous, nil)
-	c.emptyObjectType = c.newObjectType(ObjectFlagsAnonymous, nil)
+	c.emptyGenericType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.emptyObjectType = c.newAnonymousType(nil, nil, nil, nil, nil)
 	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, nil)
 	initializeCheckFormatArrayTarget(c, c.globalArrayType)
 	c.globalReadonlyArrayType = c.newObjectType(ObjectFlagsInterface, nil)
@@ -290,6 +321,28 @@ func newCheckFormatChecker() *Checker {
 	c.anyArrayType = c.createTypeFromGenericGlobalType(c.globalArrayType, []*Type{c.anyType})
 	c.anyReadonlyArrayType = c.createTypeFromGenericGlobalType(c.globalReadonlyArrayType, []*Type{c.anyType})
 	return c
+}
+
+func newCheckFormatAnonymous(c *Checker, name string, properties ...*ast.Symbol) *Type {
+	symbol := c.newSymbol(ast.SymbolFlagsTypeLiteral, name)
+	table := ast.NewSymbolTableWithCapacity(len(properties))
+	for _, property := range properties {
+		table.Set(property.Name(), property)
+	}
+	symbol.SetMembers(table, &c.symbolExtraArena)
+	return c.newObjectType(ObjectFlagsAnonymous, symbol)
+}
+
+func newCheckFormatProperty(
+	c *Checker,
+	name string,
+	t *Type,
+	flags ast.SymbolFlags,
+	checkFlags ast.CheckFlags,
+) *ast.Symbol {
+	symbol := c.newSymbolEx(flags, name, checkFlags)
+	c.valueSymbolLinks.Get(symbol).resolvedType = t
+	return symbol
 }
 
 func initializeCheckFormatArrayTarget(c *Checker, target *Type) {

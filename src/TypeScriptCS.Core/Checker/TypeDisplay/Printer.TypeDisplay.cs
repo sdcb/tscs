@@ -5,7 +5,8 @@
 // Apache-2.0 modifications: adds the basic type-node dispatch to the existing
 // TypeScriptCS Printer partial class. It reuses the already ported printer
 // writer, comments, lists, tokens, keywords, literals, and expressions while
-// preserving upstream type precedence and synthesized UTF-8 positions.
+// preserving upstream type precedence, type-literal member layout, optional
+// property markers, readonly modifiers, and synthesized UTF-8 positions.
 
 using System;
 using TypeScriptCS.Ast;
@@ -104,6 +105,9 @@ internal sealed partial class Printer
             case Kind.NamedTupleMember:
                 EmitDisplayNamedTupleMember((NamedTupleMember)node);
                 break;
+            case Kind.TypeLiteral:
+                EmitDisplayTypeLiteral((TypeLiteralNode)node);
+                break;
             default:
                 throw new NotSupportedException(
                     $"Printer/TypeDisplay does not implement type node '{node.KindString()}'.");
@@ -200,6 +204,50 @@ internal sealed partial class Printer
             node);
         WriteSpace();
         EmitDisplayTypeNode(node.Type!, TypePrecedence.Lowest);
+        ExitNode(node, state);
+    }
+
+    private void EmitDisplayTypeLiteral(TypeLiteralNode node)
+    {
+        PrinterState state = EnterNode(node);
+        WritePunctuation("{");
+        ListFormat flags = ShouldEmitOnSingleLine(node)
+            ? ListFormat.SingleLineTypeLiteralMembers
+            : ListFormat.MultiLineTypeLiteralMembers;
+        EmitList(
+            EmitDisplayTypeElement,
+            node,
+            node.Members,
+            flags | ListFormat.NoSpaceIfEmpty);
+        WritePunctuation("}");
+        ExitNode(node, state);
+    }
+
+    private void EmitDisplayTypeElement(Node node)
+    {
+        if (node.Kind != Kind.PropertySignature)
+        {
+            throw new NotSupportedException(
+                $"Printer/TypeDisplay does not implement type element '{node.KindString()}'.");
+        }
+
+        EmitDisplayPropertySignature((PropertySignatureDeclaration)node);
+    }
+
+    private void EmitDisplayPropertySignature(PropertySignatureDeclaration node)
+    {
+        PrinterState state = EnterNode(node);
+        EmitModifierList(node, node.Modifiers, allowDecorators: false);
+        EmitPropertyName(node.Name);
+        EmitTokenNode(node.PostfixToken);
+        if (node.Type is not null)
+        {
+            WritePunctuation(":");
+            WriteSpace();
+            EmitDisplayTypeNode(node.Type, TypePrecedence.Lowest);
+        }
+
+        WriteTrailingSemicolon();
         ExitNode(node, state);
     }
 

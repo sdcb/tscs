@@ -2,15 +2,18 @@
 // Upstream files: internal/checker/printer.go (TypeToString, typeToString,
 // toNodeBuilderFlags, TypeToStringEx, typeToStringEx), internal/checker/printer.go
 // (formatUnionTypes), and internal/checker/nodebuilderimpl.go
-// (defaultMaximumTruncationLength, noTruncationMaximumTruncationLength).
+// (defaultMaximumTruncationLength, noTruncationMaximumTruncationLength,
+// createAnonymousTypeNode, createAnonymousTypeNodeEx).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the basic typeToString pipeline for
-// primitive, literal, union, intersection, array, and tuple types. It retains
-// upstream serialization-depth protection, UTF-8 byte limits, flag mapping,
+// primitive, literal, union, intersection, array, tuple, and basic anonymous
+// object types. It retains upstream serialization-depth protection, UTF-8 byte
+// limits, flag mapping,
 // writer configuration, and printer comment policy. SerializationLevel is
 // shared with Checker/Diagnostics and CompilerOptions with Checker/Program.
-// Object, symbol, and alias serialization dependencies outside this slice fail
-// explicitly.
+// Structurally resolved anonymous objects with basic properties are supported;
+// named symbols, signatures, index signatures, mapped types, and other alias
+// serialization dependencies outside this slice fail explicitly.
 
 using System;
 using System.Text;
@@ -132,6 +135,159 @@ internal partial class Checker
     private TypeDisplayNodeBuilder GetTypeDisplayNodeBuilder()
     {
         return _typeDisplayNodeBuilder ??= new TypeDisplayNodeBuilder(this, new EmitContext());
+    }
+
+    /// <summary>Returns whether a type is an anonymous object handled by basic object display.</summary>
+    internal static bool IsAnonymousObjectTypeForDisplay(Type type) =>
+        (type.Flags() & TypeFlags.Object) != 0 &&
+        type.Kind() == TypeKind.Object &&
+        (type.ObjectFlags() & ObjectFlags.Anonymous) != 0;
+
+    /// <summary>
+    /// Resolves an anonymous object through the shared ObjectTypes member query and
+    /// validates the empty-object or basic-property subset owned by TypeDisplay.
+    /// Unresolved null-symbol allocations are rejected instead of being treated as empty.
+    /// </summary>
+    internal bool TryResolveSupportedAnonymousObjectForDisplay(
+        Type type,
+        out StructuredType? resolved,
+        out string? unsupportedBranch)
+    {
+        resolved = null;
+        unsupportedBranch = null;
+        if (!IsAnonymousObjectTypeForDisplay(type))
+        {
+            return false;
+        }
+
+        const ObjectFlags unsupportedFlags =
+            ObjectFlags.Instantiated |
+            ObjectFlags.Mapped |
+            ObjectFlags.ReverseMapped |
+            ObjectFlags.EvolvingArray |
+            ObjectFlags.JsxAttributes |
+            ObjectFlags.ObjectLiteralPatternWithComputedProperties |
+            ObjectFlags.JSLiteral |
+            ObjectFlags.ContainsSpread |
+            ObjectFlags.ObjectRestType |
+            ObjectFlags.InstantiationExpressionType |
+            ObjectFlags.SingleSignatureType;
+        if ((type.ObjectFlags() & unsupportedFlags) != 0 || type.AliasValue is not null)
+        {
+            unsupportedBranch =
+                "Structured anonymous object display requires member and signature services outside Checker/TypeDisplay.";
+            return false;
+        }
+
+        Symbol? symbol = type.SymbolValue;
+        if (symbol is null)
+        {
+            if ((type.ObjectFlags() & ObjectFlags.MembersResolved) == 0)
+            {
+                unsupportedBranch =
+                    "Unresolved anonymous object display requires a type-literal symbol or resolved members.";
+                return false;
+            }
+        }
+        else
+        {
+            SymbolFlags symbolFlags = symbol.Flags();
+            if ((symbolFlags & SymbolFlags.TypeLiteral) == 0 &&
+                ((symbolFlags & SymbolFlags.ObjectLiteral) == 0 ||
+                 (type.ObjectFlags() & ObjectFlags.MembersResolved) == 0))
+            {
+                unsupportedBranch =
+                    "Anonymous function, class, enum, and module display requires symbol and signature services outside Checker/TypeDisplay.";
+                return false;
+            }
+
+            if ((symbolFlags & SymbolFlags.TypeLiteral) != 0 &&
+                GetMembersOfSymbol(symbol) is null)
+            {
+                unsupportedBranch =
+                    "Anonymous type-literal display requires a resolved member table.";
+                return false;
+            }
+        }
+
+        resolved = ResolveStructuredTypeMembers(type);
+        if ((resolved.CallSignatures()?.Length ?? 0) != 0 ||
+            (resolved.ConstructSignatures()?.Length ?? 0) != 0 ||
+            (resolved.GetIndexInfos()?.Length ?? 0) != 0)
+        {
+            unsupportedBranch =
+                "Anonymous object signature and index display requires signature serialization outside Checker/TypeDisplay.";
+            return false;
+        }
+
+        Symbol[]? properties = resolved.GetProperties();
+        if (properties is not null)
+        {
+            for (int index = 0; index < properties.Length; index++)
+            {
+                if (!IsSupportedBasicPropertyForDisplay(properties[index], out unsupportedBranch))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private bool IsSupportedBasicPropertyForDisplay(Symbol symbol, out string? unsupportedBranch)
+    {
+        unsupportedBranch = null;
+        const SymbolFlags allowedFlags =
+            SymbolFlags.Property | SymbolFlags.Optional | SymbolFlags.Transient;
+        SymbolFlags flags = symbol.Flags();
+        if ((flags & SymbolFlags.Property) == 0 || (flags & ~allowedFlags) != 0)
+        {
+            unsupportedBranch =
+                "Anonymous object methods, accessors, and non-property members require signature serialization outside Checker/TypeDisplay.";
+            return false;
+        }
+
+        if ((symbol.CheckFlags() & ~CheckFlags.Readonly) != 0)
+        {
+            unsupportedBranch =
+                "Synthetic or reverse-mapped anonymous object properties require relation or mapped-type services outside Checker/TypeDisplay.";
+            return false;
+        }
+
+        if (IsLateBoundName(symbol.Name()) ||
+            ValueSymbolLinks.TryGet(symbol)?.GetNameType() is not null)
+        {
+            unsupportedBranch =
+                "Computed anonymous object property names require symbol-chain services outside Checker/TypeDisplay.";
+            return false;
+        }
+
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not null)
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                Node declaration = declarations[index];
+                if (declaration.Kind is not (Kind.PropertySignature or Kind.PropertyDeclaration))
+                {
+                    unsupportedBranch =
+                        "Anonymous object property declarations outside basic property signatures require checker services outside Checker/TypeDisplay.";
+                    return false;
+                }
+
+                Node? name = NodeAccessors.Name(declaration);
+                if (name is null ||
+                    name.Kind is not (Kind.Identifier or Kind.StringLiteral or Kind.NumericLiteral))
+                {
+                    unsupportedBranch =
+                        "Computed or private anonymous object property names require symbol-chain services outside Checker/TypeDisplay.";
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static string TruncateUtf8(string value, int byteCount)

@@ -62,6 +62,7 @@ func initializeCheckDiagOracle(c *Checker, strictNullChecks bool) {
 	c.languageVersion = core.ScriptTargetLatestStandard
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.compareSymbols = c.compareSymbolsWorker
 	c.narrowedTypes = make(map[NarrowedTypeKey]*Type)
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -600,8 +601,8 @@ func RunTSCSCheckDiagOracle() []string {
 	return lines
 }
 
-// buildCheckDiagBasicObjectPrimitiveOracle emits the Go TS2322 observation for
-// an initialized empty anonymous object assigned to a primitive target.
+// buildCheckDiagBasicObjectPrimitiveOracle emits Go TS2322 observations for
+// initialized empty and basic-property anonymous objects assigned to primitives.
 func buildCheckDiagBasicObjectPrimitiveOracle(lines *[]string) {
 	prepared := prepareCheckDiagFixture(`let value: number = "text";`, true)
 	objectType := prepared.checker.newAnonymousType(nil, nil, nil, nil, nil)
@@ -633,4 +634,60 @@ func buildCheckDiagBasicObjectPrimitiveOracle(lines *[]string) {
 		"objectPrimitive.exactOptional.stored",
 		exactOptional.checker.diagnostics.GetDiagnosticsForFile(exactOptional.file),
 	)
+
+	propertyPrepared := prepareCheckDiagFixture(`let value: number = "text";`, true)
+	alpha := newCheckDiagProperty(
+		propertyPrepared.checker,
+		"alpha",
+		propertyPrepared.checker.stringType,
+		ast.SymbolFlagsProperty,
+		ast.CheckFlagsNone,
+	)
+	beta := newCheckDiagProperty(
+		propertyPrepared.checker,
+		"beta",
+		propertyPrepared.checker.numberType,
+		ast.SymbolFlagsProperty|ast.SymbolFlagsOptional,
+		ast.CheckFlagsNone,
+	)
+	propertyObjectType := newCheckDiagAnonymousObject(
+		propertyPrepared.checker,
+		"DiagnosticObject",
+		beta,
+		alpha,
+	)
+	propertyOK := propertyPrepared.checker.checkTypeAssignableTo(
+		propertyObjectType,
+		propertyPrepared.checker.stringType,
+		propertyPrepared.declaration,
+		nil,
+	)
+	emitCheckDiagBool(lines, "objectPrimitive.properties.ok", propertyOK)
+	emitCheckDiagList(
+		lines,
+		"objectPrimitive.properties.stored",
+		propertyPrepared.checker.diagnostics.GetDiagnosticsForFile(propertyPrepared.file),
+	)
+}
+
+func newCheckDiagAnonymousObject(c *Checker, name string, properties ...*ast.Symbol) *Type {
+	symbol := c.newSymbol(ast.SymbolFlagsTypeLiteral, name)
+	table := ast.NewSymbolTableWithCapacity(len(properties))
+	for _, property := range properties {
+		table.Set(property.Name(), property)
+	}
+	symbol.SetMembers(table, &c.symbolExtraArena)
+	return c.newObjectType(ObjectFlagsAnonymous, symbol)
+}
+
+func newCheckDiagProperty(
+	c *Checker,
+	name string,
+	t *Type,
+	flags ast.SymbolFlags,
+	checkFlags ast.CheckFlags,
+) *ast.Symbol {
+	symbol := c.newSymbolEx(flags, name, checkFlags)
+	c.valueSymbolLinks.Get(symbol).resolvedType = t
+	return symbol
 }
