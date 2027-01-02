@@ -4,13 +4,14 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the first verifiable control-flow slice over the
 // Binder flow graph and Checker/Narrowing: reference lookup, assignment narrowing,
-// typeof/null/truthiness conditions, branch-label union merging, and reachability for
-// those node kinds. Call effects, switch clauses, loops, array mutations/evolving arrays,
-// call predicates, structured references, and missing expression/constraint slices fail
-// explicitly instead of fabricating a result.
+// typeof/null/truthiness conditions, branch-label union merging, loop-label fixed-point
+// convergence and cache keys, and reachability for those node kinds. Call effects, switch
+// clauses, array mutations/evolving arrays, call predicates, structured references, and
+// missing expression/constraint slices fail explicitly instead of fabricating a result.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using TypeScriptCS.Ast;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 
@@ -24,6 +25,9 @@ internal partial class Checker
     private readonly List<SharedFlow> _sharedFlows = [];
     private readonly List<Type> _antecedentTypes = [];
     private readonly Dictionary<AssignmentReducedKey, Type> _assignmentReducedTypes = new();
+    private readonly Dictionary<FlowLoopKey, Type> _flowLoopCache = new();
+    private readonly List<FlowLoopInfo> _flowLoopStack = [];
+    private SymbolLinkStore<MarkedAssignmentSymbolLinks> _markedAssignmentSymbolLinks;
     private bool _flowAnalysisDisabled;
     private long _flowInvocationCount;
 
@@ -204,8 +208,7 @@ internal partial class Checker
                         continue;
                     }
 
-                    throw new NotSupportedException(
-                        "Loop-label fixed-point flow analysis requires the loop-flow and cache slice.");
+                    flowType = GetTypeAtFlowLoopLabel(state, flow);
                 }
                 else if ((flags & FlowFlags.ArrayMutation) != 0)
                 {
@@ -748,6 +751,104 @@ internal partial class Checker
         return result;
     }
 
+    /// <summary>
+    /// Ports upstream <c>getTypeAtFlowLoopLabel</c>. The first antecedent is the non-looping
+    /// entry path; each remaining antecedent is analyzed with this loop junction on the
+    /// in-process stack so recursive back edges converge to the accumulated incomplete union.
+    /// </summary>
+    private FlowType GetTypeAtFlowLoopLabel(FlowState state, FlowNode flow)
+    {
+        if (state.RefKey.IsZero())
+        {
+            state.RefKey = GetFlowReferenceKey(state);
+        }
+
+        if (state.RefKey == NonDottedNameCacheKey)
+        {
+            return new FlowType(state.DeclaredType, false);
+        }
+
+        var key = new FlowLoopKey(flow, state.RefKey);
+        if (_flowLoopCache.TryGetValue(key, out Type? cached))
+        {
+            return new FlowType(cached, false);
+        }
+
+        for (int index = 0; index < _flowLoopStack.Count; index++)
+        {
+            FlowLoopInfo loopInfo = _flowLoopStack[index];
+            if (loopInfo.Key == key && loopInfo.Types.Length != 0)
+            {
+                return NewFlowType(
+                    GetUnionOrEvolvingArrayType(state, loopInfo.Types, UnionReduction.Literal),
+                    incomplete: true);
+            }
+        }
+
+        var antecedentTypes = new List<Type>(4);
+        bool subtypeReduction = false;
+        FlowType firstAntecedentType = default;
+        for (FlowList? list = flow.Antecedents; list is not null; list = list.Next)
+        {
+            FlowNode antecedent = list.Flow
+                ?? throw new InvalidOperationException("Loop label contains a null antecedent.");
+            FlowType flowType;
+            if (firstAntecedentType.IsNil)
+            {
+                firstAntecedentType = GetTypeAtFlowNode(state, antecedent);
+                flowType = firstAntecedentType;
+            }
+            else
+            {
+                _flowLoopStack.Add(new FlowLoopInfo(key, antecedentTypes.ToArray()));
+                try
+                {
+                    // Upstream clears flowTypeCache for back-edge analysis. This checker
+                    // slice has no per-expression flow type cache to suspend.
+                    flowType = GetTypeAtFlowNode(state, antecedent);
+                }
+                finally
+                {
+                    _flowLoopStack.RemoveAt(_flowLoopStack.Count - 1);
+                }
+
+                if (_flowLoopCache.TryGetValue(key, out cached))
+                {
+                    return new FlowType(cached, false);
+                }
+            }
+
+            Type type = flowType.Type
+                ?? throw new InvalidOperationException("Loop antecedent returned nil type.");
+            if (!ContainsReference(antecedentTypes, type))
+            {
+                antecedentTypes.Add(type);
+            }
+
+            if (!IsTypeSubsetOf(type, state.InitialType!))
+            {
+                subtypeReduction = true;
+            }
+
+            if (ReferenceEquals(type, state.DeclaredType))
+            {
+                break;
+            }
+        }
+
+        Type result = GetUnionOrEvolvingArrayType(
+            state,
+            antecedentTypes.ToArray(),
+            subtypeReduction ? UnionReduction.Subtype : UnionReduction.Literal);
+        if (firstAntecedentType.Incomplete)
+        {
+            return NewFlowType(result, incomplete: true);
+        }
+
+        _flowLoopCache[key] = result;
+        return new FlowType(result, false);
+    }
+
     private static bool SameUnionConstituents(Type left, Type right)
     {
         Type[] leftTypes = left.Types() ?? [];
@@ -1035,10 +1136,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>
-    /// Extends upstream <c>isMatchingReference</c> to Binder assignment nodes carrying
-    /// declaration symbols, while delegating the remaining reference forms to Checker/Narrowing.
-    /// </summary>
+    /// <summary>Ports upstream <c>isMatchingReference</c> using checker symbol resolution.</summary>
     internal bool IsMatchingFlowReference(Node source, Node target)
     {
         switch (target.Kind)
@@ -1059,56 +1157,724 @@ internal partial class Checker
                         binary.Left ?? throw new InvalidOperationException("Assignment expression has no left operand."));
                 }
 
-                if (binary.OperatorToken?.Kind == Kind.CommaToken)
-                {
-                    return IsMatchingFlowReference(
+                return binary.OperatorToken?.Kind == Kind.CommaToken &&
+                    IsMatchingFlowReference(
                         source,
                         binary.Right ?? throw new InvalidOperationException("Comma expression has no right operand."));
+            }
+        }
+
+        switch (source.Kind)
+        {
+            case Kind.MetaProperty:
+            {
+                if (target.Kind != Kind.MetaProperty)
+                {
+                    return false;
                 }
 
-                break;
+                MetaProperty sourceMeta = NodeCasts.AsMetaProperty(source);
+                MetaProperty targetMeta = NodeCasts.AsMetaProperty(target);
+                return sourceMeta.KeywordToken == targetMeta.KeywordToken &&
+                       string.Equals(
+                           NodeAccessors.Text(
+                               sourceMeta.Name
+                                   ?? throw new InvalidOperationException("Meta-property has no name.")),
+                           NodeAccessors.Text(
+                               targetMeta.Name
+                                   ?? throw new InvalidOperationException("Meta-property has no name.")),
+                           StringComparison.Ordinal);
             }
-        }
 
-        if (source.Kind is Kind.Identifier or Kind.PrivateIdentifier &&
-            target.Kind is Kind.VariableDeclaration or Kind.BindingElement)
-        {
-            if (source.Kind == Kind.Identifier && IsThisInTypeQuery(source))
+            case Kind.Identifier:
+            case Kind.PrivateIdentifier:
             {
+                if (IsThisInTypeQuery(source))
+                {
+                    return target.Kind == Kind.ThisKeyword;
+                }
+
+                if (target.Kind == Kind.Identifier)
+                {
+                    return ReferenceEquals(GetResolvedSymbol(source), GetResolvedSymbol(target));
+                }
+
+                if (target.Kind is Kind.VariableDeclaration or Kind.BindingElement)
+                {
+                    Node? name = NodeAccessors.Name(target);
+                    if (name is not null &&
+                        name.Kind == Kind.Identifier &&
+                        !string.Equals(NodeAccessors.Text(name), NodeAccessors.Text(source), StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    Symbol sourceSymbol = GetResolvedSymbol(source);
+                    Symbol? exportedSource = GetExportSymbolOfValueSymbolIfExported(sourceSymbol);
+                    return ReferenceEquals(
+                        GetMergedSymbol(exportedSource),
+                        GetMergedSymbol(GetSymbolOfDeclaration(target)));
+                }
+
                 return false;
             }
 
-            Node? name = NodeAccessors.Name(target);
-            if (name is not null &&
-                name.Kind == Kind.Identifier &&
-                !string.Equals(NodeAccessors.Text(name), NodeAccessors.Text(source), StringComparison.Ordinal))
+            case Kind.ThisKeyword:
+                return target.Kind == Kind.ThisKeyword;
+
+            case Kind.SuperKeyword:
+                return target.Kind == Kind.SuperKeyword;
+
+            case Kind.NonNullExpression:
+            case Kind.ParenthesizedExpression:
+            case Kind.SatisfiesExpression:
+                return IsMatchingFlowReference(
+                    NodeAccessors.Expression(source)
+                        ?? throw new InvalidOperationException("Wrapped expression has no inner expression."),
+                    target);
+
+            case Kind.PropertyAccessExpression:
+            case Kind.ElementAccessExpression:
             {
+                if (!AstHelpers.IsAccessExpression(target))
+                {
+                    return false;
+                }
+
+                if (GetAccessedPropertyName(source, out string sourcePropertyName) &&
+                    GetAccessedPropertyName(target, out string targetPropertyName))
+                {
+                    return string.Equals(targetPropertyName, sourcePropertyName, StringComparison.Ordinal) &&
+                           IsMatchingFlowReference(
+                               NodeAccessors.Expression(source)
+                                   ?? throw new InvalidOperationException("Access expression has no base expression."),
+                               NodeAccessors.Expression(target)
+                                   ?? throw new InvalidOperationException("Access expression has no base expression."));
+                }
+
+                if (source.Kind == Kind.ElementAccessExpression &&
+                    target.Kind == Kind.ElementAccessExpression)
+                {
+                    Node? sourceArgument = NodeCasts.AsElementAccessExpression(source).ArgumentExpression;
+                    Node? targetArgument = NodeCasts.AsElementAccessExpression(target).ArgumentExpression;
+                    if (sourceArgument?.Kind == Kind.Identifier && targetArgument?.Kind == Kind.Identifier)
+                    {
+                        Symbol symbol = GetResolvedSymbol(sourceArgument);
+                        if (ReferenceEquals(symbol, GetResolvedSymbol(targetArgument)) &&
+                            (IsConstantVariable(symbol) ||
+                             (IsParameterOrMutableLocalVariable(symbol) && !IsSymbolAssigned(symbol))))
+                        {
+                            return IsMatchingFlowReference(
+                                NodeAccessors.Expression(source)
+                                    ?? throw new InvalidOperationException("Access expression has no base expression."),
+                                NodeAccessors.Expression(target)
+                                    ?? throw new InvalidOperationException("Access expression has no base expression."));
+                        }
+                    }
+                }
+
                 return false;
             }
 
-            Symbol? sourceSymbol = GetResolvedSymbolForNarrowing(source);
-            if (sourceSymbol is null)
+            case Kind.QualifiedName:
             {
-                throw new NotSupportedException(
-                    "Flow reference matching to declarations requires resolved SymbolNodeLinks for the reference identifier.");
+                if (!AstHelpers.IsAccessExpression(target) ||
+                    !GetAccessedPropertyName(target, out string targetPropertyName))
+                {
+                    return false;
+                }
+
+                QualifiedName qualified = NodeCasts.AsQualifiedName(source);
+                return string.Equals(
+                           NodeAccessors.Text(
+                               qualified.Right
+                                   ?? throw new InvalidOperationException("Qualified name has no right side.")),
+                           targetPropertyName,
+                           StringComparison.Ordinal) &&
+                       IsMatchingFlowReference(
+                           qualified.Left
+                               ?? throw new InvalidOperationException("Qualified name has no left side."),
+                           NodeAccessors.Expression(target)
+                               ?? throw new InvalidOperationException("Access expression has no base expression."));
             }
 
-            Symbol? exportedSource = sourceSymbol;
-            if ((sourceSymbol.Flags() & SymbolFlags.ExportValue) != 0 && sourceSymbol.ExportSymbol() is not null)
+            case Kind.BinaryExpression:
             {
-                exportedSource = sourceSymbol.ExportSymbol();
+                BinaryExpression binary = NodeCasts.AsBinaryExpression(source);
+                return binary.OperatorToken?.Kind == Kind.CommaToken &&
+                       IsMatchingFlowReference(
+                           binary.Right ?? throw new InvalidOperationException("Comma expression has no right operand."),
+                           target);
             }
-
-            return ReferenceEquals(GetMergedSymbol(exportedSource), GetMergedSymbol(GetSymbolOfDeclaration(target)));
         }
 
-        return IsMatchingReference(source, target);
+        return false;
     }
 
     private bool IsVarConstLike(Node node)
     {
         NodeFlags blockScopeKind = GetCombinedNodeFlagsCached(node) & NodeFlags.BlockScoped;
         return blockScopeKind is NodeFlags.Const or NodeFlags.Using or NodeFlags.AwaitUsing;
+    }
+
+    private static readonly CacheHashKey NonDottedNameCacheKey = CreateNonDottedNameCacheKey();
+
+    private static CacheHashKey CreateNonDottedNameCacheKey()
+    {
+        var builder = new KeyBuilder();
+        builder.WriteString("?");
+        return builder.Hash();
+    }
+
+    /// <summary>
+    /// Ports upstream <c>getFlowReferenceKey</c>. Dotted references are keyed by the
+    /// leftmost symbol plus property names; unsupported reference shapes share the
+    /// non-dotted sentinel and bypass loop caching.
+    /// </summary>
+    private CacheHashKey GetFlowReferenceKey(FlowState state)
+    {
+        var builder = new KeyBuilder();
+        if (WriteFlowCacheKey(
+                builder,
+                state.Reference!,
+                state.DeclaredType!,
+                state.InitialType!,
+                state.FlowContainer))
+        {
+            return builder.Hash();
+        }
+
+        return NonDottedNameCacheKey;
+    }
+
+    /// <summary>Ports upstream <c>writeFlowCacheKey</c> over the supported reference shapes.</summary>
+    private bool WriteFlowCacheKey(
+        KeyBuilder builder,
+        Node node,
+        Type declaredType,
+        Type initialType,
+        Node? flowContainer)
+    {
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+                if (!IsThisInTypeQuery(node))
+                {
+                    Symbol symbol = GetResolvedSymbol(node);
+                    if (ReferenceEquals(symbol, GetUnknownSymbol()))
+                    {
+                        return false;
+                    }
+
+                    builder.WriteSymbol(symbol);
+                }
+
+                goto case Kind.ThisKeyword;
+
+            case Kind.ThisKeyword:
+                builder.WriteByte((byte)':');
+                builder.WriteType(declaredType);
+                if (!ReferenceEquals(initialType, declaredType))
+                {
+                    builder.WriteByte((byte)'=');
+                    builder.WriteType(initialType);
+                }
+
+                if (flowContainer is not null)
+                {
+                    builder.WriteByte((byte)'@');
+                    builder.WriteNode(flowContainer);
+                }
+
+                return true;
+
+            case Kind.NonNullExpression:
+            case Kind.ParenthesizedExpression:
+                return WriteFlowCacheKey(
+                    builder,
+                    NodeAccessors.Expression(node)
+                        ?? throw new InvalidOperationException("Wrapped expression has no inner expression."),
+                    declaredType,
+                    initialType,
+                    flowContainer);
+
+            case Kind.QualifiedName:
+            {
+                QualifiedName qualified = NodeCasts.AsQualifiedName(node);
+                if (!WriteFlowCacheKey(
+                        builder,
+                        qualified.Left ?? throw new InvalidOperationException("Qualified name has no left side."),
+                        declaredType,
+                        initialType,
+                        flowContainer))
+                {
+                    return false;
+                }
+
+                builder.WriteByte((byte)'.');
+                builder.WriteString(
+                    NodeAccessors.Text(
+                        qualified.Right ?? throw new InvalidOperationException("Qualified name has no right side.")));
+                return true;
+            }
+
+            case Kind.PropertyAccessExpression:
+            case Kind.ElementAccessExpression:
+                if (GetAccessedPropertyName(node, out string propertyName))
+                {
+                    if (!WriteFlowCacheKey(
+                            builder,
+                            NodeAccessors.Expression(node)
+                                ?? throw new InvalidOperationException("Access expression has no base expression."),
+                            declaredType,
+                            initialType,
+                            flowContainer))
+                    {
+                        return false;
+                    }
+
+                    builder.WriteByte((byte)'.');
+                    builder.WriteString(propertyName);
+                    return true;
+                }
+
+                if (node.Kind == Kind.ElementAccessExpression &&
+                    NodeCasts.AsElementAccessExpression(node).ArgumentExpression is { Kind: Kind.Identifier } argument)
+                {
+                    Symbol symbol = GetResolvedSymbol(argument);
+                    if (IsConstantVariable(symbol) ||
+                        (IsParameterOrMutableLocalVariable(symbol) && !IsSymbolAssigned(symbol)))
+                    {
+                        if (!WriteFlowCacheKey(
+                                builder,
+                                NodeAccessors.Expression(node)
+                                    ?? throw new InvalidOperationException("Access expression has no base expression."),
+                                declaredType,
+                                initialType,
+                                flowContainer))
+                        {
+                            return false;
+                        }
+
+                        builder.WriteString(".@");
+                        builder.WriteSymbol(symbol);
+                        return true;
+                    }
+                }
+
+                break;
+
+            case Kind.ObjectBindingPattern:
+            case Kind.ArrayBindingPattern:
+            case Kind.FunctionDeclaration:
+            case Kind.FunctionExpression:
+            case Kind.ArrowFunction:
+            case Kind.MethodDeclaration:
+                builder.WriteNode(node);
+                builder.WriteByte((byte)'#');
+                builder.WriteType(declaredType);
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>getAccessedPropertyName</c> for property-name cache keys.</summary>
+    private bool GetAccessedPropertyName(Node access, out string propertyName)
+    {
+        switch (access.Kind)
+        {
+            case Kind.PropertyAccessExpression:
+                propertyName = NodeAccessors.Text(
+                    NodeCasts.AsPropertyAccessExpression(access).Name
+                        ?? throw new InvalidOperationException("Property access has no name."));
+                return true;
+
+            case Kind.ElementAccessExpression:
+                return TryGetElementAccessExpressionName(
+                    NodeCasts.AsElementAccessExpression(access),
+                    out propertyName);
+
+            case Kind.BindingElement:
+                return GetDestructuringPropertyName(access, out propertyName);
+
+            case Kind.Parameter:
+            {
+                Node parent = access.Parent
+                    ?? throw new InvalidOperationException("Parameter declaration has no parent.");
+                Node[]? parameters = NodeAccessors.Parameters(parent);
+                int parameterIndex = -1;
+                if (parameters is not null)
+                {
+                    for (int index = 0; index < parameters.Length; index++)
+                    {
+                        if (ReferenceEquals(parameters[index], access))
+                        {
+                            parameterIndex = index;
+                            break;
+                        }
+                    }
+                }
+
+                propertyName = parameterIndex.ToString(CultureInfo.InvariantCulture);
+                return true;
+            }
+
+            default:
+                propertyName = string.Empty;
+                return false;
+        }
+    }
+
+    /// <summary>Ports upstream <c>tryGetElementAccessExpressionName</c>.</summary>
+    private bool TryGetElementAccessExpressionName(ElementAccessExpression node, out string propertyName)
+    {
+        Node? argument = node.ArgumentExpression;
+        if (argument is not null && AstHelpers.IsStringOrNumericLiteralLike(argument))
+        {
+            propertyName = NodeAccessors.Text(argument);
+            return true;
+        }
+
+        if (argument is not null && AstHelpers.IsEntityNameExpression(argument))
+        {
+            return TryGetNameFromEntityNameExpression(argument, out propertyName);
+        }
+
+        propertyName = string.Empty;
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>tryGetNameFromEntityNameExpression</c>.</summary>
+    private bool TryGetNameFromEntityNameExpression(Node node, out string propertyName)
+    {
+        Symbol? symbol = ResolveEntityName(
+            node,
+            SymbolFlags.Value,
+            ignoreErrors: true,
+            dontResolveAlias: false,
+            location: null);
+        if (symbol is null ||
+            !(IsConstantVariable(symbol) || (symbol.Flags() & SymbolFlags.EnumMember) != 0))
+        {
+            propertyName = string.Empty;
+            return false;
+        }
+
+        Node? declaration = symbol.ValueDeclaration();
+        if (declaration is null)
+        {
+            propertyName = string.Empty;
+            return false;
+        }
+
+        Type? type = TryGetTypeFromTypeNode(declaration);
+        if (type is not null)
+        {
+            (string name, bool ok) = TryGetNameFromType(type);
+            if (ok)
+            {
+                propertyName = name;
+                return true;
+            }
+        }
+
+        // Binding elements are excluded because their initializers do not solely
+        // determine their types and resolving full types can cause circularities.
+        if (HasOnlyExpressionInitializer(declaration) &&
+            declaration.Kind != Kind.BindingElement &&
+            IsBlockScopedNameDeclaredBeforeUse(declaration, node))
+        {
+            Node? initializer = NodeAccessors.Initializer(declaration);
+            if (initializer is not null)
+            {
+                (string name, bool ok) = TryGetNameFromType(GetTypeOfExpression(initializer));
+                propertyName = name;
+                return ok;
+            }
+
+            if (AstHelpers.IsEnumMember(declaration))
+            {
+                (string name, bool ok) = AstHelpers.TryGetTextOfPropertyName(
+                    NodeAccessors.Name(declaration)
+                        ?? throw new InvalidOperationException("Enum member has no name."));
+                propertyName = name;
+                return ok;
+            }
+        }
+
+        propertyName = string.Empty;
+        return false;
+    }
+
+    private static bool HasOnlyExpressionInitializer(Node node) =>
+        node.Kind is Kind.VariableDeclaration or Kind.Parameter or Kind.BindingElement or
+            Kind.PropertyDeclaration or Kind.PropertyAssignment or Kind.EnumMember;
+
+    /// <summary>Ports upstream <c>getDestructuringPropertyName</c>.</summary>
+    private bool GetDestructuringPropertyName(Node node, out string propertyName)
+    {
+        Node? parent = node.Parent;
+        if (node.Kind == Kind.BindingElement && parent?.Kind == Kind.ObjectBindingPattern)
+        {
+            return GetLiteralPropertyNameText(
+                NodeAccessors.PropertyNameOrName(node)
+                    ?? throw new InvalidOperationException("Binding element has no property name."),
+                out propertyName);
+        }
+
+        if (node.Kind is Kind.PropertyAssignment or Kind.ShorthandPropertyAssignment)
+        {
+            return GetLiteralPropertyNameText(
+                NodeAccessors.Name(node)
+                    ?? throw new InvalidOperationException("Property assignment has no name."),
+                out propertyName);
+        }
+
+        if (parent?.Kind is Kind.ArrayLiteralExpression or Kind.ArrayBindingPattern)
+        {
+            Node[]? elements = NodeAccessors.Elements(parent);
+            int elementIndex = -1;
+            if (elements is not null)
+            {
+                for (int index = 0; index < elements.Length; index++)
+                {
+                    if (ReferenceEquals(elements[index], node))
+                    {
+                        elementIndex = index;
+                        break;
+                    }
+                }
+            }
+
+            propertyName = elementIndex.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        propertyName = string.Empty;
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>getLiteralPropertyNameText</c>.</summary>
+    private bool GetLiteralPropertyNameText(Node name, out string propertyName)
+    {
+        Type type = GetLiteralTypeFromPropertyName(name);
+        if ((type.Flags() & (TypeFlags.StringLiteral | TypeFlags.NumberLiteral)) != 0)
+        {
+            propertyName = (type.Flags() & TypeFlags.StringLiteral) != 0
+                ? AnyToString(GetStringLiteralValue(type))
+                : AnyToString(GetNumberLiteralValue(type));
+            return true;
+        }
+
+        propertyName = string.Empty;
+        return false;
+    }
+
+    private bool IsParameterOrMutableLocalVariable(Symbol symbol)
+    {
+        Node? valueDeclaration = symbol.ValueDeclaration();
+        if (valueDeclaration is null)
+        {
+            return false;
+        }
+
+        Node declaration = AstHelpers.GetRootDeclaration(valueDeclaration);
+        return declaration.Kind == Kind.Parameter ||
+            (declaration.Kind == Kind.VariableDeclaration &&
+             (declaration.Parent?.Kind == Kind.CatchClause ||
+              IsMutableLocalVariableDeclaration(declaration)));
+    }
+
+    private static bool IsMutableLocalVariableDeclaration(Node declaration)
+    {
+        Node declarationList = declaration.Parent
+            ?? throw new InvalidOperationException("Variable declaration has no parent list.");
+        if ((declarationList.Flags & NodeFlags.Let) == 0 ||
+            (AstHelpers.GetCombinedModifierFlags(declaration) & ModifierFlags.Export) != 0)
+        {
+            return false;
+        }
+
+        Node? variableStatement = declarationList.Parent;
+        return !(variableStatement?.Kind == Kind.VariableStatement &&
+                 variableStatement.Parent is not null &&
+                 AstHelpers.IsGlobalSourceFile(variableStatement.Parent));
+    }
+
+    /// <summary>Ports upstream <c>isSymbolAssigned</c> using the cached assignment scan.</summary>
+    private bool IsSymbolAssigned(Symbol symbol)
+    {
+        EnsureAssignmentsMarked(symbol);
+        return _markedAssignmentSymbolLinks.Get(symbol).LastAssignmentPos != 0;
+    }
+
+    /// <summary>Ports upstream <c>ensureAssignmentsMarked</c>.</summary>
+    private void EnsureAssignmentsMarked(Symbol symbol)
+    {
+        Node? parent = FindAncestorNullableForFlow(
+            symbol.ValueDeclaration(),
+            IsFunctionOrSourceFileForFlow);
+        if (parent is null)
+        {
+            return;
+        }
+
+        NodeLinks links = NodeLinks.Get(parent);
+        if ((links.Flags & NodeCheckFlags.AssignmentsMarked) == 0)
+        {
+            links.Flags |= NodeCheckFlags.AssignmentsMarked;
+            if (!HasParentWithAssignmentsMarked(parent))
+            {
+                _ = MarkNodeAssignmentsWorker(parent);
+            }
+        }
+    }
+
+    /// <summary>Ports upstream <c>hasParentWithAssignmentsMarked</c>.</summary>
+    private bool HasParentWithAssignmentsMarked(Node node)
+    {
+        return FindAncestorNullableForFlow(
+            node.Parent,
+            current => IsFunctionOrSourceFileForFlow(current) &&
+                       (NodeLinks.Get(current).Flags & NodeCheckFlags.AssignmentsMarked) != 0) is not null;
+    }
+
+    /// <summary>Ports the conservative assignment scan in upstream <c>markNodeAssignmentsWorker</c>.</summary>
+    private bool MarkNodeAssignmentsWorker(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.Identifier:
+            {
+                AssignmentKind assignmentKind = GetAssignmentTargetKind(node);
+                if (assignmentKind != AssignmentKind.None)
+                {
+                    Symbol symbol = GetResolvedSymbol(node);
+                    if (IsParameterOrMutableLocalVariable(symbol))
+                    {
+                        MarkedAssignmentSymbolLinks links = _markedAssignmentSymbolLinks.Get(symbol);
+                        int position = links.LastAssignmentPos;
+                        if (position == 0 || position != int.MaxValue)
+                        {
+                            Node? referencingFunction = FindAncestorNullableForFlow(node, IsFunctionOrSourceFileForFlow);
+                            Node? declaringFunction = FindAncestorNullableForFlow(
+                                symbol.ValueDeclaration(),
+                                IsFunctionOrSourceFileForFlow);
+                            if (ReferenceEquals(referencingFunction, declaringFunction))
+                            {
+                                links.LastAssignmentPos = ExtendAssignmentPosition(
+                                    node,
+                                    symbol.ValueDeclaration()
+                                        ?? throw new InvalidOperationException(
+                                            "Assigned parameter or local has no declaration."));
+                            }
+                            else
+                            {
+                                links.LastAssignmentPos = int.MaxValue;
+                            }
+                        }
+
+                        if (assignmentKind == AssignmentKind.Definite)
+                        {
+                            links.HasDefiniteAssignment = true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            case Kind.ExportSpecifier:
+            {
+                ExportSpecifier exportSpecifier = NodeCasts.AsExportSpecifier(node);
+                Node exportClause = exportSpecifier.Parent
+                    ?? throw new InvalidOperationException("Export specifier has no parent.");
+                ExportDeclaration exportDeclaration = NodeCasts.AsExportDeclaration(
+                    exportClause.Parent
+                        ?? throw new InvalidOperationException("Named exports have no parent."));
+                Node name = NodeAccessors.PropertyNameOrName(exportSpecifier)
+                    ?? throw new InvalidOperationException("Export specifier has no name.");
+                if (!exportSpecifier.IsTypeOnly &&
+                    !exportDeclaration.IsTypeOnly &&
+                    exportDeclaration.ModuleSpecifier is null &&
+                    !AstHelpers.IsStringLiteral(name))
+                {
+                    Symbol? symbol = ResolveEntityName(
+                        name,
+                        SymbolFlags.Value,
+                        ignoreErrors: true,
+                        dontResolveAlias: true,
+                        location: null);
+                    if (symbol is not null && IsParameterOrMutableLocalVariable(symbol))
+                    {
+                        _markedAssignmentSymbolLinks.Get(symbol).LastAssignmentPos = int.MaxValue;
+                    }
+                }
+
+                return false;
+            }
+
+            case Kind.InterfaceDeclaration:
+            case Kind.TypeAliasDeclaration:
+            case Kind.JSTypeAliasDeclaration:
+            case Kind.EnumDeclaration:
+                return false;
+        }
+
+        if (AstHelpers.IsTypeNodeKind(node.Kind))
+        {
+            return false;
+        }
+
+        return node.ForEachChild(MarkNodeAssignmentsWorker);
+    }
+
+    /// <summary>Ports upstream <c>extendAssignmentPosition</c>.</summary>
+    private static int ExtendAssignmentPosition(Node node, Node declaration)
+    {
+        int position = node.Pos();
+        Node? current = node;
+        while (current is not null && current.Pos() > declaration.Pos())
+        {
+            switch (current.Kind)
+            {
+                case Kind.VariableStatement:
+                case Kind.ExpressionStatement:
+                case Kind.IfStatement:
+                case Kind.DoStatement:
+                case Kind.WhileStatement:
+                case Kind.ForStatement:
+                case Kind.ForInStatement:
+                case Kind.ForOfStatement:
+                case Kind.WithStatement:
+                case Kind.SwitchStatement:
+                case Kind.TryStatement:
+                case Kind.ClassDeclaration:
+                    position = current.End();
+                    break;
+            }
+
+            current = current.Parent;
+        }
+
+        return position;
+    }
+
+    private static bool IsFunctionOrSourceFileForFlow(Node node) =>
+        AstHelpers.IsSourceFile(node) || AstHelpers.IsFunctionLikeKind(node.Kind);
+
+    private static Node? FindAncestorNullableForFlow(Node? node, Func<Node, bool> predicate)
+    {
+        for (Node? current = node; current is not null; current = current.Parent)
+        {
+            if (predicate(current))
+            {
+                return current;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Returns whether primitive-only subtype reduction is equivalent to literal reduction.</summary>

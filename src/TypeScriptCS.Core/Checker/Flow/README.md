@@ -11,7 +11,15 @@ Implemented paths:
   pooled `FlowState`, depth protection, shared-flow result caching, and the upstream
   unreachable/non-null parent fallback.
 - `GetTypeAtFlowNode` for assignment, condition, branch label, start, reduce label,
-  single-antecedent labels, and the unreachable/default path.
+  single-antecedent labels, loop labels, and the unreachable/default path.
+- Loop-label fixed-point analysis through `GetTypeAtFlowLoopLabel`, including the
+  first non-looping antecedent fast path, recursive back-edge analysis with an
+  in-process stack, incomplete-union cutoffs, and checker-wide `FlowLoopKey` result
+  caching with nested-loop restart semantics.
+- Flow reference cache keys through `GetFlowReferenceKey` / `WriteFlowCacheKey` for
+  identifiers, `this`, qualified names, property/element accesses, binding patterns,
+  and function forms, plus the supporting constant-variable, entity-name, property-name,
+  and conservative assignment-marking helpers used by cache safety checks.
 - Simple assignment and variable-declaration narrowing through
   `GetInitialType` / `GetAssignedType`, `GetAssignmentReducedType`, compound-like
   assignment base types, and the `NoImplicitAny` `AutoType` / `AutoArrayType` branches,
@@ -25,14 +33,13 @@ Implemented paths:
   primitive-only subtype reduction through equivalent literal reduction), and
   declared-union identity restoration.
 - Reachability for the supported assignment/condition/branch/start graph shapes, and
-  declaration-symbol matching for Binder assignment nodes. Callers must populate
-  `SymbolNodeLinks` for identifiers that match a distinct reference/declaration.
+  reference matching over resolved checker symbols. Callers must populate
+  `SymbolNodeLinks` for identifiers that match a distinct reference or declaration.
 
 Explicitly blocked until their owning checker slices are present:
 
 - Call flow effects and assertion/never-return signatures.
 - Switch-clause and switch-exhaustiveness flow.
-- Loop-label fixed-point analysis and flow-loop caches.
 - Array-mutation flow nodes (`push`, `unshift`, and element assignments), although the
   evolving-array representation, empty-array assignment, operation-target detection,
   and finalization are present.

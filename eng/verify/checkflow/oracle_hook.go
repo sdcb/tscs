@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"runtime/debug"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -118,6 +119,10 @@ func initializeCheckFlowOracle(c *Checker, strict bool, noImplicitAny bool) {
 	c.autoArrayType = c.createArrayType(c.autoType)
 	c.anyArrayType = c.createArrayType(c.anyType)
 	c.unknownSymbol = ast.NewSymbol()
+	c.globals = ast.NewSymbolTable()
+	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
+	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
+	c.resolveName = c.createNameResolver().Resolve
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
@@ -200,7 +205,10 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 	if item.Mode == "symbol" {
 		return evaluateCheckFlowSymbolCase(item)
 	}
-	if item.Mode != "" && item.Mode != "flow" {
+	if item.Mode == "flow-property" || item.Mode == "flow-element" {
+		return evaluateCheckFlowAccessCase(item)
+	}
+	if item.Mode != "" && item.Mode != "flow" && item.Mode != "flow-repeat" {
 		return "", fmt.Errorf("unknown checkflow case mode %q", item.Mode)
 	}
 
@@ -258,7 +266,112 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 		initialType = c.undefinedType
 	}
 	flowType := c.getFlowTypeOfReferenceEx(reference, declaredType, initialType, nil, nil)
+	if item.Mode == "flow-repeat" {
+		repeated := c.getFlowTypeOfReferenceEx(reference, declaredType, initialType, nil, nil)
+		return item.Name + "\t" + describeCheckFlowType(flowType) + "|" + describeCheckFlowType(repeated), nil
+	}
 	return item.Name + "\t" + describeCheckFlowType(flowType), nil
+}
+
+func evaluateCheckFlowAccessCase(item CheckFlowCase) (line string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic: %v\n%s", recovered, debug.Stack())
+		}
+	}()
+
+	logicalFileName := "/oracle/checkflow.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, item.Source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return "", fmt.Errorf("case %q has %d parse diagnostic(s)", item.Name, len(diagnostics))
+	}
+	binder.BindSourceFile(sourceFile)
+
+	c := &Checker{}
+	initializeCheckFlowOracle(c, item.Strict, item.NoImplicitAny)
+	wireCheckFlowSceneSymbols(c, sourceFile)
+
+	statements := sourceFile.Statements.Nodes
+	if len(statements) == 0 || statements[len(statements)-1].Kind != ast.KindExpressionStatement {
+		return "", fmt.Errorf("case %q is missing a trailing expression statement", item.Name)
+	}
+	reference := statements[len(statements)-1].Expression()
+	var propertyName string
+	if item.Mode == "flow-property" {
+		if reference.Kind != ast.KindPropertyAccessExpression {
+			return "", fmt.Errorf("case %q is missing a trailing property access", item.Name)
+		}
+		name := reference.Name()
+		if name == nil {
+			return "", fmt.Errorf("case %q property access has no name", item.Name)
+		}
+		propertyName = name.Text()
+	} else {
+		if reference.Kind != ast.KindElementAccessExpression {
+			return "", fmt.Errorf("case %q is missing a trailing element access", item.Name)
+		}
+		argument := reference.AsElementAccessExpression().ArgumentExpression
+		switch {
+		case argument != nil && argument.Kind == ast.KindStringLiteral:
+			propertyName = argument.Text()
+		case argument != nil && argument.Kind == ast.KindIdentifier:
+			declaration := findCheckFlowVariableDeclaration(sourceFile.AsNode(), argument.Text())
+			if declaration == nil {
+				return "", fmt.Errorf("case %q element key declaration not found", item.Name)
+			}
+			initializer := declaration.Initializer()
+			if initializer == nil || initializer.Kind != ast.KindStringLiteral {
+				return "", fmt.Errorf("case %q element key has no string initializer", item.Name)
+			}
+			propertyName = initializer.Text()
+		default:
+			return "", fmt.Errorf("case %q element key is not a string literal or identifier", item.Name)
+		}
+	}
+
+	baseExpression := reference.Expression()
+	if baseExpression == nil || baseExpression.Kind != ast.KindIdentifier {
+		return "", fmt.Errorf("case %q access base is not x", item.Name)
+	}
+	declaration := findCheckFlowVariableDeclaration(sourceFile.AsNode(), baseExpression.Text())
+	if declaration == nil || declaration.Symbol() == nil {
+		return "", fmt.Errorf("case %q access base declaration is missing", item.Name)
+	}
+	var baseType *Type
+	if declaration.Type() != nil {
+		baseType = c.getTypeFromTypeNode(declaration.Type())
+	} else {
+		baseType = c.getTypeOfSymbol(declaration.Symbol())
+	}
+	propertyType := c.getTypeOfPropertyOfType(baseType, propertyName)
+	if propertyType == nil {
+		return "", fmt.Errorf("case %q property %q has no type", item.Name, propertyName)
+	}
+	flowType := c.getFlowTypeOfReferenceEx(reference, propertyType, propertyType, nil, nil)
+	return item.Name + "\t" + describeCheckFlowType(flowType), nil
+}
+
+func findCheckFlowVariableDeclaration(root *ast.Node, name string) *ast.Node {
+	var declaration *ast.Node
+	var visit func(*ast.Node)
+	visit = func(node *ast.Node) {
+		if declaration == nil && node.Kind == ast.KindVariableDeclaration {
+			if nodeName := node.Name(); nodeName != nil && nodeName.Kind == ast.KindIdentifier && nodeName.Text() == name {
+				declaration = node
+			}
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			visit(child)
+			return false
+		})
+	}
+	visit(root)
+	return declaration
 }
 
 func evaluateCheckFlowSymbolCase(item CheckFlowCase) (line string, err error) {

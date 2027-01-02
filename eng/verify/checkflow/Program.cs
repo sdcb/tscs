@@ -102,6 +102,36 @@ internal static class Program
             "let x: \"a\" | \"b\"; if (x === \"a\") { 0; } else { x; }"),
         new("compound_assignment_base_type", true,
             "let x: \"a\" | \"b\"; x += \"c\"; x;"),
+        new("loop_while_typeof_fixed_point", true,
+            "let x: string | number = \"a\"; while (typeof x === \"string\") { x = 1; } x;"),
+        new("loop_while_assignment_merge", true,
+            "let x: string | number = \"a\"; while (x) { x = 1; } x;"),
+        new("loop_while_null_reassignment", true,
+            "let x: string | null = \"a\"; while (x) { x = null; } x;"),
+        new("loop_do_while_merge", true,
+            "let x: string | number = \"a\"; do { x = 1; } while (x); x;"),
+        new("loop_for_declaration_and_update", true,
+            "let x: string | number = \"a\"; for (let i: number = 0; i < 2; i++) { x = 1; } x;"),
+        new("loop_nested_same_reference", true,
+            "let x: string | number = \"a\"; while (x) { while (x) { x = 1; } } x;"),
+        new("loop_repeat_uses_cache", true,
+            "let x: string | number = \"a\"; while (typeof x === \"string\") { x = 1; } x;",
+            Mode: "flow-repeat"),
+        new("loop_property_dotted_merge", true,
+            "let x: { p: string | null } = { p: \"a\" }; while (x.p) { x.p = null; } x.p;",
+            Mode: "flow-property"),
+        new("loop_element_stable_mutable_key", true,
+            "let x: { p: string | null } = { p: \"a\" }; let y: { p: string | null } = { p: null }; " +
+            "let k: string = \"p\"; while (1 < 2) { x = y; } x[k];",
+            Mode: "flow-element"),
+        new("loop_element_const_entity_key", true,
+            "let x: { p: string | null } = { p: \"a\" }; let y: { p: string | null } = { p: null }; " +
+            "const k = \"p\"; while (1 < 2) { x = y; } x[k];",
+            Mode: "flow-element"),
+        new("loop_element_assigned_key_fallback", true,
+            "let x: { p: string | null } = { p: \"a\" }; let y: { p: string | null } = { p: null }; " +
+            "let k: string = \"p\"; k = \"q\"; while (1 < 2) { x = y; } x[k];",
+            Mode: "flow-element"),
         new("loose_null_branch_keeps_declared", false,
             "let x: string | null; if (x !== null) { 0; } else { x; }"),
         new("auto_assign_number", true,
@@ -158,8 +188,9 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checkflow: {expected.Count.ToString(CultureInfo.InvariantCulture)} differential observations " +
                 "cover simple assignment/declaration narrowing, typeof/null/truthiness branches, logical conditions, " +
-                "compound assignment, if/else branch merging, noImplicitAny auto typing, and circular inference " +
-                "diagnostics over real Binder flow nodes; " +
+                "compound assignment, if/else branch merging, loop-label fixed-point convergence, loop cache " +
+                "reuse/keying, noImplicitAny auto typing, and circular inference diagnostics over real Binder " +
+                "flow nodes; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported branches failed explicitly.");
             return 0;
         }
@@ -194,7 +225,12 @@ internal static class Program
             return EvaluateSymbolCase(item);
         }
 
-        if (item.Mode != "flow")
+        if (item.Mode is "flow-property" or "flow-element")
+        {
+            return EvaluateAccessCase(item);
+        }
+
+        if (item.Mode is not ("flow" or "flow-repeat"))
         {
             throw new InvalidOperationException("Unknown checkflow case mode: " + item.Mode);
         }
@@ -209,6 +245,17 @@ internal static class Program
                 initialType,
                 flowContainer: null,
                 flowNode: null);
+            if (item.Mode == "flow-repeat")
+            {
+                Type repeated = checker.GetFlowTypeOfReferenceEx(
+                    reference,
+                    declaredType,
+                    initialType,
+                    flowContainer: null,
+                    flowNode: null);
+                return DescribeType(result) + "|" + DescribeType(repeated);
+            }
+
             return DescribeType(result);
         }
         catch (Exception exception) when (
@@ -216,6 +263,124 @@ internal static class Program
         {
             throw new InvalidDataException($"C# case '{item.Name}': {exception.Message}", exception);
         }
+    }
+
+    private static string EvaluateAccessCase(CaseSpec item)
+    {
+        try
+        {
+            (SourceFile file, Checker checker, List<Symbol> _) =
+                BindDeclarations(item.Source, item.Strict, item.NoImplicitAny);
+            Node lastStatement = file.Statements is { Nodes: { Length: > 0 } statements }
+                ? statements[^1]
+                : throw new InvalidDataException("Access fixture has no final expression statement: " + item.Source);
+            if (lastStatement.Kind != Kind.ExpressionStatement)
+            {
+                throw new InvalidDataException("Access fixture has no trailing expression statement: " + item.Source);
+            }
+
+            Node reference = NodeAccessors.Expression(lastStatement)
+                ?? throw new InvalidDataException("Trailing expression statement has no expression: " + item.Source);
+            string propertyName;
+            if (item.Mode == "flow-property")
+            {
+                if (reference.Kind != Kind.PropertyAccessExpression)
+                {
+                    throw new InvalidDataException("Property fixture is missing a trailing property access: " + item.Source);
+                }
+
+                PropertyAccessExpression access = NodeCasts.AsPropertyAccessExpression(reference);
+                propertyName = NodeAccessors.Text(
+                    access.Name ?? throw new InvalidDataException("Property access has no name: " + item.Source));
+            }
+            else
+            {
+                if (reference.Kind != Kind.ElementAccessExpression)
+                {
+                    throw new InvalidDataException("Element fixture is missing a trailing element access: " + item.Source);
+                }
+
+                ElementAccessExpression access = NodeCasts.AsElementAccessExpression(reference);
+                Node argument = access.ArgumentExpression
+                    ?? throw new InvalidDataException("Element access has no argument: " + item.Source);
+                if (Ast.IsStringOrNumericLiteralLike(argument))
+                {
+                    propertyName = NodeAccessors.Text(argument);
+                }
+                else if (argument.Kind == Kind.Identifier)
+                {
+                    propertyName = FindStringInitializer(file, NodeAccessors.Text(argument))
+                        ?? throw new InvalidDataException(
+                            "Element fixture key has no string initializer: " + item.Source);
+                }
+                else
+                {
+                    throw new InvalidDataException(
+                        "Element fixture key is neither a literal nor an identifier: " + item.Source);
+                }
+            }
+
+            Node baseExpression = NodeAccessors.Expression(reference)
+                ?? throw new InvalidDataException("Trailing access has no base expression: " + item.Source);
+            if (baseExpression.Kind != Kind.Identifier)
+            {
+                throw new InvalidDataException("Trailing access base must be x: " + item.Source);
+            }
+
+            string baseName = NodeAccessors.Text(baseExpression);
+            Node declaration = FindVariableDeclaration(file, baseName)
+                ?? throw new InvalidDataException("Trailing access base declaration not found: " + item.Source);
+            Symbol symbol = NodeAccessors.DeclarationData(declaration)?.Symbol
+                ?? throw new InvalidDataException("Trailing access base declaration has no symbol: " + item.Source);
+            Type baseType = checker.TryGetTypeFromTypeNode(declaration)
+                ?? checker.GetTypeOfSymbol(symbol);
+            Type propertyType = checker.GetTypeOfPropertyOfType(baseType, propertyName)
+                ?? throw new InvalidDataException(
+                    $"Access property '{propertyName}' has no type: " + item.Source);
+            Type result = checker.GetFlowTypeOfReferenceEx(
+                reference,
+                propertyType,
+                propertyType,
+                flowContainer: null,
+                flowNode: null);
+            return DescribeType(result);
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or NotSupportedException or InvalidDataException)
+        {
+            throw new InvalidDataException($"C# access case '{item.Name}': {exception.Message}", exception);
+        }
+    }
+
+    private static Node? FindVariableDeclaration(Node root, string name)
+    {
+        Node? declaration = null;
+        void Visit(Node node)
+        {
+            if (declaration is null &&
+                node.Kind == Kind.VariableDeclaration &&
+                NodeAccessors.Name(node) is { Kind: Kind.Identifier } identifier &&
+                NodeAccessors.Text(identifier) == name)
+            {
+                declaration = node;
+            }
+
+            node.ForEachChild(child =>
+            {
+                Visit(child);
+                return false;
+            });
+        }
+
+        Visit(root);
+        return declaration;
+    }
+
+    private static string? FindStringInitializer(Node root, string variableName)
+    {
+        Node? declaration = FindVariableDeclaration(root, variableName);
+        Node? initializer = declaration is null ? null : NodeAccessors.Initializer(declaration);
+        return initializer?.Kind == Kind.StringLiteral ? NodeAccessors.Text(initializer) : null;
     }
 
     private static string EvaluateSymbolCase(CaseSpec item)
@@ -454,7 +619,6 @@ internal static class Program
         (string Name, string Source)[] cases =
         [
             ("switch clause", "let x: string | number; switch (x) { case \"a\": x; }"),
-            ("loop label", "let x: string | number; while (x) { x; }"),
             ("call condition", "let x: string | number; if (f(x)) { x; }"),
             ("property condition", "let x: string | number; if (x.flag) { x; }"),
             ("array mutation", "let x: string | number; x[0] = \"a\"; x;"),
