@@ -1,0 +1,21 @@
+<!--
+  Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+  .reference/TypeScript/tsc/internal/compiler/program.go and
+  .reference/TypeScript/tsc/internal/checker/checker.go.
+  Apache-2.0 modifications: standalone check-smoke differential runner project.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>CheckSmoke</AssemblyName>
+    <RootNamespace>TypeScriptCS.CheckSmoke</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
