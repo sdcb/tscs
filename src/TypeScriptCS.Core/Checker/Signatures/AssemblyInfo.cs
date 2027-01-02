@@ -4,3 +4,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("SignaturesVerifier")]
+[assembly: InternalsVisibleTo("CheckMergedGenericsVerifier")]

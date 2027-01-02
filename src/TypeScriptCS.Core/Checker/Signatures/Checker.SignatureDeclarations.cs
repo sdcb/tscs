@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
-// (getSignatureFromDeclaration, getTypeParametersFromDeclaration,
+// (getSignatureFromDeclaration, getTypeParametersFromDeclaration, appendTypeParameters,
 // getAnnotatedAccessorThisParameter, getAccessorThisParameter, hasBindableName,
 // and getSignatureOfFullSignatureType) and
 // .reference/TypeScript/tsc/internal/ast/utilities.go (GetThisParameter).
@@ -291,7 +291,10 @@ internal partial class Checker
         for (int index = 0; index < declarations.Length; index++)
         {
             Node declaration = declarations[index];
-            Symbol symbol = GetSymbolOfDeclaration(declaration) ??
+            // Upstream appendTypeParameters resolves each declaration through
+            // getSymbolOfDeclaration, which merges cross-file interface type
+            // parameters before declared-type identity deduplication.
+            Symbol symbol = GetMergedSymbolOfDeclaration(declaration) ??
                 throw new NotSupportedException(
                     "Type parameter declarations must be bound before their signature is requested.");
             Type type = GetDeclaredTypeOfTypeParameter(symbol);
