@@ -567,6 +567,23 @@ internal static class Program
             strictChecker.GetApparentType(strictChecker.StringType!),
             strictChecker.GlobalStringType));
 
+        // A class with no extends clause still enters the shared base-type
+        // resolution state machine instead of the legacy unsupported object
+        // branch. The declaration is enough to exercise the real ClassChecking
+        // constructor lookup and base-type cache update.
+        Node bareClassDeclaration = new NodeFactory().NewClassDeclaration(null, null, null, null, null);
+        Symbol bareClassSymbol = checker.NewSymbol(SymbolFlags.Class, "BareClass");
+        bareClassSymbol.SetDeclarations([bareClassDeclaration]);
+        bareClassSymbol.SetValueDeclaration(bareClassDeclaration);
+        Type bareClassType = checker.NewObjectType(ObjectFlags.Class, bareClassSymbol);
+        InterfaceType bareClassData = bareClassType.AsInterfaceType()!;
+        Emit("base.class.unresolvedBefore", !bareClassData.BaseTypesResolved);
+        Emit("base.class.noBases", checker.GetBaseTypes(bareClassType) is null);
+        Emit("base.class.resolvedAfter", bareClassData.BaseTypesResolved);
+        Emit("base.class.membersCleared",
+            (bareClassType.ObjectFlags() & ObjectFlags.MembersResolved) == 0);
+        Emit("base.class.repeatNoBases", checker.GetBaseTypes(bareClassType) is null);
+
         return lines;
     }
 

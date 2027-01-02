@@ -37,15 +37,17 @@ supplies declaration signature construction; `Types/InstantiationTypes`
 supplies index-info instantiation; `Relations/StructuredRelations` supplies
 modifier, readonly, target-symbol, property-comparison, reserved-name, static
 private-name, and object-literal helpers; and `Expressions/TemplatesAndContext`
-supplies pattern-literal classification.
+supplies pattern-literal classification. `GetBaseTypes` delegates class symbols
+to the shared `Checker/ClassChecking` base-type resolver, so object member
+resolution observes the same constructor lookup, circularity tracking, and
+resolved-base cache as class checking.
 
 Branches whose owning checker services remain incomplete throw
 `NotSupportedException` rather than manufacturing partial results:
 
 - mapped-type and reverse-mapped-type member resolution;
 - computed late-bound names/index signatures;
-- interface `extends`-clause resolution, class base resolution, and tuple base
-  types;
+- interface `extends`-clause resolution and tuple base types;
 - anonymous function/class/enum/module export-member combinations;
 - deferred synthetic write types, accessor write types, and pattern-literal
   placeholder analysis owned by template/string-mapping slices.
@@ -60,6 +62,6 @@ empty arrays where the relation callers require non-null results. Those files
 are intentionally unchanged by this slice.
 
 `eng/verify/checkobject` differentially compares this slice with the pinned Go
-checker through a temporary overlay. It covers 137 observations, including all
+checker through a temporary overlay. It covers 142 observations, including all
 boolean observations as positive assertions, and leaves the upstream directory
 read-only.

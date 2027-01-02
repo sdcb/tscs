@@ -638,6 +638,18 @@ internal static class Program
             },
             [2564, 2564]),
         new DifferentialCase(
+            "jsdoc-before-kind-dispatch",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "class Base { field: number = 1; }\n" +
+                    "class Derived extends Base { own: string = \"value\"; }\n" +
+                    "/** {@link Derived.field} {@link Derived.own} */\n" +
+                    "const consumer = 0;\n",
+            },
+            []),
+        new DifferentialCase(
             "class-property-diagnostic",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -948,9 +960,11 @@ internal static class Program
                 false
             ),
             (
-                "jsdoc-before-kind-dispatch",
-                "/** {@link C.prototype} */\nclass C { prototype = 1; }",
-                "Class base-type resolution requires constructor and heritage checker services.",
+                "jsdoc-interface-heritage-boundary",
+                "/** {@link Derived.field} */\n" +
+                "interface Base { field: number; }\n" +
+                "interface Derived extends Base { own: string; }",
+                "Interface extends-clause resolution",
                 null,
                 false
             ),

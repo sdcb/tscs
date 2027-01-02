@@ -613,6 +613,14 @@ internal partial class Checker
         }
 
         InterfaceType data = type.AsInterfaceType()!;
+        if (type.SymbolValue is { } declarationSymbol &&
+            (declarationSymbol.Flags() & (SymbolFlags.Class | SymbolFlags.Interface)) ==
+                (SymbolFlags.Class | SymbolFlags.Interface))
+        {
+            throw UnsupportedClassCheckingFeature(
+                "merged class/interface base-type resolution");
+        }
+
         if (!data.BaseTypesResolved)
         {
             if (!PushClassTypeResolution(type, ClassTypeResolutionKind.ResolvedBaseTypes))

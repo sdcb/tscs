@@ -5,8 +5,10 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated ordered property enumeration, lazy
 // structured member resolution, apparent-type dispatch, and index signature
-// selection to the existing C# checker models. Unported signature, mapped-type,
-// and AST-dependent base resolution branches fail explicitly.
+// selection to the existing C# checker models. Class base-type resolution
+// delegates to the shared Checker/ClassChecking implementation so class value
+// and member queries observe the same resolved heritage state. Unported
+// signature, mapped-type, and interface heritage branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -596,12 +598,19 @@ internal partial class Checker
         return null;
     }
 
-    /// <summary>Returns base types for classes, interfaces, and tuples when already resolved.</summary>
+    /// <summary>Resolves and returns base types for classes, interfaces, and tuples.</summary>
     internal Type[]? GetBaseTypes(Type type)
     {
         if ((type.ObjectFlags() & (ObjectFlags.ClassOrInterface | ObjectFlags.Tuple)) == 0)
         {
             return null;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.ClassOrInterface) != 0 &&
+            type.SymbolValue is { } classOrInterfaceSymbol &&
+            (classOrInterfaceSymbol.Flags() & SymbolFlags.Class) != 0)
+        {
+            return GetBaseTypesForClassChecking(type);
         }
 
         InterfaceType data = type.AsInterfaceType()!;
@@ -616,8 +625,7 @@ internal partial class Checker
             if (type.SymbolValue is not { } symbol ||
                 (symbol.Flags() & SymbolFlags.Interface) == 0)
             {
-                throw new NotSupportedException(
-                    "Class base-type resolution requires constructor and heritage checker services.");
+                throw new InvalidOperationException("Unhandled case in getBaseTypes.");
             }
 
             Node[]? declarations = symbol.Declarations();

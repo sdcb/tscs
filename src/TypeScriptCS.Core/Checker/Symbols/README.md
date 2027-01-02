@@ -90,7 +90,7 @@ optional sibling properties, and retained flags. Widening queries use
 until native accessor type resolution lands in this package.
 
 Inference without an annotation, accessors, import/export aliases, mapped
-symbols, class/interface base-type member resolution in `Checker/ObjectTypes`,
+symbols, interface heritage member resolution in `Checker/ObjectTypes`,
 non-interface generic arity diagnostics, `typeof` alias resolution,
 control-flow/narrowing, JSDoc, and specialized diagnostics remain in their
 owning checker slices. Encountering one of those paths throws

@@ -18,7 +18,9 @@ in `.reference/TypeScript/tsc/internal/checker/checker.go` and
 - `GetBaseConstructorTypeOfClass`, `GetBaseTypesForClassChecking`, and
   `GetTypeFromClassOrInterfaceReferenceForClassChecking` resolve class
   heritage and generic class references over the existing Symbols,
-  Signatures, and TypeNodes implementations.
+  Signatures, and TypeNodes implementations. `Checker/ObjectTypes` delegates
+  class symbols to this same base-type resolver so member queries reuse its
+  resolved cache and circularity state.
 - `CheckClassLikeDeclaration` performs declaration checks for static property
   name conflicts, duplicate members, extends/implements relationships,
   property/index/accessor override kinds, `override` and

@@ -526,5 +526,21 @@ func RunTSCObjectOracle() []string {
 	emit("apparent.strictUnknown", oracleObjectBool(strictChecker.getApparentType(strictChecker.unknownType) == strictChecker.unknownType))
 	emit("apparent.strictString", oracleObjectBool(strictChecker.getApparentType(strictChecker.stringType) == strictChecker.globalStringType))
 
+	// Match the bare-class observation on the C# side: getBaseTypes must run
+	// the class path, resolve the absent constructor to undefinedType, and
+	// publish an empty base-type cache.
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	bareClassDeclaration := factory.NewClassDeclaration(nil, nil, nil, nil, nil)
+	bareClassSymbol := c.newSymbol(ast.SymbolFlagsClass, "BareClass")
+	bareClassSymbol.SetDeclarations([]*ast.Node{bareClassDeclaration})
+	bareClassSymbol.SetValueDeclaration(bareClassDeclaration)
+	bareClassType := c.newObjectType(ObjectFlagsClass, bareClassSymbol)
+	bareClassData := bareClassType.AsInterfaceType()
+	emit("base.class.unresolvedBefore", oracleObjectBool(!bareClassData.baseTypesResolved))
+	emit("base.class.noBases", oracleObjectBool(c.getBaseTypes(bareClassType) == nil))
+	emit("base.class.resolvedAfter", oracleObjectBool(bareClassData.baseTypesResolved))
+	emit("base.class.membersCleared", oracleObjectBool(bareClassType.objectFlags&ObjectFlagsMembersResolved == 0))
+	emit("base.class.repeatNoBases", oracleObjectBool(c.getBaseTypes(bareClassType) == nil))
+
 	return lines
 }

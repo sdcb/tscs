@@ -12,7 +12,7 @@ the real `TypeScriptCS.Core` project. A narrow
 checker contracts without reflection or dynamic code.
 
 The C# transcript and Go overlay oracle construct matching checker states and
-compare 137 observations covering:
+compare 142 observations covering:
 
 - ordered type-literal members, reserved/type-only filtering, cached `GetMembers`
   tables, late-binding-container member caches, and property types;
@@ -28,6 +28,8 @@ compare 137 observations covering:
   intersection index queries;
 - apparent types for primitives, object constraints, `object`, `unknown`, and
   strict-null mode;
+- a declaration-backed class without `extends` entering the shared base-type
+  resolution state machine and publishing its empty base-type cache;
 - aliased value/type meanings and type-only alias exclusion through the shared
   alias-resolution slice.
 

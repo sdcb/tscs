@@ -388,15 +388,35 @@ internal static class Program
             """,
             FileName: "src/main.js"),
         new DifferentialCase(
-            "boundary-class-static-member",
-            true,
+            "ts-qualified-class-prototype-link",
+            false,
             TsConfig,
             """
             class C { prototype = 1; }
             /** {@link C.prototype} */
             const consumer = 0;
+            """),
+        new DifferentialCase(
+            "ts-qualified-inherited-class-member",
+            false,
+            TsConfig,
+            """
+            class Base { field: number = 1; }
+            class Derived extends Base { own: string = "value"; }
+            /** {@link Derived.field} {@link Derived.own} */
+            const consumer = 0;
+            """),
+        new DifferentialCase(
+            "boundary-interface-heritage-member",
+            true,
+            TsConfig,
+            """
+            interface Base { field: number; }
+            interface Derived extends Base { own: string; }
+            /** {@link Derived.field} */
+            const consumer = 0;
             """,
-            ExpectedBoundaryToken: "getTypeOfFuncClassEnumModule"),
+            ExpectedBoundaryToken: "Interface extends-clause resolution"),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)

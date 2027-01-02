@@ -28,12 +28,14 @@ Coverage includes:
 - tag order, duplicate links, missing targets, host-signature parameter links,
   qualified namespace exports, prototype/member fallback, and Unicode UTF-8
   byte offsets;
+- class prototype links and inherited instance members resolved through the
+  shared class base-type path;
 - the upstream `Type | Namespace | Value` reference meaning recorded on every
   resolved link symbol.
 
-An additional boundary check uses a class member link that Go resolves but the
-current `Checker/Symbols` slice cannot construct through class type
-initialization. C# must throw a `NotSupportedException` containing the exact
+An additional boundary check uses an inherited interface member link that Go
+resolves but the current `Checker/ObjectTypes` interface-heritage resolver
+cannot construct. C# must throw a `NotSupportedException` containing the exact
 unsupported feature on both first and repeated calls; it does not silently
 skip the link.
 
@@ -46,10 +48,10 @@ for `HasJSDoc` until integration is performed separately.
 This verifier covers `checkJSDocComments` and its direct resolution helpers.
 It does not port the separate `checkJSDocType`/`checkJSDocTypeIsInJsFile`
 diagnostic path, unresolved qualified-name diagnostic reporting, or complete
-Object/Function global augmentation. Class/enum declared types, some alias
-paths, late-bound export containers, and uninitialized global augmentation
-types fail explicitly through `NotSupportedException` or the existing
-Checker/Symbols unsupported-feature contract.
+Object/Function global augmentation. Interface heritage, some alias paths,
+late-bound export containers, and uninitialized global augmentation types fail
+explicitly through `NotSupportedException` or the existing Checker/Symbols
+unsupported-feature contract.
 
 Run from the repository root:
 

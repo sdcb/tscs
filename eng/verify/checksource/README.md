@@ -28,11 +28,15 @@ diagnostics against Go. Function, interface, and type-alias cases compare the
 integrated `Checker/Functions` and `Checker/InterfaceChecking` source traversal,
 including exported/default/declare function modifiers, overloads, function
 expression/arrow deferred bodies, deferred type-parameter checks, class
-declarations, and enum declarations/members. Exported and ambient variable cases
-cover `export`/`declare` modifiers, ambient initializers, and the external-module
-export pass. C#-only checks cover explicit failure boundaries, including
-grammatically valid modifiers whose semantics are not ported, repeated failure
-consistency, and the failure-sink-to-diagnostics bridge.
+declarations, and enum declarations/members. JSDoc links on classes resolve
+prototype and inherited instance members through the shared class base-type
+path before declaration dispatch. An inherited interface member link remains an
+explicit unsupported boundary with repeated-failure assertions. Exported and
+ambient variable cases cover `export`/`declare` modifiers, ambient initializers,
+and the external-module export pass. C#-only checks cover explicit failure
+boundaries, including grammatically valid modifiers whose semantics are not
+ported, repeated failure consistency, and the failure-sink-to-diagnostics
+bridge.
 Control-flow statement cases compare the integrated `Checker/StatementChecking`
 dispatch for loops, `switch`, `try`/`catch`/`finally`, `for...in`, `for...of`, and
 function bodies, including the preserved `while` function-statement sample.
