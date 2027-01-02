@@ -14,7 +14,8 @@ type, signature fields, and full diagnostic chain. Cases cover fixed declaration
 and mismatching primitive, literal, union, `any`, and `unknown` arguments,
 unresolved error calls with real TS2304/TS2552 diagnostics, `any`-typed untyped calls
 and argument traversal, UTF-8 byte offsets, nested call return values,
-fixed/optional/fixed-tuple/array-rest arity and applicability, overload
+property-access callees, fixed/optional/fixed-tuple/array-rest arity and
+applicability, overload
 selection and failure chains,
 explicit `this`, nullable/unknown callees with TS2721/TS2722/TS2723/TS18046,
 and void/union/literal return types.
@@ -23,8 +24,8 @@ Array-rest cases cover both the no-lib non-array rest path through
 `getSpreadArgumentType` and real global `Array` references with element-type
 mismatches. Explicit boundary checks confirm that generic candidates, explicit
 type arguments, spread arguments, non-callable targets, optional calls, and
-property-access callees outside the expression slice fail explicitly rather
-than returning fabricated types or diagnostics.
+other unported invocation branches fail explicitly rather than returning
+fabricated types or diagnostics.
 
 Run from the repository root:
 

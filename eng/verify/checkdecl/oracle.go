@@ -121,6 +121,8 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"typeReference.constraintPass", `interface Box<T extends string> { value: T; } let x: Box<"a">;`},
 	{"typeReference.constraintFail", "interface Box<T extends string> { value: T; } let x: Box<number>;"},
 	{"typeReference.nestedMissing", "interface Box<T> { value: T; } let x: Box<Missing>;"},
+	{"typeReference.class", "class Box {} let x: Box;"},
+	{"typeReference.qualified", "namespace N { export interface Box {} } let x: N.Box;"},
 	{"array.string", "let x: string[];"},
 	{"array.missing", "let x: Missing[];"},
 	{"tuple.mixed", "let x: [string, number];"},

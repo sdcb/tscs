@@ -158,6 +158,11 @@ internal static class Program
             0,
             []),
         new(
+            "valid.propertyAccess",
+            "declare const o: { f(x: number): string };\no.f(1);\n",
+            0,
+            []),
+        new(
             "valid.literalReturn",
             "declare function tag(x: \"pick\"): \"literal\";\ntag(\"pick\");\n",
             0,
@@ -533,10 +538,6 @@ internal static class Program
                 "optional-call",
                 "declare function f(x: number): void;\nf?.(1);\n",
                 "Optional call"),
-            (
-                "property-access-callee",
-                "declare const o: { f(x: number): string };\no.f(1);\n",
-                "PropertyAccessExpression"),
         ];
 
         int verified = 0;
