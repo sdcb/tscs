@@ -22,12 +22,13 @@ import (
 )
 
 type oracleRequest struct {
-	FileName       string `json:"fileName"`
-	Text           string `json:"text"`
-	NewLine        int32  `json:"newLine"`
-	RemoveComments bool   `json:"removeComments"`
-	EmitBOM        bool   `json:"emitBOM"`
-	NoEmitOnError  bool   `json:"noEmitOnError"`
+	FileName             string `json:"fileName"`
+	Text                 string `json:"text"`
+	NewLine              int32  `json:"newLine"`
+	RemoveComments       bool   `json:"removeComments"`
+	EmitBOM              bool   `json:"emitBOM"`
+	VerbatimModuleSyntax bool   `json:"verbatimModuleSyntax"`
+	NoEmitOnError        bool   `json:"noEmitOnError"`
 }
 
 type oracleDiagnostic struct {
@@ -61,13 +62,14 @@ func run(req oracleRequest) (oracleResult, error) {
 	fileName := tspath.RootedFilePathFromNormalized(req.FileName)
 	baseDirectory := tspath.RootedDirectoryPathFromNormalized("/")
 	opts := &core.CompilerOptions{
-		NoLib:          core.TSTrue,
-		Target:         core.ScriptTargetESNext,
-		Module:         core.ModuleKindESNext,
-		NewLine:        core.NewLineKind(req.NewLine),
-		RemoveComments: tristate(req.RemoveComments),
-		EmitBOM:        tristate(req.EmitBOM),
-		NoEmitOnError:  tristate(req.NoEmitOnError),
+		NoLib:                core.TSTrue,
+		Target:               core.ScriptTargetESNext,
+		Module:               core.ModuleKindESNext,
+		NewLine:              core.NewLineKind(req.NewLine),
+		RemoveComments:       tristate(req.RemoveComments),
+		EmitBOM:              tristate(req.EmitBOM),
+		VerbatimModuleSyntax: tristate(req.VerbatimModuleSyntax),
+		NoEmitOnError:        tristate(req.NoEmitOnError),
 	}
 
 	files := map[string]string{req.FileName: req.Text}

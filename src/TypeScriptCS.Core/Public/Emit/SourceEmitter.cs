@@ -1,7 +1,8 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/compiler/program.go (Program.Emit) and
 // .reference/TypeScript/tsc/internal/parser/parser.go.
-// Apache-2.0 modifications: public single-file ESNext TypeScript-to-JavaScript in-memory facade over EmitterDriver.
+// Apache-2.0 modifications: public single-file ESNext TypeScript-to-JavaScript in-memory facade over EmitterDriver,
+// including driver-supported ESNext module syntax.
 
 using System.Collections.ObjectModel;
 using TypeScriptCS.Ast;
@@ -20,8 +21,9 @@ namespace TypeScriptCS.Public.Emit;
 /// <remarks>
 /// <para>
 /// This facade fixes the target and module kind to <see cref="ScriptTarget.ESNext"/> and
-/// <see cref="ModuleKind.ESNext"/>. It erases TypeScript syntax and prints JavaScript without type checking,
-/// module transformation, downleveling, or other unsupported transformer stages.
+/// <see cref="ModuleKind.ESNext"/>. It erases TypeScript syntax and prints ESNext JavaScript, including
+/// driver-supported ESNext module syntax, without type checking, downleveling, non-ESNext module transforms, or other
+/// unsupported transformer stages.
 /// </para>
 /// <para>
 /// Emit is atomic with respect to its result: parse diagnostics produce a failed result with no JavaScript,
@@ -36,10 +38,10 @@ public static class SourceEmitter
     /// </summary>
     /// <param name="sourceText">The TypeScript source text to parse and emit.</param>
     /// <param name="fileName">
-    /// The rooted, normalized, non-declaration <c>.ts</c> file name. It identifies the source file and determines the
-    /// in-memory output path used by the emit driver.
+    /// The rooted, normalized, non-declaration <c>.ts</c> or <c>.mts</c> file name. It identifies the source file and
+    /// determines the in-memory output path used by the emit driver.
     /// </param>
-    /// <param name="options">The supported output text controls.</param>
+    /// <param name="options">The supported emit and output text controls.</param>
     /// <returns>
     /// A stable result containing either the complete emitted JavaScript text or parser/emitter diagnostics, never both.
     /// </returns>
@@ -55,7 +57,8 @@ public static class SourceEmitter
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// The file name, syntax, or options request a path outside the migrated guarded emit subset, such as a
-    /// declaration file, module syntax, enum, decorator, JSX, or a runtime-transform-dependent construct.
+    /// declaration file, checker-dependent import elision without <see cref="SourceEmitOptions.VerbatimModuleSyntax"/>,
+    /// enum, decorator, JSX, or a runtime-transform-dependent construct.
     /// </exception>
     public static SourceEmitResult EmitSourceFile(
         string sourceText,
@@ -67,11 +70,12 @@ public static class SourceEmitter
         ValidateOptions(options);
 
         RootedFilePath sourceFilePath = TsPathHelpers.RootedFilePathFromNormalized(fileName);
-        if (!sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionTs) ||
+        if ((!sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionTs) &&
+             !sourceFilePath.ExtensionIs(TsPathHelpers.ExtensionMts)) ||
             TsPathHelpers.IsDeclarationFileName(sourceFilePath.AsString()))
         {
             throw new NotSupportedException(
-                $"Only non-declaration .ts source files are supported; found '{sourceFilePath.AsString()}'.");
+                $"Only non-declaration .ts and .mts source files are supported; found '{sourceFilePath.AsString()}'.");
         }
 
         var compilerOptions = new CompilerOptions
@@ -89,6 +93,11 @@ public static class SourceEmitter
         if (options.EmitBOM)
         {
             compilerOptions.EmitBOM = Tristate.TSTrue;
+        }
+
+        if (options.VerbatimModuleSyntax)
+        {
+            compilerOptions.VerbatimModuleSyntax = Tristate.TSTrue;
         }
 
         var metadata = new SourceFileMetaData();

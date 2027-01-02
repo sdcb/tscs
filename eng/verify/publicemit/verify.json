@@ -13,8 +13,13 @@
     "outputpaths/commonsourcedirectory.go",
     "printer/printer.go",
     "parser/parser.go",
+    "binder/binder.go",
+    "transformers/transformer.go",
     "transformers/tstransforms/typeeraser.go",
+    "transformers/tstransforms/importelision.go",
     "transformers/estransforms/usestrict.go",
+    "transformers/moduletransforms/impliedmodule.go",
+    "transformers/moduletransforms/esmodule.go",
     "tsoptions/parsedcommandline.go",
     "vfs/vfstest/vfstest.go"
   ],

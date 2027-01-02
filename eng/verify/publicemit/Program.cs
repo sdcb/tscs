@@ -137,6 +137,45 @@ internal static class Program
             console.log(value);
             """;
 
+        const string sideEffectTypeAndStar = """
+            import "./side-effect";
+            import type { Foo } from "./types";
+            export type { Foo } from "./types";
+            export * from "./all";
+            export * as grouped from "./grouped";
+            export const value: number = 1;
+            """;
+
+        const string typeOnlyModule = """
+            import type { Model } from "./model";
+            import { type Other } from "./other";
+            export type { Model } from "./model";
+            export { type Other } from "./other";
+            export type * from "./star";
+            export type * as Bundle from "./bundle";
+            export interface Shape { readonly label: string; }
+            """;
+
+        const string importMetaDynamic = """
+            export const url: string = import.meta.url;
+            export async function load(): Promise<string> {
+              const module = await import("./dynamic");
+              return module.default ?? url;
+            }
+            """;
+
+        const string preservedModuleVerbatim = """
+            import defaultThing, { type Model, named as alias } from "./dep";
+            import * as ns from "./ns";
+            import "./side-effect";
+            export { defaultThing, alias, ns };
+            export { type Model, named as renamed } from "./dep";
+            export {} from "./empty";
+            export * from "./all";
+            export * as everything from "./all";
+            export default defaultThing as Model;
+            """;
+
         return
         [
             new SuccessCase("erased-types-unicode", "/src/erased.ts", erasedTypesAndUnicode, default),
@@ -162,6 +201,30 @@ internal static class Program
                 "type Only = { value: string };\ninterface Shape { value: string }\n",
                 default),
             new SuccessCase("empty-source", "/src/empty.ts", string.Empty, default),
+            new SuccessCase(
+                "export-module",
+                "/src/export.ts",
+                "export const value: number = 1;\n",
+                default),
+            new SuccessCase("module-side-effect-type-star", "/src/module-mix.ts", sideEffectTypeAndStar, default),
+            new SuccessCase("module-type-only-synthetic-export", "/src/module-types.ts", typeOnlyModule, default),
+            new SuccessCase("module-import-meta-dynamic", "/src/meta.ts", importMetaDynamic, default),
+            new SuccessCase("module-mts-forced", "/src/native.mts", "const native: number = 1;\n", default),
+            new SuccessCase(
+                "module-empty-export-order-nonverbatim",
+                "/src/empty-export-order.ts",
+                "export {};\nconst ordered: number = 1;\n",
+                default),
+            new SuccessCase(
+                "module-preserved-imports-verbatim",
+                "/src/main.ts",
+                preservedModuleVerbatim,
+                new SourceEmitOptions(verbatimModuleSyntax: true)),
+            new SuccessCase(
+                "module-value-import-verbatim",
+                "/src/value-import.ts",
+                "import { value } from \"./other\";\nconst result: number = value;\n",
+                new SourceEmitOptions(verbatimModuleSyntax: true)),
         ];
     }
 
@@ -199,6 +262,7 @@ internal static class Program
             NewLine = (int)successCase.Options.NewLine,
             RemoveComments = successCase.Options.RemoveComments,
             EmitBOM = successCase.Options.EmitBOM,
+            VerbatimModuleSyntax = successCase.Options.VerbatimModuleSyntax,
             NoEmitOnError = noEmitOnError,
         };
     }
@@ -339,15 +403,55 @@ internal static class Program
                 "@sealed\nclass C {}\n",
                 "decorator"),
             (
-                "export-module",
-                "/src/export.ts",
-                "export const value: number = 1;\n",
-                "Module source"),
-            (
                 "import-module",
                 "/src/import.ts",
                 "import { value } from \"./other\";\nconst result: number = value;\n",
-                "Module source"),
+                "checker reference data"),
+            (
+                "default-import-nonverbatim",
+                "/src/default-import.ts",
+                "import value from \"./other\";\n",
+                "checker reference data"),
+            (
+                "namespace-import-nonverbatim",
+                "/src/namespace-import.ts",
+                "import * as ns from \"./other\";\n",
+                "checker reference data"),
+            (
+                "mixed-import-nonverbatim",
+                "/src/mixed-import.ts",
+                "import { type Foo, value } from \"./other\";\n",
+                "checker reference data"),
+            (
+                "value-reexport-nonverbatim",
+                "/src/reexport.ts",
+                "export { value } from \"./other\";\n",
+                "checker reference data"),
+            (
+                "mixed-reexport-nonverbatim",
+                "/src/mixed-reexport.ts",
+                "export { type Foo, value } from \"./other\";\n",
+                "checker reference data"),
+            (
+                "local-value-export-nonverbatim",
+                "/src/local-value-export.ts",
+                "const value: number = 1;\nexport { value };\n",
+                "checker reference data"),
+            (
+                "export-default-expression-nonverbatim",
+                "/src/default-expression.ts",
+                "const value: number = 1;\nexport default value;\n",
+                "checker reference data"),
+            (
+                "export-equals-nonverbatim",
+                "/src/export-equals.ts",
+                "const value: number = 1;\nexport = value;\n",
+                "checker reference data"),
+            (
+                "import-equals-nonverbatim",
+                "/src/import-equals.ts",
+                "import fs = require(\"fs\");\n",
+                "checker reference data"),
             (
                 "using",
                 "/src/using.ts",
@@ -359,30 +463,30 @@ internal static class Program
                 "class C { accessor value: number = 1; }\n",
                 "Auto-accessor"),
             (
-                "import-meta",
-                "/src/meta.ts",
-                "const meta = import.meta;\n",
-                "Module source"),
-            (
                 "declaration-file",
                 "/src/ambient.d.ts",
                 "declare const value: number;\n",
-                "non-declaration .ts"),
+                "non-declaration .ts and .mts"),
+            (
+                "declaration-mts-file",
+                "/src/ambient.d.mts",
+                "declare const value: number;\n",
+                "non-declaration .ts and .mts"),
             (
                 "tsx-extension",
                 "/src/view.tsx",
                 "const view = <div />;\n",
-                "non-declaration .ts"),
+                "non-declaration .ts and .mts"),
             (
-                "mts-extension",
-                "/src/module.mts",
+                "cts-extension",
+                "/src/module.cts",
                 "const value: number = 1;\n",
-                "non-declaration .ts"),
+                "non-declaration .ts and .mts"),
             (
                 "javascript-extension",
                 "/src/plain.js",
                 "const value = 1;\n",
-                "non-declaration .ts"),
+                "non-declaration .ts and .mts"),
         ];
 
         foreach ((string name, string fileName, string text, string expectedMessage) in cases)
@@ -442,6 +546,19 @@ internal static class Program
             "No-write success case did not return complete in-memory output.");
         Require(!Directory.Exists(noWriteRoot) && !File.Exists(outputPath),
             "SourceEmitter wrote to disk on a successful emit.");
+        checks++;
+
+        string mtsSourcePath = Path.Combine(noWriteRoot, "module.mts");
+        string normalizedMtsSourcePath = mtsSourcePath.Replace('\\', '/');
+        string mtsOutputPath = Path.ChangeExtension(mtsSourcePath, ".mjs");
+        SourceEmitResult mtsSuccess = SourceEmitter.EmitSourceFile(
+            "const native: number = 1;\n",
+            normalizedMtsSourcePath);
+        Require(mtsSuccess.Succeeded && mtsSuccess.JavaScript is not null &&
+            mtsSuccess.JavaScript.Contains("export {};", StringComparison.Ordinal),
+            ".mts emit did not retain its forced-module output.");
+        Require(!Directory.Exists(noWriteRoot) && !File.Exists(mtsOutputPath),
+            "SourceEmitter wrote a .mjs output to disk for a .mts input.");
         checks++;
 
         SourceEmitResult failure = SourceEmitter.EmitSourceFile(
@@ -702,6 +819,8 @@ internal sealed class OracleRequest
 
     [JsonPropertyName("emitBOM")]
     public bool EmitBOM { get; set; }
+
+    public bool VerbatimModuleSyntax { get; set; }
 
     public bool NoEmitOnError { get; set; }
 }
