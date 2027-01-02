@@ -1,7 +1,11 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
-// (checkCallExpression, getResolvedSignature, resolveSignature, the ordinary-call
-// diagnostic branch of resolveCall, resolveUntypedCall, resolveErrorCall,
+// (checkCallExpression, checkDeprecatedSignature, addDeprecatedSuggestionWithSignature,
+// getDeprecatedSuggestionNode, tryGetPropertyAccessOrIdentifierToString,
+// getResolvedSignature, resolveSignature, resolveCallExpression,
+// the ordinary-call diagnostic branch of resolveCall, getOptionalCallSignature,
+// getThisArgumentType, hasCorrectArity, getEffectiveCallArguments,
+// resolveUntypedCall, resolveErrorCall,
 // checkNonNullTypeWithReporter, reportCannotInvokePossiblyNullOrUndefinedError,
 // isSignatureApplicable, getSpreadArgumentType, chooseOverload's generic
 // candidate instantiation, checkTypeArguments, getTypeArgumentArityError,
@@ -13,8 +17,12 @@
 // signature-link caching, fallback selection, any/error call resolution,
 // nullable-call reporting, non-array rest applicability, generic inference and
 // explicit type-argument checking, return-type identity, and UTF-8 diagnostic
-// ranges. Generic non-array rest inference, spread arguments, optional calls,
-// and complete non-callable-target diagnostics remain explicit boundaries.
+// ranges. Optional-chain calls reuse the shared call-chain signature clones and
+// optional-type markers, while deprecated signatures produce the upstream 6387
+// suggestion with the declaration's @deprecated tag and printer-compatible
+// signature text. Generic non-array rest inference, spread arguments, tuple-rest
+// signature expansion, and complete non-callable-target diagnostics remain
+// explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -22,13 +30,19 @@ using System.Globalization;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
+using TypeScriptCS.Printer.Emit;
+using TypeScriptCS.Printer.Writer;
 using AstTools = TypeScriptCS.Ast.Ast;
 using BinderTools = TypeScriptCS.Binder.Binder;
+using PrinterImpl = TypeScriptCS.Printer.Emit.Printer;
+using WriterImpl = TypeScriptCS.Printer.Writer.TextWriter;
 
 namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
+    private const int InvocationSignatureMaximumLength = 160;
+
     private Signature? _resolvingSignature;
     private Signature? _anyCallSignature;
 
@@ -43,7 +57,7 @@ internal partial class Checker
             return RequireInitializedType(SilentNeverType, nameof(SilentNeverType));
         }
 
-        CheckDeprecatedSignatureForInvocation(signature);
+        CheckDeprecatedSignatureForInvocation(signature, node);
         Type returnType = GetReturnTypeOfSignature(signature);
         if ((returnType.Flags() & TypeFlags.ESSymbolLike) != 0 && IsSymbolOrSymbolForCallForInvocation(node))
         {
@@ -97,13 +111,14 @@ internal partial class Checker
             node,
             resolvedCandidates,
             checkMode,
-            out Signature[] callSignatures);
+            out Signature[] callSignatures,
+            out SignatureFlags callChainFlags);
         _resolutionStart = saveResolutionStart;
 
         InvocationCallFailureState? failure = null;
         if (!ReferenceEquals(result, resolvingSignature) && candidatesOutArray is null)
         {
-            Signature[] diagnosticCandidates = ReorderCandidates(callSignatures, SignatureFlags.None);
+            Signature[] diagnosticCandidates = ReorderCandidates(callSignatures, callChainFlags);
             failure = GetInvocationCallFailureState(node, diagnosticCandidates, checkMode);
             if (failure is not null && diagnosticCandidates.Length > 1)
             {
@@ -144,17 +159,43 @@ internal partial class Checker
         Node node,
         List<Signature> candidatesOutArray,
         CheckMode checkMode,
-        out Signature[] callSignatures)
+        out Signature[] callSignatures,
+        out SignatureFlags callChainFlags)
     {
         CallExpression call = RequireInvocationCallExpression(node);
         Node callee = call.Expression
             ?? throw new InvalidOperationException("Call expression has no callee.");
+        if (callee.Kind == Kind.SuperKeyword)
+        {
+            throw new NotSupportedException(
+                "Super calls require class heritage and constructor resolution outside Checker/Invocation.");
+        }
+
+        if (callee.Kind == Kind.ImportKeyword)
+        {
+            throw new NotSupportedException(
+                "Import calls require module resolution outside Checker/Invocation.");
+        }
+
         if (callee.Kind == Kind.Identifier)
         {
             _ = TryReportInvocationCalleeSpellingSuggestion(callee);
         }
 
-        Type functionType = CheckExpression(callee);
+        Type functionType = CheckInvocationCalleeExpression(callee);
+        bool isCallChain = IsCallChainForInvocation(node);
+        callChainFlags = SignatureFlags.None;
+        if (isCallChain)
+        {
+            Type nonOptionalType = GetOptionalExpressionTypeForInvocation(functionType, callee);
+            callChainFlags = ReferenceEquals(nonOptionalType, functionType)
+                ? SignatureFlags.None
+                : AstTools.IsOutermostOptionalChain(node)
+                    ? SignatureFlags.IsOuterCallChain
+                    : SignatureFlags.IsInnerCallChain;
+            functionType = nonOptionalType;
+        }
+
         functionType = CheckNonNullTypeWithInvocationReporter(functionType, callee);
         callSignatures = (functionType.Flags() & TypeFlags.Object) != 0
             ? GetSignaturesOfType(functionType, SignatureKind.Call) ?? []
@@ -168,13 +209,66 @@ internal partial class Checker
             hasNonArrayRest |= GetNonArrayRestType(callSignatures[index]) is not null;
         }
 
+        if (isCallChain)
+        {
+            if (IsErrorType(functionType))
+            {
+                return ResolveErrorCall(node);
+            }
+
+            if ((functionType.Flags() & TypeFlags.Any) != 0)
+            {
+                if (hasTypeArguments)
+                {
+                    _ = Error(node, DiagnosticMessages.UntypedFunctionCallsMayNotAcceptTypeArguments);
+                }
+
+                return ResolveUntypedCall(node);
+            }
+
+            if ((functionType.Flags() & TypeFlags.Object) == 0)
+            {
+                throw new NotSupportedException(
+                    $"Call target type '{functionType.Flags()}' requires apparent-type and lib-object resolution outside Checker/Invocation.");
+            }
+
+            if (callSignatures.Length == 0)
+            {
+                Type apparentType = GetApparentType(functionType);
+                if (IsUntypedFunctionCallForInvocation(
+                        functionType,
+                        apparentType,
+                        numCallSignatures: 0,
+                        numConstructSignatures: 0))
+                {
+                    if (hasTypeArguments)
+                    {
+                        _ = Error(node, DiagnosticMessages.UntypedFunctionCallsMayNotAcceptTypeArguments);
+                    }
+
+                    return ResolveUntypedCall(node);
+                }
+
+                throw new NotSupportedException(
+                    "Calls without call signatures require invocation diagnostics outside Checker/Invocation.");
+            }
+
+            return ResolveInvocationCall(
+                node,
+                callSignatures,
+                candidatesOutArray,
+                checkMode,
+                callChainFlags);
+        }
+
         if (hasTypeArguments || hasGenericCandidate || hasNonArrayRest)
         {
             return ResolveInvocationCall(
                 node,
                 callSignatures,
                 candidatesOutArray,
-                checkMode);
+                checkMode,
+                callChainFlags);
         }
 
         return ResolveCallExpressionFromFunctionType(
@@ -188,11 +282,83 @@ internal partial class Checker
     /// Resolves ordinary calls that require inference-side handling: generic
     /// candidates, explicit type arguments, or non-array rest parameters.
     /// </summary>
+    private Type[] InferTypeArgumentsForInvocation(
+        Node node,
+        Signature signature,
+        Node[] args,
+        CheckMode checkMode,
+        InferenceContext context)
+    {
+        _ = RequireInvocationCallExpression(node);
+        ArgumentNullException.ThrowIfNull(signature);
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(context);
+        if (NodeAccessors.TypeArguments(node) is { Length: > 0 })
+        {
+            throw new NotSupportedException(
+                "Explicit type-argument node resolution belongs to call instantiation and is outside Checker/Invocation inference dispatch.");
+        }
+
+        InferFromContextualReturnType(node, signature, context);
+        Type? restType = GetNonArrayRestType(signature);
+        if (restType is not null)
+        {
+            throw new NotSupportedException(
+                "Non-array rest and tuple rest arguments require getSpreadArgumentType and iterable/tuple synthesis outside Checker/Invocation.");
+        }
+
+        Type? thisType = GetThisTypeOfSignature(signature);
+        if (thisType is not null && CouldContainTypeVariables(thisType))
+        {
+            Node? thisArgumentNode = GetThisArgumentOfCall(node);
+            InferTypes(
+                context.Inferences,
+                GetThisArgumentTypeForInvocation(thisArgumentNode),
+                thisType,
+                InferencePriority.None,
+                contravariant: false);
+        }
+
+        for (int index = 0; index < args.Length; index++)
+        {
+            Node argument = args[index];
+            if (AstTools.IsOmittedExpression(argument))
+            {
+                continue;
+            }
+
+            Type parameterType = GetTypeAtPosition(signature, index);
+            if (!CouldContainTypeVariables(parameterType))
+            {
+                continue;
+            }
+
+            Type argumentType = CheckExpressionWithContextualTypeForInference(
+                argument,
+                parameterType,
+                context,
+                checkMode);
+            InferTypes(
+                context.Inferences,
+                argumentType,
+                parameterType,
+                InferencePriority.None,
+                contravariant: false);
+        }
+
+        return GetInferredTypes(context);
+    }
+
+    /// <summary>
+    /// Resolves ordinary calls that require inference-side handling: generic
+    /// candidates, explicit type arguments, or non-array rest parameters.
+    /// </summary>
     private Signature ResolveInvocationCall(
         Node node,
         Signature[] signatures,
         List<Signature>? candidatesOutArray,
-        CheckMode checkMode)
+        CheckMode checkMode,
+        SignatureFlags callChainFlags)
     {
         CallExpression call = RequireInvocationCallExpression(node);
         Node[]? typeArguments = NodeAccessors.TypeArguments(node);
@@ -207,7 +373,7 @@ internal partial class Checker
             }
         }
 
-        Signature[] candidates = ReorderCandidates(signatures, SignatureFlags.None);
+        Signature[] candidates = ReorderCandidates(signatures, callChainFlags);
         if (candidatesOutArray is not null)
         {
             candidatesOutArray.Clear();
@@ -219,7 +385,7 @@ internal partial class Checker
             return GetUnknownCallSignature();
         }
 
-        Node[] args = GetEffectiveCallArguments(node);
+        Node[] args = GetEffectiveInvocationCallArguments(node);
         bool isSingleNonGenericCandidate =
             candidates.Length == 1 &&
             (candidates[0].TypeParameters()?.Length ?? 0) == 0;
@@ -315,7 +481,7 @@ internal partial class Checker
         {
             Signature candidate = candidates[0];
             if ((typeArguments?.Length ?? 0) != 0 ||
-                !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+                !HasCorrectInvocationArity(node, args, candidate, signatureHelpTrailingComma))
             {
                 return null;
             }
@@ -336,7 +502,7 @@ internal partial class Checker
         {
             Signature candidate = candidates[candidateIndex];
             if (!HasCorrectTypeArgumentArity(candidate, typeArguments) ||
-                !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+                !HasCorrectInvocationArity(node, args, candidate, signatureHelpTrailingComma))
             {
                 continue;
             }
@@ -356,7 +522,7 @@ internal partial class Checker
             }
 
             if (GetNonArrayRestType(candidate) is not null &&
-                !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                !HasCorrectInvocationArity(node, args, checkCandidate, signatureHelpTrailingComma))
             {
                 continue;
             }
@@ -378,7 +544,7 @@ internal partial class Checker
                 argCheckMode = CheckMode.Normal;
                 if (inferenceContext is not null)
                 {
-                    Type[] inferredTypeArguments = InferTypeArguments(
+                    Type[] inferredTypeArguments = InferTypeArgumentsForInvocation(
                         node,
                         candidate,
                         args,
@@ -389,7 +555,7 @@ internal partial class Checker
                         inferredTypeArguments,
                         inferenceContext);
                     if (GetNonArrayRestType(candidate) is not null &&
-                        !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                        !HasCorrectInvocationArity(node, args, checkCandidate, signatureHelpTrailingComma))
                     {
                         continue;
                     }
@@ -462,7 +628,7 @@ internal partial class Checker
                 candidate,
                 effectiveFlags,
                 compareTypes: null);
-            typeArgumentTypes = InferTypeArguments(
+            typeArgumentTypes = InferTypeArgumentsForInvocation(
                 node,
                 candidate,
                 args,
@@ -697,7 +863,7 @@ internal partial class Checker
                 candidate,
                 flags,
                 compareTypes: null);
-            Type[] argumentTypes = InferTypeArguments(
+            Type[] argumentTypes = InferTypeArgumentsForInvocation(
                 node,
                 candidate,
                 args,
@@ -720,16 +886,9 @@ internal partial class Checker
         List<Diagnostic>? diagnosticOutput)
     {
         Type? restType = GetNonArrayRestType(signature);
-        return restType is null
-            ? IsSignatureApplicable(
-                node,
-                args,
-                signature,
-                relation,
-                checkMode,
-                reportErrors,
-                diagnosticOutput)
-            : IsSignatureApplicableWithNonArrayRest(
+        if (restType is not null)
+        {
+            return IsSignatureApplicableWithNonArrayRest(
                 node,
                 args,
                 signature,
@@ -738,6 +897,68 @@ internal partial class Checker
                 checkMode,
                 reportErrors,
                 diagnosticOutput);
+        }
+
+        Type? thisType = GetThisTypeOfSignature(signature);
+        if (thisType is not null &&
+            !ReferenceEquals(thisType, RequireInitializedType(VoidType, nameof(VoidType))))
+        {
+            Node? thisArgumentNode = GetThisArgumentOfCall(node);
+            Type thisArgumentType = GetThisArgumentTypeForInvocation(thisArgumentNode);
+            Node? thisErrorNode = reportErrors ? thisArgumentNode ?? node : null;
+            Message thisHeadMessage =
+                DiagnosticMessages.TheThisContextOfType0IsNotAssignableToMethodSThisOfType1;
+            if (!CheckTypeRelatedToEx(
+                    thisArgumentType,
+                    thisType,
+                    relation,
+                    thisErrorNode,
+                    thisHeadMessage,
+                    diagnosticOutput))
+            {
+                return false;
+            }
+        }
+
+        Message argumentHeadMessage =
+            DiagnosticMessages.ArgumentOfType0IsNotAssignableToParameterOfType1;
+        int argCount = args.Length;
+        for (int index = 0; index < argCount; index++)
+        {
+            Node arg = args[index];
+            if (AstTools.IsOmittedExpression(arg))
+            {
+                continue;
+            }
+
+            Type paramType = GetTypeAtPosition(signature, index);
+            Type argType = CheckExpressionWithContextualType(arg, paramType, checkMode);
+            Type checkArgType = (checkMode & CheckMode.SkipContextSensitive) != 0
+                ? GetRegularTypeOfObjectLiteral(argType)
+                : argType;
+            Node effectiveCheckArgumentNode = GetEffectiveCheckNode(arg);
+            Node? errorNode = reportErrors ? effectiveCheckArgumentNode : null;
+            if (!CheckTypeRelatedToAndOptionallyElaborate(
+                    checkArgType,
+                    paramType,
+                    relation,
+                    errorNode,
+                    effectiveCheckArgumentNode,
+                    argumentHeadMessage,
+                    diagnosticOutput))
+            {
+                MaybeAddMissingAwaitInfo(
+                    errorNode,
+                    checkArgType,
+                    paramType,
+                    relation,
+                    reportErrors,
+                    diagnosticOutput);
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -755,13 +976,12 @@ internal partial class Checker
         bool reportErrors,
         List<Diagnostic>? diagnosticOutput)
     {
-        _ = RequireOrdinaryCallNode(node);
         Type? thisType = GetThisTypeOfSignature(signature);
         if (thisType is not null &&
             !ReferenceEquals(thisType, RequireInitializedType(VoidType, nameof(VoidType))))
         {
             Node? thisArgumentNode = GetThisArgumentOfCall(node);
-            Type thisArgumentType = GetThisArgumentType(thisArgumentNode);
+            Type thisArgumentType = GetThisArgumentTypeForInvocation(thisArgumentNode);
             Node? thisErrorNode = reportErrors ? thisArgumentNode ?? node : null;
             Message thisHeadMessage =
                 DiagnosticMessages.TheThisContextOfType0IsNotAssignableToMethodSThisOfType1;
@@ -1430,6 +1650,142 @@ internal partial class Checker
             RequireInitializedType(AnyType, nameof(AnyType)));
     }
 
+    /// <summary>Ports upstream <c>isCallChain</c> for CallExpression optional chains.</summary>
+    private static bool IsCallChainForInvocation(Node node) =>
+        node.Kind == Kind.CallExpression && (node.Flags & NodeFlags.OptionalChain) != 0;
+
+    /// <summary>Ports upstream <c>getThisArgumentType</c>, preserving optional-chain receiver markers.</summary>
+    private Type GetThisArgumentTypeForInvocation(Node? node)
+    {
+        if (node is null)
+        {
+            return RequireInitializedType(VoidType, nameof(VoidType));
+        }
+
+        Type thisArgumentType = CheckExpression(node);
+        if (node.Parent is { } parent)
+        {
+            if (AstTools.IsOptionalChainRoot(parent))
+            {
+                return GetNonNullableAccessTypeForInvocation(thisArgumentType);
+            }
+
+            if (AstTools.IsOptionalChain(parent))
+            {
+                return RemoveOptionalTypeMarker(thisArgumentType);
+            }
+        }
+
+        return thisArgumentType;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>getOptionalExpressionType</c> for optional calls, including
+    /// strict-null adjustment of a standalone unknown receiver to the empty object type.
+    /// </summary>
+    private Type GetOptionalExpressionTypeForInvocation(Type exprType, Node expression)
+    {
+        if (AstTools.IsExpressionOfOptionalChainRoot(expression))
+        {
+            return GetNonNullableAccessTypeForInvocation(exprType);
+        }
+
+        if (AstTools.IsOptionalChain(expression))
+        {
+            return RemoveOptionalTypeMarker(exprType);
+        }
+
+        return exprType;
+    }
+
+    private Type GetNonNullableAccessTypeForInvocation(Type type)
+    {
+        if (StrictNullChecks && (type.Flags() & TypeFlags.Unknown) != 0)
+        {
+            return RequireInitializedType(EmptyObjectType, nameof(EmptyObjectType));
+        }
+
+        return GetNonNullableAccessType(type);
+    }
+
+    /// <summary>Ports upstream <c>isUntypedFunctionCall</c> for optional calls that remain callable through Function.</summary>
+    private bool IsUntypedFunctionCallForInvocation(
+        Type functionType,
+        Type apparentType,
+        int numCallSignatures,
+        int numConstructSignatures)
+    {
+        return (functionType.Flags() & TypeFlags.Any) != 0 ||
+            ((apparentType.Flags() & TypeFlags.Any) != 0 &&
+             (functionType.Flags() & TypeFlags.TypeParameter) != 0) ||
+            (numCallSignatures == 0 &&
+             numConstructSignatures == 0 &&
+             (apparentType.Flags() & TypeFlags.Union) == 0 &&
+             (GetReducedType(apparentType).Flags() & TypeFlags.Never) == 0 &&
+             IsTypeAssignableTo(
+                 functionType,
+                 RequireInitializedType(GlobalFunctionType, nameof(GlobalFunctionType))));
+    }
+
+    /// <summary>Ports upstream <c>hasCorrectArity</c> without the ordinary-call-node guard.</summary>
+    private bool HasCorrectInvocationArity(
+        Node node,
+        Node[] args,
+        Signature signature,
+        bool signatureHelpTrailingComma)
+    {
+        CallExpression call = RequireInvocationCallExpression(node);
+        int effectiveParameterCount = GetParameterCount(signature);
+        int effectiveMinimumArguments = GetMinArgumentCount(signature);
+        NodeList argumentList = call.Arguments
+            ?? throw new InvalidOperationException("Call expression has no argument list.");
+        int argCount = signatureHelpTrailingComma ? args.Length + 1 : args.Length;
+        bool callIsIncomplete = argumentList.End() == node.End();
+        int spreadArgIndex = GetSpreadArgumentIndex(args);
+        if (spreadArgIndex >= 0)
+        {
+            return spreadArgIndex >= GetMinArgumentCount(signature) &&
+                (HasEffectiveRestParameter(signature) ||
+                 spreadArgIndex < GetParameterCount(signature));
+        }
+
+        if (!HasEffectiveRestParameter(signature) && argCount > effectiveParameterCount)
+        {
+            return false;
+        }
+
+        if (callIsIncomplete || argCount >= effectiveMinimumArguments)
+        {
+            return true;
+        }
+
+        for (int index = argCount; index < effectiveMinimumArguments; index++)
+        {
+            Type type = GetTypeAtPosition(signature, index);
+            if ((FilterType(type, AcceptsVoid).Flags() & TypeFlags.Never) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Ports upstream <c>getEffectiveCallArguments</c> while retaining CallExpression optional-chain nodes.</summary>
+    private Node[] GetEffectiveInvocationCallArguments(Node node)
+    {
+        _ = RequireInvocationCallExpression(node);
+        Node[] args = NodeAccessors.Arguments(node) ?? [];
+        int spreadIndex = GetSpreadArgumentIndex(args);
+        if (spreadIndex >= 0)
+        {
+            throw new NotSupportedException(
+                "Spread arguments require tuple expansion, iterable typing, and synthetic expressions outside Checker/Invocation.");
+        }
+
+        return args;
+    }
+
     private static CallExpression RequireInvocationCallExpression(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -1448,6 +1804,202 @@ internal partial class Checker
         return call;
     }
 
+    /// <summary>
+    /// Checks a call target. Property and element access intentionally reject
+    /// deprecated-access suggestion analysis in their owning slice; for a call
+    /// target, this method ports the upstream suggestion check and retries the
+    /// access with only the direct deprecation flag temporarily masked.
+    /// </summary>
+    private Type CheckInvocationCalleeExpression(Node callee)
+    {
+        try
+        {
+            return CheckExpression(callee);
+        }
+        catch (NotSupportedException exception) when (
+            (callee.Kind is Kind.PropertyAccessExpression or Kind.ElementAccessExpression) &&
+            (exception.Message.Contains("deprecated property suggestions", StringComparison.Ordinal) ||
+             exception.Message.Contains("uncalled function deprecation reference analysis", StringComparison.Ordinal) ||
+             exception.Message.Contains("deprecated index-signature suggestions", StringComparison.Ordinal) ||
+             exception.Message.Contains("deprecated indexed-access property suggestions", StringComparison.Ordinal)))
+        {
+            Type? result = TryCheckDeprecatedInvocationAccess(callee);
+            if (result is not null)
+            {
+                return result;
+            }
+
+            throw;
+        }
+    }
+
+    private Type? TryCheckDeprecatedInvocationAccess(Node callee)
+    {
+        Node? declarationToMask = null;
+        if (callee.Kind == Kind.PropertyAccessExpression)
+        {
+            PropertyAccessExpression access = NodeCasts.AsPropertyAccessExpression(callee);
+            Node expression = access.Expression
+                ?? throw new InvalidOperationException("Property access expression has no receiver.");
+            Node name = access.Name
+                ?? throw new InvalidOperationException("Property access expression has no name.");
+            Type leftType = CheckInvocationAccessLeftType(access, expression);
+            Type widenedType = IsMethodAccessForCall(access) ? GetWidenedType(leftType) : leftType;
+            Type apparentType = GetApparentType(widenedType);
+            string nameText = NodeAccessors.Text(name);
+            Symbol? prop = GetPropertyOfTypeEx(
+                apparentType,
+                nameText,
+                IsConstEnumObjectType(apparentType),
+                access.Kind == Kind.QualifiedName);
+            if (prop is not null)
+            {
+                Symbol targetSymbol = ResolveAliasWithDeprecationCheck(prop, name);
+                Node[]? targetDeclarations = targetSymbol.Declarations();
+                if (IsDeprecatedSymbol(targetSymbol) &&
+                    IsUncalledFunctionReferenceForInvocation(access, targetSymbol) &&
+                    targetDeclarations is { Length: > 0 })
+                {
+                    _ = AddDeprecatedSuggestion(name, targetDeclarations, nameText);
+                }
+
+                declarationToMask = targetSymbol.ValueDeclaration() ?? prop.ValueDeclaration();
+            }
+            else
+            {
+                IndexInfo? indexInfo = GetApplicableIndexInfoForName(apparentType, nameText);
+                if (indexInfo?.DeclarationData is { } indexDeclaration &&
+                    IsDeprecatedDeclaration(indexDeclaration))
+                {
+                    _ = AddDeprecatedSuggestion(name, [indexDeclaration], nameText);
+                    declarationToMask = indexDeclaration;
+                }
+            }
+        }
+        else if (callee.Kind == Kind.ElementAccessExpression)
+        {
+            ElementAccessExpression access = NodeCasts.AsElementAccessExpression(callee);
+            Node expression = access.Expression
+                ?? throw new InvalidOperationException("Element access expression has no receiver.");
+            Node argument = access.ArgumentExpression
+                ?? throw new InvalidOperationException("Element access expression has no argument.");
+            Type objectType = CheckInvocationAccessLeftType(access, expression);
+            if (IsMethodAccessForCall(access))
+            {
+                objectType = GetWidenedType(objectType);
+            }
+
+            Type indexType = CheckExpression(argument);
+            string propName = GetPropertyNameFromIndex(indexType, access);
+            Type apparentType = GetReducedApparentType(objectType);
+            Symbol? prop = GetPropertyOfType(apparentType, propName);
+            if (prop is not null)
+            {
+                Node[]? propDeclarations = prop.Declarations();
+                if (IsDeprecatedSymbol(prop) &&
+                    IsUncalledFunctionReferenceForInvocation(access, prop) &&
+                    propDeclarations is { Length: > 0 })
+                {
+                    _ = AddDeprecatedSuggestion(argument, propDeclarations, propName);
+                }
+
+                declarationToMask = prop.ValueDeclaration();
+            }
+        }
+
+        if (declarationToMask is null)
+        {
+            return null;
+        }
+
+        NodeFlags savedFlags = declarationToMask.Flags;
+        declarationToMask.Flags = savedFlags & ~NodeFlags.PossiblyContainsDeprecatedTag;
+        try
+        {
+            return CheckExpression(callee);
+        }
+        finally
+        {
+            declarationToMask.Flags = savedFlags;
+        }
+    }
+
+    private Type CheckInvocationAccessLeftType(Node access, Node expression)
+    {
+        if ((access.Flags & NodeFlags.OptionalChain) != 0)
+        {
+            Type expressionType = CheckExpression(expression);
+            Type nonOptionalType = GetOptionalExpressionType(expressionType, expression);
+            return CheckNonNullAccessType(nonOptionalType, expression);
+        }
+
+        return CheckNonNullExpression(expression);
+    }
+
+    /// <summary>Ports upstream <c>isUncalledFunctionReference</c> for call-target accesses.</summary>
+    private bool IsUncalledFunctionReferenceForInvocation(Node node, Symbol symbol)
+    {
+        if ((symbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) == 0)
+        {
+            return true;
+        }
+
+        Node? parent = node.Parent;
+        while (parent is not null && AstTools.IsAccessExpression(parent))
+        {
+            parent = parent.Parent;
+        }
+
+        parent ??= node.Parent;
+        if (parent is not null && IsCallLikeExpressionForIdentifier(parent))
+        {
+            return IsCallOrNewExpressionForIdentifier(parent) &&
+                node.Kind == Kind.Identifier &&
+                HasMatchingArgumentForIdentifier(parent, node);
+        }
+
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null)
+        {
+            return true;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node declaration = declarations[index];
+            if (AstTools.IsFunctionLikeDeclarationKind(declaration.Kind) &&
+                !IsDeprecatedDeclaration(declaration))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Ports upstream <c>checkDeprecatedSignature</c>.</summary>
+    private void CheckDeprecatedSignatureForInvocation(Signature signature, Node node)
+    {
+        if ((signature.FlagsValue & SignatureFlags.IsSignatureCandidateForOverloadFailure) != 0)
+        {
+            return;
+        }
+
+        if (signature.DeclarationValue is { } declaration &&
+            IsDeprecatedDeclaration(declaration))
+        {
+            Node suggestionNode = GetDeprecatedSuggestionNode(node);
+            string name = TryGetPropertyAccessOrIdentifierToStringForInvocation(
+                GetInvokedExpressionForInvocation(node));
+            _ = AddDeprecatedSuggestionWithSignature(
+                suggestionNode,
+                declaration,
+                name,
+                SignatureToStringForInvocation(signature));
+        }
+    }
+
+    /// <summary>Keeps the unported NewExpression deprecated-call branch explicitly bounded.</summary>
     private static void CheckDeprecatedSignatureForInvocation(Signature signature)
     {
         if ((signature.FlagsValue & SignatureFlags.IsSignatureCandidateForOverloadFailure) != 0)
@@ -1460,6 +2012,572 @@ internal partial class Checker
         {
             throw new NotSupportedException(
                 "Deprecated-call suggestions are outside Checker/Invocation.");
+        }
+    }
+
+    /// <summary>Ports upstream <c>addDeprecatedSuggestionWithSignature</c>.</summary>
+    private Diagnostic AddDeprecatedSuggestionWithSignature(
+        Node location,
+        Node declaration,
+        string deprecatedEntity,
+        string signatureString)
+    {
+        Message message = deprecatedEntity.Length != 0
+            ? DiagnosticMessages.TheSignature0Of1IsDeprecated
+            : DiagnosticMessages.X0IsDeprecated;
+        Diagnostic diagnostic = NewDiagnosticForNode(
+            location,
+            message,
+            signatureString,
+            deprecatedEntity);
+        return AddDeprecatedSuggestionWorker([declaration], diagnostic);
+    }
+
+    /// <summary>Ports upstream <c>ast.GetInvokedExpression</c> for call-like suggestion nodes.</summary>
+    private static Node GetInvokedExpressionForInvocation(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.TaggedTemplateExpression:
+                return NodeCasts.AsTaggedTemplateExpression(node).Tag
+                    ?? throw new InvalidOperationException("Tagged template expression has no tag.");
+            case Kind.JsxOpeningElement:
+            case Kind.JsxSelfClosingElement:
+                return NodeAccessors.TagName(node)
+                    ?? throw new InvalidOperationException("JSX opening-like element has no tag name.");
+            case Kind.BinaryExpression:
+                return NodeCasts.AsBinaryExpression(node).Right
+                    ?? throw new InvalidOperationException("Binary expression has no right operand.");
+            case Kind.JsxOpeningFragment:
+                return node;
+            default:
+                return NodeAccessors.Expression(node)
+                    ?? throw new InvalidOperationException("Invoked expression has no callee.");
+        }
+    }
+
+    /// <summary>Ports upstream <c>tryGetPropertyAccessOrIdentifierToString</c>.</summary>
+    private static string TryGetPropertyAccessOrIdentifierToStringForInvocation(Node expr)
+    {
+        switch (expr.Kind)
+        {
+            case Kind.PropertyAccessExpression:
+            {
+                PropertyAccessExpression access = NodeCasts.AsPropertyAccessExpression(expr);
+                string baseString = TryGetPropertyAccessOrIdentifierToStringForInvocation(
+                    access.Expression
+                    ?? throw new InvalidOperationException("Property access expression has no receiver."));
+                if (baseString.Length != 0)
+                {
+                    return baseString + "." + EntityNameToString(
+                        access.Name
+                        ?? throw new InvalidOperationException("Property access expression has no name."));
+                }
+
+                break;
+            }
+            case Kind.ElementAccessExpression:
+            {
+                ElementAccessExpression access = NodeCasts.AsElementAccessExpression(expr);
+                string baseString = TryGetPropertyAccessOrIdentifierToStringForInvocation(
+                    access.Expression
+                    ?? throw new InvalidOperationException("Element access expression has no receiver."));
+                Node argument = access.ArgumentExpression
+                    ?? throw new InvalidOperationException("Element access expression has no argument.");
+                if (baseString.Length != 0 && AstTools.IsPropertyName(argument))
+                {
+                    return baseString + "." + AstTools.GetPropertyNameForPropertyNameNode(argument);
+                }
+
+                break;
+            }
+            case Kind.Identifier:
+                return NodeAccessors.Text(expr);
+            case Kind.JsxNamespacedName:
+                return EntityNameToString(expr);
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>signatureToString</c> using the shared printer and type-node
+    /// builder for the declaration forms needed by deprecated-call suggestions.
+    /// </summary>
+    private string SignatureToStringForInvocation(Signature signature)
+    {
+        var display = new InvocationSignatureDisplay(this);
+        Node declaration = display.CreateCallSignatureNode(signature);
+        EmitTextWriter writer = WriterImpl.NewTextWriter(string.Empty, 0);
+        PrinterImpl printer = PrinterImpl.NewPrinter(
+            new PrinterOptions
+            {
+                RemoveComments = true,
+                OmitTrailingSemicolon = true,
+                NeverAsciiEscape = true,
+            },
+            new PrintHandlers(),
+            display.EmitContext);
+        printer.Write(declaration, null, writer, null);
+        string result = writer.ToString() ?? string.Empty;
+        if (Encoding.UTF8.GetByteCount(result) >= InvocationSignatureMaximumLength)
+        {
+            throw new NotSupportedException(
+                "Deprecated-call signatures that reach the default truncation budget are outside Checker/Invocation.");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Builds synthetic signature and function-type nodes for deprecated-call
+    /// messages, delegating leaf type nodes to the shared TypeDisplay builder.
+    /// </summary>
+    private sealed class InvocationSignatureDisplay
+    {
+        private const NodeBuilderFlags DisplayFlags =
+            NodeBuilderFlags.IgnoreErrors |
+            NodeBuilderFlags.WriteTypeParametersInQualifiedName;
+
+        private readonly Checker _checker;
+        private readonly EmitContext _emitter;
+        private readonly NodeFactory _factory;
+        private readonly TypeDisplayNodeBuilder _typeBuilder;
+        private readonly HashSet<Type> _typeStack = new(ReferenceEqualityComparer.Instance);
+
+        internal InvocationSignatureDisplay(Checker checker)
+        {
+            _checker = checker;
+            _emitter = new EmitContext();
+            _factory = _emitter.Factory;
+            _typeBuilder = new TypeDisplayNodeBuilder(checker, _emitter);
+        }
+
+        internal EmitContext EmitContext => _emitter;
+
+        internal Node CreateCallSignatureNode(Signature signature)
+        {
+            Kind kind = (signature.FlagsValue & SignatureFlags.Construct) != 0
+                ? Kind.ConstructSignature
+                : Kind.CallSignature;
+            return CreateSignatureNode(signature, kind);
+        }
+
+        private Node CreateSignatureNode(Signature signature, Kind kind)
+        {
+            NodeList? typeParameters = CreateTypeParameterList(signature.TypeParameters());
+            NodeList parameters = CreateParameterList(signature);
+            Type returnType = _checker.GetReturnTypeOfSignature(signature);
+            TypePredicate? typePredicate = _checker.GetTypePredicateOfSignature(signature);
+            Node? returnTypeNode = typePredicate is null
+                ? TypeToNode(returnType)
+                : CreateTypePredicateNode(typePredicate);
+            return kind switch
+            {
+                Kind.CallSignature => _factory.NewCallSignatureDeclaration(
+                    typeParameters,
+                    parameters,
+                    returnTypeNode),
+                Kind.ConstructSignature => _factory.NewConstructSignatureDeclaration(
+                    typeParameters,
+                    parameters,
+                    returnTypeNode),
+                Kind.FunctionType => _factory.NewFunctionTypeNode(
+                    typeParameters,
+                    parameters,
+                    returnTypeNode),
+                Kind.ConstructorType => _factory.NewConstructorTypeNode(
+                    null,
+                    typeParameters,
+                    parameters,
+                    returnTypeNode),
+                _ => throw new NotSupportedException(
+                    $"Signature node kind '{kind}' is outside deprecated-call signature display."),
+            };
+        }
+
+        private Node CreateTypePredicateNode(TypePredicate predicate)
+        {
+            bool asserts = predicate.Kind() is
+                TypePredicateKind.AssertsIdentifier or TypePredicateKind.AssertsThis;
+            bool identifier = predicate.Kind() is
+                TypePredicateKind.Identifier or TypePredicateKind.AssertsIdentifier;
+            Node? assertsModifier = asserts ? _factory.NewToken(Kind.AssertsKeyword) : null;
+            Node parameterName;
+            if (identifier)
+            {
+                parameterName = _factory.NewIdentifier(predicate.ParameterName());
+                _emitter.AddEmitFlags(parameterName, EmitFlags.NoAsciiEscaping);
+            }
+            else
+            {
+                parameterName = _factory.NewThisTypeNode();
+            }
+
+            Node? predicateType = predicate.TypeData is { } type ? TypeToNode(type) : null;
+            return _factory.NewTypePredicateNode(assertsModifier, parameterName, predicateType);
+        }
+
+        private NodeList? CreateTypeParameterList(Type[]? typeParameters)
+        {
+            if (typeParameters is not { Length: > 0 })
+            {
+                return null;
+            }
+
+            var nodes = new Node[typeParameters.Length];
+            for (int index = 0; index < typeParameters.Length; index++)
+            {
+                Type typeParameter = typeParameters[index];
+                Symbol symbol = typeParameter.SymbolValue
+                    ?? throw new NotSupportedException(
+                        "Synthetic type-parameter display in a deprecated signature is unsupported.");
+                Node? declaration = AstTools.GetDeclarationOfKind(symbol, Kind.TypeParameter);
+                if (declaration is TypeParameterDeclaration { Modifiers.Nodes: { Length: > 0 } })
+                {
+                    throw new NotSupportedException(
+                        "Modified type parameters in deprecated-call signature display are outside Checker/Invocation.");
+                }
+
+                Node? declarationName = declaration is null ? null : NodeAccessors.Name(declaration);
+                Node name = CreateNameIdentifier(
+                    declarationName,
+                    symbol.Name());
+                Type? constraint = _checker.GetConstraintOfTypeParameter(typeParameter) ??
+                    _checker.GetInvocationTypeParameterConstraint(typeParameter);
+                Node? constraintNode = constraint is null ? null : TypeToNode(constraint);
+                Type? defaultType = _checker.GetDefaultFromTypeParameter(typeParameter);
+                Node? defaultNode = defaultType is null ? null : TypeToNode(defaultType);
+                nodes[index] = _factory.NewTypeParameterDeclaration(
+                    null,
+                    name,
+                    constraintNode,
+                    null,
+                    defaultNode);
+            }
+
+            return _factory.NewNodeList(nodes);
+        }
+
+        private NodeList CreateParameterList(Signature signature)
+        {
+            Symbol[] parameters = signature.ParametersData ?? [];
+            if (SignatureHasRestParameter(signature) &&
+                parameters.Length > 0 &&
+                _checker.GetTypeOfSymbol(parameters[^1]).IsTupleType())
+            {
+                throw new NotSupportedException(
+                    "Tuple rest parameter expansion in deprecated-call signature display is outside Checker/Invocation.");
+            }
+
+            var nodes = new List<Node>(parameters.Length + (signature.ThisParameter() is null ? 0 : 1));
+            if (signature.ThisParameter() is { } thisParameter)
+            {
+                nodes.Add(CreateParameterNode(thisParameter, isThis: true));
+            }
+
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                nodes.Add(CreateParameterNode(parameters[index], isThis: false));
+            }
+
+            return _factory.NewNodeList(nodes.ToArray());
+        }
+
+        private Node CreateParameterNode(
+            Symbol symbol,
+            bool isThis)
+        {
+            Node? declaration = GetParameterDeclaration(symbol);
+            Node? declarationName = declaration is null ? null : NodeAccessors.Name(declaration);
+            Node name = isThis
+                ? CreateNameIdentifier(declarationName, symbol.Name())
+                : CreateParameterNameIdentifier(declarationName, declaration, symbol.Name());
+            bool isRest = !isThis &&
+                ((declaration is not null && IsRestParameter(declaration)) ||
+                 (symbol.CheckFlags() & CheckFlags.RestParameter) != 0);
+            bool isOptional = !isThis &&
+                IsOptionalParameterForSignature(declaration, symbol);
+            Type parameterType = _checker.GetTypeOfSymbol(symbol);
+            Node typeNode = TypeToNode(parameterType);
+            return _factory.NewParameterDeclaration(
+                null,
+                isRest ? _factory.NewToken(Kind.DotDotDotToken) : null,
+                name,
+                isOptional ? _factory.NewToken(Kind.QuestionToken) : null,
+                typeNode,
+                null);
+        }
+
+        private static Node? GetParameterDeclaration(Symbol symbol)
+        {
+            Node? declaration = AstTools.GetDeclarationOfKind(symbol, Kind.Parameter);
+            if (declaration is not null)
+            {
+                return declaration;
+            }
+
+            return symbol.ValueDeclaration() is { Kind: Kind.Parameter } valueDeclaration
+                ? valueDeclaration
+                : null;
+        }
+
+        private bool IsOptionalParameterForSignature(
+            Node? declaration,
+            Symbol symbol)
+        {
+            if ((symbol.CheckFlags() & CheckFlags.OptionalParameter) != 0)
+            {
+                return true;
+            }
+
+            if (declaration is not null)
+            {
+                if (AstTools.IsParameterDeclaration(declaration))
+                {
+                    if (NodeAccessors.QuestionToken(declaration) is { Kind: Kind.QuestionToken })
+                    {
+                        return true;
+                    }
+
+                    if (NodeAccessors.Initializer(declaration) is not null)
+                    {
+                        Node parent = declaration.Parent
+                            ?? throw new InvalidOperationException("Parameter declaration has no parent.");
+                        Signature parentSignature = _checker.GetSignatureFromDeclaration(parent);
+                        int parameterIndex = FindParameterIndex(parent, declaration);
+                        return parameterIndex >= _checker.GetMinArgumentCountEx(
+                            parentSignature,
+                            MinArgumentCountFlags.StrongArityForUntypedJS |
+                            MinArgumentCountFlags.VoidIsNonOptional);
+                    }
+
+                    if (declaration.Parent is { } parentNode &&
+                        BinderTools.GetImmediatelyInvokedFunctionExpression(parentNode) is { } iife)
+                    {
+                        int parameterIndex = FindParameterIndex(parentNode, declaration);
+                        return NodeAccessors.Type(declaration) is null &&
+                            ((ParameterDeclaration)declaration).DotDotDotToken is null &&
+                            parameterIndex >= _checker.GetEffectiveInvocationCallArguments(iife).Length;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static int FindParameterIndex(Node parent, Node parameter)
+        {
+            Node[]? parameters = NodeAccessors.Parameters(parent);
+            if (parameters is null)
+            {
+                return -1;
+            }
+
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                if (ReferenceEquals(parameters[index], parameter))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+
+        private Node CreateParameterNameIdentifier(
+            Node? declarationName,
+            Node? declaration,
+            string symbolName)
+        {
+            if (declaration is null || declarationName is null)
+            {
+                return CreateNameIdentifier(null, symbolName);
+            }
+
+            if (declarationName.Kind is Kind.Identifier)
+            {
+                return CreateNameIdentifier(declarationName, symbolName);
+            }
+
+            if (declarationName.Kind == Kind.QualifiedName)
+            {
+                return CreateNameIdentifier(
+                    NodeCasts.AsQualifiedName(declarationName).Right,
+                    symbolName);
+            }
+
+            throw new NotSupportedException(
+                "Binding-pattern parameters in deprecated-call signature display are outside Checker/Invocation.");
+        }
+
+        private Node CreateNameIdentifier(Node? source, string fallbackName)
+        {
+            string text;
+            if (source is null)
+            {
+                text = fallbackName;
+            }
+            else if (source.Kind == Kind.Identifier &&
+                     source.Pos() >= 0 &&
+                     AstTools.GetSourceFileOfNode(source) is { } sourceFile)
+            {
+                text = BinderTools.GetSourceTextOfNodeFromSourceFile(
+                    sourceFile,
+                    source,
+                    includeTrivia: false);
+            }
+            else
+            {
+                text = NodeAccessors.Text(source);
+            }
+
+            Node identifier = _factory.NewIdentifier(text);
+            _emitter.AddEmitFlags(identifier, EmitFlags.NoAsciiEscaping);
+            return identifier;
+        }
+
+        private Node TypeToNode(Type type)
+        {
+            type = _checker.GetNonDistributedTypeParameterForDisplay(type)
+                ?? throw new InvalidOperationException("Display type unexpectedly resolved to null.");
+            if (!_typeStack.Add(type))
+            {
+                throw new NotSupportedException(
+                    "Recursive types in deprecated-call signature display are outside Checker/Invocation.");
+            }
+
+            try
+            {
+                try
+                {
+                    Node? displayed = _typeBuilder.TypeToTypeNode(
+                        type,
+                        null,
+                        DisplayFlags,
+                        null);
+                    if (displayed is not null)
+                    {
+                        return displayed;
+                    }
+                }
+                catch (NotSupportedException)
+                {
+                    Node? expanded = TryCreateExpandedFunctionTypeNode(type);
+                    if (expanded is not null)
+                    {
+                        return expanded;
+                    }
+
+                    throw;
+                }
+
+                Node? fallback = TryCreateExpandedFunctionTypeNode(type);
+                if (fallback is not null)
+                {
+                    return fallback;
+                }
+
+                throw new NotSupportedException(
+                    "Deprecated-call signature type display encountered an unsupported type.");
+            }
+            finally
+            {
+                _typeStack.Remove(type);
+            }
+        }
+
+        private Node? TryCreateExpandedFunctionTypeNode(Type type)
+        {
+            TypeFlags flags = type.Flags();
+            if ((flags & TypeFlags.Union) != 0)
+            {
+                Type[] constituents = _checker.FormatUnionTypesForDisplay(
+                    type.AsUnionType().TypesData,
+                    expandingEnum: false);
+                if (constituents.Length == 0)
+                {
+                    return null;
+                }
+
+                var nodes = new Node[constituents.Length];
+                for (int index = 0; index < constituents.Length; index++)
+                {
+                    nodes[index] = TypeToNode(constituents[index]);
+                }
+
+                return _factory.NewUnionTypeNode(_factory.NewNodeList(nodes));
+            }
+
+            if ((flags & TypeFlags.Intersection) != 0)
+            {
+                Type[] constituents = type.AsIntersectionType().TypesData ?? [];
+                if (constituents.Length == 0)
+                {
+                    return null;
+                }
+
+                var nodes = new Node[constituents.Length];
+                for (int index = 0; index < constituents.Length; index++)
+                {
+                    nodes[index] = TypeToNode(constituents[index]);
+                }
+
+                return _factory.NewIntersectionTypeNode(_factory.NewNodeList(nodes));
+            }
+
+            if ((flags & TypeFlags.Object) == 0)
+            {
+                return null;
+            }
+
+            StructuredType resolved = _checker.ResolveStructuredTypeMembers(type);
+            Signature[] callSignatures = resolved.CallSignatures() ?? [];
+            Signature[] constructSignatures = resolved.ConstructSignatures() ?? [];
+            Symbol[] properties = resolved.GetProperties() ?? [];
+            IndexInfo[] indexInfos = resolved.GetIndexInfos() ?? [];
+            if (properties.Length != 0 || indexInfos.Length != 0 ||
+                callSignatures.Length + constructSignatures.Length == 0)
+            {
+                return null;
+            }
+
+            if (callSignatures.Length == 1 && constructSignatures.Length == 0)
+            {
+                return CreateSignatureNode(callSignatures[0], Kind.FunctionType);
+            }
+
+            if (constructSignatures.Length == 1 && callSignatures.Length == 0)
+            {
+                if ((constructSignatures[0].FlagsValue & SignatureFlags.Abstract) != 0)
+                {
+                    throw new NotSupportedException(
+                        "Abstract construct signatures in deprecated-call signature display are outside Checker/Invocation.");
+                }
+
+                return CreateSignatureNode(constructSignatures[0], Kind.ConstructorType);
+            }
+
+            var members = new List<Node>(callSignatures.Length + constructSignatures.Length);
+            for (int index = 0; index < callSignatures.Length; index++)
+            {
+                members.Add(CreateSignatureNode(callSignatures[index], Kind.CallSignature));
+            }
+
+            for (int index = 0; index < constructSignatures.Length; index++)
+            {
+                if ((constructSignatures[index].FlagsValue & SignatureFlags.Abstract) != 0)
+                {
+                    throw new NotSupportedException(
+                        "Abstract construct signatures in deprecated-call signature display are outside Checker/Invocation.");
+                }
+
+                members.Add(CreateSignatureNode(constructSignatures[index], Kind.ConstructSignature));
+            }
+
+            Node literal = _factory.NewTypeLiteralNode(_factory.NewNodeList(members.ToArray()));
+            _emitter.SetEmitFlags(literal, EmitFlags.SingleLine);
+            return literal;
         }
     }
 

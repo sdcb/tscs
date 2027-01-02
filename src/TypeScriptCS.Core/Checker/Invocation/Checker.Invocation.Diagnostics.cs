@@ -46,7 +46,7 @@ internal partial class Checker
 
         CallExpression call = RequireInvocationCallExpression(node);
         Node[]? typeArguments = NodeAccessors.TypeArguments(node);
-        Node[] args = GetEffectiveCallArguments(node);
+        Node[] args = GetEffectiveInvocationCallArguments(node);
         bool isSingleNonGenericCandidate =
             candidates.Length == 1 &&
             (candidates[0].TypeParameters()?.Length ?? 0) == 0;
@@ -67,7 +67,7 @@ internal partial class Checker
         {
             Signature candidate = candidates[index];
             if (!HasCorrectTypeArgumentArity(candidate, typeArguments) ||
-                !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+                !HasCorrectInvocationArity(node, args, candidate, signatureHelpTrailingComma))
             {
                 continue;
             }
@@ -92,7 +92,7 @@ internal partial class Checker
             }
 
             if (GetNonArrayRestType(candidate) is not null &&
-                !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                !HasCorrectInvocationArity(node, args, checkCandidate, signatureHelpTrailingComma))
             {
                 candidateForArgumentArityError = checkCandidate;
                 continue;
@@ -116,7 +116,7 @@ internal partial class Checker
                 argCheckMode = CheckMode.Normal;
                 if (inferenceContext is not null)
                 {
-                    Type[] inferredTypeArguments = InferTypeArguments(
+                    Type[] inferredTypeArguments = InferTypeArgumentsForInvocation(
                         node,
                         candidate,
                         args,
@@ -127,7 +127,7 @@ internal partial class Checker
                         inferredTypeArguments,
                         inferenceContext);
                     if (GetNonArrayRestType(candidate) is not null &&
-                        !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                        !HasCorrectInvocationArity(node, args, checkCandidate, signatureHelpTrailingComma))
                     {
                         candidateForArgumentArityError = checkCandidate;
                         continue;

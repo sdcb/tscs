@@ -3,7 +3,8 @@
 // .reference/TypeScript/tsc/internal/ast/diagnostic.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: deterministic real-program oracle hook for checking
-// parsed CallExpression nodes and emitting signature, return-type, and diagnostic data.
+// parsed CallExpression nodes and emitting signature, return-type, error, and
+// suggestion diagnostic data.
 
 package checker
 
@@ -245,5 +246,6 @@ func RunTSCSCheckInvokeOracle(program Program, c *Checker, occurrence int, norma
 	checkInvokeOracleEmitInt(&lines, "call.pos", target.Pos())
 	checkInvokeOracleEmitInt(&lines, "call.end", target.End())
 	checkInvokeOracleEmitDiagnostics(&lines, "diagnostics", c.diagnostics.GetDiagnosticsForFile(file), normalizeRoot)
+	checkInvokeOracleEmitDiagnostics(&lines, "suggestions", c.suggestionDiagnostics.GetDiagnosticsForFile(file), normalizeRoot)
 	return lines
 }

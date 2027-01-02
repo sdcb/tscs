@@ -1,9 +1,10 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: standalone differential verifier for ordinary
-// CallExpression checking, cached signature resolution, return-type identity,
-// and TS2345/TS2554 diagnostics through the real Program and Go checker.
+// Apache-2.0 modifications: standalone differential verifier for ordinary and
+// optional-chain CallExpression checking, cached signature resolution, return-type
+// identity, TS2345/TS2554 diagnostics, and deprecated-call suggestion diagnostics
+// through the real Program and Go checker.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -36,7 +37,8 @@ internal sealed record DifferentialCase(
     string Id,
     string Source,
     int Occurrence,
-    int[] ExpectedCodes);
+    int[] ExpectedCodes,
+    int[]? ExpectedSuggestionCodes = null);
 
 internal static class Program
 {
@@ -560,6 +562,289 @@ internal static class Program
             "declare function f(x: boolean): \"yes\" | \"no\";\nf(true);\n",
             0,
             []),
+        new(
+            "deprecated.directFunction",
+            "/** @deprecated use modern */\ndeclare function legacy(x: number): string;\nlegacy(1);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.utf8",
+            "/** @deprecated */\ndeclare function 旧接口(值: number): string;\n旧接口(1);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.vueGloballyWhitelisted",
+            "/** @deprecated use `isGloballyAllowed` instead */\n" +
+            "declare const isGloballyWhitelisted: (key: string) => boolean;\n" +
+            "declare const key: string;\nisGloballyWhitelisted(key);\n",
+            0,
+            [],
+            [6385]),
+        new(
+            "deprecated.propertyMethod",
+            "declare const api: {\n" +
+            "  /** @deprecated use modern */\n" +
+            "  legacy(value: string): number;\n" +
+            "};\napi.legacy(\"x\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.propertyFunctionValue",
+            "declare const api: {\n" +
+            "  /** @deprecated use modern */\n" +
+            "  legacy: (value: string) => number;\n" +
+            "};\napi.legacy(\"x\");\n",
+            0,
+            [],
+            [6385]),
+        new(
+            "deprecated.elementProperty",
+            "declare const api: {\n" +
+            "  /** @deprecated use modern */\n" +
+            "  legacy: (value: string) => number;\n" +
+            "};\napi[\"legacy\"](\"x\");\n",
+            0,
+            [],
+            [6385]),
+        new(
+            "deprecated.optionalCall",
+            "/** @deprecated use modern */\ndeclare function legacy(x: number): string;\nlegacy?.(1);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.nullableOptionalCall",
+            "/** @deprecated use modern */\ndeclare const legacy: ((x: number) => string) | undefined;\nlegacy?.(1);\n",
+            0,
+            [],
+            [6385]),
+        new(
+            "deprecated.optionalParameter",
+            "/** @deprecated use modern */\ndeclare function legacy(a: string, b?: number): boolean;\nlegacy(\"x\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.honoFactoryMethod",
+            "declare const factory: {\n" +
+            "  /** @deprecated Use defineMiddleware() instead. */\n" +
+            "  createMiddleware(handler: (path: string) => boolean): number;\n" +
+            "};\n" +
+            "declare function handler(path: string): boolean;\n" +
+            "factory.createMiddleware(handler);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "optional.nonNullableDirect",
+            "declare function callback(value: number): string;\ncallback?.(1);\n",
+            0,
+            []),
+        new(
+            "optional.nonNullableMismatch",
+            "declare function callback(value: number): string;\ncallback?.(\"bad\");\n",
+            0,
+            [2345]),
+        new(
+            "optional.nullableDirect",
+            "declare const callback: ((value: number) => string) | undefined;\ncallback?.(1);\n",
+            0,
+            []),
+        new(
+            "optional.nullableMismatch",
+            "declare const callback: ((value: number) => string) | undefined;\ncallback?.(\"bad\");\n",
+            0,
+            [2345]),
+        new(
+            "optional.honoSkip",
+            "interface Options { skip?: (path: string) => boolean; }\n" +
+            "declare const options: Options | undefined;\n" +
+            "declare const path: string;\noptions?.skip?.(path);\n",
+            0,
+            []),
+        new(
+            "optional.honoSkipMismatch",
+            "interface Options { skip?: (path: string) => boolean; }\n" +
+            "declare const options: Options | undefined;\noptions?.skip?.(123);\n",
+            0,
+            [2345]),
+        new(
+            "optional.vueMethod",
+            "declare const value: { toString?: () => string };\nvalue.toString?.();\n",
+            0,
+            []),
+        new(
+            "optional.vueElement",
+            "declare const value: { toString?: () => string };\nvalue[\"toString\"]?.();\n",
+            0,
+            []),
+        new(
+            "optional.honoInnerChain",
+            "declare const res: { body: { cancel(): { catch(cb: (reason?: string) => void): number } } | null };\n" +
+            "declare function onRejected(reason?: string): void;\n" +
+            "res.body?.cancel().catch(onRejected);\n",
+            0,
+            []),
+        new(
+            "optional.thisReceiver",
+            "declare const box: ({ value: number; get(this: { value: number }, x: number): string }) | undefined;\n" +
+            "box?.get(1);\n",
+            0,
+            []),
+        new(
+            "deprecated.genericInferred",
+            "/** @deprecated use modern */\ndeclare function legacy<T extends string>(value: T): T;\nlegacy(\"ok\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.genericExplicit",
+            "/** @deprecated */\ndeclare function legacy<T>(value: T): T;\nlegacy<string>(\"ok\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.defaultParameter",
+            "/** @deprecated */\ndeclare function legacy(name: string = \"world\"): string;\nlegacy();\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.restArray",
+            "/** @deprecated */\ndeclare function legacy(prefix: string, ...values: any[]): number;\nlegacy(\"x\", 1, 2);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.optionalCallback",
+            "/** @deprecated */\ndeclare function legacy(handler?: (path: string) => boolean): number;\nlegacy();\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.thisParameter",
+            "/** @deprecated */\ndeclare function legacy(this: string, value: number): boolean;\nlegacy(1);\n",
+            0,
+            [2684],
+            [6387]),
+        new(
+            "deprecated.predicate",
+            "/** @deprecated */\ndeclare function legacy(value: unknown): value is string;\n" +
+            "legacy(\"ok\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.assertsPredicate",
+            "/** @deprecated */\ndeclare function legacy(value: unknown): asserts value is string;\n" +
+            "const result = legacy(\"ok\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.overloadSelected",
+            "/** @deprecated use next */\ndeclare function pick(value: string): \"old\";\n" +
+            "declare function pick(value: number): \"new\";\npick(\"x\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.methodElement",
+            "declare const api: {\n" +
+            "  /** @deprecated */\n" +
+            "  legacy(value: string): number;\n" +
+            "};\napi[\"legacy\"](\"x\");\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.optionalPropertyFunction",
+            "declare const api: {\n" +
+            "  /** @deprecated */\n" +
+            "  legacy?: (value: number) => string;\n" +
+            "};\napi.legacy?.(1);\n",
+            0,
+            [],
+            [6385]),
+        new(
+            "deprecated.optionalMethod",
+            "declare const api: {\n" +
+            "  /** @deprecated */\n" +
+            "  legacy?(value: number): string;\n" +
+            "};\napi.legacy?.(1);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "deprecated.namespaceFunction",
+            "declare namespace api {\n" +
+            "  /** @deprecated */\n" +
+            "  function legacy(x: number): string;\n" +
+            "}\napi.legacy(1);\n",
+            0,
+            [],
+            [6387]),
+        new(
+            "optional.honoInnerCall",
+            "declare const res: { body: { cancel(): number } | null };\n" +
+            "res.body?.cancel().toFixed(1);\n",
+            0,
+            []),
+        new(
+            "optional.nullableNullUnion",
+            "declare const callback: ((value: number) => string) | null;\ncallback?.(1);\n",
+            0,
+            []),
+        new(
+            "optional.genericInferred",
+            "declare function identity<T>(value: T): T;\nidentity?.(1);\n",
+            0,
+            []),
+        new(
+            "optional.genericExplicit",
+            "declare function identity<T>(value: T): T;\nidentity?.<string>(\"ok\");\n",
+            0,
+            []),
+        new(
+            "optional.genericMethod",
+            "declare const box: ({ identity<T>(value: T): T }) | undefined;\nbox?.identity<string>(\"ok\");\n",
+            0,
+            []),
+        new(
+            "optional.arityTooFew",
+            "declare const callback: ((a: string, b: number) => boolean) | undefined;\ncallback?.(\"x\");\n",
+            0,
+            [2554, 6210]),
+        new(
+            "optional.overloadMismatch",
+            "declare function pick(value: string): \"s\";\n" +
+            "declare function pick(value: number): \"n\";\npick?.(true);\n",
+            0,
+            [2345, 2769, 2770, 2771]),
+        new(
+            "optional.anyCallee",
+            "declare const callback: any;\ncallback?.(1);\n",
+            0,
+            []),
+        new(
+            "optional.unresolvedCallee",
+            "missing?.();\n",
+            0,
+            [2304]),
+        new(
+            "optional.unknownCallee",
+            "declare const value: unknown;\nvalue?.();\n",
+            0,
+            []),
+        new(
+            "optional.argumentPropagation",
+            "declare function take(value: number | undefined): void;\n" +
+            "declare const callback: (() => number) | undefined;\ntake(callback?.());\n",
+            0,
+            []),
     ];
 
     private static string[] RunCSharp(OracleRequest request)
@@ -603,6 +888,7 @@ internal static class Program
         EmitInt(lines, "call.pos", target.Pos());
         EmitInt(lines, "call.end", target.End());
         EmitDiagnostics(lines, "diagnostics", checker.Diagnostics.GetDiagnosticsForFile(file), request.Root);
+        EmitDiagnostics(lines, "suggestions", checker.SuggestionDiagnostics.GetDiagnosticsForFile(file), request.Root);
         return [.. lines];
     }
 
@@ -633,18 +919,31 @@ internal static class Program
 
     private static void VerifyExpectations(DifferentialCase item, string[] lines)
     {
+        VerifyDiagnosticCodes(item, lines, "diagnostics", item.ExpectedCodes);
+        VerifyDiagnosticCodes(item, lines, "suggestions", item.ExpectedSuggestionCodes ?? []);
+    }
+
+    private static void VerifyDiagnosticCodes(
+        DifferentialCase item,
+        string[] lines,
+        string prefix,
+        int[] expected)
+    {
         int[] actualCodes = lines
             .Select(static line => line.Split('\t', 2))
-            .Where(static parts => parts.Length == 2 && parts[0].StartsWith("diagnostics.", StringComparison.Ordinal))
+            .Where(parts => parts.Length == 2 && parts[0].StartsWith(prefix + ".", StringComparison.Ordinal))
             .Where(static parts => parts[0].EndsWith(".code", StringComparison.Ordinal))
+            .Where(parts => prefix != "suggestions" ||
+                (!parts[0].Contains(".chain.", StringComparison.Ordinal) &&
+                 !parts[0].Contains(".related.", StringComparison.Ordinal)))
             .Select(static parts => int.Parse(parts[1], CultureInfo.InvariantCulture))
             .OrderBy(static code => code)
             .ToArray();
-        int[] expectedCodes = [.. item.ExpectedCodes.OrderBy(static code => code)];
+        int[] expectedCodes = [.. expected.OrderBy(static code => code)];
         if (!actualCodes.SequenceEqual(expectedCodes))
         {
             throw new InvalidDataException(
-                $"Case '{item.Id}' produced diagnostic codes [{string.Join(',', actualCodes)}], " +
+                $"Case '{item.Id}' produced {prefix} codes [{string.Join(',', actualCodes)}], " +
                 $"expected [{string.Join(',', expectedCodes)}].");
         }
     }
@@ -666,9 +965,25 @@ internal static class Program
                 "declare let x: number;\nx();\n",
                 "apparent-type"),
             (
-                "optional-call",
-                "declare function f(x: number): void;\nf?.(1);\n",
-                "Optional call"),
+                "optional-non-callable",
+                "declare const value: number | undefined;\nvalue?.();\n",
+                "apparent-type"),
+            (
+                "deprecated-tuple-rest",
+                "/** @deprecated */\ndeclare function legacy(...args: [string, number]): void;\nlegacy(\"x\", 1);\n",
+                "Tuple rest parameter"),
+            (
+                "deprecated-binding-pattern",
+                "/** @deprecated */\ndeclare function legacy({ value }: any): void;\nlegacy(1);\n",
+                "Binding-pattern parameters"),
+            (
+                "deprecated-truncated-signature",
+                "/** @deprecated */\ndeclare function legacy(\n" +
+                "  averyveryverylongparametername01: string, averyveryverylongparametername02: string, " +
+                "averyveryverylongparametername03: string, averyveryverylongparametername04: string\n" +
+                "): string;\n" +
+                "legacy(\"a\", \"b\", \"c\", \"d\");\n",
+                "default truncation budget"),
         ];
 
         int verified = 0;
