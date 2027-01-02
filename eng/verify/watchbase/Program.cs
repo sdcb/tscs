@@ -36,6 +36,7 @@ internal static class Program
 
             CSharpOracle.RunDirectChecks();
             WatchDriverVerifier.Run();
+            await DiskWatchVerifier.RunAsync().ConfigureAwait(false);
 
             Console.WriteLine(
                 $"PASS watchbase: {input.EventCases.Length.ToString(CultureInfo.InvariantCulture)} event cases, " +
@@ -45,7 +46,7 @@ internal static class Program
                 $"{input.ReconcileCases.Length.ToString(CultureInfo.InvariantCulture)} reconcile cases, " +
                 $"{input.MapperCases.Length.ToString(CultureInfo.InvariantCulture)} mapper cases, and " +
                 $"{input.UriPaths.Length.ToString(CultureInfo.InvariantCulture)} URI cases matched Go; " +
-                "real-VFS watch-to-graph cycles matched full rebuilds and direct checks passed.");
+                "real-VFS watch-to-graph cycles and real disk watch sessions matched full rebuilds and direct checks passed.");
             return 0;
         }
         catch (Exception exception)

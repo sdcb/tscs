@@ -22,11 +22,20 @@ overlay view. The upstream tree is never modified. Differential cases cover:
 - `ProgramGraphWatchDriver`: real-VFS watch events routed through the ignore
   filter and event accumulator, configuration mtime/event checks, relevant-file
   filtering, full `ProgramGraph` reconstruction, incremental snapshot transition,
-  and affected-file collection. Real temporary files exercise sequential and
+  affected-file collection, build-info restore, and `tsbuildinfo` persistence.
+  Real temporary files exercise sequential and
   batched edits, non-source and ignored events, new included files, new imports,
   deleted dependencies, overflow rediscovery, include and compiler-option changes,
   invalid-config retention/recovery, and global-scope expansion. Every rebuilt
   graph is compared with an independent full `ProgramGraphLoader` build.
+- `DiskWatchSession`: the Windows `ReadDirectoryChangesW` overlapped-I/O backend,
+  per-directory `EventList` queues, the upstream 50 ms minimum / 500 ms maximum
+  resettable-latch debounce, directory-watch reconciliation, watch-root
+  termination/overflow rescan, and cancellation cleanup. Integration checks use
+  real temporary directories and native file notifications for edits, creation,
+  deletion, configuration changes, directory removal/recreation, and cold restart
+  from persisted build info. A controlled clock verifies debounce coalescing,
+  minimum delay completion, and maximum-wait firing without timing sleeps.
 
 Go map iteration makes the retained original spelling non-unique only for the
 `case-insensitive-ancestor-dedup` desired-directory case. That case requires Go
@@ -47,11 +56,12 @@ directory.
 
 ## Current watch-driver limits
 
-`ProgramGraphWatchDriver` consumes real watch events from a caller-supplied
-source; platform event backends (`ReadDirectoryChangesW`, inotify/fanotify,
-FSEvents, kqueue) and debounce timers remain outside this slice. Relevant events
-currently use the full graph-build branch because the graph stage has no
-single-file `ReuseProgram`/`UpdateProgram` fast path.
+`DiskWatchSession` currently implements the Windows `ReadDirectoryChangesW`
+backend. The Linux inotify/fanotify, macOS FSEvents, and BSD kqueue backends are
+not yet migrated; starting a disk session on a non-Windows host throws the
+upstream unavailable-watcher error. Relevant events currently use the full
+graph-build branch because the graph stage has no single-file
+`ReuseProgram`/`UpdateProgram` fast path.
 
 The graph stage also has no declaration emitter. Without a caller-supplied
 `computeDtsSignature` provider, the driver selects the upstream version fallback
@@ -60,5 +70,6 @@ result, so dependency cycles and reference-only changes cannot miss consumers.
 This can include more transitive dependents than a checker-backed declaration
 signature build. Supplying a signature provider selects the exact
 `AffectedFilesHandler` shape-pruned behavior. Content mappers, project
-references, checker-dependent const-enum alias invalidation, emit, and build-info
-persistence are not yet wired into this driver.
+references, checker-dependent const-enum alias invalidation, and JavaScript /
+declaration emit are not yet wired into this driver. Build-info restore and
+`tsbuildinfo` persistence are wired through `GraphIncrementalBuilder`.

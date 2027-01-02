@@ -11,6 +11,7 @@ using TypeScriptCS.Collections;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
 using TypeScriptCS.Incremental;
+using TypeScriptCS.TsOptions.Config;
 using TypeScriptCS.TsOptions.FileDiscovery;
 using TypeScriptCS.TsOptions.Projects;
 using TypeScriptCS.TsPath;
@@ -58,6 +59,9 @@ internal sealed class ProgramWatchCycleResult
 
     /// <summary>Gets whether this cycle reconstructed the full program graph.</summary>
     internal bool FullRebuild { get; init; }
+
+    /// <summary>Gets the build-info emission result when persistence ran in this cycle.</summary>
+    internal BuildInfoEmitResult? BuildInfoEmit { get; init; }
 }
 
 /// <summary>
@@ -79,6 +83,9 @@ internal sealed class ProgramGraphWatchDriver
     private HashSet<PathKey> seenDirectories = [];
     private bool configHasErrors;
     private int fullBuilds;
+
+    /// <summary>Gets the build-info result produced while initializing the driver, or null when unchanged.</summary>
+    internal BuildInfoEmitResult? InitialBuildInfoEmit { get; }
 
     /// <summary>Loads the initial graph and clears pending emit state as if it had been consumed.</summary>
     /// <param name="configFileName">Rooted path of the project tsconfig file.</param>
@@ -111,12 +118,10 @@ internal sealed class ProgramGraphWatchDriver
                 errors.Length != 0 ? errors[0].ToString() : "The project configuration could not be loaded.");
         }
 
-        program = GraphIncrementalProgram.NewProgram(
-            graph,
-            oldProgram: null,
-            CreateIncrementalHost(CancellationToken.None),
-            hashWithText: false);
+        IncrementalGraphHost host = CreateIncrementalHost(graph, CancellationToken.None);
+        program = GraphIncrementalBuilder.BuildProgram(graph, host, hashWithText: false);
         ClearPendingAffectedFiles(program.Snapshot);
+        InitialBuildInfoEmit = GraphIncrementalBuilder.EmitBuildInfo(program, host);
         UpdateTrackedState(graph);
         fullBuilds = 1;
     }
@@ -129,6 +134,9 @@ internal sealed class ProgramGraphWatchDriver
 
     /// <summary>Gets the active incremental snapshot.</summary>
     internal Snapshot Snapshot => program.Snapshot;
+
+    /// <summary>Gets the filesystem observed and written by the driver.</summary>
+    internal FS FileSystem => fs;
 
     /// <summary>Gets the tsconfig path watched by this driver.</summary>
     internal RootedFilePath ConfigFileName => configFileName;
@@ -163,6 +171,86 @@ internal sealed class ProgramGraphWatchDriver
         {
             pendingEvents.ForceOverflow();
         }
+    }
+
+    /// <summary>Computes recursive and non-recursive directories required for the active program.</summary>
+    internal Dictionary<RootedDirectoryPath, bool> ComputeDesiredWatchDirectories()
+    {
+        ProgramGraph graph = program.Graph;
+        CaseSensitivity caseSensitivity = graph.CaseSensitivity;
+        var desiredDirs = new Dictionary<RootedDirectoryPath, bool>();
+
+        if (graph.CommandLine.WildcardDirectories() is { } wildcardDirectories)
+        {
+            foreach (KeyValuePair<RootedDirectoryPath, bool> wildcard in wildcardDirectories)
+            {
+                RootedDirectoryPath realDir = TsPathUtil.RootedDirectoryPathFromPath(fs.Realpath(wildcard.Key.AsPath()));
+                desiredDirs[realDir] = wildcard.Value;
+            }
+        }
+
+        foreach (RootedFilePath configPath in configFilePaths)
+        {
+            RootedDirectoryPath directory = fs.Realpath(configPath.AsPath()).Directory();
+            if (!desiredDirs.ContainsKey(directory))
+            {
+                desiredDirs[directory] = false;
+            }
+        }
+
+        Dictionary<RootedDirectoryPath, bool> resolvedDirs = WatchDesiredDirs.ResolveDesiredDirs(desiredDirs, fs);
+        var coverage = new DirWatchSet(caseSensitivity);
+        foreach (KeyValuePair<RootedDirectoryPath, bool> resolved in resolvedDirs)
+        {
+            coverage.Set(resolved.Key, resolved.Value);
+        }
+
+        var rootFiles = new HashSet<PathKey>(
+            graph.CommandLine.FileNames().Select(file => caseSensitivity.PathKey(new RootedPath(file.AsString()))));
+        var seenPaths = new Dictionary<PathKey, RootedPath>();
+        void AddSeen(RootedPath path)
+        {
+            PathKey key = caseSensitivity.PathKey(path);
+            seenPaths.TryAdd(key, path);
+        }
+
+        foreach (ProgramGraphNode node in graph.FilesByPath.Values)
+        {
+            AddSeen(new RootedPath(node.FileName.AsString()));
+        }
+
+        foreach (PathKey missing in graph.MissingFiles)
+        {
+            AddSeen(new RootedPath(missing.Value));
+        }
+
+        foreach (RootedFilePath rootFile in graph.CommandLine.FileNames())
+        {
+            AddSeen(new RootedPath(rootFile.AsString()));
+        }
+
+        foreach (RootedFilePath configPath in configFilePaths)
+        {
+            AddSeen(new RootedPath(configPath.AsString()));
+        }
+
+        foreach (KeyValuePair<PathKey, RootedPath> seen in seenPaths)
+        {
+            RootedDirectoryPath directory = seen.Value.Directory();
+            if (coverage.Covered(directory))
+            {
+                continue;
+            }
+
+            if (graph.FilesByPath.ContainsKey(seen.Key) ||
+                rootFiles.Contains(seen.Key) ||
+                WatchPath.CanWatchDirectory(directory))
+            {
+                coverage.Set(directory, false);
+            }
+        }
+
+        return WatchDesiredDirs.ResolveDesiredDirs(coverage.Dirs(), fs);
     }
 
     /// <summary>
@@ -202,21 +290,20 @@ internal sealed class ProgramGraphWatchDriver
             // every relevant event uses the upstream full-build branch while
             // preserving the previous incremental snapshot.
             ParsedProjectCommandLine reloaded = program.Graph.CommandLine.ReloadFileNamesOfParsedCommandLine(fs);
-            ProgramGraph graph = ProgramGraphLoader.Load(reloaded, fs, graphOptions);
+            ProgramGraph graph = ProgramGraphLoader.Load(reloaded, fs, CreateGraphOptions(cancellationToken));
             return ApplyRebuild(graph, configReloaded: false, cancellationToken);
         }
     }
 
     private ProgramWatchCycleResult RebuildFromConfiguration(CancellationToken cancellationToken)
     {
-        (ProgramGraph? graph, Diagnostic[] errors) = ProgramGraphLoader.TryLoadFromConfigFile(
-            configFileName,
-            fs,
-            graphOptions);
+        var parseHost = new DefaultParseConfigHost(fs);
+        (ParsedProjectCommandLine? config, Diagnostic[] errors) =
+            ProjectLoader.GetParsedCommandLineOfConfigFile(configFileName, parseHost);
         Diagnostic[] diagnostics = errors.Length != 0
             ? errors
-            : graph?.CommandLine.GetConfigFileParsingDiagnostics() ?? [];
-        if (graph is null || diagnostics.Length != 0)
+            : config?.GetConfigFileParsingDiagnostics() ?? [];
+        if (config is null || diagnostics.Length != 0)
         {
             configHasErrors = true;
             return new ProgramWatchCycleResult
@@ -228,8 +315,18 @@ internal sealed class ProgramGraphWatchDriver
             };
         }
 
+        ProgramGraph graph = ProgramGraphLoader.Load(config, fs, CreateGraphOptions(cancellationToken));
         return ApplyRebuild(graph, configReloaded: true, cancellationToken);
     }
+
+    private ProgramGraphOptions CreateGraphOptions(CancellationToken cancellationToken)
+        => new()
+        {
+            DefaultLibraryPath = graphOptions.DefaultLibraryPath,
+            TypingsLocation = graphOptions.TypingsLocation,
+            ProjectName = graphOptions.ProjectName,
+            CancellationToken = cancellationToken,
+        };
 
     private ProgramWatchCycleResult ApplyRebuild(
         ProgramGraph graph,
@@ -238,10 +335,11 @@ internal sealed class ProgramGraphWatchDriver
     {
         cancellationToken.ThrowIfCancellationRequested();
         IncrementalGraphProgram oldProgram = program;
-        IncrementalGraphProgram newProgram = GraphIncrementalProgram.NewProgram(
+        IncrementalGraphHost host = CreateIncrementalHost(graph, cancellationToken);
+        IncrementalGraphProgram newProgram = GraphIncrementalBuilder.CreateProgram(
             graph,
             oldProgram,
-            CreateIncrementalHost(cancellationToken),
+            host,
             hashWithText: false);
 
         PathKey[] changedFiles = newProgram.Snapshot.ChangedFilesSet.ToSlice().ToArray();
@@ -261,11 +359,10 @@ internal sealed class ProgramGraphWatchDriver
         // reverse-reference closure so reference-only changes cannot miss
         // consumers.
         HashSet<PathKey> pendingBeforeHandler = newProgram.Snapshot.AffectedFilesPendingEmit.Keys().ToHashSet();
-        AffectedFilesHandler.CollectAllAffectedFiles(
-            graph,
-            newProgram.Snapshot,
-            computeDtsSignature: computeDtsSignature ?? (static _ => string.Empty),
-            cancellationToken: cancellationToken);
+        GraphIncrementalBuilder.CollectAffectedFiles(
+            newProgram,
+            computeDtsSignature ?? (static _ => string.Empty),
+            cancellationToken);
 
         var affectedSet = new HashSet<PathKey>(newProgram.Snapshot.AffectedFilesPendingEmit.Keys());
         affectedSet.UnionWith(pendingBeforeHandler);
@@ -276,6 +373,7 @@ internal sealed class ProgramGraphWatchDriver
 
         PathKey[] affectedFiles = affectedSet.ToArray();
         ClearPendingAffectedFiles(newProgram.Snapshot);
+        BuildInfoEmitResult? buildInfoEmit = GraphIncrementalBuilder.EmitBuildInfo(newProgram, host);
         Array.Sort(changedFiles, static (left, right) => left.CompareTo(right));
         deletedFiles.Sort(static (left, right) => left.CompareTo(right));
         Array.Sort(affectedFiles, static (left, right) => left.CompareTo(right));
@@ -293,13 +391,17 @@ internal sealed class ProgramGraphWatchDriver
             AffectedFiles = affectedFiles,
             ConfigReloaded = configReloaded,
             FullRebuild = true,
+            BuildInfoEmit = buildInfoEmit,
         };
     }
 
-    private IncrementalGraphHost CreateIncrementalHost(CancellationToken cancellationToken)
+    private IncrementalGraphHost CreateIncrementalHost(ProgramGraph graph, CancellationToken cancellationToken)
         => new()
         {
             FileSystem = fs,
+            DefaultLibraryPath = graphOptions.DefaultLibraryPath.Value.Length != 0
+                ? graphOptions.DefaultLibraryPath
+                : graph.DefaultLibraryPath,
             TypingsLocation = graphOptions.TypingsLocation,
             ProjectName = graphOptions.ProjectName,
             CancellationToken = cancellationToken,
