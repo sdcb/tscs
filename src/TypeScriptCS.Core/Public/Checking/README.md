@@ -53,6 +53,9 @@ extensions interpreted as TypeScript). Known non-TypeScript script kinds return
 `Unsupported`; a file extension that selects a different script kind from the
 explicit argument is rejected. `@ts-ignore`, `@ts-expect-error`, `@ts-check`,
 `@ts-nocheck`, and triple-slash file/type/lib references are explicit
-unsupported boundaries. Module imports, exports, ambient declarations, JSDoc
-checking, unreachable-code diagnostics, and unused checking remain explicit
-checker boundaries until their production slices are migrated.
+unsupported boundaries. JSDoc comments on supported source elements are
+checked through the migrated production `Checker/JSDocChecking` slice at the
+upstream `checkSourceElementWorker` position, including inline `@link`,
+`@linkcode`, and `@linkplain` reference resolution. Module imports, exports,
+ambient declarations, unreachable-code diagnostics, and unused checking remain
+explicit checker boundaries until their production slices are migrated.
