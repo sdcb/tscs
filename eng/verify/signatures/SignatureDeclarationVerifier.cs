@@ -404,6 +404,36 @@ internal static class SignatureDeclarationVerifier
                 predicate?.TypeData is not null && (predicate.TypeData.FlagsValue & TypeFlags.Number) != 0);
         }
 
+        // Computed accessor names use the shared computed-property checks after
+        // the checker's primitive types have been initialized.
+        {
+            Checker checker = NewChecker();
+            SourceFile file = ParseAndBind(
+                "declare const key: string; class C { get [key]() { return 1; } }");
+            if (file.Locals is not null)
+            {
+                foreach ((string name, Symbol? symbol) in file.Locals.All())
+                {
+                    if (symbol is not null)
+                    {
+                        checker.Globals.Set(name, symbol);
+                    }
+                }
+            }
+
+            Node declaration = FindFirst(file, Kind.GetAccessor);
+            uint before = checker.SignatureCount;
+            Signature signature = checker.GetSignatureFromDeclaration(declaration);
+            Emit("decl.computedAccessor.sigDelta", checker.SignatureCount - before);
+            Emit("decl.computedAccessor.paramsNil", signature.ParametersData is null);
+            Emit("decl.computedAccessor.typeParamsNil", signature.TypeParameters() is null);
+            Emit("decl.computedAccessor.thisNil", signature.ThisParameter() is null);
+            Emit("decl.computedAccessor.minArg", signature.MinArgumentCountValue);
+            Emit(
+                "decl.computedAccessor.cachedSame",
+                ReferenceEquals(checker.GetSignatureFromDeclaration(declaration), signature));
+        }
+
         return lines;
     }
 
@@ -411,30 +441,34 @@ internal static class SignatureDeclarationVerifier
     {
         int failures = 0;
 
+        Checker NewChecker()
+        {
+            var checker = new Checker
+            {
+                StrictNullChecks = true,
+                ExactOptionalPropertyTypes = false,
+            };
+            checker.InitializePrimitiveTypes();
+            return checker;
+        }
+
         SourceFile jsUnbound = ParseAndBind("function f(a) {}", ScriptKind.JS);
         if (ThrowsNotSupported(() =>
-            new Checker().GetSignatureFromDeclaration(FindFirst(jsUnbound, Kind.FunctionDeclaration))))
+            NewChecker().GetSignatureFromDeclaration(FindFirst(jsUnbound, Kind.FunctionDeclaration))))
         {
             failures++;
         }
 
         SourceFile parameterProperty = ParseAndBind("class C { constructor(public x: number) {} }");
         if (ThrowsNotSupported(() =>
-            new Checker().GetSignatureFromDeclaration(FindFirst(parameterProperty, Kind.Constructor))))
-        {
-            failures++;
-        }
-
-        SourceFile dynamicAccessor = ParseAndBind("declare const key: string; class C { get [key]() { return 1; } }");
-        if (ThrowsNotSupported(() =>
-            new Checker().GetSignatureFromDeclaration(FindFirst(dynamicAccessor, Kind.GetAccessor))))
+            NewChecker().GetSignatureFromDeclaration(FindFirst(parameterProperty, Kind.Constructor))))
         {
             failures++;
         }
 
         SourceFile unbound = Parse("function f(a: string) { return a; }", ScriptKind.TS);
         if (ThrowsNotSupported(() =>
-            new Checker().GetSignatureFromDeclaration(FindFirst(unbound, Kind.FunctionDeclaration))))
+            NewChecker().GetSignatureFromDeclaration(FindFirst(unbound, Kind.FunctionDeclaration))))
         {
             failures++;
         }
@@ -443,7 +477,7 @@ internal static class SignatureDeclarationVerifier
             "function isString(x) { return typeof x === 'string'; }");
         if (ThrowsNotSupported(() =>
         {
-            var checker = new Checker();
+            Checker checker = NewChecker();
             Signature signature = checker.GetSignatureFromDeclaration(
                 FindFirst(unannotatedPredicate, Kind.FunctionDeclaration));
             _ = checker.GetTypePredicateOfSignature(signature);
@@ -452,10 +486,10 @@ internal static class SignatureDeclarationVerifier
             failures++;
         }
 
-        if (failures != 5)
+        if (failures != 4)
         {
             throw new InvalidDataException(
-                $"Expected 5 explicit unsupported signature-declaration branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
+                $"Expected 4 explicit unsupported signature-declaration branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         return failures;

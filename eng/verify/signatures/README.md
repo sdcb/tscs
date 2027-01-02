@@ -30,9 +30,10 @@ rest parameters, array and fixed/optional tuple rest parameters, this-type
 variance, strict function type variance and method exemptions, parameter
 contravariance, return covariance and `void`/`any` short-circuits, bivariant and
 strict callback recursion, type-predicate comparison, and captured diagnostic
-message codes and arguments. Five intentionally unsupported declaration branches
-and three unsupported signature-relation branches are checked for explicit
-`NotSupportedException` failures.
+message codes and arguments. Computed accessor declarations are compared with Go
+after primitive-type initialization. Four intentionally unsupported declaration
+branches and three unsupported signature-relation branches are checked for
+explicit `NotSupportedException` failures.
 
 The Go oracle is built with a temporary `-overlay` file that adds
 `oracle_hook.go` to the upstream `checker` package only in the Go build's
@@ -86,9 +87,10 @@ slices and are intentionally not replaced with local stand-ins:
 - `getSignatureFromDeclaration` consumes real bound AST symbols and TypeNodes
   type-parameter identities. Untyped JavaScript contextual signatures,
   property-flavored parameter `resolveName` (such as parameter properties),
-  late-bindable computed names, and JSDoc full-signature type lookup fail
-  explicitly. Constructors reuse the bound containing class declarations'
-  local type-parameter identities; general `getMergedSymbol` and
+  unbound declarations, and JSDoc full-signature type lookup fail explicitly.
+  Computed declaration names use the shared computed-property checks after
+  primitive-type initialization. Constructors reuse the bound containing class
+  declarations' local type-parameter identities; general `getMergedSymbol` and
   `getDeclaredTypeOfClassOrInterface` construction remain in the Symbols/Types
   slices.
 - The shared `Symbols` `GetReturnTypeOfSignature` now covers pre-resolved
