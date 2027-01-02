@@ -871,6 +871,7 @@ internal static class Program
         Checker checker = program.GetTypeChecker();
         SourceFile main = program.GetSourceFile(nestedDirectory.ResolveFile("main.ts"))
             ?? throw new InvalidDataException("Nested import fixture main.ts was not loaded.");
+        int baseline = checker.Diagnostics.GetDiagnostics().Length;
         try
         {
             _ = checker.CheckImportDeclarations(main);
@@ -879,7 +880,15 @@ internal static class Program
             exception.Message.Contains("on-demand module resolution", StringComparison.Ordinal))
         {
             Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
-            if (diagnostics.Length == 1 && diagnostics[0].Code() == 1232)
+            if (baseline > diagnostics.Length)
+            {
+                baseline = diagnostics.Length;
+            }
+
+            Diagnostic[] added = diagnostics[baseline..];
+            if (added.Length == 1 &&
+                added[0].Code() == 1232 &&
+                ReferenceEquals(added[0].File(), main))
             {
                 return 1;
             }

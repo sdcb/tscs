@@ -465,6 +465,9 @@ internal static class Program
         (CheckerProgram program, CheckerApi checker) = hasImportAttributes
             ? LoadProgramWithManualImportEdges(request, item.Files)
             : LoadProgram(request);
+        // Mirror the Go oracle hook: isolate export-checking diagnostics from
+        // checker-construction global diagnostics before running this slice.
+        checker.Diagnostics = new DiagnosticsCollection();
         SourceFile[] files = program.SourceFiles();
         var linkLines = new List<string>();
         for (int fileIndex = 0; fileIndex < files.Length; fileIndex++)
