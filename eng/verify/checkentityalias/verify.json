@@ -1,0 +1,27 @@
+{
+  "assemblyName": "CheckEntityAliasVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/links.go",
+    "checker/nodebuilderimpl.go",
+    "checker/printer.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "compiler/fileloader.go",
+    "compiler/program.go",
+    "parser/parser.go",
+    "tsoptions/tsconfigparsing.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
