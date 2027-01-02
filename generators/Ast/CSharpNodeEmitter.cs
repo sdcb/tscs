@@ -1044,7 +1044,9 @@ internal static class CSharpNodeEmitter
     {
         if (atomic)
         {
-            text.Append($"    public {type} {name} {{ get; }} = new();\n");
+            string fieldName = "_" + LowerFirst(name);
+            text.Append($"    private {type}? {fieldName};\n");
+            text.Append($"    public {type} {name} => {type}.GetOrCreate(ref {fieldName});\n");
         }
         else if (type == "string")
         {

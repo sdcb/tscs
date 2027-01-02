@@ -44,8 +44,10 @@ internal sealed partial class SourceFile : Node, IDeclarationBase, ILocalsContai
     /// <summary>Gets or sets the end-of-file token.</summary>
     public Node? EndOfFileToken { get; set; }
 
-    /// <summary>Gets the cached subtree facts for this composite node.</summary>
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+
+    /// <summary>Gets the lazily published cached subtree facts for this composite node.</summary>
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
 
     /// <summary>Gets or sets the next enclosing locals container.</summary>
     public Node? NextContainer { get; set; }

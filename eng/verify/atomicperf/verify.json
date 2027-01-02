@@ -1,0 +1,20 @@
+{
+  "assemblyName": "AtomicPerfVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/nodeflags.go",
+    "core/text.go"
+  ],
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/oracle/atomicperf_oracle_test.go"
+  ],
+  "supportsAot": false
+}

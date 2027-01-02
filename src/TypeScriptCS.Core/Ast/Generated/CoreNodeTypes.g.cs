@@ -40,7 +40,8 @@ internal partial class PrivateIdentifier : Node, IPrimaryExpressionBase
 internal partial class QualifiedName : Node, IFlowNodeBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Left { get; set; }
     public Node? Right { get; set; }
 
@@ -71,7 +72,8 @@ internal partial class QualifiedName : Node, IFlowNodeBase, ICompositeBase
 
 internal partial class ComputedPropertyName : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -97,7 +99,8 @@ internal partial class ComputedPropertyName : Node, ICompositeBase
 
 internal partial class Decorator : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -134,7 +137,8 @@ internal partial class EmptyStatement : Node, IStatementBase
 internal partial class IfStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? ThenStatement { get; set; }
     public Node? ElseStatement { get; set; }
@@ -172,7 +176,8 @@ internal partial class DoStatement : Node, IIterationStatementBase, ICompositeBa
 {
     public FlowNode? FlowNode { get; set; }
     public Node? Statement { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -204,7 +209,8 @@ internal partial class WhileStatement : Node, IIterationStatementBase, IComposit
 {
     public FlowNode? FlowNode { get; set; }
     public Node? Statement { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -238,7 +244,8 @@ internal partial class ForStatement : Node, IIterationStatementBase, ILocalsCont
     public Node? Statement { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Initializer { get; set; }
     public Node? Condition { get; set; }
     public Node? Incrementor { get; set; }
@@ -281,7 +288,8 @@ internal partial class ForInOrOfStatement : Node, IStatementBase, ILocalsContain
     public FlowNode? FlowNode { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? AwaitModifier { get; set; }
     public Node? Initializer { get; set; }
     public Node? Expression { get; set; }
@@ -375,7 +383,8 @@ internal partial class ContinueStatement : Node, IStatementBase
 internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -402,7 +411,8 @@ internal partial class ReturnStatement : Node, IStatementBase, ICompositeBase
 internal partial class WithStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? Statement { get; set; }
 
@@ -434,7 +444,8 @@ internal partial class WithStatement : Node, IStatementBase, ICompositeBase
 internal partial class SwitchStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? CaseBlock { get; set; }
 
@@ -467,7 +478,8 @@ internal partial class CaseBlock : Node, ILocalsContainerBase, ICompositeBase
 {
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Clauses { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -502,7 +514,8 @@ internal partial class CaseClause : Node, ICaseOrDefaultClauseBase, ICompositeBa
 {
     public NodeList? Statements { get; set; }
     public FlowNode? FallthroughFlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -541,7 +554,8 @@ internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, IComposit
 {
     public NodeList? Statements { get; set; }
     public FlowNode? FallthroughFlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -574,7 +588,8 @@ internal partial class DefaultClause : Node, ICaseOrDefaultClauseBase, IComposit
 internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -601,7 +616,8 @@ internal partial class ThrowStatement : Node, IStatementBase, ICompositeBase
 internal partial class TryStatement : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? TryBlock { get; set; }
     public Node? CatchClause { get; set; }
     public Node? FinallyBlock { get; set; }
@@ -639,7 +655,8 @@ internal partial class CatchClause : Node, ILocalsContainerBase, ICompositeBase
 {
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? VariableDeclaration { get; set; }
     public Node? Block { get; set; }
 
@@ -740,7 +757,8 @@ internal partial class Block : Node, IStatementBase, ILocalsContainerBase, IComp
     public FlowNode? FlowNode { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Statements { get; set; }
     public bool MultiLine { get; set; }
 
@@ -776,7 +794,8 @@ internal partial class VariableStatement : Node, IStatementBase, IModifiersBase,
 {
     public FlowNode? FlowNode { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? DeclarationList { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -815,7 +834,8 @@ internal partial class VariableDeclaration : Node, IDeclarationBase, IExportable
 {
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public Node? ExclamationToken { get; set; }
     public Node? Type { get; set; }
@@ -856,7 +876,8 @@ internal partial class VariableDeclaration : Node, IDeclarationBase, IExportable
 
 internal partial class VariableDeclarationList : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Declarations { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -889,7 +910,8 @@ internal partial class VariableDeclarationList : Node, ICompositeBase
 
 internal partial class BindingPattern : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Elements { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -924,7 +946,8 @@ internal partial class ParameterDeclaration : Node, IDeclarationBase, IModifiers
 {
     public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? DotDotDotToken { get; set; }
     public Node? Name { get; set; }
     public Node? QuestionToken { get; set; }
@@ -984,7 +1007,8 @@ internal partial class BindingElement : Node, IDeclarationBase, IExportableBase,
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? DotDotDotToken { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }
@@ -1072,7 +1096,8 @@ internal partial class FunctionDeclaration : Node, IStatementBase, IDeclarationB
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public FlowNode? ReturnFlowNode { get; set; }
 
@@ -1154,7 +1179,8 @@ internal partial class ClassDeclaration : Node, IStatementBase, IDeclarationBase
     public ModifierList? Modifiers { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? HeritageClauses { get; set; }
@@ -1232,7 +1258,8 @@ internal partial class ClassExpression : Node, IPrimaryExpressionBase, IDeclarat
     public ModifierList? Modifiers { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public NodeList? TypeParameters { get; set; }
     public NodeList? HeritageClauses { get; set; }
@@ -1305,7 +1332,8 @@ internal partial class ClassExpression : Node, IPrimaryExpressionBase, IDeclarat
 
 internal partial class HeritageClause : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Kind Token { get; set; }
     public NodeList? Types { get; set; }
 
@@ -1486,7 +1514,8 @@ internal partial class EnumMember : Node, IDeclarationBase, INamedMemberBase, IC
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Initializer { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -1520,7 +1549,8 @@ internal partial class EnumDeclaration : Node, IStatementBase, IDeclarationBase,
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public NodeList? Members { get; set; }
 
@@ -1570,7 +1600,8 @@ internal partial class EnumDeclaration : Node, IStatementBase, IDeclarationBase,
 internal partial class ModuleBlock : Node, IStatementBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Statements { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -1625,7 +1656,8 @@ internal partial class ImportDeclaration : Node, IStatementBase, IModifiersBase,
 {
     public FlowNode? FlowNode { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Symbol? Symbol { get; set; }
     public Node? ImportClause { get; set; }
     public Node? ModuleSpecifier { get; set; }
@@ -1733,7 +1765,8 @@ internal partial class NamespaceImport : Node, IDeclarationBase, IExportableBase
 
 internal partial class NamedImports : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Elements { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -1769,7 +1802,8 @@ internal partial class ExportAssignment : Node, IStatementBase, IDeclarationBase
     public FlowNode? FlowNode { get; set; }
     public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public bool IsExportEquals { get; set; }
     public Node? Type { get; set; }
     public Node? Expression { get; set; }
@@ -1877,7 +1911,8 @@ internal partial class NamespaceExport : Node, IDeclarationBase
 
 internal partial class NamedExports : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Elements { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -1912,7 +1947,8 @@ internal partial class ExportSpecifier : Node, IDeclarationBase, IExportableBase
 {
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public bool IsTypeOnly { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }
@@ -2061,7 +2097,8 @@ internal partial class ConstructorDeclaration : Node, IClassElementBase, IDeclar
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public FlowNode? ReturnFlowNode { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -2142,7 +2179,8 @@ internal partial class GetAccessorDeclaration : Node, IAccessorDeclarationBase
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2226,7 +2264,8 @@ internal partial class SetAccessorDeclaration : Node, IAccessorDeclarationBase
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2439,7 +2478,8 @@ internal partial class MethodDeclaration : Node, IClassElementBase, IObjectLiter
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
 
     public override bool ForEachChild(Visitor visitor)
     {
@@ -2574,7 +2614,8 @@ internal partial class PropertyDeclaration : Node, IClassElementBase, IDeclarati
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
 
@@ -2638,7 +2679,8 @@ internal partial class ClassStaticBlockDeclaration : Node, IClassElementBase, ID
     public ModifierList? Modifiers { get; set; }
     public SymbolTable? Locals { get; set; }
     public Node? NextContainer { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Body { get; set; }
     public FlowNode? ReturnFlowNode { get; set; }
 
@@ -2754,7 +2796,8 @@ internal partial class BinaryExpression : Node, IExpressionBase, IDeclarationBas
 {
     public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Left { get; set; }
     public Node? Type { get; set; }
     public Node? OperatorToken { get; set; }
@@ -2900,7 +2943,8 @@ internal partial class ArrowFunction : Node, IExpressionBase, IDeclarationBase, 
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? EqualsGreaterThanToken { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -2983,7 +3027,8 @@ internal partial class FunctionExpression : Node, IPrimaryExpressionBase, IDecla
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public FlowNode? ReturnFlowNode { get; set; }
 
@@ -3119,7 +3164,8 @@ internal partial class SatisfiesExpression : Node, IExpressionBase
 
 internal partial class ConditionalExpression : Node, IExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Condition { get; set; }
     public Node? QuestionToken { get; set; }
     public Node? WhenTrue { get; set; }
@@ -3166,7 +3212,8 @@ internal partial class ConditionalExpression : Node, IExpressionBase, IComposite
 internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public Node? Name { get; set; }
@@ -3203,7 +3250,8 @@ internal partial class PropertyAccessExpression : Node, IMemberExpressionBase, I
 internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IFlowNodeBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public Node? ArgumentExpression { get; set; }
@@ -3240,7 +3288,8 @@ internal partial class ElementAccessExpression : Node, IMemberExpressionBase, IF
 internal partial class CallExpression : Node, ILeftHandSideExpressionBase, IDeclarationBase, ICompositeBase
 {
     public Symbol? Symbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public Node? QuestionDotToken { get; set; }
     public NodeList? TypeArguments { get; set; }
@@ -3295,7 +3344,8 @@ internal partial class CallExpression : Node, ILeftHandSideExpressionBase, IDecl
 
 internal partial class NewExpression : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public NodeList? TypeArguments { get; set; }
     public NodeList? Arguments { get; set; }
@@ -3346,7 +3396,8 @@ internal partial class NewExpression : Node, IPrimaryExpressionBase, ICompositeB
 internal partial class MetaProperty : Node, IPrimaryExpressionBase, IFlowNodeBase, ICompositeBase
 {
     public FlowNode? FlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Kind KeywordToken { get; set; }
     public Node? Name { get; set; }
 
@@ -3423,7 +3474,8 @@ internal partial class SpreadElement : Node, IExpressionBase
 
 internal partial class TemplateExpression : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Head { get; set; }
     public NodeList? TemplateSpans { get; set; }
 
@@ -3491,7 +3543,8 @@ internal partial class TemplateSpan : Node
 
 internal partial class TaggedTemplateExpression : Node, IMemberExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Tag { get; set; }
     public Node? QuestionDotToken { get; set; }
     public NodeList? TypeArguments { get; set; }
@@ -3564,7 +3617,8 @@ internal partial class ParenthesizedExpression : Node, IPrimaryExpressionBase
 
 internal partial class ArrayLiteralExpression : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Elements { get; set; }
     public bool MultiLine { get; set; }
 
@@ -3599,7 +3653,8 @@ internal partial class ArrayLiteralExpression : Node, IPrimaryExpressionBase, IC
 internal partial class ObjectLiteralExpression : Node, IPrimaryExpressionBase, IDeclarationBase, ICompositeBase
 {
     public Symbol? Symbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Properties { get; set; }
     public bool MultiLine { get; set; }
 
@@ -3663,7 +3718,8 @@ internal partial class PropertyAssignment : Node, IObjectLiteralElementBase, IDe
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Type { get; set; }
     public Node? Initializer { get; set; }
 
@@ -3717,7 +3773,8 @@ internal partial class ShorthandPropertyAssignment : Node, IObjectLiteralElement
     public ModifierList? Modifiers { get; set; }
     public Node? Name { get; set; }
     public Node? PostfixToken { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Type { get; set; }
     public Node? EqualsToken { get; set; }
     public Node? ObjectAssignmentInitializer { get; set; }
@@ -4159,7 +4216,8 @@ internal partial class TypeReferenceNode : Node, INodeWithTypeArgumentsBase
 
 internal partial class ExpressionWithTypeArguments : Node, IMemberExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Expression { get; set; }
     public NodeList? TypeArguments { get; set; }
 
@@ -4265,7 +4323,8 @@ internal partial class TypePredicateNode : Node, ITypeNodeBase
 
 internal partial class ImportAttribute : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public Node? Value { get; set; }
 
@@ -4296,7 +4355,8 @@ internal partial class ImportAttribute : Node, ICompositeBase
 
 internal partial class ImportAttributes : Node, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Kind Token { get; set; }
     public NodeList? Attributes { get; set; }
     public bool MultiLine { get; set; }
@@ -4886,7 +4946,8 @@ internal partial class PartiallyEmittedExpression : Node, ILeftHandSideExpressio
 
 internal partial class JsxElement : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? OpeningElement { get; set; }
     public NodeList? Children { get; set; }
     public Node? ClosingElement { get; set; }
@@ -4930,7 +4991,8 @@ internal partial class JsxElement : Node, IPrimaryExpressionBase, ICompositeBase
 internal partial class JsxAttributes : Node, IPrimaryExpressionBase, IDeclarationBase, ICompositeBase
 {
     public Symbol? Symbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public NodeList? Properties { get; set; }
 
     public override bool ForEachChild(Visitor visitor)
@@ -4963,7 +5025,8 @@ internal partial class JsxAttributes : Node, IPrimaryExpressionBase, IDeclaratio
 
 internal partial class JsxNamespacedName : Node, IExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Namespace { get; set; }
     public Node? Name { get; set; }
 
@@ -4994,7 +5057,8 @@ internal partial class JsxNamespacedName : Node, IExpressionBase, ICompositeBase
 
 internal partial class JsxOpeningElement : Node, IExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? TagName { get; set; }
     public NodeList? TypeArguments { get; set; }
     public Node? Attributes { get; set; }
@@ -5037,7 +5101,8 @@ internal partial class JsxOpeningElement : Node, IExpressionBase, ICompositeBase
 
 internal partial class JsxSelfClosingElement : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? TagName { get; set; }
     public NodeList? TypeArguments { get; set; }
     public Node? Attributes { get; set; }
@@ -5080,7 +5145,8 @@ internal partial class JsxSelfClosingElement : Node, IPrimaryExpressionBase, ICo
 
 internal partial class JsxFragment : Node, IPrimaryExpressionBase, ICompositeBase
 {
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? OpeningFragment { get; set; }
     public NodeList? Children { get; set; }
     public Node? ClosingFragment { get; set; }
@@ -5140,7 +5206,8 @@ internal partial class JsxClosingFragment : Node, IExpressionBase
 internal partial class JsxAttribute : Node, IDeclarationBase, ICompositeBase
 {
     public Symbol? Symbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Node? Name { get; set; }
     public Node? Initializer { get; set; }
 
@@ -6393,7 +6460,8 @@ internal partial class ModuleDeclaration : Node, IStatementBase, IDeclarationBas
     public Node? AsteriskToken { get; set; }
     public Node? Body { get; set; }
     public FlowNode? EndFlowNode { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Kind Keyword { get; set; }
     public Node? Name { get; set; }
     public Node? Attributes { get; set; }
@@ -6444,7 +6512,8 @@ internal partial class ImportEqualsDeclaration : Node, IStatementBase, IDeclarat
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public bool IsTypeOnly { get; set; }
     public Node? Name { get; set; }
     public Node? ModuleReference { get; set; }
@@ -6490,7 +6559,8 @@ internal partial class ExportDeclaration : Node, IStatementBase, IDeclarationBas
     public FlowNode? FlowNode { get; set; }
     public Symbol? Symbol { get; set; }
     public ModifierList? Modifiers { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public bool IsTypeOnly { get; set; }
     public Node? ExportClause { get; set; }
     public Node? ModuleSpecifier { get; set; }
@@ -6588,7 +6658,8 @@ internal partial class ImportClause : Node, IDeclarationBase, IExportableBase, I
 {
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public Kind PhaseModifier { get; set; }
     public Node? Name { get; set; }
     public Node? NamedBindings { get; set; }
@@ -6622,7 +6693,8 @@ internal partial class ImportSpecifier : Node, IDeclarationBase, IExportableBase
 {
     public Symbol? Symbol { get; set; }
     public Symbol? LocalSymbol { get; set; }
-    public AtomicUInt32 Facts { get; } = new();
+    private AtomicUInt32? _facts;
+    public AtomicUInt32 Facts => AtomicUInt32.GetOrCreate(ref _facts);
     public bool IsTypeOnly { get; set; }
     public Node? PropertyName { get; set; }
     public Node? Name { get; set; }

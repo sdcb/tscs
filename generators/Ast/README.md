@@ -110,6 +110,12 @@ classes, factories, updaters, clones, and child visitors are emitted into
 `src/TypeScriptCS.Core/Ast/Generated/`; shared accessor/cast dispatch remains
 pending.
 
+Fields mapped from Go `atomic.Uint32` (currently `CompositeBase.facts`) are
+emitted as a nullable backing field and a get-only property backed by
+`AtomicUInt32.GetOrCreate`. First access publishes one zero-initialized cell for
+that node, so parsing allocates no wrapper object while repeated reads and
+racing threads retain the same reference identity.
+
 The emitter consumes schema entries rather than the Go files directly. A node
 class must:
 

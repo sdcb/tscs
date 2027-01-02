@@ -88,7 +88,9 @@ internal abstract partial class Node
     }
 }
 
-// Mirrors sync/atomic.Uint32 used by CompositeBase.facts in the Go AST.
+// Mirrors sync/atomic.Uint32 used by CompositeBase.facts in the Go AST. The
+// atomic value is embedded in Go, while C# nodes publish this reference cell
+// lazily so parsing creates no per-node wrapper until facts are observed.
 internal sealed class AtomicUInt32
 {
     private uint _value;
@@ -113,6 +115,20 @@ internal sealed class AtomicUInt32
                 return newValue;
             }
         }
+    }
+
+    // Publishes one zero-initialized cell for a composite node. Racing first
+    // readers all receive the same winning reference, preserving cell identity.
+    internal static AtomicUInt32 GetOrCreate(ref AtomicUInt32? slot)
+    {
+        AtomicUInt32? existing = Volatile.Read(ref slot);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var created = new AtomicUInt32();
+        return Interlocked.CompareExchange(ref slot, created, null) ?? created;
     }
 }
 
