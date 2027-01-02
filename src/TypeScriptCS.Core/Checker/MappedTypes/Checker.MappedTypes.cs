@@ -71,7 +71,7 @@ internal partial class Checker
 
         if (mapped.NameTypeData is null)
         {
-            Type nameType = GetTypeFromMappedTypeAwareNode(mapped.Declaration.NameType);
+            Type nameType = GetTypeFromTypeNode(mapped.Declaration.NameType);
             mapped.NameTypeData = InstantiateMappedSliceType(nameType, mapped.Mapper);
         }
 
@@ -86,7 +86,7 @@ internal partial class Checker
         {
             if (mapped.Declaration?.Type is not null)
             {
-                Type template = GetTypeFromMappedTypeAwareNode(mapped.Declaration.Type);
+                Type template = GetTypeFromTypeNode(mapped.Declaration.Type);
                 template = AddOptionalityEx(
                     template,
                     isProperty: true,
@@ -936,6 +936,22 @@ internal partial class Checker
             return GetIndexType(target);
         }
 
+        if ((flags & TypeFlags.IndexedAccess) != 0)
+        {
+            IndexedAccessType indexed = type.AsIndexedAccessType();
+            TypeAlias? indexedAlias = InstantiateTypeAlias(type.AliasValue, mapper);
+            Type objectType = InstantiateMappedSliceType(indexed.ObjectTypeData, mapper)
+                ?? throw new InvalidOperationException("Indexed-access object type mapped to null.");
+            Type indexType = InstantiateMappedSliceType(indexed.IndexTypeData, mapper)
+                ?? throw new InvalidOperationException("Indexed-access index type mapped to null.");
+            return GetIndexedAccessTypeEx(
+                objectType,
+                indexType,
+                indexed.AccessFlags,
+                accessNode: null,
+                indexedAlias);
+        }
+
         if ((flags & TypeFlags.Object) != 0 &&
             (type.ObjectFlags() & ObjectFlags.Mapped) != 0)
         {
@@ -1044,7 +1060,7 @@ internal partial class Checker
             Node? declaration = GetMappedSliceConstraintDeclaration(typeParameter);
             if (declaration is not null)
             {
-                constraint = GetTypeFromMappedTypeAwareNode(declaration);
+                constraint = GetTypeFromTypeNode(declaration);
                 if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
                 {
                     constraint = declaration.Parent?.Parent?.Kind == Kind.MappedType
@@ -1078,51 +1094,6 @@ internal partial class Checker
         }
 
         return null;
-    }
-
-    private Type GetTypeFromMappedTypeAwareNode(Node node)
-    {
-        if (node.Kind == Kind.TypeOperator &&
-            NodeCasts.AsTypeOperatorNode(node).Operator == Kind.KeyOfKeyword)
-        {
-            return GetTypeFromKeyOfTypeOperatorNode(node);
-        }
-
-        Node? parent = node.Parent;
-        if (parent is MappedTypeNode mappedNode &&
-            mappedNode.NameType is null &&
-            ReferenceEquals(mappedNode.Type, node))
-        {
-            Type raw = GetTypeFromTypeNodeWorker(node);
-            if ((raw.Flags() & TypeFlags.TypeParameter) != 0)
-            {
-                Type mappedType = GetTypeFromMappedTypeNode(mappedNode);
-                if (ReferenceEquals(GetTypeParameterFromMappedType(mappedType), GetActualTypeVariable(raw)))
-                {
-                    Type? typeVariable = GetHomomorphicTypeVariable(mappedType);
-                    if (typeVariable is not null)
-                    {
-                        Type? constraint = GetMappedTypeParameterConstraint(typeVariable);
-                        if (constraint is not null &&
-                            EveryMappedSliceType(constraint, IsArrayOrTupleType))
-                        {
-                            Type domain = GetUnionType(
-                            [
-                                RequireInitializedType(NumberType, nameof(NumberType)),
-                                NumericStringType ??= GetTemplateLiteralType(
-                                    [string.Empty, string.Empty],
-                                    [RequireInitializedType(NumberType, nameof(NumberType))]),
-                            ]);
-                            return GetSubstitutionType(raw, domain);
-                        }
-                    }
-                }
-            }
-
-            return raw;
-        }
-
-        return GetTypeFromTypeNode(node);
     }
 
     private Type GetApparentTypeForMappedTypes(Type type) =>

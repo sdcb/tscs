@@ -93,14 +93,29 @@ internal static class Program
             "type Partial<T> = { [P in keyof T]?: P };",
             "Source"),
         Instantiate(
+            "instantiate.partial-indexed",
+            "type Source = { readonly a: string; b?: number; c: boolean }; " +
+            "type PartialIndexed<T> = { [P in keyof T]?: T[P] };",
+            "Source"),
+        Instantiate(
             "instantiate.readonly",
             "type Source = { a: string; readonly b?: number }; " +
             "type Readonly<T> = { readonly [P in keyof T]: P };",
             "Source"),
         Instantiate(
+            "instantiate.readonly-indexed",
+            "type Source = { a: string; readonly b?: number }; " +
+            "type ReadonlyIndexed<T> = { readonly [P in keyof T]: T[P] };",
+            "Source"),
+        Instantiate(
             "instantiate.mutable-required",
             "type Source = { readonly a?: string; b: number }; " +
             "type MutableRequired<T> = { -readonly [P in keyof T]-?: P };",
+            "Source"),
+        Instantiate(
+            "instantiate.mutable-required-indexed",
+            "type Source = { readonly a?: string; b: number }; " +
+            "type MutableRequiredIndexed<T> = { -readonly [P in keyof T]-?: T[P] };",
             "Source"),
         Instantiate(
             "instantiate.rename",
@@ -116,6 +131,11 @@ internal static class Program
             "instantiate.readonly-index",
             "type Source = { [key: string]: boolean; fixed: number }; " +
             "type Readonly<T> = { readonly [P in keyof T]: P };",
+            "Source"),
+        Instantiate(
+            "instantiate.readonly-index-signature",
+            "type Source = { [key: string]: boolean; fixed: number }; " +
+            "type ReadonlyIndexed<T> = { readonly [P in keyof T]: T[P] };",
             "Source"),
         Instantiate(
             "instantiate.array",
@@ -181,8 +201,8 @@ internal static class Program
         SourceFile file = ParseAndBind(request.Source);
         Node mappedNode = FindFirstNode(file, Kind.MappedType);
         Checker checker = NewChecker();
-        CheckerType first = checker.GetTypeFromMappedTypeNode(mappedNode);
-        CheckerType second = checker.GetTypeFromMappedTypeNode(mappedNode);
+        CheckerType first = checker.GetTypeFromTypeNode(mappedNode);
+        CheckerType second = checker.GetTypeFromTypeNode(mappedNode);
         Emit(lines, "resolve.nodeIdentity", ReferenceEquals(first, second));
         Emit(lines, "resolve.span", mappedNode.Pos().ToString(CultureInfo.InvariantCulture) + "-" +
             mappedNode.End().ToString(CultureInfo.InvariantCulture));
@@ -197,7 +217,7 @@ internal static class Program
         SourceFile file = ParseAndBind(request.Source);
         Node mappedNode = FindFirstNode(file, Kind.MappedType);
         Checker checker = NewChecker();
-        CheckerType mapped = checker.GetTypeFromMappedTypeNode(mappedNode);
+        CheckerType mapped = checker.GetTypeFromTypeNode(mappedNode);
         CheckerType[] targets = request.TargetAlias
             .Split('+')
             .Select(target => ResolveTarget(checker, file, target))
@@ -450,6 +470,20 @@ internal static class Program
                 IndexType index = type.AsIndexType();
                 shape = "index[" + ((uint)index.IndexFlags).ToString(CultureInfo.InvariantCulture) + "](" +
                     DescribeType(index.TargetData, checker, depth + 1) + ")";
+            }
+        }
+        else if ((flags & TypeFlags.IndexedAccess) != 0)
+        {
+            if (depth >= 4)
+            {
+                shape = "<depth>";
+            }
+            else
+            {
+                IndexedAccessType indexed = type.AsIndexedAccessType();
+                shape = "indexed[" + ((uint)indexed.AccessFlags).ToString(CultureInfo.InvariantCulture) + "](" +
+                    DescribeType(indexed.ObjectTypeData, checker, depth + 1) + "," +
+                    DescribeType(indexed.IndexTypeData, checker, depth + 1) + ")";
             }
         }
         else if ((flags & TypeFlags.Conditional) != 0)

@@ -103,6 +103,7 @@ func mappedOracleNewChecker(file *ast.SourceFile) *Checker {
 	c.errorTypes = make(map[CacheHashKey]*Type)
 	c.moduleSymbols = make(map[*ast.Node]*ast.Symbol)
 	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
 	c.patternForType = make(map[*Type]*ast.Node)
 	c.contextFreeTypes = make(map[*ast.Node]*Type)
 
@@ -310,6 +311,15 @@ func mappedOracleDescribeType(t *Type, c *Checker, depth int) string {
 			shape = "index[" + strconv.FormatUint(uint64(index.indexFlags), 10) + "](" +
 				mappedOracleDescribeType(index.target, c, depth+1) + ")"
 		}
+	case flags&TypeFlagsIndexedAccess != 0:
+		if depth >= 4 {
+			shape = "<depth>"
+		} else {
+			indexed := t.AsIndexedAccessType()
+			shape = "indexed[" + strconv.FormatUint(uint64(indexed.accessFlags), 10) + "](" +
+				mappedOracleDescribeType(indexed.objectType, c, depth+1) + "," +
+				mappedOracleDescribeType(indexed.indexType, c, depth+1) + ")"
+		}
 	case flags&TypeFlagsConditional != 0:
 		shape = "conditional:" + strconv.FormatUint(uint64(t.objectFlags), 10)
 	case c.isArrayType(t):
@@ -444,8 +454,8 @@ func mappedOracleExecuteResolve(request mappedOracleRequest, lines *[]string) {
 	file := mappedOracleParseAndBind(request.Source)
 	mappedNode := mappedOracleFindFirst(file.AsNode(), ast.KindMappedType)
 	c := mappedOracleNewChecker(file)
-	first := c.getTypeFromMappedTypeNode(mappedNode)
-	second := c.getTypeFromMappedTypeNode(mappedNode)
+	first := c.getTypeFromTypeNode(mappedNode)
+	second := c.getTypeFromTypeNode(mappedNode)
 	mappedOracleEmit(lines, "resolve.nodeIdentity", mappedOracleBool(first == second))
 	mappedOracleEmit(lines, "resolve.span", strconv.Itoa(mappedNode.Pos())+"-"+strconv.Itoa(mappedNode.End()))
 	mappedOracleEmitState(lines, "resolve", c, first)
@@ -458,7 +468,7 @@ func mappedOracleExecuteInstantiate(request mappedOracleRequest, lines *[]string
 	file := mappedOracleParseAndBind(request.Source)
 	mappedNode := mappedOracleFindFirst(file.AsNode(), ast.KindMappedType)
 	c := mappedOracleNewChecker(file)
-	mapped := c.getTypeFromMappedTypeNode(mappedNode)
+	mapped := c.getTypeFromTypeNode(mappedNode)
 	targetParts := strings.Split(request.TargetAlias, "+")
 	targets := make([]*Type, len(targetParts))
 	for index, part := range targetParts {

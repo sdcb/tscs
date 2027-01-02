@@ -38,6 +38,10 @@ strict and loose null checking retain literal value and allocation-order checks.
 Tuple construction and normalization are reused from the production
 `Checker/Types/TupleTypes.cs` slice, including variadic tuple elements.
 
+Mapped-type coverage dispatches a bound `MappedType` node through the top-level
+`GetTypeFromTypeNode` switch and verifies the mapped object flags, constraint,
+and repeated node identity through the shared `Checker/MappedTypes` entry.
+
 Object and signature coverage includes empty, property, readonly, callable,
 multi-call, indexed, nested, and alias-hosted type literals; generic, nested,
 `this`-parameter, concrete, and abstract function/constructor type nodes; and
@@ -66,8 +70,8 @@ globals or standard library. No replacement standard-library `Array` or
 `ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
 explicitly until the real global array targets are initialized by the checker
 program slice. Deferred bound-alias `TypeReference` creation, template literal
-types, mapped types, and conditional inference contexts also fail explicitly
-with `NotSupportedException`. Nested named
+types, and conditional inference contexts also fail explicitly with
+`NotSupportedException`. Nested named
 references in composite nodes such as unions now reach the same shared
 TypeReference path. Structured variadic normalization cases owned by
 `TupleTypes` retain that slice's explicit failures. Lazy signature return-type

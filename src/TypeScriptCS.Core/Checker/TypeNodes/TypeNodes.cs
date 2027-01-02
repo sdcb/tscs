@@ -44,7 +44,8 @@ internal partial class Checker
     /// Resolves a real parsed type node to its checker type for the supported
     /// primitive, literal, union, intersection, parenthesized, operator,
     /// optional, nullable, predicate, array/tuple, and local type-parameter
-    /// reference, type-literal, function-type, and constructor-type families.
+    /// reference, indexed-access, mapped, type-literal, function-type, and
+    /// constructor-type families.
     /// </summary>
     internal Type GetTypeFromTypeNode(Node node)
     {
@@ -109,6 +110,8 @@ internal partial class Checker
                 return GetTypeFromTypeOperatorNode(node);
             case Kind.IndexedAccessType:
                 return GetTypeFromIndexedAccessTypeNode(node);
+            case Kind.MappedType:
+                return GetTypeFromMappedTypeNode(node);
             case Kind.ConditionalType:
                 return GetTypeFromConditionalTypeNode(node);
             case Kind.InferType:
@@ -517,8 +520,29 @@ internal partial class Checker
                      NodeCasts.AsMappedTypeNode(parent).NameType is null &&
                      ReferenceEquals(current, NodeAccessors.Type(parent)))
             {
-                throw new NotSupportedException(
-                    "Mapped-type conditional flow constraints require the mapped-type slice.");
+                Type mappedType = GetTypeFromTypeNode(parent);
+                if (ReferenceEquals(
+                    GetTypeParameterFromMappedType(mappedType),
+                    GetActualTypeVariable(type)))
+                {
+                    Type? typeVariable = GetHomomorphicTypeVariable(mappedType);
+                    if (typeVariable is not null)
+                    {
+                        Type? constraint = GetMappedTypeParameterConstraint(typeVariable);
+                        if (constraint is not null &&
+                            EveryMappedSliceType(constraint, IsArrayOrTupleType))
+                        {
+                            Type numberType = RequireInitializedType(
+                                NumberType,
+                                nameof(NumberType));
+                            Type numericStringType = NumericStringType ??=
+                                GetTemplateLiteralType(
+                                    [string.Empty, string.Empty],
+                                    [numberType]);
+                            constraints.Add(GetUnionType([numberType, numericStringType]));
+                        }
+                    }
+                }
             }
         }
 

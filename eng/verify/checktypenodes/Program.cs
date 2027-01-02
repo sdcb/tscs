@@ -1039,7 +1039,6 @@ internal static class Program
             ("type T = string[];", "ArrayType"),
             ("type T = [...string[]];", "ArrayType"),
             ("type T = `a${string}`;", "TemplateLiteralType"),
-            ("type T = { [K in \"a\"]: number };", "MappedType"),
         ];
 
         foreach ((string source, string expectedToken) in cases)
@@ -1109,6 +1108,20 @@ internal static class Program
         if (!ReferenceEquals(tupleDirect, tupleAttached))
         {
             throw new InvalidDataException("TryGetTypeFromTypeNode did not preserve the tuple type identity.");
+        }
+
+        SourceFile mappedFile = ParseAndBindSource("type T = { [K in \"a\"]: number };");
+        Node mappedNode = SelectTypeNode(mappedFile, NodeSelector.Root);
+        var mappedChecker = new Checker { StrictNullChecks = true };
+        mappedChecker.InitializePrimitiveTypes();
+        CheckerType mappedDirect = mappedChecker.GetTypeFromTypeNode(mappedNode);
+        CheckerType mappedConstraint = mappedChecker.GetConstraintTypeFromMappedType(mappedDirect);
+        if ((mappedDirect.ObjectFlags() & ObjectFlags.Mapped) == 0 ||
+            !ReferenceEquals(mappedDirect, mappedChecker.GetTypeFromTypeNode(mappedNode)) ||
+            (mappedConstraint.Flags() & TypeFlags.StringLiteral) == 0 ||
+            Checker.GetStringLiteralValue(mappedConstraint) != "a")
+        {
+            throw new InvalidDataException("TypeNodes did not delegate mapped types through the mapped-type slice.");
         }
 
         return cases.Length + boundCases.Length;

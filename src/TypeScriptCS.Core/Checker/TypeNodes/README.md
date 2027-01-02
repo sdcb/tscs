@@ -10,6 +10,11 @@ uses a checker-local cache keyed by canonical declaring symbol identity.
 shared `Checker/IndexedAccess` entry points, preserving their node-link cache
 and type identity.
 
+`MappedType` nodes delegate to `Checker/MappedTypes`. The conditional-flow
+wrapper applies the mapped-type template constraint for array- and tuple-
+constrained homomorphic parameters, matching the upstream substitution without
+keeping a second node resolver in the mapped-types slice.
+
 `GetTypeFromTypeNode` owns node-kind dispatch and conditional-flow wrapping.
 Named `TypeReference`, `ExpressionWithTypeArguments`, and `TypeQuery` nodes call
 the single shared implementations in `Checker/Symbols`, so locally bound type
@@ -31,6 +36,6 @@ Unique symbol types preserve upstream allocation order and naming: an eligible
 const variable, readonly property signature, or static readonly property gets
 one cached `UniqueESSymbol` type named with the internal symbol prefix, declaring
 symbol name, and 64-bit symbol ID; other uses return the shared `symbol` type
-or `error` type exactly where the Go checker does. Mapped types, template
-literal types, and inference-context conditional evaluation remain explicit
-boundaries owned by their respective slices.
+or `error` type exactly where the Go checker does. Template literal types and
+inference-context conditional evaluation remain explicit boundaries owned by
+their respective slices.
