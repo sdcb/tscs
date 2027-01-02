@@ -10,9 +10,11 @@
 // getDeclaredTypeOfEnumMember).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports explicit type-alias and interface declared
-// types, named type-reference resolution, generic eager instantiation, and
-// typeof variable references to TypeScriptCS. This file is the single named-type
-// implementation shared by Checker/Symbols and Checker/TypeNodes.
+// types, class declared types with this-type parameters, interface heritage
+// this-type analysis, outer type-parameter collection, named type-reference
+// resolution, generic eager instantiation, and typeof variable references to
+// TypeScriptCS. This file is the single named-type implementation shared by
+// Checker/Symbols and Checker/TypeNodes.
 
 using System;
 using System.Collections.Generic;
@@ -114,12 +116,7 @@ internal partial class Checker
 
     private Type GetTypeFromClassOrInterfaceReference(Node node, Symbol symbol)
     {
-        if ((symbol.Flags() & SymbolFlags.Class) != 0)
-        {
-            throw UnsupportedSymbolFeature("class declared type construction");
-        }
-
-        Type declaredType = GetDeclaredTypeOfClassOrInterface(symbol);
+        Type declaredType = GetDeclaredTypeOfClassOrInterface(GetMergedSymbol(symbol) ?? symbol);
         InterfaceType interfaceType = declaredType.AsInterfaceType()!;
         Type[]? typeParameters = interfaceType.LocalTypeParameters();
         if (typeParameters is { Length: > 0 })
@@ -387,24 +384,26 @@ internal partial class Checker
         DeclaredTypeLinks links = DeclaredTypeLinks.Get(symbol);
         if (links.DeclaredType is null)
         {
-            if ((symbol.Flags() & SymbolFlags.Class) != 0)
-            {
-                throw UnsupportedSymbolFeature("class declared type construction");
-            }
-
-            Type type = NewObjectType(ObjectFlags.Interface, symbol);
+            ObjectFlags kind = (symbol.Flags() & SymbolFlags.Class) != 0
+                ? ObjectFlags.Class
+                : ObjectFlags.Interface;
+            Type type = NewObjectType(kind, symbol);
             links.DeclaredType = type;
             Type[]? outerTypeParameters = GetOuterTypeParametersOfClassOrInterface(symbol);
             Type[]? typeParameters = AppendLocalTypeParametersOfClassOrInterfaceOrTypeAlias(
                 outerTypeParameters,
                 symbol);
-            if (typeParameters is not null || !IsThislessInterface(symbol))
+            // A class or interface is generic if it has type parameters or a "this" type.
+            // Classes always receive a "this" type; interfaces receive one only when
+            // isThislessInterface cannot prove the declaration free of "this" references.
+            if (typeParameters is not null || kind == ObjectFlags.Class || !IsThislessInterface(symbol))
             {
                 type.ObjectFlagsValue |= ObjectFlags.Reference;
                 InterfaceType interfaceType = type.AsInterfaceType()!;
                 Type thisType = NewTypeParameter(symbol);
                 thisType.AsTypeParameter().IsThisTypeData = true;
                 thisType.AsTypeParameter().Constraint = type;
+                interfaceType.ThisTypeData = thisType;
                 var allTypeParameters = new List<Type>();
                 if (typeParameters is not null)
                 {
@@ -432,9 +431,10 @@ internal partial class Checker
 
     private static Node GetClassOrInterfaceLikeDeclaration(Symbol symbol)
     {
-        if ((symbol.Flags() & SymbolFlags.Function) != 0)
+        if ((symbol.Flags() & (SymbolFlags.Class | SymbolFlags.Function)) != 0)
         {
-            throw UnsupportedSymbolFeature("function-symbol outer type parameters");
+            return symbol.ValueDeclaration()
+                ?? throw new InvalidOperationException("Class or function symbol has no value declaration.");
         }
 
         Node[]? declarations = symbol.Declarations();
@@ -446,20 +446,22 @@ internal partial class Checker
                 {
                     return declarations[index];
                 }
+
+                if (AstApi.IsVariableDeclaration(declarations[index]) &&
+                    NodeAccessors.Initializer(declarations[index]) is { } initializer &&
+                    (AstApi.IsFunctionExpression(initializer) || AstApi.IsArrowFunction(initializer)))
+                {
+                    return declarations[index];
+                }
             }
         }
 
-        throw new InvalidOperationException("Interface symbol has no interface declaration.");
+        throw new InvalidOperationException("Class or interface symbol has no declaration.");
     }
 
-    private Type[]? GetOuterTypeParameters(Node node, bool includeThisTypes)
+    private Type[]? GetOuterTypeParameters(Node? node, bool includeThisTypes)
     {
-        if (includeThisTypes)
-        {
-            throw UnsupportedSymbolFeature("outer this-type parameter collection");
-        }
-
-        for (Node? current = node.Parent; current is not null; current = current.Parent)
+        for (Node? current = node?.Parent; current is not null; current = current.Parent)
         {
             switch (current.Kind)
             {
@@ -479,16 +481,79 @@ internal partial class Checker
                 case Kind.JSTypeAliasDeclaration:
                 case Kind.MappedType:
                 case Kind.ConditionalType:
-                    if (NodeAccessors.TypeParameters(current) is { Length: > 0 })
+                {
+                    Type[]? outerTypeParameters = GetOuterTypeParameters(current, includeThisTypes);
+                    if ((current.Kind is Kind.FunctionExpression or Kind.ArrowFunction ||
+                         AstApi.IsObjectLiteralMethod(current)) &&
+                        IsContextSensitive(current))
                     {
-                        throw UnsupportedSymbolFeature("outer type parameters of nested generic declarations");
+                        throw UnsupportedSymbolFeature("context-sensitive outer type parameters");
                     }
 
+                    if (current.Kind == Kind.MappedType)
+                    {
+                        Node? typeParameter = NodeCasts.AsMappedTypeNode(current).TypeParameter;
+                        Symbol? typeParameterSymbol = typeParameter is null
+                            ? null
+                            : NodeAccessors.DeclarationData(typeParameter)?.Symbol;
+                        if (typeParameterSymbol is null)
+                        {
+                            throw new InvalidOperationException("Mapped type has no type parameter symbol.");
+                        }
+
+                        return AppendOuterTypeParameter(
+                            outerTypeParameters,
+                            GetDeclaredTypeOfTypeParameter(typeParameterSymbol));
+                    }
+
+                    if (current.Kind == Kind.ConditionalType)
+                    {
+                        throw UnsupportedSymbolFeature("conditional-type infer outer type parameters");
+                    }
+
+                    List<Type>? outerAndOwn = outerTypeParameters is null
+                        ? null
+                        : new List<Type>(outerTypeParameters);
+                    outerAndOwn = AppendTypeParameters(
+                        outerAndOwn,
+                        NodeAccessors.TypeParameters(current));
+                    Type? thisType = null;
+                    if (includeThisTypes &&
+                        current.Kind is Kind.ClassDeclaration or Kind.ClassExpression or Kind.InterfaceDeclaration &&
+                        NodeAccessors.DeclarationData(current)?.Symbol is { } declarationSymbol)
+                    {
+                        thisType = GetDeclaredTypeOfClassOrInterface(declarationSymbol)
+                            .AsInterfaceType()?.ThisTypeData;
+                    }
+
+                    if (thisType is not null)
+                    {
+                        outerAndOwn ??= new List<Type>();
+                        outerAndOwn.Add(thisType);
+                    }
+
+                    return outerAndOwn?.ToArray();
+                }
+
+                default:
                     break;
             }
         }
 
         return null;
+    }
+
+    private static Type[] AppendOuterTypeParameter(Type[]? outerTypeParameters, Type typeParameter)
+    {
+        if (outerTypeParameters is null || outerTypeParameters.Length == 0)
+        {
+            return [typeParameter];
+        }
+
+        var result = new Type[outerTypeParameters.Length + 1];
+        Array.Copy(outerTypeParameters, result, outerTypeParameters.Length);
+        result[^1] = typeParameter;
+        return result;
     }
 
     private Type[]? GetLocalTypeParametersOfClassOrInterfaceOrTypeAlias(Symbol symbol)
@@ -625,15 +690,47 @@ internal partial class Checker
                     return false;
                 }
 
-                InterfaceDeclaration interfaceDeclaration = (InterfaceDeclaration)declaration;
-                if (interfaceDeclaration.HeritageClauses?.Nodes is { Length: > 0 })
+                foreach (Node heritageElement in GetExtendsHeritageClauseElements(declaration))
                 {
-                    throw UnsupportedSymbolFeature("interface heritage this-type analysis");
+                    Node? name = GetHeritageClauseElementName(heritageElement);
+                    if (name is null ||
+                        (!AstApi.IsEntityName(name) && !AstApi.IsEntityNameExpression(name)))
+                    {
+                        continue;
+                    }
+
+                    Symbol? baseSymbol = ResolveEntityName(
+                        name,
+                        SymbolFlags.Type,
+                        ignoreErrors: true,
+                        dontResolveAlias: false,
+                        location: null);
+                    if (baseSymbol is null ||
+                        (baseSymbol.Flags() & SymbolFlags.Interface) == 0 ||
+                        GetDeclaredTypeOfClassOrInterface(baseSymbol).AsInterfaceType()?.ThisTypeData is not null)
+                    {
+                        return false;
+                    }
                 }
             }
         }
 
         return true;
+    }
+
+    private static Node? GetHeritageClauseElementName(Node node)
+    {
+        if (AstApi.IsTypeReferenceNode(node))
+        {
+            return NodeCasts.AsTypeReferenceNode(node).TypeName;
+        }
+
+        if (AstApi.IsExpressionWithTypeArguments(node))
+        {
+            return NodeCasts.AsExpressionWithTypeArguments(node).Expression;
+        }
+
+        return null;
     }
 
     private Type GetTypeFromTypeQueryNode(Node node)

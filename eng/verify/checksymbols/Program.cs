@@ -86,6 +86,7 @@ internal static class Program
             int namedTypeChecks = VerifyNamedTypeResolution();
             int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
             int moduleEnumChecks = VerifyModuleAndEnumResolution();
+            int classInterfaceChecks = VerifyClassAndInterfaceDeclarations();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -95,7 +96,8 @@ internal static class Program
                 $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks and " +
                 $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks and " +
                 $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks and " +
-                $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks passed.");
+                $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks and " +
+                $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -179,6 +181,17 @@ internal static class Program
         new("typeof.exported", "export let x: string; let y: typeof x;", NodeSelector.LastVariable),
         new("typeof.local", "function f() { let x: number; let y: typeof x; }", NodeSelector.LastVariable),
         new("typeof.selfCircular", "let x: typeof x;", NodeSelector.Variable),
+        new("class.reference", "class C {} let v: C;", NodeSelector.Variable),
+        new("class.generic", "class Box<T> {} let v: Box<string>;", NodeSelector.Variable),
+        new("class.notGenericArgs", "class C {} let v: C<string>;", NodeSelector.Variable),
+        new("class.extends", "class B {} class D extends B {} let v: D;", NodeSelector.Variable),
+        new("class.outerTypeParameter", "function f<T>() { class Inner {} let v: Inner; }", NodeSelector.LastVariable),
+        new("interface.heritageBasic", "interface B { x: string; } interface D extends B { y: number; } let v: D;", NodeSelector.Variable),
+        new("interface.heritageThis", "interface B { clone(): this; } interface D extends B {} let v: D;", NodeSelector.Variable),
+        new("interface.heritageMultiple", "interface A {} interface B {} interface D extends A, B {} let v: D;", NodeSelector.Variable),
+        new("interface.genericHeritage", "interface A<T> { x: T; } interface B extends A<string> {} let v: B;", NodeSelector.Variable),
+        new("interface.heritageQualified", "namespace N { export interface B {} } interface D extends N.B {} let v: D;", NodeSelector.Variable),
+        new("named.qualifiedMissing", "let x: Missing.Inner;", NodeSelector.Variable),
     ];
 
     private static List<CheckerConfig> Configs() =>
@@ -974,14 +987,11 @@ internal static class Program
     {
         (string Source, NodeSelector Selector, string ExpectedToken)[] cases =
         [
-            ("let x: Missing.Inner;", NodeSelector.Variable, "qualified entity-name resolution"),
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
             ("interface G<T> {} let x: G;", NodeSelector.Variable, "generic interface type-argument diagnostics"),
             ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
             ("type G<T = string> = T; let x: G;", NodeSelector.Variable, "Default or omitted generic type-argument filling"),
             ("type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable, "nested type-alias instantiation alias propagation"),
-            ("class C {} let x: C;", NodeSelector.Variable, "class declared type construction"),
-            ("interface B {} interface D extends B {} let x: D;", NodeSelector.Variable, "interface heritage this-type analysis"),
             ("let a: string; let b: typeof a.member;", NodeSelector.LastVariable, "qualified type-query expression checking"),
             ("let x;", NodeSelector.Variable, "unannotated declaration type inference"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
@@ -1725,6 +1735,165 @@ internal static class Program
         }
 
         return 6;
+    }
+
+    private static int VerifyClassAndInterfaceDeclarations()
+    {
+        // Class declared type always carries a this type and the Class object flag.
+        SourceFile classFile = ParseAndBind("class C {} let v: C;");
+        Node classDeclaration = SelectDeclaration(classFile, NodeSelector.Class);
+        Symbol classSymbol = RequireSymbol(classDeclaration, "C");
+        Checker classChecker = NewChecker(Configs()[0], classFile);
+        CheckerType classDeclared = classChecker.GetDeclaredTypeOfSymbol(classSymbol);
+        InterfaceType classInterface = classDeclared.AsInterfaceType()
+            ?? throw new InvalidDataException("Class declared type is not an interface type.");
+        List<Node> classVariables = SelectDeclarations(classFile, Kind.VariableDeclaration);
+        CheckerType classReference = classChecker.GetTypeOfSymbol(
+            RequireSymbol(classVariables[0], "C variable"));
+        if (classDeclared.Kind() != TypeKind.Interface ||
+            (classDeclared.ObjectFlags() & (ObjectFlags.Class | ObjectFlags.Reference)) !=
+                (ObjectFlags.Class | ObjectFlags.Reference) ||
+            classInterface.ThisTypeData is null ||
+            classInterface.AllTypeParameters is not { Length: 1 } ||
+            classInterface.OuterTypeParameterCount != 0 ||
+            (classInterface.LocalTypeParameters()?.Length ?? 0) != 0 ||
+            (classInterface.ResolvedTypeArguments?.Length ?? 0) != 0 ||
+            !ReferenceEquals(classInterface.TargetData, classDeclared) ||
+            !ReferenceEquals(classReference, classDeclared) ||
+            !ReferenceEquals(classChecker.GetDeclaredTypeOfSymbol(classSymbol), classDeclared) ||
+            (classChecker.GetDiagnosticsForFile(classFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Class declared type did not preserve its this type, identity, and reference cache.");
+        }
+
+        // Generic class reference with exact arguments targets the declared class type.
+        SourceFile genericClassFile = ParseAndBind("class Box<T> {} let v: Box<string>;");
+        Node genericClassDeclaration = SelectDeclaration(genericClassFile, NodeSelector.Class);
+        Symbol genericClassSymbol = RequireSymbol(genericClassDeclaration, "Box");
+        List<Node> genericClassVariables = SelectDeclarations(genericClassFile, Kind.VariableDeclaration);
+        Checker genericClassChecker = NewChecker(Configs()[0], genericClassFile);
+        CheckerType genericClassDeclared = genericClassChecker.GetDeclaredTypeOfSymbol(genericClassSymbol);
+        CheckerType genericClassReference = genericClassChecker.GetTypeOfSymbol(
+            RequireSymbol(genericClassVariables[0], "Box variable"));
+        InterfaceType genericDeclaredInterface = genericClassDeclared.AsInterfaceType()
+            ?? throw new InvalidDataException("Generic class declared type is not an interface type.");
+        if (genericClassReference.Kind() != TypeKind.TypeReference ||
+            (genericClassReference.ObjectFlags() & (ObjectFlags.Reference | ObjectFlags.FromTypeNode)) !=
+                (ObjectFlags.Reference | ObjectFlags.FromTypeNode) ||
+            !ReferenceEquals(genericClassReference.AsTypeReference()!.TargetData, genericClassDeclared) ||
+            genericClassReference.AsTypeReference()!.ResolvedTypeArguments is not { Length: 1 } classArguments ||
+            !ReferenceEquals(classArguments[0], genericClassChecker.StringType) ||
+            genericDeclaredInterface.AllTypeParameters is not { Length: 2 } ||
+            (genericDeclaredInterface.LocalTypeParameters()?.Length ?? 0) != 1 ||
+            genericDeclaredInterface.ThisTypeData is null ||
+            (genericClassChecker.GetDiagnosticsForFile(genericClassFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Generic class reference did not instantiate the declared class type as upstream.");
+        }
+
+        // Type arguments on a non-generic class produce TS2315 and cache the error type.
+        SourceFile invalidClassFile = ParseAndBind("class C {} let v: C<string>;");
+        Node invalidClassVariable = SelectDeclaration(invalidClassFile, NodeSelector.Variable);
+        Symbol invalidClassVariableSymbol = RequireSymbol(invalidClassVariable, "invalid class variable");
+        Checker invalidClassChecker = NewChecker(Configs()[0], invalidClassFile);
+        CheckerType invalidClassType = invalidClassChecker.GetTypeOfSymbol(invalidClassVariableSymbol);
+        Diagnostic[] invalidClassDiagnostics = invalidClassChecker.GetDiagnosticsForFile(invalidClassFile) ?? [];
+        _ = invalidClassChecker.GetTypeOfSymbol(invalidClassVariableSymbol);
+        if (!ReferenceEquals(invalidClassType, invalidClassChecker.ErrorType) ||
+            invalidClassDiagnostics.Length != 1 ||
+            invalidClassDiagnostics[0].Code() != 2315 ||
+            (invalidClassChecker.GetDiagnosticsForFile(invalidClassFile)?.Length ?? 0) != 1)
+        {
+            throw new InvalidDataException(
+                "Non-generic class reference did not emit one deduplicated TS2315 diagnostic.");
+        }
+
+        // Thisless interface heritage stays thisless and uses the shared declared-type cache.
+        SourceFile heritageFile = ParseAndBind(
+            "interface A {} interface B {} interface D extends A, B {} let v: D;");
+        Node heritageDeclaration = SelectDeclaration(heritageFile, NodeSelector.LastInterface);
+        Symbol heritageSymbol = RequireSymbol(heritageDeclaration, "D");
+        Checker heritageChecker = NewChecker(Configs()[0], heritageFile);
+        CheckerType heritageType = heritageChecker.GetDeclaredTypeOfSymbol(heritageSymbol);
+        InterfaceType heritageInterface = heritageType.AsInterfaceType()
+            ?? throw new InvalidDataException("Interface heritage declared type is not an interface type.");
+        if (heritageType.ObjectFlags() != ObjectFlags.Interface ||
+            heritageInterface.ThisTypeData is not null ||
+            heritageInterface.AllTypeParameters is not null ||
+            heritageInterface.OuterTypeParameterCount != 0 ||
+            !ReferenceEquals(heritageChecker.GetDeclaredTypeOfSymbol(heritageSymbol), heritageType) ||
+            (heritageChecker.GetDiagnosticsForFile(heritageFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Thisless interface heritage unexpectedly allocated a this type or changed flags.");
+        }
+
+        // Interface heritage propagates this-type presence from base declarations.
+        SourceFile thisHeritageFile = ParseAndBind(
+            "interface B { clone(): this; } interface D extends B {} let v: D;");
+        Node baseDeclaration = SelectDeclaration(thisHeritageFile, NodeSelector.Interface);
+        Node derivedDeclaration = SelectDeclaration(thisHeritageFile, NodeSelector.LastInterface);
+        Symbol baseSymbol = RequireSymbol(baseDeclaration, "B");
+        Symbol derivedSymbol = RequireSymbol(derivedDeclaration, "D");
+        Checker thisHeritageChecker = NewChecker(Configs()[0], thisHeritageFile);
+        CheckerType baseType = thisHeritageChecker.GetDeclaredTypeOfSymbol(baseSymbol);
+        CheckerType derivedType = thisHeritageChecker.GetDeclaredTypeOfSymbol(derivedSymbol);
+        InterfaceType derivedInterface = derivedType.AsInterfaceType()
+            ?? throw new InvalidDataException("Derived interface declared type is not an interface type.");
+        if (baseType.AsInterfaceType()?.ThisTypeData is null ||
+            derivedInterface.ThisTypeData is null ||
+            (derivedType.ObjectFlags() & (ObjectFlags.Interface | ObjectFlags.Reference)) !=
+                (ObjectFlags.Interface | ObjectFlags.Reference) ||
+            derivedInterface.AllTypeParameters is not { Length: 1 } ||
+            derivedInterface.OuterTypeParameterCount != 0 ||
+            !ReferenceEquals(derivedInterface.TargetData, derivedType) ||
+            (thisHeritageChecker.GetDiagnosticsForFile(thisHeritageFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Interface heritage did not propagate this-type presence from its base.");
+        }
+
+        // Qualified interface heritage participates in this-type analysis through shared name resolution.
+        SourceFile qualifiedFile = ParseAndBind(
+            "namespace N { export interface B {} } interface D extends N.B {} let v: D;");
+        Node qualifiedDeclaration = SelectDeclaration(qualifiedFile, NodeSelector.LastInterface);
+        Symbol qualifiedSymbol = RequireSymbol(qualifiedDeclaration, "D");
+        Checker qualifiedChecker = NewChecker(Configs()[0], qualifiedFile);
+        CheckerType qualifiedType = qualifiedChecker.GetDeclaredTypeOfSymbol(qualifiedSymbol);
+        if (qualifiedType.ObjectFlags() != ObjectFlags.Interface ||
+            qualifiedType.AsInterfaceType()?.ThisTypeData is not null ||
+            (qualifiedChecker.GetDiagnosticsForFile(qualifiedFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Qualified interface heritage did not resolve through shared entity-name resolution.");
+        }
+
+        // Nested class in a generic function captures the outer type parameter before this.
+        SourceFile outerFile = ParseAndBind(
+            "function f<T>() { class Inner {} let v: Inner; }");
+        Node innerDeclaration = SelectDeclaration(outerFile, NodeSelector.Class);
+        Symbol innerSymbol = RequireSymbol(innerDeclaration, "Inner");
+        List<Node> outerVariables = SelectDeclarations(outerFile, Kind.VariableDeclaration);
+        Checker outerChecker = NewChecker(Configs()[0], outerFile);
+        CheckerType innerDeclared = outerChecker.GetDeclaredTypeOfSymbol(innerSymbol);
+        CheckerType innerReference = outerChecker.GetTypeOfSymbol(
+            RequireSymbol(outerVariables[0], "inner variable"));
+        InterfaceType innerInterface = innerDeclared.AsInterfaceType()
+            ?? throw new InvalidDataException("Nested class declared type is not an interface type.");
+        if (!ReferenceEquals(innerReference, innerDeclared) ||
+            innerInterface.OuterTypeParameterCount != 1 ||
+            innerInterface.AllTypeParameters is not { Length: 2 } ||
+            (innerInterface.AllTypeParameters[0].Flags() & TypeFlags.TypeParameter) == 0 ||
+            innerInterface.ThisTypeData is null ||
+            (outerChecker.GetDiagnosticsForFile(outerFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Nested class did not capture the outer type parameter and this type in upstream order.");
+        }
+
+        return 7;
     }
 
     private static string ResolveUpstreamInternal(string[] args)

@@ -17,7 +17,10 @@ parameter and return types, simple identifier `typeof` queries, missing names,
 diagnostic deduplication, numeric/string/mixed enums, namespace and ambient
 modules, shorthand ambient modules, merged enum/namespace and
 function/namespace symbols, and multi-file script declaration merging with
-cross-file export tables. Diagnostic code, category, UTF-8 byte range, key,
+cross-file export tables, class declared types and references (including
+generic references, outer type parameters, and non-generic argument
+diagnostics), and interface heritage this-type analysis across simple,
+multiple, generic, `this`-bearing, and qualified base interfaces. Diagnostic code, category, UTF-8 byte range, key,
 and rendered English text are compared with the pinned Go checker. Warm-cache
 observations call the shared `GetTypeFromTypeNode` entry directly, so the
 verifier covers the integrated `Checker/TypeNodes`, `Checker/Symbols`, and
@@ -28,6 +31,9 @@ for return-type body inference without caching a partial signature result.
 Module/enum checks cover enum index info, nested exports, ambient-module any
 types, and merged declaration export tables without duplicating the shared
 member, enum, module, or Program merge implementations.
+Class/interface declaration checks verify this-type allocation and identity,
+generic reference targets, outer type-parameter ordering, qualified heritage
+resolution, and deduplicated TS2315 diagnostics.
 
 Run it from the repository root:
 

@@ -17,7 +17,7 @@ selection rules.
 Named resolution supports same-file lexical scopes, global script symbols,
 external-module local symbols and exports, explicit non-generic type aliases,
 forward alias chains, eager generic alias instantiations, non-generic and eager
-generic interface references, and simple identifier `typeof` queries. It reuses
+generic class/interface references, and simple identifier `typeof` queries. It reuses
 the existing type-node, value-symbol, and symbol-node link stores, and adds the
 declared-type and type-alias instantiation caches from upstream. Program-owned
 checkers receive the canonical `Globals` table from `Checker.NewChecker` and
@@ -37,8 +37,17 @@ links plus the shared readonly numeric index info; modules reuse
 `Checker/Program`, and ambient-module selection. Module export tables in merged
 function/interface/namespace symbols use the same member/export link cache.
 Numeric and string enum members return their fresh literal declared types, and
-enum `typeof` indexing uses the upstream number-to-string index rule. Classes
-and late-bound computed/assignment export names fail explicitly.
+enum `typeof` indexing uses the upstream number-to-string index rule. Class
+declared types always carry a `this` type parameter, while class value-symbol
+object types and late-bound computed/assignment export names still fail
+explicitly.
+
+Interface declaration-type construction ports `isThislessInterface`: extends
+clauses are resolved through the shared entity-name pipeline, base interface
+declared types are created and inspected for `this` type presence, and the
+derived interface receives a `this` type only when a base is not provably
+thisless. Class and interface declared types cache their outer type parameters
+and recursively collected outer generic declarations in upstream order.
 
 Interfaces are inspected through the existing ObjectTypes member resolver and
 signature declaration path. Declared interface types expose ordered properties,
@@ -63,10 +72,10 @@ as transient unresolved `TypeAlias` symbols exactly as upstream, and declared
 type/type-alias caches remain the only symbol-to-type state owned here.
 
 Inference without an annotation, accessors, import/export aliases, mapped
-symbols, classes, interface heritage analysis, qualified and
-namespace names, generic arity diagnostic formatting, omitted default type
-arguments, control-flow/narrowing, JSDoc, and specialized diagnostics remain in
-their owning checker slices. Encountering one of those paths throws
+symbols, class value-symbol object types, class/interface base-type member
+resolution in `Checker/ObjectTypes`, generic arity diagnostic formatting,
+omitted default type arguments, control-flow/narrowing, JSDoc, and specialized
+diagnostics remain in their owning checker slices. Encountering one of those paths throws
 `NotSupportedException` with the missing upstream feature name. Composite type
 nodes such as unions continue to be owned by `Checker/TypeNodes`, and their
 named child references delegate back to this shared TypeReference path. Bound

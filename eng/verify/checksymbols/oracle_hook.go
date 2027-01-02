@@ -101,6 +101,17 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"typeof.exported", "export let x: string; let y: typeof x;", "lastVariable"},
 	{"typeof.local", "function f() { let x: number; let y: typeof x; }", "lastVariable"},
 	{"typeof.selfCircular", "let x: typeof x;", "variable"},
+	{"class.reference", "class C {} let v: C;", "variable"},
+	{"class.generic", "class Box<T> {} let v: Box<string>;", "variable"},
+	{"class.notGenericArgs", "class C {} let v: C<string>;", "variable"},
+	{"class.extends", "class B {} class D extends B {} let v: D;", "variable"},
+	{"class.outerTypeParameter", "function f<T>() { class Inner {} let v: Inner; }", "lastVariable"},
+	{"interface.heritageBasic", "interface B { x: string; } interface D extends B { y: number; } let v: D;", "variable"},
+	{"interface.heritageThis", "interface B { clone(): this; } interface D extends B {} let v: D;", "variable"},
+	{"interface.heritageMultiple", "interface A {} interface B {} interface D extends A, B {} let v: D;", "variable"},
+	{"interface.genericHeritage", "interface A<T> { x: T; } interface B extends A<string> {} let v: B;", "variable"},
+	{"interface.heritageQualified", "namespace N { export interface B {} } interface D extends N.B {} let v: D;", "variable"},
+	{"named.qualifiedMissing", "let x: Missing.Inner;", "variable"},
 }
 
 var symbolOracleConfigs = []symbolOracleConfig{
