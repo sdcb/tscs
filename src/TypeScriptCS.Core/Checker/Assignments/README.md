@@ -17,25 +17,23 @@ formatter.
 
 ## Integration entry points
 
-The existing `Checker/Expressions/CheckerDiagnostics.cs` file owns method names
-that this slice cannot redeclare in the same partial class. Callers in the
-binary-expression slice can integrate these methods without changing their already
-computed operand types:
+`Checker/Expressions/CommonExpressions.cs` routes production assignment checking
+through this slice while preserving Go's `checkBinaryLikeExpression` order:
 
-- `CheckAssignmentOperatorEx(left, operator, right, leftType, rightType)` ports
-  `checkAssignmentOperator` and can replace the placeholder assignability branch.
-- `CheckAssignmentReferenceExpression(expression, invalidMessage, optionalMessage)`
-  ports `checkReferenceExpression`.
-- `CheckAssignmentBinaryExpression(node, checkMode)` and
-  `CheckAssignmentBinaryLikeExpression(left, operatorToken, right, checkMode, errorNode)`
-  are complete standalone entries for assignment binary expressions.
-- `CheckAssignmentPostfixUnaryExpression(node)`,
-  `CheckAssignmentPrefixUnaryExpression(node)`, and
-  `CheckAssignmentUpdateExpression(node)` port the `++`/`--` paths.
+- every assignment-operator branch in `CheckBinaryLikeExpression` calls
+  `CheckAssignmentOperatorEx(left, operator, right, leftType, rightType)`, which
+  ports `checkAssignmentOperator` and reuses the shared relation elaboration.
+- `CheckPostfixUnaryExpression` delegates to `CheckAssignmentPostfixUnaryExpression(node)`.
+- `Checker/Expressions/CheckerDiagnostics.cs` routes `CheckReferenceExpression` to
+  `CheckAssignmentReferenceExpression(expression, invalidMessage, optionalMessage)`, so
+  the prefix and postfix update paths share the Go reference validation.
+- destructuring assignments remain an explicit `NotSupportedException` boundary before
+  operand checking.
 
-The preferred integration is to route assignment operators and update expressions
-from `CheckExpressionWorker` to these standalone entries while the operator-diagnostic
-slice continues to own general binary operators.
+`CheckAssignmentBinaryExpression(node, checkMode)` and
+`CheckAssignmentBinaryLikeExpression(left, operatorToken, right, checkMode, errorNode)`
+remain standalone entries for the differential verifier. `CheckAssignmentPrefixUnaryExpression`
+and `CheckAssignmentUpdateExpression` expose the remaining direct update entry points.
 
 ## Explicit boundaries
 
@@ -45,8 +43,11 @@ slice continues to own general binary operators.
   and throw `NotSupportedException` before type checking causes a fabricated result.
 - Compound property-access writes and exact-optional property head diagnostics throw
   until the property checker supplies write types and mismatch helpers.
-- Mixed number/bigint compound operators, unsigned-right-shift bigint diagnostics,
-  and other general operator diagnostics owned by `Checker/Expressions` throw
-  `NotSupportedException` rather than silently omitting a Go diagnostic.
+- In the standalone `CheckAssignmentBinaryLikeExpression` entry, mixed number/bigint
+  compound operators, unsigned-right-shift bigint diagnostics, and other general
+  operator diagnostics owned by `Checker/Expressions` throw `NotSupportedException`
+  rather than silently omitting a Go diagnostic. Production dispatch keeps those
+  diagnostics in `CommonExpressions.CheckBinaryLikeExpression`, which calls
+  `CheckAssignmentOperatorEx` after computing the shared result type.
 - Identifier aliases report TS2632 when symbol resolution yields an alias; alias
   target resolution itself remains owned by the checker name-resolution slice.

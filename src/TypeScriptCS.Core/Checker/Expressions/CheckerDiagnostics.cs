@@ -103,52 +103,9 @@ internal partial class Checker
     internal bool CheckReferenceExpression(
         Node expression,
         Message invalidReferenceMessage,
-        Message invalidOptionalChainMessage)
-    {
-        Node node = AstHelpers.SkipOuterExpressions(
+        Message invalidOptionalChainMessage) =>
+        CheckAssignmentReferenceExpression(
             expression,
-            OuterExpressionKinds.Assertions | OuterExpressionKinds.Parentheses);
-        if (node.Kind != Kind.Identifier &&
-            node.Kind is not (Kind.PropertyAccessExpression or Kind.ElementAccessExpression))
-        {
-            _ = Error(expression, invalidReferenceMessage);
-            return false;
-        }
-
-        if ((node.Flags & NodeFlags.OptionalChain) != 0)
-        {
-            _ = Error(expression, invalidOptionalChainMessage);
-            return false;
-        }
-
-        return true;
-    }
-
-    /// <summary>Ports the reference validation portion of <c>checkAssignmentOperator</c>.</summary>
-    internal void CheckAssignmentOperator(
-        Node left,
-        Kind @operator,
-        Node right,
-        Type leftType,
-        Type rightType)
-    {
-        _ = right;
-        _ = rightType;
-        if (!AstHelpers.IsAssignmentOperator(@operator))
-        {
-            return;
-        }
-
-        if (CheckReferenceExpression(
-            left,
-            DiagnosticMessages.TheLeftHandSideOfAnAssignmentExpressionMustBeAVariableOrAPropertyAccess,
-            DiagnosticMessages.TheLeftHandSideOfAnAssignmentExpressionMayNotBeAnOptionalPropertyAccess))
-        {
-            // Assignability elaboration needs resolved symbols and TypeToString.
-            _ = leftType;
-            throw new NotSupportedException(
-                "Assignment assignability checking for resolved references requires the symbol/relation diagnostics slice.");
-        }
-    }
-
+            invalidReferenceMessage,
+            invalidOptionalChainMessage);
 }

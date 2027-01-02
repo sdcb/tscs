@@ -13,6 +13,11 @@ element-access expression dispatch. `CheckExpressionWorker` delegates
 Go's worker order and check-mode propagation. It uses the shared parsed AST,
 binder flow nodes, Program, NameResolution, Symbols, Diagnostics, Types, and
 Relations implementations rather than parallel caches.
+`CommonExpressions.cs` connects the existing `Checker/Assignments` slice to
+production dispatch: assignment-operator branches call `CheckAssignmentOperatorEx`,
+postfix updates delegate to `CheckAssignmentPostfixUnaryExpression`, and
+`CheckReferenceExpression` delegates to `CheckAssignmentReferenceExpression` so
+prefix and postfix update paths share the `Checker/Assignments` Go logic.
 
 `IdentifierExpressions.cs` ports the source identifier path from `GetResolvedSymbol`
 through real symbol types. It preserves assignment-target validation, readonly

@@ -7,7 +7,9 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports conditional, typeof, non-null, unary-update, and primitive
 // binary-expression typing plus operator diagnostics through BinaryOperatorDiagnostics for
-// TypeScriptCS. Promise/thenable awaited types, destructuring assignments, and enum base types
+// TypeScriptCS. Production assignment dispatch delegates to Checker/Assignments
+// (CheckAssignmentOperatorEx, CheckAssignmentPostfixUnaryExpression, and shared reference
+// validation). Promise/thenable awaited types, destructuring assignments, and enum base types
 // remain explicit later-slice boundaries.
 
 using System;
@@ -73,31 +75,7 @@ internal partial class Checker
 
     /// <summary>Ports upstream <c>checkPostfixUnaryExpression</c> result selection.</summary>
     internal Type CheckPostfixUnaryExpression(Node node)
-    {
-        PostfixUnaryExpression expression = NodeCasts.AsPostfixUnaryExpression(node);
-        Node operand = expression.Operand
-            ?? throw new InvalidOperationException("Postfix unary expression has no operand.");
-        Type operandType = CheckExpression(operand);
-        if (ReferenceEquals(operandType, SilentNeverType))
-        {
-            return SilentNeverType!;
-        }
-
-        Type checkedType = CheckNonNullType(operandType, operand);
-        bool ok = CheckArithmeticOperandType(
-            operand,
-            checkedType,
-            DiagnosticMessages.AnArithmeticOperandMustBeOfTypeAnyNumberBigintOrAnEnumType);
-        if (ok)
-        {
-            _ = CheckReferenceExpression(
-                operand,
-                DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMustBeAVariableOrAPropertyAccess,
-                DiagnosticMessages.TheOperandOfAnIncrementOrDecrementOperatorMayNotBeAnOptionalPropertyAccess);
-        }
-
-        return GetUnaryResultType(operandType);
-    }
+        => CheckAssignmentPostfixUnaryExpression(node);
 
     /// <summary>Ports upstream <c>checkBinaryExpression</c>.</summary>
     internal Type CheckBinaryExpression(Node node, CheckMode checkMode)
@@ -120,6 +98,13 @@ internal partial class Checker
         Node errorNode)
     {
         Kind @operator = operatorToken.Kind;
+        if (@operator == Kind.EqualsToken &&
+            left.Kind is Kind.ObjectLiteralExpression or Kind.ArrayLiteralExpression)
+        {
+            throw new NotSupportedException(
+                "Destructuring assignments require indexed-access, tuple, rest-type, and iterated-type helpers outside Checker/Assignments.");
+        }
+
         Type leftType = CheckExpressionEx(left, checkMode);
         Type rightType = CheckExpressionEx(right, checkMode);
 
@@ -242,7 +227,7 @@ internal partial class Checker
 
                 if (leftOk && rightOk)
                 {
-                    CheckAssignmentOperator(left, @operator, right, leftType, resultType);
+                    CheckAssignmentOperatorEx(left, @operator, right, leftType, resultType);
                     switch (@operator)
                     {
                         case Kind.LessThanLessThanToken:
@@ -344,7 +329,7 @@ internal partial class Checker
 
                 if (@operator == Kind.PlusEqualsToken)
                 {
-                    CheckAssignmentOperator(left, @operator, right, leftType, resultType);
+                    CheckAssignmentOperatorEx(left, @operator, right, leftType, resultType);
                 }
 
                 return resultType;
@@ -416,7 +401,7 @@ internal partial class Checker
 
                 if (@operator == Kind.AmpersandAmpersandEqualsToken)
                 {
-                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                    CheckAssignmentOperatorEx(left, @operator, right, leftType, rightType);
                 }
 
                 return resultType;
@@ -436,7 +421,7 @@ internal partial class Checker
 
                 if (@operator == Kind.BarBarEqualsToken)
                 {
-                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                    CheckAssignmentOperatorEx(left, @operator, right, leftType, rightType);
                 }
 
                 return resultType;
@@ -461,13 +446,13 @@ internal partial class Checker
 
                 if (@operator == Kind.QuestionQuestionEqualsToken)
                 {
-                    CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                    CheckAssignmentOperatorEx(left, @operator, right, leftType, rightType);
                 }
 
                 return resultType;
             }
             case Kind.EqualsToken:
-                CheckAssignmentOperator(left, @operator, right, leftType, rightType);
+                CheckAssignmentOperatorEx(left, @operator, right, leftType, rightType);
                 return rightType;
             case Kind.CommaToken:
             {

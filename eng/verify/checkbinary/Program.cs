@@ -97,7 +97,7 @@ internal static class Program
                 $"PASS checkbinary: {cases.Length} positive/negative Go differential cases " +
                 $"({successCount} valid, {errorCount} semantic-error) matched code, category, UTF-8 range, " +
                 "message, related information, order, and status for equality, relational, boolean addition, " +
-                "arithmetic, bitwise, comma, and nullish-coalescing operators.");
+                "arithmetic, bitwise, comma, nullish-coalescing, and assignment operators.");
             return 0;
         }
         catch (Exception exception) when (
@@ -192,6 +192,22 @@ internal static class Program
         new("comma.postfix-side-effect", "let x: number = 0; (x++, 2);", false),
         new("comma.prefix-side-effect", "let x: number = 0; (--x, 2);", false),
         new("shift.simplify", "1 << 32;", false),
+        new("assignment.equals-number", "let x: number = 1; x = 2;", false),
+        new("assignment.equals-mismatch", "let x: number = 1; x = \"two\";", true),
+        new("assignment.plus-equals-number", "let x: number = 1; x += 2;", false),
+        new("assignment.plus-equals-string", "let x: string = \"a\"; x += 1;", false),
+        new("assignment.plus-equals-mismatch", "let x: number = 1; x += \"a\";", true),
+        new("assignment.minus-equals-number", "let x: number = 1; x -= 2;", false),
+        new("assignment.minus-equals-boolean", "let x: number = 1; x -= true;", true),
+        new("assignment.bigint-minus-equals", "let x: bigint = 1n; x -= 2n;", false),
+        new("assignment.bigint-mixed-compound", "let x: bigint = 1n; let y: number = 1; x -= y;", true),
+        new("assignment.logical-and-equals", "let x: number = 1; x &&= 2;", false),
+        new("assignment.logical-or-equals", "let x: number | null = null; x ||= 2;", false),
+        new("assignment.nullish-equals-valid", "let x: number | null = null; x ??= 2;", false),
+        new("assignment.const-reassign", "const x = 1; x = 2;", true),
+        new("assignment.const-increment", "const x = 1; x++;", true),
+        new("assignment.postfix-valid", "let x: number = 1; x++;", false),
+        new("assignment.prefix-valid", "let x: number = 1; ++x;", false),
         new("nullish.number", "1 ?? 2;", true),
         new("nullish.string", "\"x\" ?? \"y\";", true),
         new("nullish.boolean", "true ?? false;", true),
