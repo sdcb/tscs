@@ -9,7 +9,6 @@ using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
-using ScannerApi = TypeScriptCS.Scanner.Scanner;
 
 namespace TypeScriptCS.Checker;
 
@@ -21,60 +20,6 @@ internal partial class Checker
         SourceFile file = GetClassCheckingSourceFile(node);
         return CheckGrammarClassDeclarationHeritageClauses(node, file) ||
             CheckGrammarTypeParameterList(NodeAccessors.TypeParameterList(node), file);
-    }
-
-    /// <summary>Ports upstream <c>checkGrammarHeritageClause</c>.</summary>
-    internal bool CheckGrammarHeritageClause(HeritageClause node)
-    {
-        NodeList? types = node.Types;
-        if (CheckGrammarForDisallowedTrailingComma(
-                types,
-                DiagnosticMessages.TrailingCommaNotAllowed))
-        {
-            return true;
-        }
-
-        Node[] typeNodes = types?.Nodes ?? [];
-        if (typeNodes.Length == 0)
-        {
-            string listType = ScannerApi.TokenToString(node.Token);
-            return GrammarErrorAtPos(
-                node,
-                types?.Pos() ?? node.Pos(),
-                0,
-                DiagnosticMessages.X0ListCannotBeEmpty,
-                listType);
-        }
-
-        for (int index = 0; index < typeNodes.Length; index++)
-        {
-            if (CheckGrammarExpressionWithTypeArguments(typeNodes[index]))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>Ports upstream <c>checkGrammarExpressionWithTypeArguments</c>.</summary>
-    internal bool CheckGrammarExpressionWithTypeArguments(Node node)
-    {
-        if (TypeNodesAreImportWithTypeArguments(node))
-        {
-            return GrammarErrorOnNode(
-                node,
-                DiagnosticMessages.ThisUseOfImportIsInvalidImportCallsCanBeWrittenButTheyMustHaveParenthesesAndCannotHaveTypeArguments);
-        }
-
-        return CheckGrammarTypeArguments(node, NodeAccessors.TypeArgumentList(node));
-    }
-
-    private static bool TypeNodesAreImportWithTypeArguments(Node node)
-    {
-        return node.Kind == Kind.ExpressionWithTypeArguments &&
-               NodeAccessors.Expression(node)?.Kind == Kind.ImportKeyword &&
-               NodeAccessors.TypeArgumentList(node) is not null;
     }
 
     /// <summary>Ports upstream <c>checkGrammarClassDeclarationHeritageClauses</c>.</summary>

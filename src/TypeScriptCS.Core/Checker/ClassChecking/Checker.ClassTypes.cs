@@ -867,14 +867,6 @@ internal partial class Checker
         (type.ObjectFlags() & ObjectFlags.Mapped) != 0 &&
         type.AsMappedType().TypeParameterData is not null;
 
-    private void ReportCircularBaseType(Node node, Type type)
-    {
-        _ = Error(
-            node,
-            DiagnosticMessages.Type0RecursivelyReferencesItselfAsABaseType,
-            TypeToStringForClassChecking(type));
-    }
-
     /// <summary>Ports upstream <c>getDefaultConstructSignatures</c>.</summary>
     private Signature[] GetDefaultConstructSignaturesForClass(Type classType)
     {
@@ -1357,46 +1349,6 @@ internal partial class Checker
                 return false;
             });
         }
-    }
-
-    /// <summary>Ports upstream <c>getEffectivePropertyNameForPropertyNameNode</c> for literal names.</summary>
-    private (string Name, bool Ok) GetEffectivePropertyNameForPropertyNameNode(Node node)
-    {
-        string name = AstApi.GetPropertyNameForPropertyNameNode(node);
-        if (!string.Equals(name, AstApi.InternalSymbolNameMissing, StringComparison.Ordinal))
-        {
-            return (name, true);
-        }
-
-        if (node.Kind == Kind.ComputedPropertyName)
-        {
-            Node expression = NodeAccessors.Expression(node)
-                ?? throw new InvalidOperationException("Computed property name has no expression.");
-            Type type = CheckExpressionCached(expression);
-            return TryGetNameFromTypeForClassChecking(type);
-        }
-
-        return (string.Empty, false);
-    }
-
-    private static (string Name, bool Ok) TryGetNameFromTypeForClassChecking(Type type)
-    {
-        if ((type.Flags() & TypeFlags.UniqueESSymbol) != 0)
-        {
-            return (type.AsUniqueESSymbolType().Name(), true);
-        }
-
-        if ((type.Flags() & TypeFlags.StringLiteral) != 0)
-        {
-            return (GetStringLiteralValue(type), true);
-        }
-
-        if ((type.Flags() & TypeFlags.NumberLiteral) != 0)
-        {
-            return (GetNumberLiteralValue(type).ToString(), true);
-        }
-
-        return (string.Empty, false);
     }
 
     /// <summary>Formats class/interface/static types for class-checking diagnostics without widening through unsupported display branches.</summary>
