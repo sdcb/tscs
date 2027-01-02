@@ -203,6 +203,29 @@ internal static class Program
         new("typeOperator.uniqueParenthesized", "declare const x: (unique symbol);"),
         new("typeOperator.uniqueMultiple", "declare const a: unique symbol; declare const b: unique symbol;"),
         new("typeOperator.uniqueInvalidOperand", "declare const x: unique string;"),
+        new("indexedAccess.property", "interface Box { value: string; } let x: Box[\"value\"];"),
+        new("indexedAccess.typeLiteral", "let x: { value: string }[\"value\"];"),
+        new("indexedAccess.array", "let x: string[][number];"),
+        new("indexedAccess.missingProperty", "let x: { value: string }[\"missing\"];"),
+        new("indexedAccess.missingObject", "let x: Missing[\"value\"];"),
+        new("indexedAccess.numberIndex", "interface Dict { [key: string]: number; } let x: Dict[1];"),
+        new("indexedAccess.chained", "let x: { a: { b: number } }[\"a\"][\"b\"];"),
+        new("conditional.trueBranch", "let x: string extends string ? number : boolean;"),
+        new("conditional.falseBranch", "let x: string extends number ? number : boolean;"),
+        new("conditional.unionCheck", "let x: (string | number) extends string ? true : false;"),
+        new("conditional.nested", "let x: true extends true ? (1 extends 1 ? \"yes\" : \"no\") : \"no\";"),
+        new("conditional.missingExtends", "let x: string extends Missing ? true : false;"),
+        new("conditional.genericAlias", "type IsString<T> = T extends string ? \"yes\" : \"no\"; let x: IsString<\"a\">;"),
+        new("mapped.literalKey", "let x: { [K in \"a\"]: string };"),
+        new("mapped.unionKey", "let x: { [K in \"a\" | \"b\"]: number };"),
+        new("mapped.numberKey", "let x: { [K in number]: string };"),
+        new("mapped.invalidKey", "let x: { [K in boolean]: string };"),
+        new("mapped.readonlyOptional", "let x: { readonly [K in \"a\"]?: string };"),
+        new("mapped.nameType", "let x: { [K in \"a\" as \"b\"]: string };"),
+        new("mapped.invalidNameType", "let x: { [K in \"a\" as boolean]: string };"),
+        new("mapped.keyofConstraint", "let x: { [K in keyof { a: string }]: number };"),
+        new("mapped.grammarMember", "let x: { [K in \"a\"]: string; extra: string };"),
+        new("infer.invalidPosition", "let x: infer U;"),
     ];
 
     private static List<Fixture> NoImplicitAnyFixtures() =>
@@ -218,6 +241,7 @@ internal static class Program
         new("noImplicitAny.let.multiple", "let x = 1, y = \"a\";"),
         new("noImplicitAny.annotated", "let x: string = \"a\";"),
         new("noImplicitAny.exported", "export let x = \"a\";"),
+        new("noImplicitAny.mappedMissingType", "let x: { [K in \"a\"] };"),
     ];
 
     private static List<string> BuildExpected()
@@ -229,7 +253,17 @@ internal static class Program
             List<VariableDeclaration> declarations = CollectDeclarations(file);
             foreach (Mode mode in Modes())
             {
-                BuildMode(lines, fixture, file, declarations, mode);
+                try
+                {
+                    BuildMode(lines, fixture, file, declarations, mode);
+                }
+                catch (Exception exception) when (
+                    exception is InvalidOperationException or NotSupportedException)
+                {
+                    throw new InvalidDataException(
+                        $"Fixture '{fixture.Key}' ({mode.Name}) failed: {exception.Message}",
+                        exception);
+                }
             }
         }
 
@@ -237,12 +271,18 @@ internal static class Program
         {
             SourceFile file = ParseAndBind(fixture.Source);
             List<VariableDeclaration> declarations = CollectDeclarations(file);
-            BuildMode(
-                lines,
-                fixture,
-                file,
-                declarations,
-                new Mode("strictNoImplicitAny", StrictNullChecks: true, NoImplicitAny: true));
+            Mode mode = new("strictNoImplicitAny", StrictNullChecks: true, NoImplicitAny: true);
+            try
+            {
+                BuildMode(lines, fixture, file, declarations, mode);
+            }
+            catch (Exception exception) when (
+                exception is InvalidOperationException or NotSupportedException)
+            {
+                throw new InvalidDataException(
+                    $"Fixture '{fixture.Key}' ({mode.Name}) failed: {exception.Message}",
+                    exception);
+            }
         }
 
         return lines;
@@ -328,8 +368,13 @@ internal static class Program
             for (int index = failureStart; index < failures.Count; index++)
             {
                 TypeAssignabilityFailure failure = failures[index];
-                if (!ReferenceEquals(failure.ErrorNode, declaration) ||
-                    !ReferenceEquals(failure.Expression, declaration.Initializer))
+                bool initializerFailure =
+                    ReferenceEquals(failure.ErrorNode, declaration) &&
+                    ReferenceEquals(failure.Expression, declaration.Initializer);
+                bool declarationTypeFailure =
+                    failure.Expression is null &&
+                    IsNodeWithin(failure.ErrorNode, declaration);
+                if (!initializerFailure && !declarationTypeFailure)
                 {
                     throw new InvalidDataException(
                         $"Failure sink received the wrong node for '{fixture.Key}'.");
@@ -479,6 +524,17 @@ internal static class Program
         Symbol undefinedSymbol = checker.NewSymbol(SymbolFlags.Property, "undefined");
         checker.UndefinedSymbol = undefinedSymbol;
         checker.InitializePrimitiveTypes();
+        checker.StringNumberSymbolType = checker.GetUnionType(
+        [
+            checker.StringType!,
+            checker.NumberType!,
+            checker.ESSymbolType!,
+        ]);
+        checker.StringOrNumberType = checker.GetUnionType(
+        [
+            checker.StringType!,
+            checker.NumberType!,
+        ]);
         checker.InitializeExpressionTypes();
         checker.Globals.Set(undefinedSymbol.Name(), undefinedSymbol);
         checker.ValueSymbolLinks.Get(undefinedSymbol).ResolvedType = checker.UndefinedWideningType;
@@ -509,6 +565,8 @@ internal static class Program
         checker.AnyReadonlyArrayType = checker.CreateTypeReference(
             checker.GlobalReadonlyArrayType,
             [checker.AnyType!]);
+        checker.GlobalObjectType = checker.EmptyObjectType;
+        checker.GlobalFunctionType = checker.EmptyObjectType;
         _ = checker.EnsureEmptyTypeLiteralType();
     }
 
@@ -587,15 +645,28 @@ internal static class Program
             ?? throw new InvalidOperationException("Fixture has no variable declaration.");
     }
 
+    private static bool IsNodeWithin(Node node, Node ancestor)
+    {
+        for (Node? current = node; current is not null; current = current.Parent)
+        {
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static int VerifyUnsupportedPaths()
     {
         (string Key, string Source, string ExpectedToken)[] cases =
         [
             ("unannotated.empty", "let x;", "unannotated declaration type inference"),
             ("bindingPattern", "let { x }: any = null;", "binding-pattern variable declarations"),
-            ("conditionalType", "let x: string extends number ? true : false;", "ConditionalType"),
-            ("indexedAccessType", "interface Box { value: string; } let x: Box[\"value\"];", "IndexedAccessType"),
-            ("mappedType", "let x: { [K in \"a\"]: string };", "MappedType"),
+            ("conditionalInfer", "let x: string extends infer U ? true : false;", "infer type parameters"),
+            ("templateLiteralType", "let x: `a${string}`;", "TemplateLiteralType"),
+            ("indexedAccess.deferred", "function f<T, K>(obj: T, key: K) { let x: T[K]; }", "Type flags 'Index'"),
             ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
             ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),
             ("varShadow", "var x: number = 1;", "var-declared name shadow checking"),
@@ -849,6 +920,52 @@ internal static class Program
               (queryType.Flags() & TypeFlags.NumberLiteral) != 0 &&
               queryType.AsLiteralType().ToString() == "1",
             "Type query on an inferred constant must resolve through the shared symbol cache.");
+
+        (Checker indexedChecker, VariableDeclaration indexedDeclaration) = Run(
+            "interface Box { value: string; } let x: Box[\"value\"];");
+        CheckerType indexedType = ReadType(indexedChecker, indexedDeclaration);
+        Check(!HasAnyDiagnostic(indexedChecker) && ReferenceEquals(indexedType, indexedChecker.StringType),
+            "Concrete indexed access must resolve to the selected property type.");
+
+        (Checker conditionalTrueChecker, VariableDeclaration conditionalTrueDeclaration) = Run(
+            "let x: string extends string ? number : boolean;");
+        CheckerType conditionalTrueType = ReadType(conditionalTrueChecker, conditionalTrueDeclaration);
+        Check(!HasAnyDiagnostic(conditionalTrueChecker) &&
+              ReferenceEquals(conditionalTrueType, conditionalTrueChecker.NumberType),
+            "A satisfied concrete conditional type must resolve to its true branch.");
+
+        (Checker conditionalFalseChecker, VariableDeclaration conditionalFalseDeclaration) = Run(
+            "let x: string extends number ? number : boolean;");
+        CheckerType conditionalFalseType = ReadType(conditionalFalseChecker, conditionalFalseDeclaration);
+        Check(!HasAnyDiagnostic(conditionalFalseChecker) &&
+              ReferenceEquals(conditionalFalseType, conditionalFalseChecker.BooleanType),
+            "An unsatisfied concrete conditional type must resolve to its false branch.");
+
+        (Checker conditionalAliasChecker, VariableDeclaration conditionalAliasDeclaration) = Run(
+            "type IsString<T> = T extends string ? \"yes\" : \"no\"; let x: IsString<\"a\">;");
+        CheckerType conditionalAliasType = ReadType(conditionalAliasChecker, conditionalAliasDeclaration);
+        Check(!HasAnyDiagnostic(conditionalAliasChecker) &&
+              (conditionalAliasType.Flags() & TypeFlags.StringLiteral) != 0,
+            "A generic conditional alias must instantiate and select its concrete branch.");
+
+        (Checker mappedChecker, VariableDeclaration mappedDeclaration) = Run(
+            "let x: { [K in \"a\"]: string };");
+        CheckerType mappedType = ReadType(mappedChecker, mappedDeclaration);
+        Check(!HasAnyDiagnostic(mappedChecker) &&
+              (mappedType.ObjectFlags() & ObjectFlags.Mapped) != 0,
+            "A mapped type annotation must resolve to the shared Mapped object type.");
+        CheckerType mappedConstraint = mappedChecker.GetConstraintTypeFromMappedType(mappedType);
+        Check((mappedConstraint.Flags() & TypeFlags.StringLiteral) != 0,
+            "A mapped type's iteration constraint must remain available to declaration checking.");
+
+        (Checker mappedKeyofChecker, _) = Run(
+            "let x: { [K in keyof { a: string }]: number };");
+        Check(!HasAnyDiagnostic(mappedKeyofChecker),
+            "A keyof-constrained mapped type must pass key assignability without diagnostics.");
+
+        (Checker inferChecker, _) = Run("let x: infer U;");
+        Check(HasDiagnostic(inferChecker, 1338),
+            "An infer type outside a conditional extends clause must report TS1338.");
 
         (Checker parameterMissingChecker, _) = Run("let x: (value: Missing) => number;");
         Check(HasDiagnostic(parameterMissingChecker, 2304),

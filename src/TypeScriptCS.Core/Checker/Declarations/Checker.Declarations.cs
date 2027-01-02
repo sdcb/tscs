@@ -7,16 +7,20 @@
 // checkTypeAssignableToAndOptionallyElaborate, the type-node cases of
 // checkSourceElementWorker, checkTypeReferenceNode, checkTypeArgumentConstraints,
 // checkTypeQuery, checkTypeLiteral, checkArrayType, checkTupleType,
-// checkNamedTupleMember, checkTypeOperator, and the supported signature/parameter/
-// type-parameter checks; IsDeprecatedDeclaration, getJSDocDeprecatedTag,
+// checkNamedTupleMember, checkTypeOperator, checkConditionalType, checkInferType,
+// checkIndexedAccessType, checkMappedType, checkTypeParameter, and the supported
+// signature/parameter/type-parameter checks; IsDeprecatedDeclaration,
+// getJSDocDeprecatedTag,
 // getDeprecatedSuggestionNode, addDeprecatedSuggestion, addDeprecatedSuggestionWorker,
 // isDeprecatedSymbol, getParentOfSymbol, resolveAliasWithDeprecationCheck), and
 // .reference/TypeScript/tsc/internal/checker/grammarchecks.go
-// (checkGrammarVariableDeclaration and its supported helper branches).
+// (checkGrammarVariableDeclaration, checkGrammarMappedType, and their supported
+// helper branches).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the supported variable-declaration checking path
 // to C#. Type annotations use the existing TypeNodes/Symbols/NameResolution/Grammar/
-// ObjectTypes/Signatures/Expressions/Relations implementations in upstream order.
+// ObjectTypes/Signatures/Expressions/Relations/ConditionalTypes/IndexedAccess/
+// MappedTypes implementations in upstream order.
 // Initializer assignment failures are surfaced through a sink for the later checker
 // diagnostics slice; deprecation suggestions use the shared suggestion collection.
 // Unported declaration families, merged declarations, code-generation collisions, and
@@ -27,6 +31,7 @@ using System.Collections.Generic;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
+using BinderApi = TypeScriptCS.Binder.Binder;
 
 namespace TypeScriptCS.Checker;
 
@@ -316,11 +321,7 @@ internal partial class Checker
             case Kind.ParenthesizedType:
             case Kind.OptionalType:
             case Kind.RestType:
-                _ = node.ForEachChild(child =>
-                {
-                    CheckSourceElementForVariableTypeNode(child);
-                    return false;
-                });
+                CheckVariableTypeNodeChildren(node);
                 return;
 
             case Kind.NamedTupleMember:
@@ -337,10 +338,197 @@ internal partial class Checker
                 return;
             }
 
+            case Kind.ConditionalType:
+                CheckConditionalTypeForVariable(node);
+                return;
+
+            case Kind.InferType:
+                CheckInferTypeForVariable(node);
+                return;
+
+            case Kind.IndexedAccessType:
+                CheckIndexedAccessTypeForVariable(node);
+                return;
+
+            case Kind.MappedType:
+                CheckMappedTypeForVariable(node);
+                return;
+
+            case Kind.TypeParameter:
+                CheckTypeParameterForVariable(node);
+                return;
+
             default:
                 throw UnsupportedDeclarationFeature(
                     "type node '" + node.KindString() + "' checking");
         }
+    }
+
+    /// <summary>Ports upstream <c>node.ForEachChild(c.checkSourceElement)</c> for type children.</summary>
+    private void CheckVariableTypeNodeChildren(Node node)
+    {
+        _ = node.ForEachChild(child =>
+        {
+            CheckSourceElementForVariableTypeNode(child);
+            return false;
+        });
+    }
+
+    /// <summary>Ports upstream <c>checkConditionalType</c> children traversal.</summary>
+    private void CheckConditionalTypeForVariable(Node node)
+    {
+        CheckVariableTypeNodeChildren(node);
+    }
+
+    /// <summary>Ports upstream <c>checkIndexedAccessType</c>.</summary>
+    private void CheckIndexedAccessTypeForVariable(Node node)
+    {
+        CheckVariableTypeNodeChildren(node);
+        Type type = GetTypeFromIndexedAccessTypeNode(node);
+        _ = CheckIndexedAccessIndexType(type, node);
+    }
+
+    /// <summary>Ports the supported <c>checkInferType</c> declaration path.</summary>
+    private void CheckInferTypeForVariable(Node node)
+    {
+        if (BinderApi.GetInferTypeContainer(node) is null)
+        {
+            _ = GrammarErrorOnNode(
+                node,
+                DiagnosticMessages.XInferDeclarationsAreOnlyPermittedInTheExtendsClauseOfAConditionalType);
+        }
+
+        Node typeParameterDeclarationNode = NodeCasts.AsInferTypeNode(node).TypeParameter
+            ?? throw new InvalidOperationException("InferTypeNode has no type parameter.");
+        CheckSourceElementForVariableTypeNode(typeParameterDeclarationNode);
+
+        Symbol symbol = GetSymbolOfDeclaration(typeParameterDeclarationNode)
+            ?? throw new InvalidOperationException("Infer type parameter has no symbol.");
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is { Length: > 1 })
+        {
+            DeclaredTypeLinks links = DeclaredTypeLinks.Get(symbol);
+            if (!links.TypeParametersChecked)
+            {
+                links.TypeParametersChecked = true;
+                Type typeParameter = GetDeclaredTypeOfTypeParameter(symbol);
+                var typeParameterDeclarations = new List<Node>(declarations.Length);
+                for (int index = 0; index < declarations.Length; index++)
+                {
+                    if (declarations[index].Kind == Kind.TypeParameter)
+                    {
+                        typeParameterDeclarations.Add(declarations[index]);
+                    }
+                }
+
+                if (!AreTypeParametersIdentical(
+                        typeParameterDeclarations.ToArray(),
+                        [typeParameter],
+                        declaration => [declaration]))
+                {
+                    string name = SymbolToString(symbol);
+                    for (int index = 0; index < typeParameterDeclarations.Count; index++)
+                    {
+                        Node nameNode = NodeAccessors.Name(typeParameterDeclarations[index])
+                            ?? throw new InvalidOperationException("Type parameter has no name.");
+                        _ = Error(
+                            nameNode,
+                            DiagnosticMessages.AllDeclarationsOf0MustHaveIdenticalConstraints,
+                            name);
+                    }
+                }
+            }
+        }
+
+        RegisterForUnusedIdentifiersCheck(node);
+    }
+
+    /// <summary>Ports upstream <c>checkMappedType</c>.</summary>
+    private void CheckMappedTypeForVariable(Node node)
+    {
+        MappedTypeNode mapped = NodeCasts.AsMappedTypeNode(node);
+        _ = CheckGrammarMappedTypeForVariable(mapped);
+
+        Node typeParameter = mapped.TypeParameter
+            ?? throw new InvalidOperationException("MappedTypeNode has no type parameter.");
+        CheckSourceElementForVariableTypeNode(typeParameter);
+        if (mapped.NameType is not null)
+        {
+            CheckSourceElementForVariableTypeNode(mapped.NameType);
+        }
+
+        if (mapped.Type is not null)
+        {
+            CheckSourceElementForVariableTypeNode(mapped.Type);
+        }
+
+        if (mapped.Type is null)
+        {
+            ReportImplicitAnyForMappedDeclaration(node);
+        }
+
+        Type mappedType = GetTypeFromMappedTypeNode(node);
+        Type stringNumberSymbolType = EnsureStringNumberSymbolTypeForVariable();
+        Type? nameType = GetNameTypeFromMappedType(mappedType);
+        if (nameType is not null)
+        {
+            _ = CheckTypeAssignableToForDeclaration(
+                nameType,
+                stringNumberSymbolType,
+                mapped.NameType,
+                expression: null);
+        }
+        else
+        {
+            Type constraintType = GetConstraintTypeFromMappedType(mappedType);
+            Node? constraintNode = (mapped.TypeParameter as TypeParameterDeclaration)?.Constraint;
+            _ = CheckTypeAssignableToForDeclaration(
+                constraintType,
+                stringNumberSymbolType,
+                constraintNode,
+                expression: null);
+        }
+    }
+
+    /// <summary>Ports upstream <c>checkGrammarMappedType</c>.</summary>
+    private bool CheckGrammarMappedTypeForVariable(MappedTypeNode node)
+    {
+        Node[]? members = node.Members?.Nodes;
+        if (members is { Length: > 0 })
+        {
+            return GrammarErrorOnNode(
+                members[0],
+                DiagnosticMessages.AMappedTypeMayNotDeclarePropertiesOrMethods);
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports the mapped-type branch of upstream <c>reportImplicitAny</c>.</summary>
+    private void ReportImplicitAnyForMappedDeclaration(Node declaration)
+    {
+        if ((declaration.Flags & NodeFlags.JavaScriptFile) != 0)
+        {
+            throw UnsupportedDeclarationFeature("JavaScript mapped-type implicit-any diagnostics");
+        }
+
+        if (NoImplicitAny)
+        {
+            _ = Error(
+                declaration,
+                DiagnosticMessages.MappedObjectTypeImplicitlyHasAnAnyTemplateType);
+        }
+    }
+
+    /// <summary>Returns the shared string | number | symbol key union used by mapped types.</summary>
+    private Type EnsureStringNumberSymbolTypeForVariable()
+    {
+        return StringNumberSymbolType ??= GetUnionType(
+        [
+            RequireInitializedType(StringType, nameof(StringType)),
+            RequireInitializedType(NumberType, nameof(NumberType)),
+            RequireInitializedType(ESSymbolType, nameof(ESSymbolType)),
+        ]);
     }
 
     /// <summary>Ports the supported type-reference checking and constraint path.</summary>
@@ -637,15 +825,75 @@ internal partial class Checker
             _ = GrammarErrorOnFirstToken(declaration.Expression, DiagnosticMessages.TypeExpected);
         }
 
-        if (declaration.Constraint is not null || declaration.DefaultType is not null)
+        if (declaration.Constraint is not null)
         {
-            throw UnsupportedDeclarationFeature(
-                "function type parameter constraints and defaults");
+            CheckSourceElementForVariableTypeNode(declaration.Constraint);
+        }
+
+        if (declaration.DefaultType is not null)
+        {
+            CheckSourceElementForVariableTypeNode(declaration.DefaultType);
         }
 
         Symbol symbol = GetSymbolOfDeclaration(node)
             ?? throw new InvalidOperationException("Type parameter declaration has no symbol.");
-        _ = GetDeclaredTypeOfTypeParameter(symbol);
+        Type typeParameter = GetDeclaredTypeOfTypeParameter(symbol);
+        TypeParameter parameter = typeParameter.AsTypeParameter();
+
+        if (declaration.Constraint is not null && parameter.Constraint is null)
+        {
+            Type constraint = GetTypeFromTypeNode(declaration.Constraint);
+            if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
+            {
+                constraint = declaration.Parent?.Parent?.Kind == Kind.MappedType
+                    ? EnsureStringNumberSymbolTypeForVariable()
+                    : RequireInitializedType(UnknownType, nameof(UnknownType));
+            }
+
+            parameter.Constraint = constraint;
+        }
+
+        // Resolve the base constraint to reveal circularity errors. An unconstrained
+        // inferred parameter belongs to the separate inference-context slice.
+        if (declaration.Parent?.Kind != Kind.InferType || parameter.Constraint is not null)
+        {
+            _ = GetBaseConstraintOfType(typeParameter);
+        }
+
+        if (declaration.DefaultType is not null && parameter.ResolvedDefaultType is null)
+        {
+            parameter.ResolvedDefaultType = GetTypeFromTypeNode(declaration.DefaultType);
+        }
+
+        if (parameter.Constraint is not null && parameter.ResolvedDefaultType is not null)
+        {
+            Type? instantiatedConstraint = InstantiateType(
+                parameter.Constraint,
+                NewSimpleTypeMapper(typeParameter, parameter.ResolvedDefaultType));
+            if (instantiatedConstraint is not null)
+            {
+                _ = CheckTypeAssignableTo(
+                    parameter.ResolvedDefaultType,
+                    GetTypeWithThisArgument(instantiatedConstraint, parameter.ResolvedDefaultType, false),
+                    declaration.DefaultType,
+                    DiagnosticMessages.Type0DoesNotSatisfyTheConstraint1);
+            }
+        }
+
+        Node name = declaration.Name
+            ?? throw new InvalidOperationException("Type parameter declaration has no name.");
+        CheckVariableTypeParameterNameIsReserved(name);
+    }
+
+    /// <summary>Ports upstream <c>checkTypeNameIsReserved</c> for type parameters.</summary>
+    private void CheckVariableTypeParameterNameIsReserved(Node name)
+    {
+        string text = NodeAccessors.Text(name);
+        if (text is "any" or "unknown" or "never" or "number" or "bigint" or
+            "boolean" or "string" or "symbol" or "void" or "object" or "undefined")
+        {
+            _ = Error(name, DiagnosticMessages.TypeParameterNameCannotBe0, text);
+        }
     }
 
     private void CheckSignatureParameterForVariable(Node node)
@@ -846,6 +1094,27 @@ internal partial class Checker
     {
         bool related = IsTypeRelatedTo(source, target, AssignableRelation);
         if (!related)
+        {
+            TypeAssignabilityFailureSink?.Invoke(
+                new TypeAssignabilityFailure(source, target, errorNode, expression));
+        }
+
+        return related;
+    }
+
+    /// <summary>
+    /// Runs an assignability check performed by declaration checking and routes a failure to
+    /// the same diagnostic seam used by variable initializers. Mapped-type checks have no
+    /// expression node, so <paramref name="expression"/> is null for those failures.
+    /// </summary>
+    internal bool CheckTypeAssignableToForDeclaration(
+        Type source,
+        Type target,
+        Node? errorNode,
+        Node? expression)
+    {
+        bool related = IsTypeRelatedTo(source, target, AssignableRelation);
+        if (!related && errorNode is not null)
         {
             TypeAssignabilityFailureSink?.Invoke(
                 new TypeAssignabilityFailure(source, target, errorNode, expression));

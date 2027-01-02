@@ -14,7 +14,22 @@ union, intersection, `readonly`, and `unique symbol` type-operator forms, local
 interfaces, type aliases and type parameters, valid eager generic interface/alias
 references with simple constraints, arrays, named/optional/rest tuples, simple
 property-signature type literals, fully annotated simple function/constructor
-types, and `typeof` queries. A `unique symbol` annotation on an identifier in a
+types, `typeof` queries, `keyof` operators, concrete indexed-access types,
+conditional types without inference-context evaluation, and mapped types.
+Conditional types traverse their check, extends, true and false children in
+upstream order and reuse `Checker/TypeNodes` and `Checker/ConditionalTypes` for
+concrete resolution and generic-alias instantiation. Indexed access checks its
+object and index children, resolves through `Checker/IndexedAccess`, and runs the
+shared `CheckIndexedAccessIndexType` TS2536 validation. Mapped types run the
+upstream `checkGrammarMappedType` TS7061 check, traverse the iteration type
+parameter, key-remapping name type and template type, emit TS7039 for a missing
+template under `noImplicitAny`, and validate the resulting name type or
+iteration constraint against `string | number | symbol`. `infer` declarations
+at an invalid position emit TS1338 through the shared diagnostics collection;
+conditional types whose resolution requires the inference-context slice remain
+an explicit `NotSupportedException` boundary.
+
+A `unique symbol` annotation on an identifier in a
 `const` variable statement registers one cached unique-symbol type per canonical
 declaration symbol using the upstream internal name and 64-bit symbol ID.
 Parenthesized forms preserve that registration, while non-const or otherwise
@@ -37,19 +52,23 @@ the existing expression entry point.
 
 Assignability failures are real checker relation results. They are delivered to
 `Checker.TypeAssignabilityFailureSink` as `TypeAssignabilityFailure` records so
-the Checker/Diagnostics slice can attach TS2322 reporting next. This slice emits
-no diagnostic objects or text.
+the Checker/Diagnostics slice can attach TS2322 reporting next. Initializer
+failures retain their expression node; mapped key-constraint failures use the
+constraint or key-remapping type node with a null expression. Other declaration
+diagnostics produced here use the shared checker diagnostics collection, and
+their codes, categories, UTF-8 byte ranges and messages are preserved.
 
 Unported branches block explicitly with `NotSupportedException`: uninitialized
 declarations without `NoImplicitAny`, the `NoImplicitAny` `AutoType` and
 `AutoArrayType` branches, JavaScript literal widening diagnostics, enum-like
 literal widening, binding patterns/elements, `var` shadow checking, exported
 merged declarations, code-generation collision identifiers, type references and
-operators that need unported resolution (qualified names, classes, generic
-arity diagnostics, `keyof`), conditional/indexed/mapped/import/
-template/predicate/this type nodes, complex type-literal members and duplicate
-members, function-type constraints/defaults and untyped/rest parameters,
-structural variadic-tuple array-like checks, unsupported expressions, `using`
+operators that need unported resolution, conditional types that require
+`infer` inference-context evaluation, deferred generic indexed accesses whose
+key validation reaches the unsupported type-parameter relation flags,
+import/template/predicate/this type nodes, complex type-literal members and
+duplicate members, untyped/rest function-type parameters, structural
+variadic-tuple array-like checks, unsupported expressions, `using`
 disposable checks, merged declaration comparison, and grammar-error diagnostics.
 The verifier in `eng/verify/checkdecl` runs supported declarations against the
 pinned Go checker and checks these boundaries directly in C#.

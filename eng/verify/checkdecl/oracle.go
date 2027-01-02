@@ -159,6 +159,29 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"typeOperator.uniqueParenthesized", "declare const x: (unique symbol);"},
 	{"typeOperator.uniqueMultiple", "declare const a: unique symbol; declare const b: unique symbol;"},
 	{"typeOperator.uniqueInvalidOperand", "declare const x: unique string;"},
+	{"indexedAccess.property", `interface Box { value: string; } let x: Box["value"];`},
+	{"indexedAccess.typeLiteral", `let x: { value: string }["value"];`},
+	{"indexedAccess.array", "let x: string[][number];"},
+	{"indexedAccess.missingProperty", `let x: { value: string }["missing"];`},
+	{"indexedAccess.missingObject", `let x: Missing["value"];`},
+	{"indexedAccess.numberIndex", "interface Dict { [key: string]: number; } let x: Dict[1];"},
+	{"indexedAccess.chained", `let x: { a: { b: number } }["a"]["b"];`},
+	{"conditional.trueBranch", "let x: string extends string ? number : boolean;"},
+	{"conditional.falseBranch", "let x: string extends number ? number : boolean;"},
+	{"conditional.unionCheck", "let x: (string | number) extends string ? true : false;"},
+	{"conditional.nested", `let x: true extends true ? (1 extends 1 ? "yes" : "no") : "no";`},
+	{"conditional.missingExtends", "let x: string extends Missing ? true : false;"},
+	{"conditional.genericAlias", `type IsString<T> = T extends string ? "yes" : "no"; let x: IsString<"a">;`},
+	{"mapped.literalKey", `let x: { [K in "a"]: string };`},
+	{"mapped.unionKey", `let x: { [K in "a" | "b"]: number };`},
+	{"mapped.numberKey", "let x: { [K in number]: string };"},
+	{"mapped.invalidKey", "let x: { [K in boolean]: string };"},
+	{"mapped.readonlyOptional", `let x: { readonly [K in "a"]?: string };`},
+	{"mapped.nameType", `let x: { [K in "a" as "b"]: string };`},
+	{"mapped.invalidNameType", `let x: { [K in "a" as boolean]: string };`},
+	{"mapped.keyofConstraint", "let x: { [K in keyof { a: string }]: number };"},
+	{"mapped.grammarMember", `let x: { [K in "a"]: string; extra: string };`},
+	{"infer.invalidPosition", "let x: infer U;"},
 }
 
 var checkDeclOracleNoImplicitAnyFixtures = []checkDeclOracleFixture{
@@ -173,6 +196,7 @@ var checkDeclOracleNoImplicitAnyFixtures = []checkDeclOracleFixture{
 	{"noImplicitAny.let.multiple", `let x = 1, y = "a";`},
 	{"noImplicitAny.annotated", `let x: string = "a";`},
 	{"noImplicitAny.exported", `export let x = "a";`},
+	{"noImplicitAny.mappedMissingType", `let x: { [K in "a"] };`},
 }
 
 // Embedding Program supplies the full method set while only the calls reached by
@@ -220,6 +244,10 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.stringMappingTypes = make(map[StringMappingKey]*Type)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -260,6 +288,8 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.emptyStringType = c.getStringLiteralType("")
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+	c.stringNumberSymbolType = c.getUnionType([]*Type{c.stringType, c.numberType, c.esSymbolType})
+	c.stringOrNumberType = c.getUnionType([]*Type{c.stringType, c.numberType})
 	// The supported slice has no distinct constraint-marker types. Reuse existing
 	// singletons so unconstrained type parameters preserve absence/cycle semantics
 	// without shifting the checker type-ID sequence.
@@ -298,6 +328,8 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	initializeArrayTargetOracle(c, c.globalReadonlyArrayType)
 	c.anyArrayType = c.createTypeReference(c.globalArrayType, []*Type{c.anyType})
 	c.anyReadonlyArrayType = c.createTypeReference(c.globalReadonlyArrayType, []*Type{c.anyType})
+	c.globalObjectType = c.emptyObjectType
+	c.globalFunctionType = c.emptyObjectType
 	c.emptyTypeLiteralType = c.newAnonymousType(
 		c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType),
 		nil,
@@ -330,6 +362,10 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
 	c.compareTypesAssignable = c.compareTypesAssignableWorker
 	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.isPrimitiveOrObjectOrEmptyType = func(t *Type) bool {
+		return t.flags&(TypeFlagsPrimitive|TypeFlagsNonPrimitive) != 0 || c.IsEmptyAnonymousObjectType(t)
+	}
+	c.isStringIndexSignatureOnlyType = c.isStringIndexSignatureOnlyTypeWorker
 
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}

@@ -13,7 +13,13 @@ generics and constraints, default and partially omitted generic interface
 arguments, TS2314/TS2707 arity diagnostics with error-type identity and exact
 UTF-8 ranges, arrays, tuples, simple object and
 function/constructor types, `typeof` queries, `readonly` operators, and
-`unique symbol` annotations. Unique-symbol fixtures retain the original
+`unique symbol` annotations. It also compares concrete and generic-alias
+conditional types, concrete indexed accesses over interfaces, type literals,
+arrays and index signatures, missing-property and missing-object diagnostics,
+and mapped types with literal/union/number/invalid keys, readonly/optional
+modifiers, key remapping, `keyof` constraints, grammar-member TS7061, invalid
+constraint/name TS2322 failures, missing-template TS7039 under `noImplicitAny`,
+and invalid-position `infer` TS1338. Unique-symbol fixtures retain the original
 `let x: unique symbol;` grammar sample, compare valid ambient const and
 parenthesized declarations against Go, and verify distinct cached unique types,
 declaring-symbol identity, and upstream symbol-ID naming. It compares
@@ -21,7 +27,13 @@ symbol types, symbol/type/expression links, assignability cache state,
 strict/loose relation failures, and non-TS2322 diagnostic code, category, UTF-8
 range, formatted message and related information against Go. It also verifies
 that `AutoType`, `AutoArrayType`, and other unported declaration branches throw
-`NotSupportedException`.
+`NotSupportedException`, including inference-context conditional types,
+deferred generic indexed-access relation checks, template-literal type nodes,
+and the retained declaration and grammar boundaries above. The fixture list is
+mirrored in `Program.cs` and the checked Go overlay `oracle.go`; the verifier
+also initializes the same upstream primitive
+key unions (`string | number | symbol`, `string | number`) on both sides so type
+identity and allocation order stay comparable.
 
 Run it from the repository root:
 
