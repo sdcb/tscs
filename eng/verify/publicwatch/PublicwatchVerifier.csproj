@@ -1,0 +1,21 @@
+<!--
+  Apache-2.0 modifications of microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7).
+  Independent verifier for the public Windows project watch stream.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>PublicwatchVerifier</AssemblyName>
+    <RootNamespace>PublicwatchVerifier</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>

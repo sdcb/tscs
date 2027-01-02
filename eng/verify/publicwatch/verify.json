@@ -1,0 +1,26 @@
+{
+  "assemblyName": "PublicwatchVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/diagnostic.go",
+    "ast/positionmap.go",
+    "diagnosticwriter/diagnosticwriter.go",
+    "execute/incremental/affectedfileshandler.go",
+    "execute/incremental/program.go",
+    "execute/watcher.go",
+    "execute/watchmanager/watchmanager.go",
+    "fswatch/debounce.go",
+    "fswatch/event.go",
+    "fswatch/watcher.go",
+    "fswatch/windows.go",
+    "tspath/rooted_path.go"
+  ],
+  "needsRepo": false,
+  "needsGo": false,
+  "addUpstreamArgument": true,
+  "addRepoArgument": false,
+  "supportsAot": false
+}
