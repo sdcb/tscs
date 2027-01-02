@@ -719,9 +719,7 @@ internal sealed partial class Relater
                                    TypeFlags.Conditional |
                                    TypeFlags.Substitution |
                                    TypeFlags.TemplateLiteral |
-                                   TypeFlags.StringMapping |
-                                   TypeFlags.Enum |
-                                   TypeFlags.EnumLiteral)) != 0)
+                                   TypeFlags.StringMapping)) != 0)
             {
                 throw Unsupported(source, target, "structured identity");
             }

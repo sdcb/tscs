@@ -63,7 +63,7 @@ internal static class Program
             or TimeoutException
             or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine(exception.Message);
+            Console.Error.WriteLine(exception);
             return 1;
         }
     }
@@ -428,6 +428,94 @@ internal static class Program
                 Emit(dp + ".len", diagnostic.Loc().End - diagnostic.Loc().Pos);
             }
         }
+
+        const string relationSource = """
+            namespace N1 {
+                export enum Target { A = 1, B = 2, S = "x" }
+                export enum Different { A = 1, S = "x" }
+                export enum Opaque {}
+                export const enum ConstName { A = 1 }
+            }
+            namespace N2 {
+                export enum Target { A = 1, B = 2, S = "x" }
+                export const enum ConstName { A = 1 }
+            }
+            namespace N3 {
+                export enum Target { A = 1, B = 3, S = "x" }
+            }
+            """;
+        Emit("relation.fixture", "enum-relations");
+        SourceFile relationFile = ParseAndBind([relationSource])[0];
+        EnumDeclaration[] relationEnums = Descendants(relationFile).OfType<EnumDeclaration>().ToArray();
+        if (relationEnums.Length != 7)
+        {
+            throw new InvalidDataException($"Expected 7 relation enums, found {relationEnums.Length}.");
+        }
+
+        Checker relationChecker = NewChecker([relationFile], isolatedModules: false);
+        CheckerType EnumType(int enumIndex) =>
+            relationChecker.GetDeclaredTypeOfEnum(relationEnums[enumIndex].Symbol!);
+        CheckerType MemberType(int enumIndex, int memberIndex) =>
+            relationChecker.GetDeclaredTypeOfEnumMember(
+                ((EnumMember)relationEnums[enumIndex].Members!.Nodes![memberIndex]).Symbol!);
+
+        CheckerType pair0A = MemberType(0, 0);
+        CheckerType pair0B = MemberType(0, 1);
+        CheckerType pair0S = MemberType(0, 2);
+        CheckerType pair0Union = EnumType(0);
+        CheckerType pair1A = MemberType(4, 0);
+        CheckerType pair1B = MemberType(4, 1);
+        CheckerType pair1S = MemberType(4, 2);
+        CheckerType pair1Union = EnumType(4);
+        CheckerType pair2A = MemberType(6, 0);
+        CheckerType pair2Union = EnumType(6);
+        CheckerType differentA = MemberType(1, 0);
+        CheckerType opaque = EnumType(2);
+        CheckerType constNameConstA = MemberType(3, 0);
+        CheckerType constNameRegularA = MemberType(5, 0);
+        CheckerType numberType = relationChecker.NumberType!;
+        CheckerType stringType = relationChecker.StringType!;
+        CheckerType number1 = relationChecker.GetNumberLiteralType(new Number(1));
+        CheckerType number2 = relationChecker.GetNumberLiteralType(new Number(2));
+        CheckerType stringX = relationChecker.GetStringLiteralType("x");
+        CheckerType stringY = relationChecker.GetStringLiteralType("y");
+        (string Name, CheckerType Source, CheckerType Target)[] relationPairs =
+        [
+            ("same-member", pair0A, pair0A),
+            ("same-name-same-values", pair0A, pair1A),
+            ("same-name-member-values-differ", pair0A, pair2A),
+            ("same-value-different-enum", pair0A, differentA),
+            ("enum-lit-to-number-lit-match", pair0A, number1),
+            ("number-lit-to-enum-lit-match", number1, pair0A),
+            ("enum-lit-to-number-lit-mismatch", pair0A, number2),
+            ("enum-lit-to-number", pair0A, numberType),
+            ("number-to-enum-lit", numberType, pair0A),
+            ("number-to-computed-enum", numberType, opaque),
+            ("computed-enum-to-number", opaque, numberType),
+            ("computed-enum-to-member", opaque, pair0A),
+            ("string-enum-to-string-lit", pair0S, stringX),
+            ("string-lit-to-string-enum", stringX, pair0S),
+            ("string-enum-to-string-mismatch", pair0S, stringY),
+            ("string-enum-to-string", pair0S, stringType),
+            ("enum-union-same-name-values", pair0Union, pair1Union),
+            ("enum-union-same-name-differ", pair0Union, pair2Union),
+            ("enum-union-to-member", pair0Union, pair0A),
+            ("member-to-enum-union", pair0A, pair0Union),
+            ("const-member-to-regular-member", constNameConstA, constNameRegularA),
+            ("const-member-to-number-lit", constNameConstA, number1),
+            ("computed-enum-self", opaque, opaque),
+            ("member-b-self", pair0B, pair1B),
+            ("string-member-self", pair0S, pair1S),
+        ];
+        foreach ((string name, CheckerType source, CheckerType target) in relationPairs)
+        {
+            string prefix = "relation." + name;
+            Emit(prefix + ".identity", relationChecker.IsTypeIdenticalTo(source, target));
+            Emit(prefix + ".subtype", relationChecker.IsTypeSubtypeOf(source, target));
+            Emit(prefix + ".strictSubtype", relationChecker.IsTypeStrictSubtypeOf(source, target));
+            Emit(prefix + ".assignable", relationChecker.IsTypeAssignableToRelation(source, target));
+            Emit(prefix + ".comparable", relationChecker.IsTypeComparableTo(source, target));
+        }
         return lines;
     }
 
@@ -613,6 +701,12 @@ internal static class Program
         if (module != ModuleKind.None)
         {
             checker.CompilerOptions.Module = module;
+        }
+
+        checker.FileIndexMap = new Dictionary<SourceFile, int>(ReferenceEqualityComparer.Instance);
+        for (int index = 0; index < files.Length; index++)
+        {
+            checker.FileIndexMap[files[index]] = index;
         }
 
         checker.InitializePrimitiveTypes();

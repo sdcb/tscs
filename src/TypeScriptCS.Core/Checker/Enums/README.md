@@ -17,9 +17,9 @@ or node-link state.
 Declaration checks preserve Go order for modifier grammar, generated-code name
 collisions, merged-declaration export consistency, member checking, erasable
 syntax, enum value computation, const/non-const merging, and the one-omitted-first-
-initializer rule. Expression checks reuse the shared expression checker; the current
-mainline property-access and enum-member-type boundaries fall back to enum reference
-resolution and value checking until those other slices expose those types.
+initializer rule. Expression checks reuse the shared expression checker; explicit
+mainline enum-reference/property-access and cross-file comparison boundaries fall
+back to enum reference resolution and value checking until those slices expose them.
 
 `CheckerEnumResolver` adapts the checker result to `IRuntimeSyntaxResolver`, while
 the checker's enum slice ports the enum-relevant export-container resolution from upstream

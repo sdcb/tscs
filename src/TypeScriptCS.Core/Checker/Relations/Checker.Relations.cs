@@ -4,9 +4,11 @@
 // and internal/checker/checker.go (getNormalizedType, getReducedType,
 // extractTypesOfKind, getKeyPropertyName).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ported primitive, literal, union, intersection, basic object,
-// and tuple relation foundations for TypeScriptCS. Unported structured/instantiable
-// branches fail explicitly. Reuses the mainline
+// Apache-2.0 modifications: ported primitive, literal, enum/enum-literal, union,
+// intersection, basic object, and tuple relation foundations for TypeScriptCS.
+// Enum-to-enum relation caching and simple numeric/string enum literal bridges
+// follow relater.go; diagnostic elaboration remains owned by the diagnostics slice.
+// Unported structured/instantiable branches fail explicitly. Reuses the mainline
 // IsUnknownLikeUnionType and GetGenericObjectFlags implementations.
 
 using System;
@@ -38,10 +40,11 @@ internal partial class Checker
 
     private Relater? FreeRelater;
 
-    private const TypeFlags UnsupportedRelationFlags =
-        TypeFlags.Enum |
-        TypeFlags.EnumLiteral |
-        TypeFlags.Instantiable;
+    private const TypeFlags UnsupportedRelationFlags = TypeFlags.Instantiable;
+
+    private readonly record struct EnumRelationKey(SymbolId SourceId, SymbolId TargetId);
+
+    private Dictionary<EnumRelationKey, RelationComparisonResult>? _enumRelation;
 
     /// <summary>Returns whether two types are identical under the identity relation.</summary>
     internal bool IsTypeIdenticalTo(Type source, Type target) =>
@@ -206,7 +209,19 @@ internal partial class Checker
         if ((sourceFlags & UnsupportedRelationFlags) != 0 ||
             (targetFlags & UnsupportedRelationFlags) != 0)
         {
-            throw UnsupportedRelation(source, target, "enum or instantiable simple relation");
+            throw UnsupportedRelation(source, target, "instantiable simple relation");
+        }
+
+        // Two enum members of the same literal kind: only matching value and enum identity apply.
+        if (sourceFlags == targetFlags &&
+            (sourceFlags == (TypeFlags.NumberLiteral | TypeFlags.EnumLiteral) ||
+             sourceFlags == (TypeFlags.StringLiteral | TypeFlags.EnumLiteral)))
+        {
+            return EnumLiteralValuesEqual(source, target) &&
+                IsEnumTypeRelatedTo(
+                    source.SymbolValue ?? throw new InvalidOperationException("Enum literal has no symbol."),
+                    target.SymbolValue ?? throw new InvalidOperationException("Enum literal has no symbol."),
+                    errorReporter);
         }
 
         // Two structured or instantiable types only take the unknown-like union shortcut here.
@@ -243,8 +258,26 @@ internal partial class Checker
             return true;
         }
 
+        if ((sourceFlags & (TypeFlags.StringLiteral | TypeFlags.EnumLiteral)) ==
+                (TypeFlags.StringLiteral | TypeFlags.EnumLiteral) &&
+            (targetFlags & TypeFlags.StringLiteral) != 0 &&
+            (targetFlags & TypeFlags.EnumLiteral) == 0 &&
+            EnumLiteralValuesEqual(source, target))
+        {
+            return true;
+        }
+
         if ((sourceFlags & TypeFlags.NumberLike) != 0 &&
             (targetFlags & TypeFlags.Number) != 0)
+        {
+            return true;
+        }
+
+        if ((sourceFlags & (TypeFlags.NumberLiteral | TypeFlags.EnumLiteral)) ==
+                (TypeFlags.NumberLiteral | TypeFlags.EnumLiteral) &&
+            (targetFlags & TypeFlags.NumberLiteral) != 0 &&
+            (targetFlags & TypeFlags.EnumLiteral) == 0 &&
+            EnumLiteralValuesEqual(source, target))
         {
             return true;
         }
@@ -265,6 +298,45 @@ internal partial class Checker
             (targetFlags & TypeFlags.ESSymbol) != 0)
         {
             return true;
+        }
+
+        if ((sourceFlags & TypeFlags.Enum) != 0 &&
+            (targetFlags & TypeFlags.Enum) != 0)
+        {
+            Symbol sourceSymbol = source.SymbolValue
+                ?? throw new InvalidOperationException("Enum type has no symbol.");
+            Symbol targetSymbol = target.SymbolValue
+                ?? throw new InvalidOperationException("Enum type has no symbol.");
+            if (sourceSymbol.Name() == targetSymbol.Name() &&
+                IsEnumTypeRelatedTo(sourceSymbol, targetSymbol, errorReporter))
+            {
+                return true;
+            }
+        }
+
+        if ((sourceFlags & TypeFlags.EnumLiteral) != 0 &&
+            (targetFlags & TypeFlags.EnumLiteral) != 0)
+        {
+            if ((sourceFlags & TypeFlags.Union) != 0 &&
+                (targetFlags & TypeFlags.Union) != 0 &&
+                IsEnumTypeRelatedTo(
+                    source.SymbolValue ?? throw new InvalidOperationException("Enum union has no symbol."),
+                    target.SymbolValue ?? throw new InvalidOperationException("Enum union has no symbol."),
+                    errorReporter))
+            {
+                return true;
+            }
+
+            if ((sourceFlags & TypeFlags.Literal) != 0 &&
+                (targetFlags & TypeFlags.Literal) != 0 &&
+                EnumLiteralValuesEqual(source, target) &&
+                IsEnumTypeRelatedTo(
+                    source.SymbolValue ?? throw new InvalidOperationException("Enum literal has no symbol."),
+                    target.SymbolValue ?? throw new InvalidOperationException("Enum literal has no symbol."),
+                    errorReporter))
+            {
+                return true;
+            }
         }
 
         // In non-strictNullChecks mode, undefined and null are assignable to anything except never.
@@ -299,6 +371,24 @@ internal partial class Checker
                 return true;
             }
 
+            if ((sourceFlags & TypeFlags.Number) != 0 &&
+                ((targetFlags & TypeFlags.Enum) != 0 ||
+                 ((targetFlags & TypeFlags.NumberLiteral) != 0 &&
+                  (targetFlags & TypeFlags.EnumLiteral) != 0)))
+            {
+                return true;
+            }
+
+            if ((sourceFlags & TypeFlags.NumberLiteral) != 0 &&
+                (sourceFlags & TypeFlags.EnumLiteral) == 0 &&
+                ((targetFlags & TypeFlags.Enum) != 0 ||
+                 ((targetFlags & TypeFlags.NumberLiteral) != 0 &&
+                  (targetFlags & TypeFlags.EnumLiteral) != 0 &&
+                  EnumLiteralValuesEqual(source, target))))
+            {
+                return true;
+            }
+
             if (IsUnknownLikeUnionType(target))
             {
                 return true;
@@ -306,6 +396,99 @@ internal partial class Checker
         }
 
         return false;
+    }
+
+    private static bool EnumLiteralValuesEqual(Type source, Type target) =>
+        Equals(source.AsLiteralType().ValueData, target.AsLiteralType().ValueData);
+
+    /// <summary>
+    /// Ports upstream <c>isEnumTypeRelatedTo</c>. Diagnostic callback elaboration is owned by
+    /// the Relations diagnostics slice, so the callback only participates in cache reuse and
+    /// failure classification here.
+    /// </summary>
+    internal bool IsEnumTypeRelatedTo(Symbol source, Symbol target, Action? errorReporter)
+    {
+        Symbol sourceSymbol = (source.Flags() & SymbolFlags.EnumMember) != 0
+            ? GetParentOfSymbolForEnumRelation(source)
+                ?? throw new InvalidOperationException("Enum member has no parent symbol.")
+            : source;
+        Symbol targetSymbol = (target.Flags() & SymbolFlags.EnumMember) != 0
+            ? GetParentOfSymbolForEnumRelation(target)
+                ?? throw new InvalidOperationException("Enum member has no parent symbol.")
+            : target;
+        if (ReferenceEquals(sourceSymbol, targetSymbol))
+        {
+            return true;
+        }
+
+        if (sourceSymbol.Name() != targetSymbol.Name() ||
+            (sourceSymbol.Flags() & SymbolFlags.RegularEnum) == 0 ||
+            (targetSymbol.Flags() & SymbolFlags.RegularEnum) == 0)
+        {
+            return false;
+        }
+
+        _enumRelation ??= new Dictionary<EnumRelationKey, RelationComparisonResult>();
+        var key = new EnumRelationKey(
+            AstTools.GetSymbolId(sourceSymbol),
+            AstTools.GetSymbolId(targetSymbol));
+        if (_enumRelation.TryGetValue(key, out RelationComparisonResult entry) &&
+            entry != RelationComparisonResult.None &&
+            !((entry & RelationComparisonResult.Failed) != 0 && errorReporter is not null))
+        {
+            return (entry & RelationComparisonResult.Succeeded) != 0;
+        }
+
+        Type targetEnumType = GetTypeOfSymbol(targetSymbol);
+        Symbol[] sourceProperties = GetPropertiesOfType(GetTypeOfSymbol(sourceSymbol)) ?? [];
+        for (int index = 0; index < sourceProperties.Length; index++)
+        {
+            Symbol sourceProperty = sourceProperties[index];
+            if ((sourceProperty.Flags() & SymbolFlags.EnumMember) != 0)
+            {
+                Symbol? targetProperty = GetPropertyOfType(targetEnumType, sourceProperty.Name());
+                if (targetProperty is null ||
+                    (targetProperty.Flags() & SymbolFlags.EnumMember) == 0)
+                {
+                    _enumRelation[key] = RelationComparisonResult.Failed;
+                    return false;
+                }
+
+                Node? sourceDeclaration = AstTools.GetDeclarationOfKind(sourceProperty, Kind.EnumMember);
+                Node? targetDeclaration = AstTools.GetDeclarationOfKind(targetProperty, Kind.EnumMember);
+                object? sourceValue = sourceDeclaration is null
+                    ? null
+                    : GetEnumMemberValue(sourceDeclaration).Value;
+                object? targetValue = targetDeclaration is null
+                    ? null
+                    : GetEnumMemberValue(targetDeclaration).Value;
+                if (!Equals(sourceValue, targetValue))
+                {
+                    if (sourceValue is not null && targetValue is not null)
+                    {
+                        _enumRelation[key] = RelationComparisonResult.Failed;
+                        return false;
+                    }
+
+                    bool sourceIsString = sourceValue is string;
+                    bool targetIsString = targetValue is string;
+                    if (sourceIsString || targetIsString)
+                    {
+                        _enumRelation[key] = RelationComparisonResult.Failed;
+                        return false;
+                    }
+                }
+            }
+        }
+
+        _enumRelation[key] = RelationComparisonResult.Succeeded;
+        return true;
+    }
+
+    private Symbol? GetParentOfSymbolForEnumRelation(Symbol symbol)
+    {
+        Symbol? parent = symbol.Parent();
+        return parent is null ? null : GetMergedSymbol(GetLateBoundSymbol(parent));
     }
 
     private void RequireSupportedRelationType(Type type)

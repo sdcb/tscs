@@ -23,6 +23,9 @@ pinned read-only Go checker package. The observations cover:
   exported and merged declarations, const/non-const merging, omitted-initializer
   rules, erasable syntax, CommonJS name collisions, numeric/private/computed member
   names, unresolved expressions, diagnostics, UTF-8 ranges, and cached enum values;
+- checker relation matrices for `Enum` and `EnumLiteral`: enum identity/value caches,
+  same-name enum compatibility, numeric and string literal bridges, number-to-enum
+  bit-flag assignments, enum unions, computed enums, and const vs regular enums;
 - the `CheckerEnumResolver` adapter consumed by `Transformer/RuntimeTypeScript`,
   including member values and referenced export containers.
 

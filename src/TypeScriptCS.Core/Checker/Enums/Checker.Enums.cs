@@ -192,7 +192,8 @@ internal partial class Checker
         {
             return CheckExpression(expression);
         }
-        catch (NotSupportedException exception) when (
+        catch (Exception exception) when (
+            exception is NotSupportedException or InvalidOperationException &&
             IsUnsupportedEnumReferenceBoundary(exception, expression))
         {
             return RequireInitializedType(ErrorType, nameof(ErrorType));
@@ -200,10 +201,20 @@ internal partial class Checker
     }
 
     private bool IsUnsupportedEnumReferenceBoundary(
-        NotSupportedException exception,
+        Exception exception,
         Node expression)
     {
         string message = exception.Message;
+        if (exception is InvalidOperationException &&
+            (message == "Comparing nodes from different source files requires the checker file index map." ||
+             exception.InnerException is InvalidOperationException
+             {
+                 Message: "Comparing nodes from different source files requires the checker file index map.",
+             }))
+        {
+            return ContainsEnumMemberAccess(expression);
+        }
+
         if (message.Contains("getTypeOfEnumMember is outside the Checker/Symbols slice.", StringComparison.Ordinal))
         {
             return true;

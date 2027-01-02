@@ -105,6 +105,7 @@ func initializeCheckEnumOracle(c *Checker, isolatedModules bool, files []*ast.So
 		c.compilerOptions.IsolatedModules = core.TSTrue
 	}
 	c.files = files
+	c.fileIndexMap = createFileIndexMap(files)
 	c.getGlobalESSymbolConstructorTypeSymbolOrNil = func() *ast.Symbol { return nil }
 
 	c.stringLiteralTypes = make(map[string]*Type)
@@ -202,6 +203,7 @@ func initializeCheckEnumOracle(c *Checker, isolatedModules bool, files []*ast.So
 	c.assignableRelation = &Relation{}
 	c.comparableRelation = &Relation{}
 	c.identityRelation = &Relation{}
+	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
 
 	c.globals = ast.NewSymbolTable()
 	for _, file := range files {
@@ -482,6 +484,104 @@ func RunTSCSCheckEnumOracle() ([]string, error) {
 			emit(dp+".pos", diagnostic.Pos())
 			emit(dp+".len", diagnostic.Len())
 		}
+	}
+	relationSource := `namespace N1 {
+		export enum Target { A = 1, B = 2, S = "x" }
+		export enum Different { A = 1, S = "x" }
+		export enum Opaque {}
+		export const enum ConstName { A = 1 }
+	}
+	namespace N2 {
+		export enum Target { A = 1, B = 2, S = "x" }
+		export const enum ConstName { A = 1 }
+	}
+	namespace N3 {
+		export enum Target { A = 1, B = 3, S = "x" }
+	}`
+	emit("relation.fixture", "enum-relations")
+	relationFiles := parseCheckEnumOracleFiles(checkEnumOracleFixture{sources: []string{relationSource}})
+	c := &Checker{}
+	initializeCheckEnumOracle(c, false, relationFiles)
+	var relationEnums []*ast.Node
+	var collectRelationEnums func(*ast.Node)
+	collectRelationEnums = func(node *ast.Node) {
+		if node.Kind == ast.KindEnumDeclaration {
+			relationEnums = append(relationEnums, node)
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			collectRelationEnums(child)
+			return false
+		})
+	}
+	collectRelationEnums(relationFiles[0].AsNode())
+	if len(relationEnums) != 7 {
+		panic(fmt.Sprintf("expected 7 relation enums, found %d", len(relationEnums)))
+	}
+	enumType := func(enumIndex int) *Type {
+		return c.getDeclaredTypeOfEnum(relationEnums[enumIndex].Symbol())
+	}
+	memberType := func(enumIndex, memberIndex int) *Type {
+		member := relationEnums[enumIndex].Members()[memberIndex]
+		return c.getDeclaredTypeOfEnumMember(c.getSymbolOfDeclaration(member))
+	}
+	pair0A := memberType(0, 0)
+	pair0B := memberType(0, 1)
+	pair0S := memberType(0, 2)
+	pair0Union := enumType(0)
+	pair1A := memberType(4, 0)
+	pair1B := memberType(4, 1)
+	pair1S := memberType(4, 2)
+	pair1Union := enumType(4)
+	pair2A := memberType(6, 0)
+	pair2Union := enumType(6)
+	differentA := memberType(1, 0)
+	opaque := enumType(2)
+	constNameConstA := memberType(3, 0)
+	constNameRegularA := memberType(5, 0)
+	numberType := c.numberType
+	stringType := c.stringType
+	number1 := c.getNumberLiteralType(1)
+	number2 := c.getNumberLiteralType(2)
+	stringX := c.getStringLiteralType("x")
+	stringY := c.getStringLiteralType("y")
+	relationPairs := []struct {
+		name   string
+		source *Type
+		target *Type
+	}{
+		{"same-member", pair0A, pair0A},
+		{"same-name-same-values", pair0A, pair1A},
+		{"same-name-member-values-differ", pair0A, pair2A},
+		{"same-value-different-enum", pair0A, differentA},
+		{"enum-lit-to-number-lit-match", pair0A, number1},
+		{"number-lit-to-enum-lit-match", number1, pair0A},
+		{"enum-lit-to-number-lit-mismatch", pair0A, number2},
+		{"enum-lit-to-number", pair0A, numberType},
+		{"number-to-enum-lit", numberType, pair0A},
+		{"number-to-computed-enum", numberType, opaque},
+		{"computed-enum-to-number", opaque, numberType},
+		{"computed-enum-to-member", opaque, pair0A},
+		{"string-enum-to-string-lit", pair0S, stringX},
+		{"string-lit-to-string-enum", stringX, pair0S},
+		{"string-enum-to-string-mismatch", pair0S, stringY},
+		{"string-enum-to-string", pair0S, stringType},
+		{"enum-union-same-name-values", pair0Union, pair1Union},
+		{"enum-union-same-name-differ", pair0Union, pair2Union},
+		{"enum-union-to-member", pair0Union, pair0A},
+		{"member-to-enum-union", pair0A, pair0Union},
+		{"const-member-to-regular-member", constNameConstA, constNameRegularA},
+		{"const-member-to-number-lit", constNameConstA, number1},
+		{"computed-enum-self", opaque, opaque},
+		{"member-b-self", pair0B, pair1B},
+		{"string-member-self", pair0S, pair1S},
+	}
+	for _, pair := range relationPairs {
+		prefix := "relation." + pair.name
+		emitBool(prefix+".identity", c.isTypeIdenticalTo(pair.source, pair.target))
+		emitBool(prefix+".subtype", c.isTypeSubtypeOf(pair.source, pair.target))
+		emitBool(prefix+".strictSubtype", c.isTypeStrictSubtypeOf(pair.source, pair.target))
+		emitBool(prefix+".assignable", c.isTypeAssignableTo(pair.source, pair.target))
+		emitBool(prefix+".comparable", c.isTypeComparableTo(pair.source, pair.target))
 	}
 	return lines, nil
 }
