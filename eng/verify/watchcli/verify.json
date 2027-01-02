@@ -1,0 +1,27 @@
+{
+  "assemblyName": "WatchCliVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "../cmd/tsc/main.go",
+    "../cmd/tsc/sys.go",
+    "bundled/libs/lib.es2022.full.d.ts",
+    "compiler/program.go",
+    "diagnosticwriter/diagnosticwriter.go",
+    "execute/tsc.go",
+    "execute/tsc/emit.go",
+    "execute/watcher.go",
+    "tspath/rooted_path.go",
+    "tsoptions/commandlineparser.go",
+    "tsoptions/options_generated.go"
+  ],
+  "upstreamDirectories": [
+    ".",
+    "../cmd/tsc"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "supportsAot": true
+}

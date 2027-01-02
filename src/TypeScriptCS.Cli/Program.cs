@@ -69,13 +69,20 @@ internal static class Program
             return LspCommand.Run(args);
         }
 
+        if (args.Length > 0 &&
+            (args[0].Equals("--watch", StringComparison.OrdinalIgnoreCase) ||
+             args[0].Equals("-w", StringComparison.OrdinalIgnoreCase)))
+        {
+            return WatchCommand.Run(args);
+        }
+
         if (args.Length > 0 && ListFilesCommand.IsListFilesInvocation(args))
         {
             return ListFilesCommand.Run(args);
         }
 
         Console.Error.WriteLine("tscs: this preview does not implement compiling TypeScript.");
-        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', 'tscs --emit <file.ts|file.mts>', 'tscs --check <file.ts>', 'tscs --lsp', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
+        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', 'tscs --emit <file.ts|file.mts>', 'tscs --check <file.ts>', 'tscs --lsp', 'tscs --listFilesOnly [-p|--project <config-file>]', and 'tscs --watch --listFilesOnly -p <config-file>' are supported; all other invocations fail closed.");
         return UnsupportedInvocationExitCode;
     }
 
@@ -364,6 +371,7 @@ internal static class Program
         Console.Out.WriteLine("  tscs --lsp");
         Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
         Console.Out.WriteLine("  tscs --listFilesOnly [--project <config-file>]");
+        Console.Out.WriteLine("  tscs --watch --listFilesOnly -p <config-file>");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Lexical preview:");
         Console.Out.WriteLine("  --scan <file>  Tokenize one UTF-8 source file and write NDJSON to stdout.");
@@ -435,6 +443,25 @@ internal static class Program
         Console.Out.WriteLine("                 This reports the source-loading stage only; it does not type-check or emit.");
         Console.Out.WriteLine("                 Unsupported graph features fail explicitly and never report success.");
         Console.Out.WriteLine();
+        Console.Out.WriteLine("Project file watch preview:");
+        Console.Out.WriteLine("  --watch --listFilesOnly -p <config-file>");
+        Console.Out.WriteLine("                 Run a restricted Windows-only preview over one explicitly named tsconfig");
+        Console.Out.WriteLine("                 through ProjectWatcher and its production disk watch session. Real filesystem");
+        Console.Out.WriteLine("                 notifications update the source-loading file list without polling, type-checking,");
+        Console.Out.WriteLine("                 or JavaScript/declaration emit. Standard output uses LF and this deterministic");
+        Console.Out.WriteLine("                 line protocol: 'tscs-watch: event=initial', followed by 'tscs-watch: files',");
+        Console.Out.WriteLine("                 one file path per line in Go program order, and 'tscs-watch: end files=N'.");
+        Console.Out.WriteLine("                 Later cycles emit event=graph-changed with config-reloaded and recovered flags,");
+        Console.Out.WriteLine("                 or event=config-error followed by diagnostics and the retained file list.");
+        Console.Out.WriteLine("                 Option names are case-insensitive. --watch must be the first argument; only");
+        Console.Out.WriteLine("                 --listFilesOnly and one -p|--project <config-file> may follow it in either order.");
+        Console.Out.WriteLine("                 Ctrl+C stops all native watches and exits with code 130.");
+        Console.Out.WriteLine("                 Unsupported combinations include watch compilation or emit, full type checking,");
+        Console.Out.WriteLine("                 --build/-b, source-file watch, implicit tsconfig search, -w shorthand, repeated");
+        Console.Out.WriteLine("                 options, extra compiler options or files, the legacy trailing --watch order, and");
+        Console.Out.WriteLine("                 non-Windows hosts. The upstream Go CLI rejects --watch with --listFilesOnly;");
+        Console.Out.WriteLine("                 this preview is a narrow extension that only reports source-loading file lists.");
+        Console.Out.WriteLine();
         Console.Out.WriteLine("Exit codes:");
         Console.Out.WriteLine("  0  success");
         Console.Out.WriteLine("  1  input or output error, invalid UTF-8, or --listFilesOnly completed with diagnostics");
@@ -454,6 +481,7 @@ internal static class Program
         Console.Out.WriteLine("The --emit preview performs guarded single-file ESNext JavaScript and module emit only; it does not type-check.");
         Console.Out.WriteLine("The --check preview runs a narrow strict single-file checker slice; it is not a complete type checker.");
         Console.Out.WriteLine("The --listFilesOnly preview reports source loading only; it does not type-check or emit code.");
+        Console.Out.WriteLine("The restricted --watch --listFilesOnly preview reports source-loading graph changes only.");
         Console.Out.WriteLine("Compilation invocations remain unsupported and exit with code 2.");
     }
 }
