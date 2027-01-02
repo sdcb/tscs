@@ -1,8 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// .reference/TypeScript/tsc/internal/checker/checker.go (getDeclaredTypeOfEnum,
-// getEnumMemberValue, createComputedEnumType, getDeclaredTypeOfEnumMember,
-// computeEnumMemberValues, computeEnumMemberValue, and
-// computeConstantEnumMemberValue) and internal/checker/types.go (EnumMemberLinks).
+// .reference/TypeScript/tsc/internal/checker/checker.go (checkEnumDeclaration,
+// checkEnumMember, getDeclaredTypeOfEnum, getEnumMemberValue,
+// createComputedEnumType, getDeclaredTypeOfEnumMember, computeEnumMemberValues,
+// computeEnumMemberValue, and computeConstantEnumMemberValue) and
+// internal/checker/types.go (EnumMemberLinks).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated enum member evaluation and declared-type
 // caching to C# over the shared NodeLinks/DeclaredTypeLinks stores and existing
@@ -12,6 +13,7 @@
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.JsNum;
 using AstApi = TypeScriptCS.Ast.Ast;
@@ -34,6 +36,233 @@ internal partial class Checker
     internal CheckerEnumResolver EnumResolver => _enumResolver ??= new CheckerEnumResolver(this);
 
     private CheckerEnumResolver? _enumResolver;
+
+    /// <summary>
+    /// Ports upstream <c>checkEnumDeclaration</c>. SourceChecking can dispatch enum
+    /// declarations here and enum members to <see cref="CheckEnumMember"/>.
+    /// </summary>
+    internal void CheckEnumDeclaration(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Kind != Kind.EnumDeclaration)
+        {
+            throw new ArgumentException("Expected an EnumDeclaration node.", nameof(node));
+        }
+
+        EnumDeclaration declaration = NodeCasts.AsEnumDeclaration(node);
+        _ = CheckGrammarModifiers(node);
+        Node name = declaration.Name
+            ?? throw new InvalidOperationException("EnumDeclaration has no name.");
+
+        // Reuse the shared collision helpers in their upstream order for the enum branch.
+        CheckCollisionWithRequireExportsInGeneratedCode(node, name);
+        CheckCollisionWithGlobalObjectInGeneratedCode(node, name);
+        CheckCollisionWithGlobalPromiseInGeneratedCode(node, name);
+        RecordPotentialCollisionWithWeakMapSetInGeneratedCode(node, name);
+        RecordPotentialCollisionWithReflectInGeneratedCode(node, name);
+        CheckTypeNameIsReserved(name, DiagnosticMessages.EnumNameCannotBe0);
+
+        CheckExportsOnMergedDeclarations(node);
+
+        // SourceChecking currently owns no EnumMember dispatch case in this worktree.
+        // Calling the ported member checker directly preserves upstream member order
+        // while exposing both methods as the integration entry points.
+        Node[]? members = declaration.Members?.Nodes;
+        if (members is not null)
+        {
+            for (int index = 0; index < members.Length; index++)
+            {
+                CheckEnumMember(members[index]);
+            }
+        }
+
+        if (CompilerOptions is not null &&
+            CompilerOptions.ErasableSyntaxOnly.IsTrue() &&
+            !AstApi.IsInJSFile(node) &&
+            (node.Flags & NodeFlags.Ambient) == 0)
+        {
+            _ = Error(node, DiagnosticMessages.ThisSyntaxIsNotAllowedWhenErasableSyntaxOnlyIsEnabled);
+        }
+
+        ComputeEnumMemberValues(node);
+
+        // Only one declaration of a merged enum may omit its first member initializer,
+        // and all merged declarations must agree on const-ness. Run once per symbol.
+        Symbol enumSymbol = GetMergedSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Bound enum declaration has no symbol.");
+        DeclaredTypeLinks links = DeclaredTypeLinks.Get(enumSymbol);
+        if (!links.EnumChecked)
+        {
+            links.EnumChecked = true;
+            Node[]? declarations = enumSymbol.Declarations();
+            if (declarations is not null && declarations.Length > 1)
+            {
+                Node firstEnumDeclaration = AstApi.GetDeclarationOfKind(
+                        enumSymbol,
+                        Kind.EnumDeclaration)
+                    ?? throw new InvalidOperationException("Enum symbol has no enum declaration.");
+                bool enumIsConst = AstApi.IsEnumConst(firstEnumDeclaration);
+                for (int index = 0; index < declarations.Length; index++)
+                {
+                    Node current = declarations[index];
+                    if (current.Kind == Kind.EnumDeclaration &&
+                        AstApi.IsEnumConst(current) != enumIsConst)
+                    {
+                        _ = Error(
+                            AstApi.GetNameOfDeclaration(current),
+                            DiagnosticMessages.EnumDeclarationsMustAllBeConstOrNonConst);
+                    }
+                }
+            }
+
+            bool seenEnumMissingInitialInitializer = false;
+            if (declarations is not null)
+            {
+                for (int index = 0; index < declarations.Length; index++)
+                {
+                    Node current = declarations[index];
+                    if (current.Kind != Kind.EnumDeclaration)
+                    {
+                        continue;
+                    }
+
+                    Node[]? currentMembers = NodeCasts.AsEnumDeclaration(current).Members?.Nodes;
+                    if (currentMembers is null || currentMembers.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    Node firstEnumMember = currentMembers[0];
+                    if (NodeAccessors.Initializer(firstEnumMember) is null)
+                    {
+                        if (seenEnumMissingInitialInitializer)
+                        {
+                            _ = Error(
+                                AstApi.GetNameOfDeclaration(firstEnumMember),
+                                DiagnosticMessages.InAnEnumWithMultipleDeclarationsOnlyOneDeclarationCanOmitAnInitializerForItsFirstEnumElement);
+                        }
+                        else
+                        {
+                            seenEnumMissingInitialInitializer = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Ports upstream <c>checkEnumMember</c> and is the SourceChecking member entry.</summary>
+    internal void CheckEnumMember(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Kind != Kind.EnumMember)
+        {
+            throw new ArgumentException("Expected an EnumMember node.", nameof(node));
+        }
+
+        EnumMember member = NodeCasts.AsEnumMember(node);
+        Node? name = member.Name;
+        if (name is not null && AstApi.IsPrivateIdentifier(name))
+        {
+            _ = Error(node, DiagnosticMessages.AnEnumMemberCannotBeNamedWithAPrivateIdentifier);
+        }
+
+        if (name is not null && AstApi.IsComputedPropertyName(name))
+        {
+            Node expression = NodeCasts.AsComputedPropertyName(name).Expression
+                ?? throw new InvalidOperationException("Computed enum member name has no expression.");
+            _ = CheckEnumMemberExpression(expression);
+        }
+
+        if (member.Initializer is not null)
+        {
+            _ = CheckEnumMemberExpression(member.Initializer);
+        }
+    }
+
+    /// <summary>
+    /// Uses the shared expression checker for enum member source semantics. The current
+    /// mainline expression and symbol slices explicitly reject property-access expressions and
+    /// enum-member symbol types, so those two known boundaries fall back to the enum evaluator,
+    /// which still resolves the reference and reports enum-specific diagnostics below.
+    /// </summary>
+    private Type CheckEnumMemberExpression(Node expression)
+    {
+        try
+        {
+            return CheckExpression(expression);
+        }
+        catch (NotSupportedException exception) when (
+            IsUnsupportedEnumReferenceBoundary(exception, expression))
+        {
+            return RequireInitializedType(ErrorType, nameof(ErrorType));
+        }
+    }
+
+    private bool IsUnsupportedEnumReferenceBoundary(
+        NotSupportedException exception,
+        Node expression)
+    {
+        string message = exception.Message;
+        if (message.Contains("getTypeOfEnumMember is outside the Checker/Symbols slice.", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        bool unsupportedPropertyAccess = message.Contains(
+            "Expression kind 'PropertyAccessExpression' is not supported by the implemented checker slices.",
+            StringComparison.Ordinal);
+        bool unsupportedElementAccess = message.Contains(
+            "Expression kind 'ElementAccessExpression' is not supported by the implemented checker slices.",
+            StringComparison.Ordinal);
+        return (unsupportedPropertyAccess || unsupportedElementAccess) &&
+            ContainsEnumMemberAccess(expression);
+    }
+
+    private bool ContainsEnumMemberAccess(Node node)
+    {
+        if (node.Kind == Kind.PropertyAccessExpression &&
+            ResolveEnumReference(node, SymbolFlags.Value, location: null) is { } propertySymbol &&
+            (propertySymbol.Flags() & SymbolFlags.EnumMember) != 0)
+        {
+            return true;
+        }
+
+        if (node.Kind == Kind.ElementAccessExpression)
+        {
+            ElementAccessExpression access = NodeCasts.AsElementAccessExpression(node);
+            Node? root = access.Expression;
+            Node? argument = access.ArgumentExpression;
+            if (root is not null &&
+                argument is not null &&
+                AstApi.IsEntityNameExpression(root) &&
+                AstApi.IsStringLiteralLike(argument))
+            {
+                Symbol? rootSymbol = ResolveEnumReference(root, SymbolFlags.Value, location: null);
+                if (rootSymbol is not null && (rootSymbol.Flags() & SymbolFlags.Enum) != 0)
+                {
+                    Symbol? member = rootSymbol.Exports()?.Get(NodeAccessors.Text(argument));
+                    if (member is not null && (member.Flags() & SymbolFlags.EnumMember) != 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        bool found = false;
+        node.ForEachChild(child =>
+        {
+            if (!found && ContainsEnumMemberAccess(child))
+            {
+                found = true;
+                return true;
+            }
+
+            return false;
+        });
+        return found;
+    }
 
     /// <summary>Ports upstream <c>getDeclaredTypeOfEnum</c>.</summary>
     internal Type GetDeclaredTypeOfEnum(Symbol symbol)
@@ -292,7 +521,7 @@ internal partial class Checker
         else
         {
             _ = CheckTypeAssignableTo(
-                CheckExpression(initializer),
+                CheckEnumMemberExpression(initializer),
                 RequireInitializedType(NumberType, nameof(NumberType)),
                 initializer,
                 DiagnosticMessages.Type0IsNotAssignableToType1AsRequiredForComputedEnumMemberValues);

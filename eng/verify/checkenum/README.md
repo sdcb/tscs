@@ -18,6 +18,11 @@ pinned read-only Go checker package. The observations cover:
 - declared enum unions, computed enum types, fresh/regular enum literal identity,
   member declared types, repeated getter calls, type-count deltas, and shared
   NameResolution symbol-reference flags;
+- source-level `checkEnumDeclaration` and `checkEnumMember` observations across
+  multi-file programs: duplicate numeric/string values, member references,
+  exported and merged declarations, const/non-const merging, omitted-initializer
+  rules, erasable syntax, CommonJS name collisions, numeric/private/computed member
+  names, unresolved expressions, diagnostics, UTF-8 ranges, and cached enum values;
 - the `CheckerEnumResolver` adapter consumed by `Transformer/RuntimeTypeScript`,
   including member values and referenced export containers.
 

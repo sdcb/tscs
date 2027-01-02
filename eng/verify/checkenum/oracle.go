@@ -48,14 +48,42 @@ var checkEnumOracleFixtures = []checkEnumOracleFixture{
 	{"ambient-template", []string{"declare enum T { A = `x${missing}y`, B }"}, false},
 }
 
+type checkEnumSourceFixture struct {
+	key               string
+	sources           []string
+	isolatedModules   bool
+	erasableSyntaxOnly bool
+	module            core.ModuleKind
+}
+
+var checkEnumSourceFixtures = []checkEnumSourceFixture{
+	{key: "source-duplicates", sources: []string{`enum Duplicates { A = 1, B = 1, C = 1 + 0, D = "same", E = "sa" + "me", F = -1, G = -1 }`}, erasableSyntaxOnly: true},
+	{key: "source-ambient", sources: []string{`declare const enum AmbientConst { A, B = 2 }`}, erasableSyntaxOnly: true},
+	{key: "source-erasable", sources: []string{`enum Runtime { A = 1 } declare enum Ambient { A = 1 } const enum Const { A = 1 }`}, erasableSyntaxOnly: true},
+	{key: "source-member-errors", sources: []string{`enum MemberErrors { A = missingName, B = 1 + 2, [computedName] = 4, "1" = 5 }`}, erasableSyntaxOnly: true},
+	{key: "source-private-member", sources: []string{`enum PrivateMembers { #hidden = 1 }`}, erasableSyntaxOnly: true},
+	{key: "source-merged-auto", sources: []string{`enum M { A, B = 2 }`, `enum M { C = 3 }`, `enum M { D, E = 5 }`}},
+	{key: "source-merged-const", sources: []string{`const enum Mix { A = 1 }`, `enum Mix { B = 2 }`}},
+	{key: "source-exports", sources: []string{`enum LocalOrExport { A = 1 } export enum LocalOrExport { B = 2 } export enum Both { X = 1 } export enum Both { Y = 2 }`}, module: core.ModuleKindESNext},
+	{key: "source-cjs-collision", sources: []string{`export enum require { A = 1 } export enum Object { A = 2 }`}, module: core.ModuleKindCommonJS},
+	{key: "source-refs", sources: []string{`enum Base { A = 2 } enum Uses { B = Base.A + 1, C = Base["A"] + B }`}, erasableSyntaxOnly: true},
+	{key: "source-multi-refs", sources: []string{`const enum C { A = 1, B = A + 1 }`, `enum Shared { X = C.B + 1 }`, `enum Uses { Y = Shared.X + C["A"] }`}},
+	{key: "source-export-refs", sources: []string{`export enum E { A = 1, B = A + 1 } export enum F { X = E.B + 1 }`}, module: core.ModuleKindESNext},
+	{key: "source-merged-ref", sources: []string{`enum M { A = 1 }`, `enum M { B = M.A + 1 }`}},
+}
+
 // Embedding Program supplies the full method set while only the calls reached by
 // this enum slice are implemented.
 type checkEnumOracleProgram struct {
 	Program
+	moduleKind core.ModuleKind
 }
 
 func (p *checkEnumOracleProgram) GetEmitModuleFormatOfFile(ast.HasFileName) core.ModuleKind {
-	return core.ModuleKindESNext
+	if p.moduleKind == core.ModuleKindNone {
+		return core.ModuleKindESNext
+	}
+	return p.moduleKind
 }
 
 func (p *checkEnumOracleProgram) Options() *core.CompilerOptions {
@@ -71,7 +99,7 @@ func initializeCheckEnumOracle(c *Checker, isolatedModules bool, files []*ast.So
 	c.useUnknownInCatchVariables = false
 	c.languageVersion = core.ScriptTargetESNext
 	c.moduleKind = core.ModuleKindESNext
-	c.program = &checkEnumOracleProgram{}
+	c.program = &checkEnumOracleProgram{moduleKind: core.ModuleKindESNext}
 	c.compilerOptions = &core.CompilerOptions{}
 	if isolatedModules {
 		c.compilerOptions.IsolatedModules = core.TSTrue
@@ -162,6 +190,12 @@ func initializeCheckEnumOracle(c *Checker, isolatedModules bool, files []*ast.So
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
 	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
 	c.compareTypesAssignable = c.compareTypesAssignableWorker
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.isStringIndexSignatureOnlyType = c.isStringIndexSignatureOnlyTypeWorker
+	c.markNodeAssignments = c.markNodeAssignmentsWorker
+	c.isPrimitiveOrObjectOrEmptyType = func(t *Type) bool {
+		return t.flags&(TypeFlagsPrimitive|TypeFlagsNonPrimitive) != 0 || c.IsEmptyAnonymousObjectType(t)
+	}
 
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
@@ -180,6 +214,7 @@ func initializeCheckEnumOracle(c *Checker, isolatedModules bool, files []*ast.So
 		c.globals.Set(name, symbol)
 	}
 	c.resolveName = c.createNameResolver().Resolve
+	c.resolveNameForSymbolSuggestion = c.createNameResolverForSuggestion().Resolve
 }
 
 func parseCheckEnumOracleFiles(fixture checkEnumOracleFixture) []*ast.SourceFile {
@@ -389,6 +424,63 @@ func RunTSCSCheckEnumOracle() ([]string, error) {
 				}
 			}
 			emit("resolver.identifier.count", identifierIndex)
+		}
+	}
+	for _, fixture := range checkEnumSourceFixtures {
+		emit("source.fixture", fixture.key)
+		files := parseCheckEnumOracleFiles(checkEnumOracleFixture{key: fixture.key, sources: fixture.sources})
+		c := &Checker{}
+		initializeCheckEnumOracle(c, fixture.isolatedModules, files)
+		if fixture.erasableSyntaxOnly {
+			c.compilerOptions.ErasableSyntaxOnly = core.TSTrue
+		}
+		if fixture.module != core.ModuleKindNone {
+			c.compilerOptions.Module = fixture.module
+			c.moduleKind = fixture.module
+			c.program.(*checkEnumOracleProgram).moduleKind = fixture.module
+		}
+
+		declarationIndex := 0
+		for _, file := range files {
+			for _, statement := range file.Statements.Nodes {
+				if statement.Kind != ast.KindEnumDeclaration {
+					continue
+				}
+				declaration := statement
+				c.checkEnumDeclaration(declaration)
+				prefix := fmt.Sprintf("source.enum.%d", declarationIndex)
+				emit(prefix+".name", declaration.Name().Text())
+				enumSymbol := declaration.Symbol()
+				if enumSymbol != nil {
+					merged := c.getMergedSymbol(enumSymbol)
+					emit(prefix+".declarations", len(merged.Declarations()))
+					links := c.declaredTypeLinks.TryGet(merged)
+					emitBool(prefix+".enumChecked", links != nil && links.enumChecked)
+				}
+				members := declaration.Members()
+				emit(prefix+".members", len(members))
+				for memberIndex, member := range members {
+					mp := fmt.Sprintf("%s.member.%d", prefix, memberIndex)
+					result := c.getEnumMemberValue(member)
+					emit(mp+".pos", member.Pos())
+					emit(mp+".end", member.End())
+					emitValue(mp+".value", result.Value)
+					emitBool(mp+".synString", result.IsSyntacticallyString)
+					emitBool(mp+".otherFiles", result.ResolvedOtherFiles)
+					emitBool(mp+".external", result.HasExternalReferences)
+				}
+				declarationIndex++
+			}
+		}
+
+		c.produceDeferredDiagnostics()
+		diagnostics := c.diagnostics.GetDiagnostics()
+		emit("source.diagnostics.count", len(diagnostics))
+		for index, diagnostic := range diagnostics {
+			dp := fmt.Sprintf("source.diagnostics.%d", index)
+			emit(dp+".code", diagnostic.Code())
+			emit(dp+".pos", diagnostic.Pos())
+			emit(dp+".len", diagnostic.Len())
 		}
 	}
 	return lines, nil

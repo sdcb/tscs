@@ -30,6 +30,13 @@ internal static class Program
 {
     private sealed record Fixture(string Key, string[] Sources, bool IsolatedModules);
 
+    private sealed record SourceFixture(
+        string Key,
+        string[] Sources,
+        bool IsolatedModules = false,
+        bool ErasableSyntaxOnly = false,
+        ModuleKind Module = ModuleKind.None);
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -42,7 +49,8 @@ internal static class Program
             Compare(expected, actual);
             Console.WriteLine(
                 $"PASS checker enums: {expected.Count.ToString(CultureInfo.InvariantCulture)} differential observations " +
-                $"across {fixtures.Length.ToString(CultureInfo.InvariantCulture)} Go fixtures and " +
+                $"across {fixtures.Length.ToString(CultureInfo.InvariantCulture)} value fixtures, " +
+                $"{SourceFixtures().Length.ToString(CultureInfo.InvariantCulture)} source fixtures, and " +
                 $"{resolverChecks.ToString(CultureInfo.InvariantCulture)} runtime-resolver checks.");
             return 0;
         }
@@ -80,6 +88,35 @@ internal static class Program
         new("computed-only", ["enum Empty { [foo] = 1 }"], false),
         new("numeric-edge", ["enum N { Big = 9007199254740993, NegPow = (-2) ** 3, Two53 = 2 ** 53 + 1, Inf = 1e400, Small = 1e-7 }"], false),
         new("ambient-template", ["declare enum T { A = `x${missing}y`, B }"], false),
+    ];
+
+    private static SourceFixture[] SourceFixtures() =>
+    [
+        new("source-duplicates", ["enum Duplicates { A = 1, B = 1, C = 1 + 0, D = \"same\", E = \"sa\" + \"me\", F = -1, G = -1 }"],
+            ErasableSyntaxOnly: true),
+        new("source-ambient", ["declare const enum AmbientConst { A, B = 2 }"],
+            ErasableSyntaxOnly: true),
+        new("source-erasable", ["enum Runtime { A = 1 } declare enum Ambient { A = 1 } const enum Const { A = 1 }"],
+            ErasableSyntaxOnly: true),
+        new("source-member-errors", ["enum MemberErrors { A = missingName, B = 1 + 2, [computedName] = 4, \"1\" = 5 }"],
+            ErasableSyntaxOnly: true),
+        new("source-private-member", ["enum PrivateMembers { #hidden = 1 }"],
+            ErasableSyntaxOnly: true),
+        new("source-merged-auto", ["enum M { A, B = 2 }", "enum M { C = 3 }", "enum M { D, E = 5 }"]),
+        new("source-merged-const", ["const enum Mix { A = 1 }", "enum Mix { B = 2 }"]),
+        new("source-exports",
+            ["enum LocalOrExport { A = 1 } export enum LocalOrExport { B = 2 } export enum Both { X = 1 } export enum Both { Y = 2 }"],
+            Module: ModuleKind.ESNext),
+        new("source-cjs-collision", ["export enum require { A = 1 } export enum Object { A = 2 }"],
+            Module: ModuleKind.CommonJS),
+        new("source-refs", ["enum Base { A = 2 } enum Uses { B = Base.A + 1, C = Base[\"A\"] + B }"],
+            ErasableSyntaxOnly: true),
+        new("source-multi-refs",
+            ["const enum C { A = 1, B = A + 1 }", "enum Shared { X = C.B + 1 }", "enum Uses { Y = Shared.X + C[\"A\"] }"]),
+        new("source-export-refs",
+            ["export enum E { A = 1, B = A + 1 } export enum F { X = E.B + 1 }"],
+            Module: ModuleKind.ESNext),
+        new("source-merged-ref", ["enum M { A = 1 }", "enum M { B = M.A + 1 }"]),
     ];
 
     private static List<string> BuildCandidate(Fixture[] fixtures, out int resolverChecks)
@@ -327,6 +364,70 @@ internal static class Program
         VerifyResolverFixture(fixtures, resolver);
         VerifyRuntimeTransform(fixtures);
         resolverChecks = resolver.Count;
+
+        foreach (SourceFixture fixture in SourceFixtures())
+        {
+            Emit("source.fixture", fixture.Key);
+            SourceFile[] files = ParseAndBind(fixture.Sources);
+            Checker checker = NewChecker(
+                files,
+                fixture.IsolatedModules,
+                fixture.ErasableSyntaxOnly,
+                fixture.Module);
+            int declarationIndex = 0;
+            foreach (SourceFile file in files)
+            {
+                Node[] statements = file.Statements?.Nodes ?? [];
+                foreach (Node statement in statements)
+                {
+                    if (statement is not EnumDeclaration declaration)
+                    {
+                        continue;
+                    }
+
+                    checker.CheckEnumDeclaration(declaration);
+                    string prefix = "source.enum." + declarationIndex.ToString(CultureInfo.InvariantCulture);
+                    Emit(prefix + ".name", NodeAccessors.Text(declaration.Name!));
+                    Symbol? enumSymbol = declaration.Symbol;
+                    if (enumSymbol is not null)
+                    {
+                        Symbol merged = checker.GetMergedSymbol(enumSymbol)!;
+                        Emit(prefix + ".declarations", merged.Declarations()?.Length ?? 0);
+                        Emit(prefix + ".enumChecked",
+                            checker.DeclaredTypeLinks.TryGet(merged)?.EnumChecked == true);
+                    }
+
+                    Node[] members = declaration.Members?.Nodes ?? [];
+                    Emit(prefix + ".members", members.Length);
+                    for (int memberIndex = 0; memberIndex < members.Length; memberIndex++)
+                    {
+                        Node member = members[memberIndex];
+                        string mp = prefix + ".member." + memberIndex.ToString(CultureInfo.InvariantCulture);
+                        EvaluatorResult result = checker.GetEnumMemberValue(member);
+                        Emit(mp + ".pos", member.Pos());
+                        Emit(mp + ".end", member.End());
+                        EmitValue(mp + ".value", result.Value);
+                        Emit(mp + ".synString", result.IsSyntacticallyString);
+                        Emit(mp + ".otherFiles", result.ResolvedOtherFiles);
+                        Emit(mp + ".external", result.HasExternalReferences);
+                    }
+
+                    declarationIndex++;
+                }
+            }
+
+            checker.ProduceDeferredDiagnostics();
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            Emit("source.diagnostics.count", diagnostics.Length);
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                Diagnostic diagnostic = diagnostics[index];
+                string dp = "source.diagnostics." + index.ToString(CultureInfo.InvariantCulture);
+                Emit(dp + ".code", diagnostic.Code());
+                Emit(dp + ".pos", diagnostic.Loc().Pos);
+                Emit(dp + ".len", diagnostic.Loc().End - diagnostic.Loc().Pos);
+            }
+        }
         return lines;
     }
 
@@ -483,8 +584,13 @@ internal static class Program
         return files;
     }
 
-    private static Checker NewChecker(SourceFile[] files, bool isolatedModules)
+    private static Checker NewChecker(
+        SourceFile[] files,
+        bool isolatedModules,
+        bool erasableSyntaxOnly = false,
+        ModuleKind module = ModuleKind.None)
     {
+        ModuleKind effectiveModule = module == ModuleKind.None ? ModuleKind.ESNext : module;
         var checker = new Checker
         {
             StrictNullChecks = true,
@@ -493,10 +599,20 @@ internal static class Program
             UseUnknownInCatchVariables = false,
             CompilerOptions = new CompilerOptions(),
             Files = files,
+            LanguageVersion = ScriptTarget.ESNext,
+            ModuleKind = effectiveModule,
         };
         if (isolatedModules)
         {
             checker.CompilerOptions.IsolatedModules = Tristate.TSTrue;
+        }
+        if (erasableSyntaxOnly)
+        {
+            checker.CompilerOptions.ErasableSyntaxOnly = Tristate.TSTrue;
+        }
+        if (module != ModuleKind.None)
+        {
+            checker.CompilerOptions.Module = module;
         }
 
         checker.InitializePrimitiveTypes();
@@ -685,8 +801,20 @@ internal static class Program
             {
                 string expectedText = expectedLine ?? "<missing>";
                 string actualText = actualLine ?? "<missing>";
+                int contextStart = Math.Max(0, index - 6);
+                int contextEnd = Math.Min(count - 1, index + 2);
+                var context = new List<string>();
+                for (int contextIndex = contextStart; contextIndex <= contextEnd; contextIndex++)
+                {
+                    string? csharpLine = contextIndex < expected.Count ? expected[contextIndex] : null;
+                    string? goLine = contextIndex < actual.Count ? actual[contextIndex] : null;
+                    string csharpText = csharpLine ?? "<missing>";
+                    string goText = goLine ?? "<missing>";
+                    context.Add($"  {contextIndex + 1}: C#={csharpText} | Go={goText}");
+                }
                 throw new InvalidDataException(
-                    $"Go enum oracle mismatch at line {index + 1}.\nC#: {expectedText}\nGo: {actualText}");
+                    $"Go enum oracle mismatch at line {index + 1}.\nC#: {expectedText}\nGo: {actualText}\n" +
+                    string.Join('\n', context));
             }
         }
     }
