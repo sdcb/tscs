@@ -2,9 +2,10 @@
 // .reference/TypeScript/tsc/internal/checker/checker.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: standalone differential verifier for the TypeScriptCS
-// Checker/SignatureChecking slice. It runs identical temporary projects through
-// the real Program/Checker path and the pinned Go checker, then compares exact
-// diagnostic fields and UTF-8 source ranges.
+// Checker/SignatureChecking slice and its type-literal index-signature entry.
+// It runs identical temporary projects through the real Program/Checker path and
+// the pinned Go checker, then compares exact diagnostic fields and UTF-8 source
+// ranges.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -24,11 +25,15 @@ using TsPathUtil = TypeScriptCS.TsPath.TsPath;
 
 namespace CheckSignatureVerifier;
 
-internal sealed record OracleRequest(string Id, string Config, string Root);
+internal sealed record OracleRequest(string Id, string Config, string Root, string Mode = "signature");
 
 internal sealed record OracleResponse(string Id, string Error, string[] Lines);
 
-internal sealed record DifferentialCase(string Id, string Config, Dictionary<string, string> Files);
+internal sealed record DifferentialCase(
+    string Id,
+    string Config,
+    Dictionary<string, string> Files,
+    string Mode = "signature");
 
 internal static class Program
 {
@@ -107,7 +112,11 @@ internal static class Program
             foreach (DifferentialCase fixture in cases)
             {
                 string projectRoot = CreateFixture(Path.Combine(fixtureContainer, fixture.Id), fixture.Files);
-                var request = new OracleRequest(fixture.Id, "tsconfig.json", projectRoot.Replace('\\', '/'));
+                var request = new OracleRequest(
+                    fixture.Id,
+                    "tsconfig.json",
+                    projectRoot.Replace('\\', '/'),
+                    fixture.Mode);
                 requests.Add(request);
                 string[] lines = RunCSide(request);
                 observationCount += lines.Length;
@@ -133,7 +142,8 @@ internal static class Program
                 "Go differential observations cover signature grammar, type parameters and " +
                 "constraints/defaults, parameters, rest, this/new, initializers, parameter " +
                 "properties, return types, noImplicitAny, nested function types, accessors, " +
-                "and generic type references; " +
+                "generic type references, and type-literal index signature constraints and " +
+                "duplicates; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly.");
             return 0;
         }
@@ -233,6 +243,30 @@ internal static class Program
                 "type F = (x: Box<number>) => void;"))),
             new("sig.accessors", BaseConfig, Files(BaseConfig, Source(
                 "class C { get x(this: {}): number { return 1; } set x(this: {}, value: number) {} }"))),
+            new("sig.typeLiteralIndexReturn", BaseConfig, Files(BaseConfig, Source(
+                "type F = () => { [key: string]: number; };"))),
+            new("sig.typeLiteralIndexReturnGrammar", BaseConfig, Files(BaseConfig, Source(
+                "type F = () => { [key: boolean]: number; };"))),
+            new("typeLiteral.indexValid", BaseConfig, Files(BaseConfig, Source(
+                "type T = { x: number; [key: string]: number; };")), "typeLiteral"),
+            new("typeLiteral.indexGrammar", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key: boolean]: number; };")), "typeLiteral"),
+            new("typeLiteral.indexLiteralKey", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key: \"x\"]: number; };")), "typeLiteral"),
+            new("typeLiteral.indexOptional", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key?: string]: number; };")), "typeLiteral"),
+            new("typeLiteral.indexNoReturn", NoImplicitAnyConfig, Files(NoImplicitAnyConfig, Source(
+                "type T = { [key: string]; };")), "typeLiteral"),
+            new("typeLiteral.propertyMismatch", BaseConfig, Files(BaseConfig, Source(
+                "type T = { x: string; [key: string]: number; };")), "typeLiteral"),
+            new("typeLiteral.numericPropertyMismatch", BaseConfig, Files(BaseConfig, Source(
+                "type T = { 1: string; [key: number]: number; };")), "typeLiteral"),
+            new("typeLiteral.indexMismatch", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key: string]: number; [key: number]: string; };")), "typeLiteral"),
+            new("typeLiteral.duplicateIndex", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key: string]: number; [key: string]: string; };")), "typeLiteral"),
+            new("typeLiteral.nestedIndexMismatch", BaseConfig, Files(BaseConfig, Source(
+                "type T = { [key: string]: { x: string; [key: string]: number; } };")), "typeLiteral"),
         ];
     }
 
@@ -241,6 +275,11 @@ internal static class Program
         var lines = new List<string>();
         try
         {
+            if (request.Mode is not ("signature" or "typeLiteral"))
+            {
+                throw new ArgumentException($"Unknown checker mode '{request.Mode}'.");
+            }
+
             (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
             SourceFile[] files = program.SourceFiles();
             EmitInt(lines, "fileCount", files.Length);
@@ -250,22 +289,44 @@ internal static class Program
                 string prefix = "file." + fileIndex.ToString(CultureInfo.InvariantCulture);
                 Emit(lines, prefix + ".path", Normalize(file.FileName.AsString(), request.Root));
 
-                var signatureNodes = new List<Node>();
-                foreach (Node statement in file.Statements?.Nodes ?? [])
-                {
-                    CollectSignatureNodes(statement, signatureNodes);
-                }
-
-                EmitInt(lines, prefix + ".signatureCount", signatureNodes.Count);
                 Diagnostic[]? diagnostics = null;
-                for (int index = 0; index < signatureNodes.Count; index++)
+                if (request.Mode == "typeLiteral")
                 {
-                    Node node = signatureNodes[index];
-                    string item = prefix + ".signature." + index.ToString(CultureInfo.InvariantCulture);
-                    EmitInt(lines, item + ".pos", node.Pos());
-                    EmitInt(lines, item + ".end", node.End());
-                    Emit(lines, item + ".kind", node.KindString());
-                    diagnostics = checker.CheckSignatureDeclarationAndGetDiagnostics(node);
+                    var typeLiteralNodes = new List<Node>();
+                    foreach (Node statement in file.Statements?.Nodes ?? [])
+                    {
+                        CollectTypeLiteralNodes(statement, typeLiteralNodes);
+                    }
+
+                    EmitInt(lines, prefix + ".typeLiteralCount", typeLiteralNodes.Count);
+                    for (int index = 0; index < typeLiteralNodes.Count; index++)
+                    {
+                        Node node = typeLiteralNodes[index];
+                        string item = prefix + ".typeLiteral." + index.ToString(CultureInfo.InvariantCulture);
+                        EmitInt(lines, item + ".pos", node.Pos());
+                        EmitInt(lines, item + ".end", node.End());
+                        Emit(lines, item + ".kind", node.KindString());
+                        diagnostics = checker.CheckTypeLiteralForSignatureCheckingAndGetDiagnostics(node);
+                    }
+                }
+                else
+                {
+                    var signatureNodes = new List<Node>();
+                    foreach (Node statement in file.Statements?.Nodes ?? [])
+                    {
+                        CollectSignatureNodes(statement, signatureNodes);
+                    }
+
+                    EmitInt(lines, prefix + ".signatureCount", signatureNodes.Count);
+                    for (int index = 0; index < signatureNodes.Count; index++)
+                    {
+                        Node node = signatureNodes[index];
+                        string item = prefix + ".signature." + index.ToString(CultureInfo.InvariantCulture);
+                        EmitInt(lines, item + ".pos", node.Pos());
+                        EmitInt(lines, item + ".end", node.End());
+                        Emit(lines, item + ".kind", node.KindString());
+                        diagnostics = checker.CheckSignatureDeclarationAndGetDiagnostics(node);
+                    }
                 }
 
                 diagnostics ??= checker.Diagnostics.GetDiagnosticsForFile(file);
@@ -293,6 +354,21 @@ internal static class Program
         _ = node.ForEachChild(child =>
         {
             CollectSignatureNodes(child, result);
+            return false;
+        });
+    }
+
+    private static void CollectTypeLiteralNodes(Node node, List<Node> result)
+    {
+        if (node.Kind == Kind.TypeLiteral)
+        {
+            result.Add(node);
+            return;
+        }
+
+        _ = node.ForEachChild(child =>
+        {
+            CollectTypeLiteralNodes(child, result);
             return false;
         });
     }
@@ -696,6 +772,8 @@ internal static class Program
             "sig.typeLiteralReturn",
             "sig.parameterPropertyConstructor",
             "sig.restReadonlyArrayRelation",
+            "sig.typeLiteralIndexReturn",
+            "typeLiteral.indexValid",
         ];
         foreach (string id in cleanCases)
         {
@@ -730,6 +808,16 @@ internal static class Program
             ["sig.generatorVoid"] = [2505],
             ["sig.genericTypeReferenceConstraint"] = [2344],
             ["sig.accessors"] = [2784],
+            ["sig.typeLiteralIndexReturnGrammar"] = [1268],
+            ["typeLiteral.indexGrammar"] = [1268],
+            ["typeLiteral.indexLiteralKey"] = [1337],
+            ["typeLiteral.indexOptional"] = [1019],
+            ["typeLiteral.indexNoReturn"] = [7062],
+            ["typeLiteral.propertyMismatch"] = [2411],
+            ["typeLiteral.numericPropertyMismatch"] = [2411],
+            ["typeLiteral.indexMismatch"] = [2413],
+            ["typeLiteral.duplicateIndex"] = [2374],
+            ["typeLiteral.nestedIndexMismatch"] = [2411],
         };
         foreach ((string id, int[] codes) in expectedCodes)
         {
@@ -742,6 +830,22 @@ internal static class Program
                         $"Signature fixture '{id}' did not produce expected diagnostic TS{codes[index].ToString(CultureInfo.InvariantCulture)}.\n" +
                         string.Join('\n', snapshot.Lines));
                 }
+            }
+        }
+
+        var expectedCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["typeLiteral.duplicateIndex"] = 2,
+        };
+        foreach ((string countId, int expectedCount) in expectedCounts)
+        {
+            OracleResponse countSnapshot = byId[countId];
+            int actualCount = GetDiagnosticCount(countSnapshot.Lines);
+            if (actualCount != expectedCount)
+            {
+                throw new InvalidDataException(
+                    $"Signature fixture '{countId}' produced {actualCount.ToString(CultureInfo.InvariantCulture)} " +
+                    $"diagnostics; expected {expectedCount.ToString(CultureInfo.InvariantCulture)}.");
             }
         }
     }

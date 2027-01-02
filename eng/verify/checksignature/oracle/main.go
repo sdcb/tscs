@@ -24,6 +24,7 @@ type oracleRequest struct {
 	ID     string `json:"id"`
 	Config string `json:"config"`
 	Root   string `json:"root"`
+	Mode   string `json:"mode"`
 }
 
 type oracleResponse struct {
@@ -90,7 +91,11 @@ func run(request oracleRequest) (result oracleResponse) {
 
 	typeChecker, release := program.GetTypeChecker(context.Background())
 	defer release()
-	result.Lines = checker.RunTSCSCheckSignatureOracle(program, typeChecker, rootText)
+	if request.Mode == "typeLiteral" {
+		result.Lines = checker.RunTSCSCheckTypeLiteralOracle(program, typeChecker, rootText)
+	} else {
+		result.Lines = checker.RunTSCSCheckSignatureOracle(program, typeChecker, rootText)
+	}
 	return result
 }
 

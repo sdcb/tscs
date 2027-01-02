@@ -21,6 +21,9 @@
 // to C#. Type annotations use the existing TypeNodes/Symbols/NameResolution/Grammar/
 // ObjectTypes/Signatures/Expressions/Relations/ConditionalTypes/IndexedAccess/
 // MappedTypes implementations in upstream order.
+// Type-literal index signatures delegate member and parameter checks to
+// Checker/SignatureChecking, then run shared index-constraint and duplicate
+// index-signature checks in the upstream checkTypeLiteral order.
 // Initializer assignment failures are surfaced through a sink for the later checker
 // diagnostics slice; deprecation suggestions use the shared suggestion collection.
 // Binding-pattern variable declarations delegate to Checker/VariableBindings at the
@@ -729,7 +732,10 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Ports upstream <c>checkTypeLiteral</c> for simple property-signature type literals.</summary>
+    /// <summary>
+    /// Ports upstream <c>checkTypeLiteral</c> for simple property-signature type literals
+    /// and index signatures checked through the shared signature-declaration slice.
+    /// </summary>
     private void CheckTypeLiteralForVariable(Node node)
     {
         Node[]? members = NodeAccessors.Members(node);
@@ -742,6 +748,12 @@ internal partial class Checker
             for (int index = 0; index < members.Length; index++)
             {
                 Node member = members[index];
+                if (member.Kind == Kind.IndexSignature)
+                {
+                    CheckSignatureDeclarationForSignatureChecking(member);
+                    continue;
+                }
+
                 if (member.Kind != Kind.PropertySignature)
                 {
                     throw UnsupportedDeclarationFeature(
@@ -784,7 +796,10 @@ internal partial class Checker
         }
 
         Type objectType = GetTypeFromTypeLiteralOrFunctionOrConstructorTypeNode(node);
-        _ = GetIndexInfosOfType(objectType);
+        Symbol objectSymbol = objectType.SymbolValue
+            ?? throw new InvalidOperationException("Type literal resolved without a symbol.");
+        CheckIndexConstraintsForInterface(objectType, objectSymbol, isStaticIndex: false);
+        CheckTypeForDuplicateIndexSignatures(node);
         if (hasDuplicateProperty)
         {
             throw UnsupportedDeclarationFeature("type-literal duplicate member diagnostics");

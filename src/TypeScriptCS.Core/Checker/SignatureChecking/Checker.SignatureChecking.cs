@@ -11,7 +11,10 @@
 // implementations. The existing CheckTypeParameters, CheckTypeParameter,
 // CheckTypeParametersNotReferenced, CheckInterfaceTypeNode,
 // CheckTypeLiteralForVariable, CheckCollisionsForDeclarationName, and
-// CheckExportsOnMergedDeclarations routines are reused directly. Unported
+// CheckExportsOnMergedDeclarations routines are reused directly.
+// Type-literal index signatures enter through CheckTypeLiteralForVariable and
+// reuse CheckSignatureDeclarationForSignatureChecking before the enclosing type
+// runs upstream index-constraint and duplicate-index-signature checks. Unported
 // parameter shapes, JSDoc checks, and async or non-void generator return-type
 // checks fail explicitly with NotSupportedException.
 
@@ -36,6 +39,26 @@ internal partial class Checker
         CheckSignatureDeclarationForSignatureChecking(node);
         SourceFile sourceFile = AstApi.GetSourceFileOfNode(node)
             ?? throw new InvalidOperationException("Signature declaration has no source file.");
+        return Diagnostics.GetDiagnosticsForFile(sourceFile);
+    }
+
+    /// <summary>
+    /// Runs the supported type-literal member checks for one parsed and bound type
+    /// literal and returns the diagnostics stored for its source file.
+    /// </summary>
+    internal Diagnostic[]? CheckTypeLiteralForSignatureCheckingAndGetDiagnostics(Node node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Kind != Kind.TypeLiteral)
+        {
+            throw new ArgumentException(
+                $"Expected a TypeLiteral node, got {node.KindString()}.",
+                nameof(node));
+        }
+
+        CheckTypeLiteralForVariable(node);
+        SourceFile sourceFile = AstApi.GetSourceFileOfNode(node)
+            ?? throw new InvalidOperationException("Type literal has no source file.");
         return Diagnostics.GetDiagnosticsForFile(sourceFile);
     }
 

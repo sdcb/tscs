@@ -3,8 +3,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: temporary checker-package overlay used only by
 // CheckSignatureVerifier. It parses and binds real projects through the pinned
-// Go compiler, invokes the production checkSignatureDeclaration on the same
-// signature nodes and in the same order as the C# slice, and emits diagnostics
+// Go compiler, invokes the production checkSignatureDeclaration or checkTypeLiteral
+// on the same nodes and in the same order as the C# slice, and emits diagnostics
 // plus source-order node ranges for exact differential comparison.
 
 package checker
@@ -121,6 +121,16 @@ func oracleCollectSignatureNodes(node *ast.Node, result *[]*ast.Node) bool {
 	})
 }
 
+func oracleCollectTypeLiteralNodes(node *ast.Node, result *[]*ast.Node) bool {
+	if node.Kind == ast.KindTypeLiteral {
+		*result = append(*result, node)
+		return false
+	}
+	return node.ForEachChild(func(child *ast.Node) bool {
+		return oracleCollectTypeLiteralNodes(child, result)
+	})
+}
+
 // RunTSCSCheckSignatureOracle emits real Go diagnostics and node ranges for
 // comparison with the independent C# Checker/SignatureChecking slice.
 func RunTSCSCheckSignatureOracle(program Program, c *Checker, normalizeRoot string) []string {
@@ -146,6 +156,40 @@ func RunTSCSCheckSignatureOracle(program Program, c *Checker, normalizeRoot stri
 			oracleCheckSignatureEmitInt(&lines, item+".end", node.End())
 			oracleCheckSignatureEmit(&lines, item+".kind", node.Kind.String())
 			c.checkSignatureDeclaration(node)
+		}
+
+		diagnostics := c.diagnostics.GetDiagnosticsForFile(file)
+		oracleCheckSignatureEmitDiagnostics(&lines, prefix+".diagnostics", diagnostics, normalizeRoot)
+	}
+	return lines
+}
+
+// RunTSCSCheckTypeLiteralOracle emits real Go diagnostics and node ranges for
+// type-literal member checking, including index-signature constraints and
+// duplicate index signatures.
+func RunTSCSCheckTypeLiteralOracle(program Program, c *Checker, normalizeRoot string) []string {
+	lines := []string{}
+	files := program.SourceFiles()
+	oracleCheckSignatureEmitInt(&lines, "fileCount", len(files))
+	for fileIndex, file := range files {
+		prefix := fmt.Sprintf("file.%d", fileIndex)
+		oracleCheckSignatureEmit(
+			&lines,
+			prefix+".path",
+			oracleCheckSignatureNormalize(file.FileName().AsString(), normalizeRoot),
+		)
+
+		typeLiteralNodes := []*ast.Node{}
+		for _, statement := range file.Statements.Nodes {
+			oracleCollectTypeLiteralNodes(statement, &typeLiteralNodes)
+		}
+		oracleCheckSignatureEmitInt(&lines, prefix+".typeLiteralCount", len(typeLiteralNodes))
+		for index, node := range typeLiteralNodes {
+			item := fmt.Sprintf("%s.typeLiteral.%d", prefix, index)
+			oracleCheckSignatureEmitInt(&lines, item+".pos", node.Pos())
+			oracleCheckSignatureEmitInt(&lines, item+".end", node.End())
+			oracleCheckSignatureEmit(&lines, item+".kind", node.Kind.String())
+			c.checkTypeLiteral(node)
 		}
 
 		diagnostics := c.diagnostics.GetDiagnosticsForFile(file)

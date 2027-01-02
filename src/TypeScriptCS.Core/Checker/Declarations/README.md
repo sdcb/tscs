@@ -19,8 +19,8 @@ Supported annotations include primitives/literals, parenthesized,
 union, intersection, `readonly`, and `unique symbol` type-operator forms, local
 interfaces, type aliases and type parameters, valid eager generic interface/alias
 references with simple constraints, arrays, named/optional/rest tuples, simple
-property-signature type literals, fully annotated simple function/constructor
-types, `typeof` queries, `keyof` operators, concrete indexed-access types,
+property-signature type literals, index-signature type literals, fully annotated
+simple function/constructor types, `typeof` queries, `keyof` operators, concrete indexed-access types,
 conditional types without inference-context evaluation, and mapped types.
 Conditional types traverse their check, extends, true and false children in
 upstream order and reuse `Checker/TypeNodes` and `Checker/ConditionalTypes` for
@@ -55,6 +55,15 @@ assertions, ambient declarations, and single exported declarations use the same
 path. As with the other checker slices, callers initialize primitive and shared
 global type targets before checking; expression types initialize lazily through
 the existing expression entry point.
+
+Type-literal index signatures dispatch to the shared signature-declaration
+checks in `Checker/SignatureChecking`, then resolve the enclosed object type and
+run the existing index-constraint and duplicate-index-signature checks in upstream
+order. Property declarations are checked against applicable string and number
+index signatures, index signatures are checked against broader applicable index
+signatures, and duplicate distributed key types report TS2374 at each declaration.
+Complex type-literal members and duplicate property-member diagnostics remain
+explicit unsupported boundaries.
 
 Assignability failures are real checker relation results. They are delivered to
 `Checker.TypeAssignabilityFailureSink` as `TypeAssignabilityFailure` records so
