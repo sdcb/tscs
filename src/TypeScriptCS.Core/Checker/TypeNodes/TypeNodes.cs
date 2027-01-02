@@ -1,18 +1,23 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: internal/checker/checker.go (getTypeFromTypeNode,
 // getTypeFromTypeNodeWorker, literal/union/intersection/operator-node helpers,
-// optionality/nullability helpers, and getConditionalFlowTypeOfType).
+// getESSymbolLikeTypeForNode, optionality/nullability helpers,
+// getConditionalFlowTypeOfType), internal/checker/utilities.go
+// (isValidESSymbolDeclaration), and internal/checker/checker.go
+// (getTypeFromConditionalTypeNode, getTypeFromInferTypeNode).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the supported AST type-node slice to C#;
 // preserves cache placement, allocation order, literal freshness side effects,
-// reference identity, nullable unions, and conditional-flow constraints for
-// supported types. Expression checking and unsupported type-node families fail
-// explicitly instead of fabricating types; arrays, tuples, named type references,
-// and type queries use the shared Checker/TypeNodes and Checker/Symbols paths.
+// reference identity, nullable unions, conditional-type dispatch, unique symbol
+// declaration eligibility, and conditional-flow constraints for supported
+// types. Expression checking and unsupported type-node families fail explicitly
+// instead of fabricating types; arrays, tuples, named type references, and type
+// queries use the shared Checker/TypeNodes and Checker/Symbols paths.
 // Type literals and function/constructor types are defined in ObjectSignatureTypeNodes.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using TypeScriptCS.Ast;
 using TypeScriptCS.JsNum;
 using AstApi = TypeScriptCS.Ast.Ast;
@@ -21,6 +26,10 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
+    /// <summary>Caches unique symbol types by their declaring checker symbol.</summary>
+    private readonly Dictionary<Symbol, Type> _uniqueESSymbolTypes =
+        new(ReferenceEqualityComparer.Instance);
+
     /// <summary>Resolves the type annotation attached to a declaration node when one is present.</summary>
     internal Type? TryGetTypeFromTypeNode(Node node)
     {
@@ -95,6 +104,10 @@ internal partial class Checker
                 return GetTypeFromTypeNode(NodeCasts.AsParenthesizedTypeNode(node).Type!);
             case Kind.TypeOperator:
                 return GetTypeFromTypeOperatorNode(node);
+            case Kind.ConditionalType:
+                return GetTypeFromConditionalTypeNode(node);
+            case Kind.InferType:
+                return GetTypeFromInferTypeNode(node);
             case Kind.TypeReference:
             case Kind.ExpressionWithTypeArguments:
                 return GetTypeFromTypeReference(node);
@@ -188,8 +201,13 @@ internal partial class Checker
                 case Kind.ReadonlyKeyword:
                     links.ResolvedType = GetTypeFromTypeNode(argumentType);
                     break;
-                case Kind.KeyOfKeyword:
                 case Kind.UniqueKeyword:
+                    Node? parent = node.Parent;
+                    links.ResolvedType = argumentType.Kind == Kind.SymbolKeyword
+                        ? GetESSymbolLikeTypeForNode(WalkUpParenthesizedTypesForSymbol(parent))
+                        : RequireInitializedType(ErrorType, nameof(ErrorType));
+                    break;
+                case Kind.KeyOfKeyword:
                 default:
                     throw new NotSupportedException(
                         $"Type operator '{typeOperator.Operator}' is outside the Checker/TypeNodes slice.");
@@ -198,6 +216,83 @@ internal partial class Checker
 
         return links.ResolvedType;
     }
+
+    /// <summary>
+    /// Returns the cached unique symbol type for an eligible declaration, or
+    /// the shared symbol type for invalid unique-symbol usages.
+    /// </summary>
+    private Type GetESSymbolLikeTypeForNode(Node? node)
+    {
+        if (IsValidESSymbolDeclaration(node))
+        {
+            Symbol? symbol = GetSymbolOfNode(node!);
+            if (symbol is not null)
+            {
+                if (!_uniqueESSymbolTypes.TryGetValue(symbol, out Type? uniqueType))
+                {
+                    string name = AstApi.InternalSymbolNamePrefix +
+                        "@" + symbol.Name() + "@" +
+                        ((ulong)AstApi.GetSymbolId(symbol)).ToString(CultureInfo.InvariantCulture);
+                    uniqueType = NewUniqueESSymbolType(symbol, name);
+                    _uniqueESSymbolTypes.Add(symbol, uniqueType);
+                }
+
+                return uniqueType;
+            }
+        }
+
+        return RequireInitializedType(ESSymbolType, nameof(ESSymbolType));
+    }
+
+    /// <summary>Ports upstream <c>getSymbolOfNode</c> using canonical checker symbols.</summary>
+    private Symbol? GetSymbolOfNode(Node node)
+    {
+        Symbol? symbol = NodeAccessors.DeclarationData(node)?.Symbol;
+        return symbol is null ? null : GetMergedSymbol(GetLateBoundSymbol(symbol));
+    }
+
+    /// <summary>Returns the nearest non-parenthesized type ancestor, preserving nil input.</summary>
+    private static Node? WalkUpParenthesizedTypesForSymbol(Node? node)
+    {
+        while (node is not null && node.Kind == Kind.ParenthesizedType)
+        {
+            node = node.Parent;
+        }
+
+        return node;
+    }
+
+    /// <summary>Ports upstream <c>isValidESSymbolDeclaration</c>.</summary>
+    private static bool IsValidESSymbolDeclaration(Node? node)
+    {
+        if (node is null)
+        {
+            return false;
+        }
+
+        if (AstApi.IsVariableDeclaration(node))
+        {
+            return IsVarConst(node) &&
+                AstApi.IsIdentifier(NodeAccessors.Name(node)!) &&
+                IsVariableDeclarationInVariableStatement(node);
+        }
+
+        if (AstApi.IsPropertyDeclaration(node))
+        {
+            return HasReadonlyModifier(node) && HasStaticModifier(node);
+        }
+
+        return AstApi.IsPropertySignatureDeclaration(node) && HasReadonlyModifier(node);
+    }
+
+    private static bool IsVarConst(Node node) =>
+        (AstApi.GetCombinedNodeFlags(node) & NodeFlags.BlockScoped) == NodeFlags.Const;
+
+    private static bool HasReadonlyModifier(Node node) =>
+        AstApi.HasSyntacticModifier(node, ModifierFlags.Readonly);
+
+    private static bool HasStaticModifier(Node node) =>
+        AstApi.HasSyntacticModifier(node, ModifierFlags.Static);
 
     private Type[]? MapTypeNodes(Node[]? nodes)
     {

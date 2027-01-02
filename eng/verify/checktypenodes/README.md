@@ -14,7 +14,16 @@ temporary `-overlay` hook. Nothing is written under the upstream tree.
 Coverage includes primitive keywords, literal types (strings, templates,
 numbers including signed forms, bigints, booleans, and null), unions,
 intersections, parenthesized types, readonly operators, nullable and optional
-types, and type predicates. Tuple coverage includes empty, required, nested,
+types, type predicates, conditional and infer type nodes, and unique symbol
+type operators. Conditional coverage includes eager true/false selection,
+`any` branch unions, nested false-branch folding, parenthesized delegation,
+deferred generic conditionals, tuple-based deferred conditionals, nested
+generic conditionals, infer-node resolution, and root cache identity. Unique
+symbol coverage includes eligible `const` variables (including ambient,
+exported, and parenthesized annotations), readonly interface members, static
+readonly class properties, and ineligible aliases, mutable or non-static
+declarations, `let`, non-symbol operand, and destructuring bindings. Tuple
+coverage includes empty, required, nested,
 composite-element, readonly, optional, rest, named, and normalized rest/optional
 shapes, with observations for target identity, instantiation caches, synthesized
 member symbols, length types, element metadata, and UTF-8 source spans. Locally
@@ -43,20 +52,32 @@ a non-generic type-parameter reference and its `2315` diagnostic, and an
 interface reference resolved through initialized global symbols with cached
 type identity.
 
-The Go oracle initializes the real name resolver and symbol comparator from the
-standalone checker state for bound fixtures and shares the empty type-literal
-singleton setup with the C# verifier. Tuple fixtures remain parse-only so the
-C# and Go checkers execute the same eager path; the standalone oracle has no
-program globals or standard library. No replacement standard-library `Array` or
+The Go oracle initializes the real name resolver, symbol comparator, relation
+state, cached-type maps, and permissive/restrictive mappers from the standalone
+checker state for bound fixtures, and shares the empty type-literal singleton
+setup with the C# verifier. Tuple fixtures remain parse-only so the C# and Go
+checkers execute the same eager path; the standalone oracle has no program
+globals or standard library. No replacement standard-library `Array` or
 `ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
 explicitly until the real global array targets are initialized by the checker
 program slice. Deferred bound-alias `TypeReference` creation, template literal
-types, and `keyof` also fail explicitly with `NotSupportedException`. Nested
-named references in composite nodes such as unions now reach the same shared
+types, `keyof`, mapped types, indexed-access nodes, and conditional inference
+contexts also fail explicitly with `NotSupportedException`. Nested named
+references in composite nodes such as unions now reach the same shared
 TypeReference path. Structured variadic normalization cases owned by
 `TupleTypes` retain that slice's explicit failures. Lazy signature return-type
 resolution and function-valued property symbol types remain owned by the
 `Signatures` and `Symbols` slices.
+
+Unique symbol names use the exact upstream
+`InternalSymbolNamePrefix + "@" + symbol.Name() + "@" + GetSymbolId(symbol)`
+encoding. The differential transcript normalizes only the trailing global
+symbol-ID counter to `<id>`, because the standalone C# and Go link stores can
+reserve different numbers of high-range ID blocks before the same fixture;
+local C# checks assert the complete encoded name, symbol ownership, distinct
+per-symbol identity, and cache stability. Unique-symbol fixtures also compare
+symbol flags, unique-type flags and kinds, strict/loose behavior, allocation
+counts, and eligible versus ineligible declaration outcomes.
 
 Build and run from the repository root:
 

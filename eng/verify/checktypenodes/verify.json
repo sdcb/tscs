@@ -8,6 +8,7 @@
     "ast/ast.go",
     "ast/ast_generated.go",
     "ast/parseoptions.go",
+    "ast/symbol.go",
     "ast/utilities.go",
     "binder/binder.go",
     "binder/nameresolver.go",
@@ -16,6 +17,7 @@
     "checker/utilities.go",
     "checker/inference.go",
     "checker/grammarchecks.go",
+    "checker/relater.go",
     "parser/parser.go",
     "parser/utilities.go"
   ],

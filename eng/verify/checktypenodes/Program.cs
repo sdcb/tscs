@@ -1,6 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
-// types.go, parser/parser.go, binder/binder.go, and ast/parseoptions.go.
+// types.go, utilities.go, relater.go, parser/parser.go, binder/binder.go,
+// ast/parseoptions.go, and ast/symbol.go.
 // Apache-2.0 modifications: offline differential verifier for the TypeScriptCS
 // checker type-node slice using real parsed source files and a temporary Go overlay.
 
@@ -30,6 +31,7 @@ internal static class Program
         NestedFunctionReturn,
         ContainerMemberType,
         VariableType,
+        InferType,
     }
 
     private readonly record struct Fixture(
@@ -49,15 +51,18 @@ internal static class Program
             Compare(expected, actual);
             int explicitFailures = VerifyUnsupportedFailures();
             int sharedNamedChecks = VerifySharedNamedReferences();
+            int uniqueSymbolChecks = VerifyUniqueSymbolIntegration();
 
             Console.WriteLine(
                 $"PASS checker type nodes: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover real ParseSourceFile spans, primitives, literals, " +
                 "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
                 "tuple targets/references, type literals, call/construct signatures, index signatures, " +
-                "bound aliases, and locally bound type parameters; " +
+                "bound aliases, locally bound type parameters, conditional/infer entry points, and " +
+                "unique symbol declarations; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
-                $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed.");
+                $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed; " +
+                $"{uniqueSymbolChecks.ToString(CultureInfo.InvariantCulture)} unique-symbol formula/cache checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -177,6 +182,29 @@ internal static class Program
         new("alias.emptyTypeliteral", "type T = {};", NodeSelector.Root, Bind: true),
         new("alias.functiontype", "type F = (a: string) => number;", NodeSelector.Root, Bind: true),
         new("alias.genericTypeliteral", "type Box<T> = { value: T; readonly tag?: string };", NodeSelector.Root, Bind: true),
+        new("conditional.true", "type T = string extends string ? \"yes\" : \"no\";", NodeSelector.Root, Bind: true),
+        new("conditional.false", "type T = string extends number ? 1 : 2;", NodeSelector.Root, Bind: true),
+        new("conditional.any", "type T = any extends string ? 1 : 2;", NodeSelector.Root, Bind: true),
+        new("conditional.unionCheck", "type T = (string | number) extends string ? 1 : 2;", NodeSelector.Root, Bind: true),
+        new("conditional.nestedFalse", "type T = string extends number ? 1 : number extends string ? 2 : 3;", NodeSelector.Root, Bind: true),
+        new("conditional.parenthesized", "type T = (string extends string ? 1 : 2);", NodeSelector.Root, Bind: true),
+        new("conditional.generic", "type T<U> = U extends string ? \"yes\" : \"no\";", NodeSelector.Root, Bind: true),
+        new("conditional.genericTuple", "type T<U> = [U] extends [string] ? 1 : 2;", NodeSelector.Root, Bind: true),
+        new("conditional.genericNested", "type T<U> = U extends string ? 1 : U extends number ? 2 : 3;", NodeSelector.Root, Bind: true),
+        new("conditional.inferNode", "type T<U> = U extends infer V ? V : never;", NodeSelector.InferType, Bind: true),
+        new("unique.validConst", "const s: unique symbol = Symbol();", NodeSelector.VariableType, Bind: true),
+        new("unique.validDeclareConst", "declare const s: unique symbol;", NodeSelector.VariableType, Bind: true),
+        new("unique.validExportedConst", "export const s: unique symbol = Symbol();", NodeSelector.VariableType, Bind: true),
+        new("unique.validParenthesized", "const s: (unique symbol) = Symbol();", NodeSelector.VariableType, Bind: true),
+        new("unique.invalidTypeAlias", "type T = unique symbol;", NodeSelector.Root, Bind: true),
+        new("unique.invalidNumber", "type T = unique number;", NodeSelector.Root, Bind: true),
+        new("unique.invalidLet", "let s: unique symbol = Symbol();", NodeSelector.VariableType, Bind: true),
+        new("unique.validInterface", "interface I { readonly s: unique symbol; }", NodeSelector.ContainerMemberType, Bind: true),
+        new("unique.invalidInterfaceMutable", "interface I { s: unique symbol; }", NodeSelector.ContainerMemberType, Bind: true),
+        new("unique.validClass", "class C { static readonly s: unique symbol = Symbol(); }", NodeSelector.ContainerMemberType, Bind: true),
+        new("unique.invalidClassNonStatic", "class C { readonly s: unique symbol = Symbol(); }", NodeSelector.ContainerMemberType, Bind: true),
+        new("unique.invalidClassMutable", "class C { static s: unique symbol = Symbol(); }", NodeSelector.ContainerMemberType, Bind: true),
+        new("unique.invalidDestructuring", "const { s }: unique symbol = { s: Symbol() };", NodeSelector.VariableType, Bind: true),
     ];
 
     private static readonly (string Key, string Source, NodeSelector Selector)[] DeclaredTypeParameterFixtures =
@@ -190,6 +218,11 @@ internal static class Program
         ("tuple.cache.shared", "type A = [string, number]; type B = [string, number];"),
         ("tuple.cache.readonlyDistinct", "type A = [string]; type B = readonly [string];"),
         ("tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"),
+    ];
+
+    private static readonly (string Key, string Source)[] UniqueSymbolCacheFixtures =
+    [
+        ("unique.cache", "const a: unique symbol = Symbol(); const b: unique symbol = Symbol();"),
     ];
 
     private static List<string> BuildExpected()
@@ -206,6 +239,59 @@ internal static class Program
             lines.Add(key + "\t" + text);
         }
 
+        void EmitConditional(string prefix, ConditionalType conditional, CheckerType type)
+        {
+            ConditionalRoot? root = conditional.RootData;
+            Emit(prefix + ".root.null", root is null);
+            if (root is not null)
+            {
+                ConditionalTypeNode? node = root.NodeData;
+                Emit(prefix + ".root.node.null", node is null);
+                if (node is not null)
+                {
+                    Emit(prefix + ".root.node.kind", (short)node.Kind);
+                    Emit(prefix + ".root.node.pos", node.Pos());
+                    Emit(prefix + ".root.node.end", node.End());
+                }
+
+                Emit(prefix + ".root.distributive", root.IsDistributiveData);
+                Emit(prefix + ".root.aliasNull", root.AliasData is null);
+                Emit(prefix + ".root.instantiations.length", root.Instantiations?.Count ?? 0);
+                CheckerType[] inferParameters = root.InferTypeParametersData ?? [];
+                Emit(prefix + ".root.inferTypeParameters.length", inferParameters.Length);
+                for (int index = 0; index < inferParameters.Length; index++)
+                {
+                    Emit(prefix + $".root.inferTypeParameters.{index}.id", (uint)inferParameters[index].Id());
+                    Emit(prefix + $".root.inferTypeParameters.{index}.flags", (uint)inferParameters[index].Flags());
+                }
+
+                CheckerType[] outerParameters = root.OuterTypeParametersData ?? [];
+                Emit(prefix + ".root.outerTypeParameters.length", outerParameters.Length);
+                for (int index = 0; index < outerParameters.Length; index++)
+                {
+                    Emit(prefix + $".root.outerTypeParameters.{index}.id", (uint)outerParameters[index].Id());
+                    Emit(prefix + $".root.outerTypeParameters.{index}.flags", (uint)outerParameters[index].Flags());
+                }
+            }
+
+            Emit(prefix + ".aliasNull", type.Alias() is null);
+            Emit(prefix + ".mapperNull", conditional.Mapper is null);
+            Emit(prefix + ".combinedMapperNull", conditional.CombinedMapper is null);
+            Emit(prefix + ".checkType.null", conditional.CheckTypeData is null);
+            if (conditional.CheckTypeData is not null)
+            {
+                Emit(prefix + ".checkType.id", (uint)conditional.CheckTypeData.Id());
+                Emit(prefix + ".checkType.flags", (uint)conditional.CheckTypeData.Flags());
+            }
+
+            Emit(prefix + ".extendsType.null", conditional.ExtendsTypeData is null);
+            if (conditional.ExtendsTypeData is not null)
+            {
+                Emit(prefix + ".extendsType.id", (uint)conditional.ExtendsTypeData.Id());
+                Emit(prefix + ".extendsType.flags", (uint)conditional.ExtendsTypeData.Flags());
+            }
+        }
+
         void EmitType(string prefix, CheckerType type, Checker checker)
         {
             Emit(prefix + ".id", (uint)type.Id());
@@ -219,6 +305,13 @@ internal static class Program
                     break;
                 case TypeKind.Literal:
                     Emit(prefix + ".value", type.AsLiteralType().ToString());
+                    break;
+                case TypeKind.UniqueESSymbol:
+                    Emit(prefix + ".name", NormalizeUniqueESSymbolName(type.AsUniqueESSymbolType().Name()));
+                    EmitSymbol(prefix + ".symbol", type.Symbol());
+                    break;
+                case TypeKind.Conditional:
+                    EmitConditional(prefix, type.AsConditionalType(), type);
                     break;
                 case TypeKind.Union:
                 case TypeKind.Intersection:
@@ -285,6 +378,13 @@ internal static class Program
 
         string NormalizeSymbolName(Symbol symbol) =>
             symbol.Name().Replace(AstApi.InternalSymbolNamePrefix, "<internal>", StringComparison.Ordinal);
+
+        string NormalizeUniqueESSymbolName(string name)
+        {
+            string normalized = name.Replace(AstApi.InternalSymbolNamePrefix, "<internal>", StringComparison.Ordinal);
+            int separator = normalized.LastIndexOf('@');
+            return separator >= 0 ? normalized[..(separator + 1)] + "<id>" : normalized;
+        }
 
         void EmitReference(string prefix, TypeReference reference)
         {
@@ -387,6 +487,13 @@ internal static class Program
                     break;
                 case TypeKind.Literal:
                     Emit(prefix + ".value", type.AsLiteralType().ToString());
+                    break;
+                case TypeKind.UniqueESSymbol:
+                    Emit(prefix + ".name", NormalizeUniqueESSymbolName(type.AsUniqueESSymbolType().Name()));
+                    EmitSymbol(prefix + ".symbol", type.Symbol());
+                    break;
+                case TypeKind.Conditional:
+                    EmitConditional(prefix, type.AsConditionalType(), type);
                     break;
                 case TypeKind.Union:
                 case TypeKind.Intersection:
@@ -691,6 +798,38 @@ internal static class Program
             }
         }
 
+        foreach ((string key, string source) in UniqueSymbolCacheFixtures)
+        {
+            foreach (bool strictNullChecks in new[] { true, false })
+            {
+                string prefix = key + (strictNullChecks ? ".strict" : ".loose");
+                SourceFile file = ParseAndBindSource(source);
+                Node[] typeOperators = FindAllNodes(file, Kind.TypeOperator);
+                if (typeOperators.Length != 2)
+                {
+                    throw new InvalidOperationException("Unique-symbol cache fixture must have two type operators.");
+                }
+
+                var checker = new Checker
+                {
+                    StrictNullChecks = strictNullChecks,
+                    ExactOptionalPropertyTypes = false,
+                };
+                checker.InitializePrimitiveTypes();
+                checker.EnsureEmptyTypeLiteralType();
+                CheckerType first = checker.GetTypeFromTypeNode(typeOperators[0]);
+                uint firstCount = checker.TypeCount;
+                CheckerType repeated = checker.GetTypeFromTypeNode(typeOperators[0]);
+                CheckerType second = checker.GetTypeFromTypeNode(typeOperators[1]);
+                Emit(prefix + ".firstCount", firstCount);
+                Emit(prefix + ".identity", ReferenceEquals(first, repeated));
+                Emit(prefix + ".distinct", !ReferenceEquals(first, second));
+                Emit(prefix + ".count", checker.TypeCount);
+                EmitType(prefix + ".first", first, checker);
+                EmitType(prefix + ".second", second, checker);
+            }
+        }
+
         return lines;
     }
 
@@ -730,6 +869,23 @@ internal static class Program
         return found ?? throw new InvalidOperationException($"Parsed fixture has no node of kind '{kind}'.");
     }
 
+    private static Node[] FindAllNodes(Node root, Kind kind)
+    {
+        var found = new List<Node>();
+        bool Visit(Node current)
+        {
+            if (current.Kind == kind)
+            {
+                found.Add(current);
+            }
+
+            return current.ForEachChild(Visit);
+        }
+
+        root.ForEachChild(Visit);
+        return found.ToArray();
+    }
+
     private static Node SelectTypeNode(SourceFile file, NodeSelector selector)
     {
         Node statement = file.Statements?.Nodes?[0]
@@ -763,6 +919,7 @@ internal static class Program
             NodeSelector.VariableType => NodeAccessors.Type(
                 FindFirstNode(file, Kind.VariableDeclaration))
                 ?? throw new InvalidOperationException("Variable fixture has no type annotation."),
+            NodeSelector.InferType => FindFirstNode(file, Kind.InferType),
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
     }
@@ -800,6 +957,7 @@ internal static class Program
         (string Source, NodeSelector Selector, string ExpectedToken)[] boundCases =
         [
             ("type T = [string];", NodeSelector.Root, "Deferred tuple/array TypeReference"),
+            ("type T<U> = U extends infer V ? 1 : 2;", NodeSelector.Root, "infer type parameters"),
         ];
         foreach ((string source, NodeSelector selector, string expectedToken) in boundCases)
         {
@@ -927,6 +1085,56 @@ internal static class Program
         {
             throw new InvalidDataException(
                 "Composite TypeNode did not resolve nested named TypeReferences through the shared path.");
+        }
+
+        return 4;
+    }
+
+    private static int VerifyUniqueSymbolIntegration()
+    {
+        SourceFile file = ParseAndBindSource(
+            "const a: unique symbol = Symbol(); const b: unique symbol = Symbol();");
+        Node[] typeOperators = FindAllNodes(file, Kind.TypeOperator);
+        if (typeOperators.Length != 2)
+        {
+            throw new InvalidDataException("Unique-symbol fixture must contain two type operators.");
+        }
+
+        var checker = new Checker { StrictNullChecks = true };
+        checker.InitializePrimitiveTypes();
+        CheckerType first = checker.GetTypeFromTypeNode(typeOperators[0]);
+        uint firstCount = checker.TypeCount;
+        CheckerType repeated = checker.GetTypeFromTypeNode(typeOperators[0]);
+        uint repeatCount = checker.TypeCount;
+        CheckerType second = checker.GetTypeFromTypeNode(typeOperators[1]);
+        if (!ReferenceEquals(first, repeated) ||
+            ReferenceEquals(first, second) ||
+            repeatCount != firstCount ||
+            checker.TypeCount <= firstCount ||
+            (first.Flags() & TypeFlags.UniqueESSymbol) == 0 ||
+            (second.Flags() & TypeFlags.UniqueESSymbol) == 0)
+        {
+            throw new InvalidDataException(
+                "Unique-symbol declarations did not produce distinct cached unique symbol types.");
+        }
+
+        foreach ((CheckerType type, string expectedSymbolName) in new[]
+                 {
+                     (first, "a"),
+                     (second, "b"),
+                 })
+        {
+            Symbol symbol = type.SymbolValue
+                ?? throw new InvalidDataException("Unique symbol type has no declaring symbol.");
+            ulong symbolId = (ulong)AstApi.GetSymbolId(symbol);
+            string expectedName = AstApi.InternalSymbolNamePrefix + "@" + expectedSymbolName + "@" +
+                symbolId.ToString(CultureInfo.InvariantCulture);
+            if (symbol.Name() != expectedSymbolName ||
+                !string.Equals(type.AsUniqueESSymbolType().Name(), expectedName, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Unique symbol type name did not preserve the upstream symbol-id encoding.");
+            }
         }
 
         return 4;

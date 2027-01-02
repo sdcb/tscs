@@ -1,6 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
-// types.go, parser/parser.go, binder/binder.go, and binder/nameresolver.go.
+// types.go, utilities.go, parser/parser.go, binder/binder.go,
+// binder/nameresolver.go, and ast/symbol.go.
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline oracle hook compiled only into a temporary
 // overlay of the pinned upstream checker package; it invokes the real Go
@@ -128,6 +129,29 @@ var typeNodeOracleFixtures = []typeNodeOracleFixture{
 	{"alias.emptyTypeliteral", "type T = {};", "root"},
 	{"alias.functiontype", "type F = (a: string) => number;", "root"},
 	{"alias.genericTypeliteral", "type Box<T> = { value: T; readonly tag?: string };", "root"},
+	{"conditional.true", "type T = string extends string ? \"yes\" : \"no\";", "root"},
+	{"conditional.false", "type T = string extends number ? 1 : 2;", "root"},
+	{"conditional.any", "type T = any extends string ? 1 : 2;", "root"},
+	{"conditional.unionCheck", "type T = (string | number) extends string ? 1 : 2;", "root"},
+	{"conditional.nestedFalse", "type T = string extends number ? 1 : number extends string ? 2 : 3;", "root"},
+	{"conditional.parenthesized", "type T = (string extends string ? 1 : 2);", "root"},
+	{"conditional.generic", "type T<U> = U extends string ? \"yes\" : \"no\";", "root"},
+	{"conditional.genericTuple", "type T<U> = [U] extends [string] ? 1 : 2;", "root"},
+	{"conditional.genericNested", "type T<U> = U extends string ? 1 : U extends number ? 2 : 3;", "root"},
+	{"conditional.inferNode", "type T<U> = U extends infer V ? V : never;", "inferType"},
+	{"unique.validConst", "const s: unique symbol = Symbol();", "variableType"},
+	{"unique.validDeclareConst", "declare const s: unique symbol;", "variableType"},
+	{"unique.validExportedConst", "export const s: unique symbol = Symbol();", "variableType"},
+	{"unique.validParenthesized", "const s: (unique symbol) = Symbol();", "variableType"},
+	{"unique.invalidTypeAlias", "type T = unique symbol;", "root"},
+	{"unique.invalidNumber", "type T = unique number;", "root"},
+	{"unique.invalidLet", "let s: unique symbol = Symbol();", "variableType"},
+	{"unique.validInterface", "interface I { readonly s: unique symbol; }", "containerMemberType"},
+	{"unique.invalidInterfaceMutable", "interface I { s: unique symbol; }", "containerMemberType"},
+	{"unique.validClass", "class C { static readonly s: unique symbol = Symbol(); }", "containerMemberType"},
+	{"unique.invalidClassNonStatic", "class C { readonly s: unique symbol = Symbol(); }", "containerMemberType"},
+	{"unique.invalidClassMutable", "class C { static s: unique symbol = Symbol(); }", "containerMemberType"},
+	{"unique.invalidDestructuring", "const { s }: unique symbol = { s: Symbol() };", "variableType"},
 }
 
 var declaredTypeParameterOracleFixtures = []struct {
@@ -148,6 +172,13 @@ var tupleCacheOracleFixtures = []struct {
 	{"tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"},
 }
 
+var uniqueSymbolCacheOracleFixtures = []struct {
+	key    string
+	source string
+}{
+	{"unique.cache", "const a: unique symbol = Symbol(); const b: unique symbol = Symbol();"},
+}
+
 func initializeTypeNodePrimitiveOracle(c *Checker) {
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -158,6 +189,12 @@ func initializeTypeNodePrimitiveOracle(c *Checker) {
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
 	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
+	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -209,7 +246,9 @@ func shouldBindTypeNodeOracleFixture(key string) bool {
 		strings.HasPrefix(key, "typeliteral.") ||
 		strings.HasPrefix(key, "functiontype.") ||
 		strings.HasPrefix(key, "constructortype.") ||
-		strings.HasPrefix(key, "alias.")
+		strings.HasPrefix(key, "alias.") ||
+		strings.HasPrefix(key, "conditional.") ||
+		strings.HasPrefix(key, "unique.")
 }
 
 func parseTypeNodeOracleSource(source string) *ast.SourceFile {
@@ -236,6 +275,14 @@ func newTypeNodeOracleChecker(strictNullChecks bool) *Checker {
 	c.resolveName = c.createNameResolver().Resolve
 	c.compareSymbols = c.compareSymbolsWorker
 	c.compareSymbolChains = c.compareSymbolChainsWorker
+	c.restrictiveMapper = newFunctionTypeMapper(c.restrictiveMapperWorker)
+	c.permissiveMapper = newFunctionTypeMapper(c.permissiveMapperWorker)
+	c.initializeClosures()
+	c.subtypeRelation = &Relation{}
+	c.strictSubtypeRelation = &Relation{}
+	c.assignableRelation = &Relation{}
+	c.comparableRelation = &Relation{}
+	c.identityRelation = &Relation{}
 	return c
 }
 
@@ -253,6 +300,19 @@ func findFirstTypeNodeOracleNode(root *ast.Node, kind ast.Kind) *ast.Node {
 	if found == nil {
 		panic("oracle node not found: " + kind.String())
 	}
+	return found
+}
+
+func findAllTypeNodeOracleNodes(root *ast.Node, kind ast.Kind) []*ast.Node {
+	var found []*ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == kind {
+			found = append(found, node)
+		}
+		return node.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
 	return found
 }
 
@@ -276,6 +336,8 @@ func selectTypeNodeOracleFixture(file *ast.SourceFile, selector string) *ast.Nod
 		return statement.AsClassDeclaration().Members.Nodes[0].Type()
 	case "variableType":
 		return findFirstTypeNodeOracleNode(file.AsNode(), ast.KindVariableDeclaration).Type()
+	case "inferType":
+		return findFirstTypeNodeOracleNode(file.AsNode(), ast.KindInferType)
 	default:
 		panic("unknown oracle node selector: " + selector)
 	}
@@ -290,6 +352,14 @@ func RunTSCSCheckTypeNodesOracle() []string {
 	}
 	normalizeSymbolName := func(name string) string {
 		return strings.ReplaceAll(name, ast.InternalSymbolNamePrefix, "<internal>")
+	}
+	normalizeUniqueESSymbolName := func(name string) string {
+		normalized := normalizeSymbolName(name)
+		separator := strings.LastIndexByte(normalized, '@')
+		if separator >= 0 {
+			return normalized[:separator+1] + "<id>"
+		}
+		return normalized
 	}
 
 	emitSymbol := func(prefix string, symbol *ast.Symbol) {
@@ -538,6 +608,46 @@ func RunTSCSCheckTypeNodesOracle() []string {
 		}
 	}
 
+	emitConditional := func(prefix string, conditional *ConditionalType, t *Type) {
+		root := conditional.Root()
+		emit(prefix+".root.null", root == nil)
+		if root != nil {
+			node := root.node.AsNode()
+			emit(prefix+".root.node.null", node == nil)
+			if node != nil {
+				emit(prefix+".root.node.kind", int16(node.Kind))
+				emit(prefix+".root.node.pos", node.Pos())
+				emit(prefix+".root.node.end", node.End())
+			}
+			emit(prefix+".root.distributive", root.isDistributive)
+			emit(prefix+".root.aliasNull", root.alias == nil)
+			emit(prefix+".root.instantiations.length", len(root.instantiations))
+			emit(prefix+".root.inferTypeParameters.length", len(root.inferTypeParameters))
+			for index, parameter := range root.inferTypeParameters {
+				emit(fmt.Sprintf("%s.root.inferTypeParameters.%d.id", prefix, index), uint32(parameter.id))
+				emit(fmt.Sprintf("%s.root.inferTypeParameters.%d.flags", prefix, index), uint32(parameter.flags))
+			}
+			emit(prefix+".root.outerTypeParameters.length", len(root.outerTypeParameters))
+			for index, parameter := range root.outerTypeParameters {
+				emit(fmt.Sprintf("%s.root.outerTypeParameters.%d.id", prefix, index), uint32(parameter.id))
+				emit(fmt.Sprintf("%s.root.outerTypeParameters.%d.flags", prefix, index), uint32(parameter.flags))
+			}
+		}
+		emit(prefix+".aliasNull", t.alias == nil)
+		emit(prefix+".mapperNull", conditional.mapper == nil)
+		emit(prefix+".combinedMapperNull", conditional.combinedMapper == nil)
+		emit(prefix+".checkType.null", conditional.checkType == nil)
+		if conditional.checkType != nil {
+			emit(prefix+".checkType.id", uint32(conditional.checkType.id))
+			emit(prefix+".checkType.flags", uint32(conditional.checkType.flags))
+		}
+		emit(prefix+".extendsType.null", conditional.extendsType == nil)
+		if conditional.extendsType != nil {
+			emit(prefix+".extendsType.id", uint32(conditional.extendsType.id))
+			emit(prefix+".extendsType.flags", uint32(conditional.extendsType.flags))
+		}
+	}
+
 	var emitType func(string, *Type, *Checker)
 	emitType = func(prefix string, t *Type, c *Checker) {
 		emit(prefix+".id", uint32(t.id))
@@ -549,6 +659,11 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			emit(prefix+".name", t.AsIntrinsicType().IntrinsicName())
 		case typeKindLiteral:
 			emit(prefix+".value", t.AsLiteralType().String())
+		case typeKindUniqueESSymbol:
+			emit(prefix+".name", normalizeUniqueESSymbolName(t.AsUniqueESSymbolType().Name()))
+			emitSymbol(prefix+".symbol", t.symbol)
+		case typeKindConditional:
+			emitConditional(prefix, t.AsConditionalType(), t)
 		case typeKindUnion, typeKindIntersection:
 			emit(prefix+".aliasNull", t.alias == nil)
 			constituents := t.Types()
@@ -656,6 +771,31 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			emit(prefix+".targetIdentity", first.AsTypeReference().target == second.AsTypeReference().target)
 			emit(prefix+".count", c.TypeCount)
 			emit(prefix+".tupleCacheCount", len(c.tupleTypes))
+		}
+	}
+
+	for _, fixture := range uniqueSymbolCacheOracleFixtures {
+		for _, strictNullChecks := range []bool{true, false} {
+			prefix := fixture.key + ".loose"
+			if strictNullChecks {
+				prefix = fixture.key + ".strict"
+			}
+			file := parseAndBindTypeNodeOracleSource(fixture.source)
+			typeOperators := findAllTypeNodeOracleNodes(file.AsNode(), ast.KindTypeOperator)
+			if len(typeOperators) != 2 {
+				panic("unique-symbol cache fixture must have two type operators")
+			}
+			c := newTypeNodeOracleChecker(strictNullChecks)
+			first := c.getTypeFromTypeNode(typeOperators[0])
+			firstCount := c.TypeCount
+			repeated := c.getTypeFromTypeNode(typeOperators[0])
+			second := c.getTypeFromTypeNode(typeOperators[1])
+			emit(prefix+".firstCount", firstCount)
+			emit(prefix+".identity", first == repeated)
+			emit(prefix+".distinct", first != second)
+			emit(prefix+".count", c.TypeCount)
+			emitType(prefix+".first", first, c)
+			emitType(prefix+".second", second, c)
 		}
 	}
 
