@@ -1,11 +1,14 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream file: internal/checker/checker.go (TypeReference construction,
 // instantiation cache, cloning, and type-argument access).
-// Apache-2.0 modifications: ported eager reference creation and caching on the
-// shared CacheHashKey; deferred mapper/node resolution fails explicitly.
+// Apache-2.0 modifications: ported eager and deferred reference creation,
+// shared CacheHashKey caching, cloning, and deferred type-argument resolution
+// with upstream recursion tracking and circularity diagnostics.
 
 using System;
 using System.Collections.Generic;
+using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 
 namespace TypeScriptCS.Checker;
 
@@ -70,19 +73,109 @@ internal partial class Checker
         return type;
     }
 
-    /// <summary>Returns eagerly resolved type arguments, or null for an empty eager list.</summary>
+    /// <summary>Returns type arguments, resolving and caching deferred reference arguments on demand.</summary>
     internal Type[]? GetTypeArguments(Type type)
     {
         TypeReference reference = type.AsTypeReference()!;
-        if (reference.ResolvedTypeArguments is null)
+        if (reference.ResolvedTypeArguments is not null)
         {
-            if (reference.Node is not null)
+            return reference.ResolvedTypeArguments;
+        }
+
+        InterfaceType target = reference.TargetData!.AsInterfaceType()
+            ?? throw new InvalidCastException("Invalid type cast");
+        Type[]? typeParameters = target.TypeParameters();
+        int typeParameterCount = typeParameters?.Length ?? 0;
+        Type errorType = RequireInitializedType(ErrorType, nameof(ErrorType));
+        if (!PushTypeResolution(type, TypeSystemPropertyName.ResolvedTypeArguments))
+        {
+            var repeated = new Type[typeParameterCount];
+            Array.Fill(repeated, errorType);
+            return repeated;
+        }
+
+        Type[]? typeArguments = null;
+        Node? node = reference.Node;
+        try
+        {
+            if (node is not null)
             {
-                throw new InvalidOperationException(
-                    "Deferred type argument resolution requires TypeMapper and type-node resolution.");
+                switch (node.Kind)
+                {
+                    case Kind.TypeReference:
+                    {
+                        Type[]? outerTypeParameters = target.OuterTypeParameters();
+                        Type[] localTypeArguments = GetEffectiveTypeArguments(
+                            node,
+                            target.LocalTypeParameters());
+                        if (outerTypeParameters is { Length: > 0 })
+                        {
+                            typeArguments = new Type[outerTypeParameters.Length + localTypeArguments.Length];
+                            Array.Copy(outerTypeParameters, typeArguments, outerTypeParameters.Length);
+                            Array.Copy(
+                                localTypeArguments,
+                                0,
+                                typeArguments,
+                                outerTypeParameters.Length,
+                                localTypeArguments.Length);
+                        }
+                        else
+                        {
+                            typeArguments = localTypeArguments;
+                        }
+
+                        break;
+                    }
+                    case Kind.ArrayType:
+                    {
+                        Node elementType = NodeCasts.AsArrayTypeNode(node).ElementType
+                            ?? throw new InvalidOperationException("ArrayTypeNode has no element type.");
+                        typeArguments = [GetTypeFromTypeNode(elementType)];
+                        break;
+                    }
+                    case Kind.TupleType:
+                        typeArguments = MapTypeNodes(NodeCasts.AsTupleTypeNode(node).Elements?.Nodes);
+                        break;
+                    default:
+                        throw new InvalidOperationException("Unhandled case in getTypeArguments");
+                }
+            }
+        }
+        catch
+        {
+            PopTypeResolutionAfterFailure(type, TypeSystemPropertyName.ResolvedTypeArguments);
+            throw;
+        }
+
+        if (PopTypeResolution())
+        {
+            if (reference.ResolvedTypeArguments is null)
+            {
+                reference.ResolvedTypeArguments = InstantiateTypes(typeArguments, reference.Mapper);
+            }
+        }
+        else
+        {
+            if (reference.ResolvedTypeArguments is null)
+            {
+                var repeated = new Type[typeParameterCount];
+                Array.Fill(repeated, errorType);
+                reference.ResolvedTypeArguments = repeated;
             }
 
-            return null;
+            Node? errorNode = node ?? CurrentNode;
+            Symbol? targetSymbol = reference.TargetData?.SymbolValue;
+            if (targetSymbol is not null)
+            {
+                _ = Error(
+                    errorNode,
+                    DiagnosticMessages.TypeArgumentsFor0CircularlyReferenceThemselves,
+                    SymbolToString(targetSymbol));
+            }
+            else
+            {
+                _ = Error(errorNode, DiagnosticMessages.TupleTypeArgumentsCircularlyReferenceThemselves);
+            }
         }
 
         return reference.ResolvedTypeArguments;

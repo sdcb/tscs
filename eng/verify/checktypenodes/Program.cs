@@ -50,6 +50,7 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int explicitFailures = VerifyUnsupportedFailures();
+            int deferredReferenceChecks = VerifyDeferredReferences();
             int sharedNamedChecks = VerifySharedNamedReferences();
             int uniqueSymbolChecks = VerifyUniqueSymbolIntegration();
 
@@ -61,6 +62,7 @@ internal static class Program
                 "bound aliases, locally bound type parameters, conditional/infer entry points, " +
                 "indexed-access/keyof entry points, and unique symbol declarations; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
+                $"{deferredReferenceChecks.ToString(CultureInfo.InvariantCulture)} deferred-reference cache/identity checks passed; " +
                 $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed; " +
                 $"{uniqueSymbolChecks.ToString(CultureInfo.InvariantCulture)} unique-symbol formula/cache checks passed.");
             return 0;
@@ -232,6 +234,48 @@ internal static class Program
         ("tuple.cache.shared", "type A = [string, number]; type B = [string, number];"),
         ("tuple.cache.readonlyDistinct", "type A = [string]; type B = readonly [string];"),
         ("tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"),
+    ];
+
+    private readonly record struct DeferredReferenceFixture(
+        string Key,
+        string Source,
+        bool NeedsArrayGlobals,
+        bool IsPair);
+
+    private static readonly DeferredReferenceFixture[] DeferredReferenceFixtures =
+    [
+        new("deferred.tuple", "type T = [string, number];", NeedsArrayGlobals: false, IsPair: false),
+        new("deferred.tupleNested", "type T = [string, [number, boolean]];", NeedsArrayGlobals: false, IsPair: false),
+        new(
+            "deferred.tupleDistinct",
+            "type A = [string, number]; type B = [string, number];",
+            NeedsArrayGlobals: false,
+            IsPair: true),
+        new(
+            "deferred.array",
+            "interface Array<T> {} interface ReadonlyArray<T> {} type T = string[];",
+            NeedsArrayGlobals: true,
+            IsPair: false),
+        new(
+            "deferred.readonlyArray",
+            "interface Array<T> {} interface ReadonlyArray<T> {} type T = readonly number[];",
+            NeedsArrayGlobals: true,
+            IsPair: false),
+        new(
+            "deferred.arrayDistinct",
+            "interface Array<T> {} interface ReadonlyArray<T> {} type A = string[]; type B = string[];",
+            NeedsArrayGlobals: true,
+            IsPair: true),
+        new(
+            "deferred.typeReference",
+            "interface Box<T> {} type T = Box<string>;",
+            NeedsArrayGlobals: false,
+            IsPair: false),
+        new(
+            "deferred.typeReferenceDistinct",
+            "interface Box<T> {} type A = Box<string>; type B = Box<string>;",
+            NeedsArrayGlobals: false,
+            IsPair: true),
     ];
 
     private static readonly (string Key, string Source)[] UniqueSymbolCacheFixtures =
@@ -905,6 +949,136 @@ internal static class Program
             }
         }
 
+        void EmitArguments(string argumentPrefix, CheckerType[] arguments)
+        {
+            Emit(argumentPrefix + ".length", arguments.Length);
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                Emit(argumentPrefix + $".{index}.id", (uint)arguments[index].Id());
+                Emit(argumentPrefix + $".{index}.flags", (uint)arguments[index].Flags());
+                Emit(argumentPrefix + $".{index}.kind", (byte)arguments[index].Kind());
+            }
+        }
+
+        foreach (DeferredReferenceFixture fixture in DeferredReferenceFixtures)
+        {
+            foreach (bool strictNullChecks in new[] { true, false })
+            {
+                string prefix = fixture.Key + (strictNullChecks ? ".strict" : ".loose");
+                SourceFile file = ParseAndBindSource(fixture.Source);
+                Node[] aliasTypes = FindAllNodes(file, Kind.TypeAliasDeclaration)
+                    .Select(static declaration => NodeCasts.AsTypeAliasDeclaration(declaration).Type
+                        ?? throw new InvalidOperationException("Deferred fixture alias has no type node."))
+                    .ToArray();
+                Node[] typeNodes = fixture.IsPair ? aliasTypes[^2..] : [aliasTypes[^1]];
+                var checker = new Checker
+                {
+                    StrictNullChecks = strictNullChecks,
+                    ExactOptionalPropertyTypes = false,
+                };
+                checker.InitializePrimitiveTypes();
+                checker.EnsureEmptyTypeLiteralType();
+                checker.InitializeIndexedAccessTypes();
+                SeedGlobalSymbols(checker, file);
+                if (fixture.NeedsArrayGlobals)
+                {
+                    checker.EnsureArrayLiteralGlobalTypes();
+                }
+
+                Emit(prefix + ".baseCount", checker.TypeCount);
+                string[] labels = fixture.IsPair ? ["first", "second"] : ["first"];
+                CheckerType[] types = new CheckerType[typeNodes.Length];
+                TypeReference[] references = new TypeReference[typeNodes.Length];
+                for (int index = 0; index < typeNodes.Length; index++)
+                {
+                    string itemPrefix = prefix + "." + labels[index];
+                    types[index] = checker.GetTypeFromTypeNode(typeNodes[index]);
+                    references[index] = types[index].AsTypeReference()
+                        ?? throw new InvalidOperationException("Deferred fixture did not produce a TypeReference.");
+                    Emit(itemPrefix + ".type.id", (uint)types[index].Id());
+                    Emit(itemPrefix + ".type.flags", (uint)types[index].Flags());
+                    Emit(itemPrefix + ".type.objectFlags", (uint)types[index].ObjectFlags());
+                    Emit(itemPrefix + ".type.kind", (byte)types[index].Kind());
+                    Emit(itemPrefix + ".node.null", references[index].Node is null);
+                    Emit(itemPrefix + ".mapper.null", references[index].Mapper is null);
+                    TypeAlias? alias = types[index].Alias();
+                    Emit(itemPrefix + ".alias.null", alias is null);
+                    if (alias?.Symbol() is { } aliasSymbol)
+                    {
+                        Emit(itemPrefix + ".alias.symbol.name", NormalizeSymbolName(aliasSymbol));
+                    }
+
+                    CheckerType? targetType = references[index].TargetData;
+                    Emit(itemPrefix + ".target.null", targetType is null);
+                    if (targetType is not null)
+                    {
+                        Emit(itemPrefix + ".target.id", (uint)targetType.Id());
+                        Emit(itemPrefix + ".target.flags", (uint)targetType.Flags());
+                        Emit(itemPrefix + ".target.objectFlags", (uint)targetType.ObjectFlags());
+                        Emit(itemPrefix + ".target.kind", (byte)targetType.Kind());
+                    }
+
+                    Emit(itemPrefix + ".resolvedTypeArguments.beforeNull",
+                        references[index].ResolvedTypeArguments is null);
+                }
+
+                Emit(prefix + ".typeCountAfterResolution", checker.TypeCount);
+                if (fixture.IsPair)
+                {
+                    Emit(prefix + ".referenceDistinct", !ReferenceEquals(types[0], types[1]));
+                    Emit(prefix + ".targetIdentity",
+                        ReferenceEquals(references[0].TargetData, references[1].TargetData));
+                    Emit(prefix + ".aliasSymbolDistinct",
+                        !ReferenceEquals(types[0].Alias()?.Symbol(), types[1].Alias()?.Symbol()));
+                }
+
+                CheckerType[][] arguments = new CheckerType[types.Length][];
+                for (int index = 0; index < types.Length; index++)
+                {
+                    string itemPrefix = prefix + "." + labels[index];
+                    arguments[index] = checker.GetTypeArguments(types[index]) ?? [];
+                    Emit(itemPrefix + ".resolvedTypeArguments.afterNull",
+                        references[index].ResolvedTypeArguments is null);
+                    EmitArguments(itemPrefix + ".typeArguments", arguments[index]);
+                }
+
+                Emit(prefix + ".typeCountAfterArguments", checker.TypeCount);
+                for (int index = 0; index < types.Length; index++)
+                {
+                    string itemPrefix = prefix + "." + labels[index];
+                    CheckerType[] repeatedArguments = checker.GetTypeArguments(types[index]) ?? [];
+                    Emit(itemPrefix + ".arguments.same",
+                        ReferenceEquals(arguments[index], repeatedArguments));
+                    Emit(itemPrefix + ".arguments.storedSame",
+                        ReferenceEquals(references[index].ResolvedTypeArguments, arguments[index]));
+                }
+
+                if (fixture.IsPair)
+                {
+                    Emit(prefix + ".arguments.distinct", !ReferenceEquals(arguments[0], arguments[1]));
+                    int sharedLength = Math.Min(arguments[0].Length, arguments[1].Length);
+                    for (int index = 0; index < sharedLength; index++)
+                    {
+                        Emit(prefix + $".arguments.elementIdentity.{index}",
+                            ReferenceEquals(arguments[0][index], arguments[1][index]));
+                    }
+                }
+
+                for (int index = 0; index < types.Length; index++)
+                {
+                    string itemPrefix = prefix + "." + labels[index];
+                    CheckerType repeatedType = checker.GetTypeFromTypeNode(typeNodes[index]);
+                    CheckerType[] repeatedTypeArguments = checker.GetTypeArguments(repeatedType) ?? [];
+                    Emit(itemPrefix + ".reference.repeatIdentity",
+                        ReferenceEquals(types[index], repeatedType));
+                    Emit(itemPrefix + ".repeatArguments.same",
+                        ReferenceEquals(arguments[index], repeatedTypeArguments));
+                }
+
+                Emit(prefix + ".typeCountAfterRepeats", checker.TypeCount);
+            }
+        }
+
         foreach ((string key, string source) in UniqueSymbolCacheFixtures)
         {
             foreach (bool strictNullChecks in new[] { true, false })
@@ -1063,7 +1237,6 @@ internal static class Program
 
         (string Source, NodeSelector Selector, string ExpectedToken)[] boundCases =
         [
-            ("type T = [string];", NodeSelector.Root, "Deferred tuple/array TypeReference"),
             ("type T<U> = U extends infer V ? 1 : 2;", NodeSelector.Root, "infer type parameters"),
         ];
         foreach ((string source, NodeSelector selector, string expectedToken) in boundCases)
@@ -1125,6 +1298,135 @@ internal static class Program
         }
 
         return cases.Length + boundCases.Length;
+    }
+
+    private static int VerifyDeferredReferences()
+    {
+        SourceFile tupleFile = ParseAndBindSource("type T = [string, number];");
+        Node tupleNode = SelectTypeNode(tupleFile, NodeSelector.Root);
+        var tupleChecker = new Checker { StrictNullChecks = true };
+        tupleChecker.InitializePrimitiveTypes();
+        tupleChecker.EnsureEmptyTypeLiteralType();
+        tupleChecker.InitializeIndexedAccessTypes();
+        SeedGlobalSymbols(tupleChecker, tupleFile);
+        CheckerType tupleType = tupleChecker.GetTypeFromTypeNode(tupleNode);
+        TypeReference tupleReference = tupleType.AsTypeReference()
+            ?? throw new InvalidDataException("Deferred tuple alias did not return a TypeReference.");
+        bool tupleArgumentsNullBefore = tupleReference.ResolvedTypeArguments is null;
+        uint tupleCountAfterResolution = tupleChecker.TypeCount;
+        CheckerType[] tupleArguments = tupleChecker.GetTypeArguments(tupleType) ?? [];
+        CheckerType[] repeatedTupleArguments = tupleChecker.GetTypeArguments(tupleType) ?? [];
+        if (!tupleArgumentsNullBefore ||
+            !ReferenceEquals(tupleReference.Node, tupleNode) ||
+            tupleReference.Mapper is not null ||
+            tupleReference.Alias().Symbol()?.Name() != "T" ||
+            tupleArguments.Length != 2 ||
+            !ReferenceEquals(tupleArguments[0], tupleChecker.StringType) ||
+            !ReferenceEquals(tupleArguments[1], tupleChecker.NumberType) ||
+            !ReferenceEquals(tupleArguments, repeatedTupleArguments) ||
+            !ReferenceEquals(tupleReference.ResolvedTypeArguments, tupleArguments) ||
+            !ReferenceEquals(tupleType, tupleChecker.GetTypeFromTypeNode(tupleNode)) ||
+            tupleChecker.TypeCount != tupleCountAfterResolution)
+        {
+            throw new InvalidDataException(
+                "Deferred tuple reference did not preserve node caches, arguments, or type identity.");
+        }
+
+        SourceFile arrayFile = ParseAndBindSource(
+            "interface Array<T> {} interface ReadonlyArray<T> {} " +
+            "type Mutable = string[]; type Readonly = readonly number[];");
+        Node[] arrayAliases = FindAllNodes(arrayFile, Kind.TypeAliasDeclaration);
+        if (arrayAliases.Length != 2)
+        {
+            throw new InvalidDataException("Deferred array fixture must contain two alias declarations.");
+        }
+
+        Node mutableNode = NodeCasts.AsTypeAliasDeclaration(arrayAliases[0]).Type
+            ?? throw new InvalidDataException("Mutable array alias has no type node.");
+        Node readonlyNode = NodeCasts.AsTypeAliasDeclaration(arrayAliases[1]).Type
+            ?? throw new InvalidDataException("Readonly array alias has no type node.");
+        Node readonlyArrayNode = NodeCasts.AsTypeOperatorNode(readonlyNode).Type
+            ?? throw new InvalidDataException("Readonly type operator has no array type node.");
+        var arrayChecker = new Checker { StrictNullChecks = true };
+        arrayChecker.InitializePrimitiveTypes();
+        arrayChecker.EnsureEmptyTypeLiteralType();
+        arrayChecker.InitializeIndexedAccessTypes();
+        SeedGlobalSymbols(arrayChecker, arrayFile);
+        arrayChecker.EnsureArrayLiteralGlobalTypes();
+        CheckerType mutableType = arrayChecker.GetTypeFromTypeNode(mutableNode);
+        CheckerType readonlyType = arrayChecker.GetTypeFromTypeNode(readonlyNode);
+        TypeReference mutableReference = mutableType.AsTypeReference()
+            ?? throw new InvalidDataException("Mutable deferred array did not return a TypeReference.");
+        TypeReference readonlyReference = readonlyType.AsTypeReference()
+            ?? throw new InvalidDataException("Readonly deferred array did not return a TypeReference.");
+        CheckerType[] mutableArguments = arrayChecker.GetTypeArguments(mutableType) ?? [];
+        CheckerType[] readonlyArguments = arrayChecker.GetTypeArguments(readonlyType) ?? [];
+        if (!ReferenceEquals(mutableReference.TargetData, arrayChecker.GlobalArrayType) ||
+            !ReferenceEquals(readonlyReference.TargetData, arrayChecker.GlobalReadonlyArrayType) ||
+            ReferenceEquals(mutableReference.TargetData, readonlyReference.TargetData) ||
+            mutableReference.Node != mutableNode ||
+            readonlyReference.Node != readonlyArrayNode ||
+            mutableArguments.Length != 1 ||
+            readonlyArguments.Length != 1 ||
+            !ReferenceEquals(mutableArguments[0], arrayChecker.StringType) ||
+            !ReferenceEquals(readonlyArguments[0], arrayChecker.NumberType) ||
+            !ReferenceEquals(mutableArguments, arrayChecker.GetTypeArguments(mutableType)) ||
+            !ReferenceEquals(readonlyArguments, arrayChecker.GetTypeArguments(readonlyType)))
+        {
+            throw new InvalidDataException(
+                "Deferred array references did not retain global targets, lazy arguments, or cache identity " +
+                $"(mutableTarget={ReferenceEquals(mutableReference.TargetData, arrayChecker.GlobalArrayType)}, " +
+                $"readonlyTarget={ReferenceEquals(readonlyReference.TargetData, arrayChecker.GlobalReadonlyArrayType)}, " +
+                $"distinctTargets={!ReferenceEquals(mutableReference.TargetData, readonlyReference.TargetData)}, " +
+                $"mutableNode={ReferenceEquals(mutableReference.Node, mutableNode)}, " +
+                $"readonlyNode={ReferenceEquals(readonlyReference.Node, readonlyArrayNode)}, " +
+                $"mutableLength={mutableArguments.Length}, readonlyLength={readonlyArguments.Length}, " +
+                $"mutableString={mutableArguments.Length == 1 && ReferenceEquals(mutableArguments[0], arrayChecker.StringType)}, " +
+                $"readonlyNumber={readonlyArguments.Length == 1 && ReferenceEquals(readonlyArguments[0], arrayChecker.NumberType)}, " +
+                $"mutableCache={ReferenceEquals(mutableArguments, arrayChecker.GetTypeArguments(mutableType))}, " +
+                $"readonlyCache={ReferenceEquals(readonlyArguments, arrayChecker.GetTypeArguments(readonlyType))}).");
+        }
+
+        SourceFile namedFile = ParseAndBindSource(
+            "interface Box<T> {} type T = Box<string>; type U = Box<string>;");
+        Node[] namedAliases = FindAllNodes(namedFile, Kind.TypeAliasDeclaration);
+        if (namedAliases.Length != 2)
+        {
+            throw new InvalidDataException("Deferred named-reference fixture must contain two aliases.");
+        }
+
+        Node firstNamedNode = NodeCasts.AsTypeAliasDeclaration(namedAliases[0]).Type
+            ?? throw new InvalidDataException("First named alias has no type node.");
+        Node secondNamedNode = NodeCasts.AsTypeAliasDeclaration(namedAliases[1]).Type
+            ?? throw new InvalidDataException("Second named alias has no type node.");
+        var namedChecker = new Checker { StrictNullChecks = true };
+        namedChecker.InitializePrimitiveTypes();
+        namedChecker.EnsureEmptyTypeLiteralType();
+        namedChecker.InitializeIndexedAccessTypes();
+        SeedGlobalSymbols(namedChecker, namedFile);
+        CheckerType firstNamed = namedChecker.GetTypeFromTypeNode(firstNamedNode);
+        CheckerType secondNamed = namedChecker.GetTypeFromTypeNode(secondNamedNode);
+        TypeReference firstNamedReference = firstNamed.AsTypeReference()
+            ?? throw new InvalidDataException("First deferred named reference was not a TypeReference.");
+        TypeReference secondNamedReference = secondNamed.AsTypeReference()
+            ?? throw new InvalidDataException("Second deferred named reference was not a TypeReference.");
+        CheckerType[] firstNamedArguments = namedChecker.GetTypeArguments(firstNamed) ?? [];
+        CheckerType[] secondNamedArguments = namedChecker.GetTypeArguments(secondNamed) ?? [];
+        if (ReferenceEquals(firstNamed, secondNamed) ||
+            !ReferenceEquals(firstNamedReference.TargetData, secondNamedReference.TargetData) ||
+            ReferenceEquals(firstNamedArguments, secondNamedArguments) ||
+            firstNamedArguments.Length != 1 ||
+            secondNamedArguments.Length != 1 ||
+            !ReferenceEquals(firstNamedArguments[0], namedChecker.StringType) ||
+            !ReferenceEquals(secondNamedArguments[0], namedChecker.StringType) ||
+            !ReferenceEquals(firstNamedArguments, namedChecker.GetTypeArguments(firstNamed)) ||
+            !ReferenceEquals(secondNamedArguments, namedChecker.GetTypeArguments(secondNamed)))
+        {
+            throw new InvalidDataException(
+                "Deferred named references did not share targets while retaining per-node reference and argument identity.");
+        }
+
+        return 3;
     }
 
     private static int VerifySharedNamedReferences()

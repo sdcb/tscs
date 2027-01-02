@@ -186,6 +186,22 @@ var tupleCacheOracleFixtures = []struct {
 	{"tuple.cache.labeledDistinct", "type A = [x: string]; type B = [y: string];"},
 }
 
+var deferredReferenceOracleFixtures = []struct {
+	key               string
+	source            string
+	needsArrayGlobals bool
+	isPair            bool
+}{
+	{"deferred.tuple", "type T = [string, number];", false, false},
+	{"deferred.tupleNested", "type T = [string, [number, boolean]];", false, false},
+	{"deferred.tupleDistinct", "type A = [string, number]; type B = [string, number];", false, true},
+	{"deferred.array", "interface Array<T> {} interface ReadonlyArray<T> {} type T = string[];", true, false},
+	{"deferred.readonlyArray", "interface Array<T> {} interface ReadonlyArray<T> {} type T = readonly number[];", true, false},
+	{"deferred.arrayDistinct", "interface Array<T> {} interface ReadonlyArray<T> {} type A = string[]; type B = string[];", true, true},
+	{"deferred.typeReference", "interface Box<T> {} type T = Box<string>;", false, false},
+	{"deferred.typeReferenceDistinct", "interface Box<T> {} type A = Box<string>; type B = Box<string>;", false, true},
+}
+
 var uniqueSymbolCacheOracleFixtures = []struct {
 	key    string
 	source string
@@ -839,6 +855,130 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			emit(prefix+".targetIdentity", first.AsTypeReference().target == second.AsTypeReference().target)
 			emit(prefix+".count", c.TypeCount)
 			emit(prefix+".tupleCacheCount", len(c.tupleTypes))
+		}
+	}
+
+	sameTypeSlice := func(left, right []*Type) bool {
+		if len(left) != len(right) {
+			return false
+		}
+		if len(left) == 0 {
+			return (left == nil) == (right == nil)
+		}
+		return &left[0] == &right[0]
+	}
+	emitArguments := func(argumentPrefix string, arguments []*Type) {
+		emit(argumentPrefix+".length", len(arguments))
+		for index, argument := range arguments {
+			emit(fmt.Sprintf("%s.%d.id", argumentPrefix, index), uint32(argument.id))
+			emit(fmt.Sprintf("%s.%d.flags", argumentPrefix, index), uint32(argument.flags))
+			emit(fmt.Sprintf("%s.%d.kind", argumentPrefix, index), uint8(argument.kind))
+		}
+	}
+
+	for _, fixture := range deferredReferenceOracleFixtures {
+		for _, strictNullChecks := range []bool{true, false} {
+			prefix := fixture.key + ".loose"
+			if strictNullChecks {
+				prefix = fixture.key + ".strict"
+			}
+			file := parseAndBindTypeNodeOracleSource(fixture.source)
+			aliasDeclarations := findAllTypeNodeOracleNodes(file.AsNode(), ast.KindTypeAliasDeclaration)
+			var typeNodes []*ast.Node
+			if fixture.isPair {
+				typeNodes = []*ast.Node{
+					aliasDeclarations[len(aliasDeclarations)-2].AsTypeAliasDeclaration().Type,
+					aliasDeclarations[len(aliasDeclarations)-1].AsTypeAliasDeclaration().Type,
+				}
+			} else {
+				typeNodes = []*ast.Node{aliasDeclarations[len(aliasDeclarations)-1].AsTypeAliasDeclaration().Type}
+			}
+			c := newTypeNodeOracleChecker(strictNullChecks)
+			for symbol := range file.Locals.Values() {
+				if symbol != nil {
+					c.mergeGlobalSymbol(symbol)
+				}
+			}
+			if fixture.needsArrayGlobals {
+				c.globalArrayType = c.getGlobalType("Array", 1, true)
+				c.anyArrayType = c.createTypeReference(c.globalArrayType, []*Type{c.anyType})
+				c.globalReadonlyArrayType = c.getGlobalType("ReadonlyArray", 1, false)
+				c.anyReadonlyArrayType = c.createTypeReference(c.globalReadonlyArrayType, []*Type{c.anyType})
+			}
+
+			emit(prefix+".baseCount", c.TypeCount)
+			labels := []string{"first"}
+			if fixture.isPair {
+				labels = append(labels, "second")
+			}
+			types := make([]*Type, len(typeNodes))
+			references := make([]*TypeReference, len(typeNodes))
+			for index, typeNode := range typeNodes {
+				itemPrefix := prefix + "." + labels[index]
+				types[index] = c.getTypeFromTypeNode(typeNode)
+				references[index] = types[index].AsTypeReference()
+				emit(itemPrefix+".type.id", uint32(types[index].id))
+				emit(itemPrefix+".type.flags", uint32(types[index].flags))
+				emit(itemPrefix+".type.objectFlags", uint32(types[index].objectFlags))
+				emit(itemPrefix+".type.kind", uint8(types[index].kind))
+				emit(itemPrefix+".node.null", references[index].node == nil)
+				emit(itemPrefix+".mapper.null", references[index].mapper == nil)
+				alias := types[index].alias
+				emit(itemPrefix+".alias.null", alias == nil)
+				if alias != nil && alias.Symbol() != nil {
+					emit(itemPrefix+".alias.symbol.name", normalizeSymbolName(alias.Symbol().Name()))
+				}
+				targetType := references[index].target
+				emit(itemPrefix+".target.null", targetType == nil)
+				if targetType != nil {
+					emit(itemPrefix+".target.id", uint32(targetType.id))
+					emit(itemPrefix+".target.flags", uint32(targetType.flags))
+					emit(itemPrefix+".target.objectFlags", uint32(targetType.objectFlags))
+					emit(itemPrefix+".target.kind", uint8(targetType.kind))
+				}
+				emit(itemPrefix+".resolvedTypeArguments.beforeNull", references[index].resolvedTypeArguments == nil)
+			}
+
+			emit(prefix+".typeCountAfterResolution", c.TypeCount)
+			if fixture.isPair {
+				emit(prefix+".referenceDistinct", types[0] != types[1])
+				emit(prefix+".targetIdentity", references[0].target == references[1].target)
+				emit(prefix+".aliasSymbolDistinct", types[0].alias.Symbol() != types[1].alias.Symbol())
+			}
+
+			arguments := make([][]*Type, len(types))
+			for index, t := range types {
+				itemPrefix := prefix + "." + labels[index]
+				arguments[index] = c.getTypeArguments(t)
+				emit(itemPrefix+".resolvedTypeArguments.afterNull", references[index].resolvedTypeArguments == nil)
+				emitArguments(itemPrefix+".typeArguments", arguments[index])
+			}
+
+			emit(prefix+".typeCountAfterArguments", c.TypeCount)
+			for index, t := range types {
+				itemPrefix := prefix + "." + labels[index]
+				repeatedArguments := c.getTypeArguments(t)
+				emit(itemPrefix+".arguments.same", sameTypeSlice(arguments[index], repeatedArguments))
+				emit(itemPrefix+".arguments.storedSame", sameTypeSlice(references[index].resolvedTypeArguments, arguments[index]))
+			}
+
+			if fixture.isPair {
+				emit(prefix+".arguments.distinct", !sameTypeSlice(arguments[0], arguments[1]))
+				sharedLength := min(len(arguments[0]), len(arguments[1]))
+				for index := 0; index < sharedLength; index++ {
+					emit(fmt.Sprintf("%s.arguments.elementIdentity.%d", prefix, index), arguments[0][index] == arguments[1][index])
+				}
+			}
+
+			for index, typeNode := range typeNodes {
+				itemPrefix := prefix + "." + labels[index]
+				repeatedType := c.getTypeFromTypeNode(typeNode)
+				repeatedTypeArguments := c.getTypeArguments(repeatedType)
+				emit(itemPrefix+".reference.repeatIdentity", types[index] == repeatedType)
+				emit(itemPrefix+".repeatArguments.same", sameTypeSlice(arguments[index], repeatedTypeArguments))
+			}
+
+			emit(prefix+".typeCountAfterRepeats", c.TypeCount)
 		}
 	}
 

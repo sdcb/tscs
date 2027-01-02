@@ -38,6 +38,19 @@ strict and loose null checking retain literal value and allocation-order checks.
 Tuple construction and normalization are reused from the production
 `Checker/Types/TupleTypes.cs` slice, including variadic tuple elements.
 
+Deferred-reference coverage binds tuple aliases, mutable and readonly array
+aliases, and generic named references whose right-hand sides are deferred by the
+upstream rules. The differential transcript observes the allocated reference,
+node/mapper/alias metadata, target identity, delayed type-argument resolution,
+argument cache identity, repeated node identity, allocation counts, and the
+distinct reference and argument arrays created for separate aliases that share
+one target. Array cases bind minimal `Array<T>` and `ReadonlyArray<T>` interface
+declarations and initialize them through the production
+`EnsureArrayLiteralGlobalTypes` path; no substitute array target is constructed
+in the verifier. The Go oracle performs the same symbol seeding and global
+lookup, then calls the real `getTypeFromArrayOrTupleTypeNode`,
+`createDeferredTypeReference`, and `getTypeArguments` implementations.
+
 Mapped-type coverage dispatches a bound `MappedType` node through the top-level
 `GetTypeFromTypeNode` switch and verifies the mapped object flags, constraint,
 and repeated node identity through the shared `Checker/MappedTypes` entry.
@@ -65,13 +78,14 @@ state, cached-type maps, and permissive/restrictive mappers from the standalone
 checker state for bound fixtures, and shares the empty type-literal singleton
 and indexed-access base sentinel setup with the C# verifier. Tuple fixtures
 remain parse-only so the C# and Go
-checkers execute the same eager path; the standalone oracle has no program
-globals or standard library. No replacement standard-library `Array` or
-`ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
-explicitly until the real global array targets are initialized by the checker
-program slice. Deferred bound-alias `TypeReference` creation, template literal
-types, and conditional inference contexts also fail explicitly with
-`NotSupportedException`. Nested named
+checkers execute the same eager path for the ordinary tuple matrix. Unbound
+array types and rest-only tuples still fail explicitly when no global array
+targets are initialized; deferred array cases use the bound declarations and
+production initialization path described above. Template literal types and
+conditional inference contexts still fail explicitly with
+`NotSupportedException`. Circular type-argument fallback diagnostics are ported
+with `GetTypeArguments`, while the current differential fixtures exercise the
+acyclic lazy-resolution and cache paths. Nested named
 references in composite nodes such as unions now reach the same shared
 TypeReference path. Structured variadic normalization cases owned by
 `TupleTypes` retain that slice's explicit failures. Lazy signature return-type
@@ -97,7 +111,7 @@ pwsh eng/verify/run.ps1 -Name checktypenodes -UpstreamRoot .reference/TypeScript
 ```
 
 Only expression forms used directly as literal-type operands are handled in
-the type-node slice. General expression checking, deferred type references,
-array target initialization, and the remaining type-node families are deferred
-to their owning slices. Name lookup shared with `Checker/Symbols` delegates to
-the integrated `Checker/NameResolution` resolver.
+the type-node slice. General expression checking, unbound array target
+initialization, and the remaining type-node families are deferred to their
+owning slices. Name lookup shared with `Checker/Symbols` delegates to the
+integrated `Checker/NameResolution` resolver.

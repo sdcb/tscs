@@ -5,10 +5,10 @@
 // isDeferredTypeReferenceNode, isResolvedByTypeAlias, and mayResolveTypeAlias).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports AST tuple/array node dispatch to C#.
-// Tuple target construction, normalization,
-// symbol synthesis, and caching reuse Checker/Types/TupleTypes. Global
-// Array/ReadonlyArray targets remain externally initialized; arrays without
-// them and deferred references fail explicitly instead of fabricating types.
+// Tuple target construction, normalization, symbol synthesis, caching, and
+// deferred references reuse Checker/Types. Global Array/ReadonlyArray targets
+// remain externally initialized; arrays without them fail explicitly instead
+// of fabricating types.
 
 using System;
 using TypeScriptCS.Ast;
@@ -43,8 +43,7 @@ internal partial class Checker
             }
             else
             {
-                throw new NotSupportedException(
-                    "Deferred tuple/array TypeReference resolution requires CreateDeferredTypeReference.");
+                links.ResolvedType = CreateDeferredTypeReference(target, node, null, null);
             }
         }
         else
