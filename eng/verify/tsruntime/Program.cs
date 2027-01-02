@@ -15,6 +15,7 @@ using TypeScriptCS.Transformer.RuntimeTypeScript;
 using TypeScriptCS.Transformer.TypeScript;
 using TypeScriptCS.TsPath;
 using AstTools = TypeScriptCS.Ast.Ast;
+using BinderClass = TypeScriptCS.Binder.Binder;
 using JsNumber = TypeScriptCS.JsNum.Number;
 using ParserClass = TypeScriptCS.Parser.Parser;
 
@@ -89,9 +90,9 @@ internal static class Program
 
             VerifyExplicitBoundaries();
             Console.WriteLine(
-                $"PASS {cases.Count} real Go checker-backed enum runtime byte and node differentials " +
+                $"PASS {cases.Count} real Go checker-backed runtime-syntax byte and node differentials " +
                 $"({totalEmittedBytes} emitted UTF-8 bytes, {totalNodes} transformed AST nodes compared) " +
-                "and 2 explicit boundary rejections.");
+                "and 3 explicit boundary rejections.");
             return 0;
         }
         catch (Exception exception)
@@ -125,6 +126,7 @@ internal static class Program
         CheckerData checkerData)
     {
         SourceFile sourceFile = ParseSource(enumCase.Source);
+        BinderClass.BindSourceFile(sourceFile);
         var originals = new HashSet<Node>(ReferenceEqualityComparer.Instance);
         CollectOriginal(sourceFile.AsNode(), originals);
         var containerNodes = new Dictionary<(int Pos, int End), Node>();
@@ -268,16 +270,30 @@ internal static class Program
     private static void VerifyExplicitBoundaries()
     {
         var options = new CompilerOptions();
-        EmitContext namespaceContext = EmitContext.NewEmitContext();
-        SourceFile namespaceFile = new TypeEraserTransformer(options, namespaceContext).TransformSourceFile(
-            ParseSource("namespace N { export enum E { A } }"));
+
+        EmitContext destructuringContext = EmitContext.NewEmitContext();
+        SourceFile destructuringFile = new TypeEraserTransformer(options, destructuringContext).TransformSourceFile(
+            ParseSource("namespace N { export const { a, b } = source; }"));
         try
         {
-            new EnumRuntimeSyntaxTransformer(options, resolver: null, namespaceContext)
-                .TransformSourceFile(namespaceFile);
-            throw new InvalidOperationException("Namespace enum unexpectedly succeeded without namespace lowering.");
+            new EnumRuntimeSyntaxTransformer(options, resolver: null, destructuringContext)
+                .TransformSourceFile(destructuringFile);
+            throw new InvalidOperationException("Exported namespace destructuring unexpectedly succeeded.");
         }
-        catch (NotSupportedException exception) when (exception.Message.Contains("namespace", StringComparison.Ordinal))
+        catch (NotSupportedException exception) when (exception.Message.Contains("destructuring", StringComparison.Ordinal))
+        {
+        }
+
+        EmitContext parameterPropertyContext = EmitContext.NewEmitContext();
+        SourceFile parameterPropertyFile = new TypeEraserTransformer(options, parameterPropertyContext).TransformSourceFile(
+            ParseSource("namespace N { export class C { constructor(public x: number) {} } }"));
+        try
+        {
+            new EnumRuntimeSyntaxTransformer(options, resolver: null, parameterPropertyContext)
+                .TransformSourceFile(parameterPropertyFile);
+            throw new InvalidOperationException("Parameter-property rewriting unexpectedly succeeded.");
+        }
+        catch (NotSupportedException exception) when (exception.Message.Contains("parameter-property", StringComparison.Ordinal))
         {
         }
 
@@ -317,6 +333,23 @@ internal static class Program
             new("special numeric values", "enum SpecialNumbers { Inf = 1 / 0, NegInf = -1 / 0, NaNValue = 0 / 0 }\nSpecialNumbers.Inf;"),
             new("unicode enum names and members", "enum Unicode { café = 1, \"你好\" = 2 }\nUnicode.café;"),
             new("ambient enum erased before runtime pass", "declare enum Ambient { A }\nAmbient.A;"),
+            new("namespace local and exported declarations", "namespace Geometry {\n    const scale: number = 2;\n    export const width = 10;\n    export let height: number = 5;\n    const area = width * height;\n    export function compute(x: number): number { return x * scale + width + area; }\n    export class Shape { size: number = height; }\n    export enum Kind { Line, Box = 3 }\n    const localKind = Kind.Box;\n}"),
+            new("exported variable comma assignments", "namespace V { export let a = 1, b = a + 1, c; export var u: number; }"),
+            new("merged namespace declarations", "namespace Merged {\n    export const a = 1;\n}\nnamespace Merged {\n    export const b = a + 1;\n    export function get(): number { return b; }\n}"),
+            new("nested explicit namespace export", "namespace Outer {\n    export namespace Inner {\n        export const value = 1;\n    }\n    const local = Inner.value;\n    export const result = local + Inner.value;\n}"),
+            new("dotted namespace path", "namespace A.B.C {\n    export const value: number = 1;\n    export function get(): number { return value; }\n}"),
+            new("merged dotted namespace paths", "namespace A.B { export const x = 1; }\nnamespace A.B { export const y = x + 1; }"),
+            new("namespace local declarations only", "namespace Local { const hidden = 1; function helper(x: number) { return x + hidden; } class C { m(): number { return hidden; } } enum E { A } }"),
+            new("namespace imports aliases and exports", "namespace Helpers { export namespace Tools { export const base = 2; } }\nnamespace Consumer {\n    import { X } from \"m\";\n    export { X };\n    import External = require(\"m\");\n    import Alias = Helpers.Tools;\n    export import PublicAlias = Helpers.Tools;\n    export const value = Alias.base + PublicAlias.base;\n}"),
+            new("namespace local destructuring", "namespace N { const { a, b } = source; export const sum = a + b; }"),
+            new("namespace comments around closure", "// leading\nnamespace Commented { export const x = 1; } // trailing\nCommented.x;\n", RemoveComments: false),
+            new("namespace system module comments", "// leading\nnamespace Sys { export const x = 1; }\nSys.x;\n", Module: ModuleKind.System, RemoveComments: false),
+            new("module keyword namespace", "module M { export const value: number = 1; export function get(): number { return value; } }"),
+            new("non-exported nested namespace", "namespace Outer { namespace Hidden { export const value = 2; } export const result = Hidden.value; }"),
+            new("type-only namespace elided before runtime", "namespace TypeOnly { export interface I { x: string } export type T = number; }\nnamespace Runtime { export const value = 1; }"),
+            new("exported async function in namespace", "namespace Ops { export async function run<T>(x: T): Promise<T> { return x; } }"),
+            new("exported derived class in namespace", "namespace A { export class Derived extends Base { static count: number = 1; method(value: number): number { return value; } } }"),
+            new("merged nested namespace declarations", "namespace Root {\n    export namespace Child { export const a = 1; }\n    export namespace Child { export const b = a + 1; }\n}"),
         ];
     }
 

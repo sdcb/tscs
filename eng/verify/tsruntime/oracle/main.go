@@ -159,7 +159,8 @@ func collectIdentifiers(
 	resolver *checker.EmitResolver,
 	containers *[]containerData,
 ) {
-	if node.Kind == ast.KindIdentifier && parent != nil && transformers.IsIdentifierReference(node, parent) {
+	_ = parent
+	if node.Kind == ast.KindIdentifier {
 		container := resolver.GetReferencedExportContainer(node, false)
 		if container != nil && (ast.IsEnumDeclaration(container) || ast.IsModuleDeclaration(container)) {
 			name := ""
@@ -202,9 +203,6 @@ func walkCheckerData(node *ast.Node, resolver *checker.EmitResolver, data *check
 				entry.Text = value
 			}
 			data.Members = append(data.Members, entry)
-			if member.AsEnumMember().Initializer != nil {
-				collectIdentifiers(member.AsEnumMember().Initializer, member, resolver, &data.Containers)
-			}
 		}
 	}
 	node.ForEachChild(func(child *ast.Node) bool {
@@ -219,6 +217,7 @@ func collectCheckerData(file *ast.SourceFile, resolver *checker.EmitResolver) ch
 		Containers: []containerData{},
 	}
 	walkCheckerData(file.AsNode(), resolver, &data)
+	collectIdentifiers(file.AsNode(), nil, resolver, &data.Containers)
 	return data
 }
 

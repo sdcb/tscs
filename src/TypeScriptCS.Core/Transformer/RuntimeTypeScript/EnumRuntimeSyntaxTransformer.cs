@@ -11,22 +11,24 @@ using TypeScriptCS.Core;
 using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Transformer.Visitor;
 using AstTools = TypeScriptCS.Ast.Ast;
+using BinderClass = TypeScriptCS.Binder.Binder;
 using TransformerBase = TypeScriptCS.Transformer.Visitor.Transformer;
 
 namespace TypeScriptCS.Transformer.RuntimeTypeScript;
 
 /// <summary>
-/// Translates non-const enums and preserved const enums into immediately invoked
-/// function expressions, following the upstream runtime-syntax transformer.
+/// Translates TypeScript runtime syntax into immediately invoked function
+/// expressions, following the upstream runtime-syntax transformer.
 /// </summary>
 /// <remarks>
-/// This is the enum/const-enum slice of <c>RuntimeSyntaxTransformer</c>. Enum
-/// member constant values and export-container lookups are checker dependencies
-/// supplied through <see cref="IRuntimeSyntaxResolver"/>; this class does not
-/// evaluate constants or guess incremental values. Namespace/module lowering,
-/// parameter properties, class/constructor rewrites, import/export lowering, and
-/// the other runtime-syntax paths are intentionally not part of this slice and
-/// are rejected where they would affect enum semantics.
+/// This slice ports the upstream runtime lowering for enums, const enums,
+/// namespaces/modules, namespace-local/exported variables, functions, classes,
+/// and internal import aliases. Enum member constant values and export-container
+/// lookups are checker dependencies supplied through
+/// <see cref="IRuntimeSyntaxResolver"/>; this class does not evaluate constants
+/// or guess incremental values. Exported destructuring, parameter properties,
+/// generated names for non-enum/non-module nodes, and the remaining
+/// runtime-syntax paths are rejected explicitly where they would change output.
 /// </remarks>
 internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
 {
@@ -138,17 +140,55 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
                 case Kind.EnumDeclaration:
                     return VisitEnumDeclaration((EnumDeclaration)node);
                 case Kind.ModuleDeclaration:
+                    return VisitModuleDeclaration((ModuleDeclaration)node);
+                case Kind.ClassDeclaration:
+                    return VisitClassDeclaration((ClassDeclaration)node);
+                case Kind.Constructor:
                 {
-                    Node? savedNamespace = _currentNamespace;
-                    _currentNamespace = node;
-                    try
+                    if (HasParameterProperties((ConstructorDeclaration)node))
                     {
-                        return Children.VisitEachChild(node);
+                        throw new NotSupportedException(
+                            "Constructor parameter-property rewriting is not implemented in this runtime-syntax slice.");
                     }
-                    finally
+
+                    return Children.VisitEachChild(node);
+                }
+                case Kind.FunctionDeclaration:
+                    return VisitFunctionDeclaration((FunctionDeclaration)node);
+                case Kind.VariableStatement:
+                    return VisitVariableStatement((VariableStatement)node);
+                case Kind.ExportDeclaration:
+                case Kind.ImportDeclaration:
+                case Kind.ImportClause:
+                    if (_currentNamespace is not null &&
+                        _currentScope is not null &&
+                        _currentScope.Kind != Kind.Block)
                     {
-                        _currentNamespace = savedNamespace;
+                        // Do not emit ES module imports/exports inside namespaces.
+                        return null;
                     }
+
+                    return Children.VisitEachChild(node);
+                case Kind.ImportEqualsDeclaration:
+                {
+                    var importEquals = (ImportEqualsDeclaration)node;
+                    if (_currentNamespace is not null &&
+                        _currentScope is not null &&
+                        _currentScope.Kind != Kind.Block &&
+                        importEquals.ModuleReference?.Kind == Kind.ExternalModuleReference)
+                    {
+                        return null;
+                    }
+
+                    if (_currentNamespace is not null &&
+                        _currentScope is not null &&
+                        _currentScope.Kind == Kind.Block &&
+                        importEquals.ModuleReference?.Kind != Kind.ExternalModuleReference)
+                    {
+                        return null;
+                    }
+
+                    return VisitImportEqualsDeclaration(importEquals);
                 }
                 case Kind.Identifier:
                     return VisitIdentifier((Identifier)node);
@@ -296,14 +336,19 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
             return NewGeneratedIdentifierForName(name.Text);
         }
 
+        if (node.Kind == Kind.ModuleDeclaration && ((ModuleDeclaration)node).Name is Identifier moduleName)
+        {
+            return NewGeneratedIdentifierForName(moduleName.Text);
+        }
+
         throw new NotSupportedException(
-            "Generated namespace/module container names require the full runtime-syntax namespace transform.");
+            "Generated container names are implemented only for enum and module declaration nodes in this slice.");
     }
 
     /// <summary>Gets a qualified property access such as ns.name.</summary>
     private Node GetNamespaceQualifiedProperty(Identifier ns, Identifier name, bool allowSourceMaps)
     {
-        return GetNamespaceMemberName(ns, name, allowComments: true, allowSourceMaps);
+        return GetNamespaceMemberName(ns, name, allowComments: false, allowSourceMaps);
     }
 
     /// <summary>Gets an indexed access such as ns[name].</summary>
@@ -377,16 +422,483 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
         return true;
     }
 
+    /// <summary>Visits and transforms one namespace or module declaration.</summary>
+    private Node VisitModuleDeclaration(ModuleDeclaration node)
+    {
+        if (!ShouldEmitModuleDeclaration(node))
+        {
+            return Context.NewNotEmittedStatement(node);
+        }
+
+        var statements = new List<Node>();
+
+        // Emit a leading var declaration when this is the first declaration of
+        // the name in the current scope.
+        bool varAdded = AddVarForDeclaration(statements, node);
+
+        EmitFlags emitFlags = EmitFlags.None;
+        if (varAdded &&
+            (_compilerOptions.GetEmitModuleKind() != ModuleKind.System ||
+             !ReferenceEquals(_currentScope, _currentSourceFile)))
+        {
+            emitFlags |= EmitFlags.NoLeadingComments;
+        }
+
+        // x || (x = {})
+        Node moduleArg = NewLogicalOrExpression(
+            GetExportQualifiedReferenceToDeclaration(node),
+            NewAssignmentExpression(
+                GetExportQualifiedReferenceToDeclaration(node),
+                Nodes.NewObjectLiteralExpression(Nodes.NewNodeList([]), false)));
+
+        if (IsExportOfNamespace(node))
+        {
+            Node localName = GetLocalNameEx(node, allowSourceMaps: true);
+            moduleArg = NewAssignmentExpression(localName, moduleArg);
+        }
+
+        // (function (name) { ... })(name || (name = {}))
+        Identifier moduleParamName = NewGeneratedNameForNode(node);
+        Context.SetSourceMapRange(moduleParamName, ((Identifier)node.Name!).Loc);
+
+        Node moduleParam = Nodes.NewParameterDeclaration(null, null, moduleParamName, null, null, null);
+        Node moduleBody = TransformModuleBody(node, GetNamespaceContainerName(node));
+        Node moduleFunc = Nodes.NewFunctionExpression(
+            null,
+            null,
+            null,
+            null,
+            Nodes.NewNodeList([moduleParam]),
+            null,
+            null,
+            moduleBody);
+        Node moduleCall = Nodes.NewCallExpression(
+            Nodes.NewParenthesizedExpression(moduleFunc),
+            null,
+            null,
+            Nodes.NewNodeList([moduleArg]),
+            NodeFlags.None);
+        Node moduleStatement = Nodes.NewExpressionStatement(moduleCall);
+        Context.SetOriginal(moduleStatement, node);
+        Context.AssignCommentAndSourceMapRanges(moduleStatement, node);
+        Context.AddEmitFlags(moduleStatement, emitFlags);
+
+        statements.Add(moduleStatement);
+        return Nodes.NewSyntaxList(statements.ToArray());
+    }
+
+    /// <summary>Transforms a module body and captures its merged statement scope.</summary>
+    private Block TransformModuleBody(ModuleDeclaration node, Identifier namespaceLocalName)
+    {
+        _ = namespaceLocalName;
+        Node? savedCurrentNamespace = _currentNamespace;
+        Node? savedCurrentScope = _currentScope;
+        Dictionary<string, Node>? savedDeclarations = _currentScopeFirstDeclarationsOfName;
+
+        _currentNamespace = node;
+        _currentScopeFirstDeclarationsOfName = null;
+
+        Node[]? statements = null;
+        Context.StartVariableEnvironment();
+
+        TextRange statementsLocation = default;
+        TextRange blockLocation = default;
+        if (node.Body is not null)
+        {
+            if (node.Body.Kind == Kind.ModuleBlock)
+            {
+                // Visit children in advance to capture namespace-member references.
+                node = (ModuleDeclaration)Children.VisitEachChild(node)!;
+                var body = (ModuleBlock)node.Body!;
+                statements = body.Statements?.Nodes;
+                statementsLocation = body.Statements?.Loc ?? default;
+                blockLocation = body.Loc;
+            }
+            else
+            {
+                var (visitedBody, _) = Children.VisitSlice([node.Body]);
+                statements = visitedBody;
+                ModuleDeclaration innermost = GetInnermostModuleDeclarationFromDottedModule(node);
+                var moduleBlock = (ModuleBlock)innermost.Body!;
+                statementsLocation = moduleBlock.Statements!.Loc.WithPos(-1);
+            }
+        }
+
+        _currentNamespace = savedCurrentNamespace;
+        _currentScope = savedCurrentScope;
+        _currentScopeFirstDeclarationsOfName = savedDeclarations;
+
+        statements = Context.EndAndMergeVariableEnvironment(statements);
+        NodeList statementList = Nodes.NewNodeList(statements);
+        statementList.Loc = statementsLocation;
+        Node block = Nodes.NewBlock(statementList, true);
+        block.Loc = blockLocation;
+
+        // Emit comments only on the namespace containing the block body itself.
+        if (node.Body is null || node.Body.Kind != Kind.ModuleBlock)
+        {
+            Context.AddEmitFlags(block, EmitFlags.NoComments);
+        }
+
+        return (Block)block;
+    }
+
+    /// <summary>Visits a variable statement, lowering exported namespace variables.</summary>
+    private Node? VisitVariableStatement(VariableStatement node)
+    {
+        if (IsExportOfNamespace(node))
+        {
+            var expressions = new List<Node>();
+            Node[]? declarations = node.DeclarationList is VariableDeclarationList declarationList
+                ? declarationList.Declarations?.Nodes
+                : null;
+            if (declarations is not null)
+            {
+                foreach (Node declaration in declarations)
+                {
+                    var variable = (VariableDeclaration)declaration;
+                    if (variable.Initializer is null)
+                    {
+                        continue;
+                    }
+
+                    if (variable.Name is not null && AstTools.IsBindingPattern(variable.Name))
+                    {
+                        throw new NotSupportedException(
+                            "Exported binding-pattern variables inside namespaces require destructuring flattening.");
+                    }
+
+                    Node? expression = ConvertVariableDeclarationToAssignmentExpression(variable);
+                    if (expression is not null)
+                    {
+                        expressions.Add(expression);
+                    }
+                }
+            }
+
+            if (expressions.Count == 0)
+            {
+                return null;
+            }
+
+            Node inlineExpression = InlineExpressions(expressions);
+            Node statement = Nodes.NewExpressionStatement(inlineExpression);
+            Context.SetOriginal(statement, node);
+            Context.AssignCommentAndSourceMapRanges(statement, node);
+
+            // Re-visit as the newly synthesized assignment statement.
+            Node? savedCurrent = _currentNode;
+            _currentNode = statement;
+            try
+            {
+                return Children.VisitEachChild(statement);
+            }
+            finally
+            {
+                _currentNode = savedCurrent;
+            }
+        }
+
+        return Children.VisitEachChild(node)!;
+    }
+
+    /// <summary>Converts a variable declaration with an initializer into assignment syntax.</summary>
+    private Node? ConvertVariableDeclarationToAssignmentExpression(VariableDeclaration declaration)
+    {
+        if (declaration.Initializer is null)
+        {
+            return null;
+        }
+
+        Node assignment = NewAssignmentExpression(declaration.Name!, declaration.Initializer);
+        Context.SetOriginal(assignment, declaration);
+        Context.AssignCommentAndSourceMapRanges(assignment, declaration);
+        return assignment;
+    }
+
+    /// <summary>Visits a function declaration and exports namespace functions after it.</summary>
+    private Node VisitFunctionDeclaration(FunctionDeclaration node)
+    {
+        if (IsExportOfNamespace(node))
+        {
+            Node updated = Nodes.UpdateFunctionDeclaration(
+                node,
+                Children.VisitModifiers(ModifierVisitor.ExtractModifiers(
+                    Context,
+                    node.Modifiers,
+                    ~ModifierFlags.Export)),
+                node.AsteriskToken,
+                Children.VisitNode(node.Name),
+                null,
+                Children.VisitNodes(node.Parameters),
+                null,
+                null,
+                Children.VisitNode(node.Body));
+            Node export = CreateExportStatementForDeclaration(node);
+            return Nodes.NewSyntaxList([updated, export]);
+        }
+
+        return Children.VisitEachChild(node)!;
+    }
+
+    /// <summary>Visits a class declaration and exports namespace classes after it.</summary>
+    private Node VisitClassDeclaration(ClassDeclaration node)
+    {
+        bool exported = IsExportOfNamespace(node);
+        ModifierList? modifiers;
+        if (exported)
+        {
+            modifiers = Children.VisitModifiers(ModifierVisitor.ExtractModifiers(
+                Context,
+                node.Modifiers,
+                ~(ModifierFlags.Export | ModifierFlags.Default)));
+        }
+        else
+        {
+            modifiers = Children.VisitModifiers(node.Modifiers);
+        }
+
+        if (node.Name is null)
+        {
+            throw new NotSupportedException(
+                "Anonymous class declarations requiring generated names are not implemented in this slice.");
+        }
+
+        Node name = Children.VisitNode(node.Name)!;
+        NodeList? heritageClauses = Children.VisitNodes(node.HeritageClauses);
+        NodeList? members = Children.VisitNodes(node.Members);
+
+        Node updated = Nodes.UpdateClassDeclaration(
+            node,
+            modifiers,
+            name,
+            null,
+            heritageClauses,
+            members);
+        if (exported)
+        {
+            Node export = CreateExportStatementForDeclaration(node);
+            return Nodes.NewSyntaxList([updated, export]);
+        }
+
+        return updated;
+    }
+
+    /// <summary>Visits an internal import alias or external import-equals declaration.</summary>
+    private Node VisitImportEqualsDeclaration(ImportEqualsDeclaration node)
+    {
+        if (node.ModuleReference?.Kind == Kind.ExternalModuleReference)
+        {
+            return Children.VisitEachChild(node)!;
+        }
+
+        Node moduleReference = CreateExpressionFromEntityName(node.ModuleReference!);
+        if (AstTools.IsIdentifier(moduleReference))
+        {
+            moduleReference = VisitExpressionIdentifier((Identifier)moduleReference);
+        }
+        else
+        {
+            moduleReference = Children.VisitNode(moduleReference)!;
+        }
+
+        Context.SetEmitFlags(moduleReference, EmitFlags.NoComments | EmitFlags.NoNestedComments);
+        if (!IsExportOfNamespace(node))
+        {
+            // var name = moduleReference;
+            Node varDecl = Nodes.NewVariableDeclaration(node.Name, null, null, moduleReference);
+            Context.SetOriginal(varDecl, node);
+            Node varList = Nodes.NewVariableDeclarationList(Nodes.NewNodeList([varDecl]), NodeFlags.None);
+            ModifierList? varModifiers = ModifierVisitor.ExtractModifiers(
+                Context,
+                node.Modifiers,
+                ModifierFlags.Export);
+            Node varStatement = Nodes.NewVariableStatement(varModifiers, varList);
+            Context.SetOriginal(varStatement, node);
+            Context.AssignCommentAndSourceMapRanges(varStatement, node);
+            return varStatement;
+        }
+        else
+        {
+            Node statement = CreateExportStatement(
+                node.Name!,
+                moduleReference,
+                node.Loc,
+                node.Loc,
+                node);
+            statement.Loc = node.Loc;
+            return statement;
+        }
+    }
+
+    /// <summary>Creates an assignment statement exporting a declaration from a namespace.</summary>
+    private Node CreateExportStatementForDeclaration(Node node)
+    {
+        Node exportName = GetExternalModuleOrNamespaceExportName(
+            GetNamespaceContainerName(_currentNamespace!),
+            node,
+            allowComments: false,
+            allowSourceMaps: true);
+        Node localName = GetName(node, EmitFlags.LocalName, allowComments: false, allowSourceMaps: false);
+        Node expression = NewAssignmentExpression(exportName, localName);
+
+        TextRange exportAssignmentSourceMapRange = node.Loc;
+        if (NodeAccessors.Name(node) is { } name)
+        {
+            exportAssignmentSourceMapRange = exportAssignmentSourceMapRange.WithPos(name.Pos());
+        }
+
+        Context.SetSourceMapRange(expression, exportAssignmentSourceMapRange);
+        Node statement = Nodes.NewExpressionStatement(expression);
+        Context.SetSourceMapRange(statement, node.Loc.WithPos(-1));
+        return statement;
+    }
+
+    /// <summary>Creates an assignment expression exporting a namespace member.</summary>
+    private Node CreateExportAssignment(
+        Node name,
+        Node expression,
+        TextRange exportAssignmentSourceMapRange,
+        Node original)
+    {
+        Node exportName = GetNamespaceQualifiedProperty(
+            GetNamespaceContainerName(_currentNamespace!),
+            (Identifier)name,
+            allowSourceMaps: true);
+        Node exportAssignment = NewAssignmentExpression(exportName, expression);
+        Context.SetOriginal(exportAssignment, original);
+        Context.SetSourceMapRange(exportAssignment, exportAssignmentSourceMapRange);
+        return exportAssignment;
+    }
+
+    /// <summary>Creates an expression statement exporting a namespace member.</summary>
+    private Node CreateExportStatement(
+        Node name,
+        Node expression,
+        TextRange exportAssignmentSourceMapRange,
+        TextRange exportStatementSourceMapRange,
+        Node original)
+    {
+        Node exportStatement = Nodes.NewExpressionStatement(
+            CreateExportAssignment(name, expression, exportAssignmentSourceMapRange, original));
+        Context.SetOriginal(exportStatement, original);
+        Context.SetSourceMapRange(exportStatement, exportStatementSourceMapRange);
+        return exportStatement;
+    }
+
+    /// <summary>Converts an entity name into a cloned expression or property access chain.</summary>
+    private Node CreateExpressionFromEntityName(Node node)
+    {
+        if (node.Kind == Kind.QualifiedName)
+        {
+            var qualifiedName = (QualifiedName)node;
+            Node left = CreateExpressionFromEntityName(qualifiedName.Left!);
+            Node right = qualifiedName.Right!.Clone(Nodes)!;
+            right.Loc = qualifiedName.Right.Loc;
+            right.Parent = qualifiedName.Right.Parent;
+            Node propertyAccess = Nodes.NewPropertyAccessExpression(left, null, right, NodeFlags.None);
+            propertyAccess.Loc = node.Loc;
+            return propertyAccess;
+        }
+
+        Node result = node.Clone(Nodes)!;
+        result.Loc = node.Loc;
+        result.Parent = node.Parent;
+        return result;
+    }
+
+    /// <summary>Inlines expressions into a comma-delimited expression sequence.</summary>
+    private Node InlineExpressions(IReadOnlyList<Node> expressions)
+    {
+        if (expressions.Count == 1)
+        {
+            return expressions[0];
+        }
+
+        var flattened = new List<Node>();
+        foreach (Node expression in expressions)
+        {
+            FlattenCommaElement(expression, flattened);
+        }
+
+        Node result = flattened[0];
+        for (int index = 1; index < flattened.Count; index++)
+        {
+            result = Nodes.NewBinaryExpression(
+                null,
+                result,
+                null,
+                Nodes.NewToken(Kind.CommaToken),
+                flattened[index]);
+        }
+
+        return result;
+    }
+
+    /// <summary>Flattens synthesized comma expressions for InlineExpressions.</summary>
+    private static void FlattenCommaElement(Node node, List<Node> expressions)
+    {
+        if (node.Kind == Kind.BinaryExpression &&
+            EmitUtilities.NodeIsSynthesized(node) &&
+            ((BinaryExpression)node).OperatorToken?.Kind == Kind.CommaToken)
+        {
+            var binary = (BinaryExpression)node;
+            FlattenCommaElement(binary.Left!, expressions);
+            FlattenCommaElement(binary.Right!, expressions);
+        }
+        else
+        {
+            expressions.Add(node);
+        }
+    }
+
+    /// <summary>Determines whether a constructor contains parameter properties.</summary>
+    private static bool HasParameterProperties(ConstructorDeclaration constructor)
+    {
+        Node[]? parameters = constructor.Parameters?.Nodes;
+        if (parameters is null)
+        {
+            return false;
+        }
+
+        foreach (Node parameter in parameters)
+        {
+            if (BinderClass.IsParameterPropertyDeclaration(parameter, constructor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Determines whether a module declaration must be emitted.</summary>
+    private bool ShouldEmitModuleDeclaration(ModuleDeclaration node)
+    {
+        Node? parseNode = Context.ParseNode(node);
+        if (parseNode is null)
+        {
+            return true;
+        }
+
+        return AstTools.IsInstantiatedModule(parseNode, _compilerOptions.ShouldPreserveConstEnums());
+    }
+
+    /// <summary>Descends through dotted module declarations to the innermost one.</summary>
+    private static ModuleDeclaration GetInnermostModuleDeclarationFromDottedModule(
+        ModuleDeclaration moduleDeclaration)
+    {
+        while (moduleDeclaration.Body is { Kind: Kind.ModuleDeclaration } body)
+        {
+            moduleDeclaration = (ModuleDeclaration)body;
+        }
+
+        return moduleDeclaration;
+    }
+
     /// <summary>Visits and transforms one enum declaration.</summary>
     private Node VisitEnumDeclaration(EnumDeclaration node)
     {
-        if (_currentNamespace is not null)
-        {
-            throw new NotSupportedException(
-                "Enum declarations inside namespace/module bodies require the namespace runtime-syntax path, " +
-                "which is not implemented in this slice.");
-        }
-
         if (!ShouldEmitEnumDeclaration(node))
         {
             return Context.NewNotEmittedStatement(node);
@@ -590,7 +1102,7 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
                 Node expression = GetNamespaceMemberName(
                     containerName,
                     (Identifier)memberName,
-                    allowComments: true,
+                    allowComments: false,
                     allowSourceMaps: true);
                 Context.AssignCommentAndSourceMapRanges(expression, node);
                 return expression;
@@ -703,7 +1215,13 @@ internal sealed class EnumRuntimeSyntaxTransformer : TransformerBase
             return NewGeneratedIdentifierForName(name.Text);
         }
 
-        throw new NotSupportedException("Generated names are implemented only for enum declaration nodes in this slice.");
+        if (node.Kind == Kind.ModuleDeclaration && ((ModuleDeclaration)node).Name is Identifier moduleName)
+        {
+            return NewGeneratedIdentifierForName(moduleName.Text);
+        }
+
+        throw new NotSupportedException(
+            "Generated names are implemented only for enum and module declaration nodes in this slice.");
     }
 
     /// <summary>Tracks a synthesized identifier used as a generated name.</summary>
