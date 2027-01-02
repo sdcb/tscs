@@ -232,6 +232,63 @@ func RunTSCCheckFormatOracle() []string {
 	unicodeName := newCheckFormatProperty(c, "caf\u00e9", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
 	nestedProperty := newCheckFormatProperty(c, "nested", objectEmpty, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
 	plain("object.specialNames", newCheckFormatAnonymous(c, "SpecialObject", specialString, numericName, unicodeName, nestedProperty))
+	assignmentFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	assignmentA := assignmentFactory.NewPropertyAssignment(
+		nil,
+		assignmentFactory.NewIdentifier("a"),
+		nil,
+		nil,
+		assignmentFactory.NewNumericLiteral("1", ast.TokenFlagsNone),
+	)
+	assignmentB := assignmentFactory.NewPropertyAssignment(
+		nil,
+		assignmentFactory.NewStringLiteral("b", ast.TokenFlagsNone),
+		nil,
+		nil,
+		assignmentFactory.NewStringLiteral("x", ast.TokenFlagsNone),
+	)
+	assignmentAProperty := newCheckFormatProperty(c, "a", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	assignmentAProperty.SetDeclarations([]*ast.Node{assignmentA})
+	assignmentAProperty.SetValueDeclaration(assignmentA)
+	assignmentBProperty := newCheckFormatProperty(c, "b", c.stringType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	assignmentBProperty.SetDeclarations([]*ast.Node{assignmentB})
+	assignmentBProperty.SetValueDeclaration(assignmentB)
+	plain(
+		"object.propertyAssignmentDeclarations",
+		newCheckFormatAnonymous(c, "ObjectLiteral", assignmentAProperty, assignmentBProperty),
+	)
+	shorthandC := assignmentFactory.NewShorthandPropertyAssignment(
+		nil,
+		assignmentFactory.NewIdentifier("c"),
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	shorthandCProperty := newCheckFormatProperty(c, "c", c.booleanType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	shorthandCProperty.SetDeclarations([]*ast.Node{shorthandC})
+	shorthandCProperty.SetValueDeclaration(shorthandC)
+	plain(
+		"object.shorthandPropertyDeclaration",
+		newCheckFormatAnonymous(c, "ShorthandLiteral", shorthandCProperty),
+	)
+	bindingD := assignmentFactory.NewBindingElement(
+		nil,
+		nil,
+		assignmentFactory.NewIdentifier("d"),
+		nil,
+	)
+	bindingPattern := assignmentFactory.NewBindingPattern(ast.KindObjectBindingPattern, nil)
+	bindingVariable := assignmentFactory.NewVariableDeclaration(bindingPattern, nil, nil, nil)
+	bindingPattern.Parent = bindingVariable
+	bindingD.Parent = bindingPattern
+	bindingDProperty := newCheckFormatProperty(c, "d", c.booleanType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	bindingDProperty.SetDeclarations([]*ast.Node{bindingD})
+	bindingDProperty.SetValueDeclaration(bindingD)
+	plain(
+		"object.bindingElementDeclaration",
+		newCheckFormatAnonymous(c, "BindingLiteral", bindingDProperty),
+	)
 	truncatedProperties := make([]*ast.Symbol, 8)
 	for i := range truncatedProperties {
 		truncatedProperties[i] = newCheckFormatProperty(

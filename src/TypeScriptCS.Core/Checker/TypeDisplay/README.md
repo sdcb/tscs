@@ -40,11 +40,16 @@ optional element missing types use the shared checker helper.
 Anonymous object display resolves members through the shared `Checker/ObjectTypes`
 queries. It supports a truly resolved empty object (`{}`) and basic property
 objects, including property ordering, optional and readonly markers, identifier,
-string, and numeric property names, nested supported property types, multiline
-layout, and node-builder truncation. A null-symbol allocation without resolved
-members is an invalid unresolved object and throws explicitly instead of being
-treated as `{}`. Signature, index-signature, mapped, computed-name, accessor,
-method, and other complex object branches remain explicit boundaries.
+string, and numeric property names, simple property signatures and declarations,
+object-literal property assignments and shorthand properties, destructuring
+binding elements, nested supported property types, multiline layout, and
+node-builder truncation. As in upstream `addPropertyToElementList` and
+`getPropertyNameNodeForSymbol`, the printed member is synthesized from the
+property symbol as a property signature; these declaration kinds contribute only
+their simple non-computed name spelling. A null-symbol allocation without
+resolved members is an invalid unresolved object and throws explicitly instead
+of being treated as `{}`. Signature, index-signature, mapped, computed-name,
+accessor, method, and other complex object branches remain explicit boundaries.
 
 The display printer extends the existing `Printer` partial class from this
 directory. It reuses the real printer state machine, writer, token scanner,
@@ -52,19 +57,21 @@ literal escaping, expression emitter, lists, comments, and emit context. Only
 the type-node layout needed by this basic slice is added, with upstream
 `TypePrecedence` parenthesization and synthesized positions (`-1`).
 
-The verifier compares 126 observations against the pinned Go implementation,
+The verifier compares 129 observations against the pinned Go implementation,
 including Unicode/escape literals, signed numeric and bigint literals, union
 normalization and ordering, tuple labels, array generic flags, single-quote
 flags, default/node-builder truncation, `NoTruncation`, and verbosity
 truncation, empty and basic-property anonymous objects, optional/readonly
-properties, special property names, nested empty objects, and multiline object
-layout. Alias and reference coverage includes alias/intersection/boolean/`any`
-references, alias type arguments, reserved and internal names, the global
-`Array` alias special case, `InTypeAlias`, fully qualified parent chains,
-verbosity level-zero expansion signaling and level-one expansion, named and
-generic references, nested/multiple/union type arguments, qualified names,
-outer type-argument composition, instantiation-expression display, colliding
-name recovery, and Unicode symbols. It also checks a real
+properties, special property names, object-literal property assignments with
+identifier and string-literal names, shorthand properties, destructuring
+binding elements, nested empty objects, and multiline object layout. Alias and
+reference coverage includes alias/intersection/boolean/`any` references, alias
+type arguments, reserved and internal names, the global `Array` alias special
+case, `InTypeAlias`, fully qualified parent chains, verbosity level-zero
+expansion signaling and level-one expansion, named and generic references,
+nested/multiple/union type arguments, qualified names, outer type-argument
+composition, instantiation-expression display, colliding name recovery, and
+Unicode symbols. It also checks a real
 parser-to-checker union, synthesized node flags/positions for aliases and
 generic references, and explicit failures for unsupported families.
 

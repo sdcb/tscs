@@ -27,8 +27,12 @@ empty/required/optional/rest/variadic/labeled/nested/readonly tuples, single
 quote flags, node-builder and outer UTF-8 truncation, `NoTruncation`, and
 verbosity truncation, resolved `{}` objects, basic property objects, optional
 and readonly properties, special property names, nested empty objects, and
-multiline object literals. The 126 differential observations also cover union,
-intersection, boolean, and `any` aliases; alias type arguments; reserved and
+multiline object literals. Property nodes also cover object-literal
+`PropertyAssignment` declarations (including the shape used by the
+`invalid-object-destructuring` diagnostic), shorthand property declarations,
+and destructuring `BindingElement` declarations. The 129 differential
+observations also cover union, intersection, boolean, and `any` aliases; alias
+type arguments; reserved and
 internal alias names; the global `Array` alias special case; `InTypeAlias`;
 fully qualified parent chains; level-zero expansion signaling and level-one
 alias expansion; declared and generic references; nested, multiple, and union type

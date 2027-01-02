@@ -11,7 +11,8 @@
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the typeToString pipeline for primitive,
 // literal, union, intersection, alias, named/generic reference, array, tuple,
-// and basic anonymous object types. It retains upstream serialization-depth
+// and basic anonymous object types, including simple object-literal and
+// binding-pattern property declarations. It retains upstream serialization-depth
 // protection, UTF-8 byte limits, flag mapping, writer configuration, printer
 // comment policy, alias expansion controls, and qualified-name collision
 // recovery. SerializationLevel is shared with Checker/Diagnostics,
@@ -274,7 +275,12 @@ internal partial class Checker
             for (int index = 0; index < declarations.Length; index++)
             {
                 Node declaration = declarations[index];
-                if (declaration.Kind is not (Kind.PropertySignature or Kind.PropertyDeclaration))
+                if (declaration.Kind is not (
+                        Kind.PropertySignature or
+                        Kind.PropertyDeclaration or
+                        Kind.PropertyAssignment or
+                        Kind.ShorthandPropertyAssignment or
+                        Kind.BindingElement))
                 {
                     unsupportedBranch =
                         "Anonymous object property declarations outside basic property signatures require checker services outside Checker/TypeDisplay.";

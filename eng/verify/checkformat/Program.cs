@@ -311,6 +311,82 @@ internal static class Program
         Plain(
             "object.specialNames",
             MakeAnonymous(c, "SpecialObject", specialString, numericName, unicodeName, nestedProperty));
+        var assignmentFactory = new NodeFactory();
+        Node assignmentA = assignmentFactory.NewPropertyAssignment(
+            null,
+            assignmentFactory.NewIdentifier("a"),
+            null,
+            null,
+            assignmentFactory.NewNumericLiteral("1", TokenFlags.None));
+        Node assignmentB = assignmentFactory.NewPropertyAssignment(
+            null,
+            assignmentFactory.NewStringLiteral("b", TokenFlags.None),
+            null,
+            null,
+            assignmentFactory.NewStringLiteral("x", TokenFlags.None));
+        Symbol assignmentAProperty = MakeProperty(
+            c,
+            "a",
+            c.NumberType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        assignmentAProperty.SetDeclarations([assignmentA]);
+        assignmentAProperty.SetValueDeclaration(assignmentA);
+        Symbol assignmentBProperty = MakeProperty(
+            c,
+            "b",
+            c.StringType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        assignmentBProperty.SetDeclarations([assignmentB]);
+        assignmentBProperty.SetValueDeclaration(assignmentB);
+        Plain(
+            "object.propertyAssignmentDeclarations",
+            MakeAnonymous(c, "ObjectLiteral", assignmentAProperty, assignmentBProperty));
+        Node shorthandC = assignmentFactory.NewShorthandPropertyAssignment(
+            null,
+            assignmentFactory.NewIdentifier("c"),
+            null,
+            null,
+            null,
+            null);
+        Symbol shorthandCProperty = MakeProperty(
+            c,
+            "c",
+            c.BooleanType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        shorthandCProperty.SetDeclarations([shorthandC]);
+        shorthandCProperty.SetValueDeclaration(shorthandC);
+        Plain(
+            "object.shorthandPropertyDeclaration",
+            MakeAnonymous(c, "ShorthandLiteral", shorthandCProperty));
+        Node bindingD = assignmentFactory.NewBindingElement(
+            null,
+            null,
+            assignmentFactory.NewIdentifier("d"),
+            null);
+        Node bindingPattern = assignmentFactory.NewBindingPattern(
+            Kind.ObjectBindingPattern,
+            null);
+        Node bindingVariable = assignmentFactory.NewVariableDeclaration(
+            bindingPattern,
+            null,
+            null,
+            null);
+        bindingPattern.Parent = bindingVariable;
+        bindingD.Parent = bindingPattern;
+        Symbol bindingDProperty = MakeProperty(
+            c,
+            "d",
+            c.BooleanType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        bindingDProperty.SetDeclarations([bindingD]);
+        bindingDProperty.SetValueDeclaration(bindingD);
+        Plain(
+            "object.bindingElementDeclaration",
+            MakeAnonymous(c, "BindingLiteral", bindingDProperty));
         var truncatedProperties = new Symbol[8];
         for (int index = 0; index < truncatedProperties.Length; index++)
         {
