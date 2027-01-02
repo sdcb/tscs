@@ -2,7 +2,7 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (getTypeFromTypeReference, getSymbolFromTypeReference,
 // getTypeReferenceType, getTypeFromClassOrInterfaceReference,
-// getTypeFromTypeAliasReference, getTypeAliasInstantiation,
+// getTypeFromTypeAliasReference, getTypeAliasInstantiation, isLocalTypeAlias,
 // getDeclaredTypeOfSymbol, getDeclaredTypeOfClassOrInterface,
 // getDeclaredTypeOfTypeAlias, getDeclaredTypeOfTypeParameter, and
 // getTypeFromTypeQueryNode), delegating enum and enum-member declared types to
@@ -13,8 +13,9 @@
 // types, class declared types with this-type parameters, interface heritage
 // this-type analysis, outer type-parameter collection, named type-reference
 // resolution, generic arity diagnostics and default argument filling, eager
-// and deferred references, and typeof variable references to TypeScriptCS. This
-// file is the single named-type implementation shared by Checker/Symbols and
+// and deferred references, nested type-alias instantiation alias propagation,
+// and typeof variable references to TypeScriptCS. This file is the single
+// named-type implementation shared by Checker/Symbols and
 // Checker/TypeNodes.
 
 using System;
@@ -275,16 +276,50 @@ internal partial class Checker
                 throw UnsupportedSymbolFeature("generic type-alias arity diagnostics");
             }
 
-            Node? aliasHost = GetAliasHostForTypeNode(node);
-            if (aliasHost is not null)
+            // We refrain from associating a local type alias with an instantiation of a top-level type alias
+            // because the local alias may end up being referenced in an inferred return type where it is not
+            // accessible--which in turn may lead to a large structural expansion of the type when generating
+            // a .d.ts file. See #43622 for an example.
+            Symbol? aliasSymbol = GetAliasSymbolForTypeNode(node);
+            Symbol? newAliasSymbol = null;
+            if (aliasSymbol is not null &&
+                (IsLocalTypeAlias(symbol) || !IsLocalTypeAlias(aliasSymbol)))
             {
-                throw UnsupportedSymbolFeature("nested type-alias instantiation alias propagation");
+                newAliasSymbol = aliasSymbol;
             }
 
+            Type[]? aliasTypeArguments = null;
+            if (newAliasSymbol is not null)
+            {
+                aliasTypeArguments = GetTypeArgumentsForAliasSymbol(newAliasSymbol);
+            }
+            else if (node.Kind is Kind.TypeReference or Kind.ExpressionWithTypeArguments)
+            {
+                Symbol importedAlias = ResolveTypeReferenceName(
+                    node,
+                    SymbolFlags.Alias,
+                    ignoreErrors: true);
+                // Refers to an alias import/export/reexport - by making sure we use the target as an aliasSymbol,
+                // we ensure the exported symbol is used to refer to the type when it is reserialized later.
+                if (!ReferenceEquals(importedAlias, GetUnknownSymbol()))
+                {
+                    (Symbol? resolved, bool _) = ResolveAlias(importedAlias);
+                    if (resolved is not null &&
+                        (resolved.Flags() & SymbolFlags.TypeAlias) != 0)
+                    {
+                        newAliasSymbol = resolved;
+                        aliasTypeArguments = GetTypeArgumentsFromNode(node);
+                    }
+                }
+            }
+
+            TypeAlias? newAlias = newAliasSymbol is null
+                ? null
+                : new TypeAlias(newAliasSymbol, aliasTypeArguments);
             return GetTypeAliasInstantiation(
                 symbol,
                 GetTypeArgumentsFromNode(node),
-                alias: null);
+                newAlias);
         }
 
         if (CheckNoTypeArguments(node, symbol))
@@ -293,24 +328,6 @@ internal partial class Checker
         }
 
         return RequireInitializedType(ErrorType, nameof(ErrorType));
-    }
-
-    private static Node? GetAliasHostForTypeNode(Node node)
-    {
-        Node? host = node.Parent;
-        while (host is not null &&
-               (host.Kind == Kind.ParenthesizedType || host.Kind == Kind.TypeOperator))
-        {
-            if (host.Kind == Kind.TypeOperator &&
-                NodeCasts.AsTypeOperatorNode(host).Operator != Kind.ReadonlyKeyword)
-            {
-                break;
-            }
-
-            host = host.Parent;
-        }
-
-        return host is not null && AstApi.IsTypeAliasDeclaration(host) ? host : null;
     }
 
     private Type GetTypeAliasInstantiation(Symbol symbol, Type[]? typeArguments, TypeAlias? alias)
@@ -341,6 +358,38 @@ internal partial class Checker
         }
 
         return instantiation;
+    }
+
+    private static bool IsLocalTypeAlias(Symbol symbol)
+    {
+        Node? declaration = null;
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not null)
+        {
+            foreach (Node candidate in declarations)
+            {
+                if (AstApi.IsTypeOrJSTypeAliasDeclaration(candidate))
+                {
+                    declaration = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (declaration is null)
+        {
+            return false;
+        }
+
+        for (Node? current = declaration.Parent; current is not null; current = current.Parent)
+        {
+            if (AstApi.IsFunctionLikeKind(current.Kind))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static CacheHashKey GetTypeAliasInstantiationKey(Type[]? typeArguments, TypeAlias? alias)

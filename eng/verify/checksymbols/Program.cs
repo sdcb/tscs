@@ -178,6 +178,14 @@ internal static class Program
         new("alias.circular", "type A = A; let v: A;", NodeSelector.Variable),
         new("alias.mutualCircular", "type A = B; type B = A; let v: A;", NodeSelector.Variable),
         new("alias.unionMetadata", "type A = string | number; let x: A;", NodeSelector.Variable),
+        new("alias.nested", "type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable),
+        new("alias.nestedUnion", "type Inner<T> = T | number; type Outer<T> = Inner<T>; let x: Outer<string>;", NodeSelector.Variable),
+        new("alias.nestedNonGenericHost", "type Inner<T> = T | number; type A = Inner<string>; let x: A;", NodeSelector.Variable),
+        new("alias.nestedReordered", "type Pair<A, B> = A | B; type Swap<A, B> = Pair<B, A>; let x: Swap<string, number>;", NodeSelector.Variable),
+        new("alias.nestedParenthesized", "type Inner<T> = T | number; type Outer<T> = (Inner<T>); let x: Outer<boolean>;", NodeSelector.Variable),
+        new("alias.nestedLocal", "type Inner<T> = T | number; function f() { type Local<T> = Inner<T>; let x: Local<string>; }", NodeSelector.Variable),
+        new("alias.nestedLocalPriority", "function f() { type Inner<T> = T | number; type Outer<T> = Inner<T>; let x: Outer<string>; }", NodeSelector.Variable),
+        new("alias.nestedImported", "namespace N { export type Id<T> = T | number; } import Alias = N.Id; let x: Alias<string>;", NodeSelector.Variable),
         new("interface.basic", "interface I { x: string; } let v: I;", NodeSelector.Variable),
         new("interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", NodeSelector.Variable),
         new("interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", NodeSelector.Variable),
@@ -404,6 +412,26 @@ internal static class Program
                     }
 
                     break;
+                }
+            }
+
+            TypeAlias? typeAlias = type.Alias();
+            Emit(prefix + ".aliasSymbolNull", typeAlias?.Symbol() is null);
+            if (typeAlias?.Symbol() is { } aliasSymbol)
+            {
+                Emit(prefix + ".aliasSymbolName", aliasSymbol.Name());
+                Emit(prefix + ".aliasSymbolFlags", (uint)aliasSymbol.Flags());
+                CheckerType[]? aliasTypeArguments = typeAlias.TypeArguments();
+                Emit(prefix + ".aliasTypeArgsNull", aliasTypeArguments is null);
+                Emit(prefix + ".aliasTypeArgCount", aliasTypeArguments?.Length ?? 0);
+                if (aliasTypeArguments is not null)
+                {
+                    for (int index = 0; index < aliasTypeArguments.Length; index++)
+                    {
+                        Emit(
+                            prefix + $".aliasTypeArg.{index}.id",
+                            (uint)aliasTypeArguments[index].Id());
+                    }
                 }
             }
 
@@ -1169,7 +1197,6 @@ internal static class Program
         [
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
             ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
-            ("type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable, "nested type-alias instantiation alias propagation"),
             ("let a: string; let b: typeof a.member;", NodeSelector.LastVariable, "qualified type-query expression checking"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
             ("const f = (x: string) => 1;", NodeSelector.Parameter, "isContextSensitive expression analysis"),
@@ -1453,6 +1480,65 @@ internal static class Program
             throw new InvalidDataException("Generic alias instantiation cache did not match upstream identity.");
         }
 
+        // Nested generic aliases propagate the nearest allowed alias metadata and cache by argument identity.
+        SourceFile nestedAliasFile = ParseAndBind(
+            "type Inner<T> = T | number; type Outer<T> = Inner<T>; let a: Outer<string>; let b: Outer<string>;");
+        List<Node> nestedAliasVariables = SelectDeclarations(nestedAliasFile, Kind.VariableDeclaration);
+        if (nestedAliasVariables.Count != 2)
+        {
+            throw new InvalidDataException("Nested alias fixture did not produce two variables.");
+        }
+
+        Checker nestedAliasChecker = NewChecker(Configs()[0], nestedAliasFile);
+        CheckerType nestedOuter = nestedAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(nestedAliasVariables[0], "nestedOuter"));
+        CheckerType nestedOuterAgain = nestedAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(nestedAliasVariables[1], "nestedOuterAgain"));
+        TypeAlias? nestedOuterAlias = nestedOuter.Alias();
+        CheckerType[]? nestedOuterArguments = nestedOuterAlias?.TypeArguments();
+        if ((nestedOuter.Flags() & TypeFlags.Union) == 0 ||
+            nestedOuterAlias?.Symbol()?.Name() != "Outer" ||
+            nestedOuterArguments is not { Length: 1 } ||
+            !ReferenceEquals(nestedOuterArguments[0], nestedAliasChecker.StringType) ||
+            !ReferenceEquals(nestedOuter, nestedOuterAgain) ||
+            (nestedAliasChecker.GetDiagnosticsForFile(nestedAliasFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Nested type-alias instantiation did not propagate the enclosing alias metadata.");
+        }
+
+        SourceFile localHostFile = ParseAndBind(
+            "type Inner<T> = T | number; function f() { type Local<T> = Inner<T>; let x: Local<string>; }");
+        Node localHostVariable = SelectDeclaration(localHostFile, NodeSelector.Variable);
+        Checker localHostChecker = NewChecker(Configs()[0], localHostFile);
+        CheckerType localHostType = localHostChecker.GetTypeOfSymbol(
+            RequireSymbol(localHostVariable, "localHost"));
+        TypeAlias? localHostAlias = localHostType.Alias();
+        CheckerType[]? localHostArguments = localHostAlias?.TypeArguments();
+        if (localHostAlias?.Symbol()?.Name() != "Inner" ||
+            localHostArguments is not { Length: 1 } ||
+            !ReferenceEquals(localHostArguments[0], localHostChecker.StringType))
+        {
+            throw new InvalidDataException(
+                "Local type-alias host was incorrectly associated with a top-level alias instantiation.");
+        }
+
+        SourceFile importedAliasFile = ParseAndBind(
+            "namespace N { export type Id<T> = T | number; } import Alias = N.Id; let x: Alias<string>;");
+        Node importedAliasVariable = SelectDeclaration(importedAliasFile, NodeSelector.Variable);
+        Checker importedAliasChecker = NewChecker(Configs()[0], importedAliasFile);
+        CheckerType importedAliasType = importedAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(importedAliasVariable, "importedAlias"));
+        TypeAlias? importedAlias = importedAliasType.Alias();
+        CheckerType[]? importedAliasArguments = importedAlias?.TypeArguments();
+        if (importedAlias?.Symbol()?.Name() != "Id" ||
+            importedAliasArguments is not { Length: 1 } ||
+            !ReferenceEquals(importedAliasArguments[0], importedAliasChecker.StringType))
+        {
+            throw new InvalidDataException(
+                "Imported type-alias reference did not preserve its exported alias symbol.");
+        }
+
         // Generic interface declared type and reference instantiation cache.
         SourceFile interfaceFile = ParseAndBind(
             "interface Box<T> { value: T; } let a: Box<string>; let b: Box<string>; let c: Box<number>;");
@@ -1578,7 +1664,7 @@ internal static class Program
             throw new InvalidDataException("typeof variable resolution did not preserve symbol identity.");
         }
 
-        return 10;
+        return 13;
     }
 
     private static int VerifyGenericInterfaceTypeArguments()

@@ -8,8 +8,9 @@ link, symbol-node, declared-type, type-alias, and type-node link caching, and
 checks that unported paths fail explicitly.
 
 The corpus covers explicit type aliases (forward chains, exported and block
-local aliases, eager generic instantiations, bound union-alias metadata, self
-and mutual circularity),
+local aliases, eager generic instantiations, bound union-alias metadata, nested
+generic aliases with parenthesized hosts, local host precedence, imported alias
+targets, self and mutual circularity),
 interfaces (non-generic declarations, eager and deferred generic references,
 required/defaulted/partial type-argument filling, and TypeScript arity
 diagnostics), annotated function and method symbols, interface member
@@ -30,8 +31,9 @@ observations call the shared `GetTypeFromTypeNode` entry directly, so the
 verifier covers the integrated `Checker/TypeNodes`, `Checker/Symbols`, and
 `Checker/NameResolution` path over the canonical checker diagnostics collection.
 Additional direct checks verify cached function/interface type and signature
-identity, the reused `GetSignatureFromDeclaration` path, and explicit failure
-for return-type body inference without caching a partial signature result.
+identity, nested alias symbol and type-argument propagation, cache identity,
+the reused `GetSignatureFromDeclaration` path, and explicit failure for
+return-type body inference without caching a partial signature result.
 Generic interface checks compare required and defaulted arity errors, omitted
 arguments, and the former negative samples against Go, then cover JavaScript
 implicit-any suppression and truncation as well as `noImplicitAny` TS2314,

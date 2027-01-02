@@ -16,10 +16,12 @@ selection rules.
 
 Named resolution supports same-file lexical scopes, global script symbols,
 external-module local symbols and exports, explicit non-generic type aliases,
-forward alias chains, eager generic alias instantiations, non-generic and eager
-generic class/interface references, defaulted and omitted interface type
-arguments, upstream generic arity diagnostics, JavaScript implicit-any arity
-suppression, deferred interface references, and simple identifier `typeof` queries. It reuses
+forward alias chains, eager generic alias instantiations, nested generic alias
+instantiation with upstream host/local alias selection and imported-alias
+propagation, non-generic and eager generic class/interface references,
+defaulted and omitted interface type arguments, upstream generic arity
+diagnostics, JavaScript implicit-any arity suppression, deferred interface
+references, and simple identifier `typeof` queries. It reuses
 the existing type-node, value-symbol, and symbol-node link stores, and adds the
 declared-type and type-alias instantiation caches from upstream. Program-owned
 checkers receive the canonical `Globals` table from `Checker.NewChecker` and

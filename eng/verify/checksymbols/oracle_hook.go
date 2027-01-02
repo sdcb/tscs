@@ -89,6 +89,14 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"alias.circular", "type A = A; let v: A;", "variable"},
 	{"alias.mutualCircular", "type A = B; type B = A; let v: A;", "variable"},
 	{"alias.unionMetadata", "type A = string | number; let x: A;", "variable"},
+	{"alias.nested", "type Id<T> = T; type A = Id<string>; let x: A;", "variable"},
+	{"alias.nestedUnion", "type Inner<T> = T | number; type Outer<T> = Inner<T>; let x: Outer<string>;", "variable"},
+	{"alias.nestedNonGenericHost", "type Inner<T> = T | number; type A = Inner<string>; let x: A;", "variable"},
+	{"alias.nestedReordered", "type Pair<A, B> = A | B; type Swap<A, B> = Pair<B, A>; let x: Swap<string, number>;", "variable"},
+	{"alias.nestedParenthesized", "type Inner<T> = T | number; type Outer<T> = (Inner<T>); let x: Outer<boolean>;", "variable"},
+	{"alias.nestedLocal", "type Inner<T> = T | number; function f() { type Local<T> = Inner<T>; let x: Local<string>; }", "variable"},
+	{"alias.nestedLocalPriority", "function f() { type Inner<T> = T | number; type Outer<T> = Inner<T>; let x: Outer<string>; }", "variable"},
+	{"alias.nestedImported", "namespace N { export type Id<T> = T | number; } import Alias = N.Id; let x: Alias<string>;", "variable"},
 	{"interface.basic", "interface I { x: string; } let v: I;", "variable"},
 	{"interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", "variable"},
 	{"interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", "variable"},
@@ -408,6 +416,18 @@ func RunTSCSCheckSymbolsOracle() []string {
 			for index, constituent := range constituents {
 				emit(fmt.Sprintf("%s.%d.id", prefix, index), uint32(constituent.id))
 				emit(fmt.Sprintf("%s.%d.flags", prefix, index), uint32(constituent.flags))
+			}
+		}
+		typeAlias := t.alias
+		emit(prefix+".aliasSymbolNull", typeAlias.Symbol() == nil)
+		if aliasSymbol := typeAlias.Symbol(); aliasSymbol != nil {
+			emit(prefix+".aliasSymbolName", aliasSymbol.Name())
+			emit(prefix+".aliasSymbolFlags", uint32(aliasSymbol.Flags()))
+			aliasTypeArguments := typeAlias.TypeArguments()
+			emit(prefix+".aliasTypeArgsNull", aliasTypeArguments == nil)
+			emit(prefix+".aliasTypeArgCount", len(aliasTypeArguments))
+			for index, argument := range aliasTypeArguments {
+				emit(fmt.Sprintf("%s.aliasTypeArg.%d.id", prefix, index), uint32(argument.id))
 			}
 		}
 		if t.kind == typeKindInterface || t.kind == typeKindTypeReference {
