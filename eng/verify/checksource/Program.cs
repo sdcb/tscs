@@ -346,6 +346,15 @@ internal static class Program
                     "}\n" +
                     "let after = \"ok\";\n",
             }),
+        new DifferentialCase(
+            "block-scoped-statement-outside-block",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "if (true) let x: number = 1;\n" +
+                    "if (false) const y: string = \"ok\";\n",
+            }),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -815,7 +824,6 @@ internal static class Program
                 ["GOTOOLCHAIN"] = Path.IsPathRooted(goCommand) ? "local" : "go1.27.4",
                 ["GOWORK"] = "off",
                 ["GOPROXY"] = "off",
-                ["GOSUMDB"] = "off",
             },
             requestJson);
 

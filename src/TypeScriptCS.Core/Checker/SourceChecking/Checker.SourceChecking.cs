@@ -5,14 +5,15 @@
 // checkBlock, checkIfStatement, checkExpressionStatement,
 // checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType,
 // checkVariableStatement, checkVariableDeclarationList) and
-// internal/checker/grammarchecks.go (supported no-diagnostic grammar guards for
-// variable statements).
+// internal/checker/grammarchecks.go (checkGrammarForDisallowedBlockScopedVariableStatement).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: wires the real Program-bound Checker through the
 // upstream source-file and source-element traversal into the existing variable
 // declaration checker. Variable initializer failures delivered through
 // TypeAssignabilityFailureSink are reported into the single shared Diagnostics
-// collection through the real relation diagnostic path. Unported statements,
+// collection through the real relation diagnostic path. Disallowed block-scoped
+// variable statements use the shared Checker/Grammar Go implementation and report
+// their complete diagnostic through the same collection. Unported statements,
 // modifiers, JSDoc, ambient grammar, external-module export checking, deferred
 // nodes, unused checking, and reachability analysis fail explicitly.
 
@@ -416,39 +417,6 @@ internal partial class Checker
 
         return false;
     }
-
-    /// <summary>Ports <c>checkGrammarForDisallowedBlockScopedVariableStatement</c> for source-file positioning.</summary>
-    private bool CheckGrammarForDisallowedBlockScopedVariableStatement(VariableStatement statement)
-    {
-        Node? parent = statement.Parent;
-        if (parent is not null && ContainerAllowsBlockScopedVariable(parent))
-        {
-            return false;
-        }
-
-        Node? declarationList = statement.DeclarationList;
-        NodeFlags blockScopeKind = declarationList is null
-            ? NodeFlags.None
-            : GetCombinedNodeFlagsCached(declarationList) & NodeFlags.BlockScoped;
-        if (blockScopeKind != NodeFlags.None)
-        {
-            throw UnsupportedSourceChecking(
-                "block-scoped declaration statement grammar diagnostic");
-        }
-
-        return false;
-    }
-
-    private static bool ContainerAllowsBlockScopedVariable(Node parent) =>
-        parent.Kind switch
-        {
-            Kind.IfStatement or Kind.DoStatement or Kind.WhileStatement or
-            Kind.WithStatement or Kind.ForStatement or Kind.ForInStatement or
-            Kind.ForOfStatement => false,
-            Kind.LabeledStatement => parent.Parent is not null &&
-                ContainerAllowsBlockScopedVariable(parent.Parent),
-            _ => true,
-        };
 
     private static bool CheckGrammarStatementInAmbientContextForSlice(Node node)
     {

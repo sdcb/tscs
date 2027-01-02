@@ -13,6 +13,7 @@
     "ast/utilities.go",
     "binder/binder.go",
     "checker/checker.go",
+    "checker/grammarchecks.go",
     "checker/relater.go",
     "checker/types.go",
     "checker/utilities.go",

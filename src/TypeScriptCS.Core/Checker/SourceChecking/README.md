@@ -11,7 +11,10 @@ continue through the existing `Checker.Declarations` implementation, including
 unannotated `let`/`const` inference and constant template expressions. Initializer
 failures routed through `TypeAssignabilityFailureSink` are reported into the
 shared `Checker.Diagnostics` collection through the real assignability
-diagnostics path.
+diagnostics path. The shared `Checker.Grammar` implementation of
+`checkGrammarForDisallowedBlockScopedVariableStatement` is used directly for
+lexical declarations in disallowed single-statement positions and reports the
+upstream TS1156 diagnostic through the same diagnostics collection.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -24,8 +27,9 @@ does not poison a retry with synthetic circularity state.
 
 ## Explicit dependency boundaries
 
-This slice supports unmodified `let`/`const` variable statements (annotated or
-inferred), blocks, primitive-condition `if`/`else` nesting, empty statements,
+This slice supports `let`/`const` variable statements (annotated or inferred)
+with unmodified statement modifiers, blocks, primitive-condition `if`/`else`
+nesting including block-scoped declaration grammar diagnostics, empty statements,
 and expression statements whose expressions are supported by the current
 expression slice. It explicitly throws `NotSupportedException` for:
 

@@ -13,7 +13,10 @@ through `Checker.Declarations.TypeAssignabilityFailureSink` into the shared
 The pinned Go oracle uses a temporary read-only overlay to call the real
 `compiler.NewProgram`, `Program.GetTypeChecker`, and `Checker.GetDiagnostics`
 for the same projects. Observations compare complete TS2322/TS2820/TS1313/TS2872/TS7027
-diagnostics, including message identity, arguments, UTF-8 byte positions,
+and TS1156 diagnostics, including the integrated Go
+`checkGrammarForDisallowedBlockScopedVariableStatement` path for lexical
+declarations used directly as `if` statement bodies. Observations include
+message identity, arguments, UTF-8 byte positions,
 ordering, repeated checks, and multiple files. Unannotated declarations also
 compare inferred type display, flags, object flags, and kind. C#-only checks
 cover explicit failure boundaries, repeated failure consistency, and the
