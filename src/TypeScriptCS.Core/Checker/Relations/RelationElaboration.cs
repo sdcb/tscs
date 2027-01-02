@@ -2,8 +2,8 @@
 // Upstream file: .reference/TypeScript/tsc/internal/checker/relater.go (elaborateError,
 // elaborateDidYouMeanToCallOrConstruct, elaborateObjectLiteral,
 // elaborateArrayLiteral, elaborateElement, getBestMatchIndexedAccessTypeOrUndefined,
-// checkExpressionForMutableLocationWithContextualType, getBestMatchingType, and
-// findMatchingTypeReferenceOrTypeAliasReference).
+// checkExpressionForMutableLocationWithContextualType, elaborateArrowFunction,
+// createPromiseType, getBestMatchingType, and findMatchingTypeReferenceOrTypeAliasReference).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports relation-error elaboration and its precise
 // element/property diagnostic locations to TypeScriptCS using the shared AST,
@@ -23,6 +23,11 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
+    private Type? _globalPromiseTypeForArrowElaboration;
+    private bool _globalPromiseTypeForArrowElaborationInitialized;
+    private Symbol? _globalAwaitedSymbolForArrowElaboration;
+    private bool _globalAwaitedSymbolForArrowElaborationInitialized;
+
     /// <summary>
     /// Ports upstream <c>elaborateError</c>, including the construct-before-call
     /// signature suggestion order and the object-literal/array-literal branches.
@@ -117,7 +122,7 @@ internal partial class Checker
                 return ElaborateArrayLiteral(node, source, target, relation, diagnosticOutput);
 
             case Kind.ArrowFunction:
-                throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("arrow function elaboration");
+                return ElaborateArrowFunction(node, source, target, relation, diagnosticOutput);
 
             case Kind.JsxAttributes:
                 throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("JSX attribute elaboration");
@@ -735,6 +740,189 @@ internal partial class Checker
         {
             PopContextualType();
         }
+    }
+
+    /// <summary>
+    /// Ports upstream <c>elaborateArrowFunction</c> for expression-bodied arrows
+    /// whose parameters are contextually typed. Return-expression elaboration runs
+    /// before reporting the return mismatch, followed by the upstream expected-type
+    /// and missing-async related diagnostics.
+    /// </summary>
+    private bool ElaborateArrowFunction(
+        Node node,
+        Type source,
+        Type target,
+        Relation relation,
+        List<Diagnostic>? diagnosticOutput)
+    {
+        // Don't elaborate blocks or functions with annotated parameter types.
+        Node? returnExpression = NodeAccessors.Body(node);
+        if (returnExpression is null || AstTools.IsBlock(returnExpression))
+        {
+            return false;
+        }
+
+        Node[]? parameters = NodeAccessors.Parameters(node);
+        if (parameters is not null)
+        {
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                if (NodeAccessors.Type(parameters[index]) is not null)
+                {
+                    return false;
+                }
+            }
+        }
+
+        Signature? sourceSignature = GetSingleCallSignature(source);
+        if (sourceSignature is null)
+        {
+            return false;
+        }
+
+        Signature[] targetSignatures = GetSignaturesOfType(target, SignatureKind.Call) ?? [];
+        if (targetSignatures.Length == 0)
+        {
+            return false;
+        }
+
+        // Upstream getReturnTypeOfSignature infers arrow/function-expression returns
+        // through FunctionExpressions; this bridge resolves the same cached signature.
+        Type sourceReturn = GetFunctionExpressionReturnTypeOfSignature(sourceSignature);
+        var targetReturnTypes = new Type[targetSignatures.Length];
+        for (int index = 0; index < targetSignatures.Length; index++)
+        {
+            targetReturnTypes[index] = GetReturnTypeOfSignature(targetSignatures[index]);
+        }
+
+        Type targetReturn = GetUnionType(targetReturnTypes);
+        if (CheckTypeRelatedTo(sourceReturn, targetReturn, relation, errorNode: null))
+        {
+            return false;
+        }
+
+        if (ElaborateErrorForRelation(
+                returnExpression,
+                sourceReturn,
+                targetReturn,
+                relation,
+                headMessage: null,
+                diagnosticOutput))
+        {
+            return true;
+        }
+
+        var diagnostics = new List<Diagnostic>();
+        _ = CheckTypeRelatedToForElaboration(
+            sourceReturn,
+            targetReturn,
+            relation,
+            returnExpression,
+            headMessage: null,
+            diagnostics);
+        if (diagnostics.Count == 0)
+        {
+            return false;
+        }
+
+        Diagnostic diagnostic = diagnostics[0];
+        if (target.SymbolValue?.Declarations() is { Length: > 0 } targetDeclarations)
+        {
+            diagnostic.AddRelatedInfo(CreateDiagnosticForNode(
+                targetDeclarations[0],
+                DiagnosticMessages.TheExpectedTypeComesFromTheReturnTypeOfThisSignature));
+        }
+
+        if ((GetFunctionFlags(node) & FunctionFlags.Async) == 0 &&
+            GetTypeOfPropertyOfType(sourceReturn, "then") is null &&
+            CheckTypeRelatedTo(
+                CreatePromiseTypeForArrowElaboration(sourceReturn),
+                targetReturn,
+                relation,
+                errorNode: null))
+        {
+            diagnostic.AddRelatedInfo(CreateDiagnosticForNode(
+                node,
+                DiagnosticMessages.DidYouMeanToMarkThisFunctionAsAsync));
+        }
+
+        ReportDiagnostic(diagnostic, diagnosticOutput);
+        return true;
+    }
+
+    /// <summary>
+    /// Ports the Promise wrapper invocation in upstream <c>createPromiseType</c>.
+    /// The checked Promise resolver is memoized for this checker identity; an
+    /// uninitialized standalone checker mirrors the no-Promise fallback state.
+    /// </summary>
+    private Type CreatePromiseTypeForArrowElaboration(Type promisedType)
+    {
+        Type globalPromiseType = GetGlobalPromiseTypeForArrowElaboration();
+        if (!ReferenceEquals(globalPromiseType, EmptyGenericType))
+        {
+            Type unwrappedType = UnwrapAwaitedTypeForArrowElaboration(promisedType);
+            Type awaitedType = GetAwaitedTypeNoAliasForBinaryOperator(unwrappedType)
+                ?? throw new InvalidOperationException("Awaited type resolution returned null.");
+            return CreateTypeReference(globalPromiseType, [awaitedType]);
+        }
+
+        return RequireInitializedType(UnknownType, nameof(UnknownType));
+    }
+
+    /// <summary>Resolves and memoizes the checked global Promise type used by arrow elaboration.</summary>
+    private Type GetGlobalPromiseTypeForArrowElaboration()
+    {
+        if (!_globalPromiseTypeForArrowElaborationInitialized)
+        {
+            Type value;
+            if (_globalTypesInitialized)
+            {
+                value = GetGlobalType("Promise", arity: 1, reportErrors: true);
+            }
+            else
+            {
+                EmptyGenericType ??= NewAnonymousType(null, null, null, null, null);
+                value = EmptyGenericType;
+            }
+
+            _globalPromiseTypeForArrowElaboration = value;
+            _globalPromiseTypeForArrowElaborationInitialized = true;
+        }
+
+        return _globalPromiseTypeForArrowElaboration!;
+    }
+
+    /// <summary>Ports upstream <c>unwrapAwaitedType</c> for arrow Promise elaboration.</summary>
+    private Type UnwrapAwaitedTypeForArrowElaboration(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Union) != 0)
+        {
+            return MapType(type, UnwrapAwaitedTypeForArrowElaboration)!;
+        }
+
+        if ((type.Flags() & TypeFlags.Conditional) != 0 &&
+            type.Alias() is { } alias &&
+            alias.TypeArguments() is { Length: 1 } typeArguments &&
+            ReferenceEquals(alias.Symbol(), GetGlobalAwaitedSymbolForArrowElaboration()))
+        {
+            return typeArguments[0];
+        }
+
+        return type;
+    }
+
+    /// <summary>Resolves and memoizes the global Awaited alias without reporting missing-name errors.</summary>
+    private Symbol? GetGlobalAwaitedSymbolForArrowElaboration()
+    {
+        if (!_globalAwaitedSymbolForArrowElaborationInitialized)
+        {
+            _globalAwaitedSymbolForArrowElaboration = _globalTypesInitialized
+                ? GetGlobalTypeAliasSymbol("Awaited", arity: 1, reportErrors: false)
+                : null;
+            _globalAwaitedSymbolForArrowElaborationInitialized = true;
+        }
+
+        return _globalAwaitedSymbolForArrowElaboration;
     }
 
     /// <summary>Returns whether exact optional property types make this pair a missing-versus-undefined mismatch.</summary>

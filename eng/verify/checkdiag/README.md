@@ -6,7 +6,10 @@ binds minimal TypeScript programs, resolves primitive/literal type annotations a
 literal initializers, and compares TS2322/TS2820/TS2345/TS2678 diagnostics,
 UTF-8 byte ranges, message chains, related information, checker-local storage,
 diagnostic output capture, deterministic sorting, and resolved empty/property
-anonymous-object to primitive TS2322 reporting.
+anonymous-object to primitive TS2322 reporting. Eight expression-bodied arrow
+fixtures also compare upstream return elaboration: matching assignments, contextual parameters,
+primitive/literal/union targets, parenthesized returns, nested arrow returns,
+and object-literal properties elaborated inside the arrow return expression.
 
 The Go oracle is compiled through a temporary read-only overlay of the upstream
 `checker` package. The verifier never modifies the upstream tree and runs Go
@@ -40,8 +43,17 @@ the old negative assertion for that entry. `Checker.GetSuggestionDiagnostics`
 also enters real source checking and explicitly reaches its `checkUnusedIdentifiers`
 boundary on supported non-declaration files. Relation diagnostics beyond basic
 empty and basic-property anonymous objects to primitive targets remain explicit boundaries:
-primitive-to-object targets, structured members, wrapper objects, signatures,
-generics, mapped types, and JSX. Type aliases and symbol printing, enum
+primitive-to-object targets, wrapper objects, outer callable-signature
+compatibility chains, generics, mapped types, and JSX. Arrow elaboration covers
+expression-bodied arrows with unannotated parameters, source-return resolution,
+the union of target call-signature returns, recursive return-expression
+elaboration, TS6502 return-type guidance, and the upstream global Promise/Awaited
+lookup used by the TS1356 async suggestion. The standalone verifier mirrors the
+no-Promise resolver state, so TS1356 emission with a real Promise global is not
+differentially exercised here. Block-bodied arrows and arrows with annotated
+parameters deliberately decline elaboration, matching upstream; any outer
+signature-chain formatting for those declines remains in the existing
+compatibility-pyramid boundary. Type aliases and symbol printing, enum
 formatting, context-sensitive symbol display, and instantiable-type formatting
 constraints are also outside this slice. Nested relation elaboration is reported
 through the production delegation to `Checker/Relations`; object, array/tuple,

@@ -44,7 +44,9 @@ internal static class Program
                 $"PASS checker diagnostics: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential lines cover parsed/bound TS2322/TS2820/TS2345/TS2678 reports, UTF-8 ranges, " +
                 "message chains, related information, suggestion/error/deferred routing, capture, deduplication, " +
-                "resolved empty/property object-to-primitive TS2322, and sorting; " + boundaryChecks.ToString(CultureInfo.InvariantCulture) +
+                "resolved empty/property object-to-primitive TS2322, arrow return elaboration with TS6502 related " +
+                "return-type guidance and nested object property diagnostics, and sorting; " +
+                boundaryChecks.ToString(CultureInfo.InvariantCulture) +
                 " explicit boundary checks passed.");
             return 0;
         }
@@ -86,6 +88,14 @@ internal static class Program
         new("assign.nullInUnion", "let value: string | number | null = null;", true),
         new("assign.intersectionMismatch", "let value: string & \"a\" = \"b\";", true),
         new("assign.utf8Identifier", "let 值: number = \"错\";", true),
+        new("arrow.return.numberToString", "let f: () => string = () => 1;", true),
+        new("arrow.return.match", "let f: () => string = () => \"ok\";", true),
+        new("arrow.return.contextualParameter", "let f: (x: number) => string = x => 1;", true),
+        new("arrow.return.literal", "let f: () => \"ok\" = () => \"no\";", true),
+        new("arrow.return.objectProperty", "let f: () => { x: number } = () => ({ x: \"bad\" });", true),
+        new("arrow.return.nested", "let f: () => () => string = () => () => 1;", true),
+        new("arrow.return.union", "let f: () => \"a\" | \"b\" = () => \"c\";", true),
+        new("arrow.return.parenthesized", "let f: () => string = () => (1);", true),
     ];
 
     private static List<string> BuildExpected()
@@ -602,6 +612,34 @@ internal static class Program
         }
 
         count++;
+
+        foreach (string source in new[]
+                 {
+                     "let f: (x: number) => string = (x: number) => 1;",
+                     "let f: () => string = () => { return 1; };",
+                 })
+        {
+            (Checker arrowChecker, _, Node arrowDeclaration, CheckerType sourceType, CheckerType targetType) =
+                PrepareFixture(source, strictNullChecks: true);
+            Node arrow = NodeAccessors.Initializer(arrowDeclaration)
+                ?? throw new InvalidOperationException("Arrow fixture has no initializer.");
+            var arrowOutput = new List<Diagnostic>();
+            if (arrowChecker.ElaborateError(
+                    arrow,
+                    sourceType,
+                    targetType,
+                    arrowChecker.AssignableRelation,
+                    null,
+                    arrowOutput) ||
+                arrowOutput.Count != 0)
+            {
+                throw new InvalidDataException(
+                    "Annotated-parameter and block-bodied arrows must decline elaboration without diagnostics.");
+            }
+
+            count++;
+        }
+
         return count;
     }
 
@@ -631,6 +669,11 @@ internal static class Program
             CompilerOptions = new CompilerOptions(),
         };
         checker.InitializePrimitiveTypes();
+        checker.GlobalStringType = checker.AnyType;
+        checker.GlobalNumberType = checker.AnyType;
+        checker.GlobalBooleanType = checker.AnyType;
+        checker.GlobalESSymbolType = checker.AnyType;
+        checker.GlobalBigIntType = checker.AnyType;
         return checker;
     }
 

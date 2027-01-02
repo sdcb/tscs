@@ -32,6 +32,27 @@ boundaries. Call and construct signature comparison remains in
 `Checker.SignatureComparisons.cs` and `Relater.Signatures.cs`; diagnostic
 elaboration remains in `RelationElaboration.cs` and the diagnostics slice.
 
+The arrow-function elaboration slice adds:
+
+- expression-bodied arrow return elaboration for unannotated parameters, with
+  block bodies and annotated parameters declining exactly as in upstream
+  `elaborateArrowFunction`,
+- source return resolution through the function-expression signature bridge,
+  unioning the return types of all target call signatures in signature order,
+- recursive elaboration of the arrow's return expression before falling back to
+  a return-position relation diagnostic, including parenthesized expressions,
+  nested arrows, literals/unions, and object-literal element elaboration,
+- TS6502 related information from the target signature declaration and the
+  upstream `createPromiseType`, `unwrapAwaitedType`, and checked global
+  `Promise`/`Awaited` lookup used by the TS1356 missing-async suggestion.
+
+The `checkdiag` oracle mirrors the no-Promise resolver state for standalone
+checks, so the TS1356 suggestion with an available global `Promise` is compiled
+and implemented but not differentially exercised there. Arrows that decline
+elaboration fall through to the existing outer signature diagnostics slice;
+full callable-signature compatibility pyramids and thenable Promise unwrapping
+inside `getAwaitedTypeNoAlias` remain follow-up slices.
+
 `eng/verify/checkstructrel` differentially evaluates 755 observations against
 the read-only Go checker, and `eng/oracle/check-smoke` exercises the integration
 through `SourceChecker`.

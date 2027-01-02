@@ -19,12 +19,30 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 type checkDiagFixture struct {
 	key              string
 	source           string
 	strictNullChecks bool
+}
+
+type checkDiagOracleProgram struct {
+	Program
+	options *core.CompilerOptions
+}
+
+func (p *checkDiagOracleProgram) Options() *core.CompilerOptions {
+	return p.options
+}
+
+func (p *checkDiagOracleProgram) GetEmitModuleFormatOfFile(ast.HasFileName) core.ModuleKind {
+	return core.ModuleKindESNext
+}
+
+func (p *checkDiagOracleProgram) IsSourceFileDefaultLibrary(tspath.PathKey) bool {
+	return false
 }
 
 var checkDiagFixtures = []checkDiagFixture{
@@ -51,6 +69,14 @@ var checkDiagFixtures = []checkDiagFixture{
 	{"assign.nullInUnion", `let value: string | number | null = null;`, true},
 	{"assign.intersectionMismatch", `let value: string & "a" = "b";`, true},
 	{"assign.utf8Identifier", `let 值: number = "错";`, true},
+	{"arrow.return.numberToString", `let f: () => string = () => 1;`, true},
+	{"arrow.return.match", `let f: () => string = () => "ok";`, true},
+	{"arrow.return.contextualParameter", `let f: (x: number) => string = x => 1;`, true},
+	{"arrow.return.literal", `let f: () => "ok" = () => "no";`, true},
+	{"arrow.return.objectProperty", `let f: () => { x: number } = () => ({ x: "bad" });`, true},
+	{"arrow.return.nested", `let f: () => () => string = () => () => 1;`, true},
+	{"arrow.return.union", `let f: () => "a" | "b" = () => "c";`, true},
+	{"arrow.return.parenthesized", `let f: () => string = () => (1);`, true},
 }
 
 func initializeCheckDiagOracle(c *Checker, strictNullChecks bool) {
@@ -59,10 +85,21 @@ func initializeCheckDiagOracle(c *Checker, strictNullChecks bool) {
 	c.noImplicitAny = false
 	c.useUnknownInCatchVariables = false
 	c.compilerOptions = &core.CompilerOptions{}
+	c.program = &checkDiagOracleProgram{options: c.compilerOptions}
 	c.languageVersion = core.ScriptTargetLatestStandard
+	c.globals = ast.NewSymbolTable()
+	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
+	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.flowNodeReachable = make(map[*ast.FlowNode]bool)
+	c.flowNodePostSuper = make(map[*ast.FlowNode]bool)
 	c.compareSymbols = c.compareSymbolsWorker
+	c.compareSymbolChains = c.compareSymbolChainsWorker
 	c.narrowedTypes = make(map[NarrowedTypeKey]*Type)
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -78,6 +115,7 @@ func initializeCheckDiagOracle(c *Checker, strictNullChecks bool) {
 	c.wildcardType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.blockedStringType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.errorType = c.newIntrinsicType(TypeFlagsAny, "error")
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
 	c.unresolvedType = c.newIntrinsicType(TypeFlagsAny, "unresolved")
 	c.nonInferrableAnyType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsContainsWideningType)
 	c.intrinsicMarkerType = c.newIntrinsicType(TypeFlagsAny, "intrinsic")
@@ -112,11 +150,29 @@ func initializeCheckDiagOracle(c *Checker, strictNullChecks bool) {
 	c.emptyStringType = c.getStringLiteralType("")
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+	c.emptyObjectType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.emptyGenericType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.emptyTypeLiteralType = c.newAnonymousType(
+		c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType),
+		nil, nil, nil, nil,
+	)
+	c.noConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.circularConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.resolvingDefaultType = c.newAnonymousType(nil, nil, nil, nil, nil)
 	c.globalStringType = c.anyType
 	c.globalNumberType = c.anyType
 	c.globalBooleanType = c.anyType
 	c.getGlobalESSymbolType = func() *Type { return c.anyType }
 	c.getGlobalBigIntType = func() *Type { return c.anyType }
+	c.getGlobalPromiseTypeChecked = func() *Type { return c.emptyGenericType }
+	c.isPrimitiveOrObjectOrEmptyType = func(t *Type) bool {
+		return t.flags&(TypeFlagsPrimitive|TypeFlagsNonPrimitive) != 0 || c.IsEmptyAnonymousObjectType(t)
+	}
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.isStringIndexSignatureOnlyType = c.isStringIndexSignatureOnlyTypeWorker
+	c.markNodeAssignments = c.markNodeAssignmentsWorker
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
+	c.resolveName = c.createNameResolver().Resolve
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
 	c.assignableRelation = &Relation{}

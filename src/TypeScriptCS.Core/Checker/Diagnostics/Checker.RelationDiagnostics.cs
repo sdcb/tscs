@@ -13,8 +13,9 @@
 // over the existing primitive-capable relation engine. Resolved anonymous objects
 // with empty or basic property member sets can report against primitive targets;
 // nested relation elaboration that requires
-// Relater-owned error state is currently reported at the outer relation boundary, and
-// unsupported structured, object-literal, signature, generic, and JSX branches fail
+// Relater-owned error state is reported at the outer relation boundary; arrow return
+// elaboration delegates to Relations.RelationElaboration. Unsupported outer
+// callable-signature chains, generic, mapped, and JSX diagnostic branches fail
 // explicitly.
 
 using System;
