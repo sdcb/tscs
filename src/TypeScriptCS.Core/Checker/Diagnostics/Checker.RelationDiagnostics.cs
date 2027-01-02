@@ -13,7 +13,8 @@
 // over the existing primitive-capable relation engine. Resolved anonymous objects
 // with empty or basic property member sets can report against primitive targets;
 // generic-reference elaboration can collect nested type-argument failures into the
-// same relation error chain; arrow return elaboration delegates to
+// same relation error chain; unconstrained source type parameters can receive the
+// upstream TS2208 constraint suggestion; arrow return elaboration delegates to
 // Relations.RelationElaboration. Unsupported outer
 // callable-signature chains, generic, mapped, and JSX diagnostic branches fail
 // explicitly.
@@ -286,6 +287,36 @@ internal partial class Checker
         return false;
     }
 
+    /// <summary>Ports the upstream related-information branch for unconstrained source type parameters.</summary>
+    internal void AddTypeParameterConstraintRelatedInfo(
+        RelationDiagnosticReporter reporter,
+        Type source,
+        Type target)
+    {
+        Node[]? declarations = source.SymbolValue?.Declarations();
+        if ((source.Flags() & TypeFlags.TypeParameter) == 0 ||
+            source.SymbolValue is null ||
+            declarations is not { Length: > 0 } ||
+            GetConstraintOfType(source) is not null)
+        {
+            return;
+        }
+
+        Type syntheticParam = CloneTypeParameter(source);
+        syntheticParam.AsTypeParameter().Constraint = InstantiateType(
+            target,
+            NewSimpleTypeMapper(source, syntheticParam));
+        if (syntheticParam.AsTypeParameter().Constraint is null ||
+            GetResolvedBaseConstraint(syntheticParam, null) is not null)
+        {
+            reporter.RelatedInfo ??= [];
+            reporter.RelatedInfo.Add(NewDiagnosticForNode(
+                declarations[0],
+                DiagnosticMessages.ThisTypeParameterMightNeedAnExtends0Constraint,
+                TypeToString(target)));
+        }
+    }
+
 }
 
 /// <summary>
@@ -380,10 +411,7 @@ internal sealed class RelationDiagnosticReporter
 
         ReportRelationError(headMessage, source, target);
 
-        if ((source.Flags() & TypeFlags.TypeParameter) != 0)
-        {
-            throw UnsupportedRelationDiagnostic("type parameter constraint related information");
-        }
+        Checker.AddTypeParameterConstraintRelatedInfo(this, source, target);
     }
 
     /// <summary>Ports upstream primitive and global wrapper-object diagnostic elaboration.</summary>
