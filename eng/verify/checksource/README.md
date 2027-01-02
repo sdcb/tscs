@@ -37,6 +37,16 @@ and the external-module export pass. C#-only checks cover explicit failure
 boundaries, including grammatically valid modifiers whose semantics are not
 ported, repeated failure consistency, and the failure-sink-to-diagnostics
 bridge.
+Type-node dispatch regression cases exercise `number` and `string` keyword
+arguments and `TypeReference` arguments through real generic calls, comparing
+the resulting diagnostics and repeated-check state with Go. The exact valid and
+invalid generic-wrapper samples enter the new `SourceChecking` dispatch and
+reach the separate `Checker/NewExpressions` generic-construct boundary; those
+two downstream boundaries retain repeated-failure assertions so the verifier
+does not report the complete wrapper programs as passing before generic
+construction lands. A generic construction with a `TypeReference` argument
+covers the same call-site path that blocked the Vue/Hono corpus files and
+likewise asserts progression to that downstream boundary.
 Control-flow statement cases compare the integrated `Checker/StatementChecking`
 dispatch for loops, `switch`, `try`/`catch`/`finally`, `for...in`, `for...of`, and
 function bodies, including the preserved `while` function-statement sample.

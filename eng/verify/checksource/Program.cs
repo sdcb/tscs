@@ -656,6 +656,28 @@ internal static class Program
             },
             [2564, 2564]),
         new DifferentialCase(
+            "type-argument-keyword-dispatch",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "function identity<T>(value: T): T { return value; }\n" +
+                    "const n: number = identity<number>(1);\n" +
+                    "const s: string = identity<string>(\"ok\");\n",
+            },
+            []),
+        new DifferentialCase(
+            "type-argument-reference-dispatch",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "type Id = number;\n" +
+                    "function identity<T>(value: T): T { return value; }\n" +
+                    "const n: number = identity<Id>(1);\n",
+            },
+            []),
+        new DifferentialCase(
             "jsdoc-before-kind-dispatch",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -1075,6 +1097,35 @@ internal static class Program
                 "interface Base { field: number; }\n" +
                 "interface Derived extends Base { own: string; }",
                 "Interface extends-clause resolution",
+                null,
+                false
+            ),
+            (
+                "valid-generic-wrapper-type-dispatch",
+                "class Wrapper<T> {\n" +
+                "  constructor(public value: T) {}\n" +
+                "}\n" +
+                "const wrapped: Wrapper<number> = new Wrapper<number>(1);",
+                "Generic construct and call candidates",
+                null,
+                false
+            ),
+            (
+                "invalid-generic-wrapper-type-dispatch",
+                "class Wrapper<T> {\n" +
+                "  constructor(public value: T) {}\n" +
+                "}\n" +
+                "const wrapped: Wrapper<number> = new Wrapper<string>(\"bad\");",
+                "Generic construct and call candidates",
+                null,
+                false
+            ),
+            (
+                "corpus-type-reference-new-boundary",
+                "class Box<T> {}\n" +
+                "type Entry = string;\n" +
+                "const box = new Box<Entry>();",
+                "Generic construct and call candidates",
                 null,
                 false
             ),

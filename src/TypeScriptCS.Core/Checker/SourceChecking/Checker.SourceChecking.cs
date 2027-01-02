@@ -38,6 +38,11 @@
 // augmentation declarations dispatch into Checker/ModuleDeclarations. ModuleBlock
 // bodies and import-attribute type literals traverse through checkSourceElement
 // so module bodies and nested declarations preserve the upstream source order.
+// Type-node dispatch follows checkSourceElementWorker: primitive keyword and
+// literal nodes retain their upstream no-op behavior, while references, queries,
+// composite types, signatures, conditional/mapped/indexed types, and type
+// parameters reuse the landed Declarations, InterfaceChecking, and TypeNodes
+// implementations at their Go traversal positions.
 
 using System;
 using System.Collections.Generic;
@@ -301,8 +306,100 @@ internal partial class Checker
                 CheckBlock(node);
                 return;
 
+            case Kind.AnyKeyword:
+            case Kind.UnknownKeyword:
+            case Kind.StringKeyword:
+            case Kind.NumberKeyword:
+            case Kind.BigIntKeyword:
+            case Kind.BooleanKeyword:
+            case Kind.SymbolKeyword:
+            case Kind.VoidKeyword:
+            case Kind.UndefinedKeyword:
+            case Kind.NullKeyword:
+            case Kind.NeverKeyword:
+            case Kind.ObjectKeyword:
+            case Kind.IntrinsicKeyword:
+            case Kind.LiteralType:
+                return;
+
+            case Kind.TypeReference:
+                CheckTypeReferenceNodeForVariable(node);
+                return;
+
+            case Kind.TypeQuery:
+                _ = GetTypeFromTypeNode(node);
+                return;
+
+            case Kind.FunctionType:
+            case Kind.ConstructorType:
+                CheckFunctionOrConstructorTypeForVariable(node);
+                return;
+
             case Kind.TypeLiteral:
                 CheckTypeLiteralForVariable(node);
+                return;
+
+            case Kind.ArrayType:
+            {
+                Node elementType = NodeCasts.AsArrayTypeNode(node).ElementType
+                    ?? throw new InvalidOperationException("ArrayTypeNode has no element type.");
+                _ = CheckSourceElement(elementType);
+                return;
+            }
+
+            case Kind.TupleType:
+                CheckTupleTypeForVariable(node);
+                return;
+
+            case Kind.UnionType:
+            case Kind.IntersectionType:
+                _ = node.ForEachChild(child =>
+                {
+                    _ = CheckSourceElement(child);
+                    return false;
+                });
+                _ = GetTypeFromTypeNode(node);
+                return;
+
+            case Kind.ParenthesizedType:
+            case Kind.OptionalType:
+            case Kind.RestType:
+            case Kind.ConditionalType:
+                _ = node.ForEachChild(child =>
+                {
+                    _ = CheckSourceElement(child);
+                    return false;
+                });
+                return;
+
+            case Kind.TypeOperator:
+            {
+                TypeOperatorNode typeOperator = NodeCasts.AsTypeOperatorNode(node);
+                _ = CheckGrammarTypeOperatorNode(typeOperator);
+                Node operandType = typeOperator.Type
+                    ?? throw new InvalidOperationException("TypeOperatorNode has no argument type.");
+                _ = CheckSourceElement(operandType);
+                return;
+            }
+
+            case Kind.InferType:
+                CheckInferTypeForVariable(node);
+                return;
+
+            case Kind.NamedTupleMember:
+                CheckNamedTupleMemberForVariable(node);
+                return;
+
+            case Kind.IndexedAccessType:
+                CheckIndexedAccessTypeForVariable(node);
+                return;
+
+            case Kind.MappedType:
+                CheckMappedTypeForVariable(node);
+                return;
+
+            case Kind.TypeParameter:
+                CheckTypeParameter(node);
                 return;
 
             case Kind.IfStatement:

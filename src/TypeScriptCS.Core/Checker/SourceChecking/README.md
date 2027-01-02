@@ -50,6 +50,21 @@ expressions dispatch through the shared `Checker.Expressions` worker into the
 landed `Checker.ThisExpressions` checks, while direct `super()` invocations
 remain an explicit `Checker.Invocation` boundary.
 
+Type-node dispatch follows the upstream `checkSourceElementWorker` order and
+reuses the landed slices instead of defining a second type resolver. Primitive
+keywords and literal types preserve Go's no-op source-element behavior.
+`TypeReference` delegates to `Checker.Declarations` (`CheckTypeReferenceNode`
+through the existing grammar, type-argument traversal, constraint and
+deprecation path), `TypeQuery` and `TypeOperator` use the shared `Checker.TypeNodes`
+and grammar implementations, and composite types recurse through
+`CheckSourceElement` at their upstream positions. Function/constructor types,
+tuples, named tuple members, infer nodes, indexed-access types, mapped types,
+and type parameters reuse the existing `Declarations`, `InterfaceChecking`, and
+`TypeNodes` entries. This closes the `KindTypeReference`, `KindNumberKeyword`,
+and `KindStringKeyword` dispatch blockers reached through source checking while
+preserving explicit failures for unported type-node families such as predicates,
+template literal types, import types, and `this` types.
+
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
 production, constant-branch reachability diagnostics, and the upstream
@@ -74,7 +89,12 @@ declarations and deferred function expressions/arrows, interfaces and type
 aliases, classes and supported members, enums and enum members,
 module/namespace declarations, import declarations, export
 declarations/assignments and external-module export checking, and control-flow
-statements supported by `Checker.StatementChecking`. It explicitly throws
+statements supported by `Checker.StatementChecking`. Source-element dispatch
+also handles primitive/literal type keywords, named type references, type
+queries, function/constructor types, type literals, arrays, tuples, unions,
+intersections, parenthesized/optional/rest/conditional types, type operators,
+infer and named-tuple nodes, indexed-access and mapped types, and type
+parameters through the shared checker slices. It explicitly throws
 `NotSupportedException` for:
 
 - source-element kinds outside the dispatch, including import-equals and
@@ -94,6 +114,8 @@ statements supported by `Checker.StatementChecking`. It explicitly throws
   expression, type, and diagnostics dependencies (including class JSDoc,
   class type-parameter constraints/defaults, decorators, async/generator members,
   direct `super()` invocations, and unsupported class member kinds);
+- type-predicate, template-literal-type, import-type, and `this`-type source
+  checking until their shared type-node implementations land;
 - renamed binding elements and cancellation.
 
 Unsupported paths never silently skip checking or return partial success.
