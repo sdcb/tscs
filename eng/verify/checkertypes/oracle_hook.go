@@ -13,6 +13,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
+	"github.com/microsoft/TypeScript/tsc/internal/parser"
 )
 
 func oracleBool(value bool) string {
@@ -426,7 +427,7 @@ func RunTSCSTypeOracle() []string {
 	emit("membersAndExports.slot0Nil", membersAndExports[MembersOrExportsResolutionKindResolvedExports] == nil)
 	emit("membersAndExports.slot1Nil", membersAndExports[MembersOrExportsResolutionKindResolvedMembers] == nil)
 
-	return append(append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...), runMapperInstantiationOracle()...)
+	return append(append(append(append(append(append(lines, runPrimitiveTypeOracle()...), runUnionTypeOracle()...), runIntersectionTypeOracle()...), runReferenceAndParameterOracle()...), runMapperInstantiationOracle()...), runDeferredTypeArgumentsOracle()...)
 }
 
 func initializePrimitiveOracle(c *Checker) {
@@ -3210,4 +3211,206 @@ func oracleTupleMemberKeys(table ast.SymbolTable) string {
 		keys = append(keys, key)
 	}
 	return strings.Join(keys, ",")
+}
+
+func parseDeferredOracleSource() *ast.SourceFile {
+	return parser.ParseSourceFile(
+		ast.SourceFileParseOptions{
+			FileName: "/oracle/deferred.ts",
+			PathKey:  "/oracle/deferred.ts",
+		},
+		"type Dummy = number;",
+		core.ScriptKindTS,
+	)
+}
+
+func runDeferredTypeArgumentsOracle() []string {
+	var lines []string
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+	sameSlice := func(left, right []*Type) bool {
+		return len(left) == len(right) && (len(left) == 0 || &left[0] == &right[0])
+	}
+
+	f := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	oracleFile := parseDeferredOracleSource()
+	oracleHost := f.NewEmptyStatement()
+	oracleHost.Parent = oracleFile.AsNode()
+
+	bareChecker := &Checker{}
+	bareTargetType := bareChecker.newObjectType(ObjectFlagsInterface, nil)
+	bareReference := bareChecker.newObjectType(ObjectFlagsReference, nil)
+	bareData := bareReference.AsTypeReference()
+	bareData.target = bareTargetType
+	emit("deferred.bare.argsNil", bareChecker.getTypeArguments(bareReference) == nil)
+	emit("deferred.bare.cacheNil", bareData.resolvedTypeArguments == nil)
+
+	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializePrimitiveOracle(c)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	c.emptyTypeLiteralType = c.newAnonymousType(
+		c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType),
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	c.stringOrNumberType = c.getUnionType([]*Type{c.stringType, c.numberType})
+	c.stringNumberSymbolType = c.getUnionType([]*Type{c.stringType, c.numberType, c.esSymbolType})
+	c.noConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+
+	outerTargetType := c.newObjectType(ObjectFlagsInterface, nil)
+	outerTarget := outerTargetType.AsInterfaceType()
+	outerParam := c.newTypeParameter(ast.NewSymbol())
+	localParam := c.newTypeParameter(ast.NewSymbol())
+	defaultParam := c.newTypeParameter(ast.NewSymbol())
+	defaultParam.AsTypeParameter().resolvedDefaultType = c.numberType
+	outerThis := c.newTypeParameter(nil)
+	outerTarget.allTypeParameters = []*Type{outerParam, localParam, defaultParam, outerThis}
+	outerTarget.outerTypeParameterCount = 1
+	outerTarget.thisType = outerThis
+	outerArgument := f.NewKeywordTypeNode(ast.KindStringKeyword)
+	outerNode := f.NewTypeReferenceNode(
+		f.NewIdentifier("OuterBox"),
+		f.NewNodeList([]*ast.Node{outerArgument}),
+	)
+	outerNode.Parent = oracleHost
+	outerArgument.Parent = outerNode
+	outerReference := c.createDeferredTypeReference(outerTargetType, outerNode, nil, nil)
+	outerArguments := c.getTypeArguments(outerReference)
+	emit("deferred.outer.length", len(outerArguments))
+	emit("deferred.outer.arg0", len(outerArguments) > 0 && outerArguments[0] == outerParam)
+	emit("deferred.outer.arg1", len(outerArguments) > 1 && outerArguments[1] == c.stringType)
+	emit("deferred.outer.arg2Default", len(outerArguments) > 2 && outerArguments[2] == c.numberType)
+	emit("deferred.outer.cached", sameSlice(outerArguments, outerReference.AsTypeReference().resolvedTypeArguments))
+	emit("deferred.outer.repeat", sameSlice(outerArguments, c.getTypeArguments(outerReference)))
+
+	mappedTargetType := c.newObjectType(ObjectFlagsInterface, ast.NewSymbol())
+	mappedTarget := mappedTargetType.AsInterfaceType()
+	mappedParameter := c.newTypeParameter(ast.NewSymbol())
+	mappedThis := c.newTypeParameter(nil)
+	mappedTarget.allTypeParameters = []*Type{mappedParameter, mappedThis}
+	mappedTarget.thisType = mappedThis
+	mappedArgument := f.NewTypeReferenceNode(f.NewIdentifier("T"), nil)
+	c.typeNodeLinks.Get(mappedArgument).resolvedType = mappedParameter
+	mappedNode := f.NewTypeReferenceNode(
+		f.NewIdentifier("MappedBox"),
+		f.NewNodeList([]*ast.Node{mappedArgument}),
+	)
+	mappedNode.Parent = oracleHost
+	mappedArgument.Parent = mappedNode
+	mapper := newSimpleTypeMapper(mappedParameter, c.numberType)
+	mappedReference := c.createDeferredTypeReference(mappedTargetType, mappedNode, mapper, nil)
+	mappedArguments := c.getTypeArguments(mappedReference)
+	emit("deferred.mapper.length", len(mappedArguments))
+	emit("deferred.mapper.mapped", len(mappedArguments) > 0 && mappedArguments[0] == c.numberType)
+	emit("deferred.mapper.notRaw", len(mappedArguments) > 0 && mappedArguments[0] != mappedParameter)
+	emit("deferred.mapper.cached", sameSlice(mappedArguments, mappedReference.AsTypeReference().resolvedTypeArguments))
+	emit("deferred.mapper.repeat", sameSlice(mappedArguments, c.getTypeArguments(mappedReference)))
+
+	arrayTargetType := c.newObjectType(ObjectFlagsInterface, nil)
+	arrayTarget := arrayTargetType.AsInterfaceType()
+	arrayParameter := c.newTypeParameter(ast.NewSymbol())
+	arrayThis := c.newTypeParameter(nil)
+	arrayTarget.allTypeParameters = []*Type{arrayParameter, arrayThis}
+	arrayTarget.thisType = arrayThis
+	arrayElement := f.NewKeywordTypeNode(ast.KindNumberKeyword)
+	arrayNode := f.NewArrayTypeNode(arrayElement)
+	arrayNode.Parent = oracleHost
+	arrayElement.Parent = arrayNode
+	arrayReference := c.createDeferredTypeReference(arrayTargetType, arrayNode, nil, nil)
+	arrayArguments := c.getTypeArguments(arrayReference)
+	emit("deferred.array.length", len(arrayArguments))
+	emit("deferred.array.element", len(arrayArguments) > 0 && arrayArguments[0] == c.numberType)
+	emit("deferred.array.cached", sameSlice(arrayArguments, arrayReference.AsTypeReference().resolvedTypeArguments))
+
+	tupleTargetType := c.newObjectType(ObjectFlagsInterface, nil)
+	tupleTarget := tupleTargetType.AsInterfaceType()
+	tupleParameter0 := c.newTypeParameter(ast.NewSymbol())
+	tupleParameter1 := c.newTypeParameter(ast.NewSymbol())
+	tupleThis := c.newTypeParameter(nil)
+	tupleTarget.allTypeParameters = []*Type{tupleParameter0, tupleParameter1, tupleThis}
+	tupleTarget.thisType = tupleThis
+	tupleElement0 := f.NewKeywordTypeNode(ast.KindStringKeyword)
+	tupleElement1 := f.NewKeywordTypeNode(ast.KindBooleanKeyword)
+	tupleNode := f.NewTupleTypeNode(f.NewNodeList([]*ast.Node{tupleElement0, tupleElement1}))
+	tupleNode.Parent = oracleHost
+	tupleElement0.Parent = tupleNode
+	tupleElement1.Parent = tupleNode
+	tupleReference := c.createDeferredTypeReference(tupleTargetType, tupleNode, nil, nil)
+	tupleArguments := c.getTypeArguments(tupleReference)
+	emit("deferred.tuple.length", len(tupleArguments))
+	emit("deferred.tuple.arg0", len(tupleArguments) > 0 && tupleArguments[0] == c.stringType)
+	emit("deferred.tuple.arg1", len(tupleArguments) > 1 && tupleArguments[1] == c.booleanType)
+	emit("deferred.tuple.cached", sameSlice(tupleArguments, tupleReference.AsTypeReference().resolvedTypeArguments))
+
+	relationTargetType := c.newObjectType(ObjectFlagsInterface, nil)
+	relationTarget := relationTargetType.AsInterfaceType()
+	relationParameter := c.newTypeParameter(ast.NewSymbol())
+	relationThis := c.newTypeParameter(nil)
+	relationTarget.allTypeParameters = []*Type{relationParameter, relationThis}
+	relationTarget.thisType = relationThis
+	relationArgument := f.NewKeywordTypeNode(ast.KindStringKeyword)
+	relationNode := f.NewTypeReferenceNode(
+		f.NewIdentifier("RelationBox"),
+		f.NewNodeList([]*ast.Node{relationArgument}),
+	)
+	relationNode.Parent = oracleHost
+	relationArgument.Parent = relationNode
+	relationReference := c.createDeferredTypeReference(relationTargetType, relationNode, nil, nil)
+	relationArguments := c.getTypeArguments(relationReference)
+	emit("deferred.relation.length", len(relationArguments))
+	emit("deferred.relation.arg0", len(relationArguments) > 0 && relationArguments[0] == c.stringType)
+	emit("deferred.relation.shared", sameSlice(relationArguments, c.getTypeArguments(relationReference)))
+
+	cycleSymbol := ast.NewSymbol()
+	cycleSymbol.SetName("CycleBox")
+	cycleSymbol.SetFlags(ast.SymbolFlagsInterface)
+	cycleTargetType := c.newObjectType(ObjectFlagsInterface, cycleSymbol)
+	cycleTarget := cycleTargetType.AsInterfaceType()
+	cycleParameter := c.newTypeParameter(ast.NewSymbol())
+	cycleThis := c.newTypeParameter(nil)
+	cycleTarget.allTypeParameters = []*Type{cycleParameter, cycleThis}
+	cycleTarget.thisType = cycleThis
+	cycleTarget.baseTypesResolved = true
+	cycleTarget.declaredMembersResolved = true
+	cycleTarget.declaredMembers = ast.NewSymbolTable()
+	cycleOperand := f.NewTypeReferenceNode(f.NewIdentifier("CycleRef"), nil)
+	cycleKeyOf := f.NewTypeOperatorNode(ast.KindKeyOfKeyword, cycleOperand)
+	cycleNode := f.NewTupleTypeNode(f.NewNodeList([]*ast.Node{cycleKeyOf}))
+	cycleNode.Parent = oracleHost
+	cycleKeyOf.Parent = cycleNode
+	cycleOperand.Parent = cycleKeyOf
+	cycleReference := c.createDeferredTypeReference(cycleTargetType, cycleNode, nil, nil)
+	c.typeNodeLinks.Get(cycleOperand).resolvedType = cycleReference
+	cycleArguments := c.getTypeArguments(cycleReference)
+	cycleDiagnostics := c.diagnostics.GetDiagnostics()
+	emit("deferred.cycle.length", len(cycleArguments))
+	emit("deferred.cycle.errorArgument", len(cycleArguments) > 0 && cycleArguments[0] == c.errorType)
+	emit("deferred.cycle.cached", sameSlice(cycleArguments, cycleReference.AsTypeReference().resolvedTypeArguments))
+	emit("deferred.cycle.diagnostics", len(cycleDiagnostics))
+	cycleCode := int32(0)
+	cycleArgText := ""
+	if len(cycleDiagnostics) > 0 {
+		cycleCode = cycleDiagnostics[0].Code()
+		if args := cycleDiagnostics[0].MessageArgs(); len(args) > 0 {
+			cycleArgText = args[0]
+		}
+	}
+	emit("deferred.cycle.code", cycleCode)
+	emit("deferred.cycle.argText", cycleArgText)
+	repeatedCycleArguments := c.getTypeArguments(cycleReference)
+	emit("deferred.cycle.repeat", sameSlice(cycleArguments, repeatedCycleArguments))
+	emit("deferred.cycle.repeatDiagnostics", len(c.diagnostics.GetDiagnostics()))
+	relationCycleArguments := c.getTypeArguments(cycleReference)
+	emit("deferred.cycle.relation", sameSlice(cycleArguments, relationCycleArguments) &&
+		len(c.diagnostics.GetDiagnostics()) == len(cycleDiagnostics))
+
+	return lines
 }

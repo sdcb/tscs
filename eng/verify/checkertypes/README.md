@@ -41,6 +41,11 @@ This verifier exercises the checker type contract against the real
   shared `CacheHashKey`, argument-order isolation, object-flag propagation,
   nil-versus-empty argument lists, tuple/interface targets, reference cloning,
   empty-generic erasure, and resolved type-argument access.
+- On-demand `GetTypeArguments` resolution for deferred named, array, and tuple
+  references: outer/local/default argument ordering, mapper application,
+  shared cache and argument identity, nil-node behavior without eager error-type
+  access, shared type-resolution cycles with TS4109 diagnostics, and reuse by
+  relation normalization for both deferred references and interface origins.
 - Synthesized tuple targets and references, including key streams for
   required/optional/rest/variadic flags, readonly suffixes, labeled node IDs,
   per-element and `length` symbols, union literal lengths, `thisType`

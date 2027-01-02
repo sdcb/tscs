@@ -11,6 +11,9 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
+using TypeScriptCS.TsPath;
+using InternalParser = TypeScriptCS.Parser.Parser;
+using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 using Type = TypeScriptCS.Checker.Type;
 
 namespace CheckerTypesVerifier;
@@ -3912,7 +3915,238 @@ internal static class Program
             instObject.InstantiateType(workerMappedSource, objMapperAString),
             workerMappedResult));
 
+        AppendDeferredTypeArgumentObservations(lines, Emit);
         return lines;
+    }
+
+    private static void AppendDeferredTypeArgumentObservations(
+        List<string> lines,
+        Action<string, object?> emit)
+    {
+        var factory = new NodeFactory();
+        SourceFile oracleFile = ParseDeferredSource();
+        Node oracleHost = factory.NewEmptyStatement();
+        oracleHost.Parent = oracleFile;
+
+        var bareChecker = new Checker();
+        Type bareTargetType = bareChecker.NewObjectType(ObjectFlags.Interface, null);
+        Type bareReference = bareChecker.NewObjectType(ObjectFlags.Reference, null);
+        TypeReference bareData = bareReference.AsTypeReference()!;
+        bareData.TargetData = bareTargetType;
+        emit("deferred.bare.argsNil", bareChecker.GetTypeArguments(bareReference) is null);
+        emit("deferred.bare.cacheNil", bareData.ResolvedTypeArguments is null);
+
+        var deferredChecker = new Checker
+        {
+            StrictNullChecks = true,
+            ExactOptionalPropertyTypes = false,
+        };
+        deferredChecker.InitializePrimitiveTypes();
+        deferredChecker.EnsureEmptyTypeLiteralType();
+        deferredChecker.InitializeIndexedAccessTypes();
+
+        Type outerTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, null);
+        InterfaceType outerTarget = outerTargetType.AsInterfaceType()!;
+        Type outerParam = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type localParam = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type defaultParam = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        defaultParam.AsTypeParameter().ResolvedDefaultType = deferredChecker.NumberType;
+        Type outerThis = deferredChecker.NewTypeParameter(null);
+        outerTarget.AllTypeParameters = [outerParam, localParam, defaultParam, outerThis];
+        outerTarget.OuterTypeParameterCount = 1;
+        outerTarget.ThisTypeData = outerThis;
+        Node outerArgument = factory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node outerNode = factory.NewTypeReferenceNode(
+            factory.NewIdentifier("OuterBox"),
+            factory.NewNodeList([outerArgument]));
+        outerNode.Parent = oracleHost;
+        outerArgument.Parent = outerNode;
+        Type outerReference = deferredChecker.CreateDeferredTypeReference(
+            outerTargetType,
+            outerNode,
+            null,
+            null);
+        Type[]? outerArguments = deferredChecker.GetTypeArguments(outerReference);
+        emit("deferred.outer.length", outerArguments?.Length ?? -1);
+        emit("deferred.outer.arg0", outerArguments is { Length: > 0 } &&
+            ReferenceEquals(outerArguments[0], outerParam));
+        emit("deferred.outer.arg1", outerArguments is { Length: > 1 } &&
+            ReferenceEquals(outerArguments[1], deferredChecker.StringType));
+        emit("deferred.outer.arg2Default", outerArguments is { Length: > 2 } &&
+            ReferenceEquals(outerArguments[2], deferredChecker.NumberType));
+        emit("deferred.outer.cached", outerArguments is not null &&
+            ReferenceEquals(outerArguments, outerReference.AsTypeReference()!.ResolvedTypeArguments));
+        emit("deferred.outer.repeat", outerArguments is not null &&
+            ReferenceEquals(outerArguments, deferredChecker.GetTypeArguments(outerReference)));
+
+        Type mappedTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, Symbol.NewSymbol());
+        InterfaceType mappedTarget = mappedTargetType.AsInterfaceType()!;
+        Type mappedParameter = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type mappedThis = deferredChecker.NewTypeParameter(null);
+        mappedTarget.AllTypeParameters = [mappedParameter, mappedThis];
+        mappedTarget.ThisTypeData = mappedThis;
+        Node mappedArgument = factory.NewTypeReferenceNode(factory.NewIdentifier("T"), null);
+        deferredChecker.TypeNodeLinks.Get(mappedArgument).ResolvedType = mappedParameter;
+        Node mappedNode = factory.NewTypeReferenceNode(
+            factory.NewIdentifier("MappedBox"),
+            factory.NewNodeList([mappedArgument]));
+        mappedNode.Parent = oracleHost;
+        mappedArgument.Parent = mappedNode;
+        TypeMapper mapper = Checker.NewSimpleTypeMapper(mappedParameter, deferredChecker.NumberType);
+        Type mappedReference = deferredChecker.CreateDeferredTypeReference(
+            mappedTargetType,
+            mappedNode,
+            mapper,
+            null);
+        Type[]? mappedArguments = deferredChecker.GetTypeArguments(mappedReference);
+        emit("deferred.mapper.length", mappedArguments?.Length ?? -1);
+        emit("deferred.mapper.mapped", mappedArguments is { Length: > 0 } &&
+            ReferenceEquals(mappedArguments[0], deferredChecker.NumberType));
+        emit("deferred.mapper.notRaw", mappedArguments is { Length: > 0 } &&
+            !ReferenceEquals(mappedArguments[0], mappedParameter));
+        emit("deferred.mapper.cached", mappedArguments is not null &&
+            ReferenceEquals(mappedArguments, mappedReference.AsTypeReference()!.ResolvedTypeArguments));
+        emit("deferred.mapper.repeat", mappedArguments is not null &&
+            ReferenceEquals(mappedArguments, deferredChecker.GetTypeArguments(mappedReference)));
+
+        Type arrayTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, null);
+        InterfaceType arrayTarget = arrayTargetType.AsInterfaceType()!;
+        Type arrayParameter = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type arrayThis = deferredChecker.NewTypeParameter(null);
+        arrayTarget.AllTypeParameters = [arrayParameter, arrayThis];
+        arrayTarget.ThisTypeData = arrayThis;
+        Node arrayElement = factory.NewKeywordTypeNode(Kind.NumberKeyword);
+        Node arrayNode = factory.NewArrayTypeNode(arrayElement);
+        arrayNode.Parent = oracleHost;
+        arrayElement.Parent = arrayNode;
+        Type arrayReference = deferredChecker.CreateDeferredTypeReference(
+            arrayTargetType,
+            arrayNode,
+            null,
+            null);
+        Type[]? arrayArguments = deferredChecker.GetTypeArguments(arrayReference);
+        emit("deferred.array.length", arrayArguments?.Length ?? -1);
+        emit("deferred.array.element", arrayArguments is { Length: > 0 } &&
+            ReferenceEquals(arrayArguments[0], deferredChecker.NumberType));
+        emit("deferred.array.cached", arrayArguments is not null &&
+            ReferenceEquals(arrayArguments, arrayReference.AsTypeReference()!.ResolvedTypeArguments));
+
+        Type tupleTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, null);
+        InterfaceType tupleTarget = tupleTargetType.AsInterfaceType()!;
+        Type tupleParameter0 = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type tupleParameter1 = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type tupleThis = deferredChecker.NewTypeParameter(null);
+        tupleTarget.AllTypeParameters = [tupleParameter0, tupleParameter1, tupleThis];
+        tupleTarget.ThisTypeData = tupleThis;
+        Node tupleElement0 = factory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node tupleElement1 = factory.NewKeywordTypeNode(Kind.BooleanKeyword);
+        Node tupleNode = factory.NewTupleTypeNode(factory.NewNodeList([tupleElement0, tupleElement1]));
+        tupleNode.Parent = oracleHost;
+        tupleElement0.Parent = tupleNode;
+        tupleElement1.Parent = tupleNode;
+        Type tupleReference = deferredChecker.CreateDeferredTypeReference(
+            tupleTargetType,
+            tupleNode,
+            null,
+            null);
+        Type[]? tupleArguments = deferredChecker.GetTypeArguments(tupleReference);
+        emit("deferred.tuple.length", tupleArguments?.Length ?? -1);
+        emit("deferred.tuple.arg0", tupleArguments is { Length: > 0 } &&
+            ReferenceEquals(tupleArguments[0], deferredChecker.StringType));
+        emit("deferred.tuple.arg1", tupleArguments is { Length: > 1 } &&
+            ReferenceEquals(tupleArguments[1], deferredChecker.BooleanType));
+        emit("deferred.tuple.cached", tupleArguments is not null &&
+            ReferenceEquals(tupleArguments, tupleReference.AsTypeReference()!.ResolvedTypeArguments));
+
+        Type relationTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, null);
+        InterfaceType relationTarget = relationTargetType.AsInterfaceType()!;
+        Type relationParameter = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type relationThis = deferredChecker.NewTypeParameter(null);
+        relationTarget.AllTypeParameters = [relationParameter, relationThis];
+        relationTarget.ThisTypeData = relationThis;
+        Node relationArgument = factory.NewKeywordTypeNode(Kind.StringKeyword);
+        Node relationNode = factory.NewTypeReferenceNode(
+            factory.NewIdentifier("RelationBox"),
+            factory.NewNodeList([relationArgument]));
+        relationNode.Parent = oracleHost;
+        relationArgument.Parent = relationNode;
+        Type relationReference = deferredChecker.CreateDeferredTypeReference(
+            relationTargetType,
+            relationNode,
+            null,
+            null);
+        Type[]? relationArguments = deferredChecker.GetTypeArgumentsForRelation(relationReference);
+        emit("deferred.relation.length", relationArguments?.Length ?? -1);
+        emit("deferred.relation.arg0", relationArguments is { Length: > 0 } &&
+            ReferenceEquals(relationArguments[0], deferredChecker.StringType));
+        emit("deferred.relation.shared", relationArguments is not null &&
+            ReferenceEquals(relationArguments, deferredChecker.GetTypeArguments(relationReference)));
+        InterfaceType originOnly = deferredChecker
+            .NewObjectType(ObjectFlags.Interface, Symbol.NewSymbol())
+            .AsInterfaceType()!;
+        if (deferredChecker.GetTypeArgumentsForRelation(originOnly) is not null)
+        {
+            throw new InvalidDataException(
+                "Relation type-argument resolution must preserve null for interface origins.");
+        }
+
+        Symbol cycleSymbol = Symbol.NewSymbol();
+        cycleSymbol.SetName("CycleBox");
+        cycleSymbol.SetFlags(SymbolFlags.Interface);
+        Type cycleTargetType = deferredChecker.NewObjectType(ObjectFlags.Interface, cycleSymbol);
+        InterfaceType cycleTarget = cycleTargetType.AsInterfaceType()!;
+        Type cycleParameter = deferredChecker.NewTypeParameter(Symbol.NewSymbol());
+        Type cycleThis = deferredChecker.NewTypeParameter(null);
+        cycleTarget.AllTypeParameters = [cycleParameter, cycleThis];
+        cycleTarget.ThisTypeData = cycleThis;
+        cycleTarget.BaseTypesResolved = true;
+        cycleTarget.DeclaredMembersResolved = true;
+        cycleTarget.DeclaredMembers = SymbolTable.NewSymbolTable();
+        Node cycleOperand = factory.NewTypeReferenceNode(factory.NewIdentifier("CycleRef"), null);
+        Node cycleKeyOf = factory.NewTypeOperatorNode(Kind.KeyOfKeyword, cycleOperand);
+        Node cycleNode = factory.NewTupleTypeNode(factory.NewNodeList([cycleKeyOf]));
+        cycleNode.Parent = oracleHost;
+        cycleKeyOf.Parent = cycleNode;
+        cycleOperand.Parent = cycleKeyOf;
+        Type cycleReference = deferredChecker.CreateDeferredTypeReference(
+            cycleTargetType,
+            cycleNode,
+            null,
+            null);
+        deferredChecker.TypeNodeLinks.Get(cycleOperand).ResolvedType = cycleReference;
+        Type[]? cycleArguments = deferredChecker.GetTypeArguments(cycleReference);
+        var cycleDiagnostics = deferredChecker.Diagnostics.GetDiagnostics();
+        emit("deferred.cycle.length", cycleArguments?.Length ?? -1);
+        emit("deferred.cycle.errorArgument", cycleArguments is { Length: > 0 } &&
+            ReferenceEquals(cycleArguments[0], deferredChecker.ErrorType));
+        emit("deferred.cycle.cached", cycleArguments is not null &&
+            ReferenceEquals(cycleArguments, cycleReference.AsTypeReference()!.ResolvedTypeArguments));
+        emit("deferred.cycle.diagnostics", cycleDiagnostics.Length);
+        emit("deferred.cycle.code", cycleDiagnostics.Length > 0 ? cycleDiagnostics[0].Code() : 0);
+        emit("deferred.cycle.argText", cycleDiagnostics.Length > 0 &&
+            cycleDiagnostics[0].MessageArgs() is { Length: > 0 }
+                ? cycleDiagnostics[0].MessageArgs()![0]
+                : string.Empty);
+        Type[]? repeatedCycleArguments = deferredChecker.GetTypeArguments(cycleReference);
+        emit("deferred.cycle.repeat", cycleArguments is not null &&
+            ReferenceEquals(cycleArguments, repeatedCycleArguments));
+        emit("deferred.cycle.repeatDiagnostics",
+            deferredChecker.Diagnostics.GetDiagnostics().Length);
+        Type[]? relationCycleArguments = deferredChecker.GetTypeArgumentsForRelation(cycleReference);
+        emit("deferred.cycle.relation", cycleArguments is not null &&
+            ReferenceEquals(cycleArguments, relationCycleArguments) &&
+            deferredChecker.Diagnostics.GetDiagnostics().Length == cycleDiagnostics.Length);
+    }
+
+    private static SourceFile ParseDeferredSource()
+    {
+        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/deferred.ts");
+        var options = new SourceFileParseOptions
+        {
+            FileName = filePath,
+            PathKey = CaseSensitivity.CaseSensitive.PathKey(filePath.AsPath()),
+        };
+        return InternalParser.ParseSourceFile(options, "type Dummy = number;", ScriptKind.TS);
     }
 
     private static bool DidPanic(Action action)

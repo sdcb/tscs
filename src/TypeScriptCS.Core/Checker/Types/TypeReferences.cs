@@ -86,11 +86,10 @@ internal partial class Checker
             ?? throw new InvalidCastException("Invalid type cast");
         Type[]? typeParameters = target.TypeParameters();
         int typeParameterCount = typeParameters?.Length ?? 0;
-        Type errorType = RequireInitializedType(ErrorType, nameof(ErrorType));
         if (!PushTypeResolution(type, TypeSystemPropertyName.ResolvedTypeArguments))
         {
             var repeated = new Type[typeParameterCount];
-            Array.Fill(repeated, errorType);
+            Array.Fill(repeated, RequireInitializedType(ErrorType, nameof(ErrorType)));
             return repeated;
         }
 
@@ -159,7 +158,7 @@ internal partial class Checker
             if (reference.ResolvedTypeArguments is null)
             {
                 var repeated = new Type[typeParameterCount];
-                Array.Fill(repeated, errorType);
+                Array.Fill(repeated, RequireInitializedType(ErrorType, nameof(ErrorType)));
                 reference.ResolvedTypeArguments = repeated;
             }
 

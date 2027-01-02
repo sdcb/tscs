@@ -15,88 +15,20 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    private readonly HashSet<Type> _relationTypeArgumentResolution =
-        new(ReferenceEqualityComparer.Instance);
-
-    /// <summary>Returns eager or deferred type arguments used by relation normalization.</summary>
+    /// <summary>
+    /// Returns eager or deferred type arguments used by relation normalization.
+    /// Interface origins inherit type-reference storage without a target or node,
+    /// so they have no instantiation arguments to resolve.
+    /// </summary>
     internal Type[]? GetTypeArgumentsForRelation(Type type)
     {
         TypeReference reference = type.AsTypeReference()!;
-        if (reference.ResolvedTypeArguments is not null)
+        if (reference.TargetData is null && reference.Node is null)
         {
             return reference.ResolvedTypeArguments;
         }
 
-        if (reference.Node is null)
-        {
-            return null;
-        }
-
-        if (!_relationTypeArgumentResolution.Add(type))
-        {
-            Type errorType = RequireInitializedType(ErrorType, nameof(ErrorType));
-            int count = reference.TargetData?.AsInterfaceType()?.TypeParameters()?.Length ?? 0;
-            var errors = new Type[count];
-            Array.Fill(errors, errorType);
-            reference.ResolvedTypeArguments = errors;
-            return errors;
-        }
-
-        try
-        {
-            Node node = reference.Node;
-            InterfaceType? targetInterface = reference.TargetData?.AsInterfaceType();
-            Type[] typeArguments;
-            if (node.Kind == Kind.TypeReference)
-            {
-                Type[] outerTypeParameters = targetInterface?.OuterTypeParameters() ?? [];
-                Type[] effectiveTypeArguments = GetEffectiveTypeArguments(
-                    node,
-                    targetInterface?.LocalTypeParameters() ?? []);
-                if (outerTypeParameters.Length == 0)
-                {
-                    typeArguments = effectiveTypeArguments;
-                }
-                else
-                {
-                    typeArguments = new Type[outerTypeParameters.Length + effectiveTypeArguments.Length];
-                    Array.Copy(outerTypeParameters, typeArguments, outerTypeParameters.Length);
-                    Array.Copy(
-                        effectiveTypeArguments,
-                        0,
-                        typeArguments,
-                        outerTypeParameters.Length,
-                        effectiveTypeArguments.Length);
-                }
-            }
-            else if (node.Kind == Kind.ArrayType)
-            {
-                Node elementTypeNode = NodeCasts.AsArrayTypeNode(node).ElementType
-                    ?? throw new InvalidOperationException("Array type node has no element type.");
-                typeArguments = [GetTypeFromTypeNode(elementTypeNode)];
-            }
-            else if (node.Kind == Kind.TupleType)
-            {
-                Node[] elements = NodeCasts.AsTupleTypeNode(node).Elements?.Nodes ?? [];
-                typeArguments = new Type[elements.Length];
-                for (int index = 0; index < elements.Length; index++)
-                {
-                    typeArguments[index] = GetTypeFromTypeNode(elements[index]);
-                }
-            }
-            else
-            {
-                throw new InvalidOperationException(
-                    "Unhandled node kind in getTypeArgumentsForRelation.");
-            }
-
-            reference.ResolvedTypeArguments = InstantiateTypes(typeArguments, reference.Mapper);
-            return reference.ResolvedTypeArguments;
-        }
-        finally
-        {
-            _relationTypeArgumentResolution.Remove(type);
-        }
+        return GetTypeArguments(type);
     }
 
     /// <summary>

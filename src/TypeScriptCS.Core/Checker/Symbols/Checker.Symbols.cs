@@ -1041,6 +1041,14 @@ internal partial class Checker
                 }
 
                 return TypeAliasLinks.Get(aliasSymbol).DeclaredType is not null;
+            case TypeSystemPropertyName.ResolvedTypeArguments:
+                if (resolution.Target is not Type referenceType)
+                {
+                    throw new InvalidOperationException(
+                        "Type-resolution target for the ResolvedTypeArguments property must be a type.");
+                }
+
+                return referenceType.AsTypeReference()!.ResolvedTypeArguments is not null;
             case TypeSystemPropertyName.ResolvedReturnType:
                 if (resolution.Target is not Signature signature)
                 {
