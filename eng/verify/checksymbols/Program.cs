@@ -33,9 +33,22 @@ internal static class Program
         Function,
         Class,
         LastVariable,
+        LastInterface,
+    }
+
+    private enum ShapeKind
+    {
+        Function,
+        Interface,
     }
 
     private readonly record struct Fixture(string Key, string Source, NodeSelector Selector);
+
+    private readonly record struct ShapeFixture(
+        string Key,
+        string Source,
+        NodeSelector Selector,
+        ShapeKind Kind);
 
     private readonly record struct CheckerConfig(
         string Suffix,
@@ -55,6 +68,7 @@ internal static class Program
             int explicitFailures = VerifyUnsupportedFailures();
             int linkChecks = VerifyNonMissingType();
             int namedTypeChecks = VerifyNamedTypeResolution();
+            int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -62,7 +76,8 @@ internal static class Program
                 "catch variables, explicit annotations, optionality, widening, and link caches; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly; " +
                 $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks and " +
-                $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks passed.");
+                $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks and " +
+                $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -154,6 +169,55 @@ internal static class Program
         new("loose", StrictNullChecks: false, ExactOptionalPropertyTypes: false, UseUnknownInCatchVariables: false),
     ];
 
+    private static List<ShapeFixture> ShapeFixtures() =>
+    [
+        new(
+            "shape.function.annotated",
+            "function add(a: string, b?: number): boolean { return true; }",
+            NodeSelector.Function,
+            ShapeKind.Function),
+        new(
+            "shape.function.overloads",
+            "function p(x: string): number; function p(x: number): string; function p(x: string | number): any { return x; }",
+            NodeSelector.Function,
+            ShapeKind.Function),
+        new(
+            "shape.function.aliasTypes",
+            "type S = string; function g(x: S): S { return x; }",
+            NodeSelector.Function,
+            ShapeKind.Function),
+        new(
+            "shape.function.selfTypeQuery",
+            "function selfRef(): typeof selfRef { return selfRef; }",
+            NodeSelector.Function,
+            ShapeKind.Function),
+        new(
+            "shape.function.missingTypes",
+            "function bad(a: Missing, b?: AlsoMissing): void {}",
+            NodeSelector.Function,
+            ShapeKind.Function),
+        new(
+            "shape.interface.basic",
+            "interface I { value: string; tag?: string; method(a: number, b?: boolean): string; }",
+            NodeSelector.Interface,
+            ShapeKind.Interface),
+        new(
+            "shape.interface.callable",
+            "interface C { (x: string): number; }",
+            NodeSelector.Interface,
+            ShapeKind.Interface),
+        new(
+            "shape.interface.overloadedMethod",
+            "interface O { m(x: string): number; m(x: number): string; }",
+            NodeSelector.Interface,
+            ShapeKind.Interface),
+        new(
+            "shape.interface.memberTypeReference",
+            "interface A { x: string; } interface B { a: A; }",
+            NodeSelector.LastInterface,
+            ShapeKind.Interface),
+    ];
+
     private static List<string> BuildExpected()
     {
         var lines = new List<string>();
@@ -234,6 +298,26 @@ internal static class Program
                     Emit(prefix + ".localTypeParamCount", interfaceType.LocalTypeParameters()?.Length ?? 0);
                 }
             }
+        }
+
+        void EmitSignature(string prefix, Checker checker, Signature signature)
+        {
+            Emit(prefix + ".id", (uint)signature.Id());
+            Emit(prefix + ".flags", (uint)signature.Flags());
+            Emit(prefix + ".minArgCount", signature.MinArgumentCount());
+            Symbol[] parameters = signature.Parameters() ?? [];
+            Emit(prefix + ".paramCount", parameters.Length);
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                Symbol parameter = parameters[index];
+                string parameterPrefix = prefix + ".param." + index.ToString(CultureInfo.InvariantCulture);
+                Emit(parameterPrefix + ".name", parameter.Name());
+                Emit(parameterPrefix + ".flags", (uint)parameter.Flags());
+                Emit(parameterPrefix + ".checkFlags", (uint)parameter.CheckFlags());
+                EmitType(parameterPrefix + ".type", checker.GetTypeOfParameter(parameter));
+            }
+
+            EmitType(prefix + ".return", checker.GetReturnTypeOfSignature(signature));
         }
 
         void EmitDiagnostics(string prefix, Checker checker, SourceFile file)
@@ -340,6 +424,144 @@ internal static class Program
             }
         }
 
+        foreach (ShapeFixture shape in ShapeFixtures())
+        {
+            SourceFile file = ParseAndBind(shape.Source);
+            Node declaration = SelectDeclaration(file, shape.Selector);
+            Symbol symbol = RequireSymbol(declaration, shape.Key);
+
+            foreach (CheckerConfig config in Configs())
+            {
+                string prefix = shape.Key + "." + config.Suffix;
+                Checker checker = NewChecker(config, file);
+                Emit(prefix + ".baseTypeCount", checker.TypeCount);
+                switch (shape.Kind)
+                {
+                    case ShapeKind.Function:
+                    {
+                        CheckerType first = checker.GetTypeOfSymbol(symbol);
+                        Emit(prefix + ".getType.typeCount", checker.TypeCount);
+                        Signature[]? signatures = checker.GetSignaturesOfType(first, SignatureKind.Call);
+                        EmitType(prefix + ".type", first);
+                        Emit(prefix + ".signaturesNull", signatures is null);
+                        Emit(prefix + ".signatureCount", signatures?.Length ?? 0);
+                        Emit(prefix + ".typeCount", checker.TypeCount);
+                        Emit(prefix + ".signatureCountTotal", checker.SignatureCount);
+                        if (signatures is not null)
+                        {
+                            for (int index = 0; index < signatures.Length; index++)
+                            {
+                                EmitSignature(
+                                    prefix + ".signature." + index.ToString(CultureInfo.InvariantCulture),
+                                    checker,
+                                    signatures[index]);
+                            }
+                        }
+
+                        CheckerType second = checker.GetTypeOfSymbol(symbol);
+                        Emit(prefix + ".repeat.identity", ReferenceEquals(second, first));
+                        Signature[]? secondSignatures = checker.GetSignaturesOfType(second, SignatureKind.Call);
+                        bool signatureIdentity = (secondSignatures?.Length ?? 0) == (signatures?.Length ?? 0);
+                        if (signatureIdentity && signatures is { Length: > 0 })
+                        {
+                            signatureIdentity = ReferenceEquals(secondSignatures![0], signatures[0]);
+                        }
+
+                        Emit(prefix + ".repeat.signatureIdentity", signatureIdentity);
+                        Emit(prefix + ".repeat.typeCount", checker.TypeCount);
+                        Emit(prefix + ".repeat.signatureCountTotal", checker.SignatureCount);
+                        ValueSymbolLinks? links = checker.ValueSymbolLinks.TryGet(symbol);
+                        Emit(
+                            prefix + ".link.identity",
+                            links is not null && ReferenceEquals(links.ResolvedType, first));
+                        EmitDiagnostics(prefix + ".diag", checker, file);
+                        break;
+                    }
+
+                    case ShapeKind.Interface:
+                    {
+                        CheckerType declared = checker.GetDeclaredTypeOfSymbol(symbol);
+                        Emit(prefix + ".declaredTypeCount", checker.TypeCount);
+                        Symbol[]? properties = checker.GetPropertiesOfType(declared);
+                        EmitType(prefix + ".type", declared);
+                        Emit(prefix + ".propertiesNull", properties is null);
+                        Emit(prefix + ".propertyCount", properties?.Length ?? 0);
+                        if (properties is not null)
+                        {
+                            for (int index = 0; index < properties.Length; index++)
+                            {
+                                Symbol property = properties[index];
+                                string propertyPrefix =
+                                    prefix + ".property." + index.ToString(CultureInfo.InvariantCulture);
+                                Emit(propertyPrefix + ".name", property.Name());
+                                Emit(propertyPrefix + ".flags", (uint)property.Flags());
+                                Emit(propertyPrefix + ".checkFlags", (uint)property.CheckFlags());
+                                CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                                if ((property.Flags() & SymbolFlags.Method) != 0)
+                                {
+                                    Signature[]? memberSignatures =
+                                        checker.GetSignaturesOfType(propertyType, SignatureKind.Call);
+                                    EmitType(propertyPrefix + ".type", propertyType);
+                                    Emit(propertyPrefix + ".signaturesNull", memberSignatures is null);
+                                    Emit(propertyPrefix + ".signatureCount", memberSignatures?.Length ?? 0);
+                                    if (memberSignatures is not null)
+                                    {
+                                        for (int signatureIndex = 0; signatureIndex < memberSignatures.Length; signatureIndex++)
+                                        {
+                                            EmitSignature(
+                                                propertyPrefix + ".signature." +
+                                                    signatureIndex.ToString(CultureInfo.InvariantCulture),
+                                                checker,
+                                                memberSignatures[signatureIndex]);
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    EmitType(propertyPrefix + ".type", propertyType);
+                                }
+                            }
+                        }
+
+                        Signature[]? callSignatures = checker.GetSignaturesOfType(declared, SignatureKind.Call);
+                        Emit(prefix + ".callSignaturesNull", callSignatures is null);
+                        Emit(prefix + ".callSignatureCount", callSignatures?.Length ?? 0);
+                        if (callSignatures is not null)
+                        {
+                            for (int index = 0; index < callSignatures.Length; index++)
+                            {
+                                EmitSignature(
+                                    prefix + ".callSignature." + index.ToString(CultureInfo.InvariantCulture),
+                                    checker,
+                                    callSignatures[index]);
+                            }
+                        }
+
+                        Emit(
+                            prefix + ".repeat.declaredIdentity",
+                            ReferenceEquals(checker.GetDeclaredTypeOfSymbol(symbol), declared));
+                        if (properties is { Length: > 0 })
+                        {
+                            Symbol? byName = checker.GetPropertyOfType(declared, properties[0].Name());
+                            Emit(prefix + ".repeat.propertyIdentity", ReferenceEquals(byName, properties[0]));
+                        }
+                        else
+                        {
+                            Emit(prefix + ".repeat.propertyIdentity", false);
+                        }
+
+                        Emit(prefix + ".typeCount", checker.TypeCount);
+                        Emit(prefix + ".signatureCountTotal", checker.SignatureCount);
+                        EmitDiagnostics(prefix + ".diag", checker, file);
+                        break;
+                    }
+
+                    default:
+                        throw new InvalidOperationException("Unknown shape kind.");
+                }
+            }
+        }
+
         return lines;
     }
 
@@ -416,11 +638,12 @@ internal static class Program
             NodeSelector.Function => Kind.FunctionDeclaration,
             NodeSelector.Class => Kind.ClassDeclaration,
             NodeSelector.LastVariable => Kind.VariableDeclaration,
+            NodeSelector.LastInterface => Kind.InterfaceDeclaration,
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
 
         Node? found = null;
-        bool findLast = selector == NodeSelector.LastVariable;
+        bool findLast = selector is NodeSelector.LastVariable or NodeSelector.LastInterface;
         bool Visit(Node current)
         {
             if (current.Kind == targetKind)
@@ -460,8 +683,7 @@ internal static class Program
             ("let x;", NodeSelector.Variable, "unannotated declaration type inference"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
             ("const f = (x: string) => 1;", NodeSelector.Parameter, "isContextSensitive expression analysis"),
-            ("function f() {}", NodeSelector.Function, "getTypeOfFuncClassEnumModule"),
-            ("class C {}", NodeSelector.Class, "getTypeOfFuncClassEnumModule"),
+            ("class C {}", NodeSelector.Class, "getTypeOfFuncClassEnumModule(class)"),
         ];
 
         foreach ((string source, NodeSelector selector, string expectedToken) in cases)
@@ -490,11 +712,12 @@ internal static class Program
         (SymbolFlags Flags, CheckFlags CheckFlags, string ExpectedToken)[] symbolCases =
         [
             (SymbolFlags.Property, CheckFlags.DeferredType, "getTypeOfSymbolWithDeferredType"),
-            (SymbolFlags.Property, CheckFlags.Instantiated, "getTypeOfInstantiatedSymbol"),
             (SymbolFlags.Property, CheckFlags.Mapped, "getTypeOfMappedSymbol"),
             (SymbolFlags.Property, CheckFlags.ReverseMapped, "getTypeOfReverseMappedSymbol"),
             (SymbolFlags.Property | SymbolFlags.Accessor, CheckFlags.None, "getTypeOfAccessors"),
-            (SymbolFlags.Function, CheckFlags.None, "getTypeOfFuncClassEnumModule"),
+            (SymbolFlags.Class, CheckFlags.None, "getTypeOfFuncClassEnumModule(class)"),
+            (SymbolFlags.Enum, CheckFlags.None, "getTypeOfFuncClassEnumModule(enum)"),
+            (SymbolFlags.ValueModule, CheckFlags.None, "getTypeOfFuncClassEnumModule(module)"),
             (SymbolFlags.Alias, CheckFlags.None, "getTypeOfAlias"),
         ];
 
@@ -795,6 +1018,204 @@ internal static class Program
         return 10;
     }
 
+    private static int VerifyFunctionAndInterfaceResolution()
+    {
+        // Ordinary annotated function: cached anonymous type, call signature, parameters, and return type.
+        SourceFile functionFile = ParseAndBind(
+            "function add(a: string, b?: number): boolean { return true; }");
+        Node functionDeclaration = SelectDeclaration(functionFile, NodeSelector.Function);
+        Symbol functionSymbol = RequireSymbol(functionDeclaration, "add");
+        Checker functionChecker = NewChecker(Configs()[0], functionFile);
+        uint functionBaseCount = functionChecker.TypeCount;
+        CheckerType functionType = functionChecker.GetTypeOfSymbol(functionSymbol);
+        ValueSymbolLinks? functionLinks = functionChecker.ValueSymbolLinks.TryGet(functionSymbol);
+        if (!ReferenceEquals(functionType, functionLinks?.ResolvedType) ||
+            functionType.Kind() != TypeKind.Object ||
+            (functionType.ObjectFlags() & ObjectFlags.Anonymous) == 0 ||
+            functionChecker.TypeCount != functionBaseCount + 1)
+        {
+            throw new InvalidDataException(
+                "Annotated function symbol did not resolve to one cached anonymous object type.");
+        }
+
+        Signature[]? functionSignatures = functionChecker.GetSignaturesOfType(
+            functionType,
+            SignatureKind.Call);
+        if (functionSignatures is not { Length: 1 } ||
+            !ReferenceEquals(functionSignatures[0], functionChecker.GetSignatureFromDeclaration(functionDeclaration)))
+        {
+            throw new InvalidDataException(
+                "Annotated function call signature did not reuse GetSignatureFromDeclaration.");
+        }
+
+        Signature functionSignature = functionSignatures[0];
+        Symbol[] functionParameters = functionSignature.Parameters() ?? [];
+        CheckerType optionalParameterType = functionParameters.Length == 2
+            ? functionChecker.GetTypeOfParameter(functionParameters[1])
+            : throw new InvalidDataException("Annotated function signature lost its parameters.");
+        if (functionSignature.MinArgumentCount() != 1 ||
+            !ReferenceEquals(
+                functionChecker.GetTypeOfParameter(functionParameters[0]),
+                functionChecker.StringType) ||
+            (optionalParameterType.Flags() & TypeFlags.Union) == 0 ||
+            optionalParameterType.Types() is not { Length: 2 } optionalTypes ||
+            (!optionalTypes.Any(type => ReferenceEquals(type, functionChecker.UndefinedType!)) ||
+             !optionalTypes.Any(type => ReferenceEquals(type, functionChecker.NumberType))) ||
+            !ReferenceEquals(
+                functionChecker.GetReturnTypeOfSignature(functionSignature),
+                functionChecker.BooleanType) ||
+            (functionChecker.GetDiagnosticsForFile(functionFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Annotated function parameter and return types diverged from upstream.");
+        }
+
+        uint functionTypeCount = functionChecker.TypeCount;
+        uint functionSignatureCount = functionChecker.SignatureCount;
+        if (!ReferenceEquals(functionChecker.GetTypeOfSymbol(functionSymbol), functionType) ||
+            !ReferenceEquals(
+                functionChecker.GetSignaturesOfType(functionType, SignatureKind.Call)![0],
+                functionSignature) ||
+            !ReferenceEquals(
+                functionChecker.GetReturnTypeOfSignature(functionSignature),
+                functionChecker.BooleanType) ||
+            functionChecker.TypeCount != functionTypeCount ||
+            functionChecker.SignatureCount != functionSignatureCount)
+        {
+            throw new InvalidDataException(
+                "Repeated function symbol, signature, and return-type queries changed cache identity.");
+        }
+
+        // Interface: real declared type, member table, method signature, and cached member lookups.
+        SourceFile interfaceFile = ParseAndBind(
+            "interface I { value: string; tag?: string; method(a: number, b?: boolean): string; }");
+        Node interfaceDeclaration = SelectDeclaration(interfaceFile, NodeSelector.Interface);
+        Symbol interfaceSymbol = RequireSymbol(interfaceDeclaration, "I");
+        Checker interfaceChecker = NewChecker(Configs()[0], interfaceFile);
+        CheckerType declaredInterface = interfaceChecker.GetDeclaredTypeOfSymbol(interfaceSymbol);
+        Symbol[]? interfaceMembers = interfaceChecker.GetPropertiesOfType(declaredInterface);
+        if (declaredInterface.Kind() != TypeKind.Interface ||
+            interfaceMembers is not { Length: 3 } ||
+            interfaceMembers[0].Name() != "value" ||
+            interfaceMembers[1].Name() != "tag" ||
+            interfaceMembers[2].Name() != "method" ||
+            !ReferenceEquals(interfaceChecker.GetPropertyOfType(declaredInterface, "method"), interfaceMembers[2]) ||
+            !ReferenceEquals(interfaceChecker.GetDeclaredTypeOfSymbol(interfaceSymbol), declaredInterface))
+        {
+            throw new InvalidDataException(
+                "Interface declared type and member table did not preserve upstream identity and order.");
+        }
+
+        CheckerType valueType = interfaceChecker.GetTypeOfSymbol(interfaceMembers[0]);
+        CheckerType tagType = interfaceChecker.GetTypeOfSymbol(interfaceMembers[1]);
+        CheckerType methodType = interfaceChecker.GetTypeOfSymbol(interfaceMembers[2]);
+        Signature[]? methodSignatures = interfaceChecker.GetSignaturesOfType(methodType, SignatureKind.Call);
+        if (!ReferenceEquals(valueType, interfaceChecker.StringType) ||
+            (tagType.Flags() & TypeFlags.Union) == 0 ||
+            methodSignatures is not { Length: 1 } ||
+            (interfaceChecker.GetSignaturesOfType(declaredInterface, SignatureKind.Call)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Interface property and method member types did not resolve through structured members.");
+        }
+
+        Signature methodSignature = methodSignatures[0];
+        Symbol[] methodParameters = methodSignature.Parameters() ?? [];
+        CheckerType methodOptionalParameter = methodParameters.Length == 2
+            ? interfaceChecker.GetTypeOfParameter(methodParameters[1])
+            : throw new InvalidDataException("Interface method signature lost its parameters.");
+        if (methodSignature.MinArgumentCount() != 1 ||
+            !ReferenceEquals(
+                interfaceChecker.GetTypeOfParameter(methodParameters[0]),
+                interfaceChecker.NumberType) ||
+            (methodOptionalParameter.Flags() & TypeFlags.Union) == 0 ||
+            !ReferenceEquals(
+                interfaceChecker.GetReturnTypeOfSignature(methodSignature),
+                interfaceChecker.StringType) ||
+            (interfaceChecker.GetDiagnosticsForFile(interfaceFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Interface method parameter and return types diverged from upstream.");
+        }
+
+        uint interfaceTypeCount = interfaceChecker.TypeCount;
+        uint interfaceSignatureCount = interfaceChecker.SignatureCount;
+        if (!ReferenceEquals(interfaceChecker.GetTypeOfSymbol(interfaceMembers[2]), methodType) ||
+            !ReferenceEquals(
+                interfaceChecker.GetSignaturesOfType(methodType, SignatureKind.Call)![0],
+                methodSignature) ||
+            interfaceChecker.TypeCount != interfaceTypeCount ||
+            interfaceChecker.SignatureCount != interfaceSignatureCount)
+        {
+            throw new InvalidDataException(
+                "Repeated interface member and signature queries changed cache identity.");
+        }
+
+        // Callable interface: declared call signatures come from the shared signature declaration path.
+        SourceFile callableFile = ParseAndBind("interface C { (x: string): number; }");
+        Node callableDeclaration = SelectDeclaration(callableFile, NodeSelector.Interface);
+        Symbol callableSymbol = RequireSymbol(callableDeclaration, "C");
+        Checker callableChecker = NewChecker(Configs()[0], callableFile);
+        CheckerType callableType = callableChecker.GetDeclaredTypeOfSymbol(callableSymbol);
+        Signature[]? callableSignatures = callableChecker.GetSignaturesOfType(callableType, SignatureKind.Call);
+        if (callableSignatures is not { Length: 1 } ||
+            !ReferenceEquals(callableSignatures[0], callableChecker.GetSignaturesOfType(callableType, SignatureKind.Call)![0]) ||
+            callableSignatures[0].Parameters() is not { Length: 1 } callableParameters ||
+            !ReferenceEquals(callableChecker.GetTypeOfParameter(callableParameters[0]), callableChecker.StringType) ||
+            !ReferenceEquals(
+                callableChecker.GetReturnTypeOfSignature(callableSignatures[0]),
+                callableChecker.NumberType) ||
+            (callableChecker.GetDiagnosticsForFile(callableFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Callable interface signature did not resolve through declared call signatures.");
+        }
+
+        // Missing annotations in signatures share diagnostics and error caching with variable references.
+        SourceFile missingFile = ParseAndBind("function bad(a: Missing): void {}");
+        Node badDeclaration = SelectDeclaration(missingFile, NodeSelector.Function);
+        Symbol badSymbol = RequireSymbol(badDeclaration, "bad");
+        Checker missingChecker = NewChecker(Configs()[0], missingFile);
+        CheckerType badType = missingChecker.GetTypeOfSymbol(badSymbol);
+        Signature[]? badSignatures = missingChecker.GetSignaturesOfType(badType, SignatureKind.Call);
+        CheckerType missingParameterType = badSignatures is { Length: 1 } &&
+            badSignatures[0].Parameters() is { Length: 1 } badParameters
+                ? missingChecker.GetTypeOfParameter(badParameters[0])
+                : throw new InvalidDataException("Missing-type function signature lost its parameter.");
+        Diagnostic[] missingDiagnostics = missingChecker.GetDiagnosticsForFile(missingFile) ?? [];
+        if (missingParameterType.AsIntrinsicType().IntrinsicName() != "error" ||
+            missingParameterType.Alias() is null ||
+            missingDiagnostics.Length != 1 ||
+            missingDiagnostics[0].Code() != 2304)
+        {
+            throw new InvalidDataException(
+                "Missing signature annotation did not return the cached aliased error type and one diagnostic.");
+        }
+
+        // Return-type body inference remains outside this slice and must not cache partial state.
+        SourceFile inferredFile = ParseAndBind("function inferred() { return 1; }");
+        Node inferredDeclaration = SelectDeclaration(inferredFile, NodeSelector.Function);
+        Symbol inferredSymbol = RequireSymbol(inferredDeclaration, "inferred");
+        Checker inferredChecker = NewChecker(Configs()[0], inferredFile);
+        CheckerType inferredType = inferredChecker.GetTypeOfSymbol(inferredSymbol);
+        Signature[]? inferredSignatures = inferredChecker.GetSignaturesOfType(inferredType, SignatureKind.Call);
+        if (inferredSignatures is not { Length: 1 })
+        {
+            throw new InvalidDataException("Unannotated function did not produce a call signature.");
+        }
+
+        ExpectUnsupported(
+            () => inferredChecker.GetReturnTypeOfSignature(inferredSignatures[0]),
+            "getReturnTypeFromBody");
+        if (inferredSignatures[0].ResolvedReturnType is not null)
+        {
+            throw new InvalidDataException(
+                "Unsupported body return inference cached a resolved return type.");
+        }
+
+        return 7;
+    }
+
     private static string ResolveUpstreamInternal(string[] args)
     {
         string? explicitPath = null;
@@ -962,7 +1383,7 @@ internal static class Program
 
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -970,7 +1391,7 @@ internal static class Program
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
-            throw new TimeoutException("The Go oracle process exceeded 90 seconds.");
+            throw new TimeoutException("The Go oracle process exceeded 180 seconds.");
         }
 
         string stdout = await stdoutTask;

@@ -10,12 +10,17 @@ checks that unported paths fail explicitly.
 The corpus covers explicit type aliases (forward chains, exported and block
 local aliases, eager generic instantiations, self and mutual circularity),
 interfaces (non-generic declarations, eager generic references, and type
-argument diagnostics), simple identifier `typeof` queries, missing names, and
-diagnostic deduplication. Diagnostic code, category, UTF-8 byte range, key, and
-rendered English text are compared with the pinned Go checker. Warm-cache
+argument diagnostics), annotated function and method symbols, interface member
+tables, callable interfaces, overloaded function and method signatures,
+parameter and return types, simple identifier `typeof` queries, missing names,
+and diagnostic deduplication. Diagnostic code, category, UTF-8 byte range, key,
+and rendered English text are compared with the pinned Go checker. Warm-cache
 observations call the shared `GetTypeFromTypeNode` entry directly, so the
 verifier covers the integrated `Checker/TypeNodes`, `Checker/Symbols`, and
 `Checker/NameResolution` path over the canonical checker diagnostics collection.
+Additional direct checks verify cached function/interface type and signature
+identity, the reused `GetSignatureFromDeclaration` path, and explicit failure
+for return-type body inference without caching a partial signature result.
 
 Run it from the repository root:
 

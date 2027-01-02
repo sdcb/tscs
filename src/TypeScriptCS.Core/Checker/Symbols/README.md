@@ -24,6 +24,25 @@ checkers receive the canonical `Globals` table from `Checker.NewChecker` and
 `InitializeGlobals`; standalone verifiers seed that same table through the
 shared `MergeGlobalSymbol` path rather than a separate initializer.
 
+Function and method symbols follow `getTypeOfFuncClassEnumModule`: value links
+cache an anonymous object type, exported members are installed through the
+shared structured-type members, and call signatures come from
+`GetSignaturesOfSymbol` and `GetSignatureFromDeclaration`. Because anonymous
+member resolution is owned by `Checker/ObjectTypes`, function and method types
+install their structured members and signatures during creation while
+publishing the value link first, preserving upstream recursive `typeof`
+identity. Classes, enums, modules, shorthand ambient modules, and late-bound
+function export tables fail explicitly.
+
+Interfaces are inspected through the existing ObjectTypes member resolver and
+signature declaration path. Declared interface types expose ordered properties,
+method member types, optional members, call signatures, and parameter types
+without a parallel member implementation. `GetReturnTypeOfSignature` resolves
+explicit return annotations, instantiates target signatures, applies call-chain
+optionality, reports circular return annotations, and maintains resolution
+stack cleanup. Return-type body inference, composite signatures, constructors,
+accessors, and JavaScript full signatures fail explicitly.
+
 Diagnostics are accumulated through the shared `DiagnosticsCollection` and use
 the upstream node error ranges and deduplication. Covered paths include missing
 type names, circular type aliases, circular variable type annotations, and type
@@ -36,8 +55,8 @@ unknown symbol, or diagnostic collection here. Missing type names are interned
 as transient unresolved `TypeAlias` symbols exactly as upstream, and declared
 type/type-alias caches remain the only symbol-to-type state owned here.
 
-Inference without an annotation, accessors, import/export aliases, mapped and
-instantiated symbols, classes, interface heritage analysis, qualified and
+Inference without an annotation, accessors, import/export aliases, mapped
+symbols, classes, interface heritage analysis, qualified and
 namespace names, generic arity diagnostic formatting, omitted default type
 arguments, control-flow/narrowing, JSDoc, and specialized diagnostics remain in
 their owning checker slices. Encountering one of those paths throws

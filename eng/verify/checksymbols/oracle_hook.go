@@ -106,6 +106,25 @@ var symbolOracleConfigs = []symbolOracleConfig{
 	{"loose", false, false, false},
 }
 
+type symbolOracleShapeFixture struct {
+	key      string
+	source   string
+	selector string
+	kind     string
+}
+
+var symbolOracleShapeFixtures = []symbolOracleShapeFixture{
+	{"shape.function.annotated", "function add(a: string, b?: number): boolean { return true; }", "function", "function"},
+	{"shape.function.overloads", "function p(x: string): number; function p(x: number): string; function p(x: string | number): any { return x; }", "function", "function"},
+	{"shape.function.aliasTypes", "type S = string; function g(x: S): S { return x; }", "function", "function"},
+	{"shape.function.selfTypeQuery", "function selfRef(): typeof selfRef { return selfRef; }", "function", "function"},
+	{"shape.function.missingTypes", "function bad(a: Missing, b?: AlsoMissing): void {}", "function", "function"},
+	{"shape.interface.basic", "interface I { value: string; tag?: string; method(a: number, b?: boolean): string; }", "interface", "interface"},
+	{"shape.interface.callable", "interface C { (x: string): number; }", "interface", "interface"},
+	{"shape.interface.overloadedMethod", "interface O { m(x: string): number; m(x: number): string; }", "interface", "interface"},
+	{"shape.interface.memberTypeReference", "interface A { x: string; } interface B { a: A; }", "lastInterface", "interface"},
+}
+
 func initializeSymbolPrimitiveOracle(c *Checker) {
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -249,6 +268,10 @@ func selectSymbolOracleFixture(file *ast.SourceFile, selector string) *ast.Node 
 		return findSymbolOracleNode(file.AsNode(), ast.KindPropertySignature)
 	case "interface":
 		return findSymbolOracleNode(file.AsNode(), ast.KindInterfaceDeclaration)
+	case "lastInterface":
+		return findLastSymbolOracleNode(file.AsNode(), ast.KindInterfaceDeclaration)
+	case "function":
+		return findSymbolOracleNode(file.AsNode(), ast.KindFunctionDeclaration)
 	default:
 		panic("unknown symbol oracle selector: " + selector)
 	}
@@ -320,6 +343,21 @@ func RunTSCSCheckSymbolsOracle() []string {
 			emit(item+".key", diagnostic.MessageKey())
 			emit(item+".text", diagnostic.String())
 		}
+	}
+	emitSignature := func(prefix string, c *Checker, sig *Signature) {
+		emit(prefix+".id", uint32(sig.Id()))
+		emit(prefix+".flags", uint32(sig.Flags()))
+		emit(prefix+".minArgCount", sig.MinArgumentCount())
+		parameters := sig.Parameters()
+		emit(prefix+".paramCount", len(parameters))
+		for index, parameter := range parameters {
+			parameterPrefix := fmt.Sprintf("%s.param.%d", prefix, index)
+			emit(parameterPrefix+".name", parameter.Name())
+			emit(parameterPrefix+".flags", uint32(parameter.Flags()))
+			emit(parameterPrefix+".checkFlags", uint32(parameter.CheckFlags()))
+			emitType(parameterPrefix+".type", c.getTypeOfParameter(parameter))
+		}
+		emitType(prefix+".return", c.GetReturnTypeOfSignature(sig))
 	}
 
 	for _, fixture := range symbolOracleFixtures {
@@ -397,6 +435,92 @@ func RunTSCSCheckSymbolsOracle() []string {
 			presetResult := preset.GetTypeOfSymbol(symbol)
 			emit(prefix+".preset.identity", presetResult == preset.unknownType)
 			emit(prefix+".preset.countDelta", preset.TypeCount-presetCount)
+		}
+	}
+
+	for _, shape := range symbolOracleShapeFixtures {
+		file := parseAndBindSymbolOracleSource(shape.source)
+		declaration := selectSymbolOracleFixture(file, shape.selector)
+		symbol := declaration.Symbol()
+		if symbol == nil {
+			panic("symbol oracle shape declaration has no symbol: " + shape.key)
+		}
+
+		for _, config := range symbolOracleConfigs {
+			prefix := shape.key + "." + config.suffix
+			c := newSymbolOracleChecker(config, file)
+			emit(prefix+".baseTypeCount", c.TypeCount)
+			switch shape.kind {
+			case "function":
+				first := c.GetTypeOfSymbol(symbol)
+				emit(prefix+".getType.typeCount", c.TypeCount)
+				signatures := c.GetSignaturesOfType(first, SignatureKindCall)
+				emitType(prefix+".type", first)
+				emit(prefix+".signaturesNull", signatures == nil)
+				emit(prefix+".signatureCount", len(signatures))
+				emit(prefix+".typeCount", c.TypeCount)
+				emit(prefix+".signatureCountTotal", c.SignatureCount)
+				for index, signature := range signatures {
+					emitSignature(fmt.Sprintf("%s.signature.%d", prefix, index), c, signature)
+				}
+				second := c.GetTypeOfSymbol(symbol)
+				emit(prefix+".repeat.identity", second == first)
+				secondSignatures := c.GetSignaturesOfType(second, SignatureKindCall)
+				signatureIdentity := len(secondSignatures) == len(signatures)
+				if signatureIdentity && len(signatures) != 0 {
+					signatureIdentity = secondSignatures[0] == signatures[0]
+				}
+				emit(prefix+".repeat.signatureIdentity", signatureIdentity)
+				emit(prefix+".repeat.typeCount", c.TypeCount)
+				emit(prefix+".repeat.signatureCountTotal", c.SignatureCount)
+				links := c.valueSymbolLinks.Get(symbol)
+				emit(prefix+".link.identity", links.resolvedType == first)
+				emitDiagnostics(prefix+".diag", c, file)
+			case "interface":
+				declared := c.GetDeclaredTypeOfSymbol(symbol)
+				emit(prefix+".declaredTypeCount", c.TypeCount)
+				properties := c.GetPropertiesOfType(declared)
+				emitType(prefix+".type", declared)
+				emit(prefix+".propertiesNull", properties == nil)
+				emit(prefix+".propertyCount", len(properties))
+				for index, property := range properties {
+					propertyPrefix := fmt.Sprintf("%s.property.%d", prefix, index)
+					emit(propertyPrefix+".name", property.Name())
+					emit(propertyPrefix+".flags", uint32(property.Flags()))
+					emit(propertyPrefix+".checkFlags", uint32(property.CheckFlags()))
+					propertyType := c.GetTypeOfSymbol(property)
+					isMethod := property.Flags()&ast.SymbolFlagsMethod != 0
+					if isMethod {
+						memberSignatures := c.GetSignaturesOfType(propertyType, SignatureKindCall)
+						emitType(propertyPrefix+".type", propertyType)
+						emit(propertyPrefix+".signaturesNull", memberSignatures == nil)
+						emit(propertyPrefix+".signatureCount", len(memberSignatures))
+						for signatureIndex, signature := range memberSignatures {
+							emitSignature(fmt.Sprintf("%s.signature.%d", propertyPrefix, signatureIndex), c, signature)
+						}
+					} else {
+						emitType(propertyPrefix+".type", propertyType)
+					}
+				}
+				callSignatures := c.GetSignaturesOfType(declared, SignatureKindCall)
+				emit(prefix+".callSignaturesNull", callSignatures == nil)
+				emit(prefix+".callSignatureCount", len(callSignatures))
+				for index, signature := range callSignatures {
+					emitSignature(fmt.Sprintf("%s.callSignature.%d", prefix, index), c, signature)
+				}
+				emit(prefix+".repeat.declaredIdentity", c.GetDeclaredTypeOfSymbol(symbol) == declared)
+				if len(properties) != 0 {
+					byName := c.GetPropertyOfType(declared, properties[0].Name())
+					emit(prefix+".repeat.propertyIdentity", byName == properties[0])
+				} else {
+					emit(prefix+".repeat.propertyIdentity", false)
+				}
+				emit(prefix+".typeCount", c.TypeCount)
+				emit(prefix+".signatureCountTotal", c.SignatureCount)
+				emitDiagnostics(prefix+".diag", c, file)
+			default:
+				panic("unknown symbol oracle shape kind: " + shape.kind)
+			}
 		}
 	}
 
