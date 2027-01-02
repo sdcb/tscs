@@ -1,0 +1,553 @@
+{
+  "schemaVersion": 1,
+  "kind": "tscs-module-check-comparison",
+  "upstream": {
+    "version": "7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+  },
+  "measurement": {
+    "scope": "module-declaration-nodes-only",
+    "fullProgram": true,
+    "programComplete": false,
+    "perNodeIsolatedDiagnostics": true,
+    "comparisonPerformed": true,
+    "positionUnit": "utf8-byte-offset",
+    "textRange": "half-open",
+    "nodeKinds": [
+      "ImportDeclaration",
+      "JSImportDeclaration",
+      "ExportDeclaration",
+      "ExportAssignment"
+    ],
+    "outcomes": [
+      "matched",
+      "mismatch",
+      "unsupported",
+      "unexpected_error"
+    ]
+  },
+  "corpora": [
+    {
+      "label": "vue",
+      "configSha256": "c5a7fc52ed207d85555e614d6799ed62abf1d9a677fd2106bb6f72fd0c8c25b4",
+      "programFileCount": 307,
+      "nodeCount": 1299,
+      "outcomes": {
+        "total": 1299,
+        "matched": 1023,
+        "mismatch": 174,
+        "unsupported": 102,
+        "unexpectedError": 0
+      },
+      "byKind": [
+        {
+          "kind": "ImportDeclaration",
+          "total": 1023,
+          "matched": 857,
+          "mismatch": 165,
+          "unsupported": 1,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "JSImportDeclaration",
+          "total": 0,
+          "matched": 0,
+          "mismatch": 0,
+          "unsupported": 0,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "ExportDeclaration",
+          "total": 226,
+          "matched": 166,
+          "mismatch": 9,
+          "unsupported": 51,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "ExportAssignment",
+          "total": 50,
+          "matched": 0,
+          "mismatch": 0,
+          "unsupported": 50,
+          "unexpectedError": 0
+        }
+      ],
+      "byMethod": [
+        {
+          "method": "CheckImportDeclaration",
+          "total": 1023,
+          "matched": 857,
+          "mismatch": 165,
+          "unsupported": 1,
+          "unexpectedError": 0
+        },
+        {
+          "method": "CheckExportDeclaration",
+          "total": 226,
+          "matched": 166,
+          "mismatch": 9,
+          "unsupported": 51,
+          "unexpectedError": 0
+        },
+        {
+          "method": "CheckExportAssignment",
+          "total": 50,
+          "matched": 0,
+          "mismatch": 0,
+          "unsupported": 50,
+          "unexpectedError": 0
+        }
+      ],
+      "firstBlocker": {
+        "ordinal": 874,
+        "file": "\u003cROOT\u003e/node_modules/@types/node/web-globals/abortcontroller.d.ts",
+        "pos": 10,
+        "end": 77,
+        "kindName": "ImportDeclaration",
+        "entryPoint": "CheckImportDeclaration",
+        "outcome": "mismatch",
+        "classification": "diagnostic_mismatch",
+        "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2591]"
+      },
+      "firstUnsupported": {
+        "ordinal": 888,
+        "file": "\u003cROOT\u003e/node_modules/undici-types/readable.d.ts",
+        "pos": 73,
+        "end": 102,
+        "kindName": "ExportAssignment",
+        "entryPoint": "CheckExportAssignment",
+        "outcome": "unsupported",
+        "classification": "unsupported",
+        "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeOfFuncClassEnumModule",
+        "sourceFile": "Checker.Symbols.cs",
+        "line": 164,
+        "message": "getTypeOfFuncClassEnumModule(class) is outside the Checker/Symbols slice."
+      },
+      "firstMismatch": {
+        "ordinal": 874,
+        "file": "\u003cROOT\u003e/node_modules/@types/node/web-globals/abortcontroller.d.ts",
+        "pos": 10,
+        "end": 77,
+        "kindName": "ImportDeclaration",
+        "entryPoint": "CheckImportDeclaration",
+        "outcome": "mismatch",
+        "classification": "diagnostic_mismatch",
+        "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2591]"
+      },
+      "blockers": [
+        {
+          "outcome": "mismatch",
+          "classification": "diagnostic_mismatch",
+          "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2591]",
+          "count": 161,
+          "sampleOrdinal": 874,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/web-globals/abortcontroller.d.ts",
+          "samplePos": 10,
+          "sampleEnd": 77
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveExternalModuleName",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 1025,
+          "message": "alias resolution for ambient modules is outside the Checker/AliasResolution slice.",
+          "count": 53,
+          "sampleOrdinal": 1082,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/assert.d.ts",
+          "samplePos": 42984,
+          "sampleEnd": 43005
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeOfFuncClassEnumModule",
+          "sourceFile": "Checker.Symbols.cs",
+          "line": 159,
+          "message": "getTypeOfFuncClassEnumModule(module) is outside the Checker/Symbols slice.",
+          "count": 26,
+          "sampleOrdinal": 899,
+          "sampleFile": "\u003cROOT\u003e/node_modules/undici-types/connector.d.ts",
+          "samplePos": 127,
+          "sampleEnd": 158
+        },
+        {
+          "outcome": "mismatch",
+          "classification": "diagnostic_mismatch",
+          "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2307]",
+          "count": 13,
+          "sampleOrdinal": 1080,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/assert.d.ts",
+          "samplePos": 42858,
+          "sampleEnd": 42885
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeOfFuncClassEnumModule",
+          "sourceFile": "Checker.Symbols.cs",
+          "line": 164,
+          "message": "getTypeOfFuncClassEnumModule(class) is outside the Checker/Symbols slice.",
+          "count": 6,
+          "sampleOrdinal": 888,
+          "sampleFile": "\u003cROOT\u003e/node_modules/undici-types/readable.d.ts",
+          "samplePos": 73,
+          "sampleEnd": 102
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetSymbolOfPartOfRightHandSideOfImportEquals",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 382,
+          "message": "import-equals entity-name target resolution is outside the Checker/AliasResolution slice.",
+          "count": 5,
+          "sampleOrdinal": 1076,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/web-globals/timers.d.ts",
+          "samplePos": 704,
+          "sampleEnd": 738
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+          "sourceFile": "LiteralExpressions.cs",
+          "line": 179,
+          "message": "Expression kind 'PropertyAccessExpression' is outside Checker/Expressions primitive slice.",
+          "count": 4,
+          "sampleOrdinal": 1187,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/path/posix.d.ts",
+          "samplePos": 74,
+          "sampleEnd": 99
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetCannotFindNameDiagnosticForName",
+          "sourceFile": "Checker.NameResolution.cs",
+          "line": 260,
+          "message": "specialized missing-name hint diagnostics is outside the Checker/Symbols slice.",
+          "count": 3,
+          "sampleOrdinal": 1089,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/buffer.d.ts",
+          "samplePos": 2903,
+          "sampleEnd": 2972
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveEntityName",
+          "sourceFile": "Checker.Symbols.Names.cs",
+          "line": 62,
+          "message": "qualified entity-name resolution is outside the Checker/Symbols slice.",
+          "count": 3,
+          "sampleOrdinal": 1101,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/cluster.d.ts",
+          "samplePos": 19405,
+          "sampleEnd": 19427
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeFromTypeNodeWorker",
+          "sourceFile": "TypeNodes.cs",
+          "line": 115,
+          "message": "Type node kind 'KindImportType' is not supported by the Checker/TypeNodes slice.",
+          "count": 1,
+          "sampleOrdinal": 1106,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/constants.d.ts",
+          "samplePos": 359,
+          "sampleEnd": 383
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveESModuleSymbol",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 1108,
+          "message": "namespace-import synthetic/default module wrappers are outside the Checker/AliasResolution slice.",
+          "count": 1,
+          "sampleOrdinal": 1062,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/web-globals/fetch.d.ts",
+          "samplePos": 10,
+          "sampleEnd": 51
+        }
+      ]
+    },
+    {
+      "label": "hono",
+      "configSha256": "763e640bba81e83d1f3e4fd413e472f66d16f7e49e014f9c5691f76f24066bb5",
+      "programFileCount": 331,
+      "nodeCount": 945,
+      "outcomes": {
+        "total": 945,
+        "matched": 692,
+        "mismatch": 142,
+        "unsupported": 111,
+        "unexpectedError": 0
+      },
+      "byKind": [
+        {
+          "kind": "ImportDeclaration",
+          "total": 728,
+          "matched": 582,
+          "mismatch": 138,
+          "unsupported": 8,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "JSImportDeclaration",
+          "total": 0,
+          "matched": 0,
+          "mismatch": 0,
+          "unsupported": 0,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "ExportDeclaration",
+          "total": 165,
+          "matched": 109,
+          "mismatch": 4,
+          "unsupported": 52,
+          "unexpectedError": 0
+        },
+        {
+          "kind": "ExportAssignment",
+          "total": 52,
+          "matched": 1,
+          "mismatch": 0,
+          "unsupported": 51,
+          "unexpectedError": 0
+        }
+      ],
+      "byMethod": [
+        {
+          "method": "CheckImportDeclaration",
+          "total": 728,
+          "matched": 582,
+          "mismatch": 138,
+          "unsupported": 8,
+          "unexpectedError": 0
+        },
+        {
+          "method": "CheckExportDeclaration",
+          "total": 165,
+          "matched": 109,
+          "mismatch": 4,
+          "unsupported": 52,
+          "unexpectedError": 0
+        },
+        {
+          "method": "CheckExportAssignment",
+          "total": 52,
+          "matched": 1,
+          "mismatch": 0,
+          "unsupported": 51,
+          "unexpectedError": 0
+        }
+      ],
+      "firstBlocker": {
+        "ordinal": 230,
+        "file": "\u003cROOT\u003e/src/jsx/index.ts",
+        "pos": 1441,
+        "end": 2062,
+        "kindName": "ExportAssignment",
+        "entryPoint": "CheckExportAssignment",
+        "outcome": "unsupported",
+        "classification": "unsupported",
+        "sourceMethod": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+        "sourceFile": "LiteralExpressions.cs",
+        "line": 179,
+        "message": "Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice."
+      },
+      "firstUnsupported": {
+        "ordinal": 230,
+        "file": "\u003cROOT\u003e/src/jsx/index.ts",
+        "pos": 1441,
+        "end": 2062,
+        "kindName": "ExportAssignment",
+        "entryPoint": "CheckExportAssignment",
+        "outcome": "unsupported",
+        "classification": "unsupported",
+        "sourceMethod": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+        "sourceFile": "LiteralExpressions.cs",
+        "line": 179,
+        "message": "Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice."
+      },
+      "firstMismatch": {
+        "ordinal": 412,
+        "file": "\u003cROOT\u003e/src/middleware/context-storage/index.ts",
+        "pos": 0,
+        "end": 117,
+        "kindName": "ImportDeclaration",
+        "entryPoint": "CheckImportDeclaration",
+        "outcome": "mismatch",
+        "classification": "diagnostic_mismatch",
+        "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2591]"
+      },
+      "blockers": [
+        {
+          "outcome": "mismatch",
+          "classification": "diagnostic_mismatch",
+          "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2591]",
+          "count": 138,
+          "sampleOrdinal": 412,
+          "sampleFile": "\u003cROOT\u003e/src/middleware/context-storage/index.ts",
+          "samplePos": 0,
+          "sampleEnd": 117
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveExternalModuleName",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 1025,
+          "message": "alias resolution for ambient modules is outside the Checker/AliasResolution slice.",
+          "count": 66,
+          "sampleOrdinal": 744,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/assert.d.ts",
+          "samplePos": 46640,
+          "sampleEnd": 46661
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeOfFuncClassEnumModule",
+          "sourceFile": "Checker.Symbols.cs",
+          "line": 159,
+          "message": "getTypeOfFuncClassEnumModule(module) is outside the Checker/Symbols slice.",
+          "count": 25,
+          "sampleOrdinal": 576,
+          "sampleFile": "\u003cROOT\u003e/node_modules/undici-types/connector.d.ts",
+          "samplePos": 127,
+          "sampleEnd": 158
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeOfFuncClassEnumModule",
+          "sourceFile": "Checker.Symbols.cs",
+          "line": 164,
+          "message": "getTypeOfFuncClassEnumModule(class) is outside the Checker/Symbols slice.",
+          "count": 5,
+          "sampleOrdinal": 565,
+          "sampleFile": "\u003cROOT\u003e/node_modules/undici-types/readable.d.ts",
+          "samplePos": 73,
+          "sampleEnd": 102
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+          "sourceFile": "LiteralExpressions.cs",
+          "line": 179,
+          "message": "Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice.",
+          "count": 4,
+          "sampleOrdinal": 230,
+          "sampleFile": "\u003cROOT\u003e/src/jsx/index.ts",
+          "samplePos": 1441,
+          "sampleEnd": 2062
+        },
+        {
+          "outcome": "mismatch",
+          "classification": "diagnostic_mismatch",
+          "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2307]",
+          "count": 3,
+          "sampleOrdinal": 742,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/assert.d.ts",
+          "samplePos": 46514,
+          "sampleEnd": 46541
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetCannotFindNameDiagnosticForName",
+          "sourceFile": "Checker.NameResolution.cs",
+          "line": 260,
+          "message": "specialized missing-name hint diagnostics is outside the Checker/Symbols slice.",
+          "count": 3,
+          "sampleOrdinal": 752,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/buffer.d.ts",
+          "samplePos": 5331,
+          "sampleEnd": 5400
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetSymbolOfPartOfRightHandSideOfImportEquals",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 382,
+          "message": "import-equals entity-name target resolution is outside the Checker/AliasResolution slice.",
+          "count": 3,
+          "sampleOrdinal": 898,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/timers.d.ts",
+          "samplePos": 9158,
+          "sampleEnd": 9196
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveEntityName",
+          "sourceFile": "Checker.Symbols.Names.cs",
+          "line": 62,
+          "message": "qualified entity-name resolution is outside the Checker/Symbols slice.",
+          "count": 2,
+          "sampleOrdinal": 846,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/path.d.ts",
+          "samplePos": 8032,
+          "sampleEnd": 8051
+        },
+        {
+          "outcome": "mismatch",
+          "classification": "diagnostic_mismatch",
+          "difference": "diagnosticCount: go=0 csharp=1; goCodes=[]; csharpCodes=[2303]",
+          "count": 1,
+          "sampleOrdinal": 919,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/util.d.ts",
+          "samplePos": 52243,
+          "sampleEnd": 52265
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+          "sourceFile": "LiteralExpressions.cs",
+          "line": 179,
+          "message": "Expression kind 'PropertyAccessExpression' is outside Checker/Expressions primitive slice.",
+          "count": 1,
+          "sampleOrdinal": 769,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/console.d.ts",
+          "samplePos": 21330,
+          "sampleEnd": 21363
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.GetTypeFromTypeNodeWorker",
+          "sourceFile": "TypeNodes.cs",
+          "line": 115,
+          "message": "Type node kind 'KindImportType' is not supported by the Checker/TypeNodes slice.",
+          "count": 1,
+          "sampleOrdinal": 770,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/constants.d.ts",
+          "samplePos": 683,
+          "sampleEnd": 707
+        },
+        {
+          "outcome": "unsupported",
+          "classification": "unsupported",
+          "sourceMethod": "TypeScriptCS.Checker.Checker.ResolveESModuleSymbol",
+          "sourceFile": "Checker.AliasResolution.cs",
+          "line": 1108,
+          "message": "namespace-import synthetic/default module wrappers are outside the Checker/AliasResolution slice.",
+          "count": 1,
+          "sampleOrdinal": 736,
+          "sampleFile": "\u003cROOT\u003e/node_modules/@types/node/web-globals/fetch.d.ts",
+          "samplePos": 10,
+          "sampleEnd": 51
+        }
+      ]
+    }
+  ]
+}
