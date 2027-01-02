@@ -131,11 +131,13 @@ internal static class Program
                 CompareSnapshots(csharpSnapshots, goSnapshots);
 
                 int boundaryChecks = VerifyExplicitBoundaries(fixtureContainer);
+                int deferredChecks = VerifyDeferredNewExpressionEntry(fixtureContainer);
                 Console.WriteLine(
                     $"PASS checknew: {cases.Length.ToString(CultureInfo.InvariantCulture)} " +
                     $"real-program Go differential cases " +
                     $"({csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations), " +
-                    $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} explicit unsupported boundaries.");
+                    $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} explicit unsupported boundaries, " +
+                    $"{deferredChecks.ToString(CultureInfo.InvariantCulture)} deferred-entry check.");
                 return 0;
             }
             finally
@@ -429,8 +431,8 @@ internal static class Program
         }
 
         Node target = expressions[request.Occurrence];
-        CheckerType firstType = checker.CheckNewExpression(target, CheckMode.Normal);
-        CheckerType secondType = checker.CheckNewExpression(target, CheckMode.Normal);
+        CheckerType firstType = checker.CheckExpression(target);
+        CheckerType secondType = checker.CheckExpression(target);
         Signature resolved = checker.GetResolvedNewExpressionSignature(target, null, CheckMode.Normal);
         Signature resolvedAgain = checker.GetResolvedNewExpressionSignature(target, null, CheckMode.Normal);
         Signature? cached = checker.SignatureLinks.TryGet(target)?.ResolvedSignature;
@@ -580,6 +582,45 @@ internal static class Program
         }
 
         return verified;
+    }
+
+    private static int VerifyDeferredNewExpressionEntry(string fixtureContainer)
+    {
+        string projectRoot = CreateFixture(
+            Path.Combine(fixtureContainer, "deferred-new-expression"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = StrictConfig,
+                ["src/main.ts"] =
+                    "declare const Ctor: new (x: number) => string;\nnew Ctor(\"bad\");\n",
+            });
+        var request = new OracleRequest(
+            "deferred-new-expression",
+            "tsconfig.json",
+            projectRoot.Replace('\\', '/'),
+            0);
+        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        SourceFile file = program.SourceFiles().Single();
+        Node[] expressions = CollectNewExpressions(file.AsNode());
+        if (expressions.Length != 1)
+        {
+            throw new InvalidDataException(
+                $"Deferred-entry fixture expected one new expression, got {expressions.Length.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        _ = checker.CheckExpression(expressions[0]);
+        int beforeSourceCheck = checker.Diagnostics.GetDiagnosticsForFile(file)?.Length ?? 0;
+        checker.CheckSourceFile(file, checkUnused: false);
+        int afterSourceCheck = checker.Diagnostics.GetDiagnosticsForFile(file)?.Length ?? 0;
+        if (beforeSourceCheck == 0 || beforeSourceCheck != afterSourceCheck)
+        {
+            throw new InvalidDataException(
+                $"Deferred new-expression source check changed diagnostic count from " +
+                $"{beforeSourceCheck.ToString(CultureInfo.InvariantCulture)} to " +
+                $"{afterSourceCheck.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        return 1;
     }
 
     private static (CheckerProgram Program, CheckerApi Checker) LoadProgram(OracleRequest request)

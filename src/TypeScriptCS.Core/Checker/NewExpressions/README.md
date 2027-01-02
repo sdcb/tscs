@@ -44,10 +44,14 @@ arguments, non-array rest applicability, mixed union signature merging, JS
 require/await hints, contextual function-argument signature comparison,
 import-origin recovery, and deprecated-call suggestions.
 
-`Checker/Expressions` is intentionally unchanged in this slice. A later
-expression-dispatch slice can route `Kind.NewExpression` to:
+`Checker/Expressions` routes `Kind.NewExpression` to the production entry in
+the same worker position and with the same check mode as Go:
 
 ```csharp
 case Kind.NewExpression:
     return CheckNewExpression(node, checkMode);
 ```
+
+`Checker/SourceChecking` also handles deferred `NewExpression` nodes through
+`ResolveUntypedNewCall`, matching the upstream deferred-node path after overload
+resolution fails and queues a new expression for argument rechecking.

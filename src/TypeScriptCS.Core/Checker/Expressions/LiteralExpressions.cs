@@ -12,7 +12,9 @@
 // wired the worker's FunctionExpression/ArrowFunction cases to
 // Checker/FunctionExpressions, and dispatched PropertyAccessExpression and
 // ElementAccessExpression through the shared Checker/PropertyAccess entries with
-// the same worker order, check mode, and write-only flag as Go.
+// the same worker order, check mode, and write-only flag as Go. Also dispatches
+// NewExpression through Checker/NewExpressions with the same worker order and
+// check mode as Go.
 // Tracing, generic-call instantiation, non-const assertions, and diagnostics outside the
 // expression slice remain in their owning slices and fail explicitly when reached.
 
@@ -183,6 +185,8 @@ internal partial class Checker
                 return CheckBinaryExpression(node, checkMode);
             case Kind.CallExpression:
                 return CheckCallExpression(node, checkMode);
+            case Kind.NewExpression:
+                return CheckNewExpression(node, checkMode);
             case Kind.FunctionExpression:
             case Kind.ArrowFunction:
                 return CheckFunctionExpressionOrObjectLiteralMethod(node, checkMode);

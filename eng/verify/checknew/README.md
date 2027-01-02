@@ -4,7 +4,9 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`). This verifier references the real
 `TypeScriptCS.Core` project and exercises
 `src/TypeScriptCS.Core/Checker/NewExpressions` through parsed, bound, and
-checked `NewExpression` nodes.
+checked `NewExpression` nodes. The C# snapshots enter through the production
+`Checker.CheckExpression` dispatch and also verify the deferred source-check
+entry for failed new expressions.
 
 The Go oracle runs the pinned upstream compiler through temporary read-only
 overlay hooks in `.reference/TypeScript/tsc/internal`. Both sides load a real

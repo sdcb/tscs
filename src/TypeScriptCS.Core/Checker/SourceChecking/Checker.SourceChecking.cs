@@ -26,9 +26,10 @@
 // Checker/Functions and Checker/InterfaceChecking slices. Import declarations,
 // export declarations, export assignments, and external-module export checks
 // delegate to the landed Checker/ModuleChecking and Checker/ExportChecking
-// implementations. Deferred call expressions recheck their arguments through
-// ResolveUntypedCall at the upstream position, and deferred function expressions
-// and arrow functions delegate to Checker/FunctionExpressions. Return statements
+// implementations. Deferred call expressions and new expressions recheck their
+// arguments through the shared untyped-call path at the upstream position, and
+// deferred function expressions and arrow functions delegate to
+// Checker/FunctionExpressions. Return statements
 // in those block bodies use the shared return-expression checking path. Unported
 // statements, source-file ambient grammar, other deferred-node families, unused
 // checking, and reachability analysis fail explicitly.
@@ -371,7 +372,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Ports <c>checkDeferredNodes</c> with the supported type-parameter and call-expression paths.</summary>
+    /// <summary>Ports <c>checkDeferredNodes</c> with the supported type-parameter, call-expression, and new-expression paths.</summary>
     private void CheckDeferredNodes(SourceFile sourceFile)
     {
         SourceFileLinks links = GetSourceFileLinks(sourceFile);
@@ -403,6 +404,10 @@ internal partial class Checker
 
                 case Kind.CallExpression:
                     _ = ResolveUntypedCall(node);
+                    return;
+
+                case Kind.NewExpression:
+                    _ = ResolveUntypedNewCall(node);
                     return;
 
                 case Kind.FunctionExpression:
