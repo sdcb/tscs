@@ -16,6 +16,13 @@ distributed type-parameter identity, and non-distributed conditional identity.
 It reuses the mainline type hierarchy, `TypeMapper`, union and relation
 pipelines, type-parameter state, AST links, and literal/tuple helpers.
 
+`Checker.TypeNodes` routes `Kind.ConditionalType` and `Kind.InferType` nodes
+into this slice. `InstantiateTypeWorker` dispatches `TypeFlags.Conditional`
+types to `GetConditionalTypeInstantiation` with
+`CombineTypeMappers(type.AsConditionalType().Mapper, mapper)`,
+`forConstraint: false`, and the forwarded alias, matching Go's
+`instantiateTypeWorker` branch.
+
 The implementation keeps the upstream order of instantiation and cache writes.
 In particular, a non-distributive generic conditional seeds its root cache with
 the declared type, while a distributive conditional leaves the identity entry
@@ -25,27 +32,19 @@ type. True, false, and inferred-true branches are stored only on the
 
 ## Integration gaps outside this slice
 
-- `Checker.TypeNodes` does not dispatch `Kind.ConditionalType` or
-  `Kind.InferType` yet. Callers in this directory use
-  `GetTypeFromConditionalTypeNode` directly; the future TypeNodes change should
-  route those two kinds to `GetTypeFromConditionalTypeNode` and
-  `GetTypeFromInferTypeNode`.
 - Evaluating a conditional with `infer` requires the inference context,
   constraint inference, and inference mapper owned by the inference slice. This
   slice exposes `GetInferTypeParameters`, `GetTypeFromInferTypeNode`, and the
   lazy inferred-branch accessor, and fails with `NotSupportedException` when
   evaluation reaches the missing inference context.
-- `InstantiateTypeWorker` still has a placeholder throw for conditional types.
-  Direct calls to `GetConditionalTypeInstantiation` and child instantiation in
-  this slice route through the implemented conditional path; general
-  instantiation of unions or object types containing conditional constituents
-  needs the TypeNodes/instantiation integration change.
-- Conditional flow constraints under mapped types explicitly fail in the
-  existing TypeNodes slice. Context-sensitive arrow/function-expression outer
-  type parameters require the signature slice and also fail explicitly.
-- The 1000-step aliased tail-recursion guard is translated, but recursive type
-  alias references cannot currently reach conditional resolution because the
-  TypeNodes type-reference path still lacks conditional dispatch.
+- The 1000-step aliased tail-recursion guard is translated and reachable through
+  the wired type-reference and instantiation paths; recursive aliases that
+  require unsupported inference or relation branches remain bounded by those
+  slices' explicit gaps.
+- Context-sensitive arrow/function-expression outer type parameters require the
+  signature slice and fail explicitly. Resolving a conditional nested in a
+  mapped type is covered differentially against Go for the supported
+  conditional-flow constraint path.
 - The existing relation slice lacks the complete Go type-parameter constraint
   shortcut. Conditional evaluation that only needs union/primitive relation
   results is complete here; forced restrictive relation between free type

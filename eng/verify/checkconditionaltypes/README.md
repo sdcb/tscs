@@ -25,6 +25,11 @@ following observable behavior line by line:
   `unknown`, including constraint instantiations;
 - non-distributive tuple conditionals, root cache seeding, identity-mapper
   behavior, and non-distributed conditional identity;
+- direct `InstantiateTypeWithAlias` and `InstantiateTypeWorker` dispatch with
+  and without explicit aliases, including distributed unions, deferred
+  conditionals, multi-parameter aliases, and non-distributive tuples;
+- resolution of a conditional nested in a mapped type through the shared
+  TypeNodes and conditional-type paths;
 - immediately nested false branches, nested `any` chains, mapped branch
   parameters, parenthesized nested conditionals, and outer parameters from
   aliases, functions, interfaces, methods, and nested conditionals;
@@ -32,14 +37,13 @@ following observable behavior line by line:
 - type counts for conditional construction and instantiation where the
   participating cross-slice helpers allocate identically in both engines.
 
-Explicit-gap checks confirm that inference-context evaluation and mapped-type
-conditional flow constraints fail with their documented `NotSupportedException`
-instead of fabricating results. Tuple-relation fixtures omit only allocation
-counts because the existing Relations slice does not materialize tuple base
-members identically; type shape, flags, roots, caches, branch identity, and
-branch results remain differential. Free type-parameter restrictive relation is
-not part of this slice because the existing Relater lacks the upstream
-type-parameter constraint shortcut.
+The explicit-gap check confirms that inference-context evaluation fails with
+its documented `NotSupportedException` instead of fabricating results. Tuple-
+relation fixtures omit only allocation counts because the existing Relations
+slice does not materialize tuple base members identically; type shape, flags,
+roots, caches, branch identity, and branch results remain differential. Free
+type-parameter restrictive relation is not part of this slice because the
+existing Relater lacks the upstream type-parameter constraint shortcut.
 
 Run from the repository root:
 
@@ -53,5 +57,5 @@ The repository runner selects the cached Go 1.27.4 toolchain with
 `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`. A direct
 invocation of the built DLL accepts `--upstream <tsc/internal>` and uses
 `TSCS_GO1274` when set. A successful run reports `PASS checker conditional
-types` with 658 differential observations across 52 real-source cases and two
-explicit-gap checks.
+types` with 808 differential observations across 60 real-source cases and one
+explicit-gap check.

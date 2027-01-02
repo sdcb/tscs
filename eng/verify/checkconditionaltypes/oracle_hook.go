@@ -30,6 +30,7 @@ type conditionalOracleRequest struct {
 	Operation     string   `json:"operation"`
 	Targets       []string `json:"targets"`
 	ForConstraint bool     `json:"forConstraint"`
+	WithAlias     bool     `json:"withAlias"`
 }
 
 func conditionalOracleNewChecker(file *ast.SourceFile) *Checker {
@@ -493,6 +494,53 @@ func conditionalOracleExecuteInstantiate(c *Checker, node *ast.Node, req conditi
 	conditionalOracleEmitBranches(c, first, lines, skipAllocation)
 }
 
+func conditionalOracleBuildAlias(file *ast.SourceFile, arguments []*Type, withAlias bool) *TypeAlias {
+	if !withAlias {
+		return nil
+	}
+	declaration := conditionalOracleFindFirst(file.AsNode(), ast.KindTypeAliasDeclaration)
+	aliasArguments := make([]*Type, len(arguments))
+	copy(aliasArguments, arguments)
+	return &TypeAlias{symbol: declaration.Symbol(), typeArguments: aliasArguments}
+}
+
+func conditionalOracleExecuteDispatch(c *Checker, file *ast.SourceFile, node *ast.Node, req conditionalOracleRequest, lines *[]string) {
+	skipAllocation := conditionalOracleHasTupleOperand(node)
+	declared := c.getTypeFromConditionalTypeNode(node)
+	conditionalOracleEmit(lines, "declared.flags", strconv.FormatUint(uint64(declared.flags), 10))
+	conditionalOracleEmit(lines, "declared.type", conditionalOracleDescribeType(declared, c, 0))
+	conditionalOracleEmit(lines, "declared.root", conditionalOracleDescribeRoot(declared, c))
+	if declared.flags&TypeFlagsConditional == 0 {
+		panic("dispatch fixture did not produce a conditional type")
+	}
+	root := declared.AsConditionalType().root
+	outer := root.outerTypeParameters
+	arguments := conditionalOracleResolveTargets(c, req.Targets, outer)
+	mapper := newTypeMapper(outer, arguments)
+	alias := conditionalOracleBuildAlias(file, arguments, req.WithAlias)
+	before := c.TypeCount
+	first := c.instantiateTypeWithAlias(declared, mapper, alias)
+	firstAllocation := c.TypeCount - before
+	repeatMapper := newTypeMapper(outer, arguments)
+	repeatAlias := conditionalOracleBuildAlias(file, arguments, req.WithAlias)
+	second := c.instantiateTypeWithAlias(declared, repeatMapper, repeatAlias)
+	conditionalOracleEmit(lines, "dispatched.identity", conditionalOracleBool(first == second))
+	firstAlloc := strconv.FormatUint(uint64(firstAllocation), 10)
+	repeatAlloc := strconv.FormatUint(uint64(c.TypeCount-before-firstAllocation), 10)
+	if skipAllocation {
+		firstAlloc = "skip"
+		repeatAlloc = "skip"
+	}
+	conditionalOracleEmit(lines, "dispatched.alloc", firstAlloc)
+	conditionalOracleEmit(lines, "dispatched.repeatAlloc", repeatAlloc)
+	conditionalOracleEmit(lines, "dispatched.flags", strconv.FormatUint(uint64(first.flags), 10))
+	conditionalOracleEmit(lines, "dispatched.type", conditionalOracleDescribeType(first, c, 0))
+	conditionalOracleEmit(lines, "dispatched.alias", conditionalOracleDescribeAlias(first.alias, c, 0))
+	conditionalOracleEmit(lines, "dispatched.root", conditionalOracleDescribeRoot(first, c))
+	conditionalOracleEmit(lines, "declared.cacheAfter", conditionalOracleDescribeCache(declared))
+	conditionalOracleEmitBranches(c, first, lines, skipAllocation)
+}
+
 func conditionalOracleExecuteInfer(c *Checker, file *ast.SourceFile, conditionalNode *ast.Node, lines *[]string) {
 	inferNode := conditionalOracleFindFirst(file.AsNode(), ast.KindInferType)
 	parameters := c.getInferTypeParameters(conditionalNode)
@@ -528,6 +576,8 @@ func RunTSCSConditionalTypesOracle(input io.Reader, output io.Writer) error {
 			conditionalOracleExecuteResolve(c, conditionalNode, &lines)
 		case "instantiate":
 			conditionalOracleExecuteInstantiate(c, conditionalNode, request, &lines)
+		case "dispatch":
+			conditionalOracleExecuteDispatch(c, file, conditionalNode, request, &lines)
 		case "infer":
 			conditionalOracleExecuteInfer(c, file, conditionalNode, &lines)
 		default:

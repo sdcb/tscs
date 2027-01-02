@@ -29,7 +29,10 @@ internal static class Program
         string Source,
         string Operation,
         string[] Targets,
-        bool ForConstraint);
+        bool ForConstraint)
+    {
+        public bool WithAlias { get; init; }
+    }
 
     private static async Task<int> Main(string[] args)
     {
@@ -116,6 +119,14 @@ internal static class Program
         Instantiate("nondistributed.tuple-string", "type R<T> = [T] extends [string] ? \"yes\" : \"no\";", ["string"], false),
         Instantiate("nondistributed.tuple-union", "type R<T> = [T] extends [string] ? \"yes\" : \"no\";", ["union:string|number"], false),
         Instantiate("instantiate.non-distributed-identity", "type R<T> = T extends string ? 1 : 2;", ["param0"], false),
+        Resolve("mapped.conditional-in-mapped-type", "type R<T> = { [K in keyof T]: K extends string ? 1 : 2 };"),
+        Dispatch("dispatch.string", "type R<T> = T extends string ? \"yes\" : \"no\";", ["string"], false),
+        Dispatch("dispatch.union", "type R<T> = T extends string ? \"yes\" : \"no\";", ["union:string|number"], false),
+        Dispatch("dispatch.deferred", "type R<T> = T extends string ? \"yes\" : \"no\";", ["param0"], false),
+        Dispatch("dispatch.self-alias", "type R<T> = T extends string ? \"yes\" : \"no\";", ["param0"], true),
+        Dispatch("dispatch.union-alias", "type R<T> = T extends string ? \"yes\" : \"no\";", ["union:string|number"], true),
+        Dispatch("dispatch.two-params-alias", "type R<T, U> = T extends string ? U : T;", ["param0", "param1"], true),
+        Dispatch("dispatch.tuple-self", "type R<T> = [T] extends [string] ? \"yes\" : \"no\";", ["param0"], false),
         Infer("infer.metadata", "type R<T> = T extends infer U ? U : never;"),
     ];
 
@@ -131,6 +142,16 @@ internal static class Program
 
     private static OracleRequest Infer(string name, string source) =>
         new(name, source, "infer", [], false);
+
+    private static OracleRequest Dispatch(
+        string name,
+        string source,
+        string[] targets,
+        bool withAlias) =>
+        new(name, source, "dispatch", targets, false)
+        {
+            WithAlias = withAlias,
+        };
 
     private static List<string> ExecuteCandidate(OracleRequest[] requests)
     {
@@ -150,6 +171,9 @@ internal static class Program
                         break;
                     case "instantiate":
                         ExecuteInstantiate(checker, conditionalNode, request.Targets, request.ForConstraint, lines);
+                        break;
+                    case "dispatch":
+                        ExecuteDispatch(checker, file, conditionalNode, request, lines);
                         break;
                     case "infer":
                         ExecuteInfer(checker, file, conditionalNode, lines);
@@ -231,6 +255,69 @@ internal static class Program
         EmitBranches(checker, first, lines, skipAllocation);
     }
 
+    private static void ExecuteDispatch(
+        Checker checker,
+        SourceFile file,
+        Node node,
+        OracleRequest request,
+        List<string> lines)
+    {
+        bool skipAllocation = HasTupleOperand(node);
+        CheckerType declared = checker.GetTypeFromConditionalTypeNode(node);
+        Emit(lines, "declared.flags", (uint)declared.Flags());
+        Emit(lines, "declared.type", DescribeType(declared, checker));
+        Emit(lines, "declared.root", DescribeRoot(declared, checker));
+        if ((declared.Flags() & TypeFlags.Conditional) == 0)
+        {
+            throw new InvalidDataException("Dispatch fixture did not produce a conditional type.");
+        }
+
+        ConditionalRoot root = declared.AsConditionalType().RootData!;
+        CheckerType[] outer = root.OuterTypeParametersData ?? [];
+        CheckerType[] arguments = ResolveTargets(checker, request.Targets, outer);
+        TypeMapper mapper = Checker.NewTypeMapper(outer, arguments);
+        TypeAlias? alias = BuildAlias(file, arguments, request.WithAlias);
+        uint before = checker.TypeCount;
+        CheckerType first = checker.InstantiateTypeWithAlias(declared, mapper, alias)
+            ?? throw new InvalidDataException("Dispatch instantiation returned null.");
+        long firstAllocation = (long)checker.TypeCount - before;
+        TypeMapper repeatMapper = Checker.NewTypeMapper(outer, arguments);
+        TypeAlias? repeatAlias = BuildAlias(file, arguments, request.WithAlias);
+        CheckerType second = checker.InstantiateTypeWithAlias(declared, repeatMapper, repeatAlias)
+            ?? throw new InvalidDataException("Repeated dispatch instantiation returned null.");
+        Emit(lines, "dispatched.identity", ReferenceEquals(first, second));
+        Emit(lines, "dispatched.alloc", skipAllocation ? "skip" : firstAllocation);
+        Emit(lines, "dispatched.repeatAlloc", skipAllocation ? "skip" : (long)checker.TypeCount - before - firstAllocation);
+        Emit(lines, "dispatched.flags", (uint)first.Flags());
+        Emit(lines, "dispatched.type", DescribeType(first, checker));
+        Emit(lines, "dispatched.alias", DescribeAlias(first.AliasValue, checker));
+        Emit(lines, "dispatched.root", DescribeRoot(first, checker));
+        Emit(lines, "declared.cacheAfter", DescribeCache(declared));
+        EmitBranches(checker, first, lines, skipAllocation);
+    }
+
+    private static TypeAlias? BuildAlias(
+        SourceFile file,
+        CheckerType[] arguments,
+        bool withAlias)
+    {
+        if (!withAlias)
+        {
+            return null;
+        }
+
+        Node declaration = FindFirstNode(file, Kind.TypeAliasDeclaration);
+        Symbol? symbol = Binder.GetSymbol(declaration);
+        if (symbol is null)
+        {
+            throw new InvalidDataException("Type alias declaration has no bound symbol.");
+        }
+
+        var aliasArguments = new CheckerType[arguments.Length];
+        Array.Copy(arguments, aliasArguments, arguments.Length);
+        return new TypeAlias(symbol, aliasArguments);
+    }
+
     private static void ExecuteInfer(
         Checker checker,
         SourceFile file,
@@ -277,26 +364,6 @@ internal static class Program
         if (!inferRejected)
         {
             throw new InvalidDataException("Infer conditional did not fail explicitly at the inference-context gap.");
-        }
-
-        SourceFile mappedFile = ParseAndBind("type R<T> = { [K in keyof T]: K extends string ? 1 : 2 };");
-        Node mappedConditional = FindFirstNode(mappedFile, Kind.ConditionalType);
-        Checker mappedChecker = NewChecker();
-        bool mappedRejected = false;
-        try
-        {
-            _ = mappedChecker.GetTypeFromConditionalTypeNode(mappedConditional);
-        }
-        catch (NotSupportedException exception) when (
-            exception.Message.Contains("mapped-type", StringComparison.OrdinalIgnoreCase))
-        {
-            mappedRejected = true;
-            checkedGaps++;
-        }
-
-        if (!mappedRejected)
-        {
-            throw new InvalidDataException("Mapped outer conditional did not fail explicitly at the mapped-type gap.");
         }
 
         return checkedGaps;

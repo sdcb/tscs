@@ -12,8 +12,9 @@
 // caching, distributive instantiation, permissive/restrictive branch selection, tail-recursion
 // folding, and lazy true/false branch resolution to C#. Existing checker types, type
 // parameters, mappers, unions, relations, tuple helpers, and AST links are reused. The
-// inference-context branch and top-level TypeNodes dispatch remain explicit integration
-// gaps handled in the dedicated verifier and documented in README.md.
+// inference-context branch remains an explicit integration gap handled in the dedicated
+// verifier and documented in README.md. TypeNodes and InstantiateTypeWorker dispatch into
+// this slice through the shared conditional entry points.
 
 using System;
 using System.Collections.Generic;

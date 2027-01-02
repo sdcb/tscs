@@ -207,8 +207,11 @@ internal partial class Checker
 
         if ((flags & TypeFlags.Conditional) != 0)
         {
-            throw new InvalidOperationException(
-                "Conditional type instantiation requires conditional type resolution.");
+            return GetConditionalTypeInstantiation(
+                type,
+                CombineTypeMappers(type.AsConditionalType().Mapper, mapper),
+                forConstraint: false,
+                alias);
         }
 
         if ((flags & TypeFlags.Substitution) != 0)
