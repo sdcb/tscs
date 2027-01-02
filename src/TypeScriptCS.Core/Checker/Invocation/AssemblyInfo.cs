@@ -4,3 +4,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("CheckInvokeVerifier")]
+[assembly: InternalsVisibleTo("CheckSymbolCallVerifier")]

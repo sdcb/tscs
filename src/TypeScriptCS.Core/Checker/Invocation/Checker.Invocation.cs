@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
-// (checkCallExpression, checkDeprecatedSignature, addDeprecatedSuggestionWithSignature,
+// (checkCallExpression, isSymbolOrSymbolForCall, checkDeprecatedSignature, addDeprecatedSuggestionWithSignature,
 // getDeprecatedSuggestionNode, tryGetPropertyAccessOrIdentifierToString,
 // getResolvedSignature, resolveSignature, resolveCallExpression,
 // the ordinary-call diagnostic branch of resolveCall, getOptionalCallSignature,
@@ -45,6 +45,7 @@ internal partial class Checker
 
     private Signature? _resolvingSignature;
     private Signature? _anyCallSignature;
+    private Func<Symbol?>? _getGlobalESSymbolConstructorSymbolOrNil;
 
     /// <summary>Ports upstream <c>checkCallExpression</c> for ordinary calls.</summary>
     internal Type CheckCallExpression(Node node, CheckMode checkMode)
@@ -61,8 +62,7 @@ internal partial class Checker
         Type returnType = GetReturnTypeOfSignature(signature);
         if ((returnType.Flags() & TypeFlags.ESSymbolLike) != 0 && IsSymbolOrSymbolForCallForInvocation(node))
         {
-            throw new NotSupportedException(
-                "Global Symbol call unique-symbol freshness requires global Symbol-constructor resolution outside Checker/Invocation.");
+            return GetESSymbolLikeTypeForNode(WalkUpParenthesizedExpressions(call.Parent));
         }
 
         if (call.QuestionDotToken is null &&
@@ -2581,21 +2581,47 @@ internal partial class Checker
         }
     }
 
-    private static bool IsSymbolOrSymbolForCallForInvocation(Node node)
+    /// <summary>Ports upstream <c>isSymbolOrSymbolForCall</c>.</summary>
+    private bool IsSymbolOrSymbolForCallForInvocation(Node node)
     {
-        if (node is not CallExpression call || call.Expression is null)
+        if (node is not CallExpression call)
         {
             return false;
         }
 
-        Node left = call.Expression;
+        Node? left = call.Expression;
+        if (left is null)
+        {
+            return false;
+        }
+
         if (left.Kind == Kind.PropertyAccessExpression &&
             NodeAccessors.Name(left) is { } propertyName &&
             NodeAccessors.Text(propertyName) == "for")
         {
-            left = NodeAccessors.Expression(left)!;
+            left = NodeAccessors.Expression(left);
         }
 
-        return left.Kind == Kind.Identifier && NodeAccessors.Text(left) == "Symbol";
+        if (left is null || left.Kind != Kind.Identifier || NodeAccessors.Text(left) != "Symbol")
+        {
+            return false;
+        }
+
+        Symbol? globalESSymbol = GetGlobalESSymbolConstructorSymbolOrNil();
+        if (globalESSymbol is null)
+        {
+            return false;
+        }
+
+        return ReferenceEquals(
+            globalESSymbol,
+            ResolveName(left, "Symbol", SymbolFlags.Value, null, isUse: false, excludeGlobals: false));
+    }
+
+    /// <summary>Resolves and memoizes the global <c>Symbol</c> value symbol without diagnostics.</summary>
+    private Symbol? GetGlobalESSymbolConstructorSymbolOrNil()
+    {
+        _getGlobalESSymbolConstructorSymbolOrNil ??= GetGlobalValueSymbolResolver("Symbol", reportErrors: false);
+        return _getGlobalESSymbolConstructorSymbolOrNil();
     }
 }
