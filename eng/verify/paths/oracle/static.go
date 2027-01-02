@@ -15,12 +15,44 @@ import (
 
 func emitStaticCases(s *sectionWriter) {
 	emitRootAndDirectoryCases(s)
+	emitRootLengthUtf8Cases(s)
 	emitCompositionAndRelativeCases(s)
 	emitExtensionCases(s)
 	emitTypedPathCases(s)
 	emitCaseSensitivityCases(s)
 	emitPathKeyAndModuleCases(s)
 	emitDynamicAndMiscCases(s)
+}
+
+func emitRootLengthUtf8Cases(s *sectionWriter) {
+	samples := []string{
+		"//服务器",
+		"//服务器/share",
+		"\\\\服务器\\share",
+		"é://server/path",
+		"🚀://例え.jp/路径",
+		"目录://例え.jp/路径",
+		"é://例え.jp",
+		"https://例え.jp",
+		"https://例え.jp/",
+		"^/~ts-uri~/",
+		"^/~ts-uri~/计划/例え",
+		"^/~ts-uri~/计划/例え/",
+		"^/~ts-uri~/计划/例え/文件",
+		"^/~ts-uri~/😀/例え/文件",
+		"file://localhoſt/c:/path",
+		"file://localhost/c%3a/目录",
+		"file:///c:/目录",
+		"file:///c",
+	}
+	for _, p := range samples {
+		value := p
+		s.Emit("GetEncodedRootLength", []any{value}, func() any { return tspath.GetEncodedRootLength(value) })
+		s.Emit("GetRootLength", []any{value}, func() any { return tspath.GetRootLength(value) })
+		s.Emit("PathIsAbsolute", []any{value}, func() any { return tspath.PathIsAbsolute(value) })
+		s.Emit("IsUrl", []any{value}, func() any { return tspath.IsUrl(value) })
+		s.Emit("IsRootedDiskPath", []any{value}, func() any { return tspath.IsRootedDiskPath(value) })
+	}
 }
 
 func emitRootAndDirectoryCases(s *sectionWriter) {

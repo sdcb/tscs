@@ -15,7 +15,7 @@ internal sealed class OracleVerifier
 
     private static readonly (string Name, int Count)[] ExpectedSections =
     [
-        ("static-boundaries", 16639),
+        ("static-boundaries", 16729),
         ("deterministic-random", 24600),
         ("leading-dot-matrix", 78100),
     ];
@@ -214,7 +214,7 @@ internal sealed class OracleVerifier
     {
         Console.WriteLine(
             $"Verified {_recordCount} TsPath differential records against {_goVersion} / Unicode {_unicodeVersion}: " +
-            "static-boundaries=16639, deterministic-random=24600, leading-dot-matrix=78100.");
+            "static-boundaries=16729, deterministic-random=24600, leading-dot-matrix=78100.");
     }
 
     private static string GetRequiredString(JsonElement element, string propertyName)

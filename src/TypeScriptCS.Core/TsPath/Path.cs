@@ -138,6 +138,9 @@ public static partial class TsPath
     public static bool IsVolumeCharacter(byte value)
         => value is >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z';
 
+    private static bool IsVolumeCharacter(char value)
+        => value < 0x80 && IsVolumeCharacter((byte)value);
+
     internal static int GetFileUrlVolumeSeparatorEnd(byte[] url, int start)
     {
         if (url.Length <= start)
@@ -163,65 +166,137 @@ public static partial class TsPath
         return -1;
     }
 
+    private static int GetFileUrlVolumeSeparatorEndInChars(string url, int start)
+    {
+        if (url.Length <= start)
+        {
+            return -1;
+        }
+
+        var ch0 = url[start];
+        if (ch0 == ':')
+        {
+            return start + 1;
+        }
+
+        if (ch0 == '%' && url.Length > start + 2 && url[start + 1] == '3')
+        {
+            var ch2 = url[start + 2];
+            if (ch2 is 'a' or 'A')
+            {
+                return start + 3;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Compares a UTF-16 slice with an ASCII target using Go's simple Unicode
+    /// case folding without allocating a substring.
+    /// </summary>
+    private static bool EqualsAsciiCaseInsensitive(ReadOnlySpan<char> value, ReadOnlySpan<char> ascii)
+    {
+        var valueIndex = 0;
+        var asciiIndex = 0;
+        while (valueIndex < value.Length)
+        {
+            if (asciiIndex >= ascii.Length)
+            {
+                return false;
+            }
+
+            var target = ascii[asciiIndex];
+            var ch = value[valueIndex];
+            if (ch < 0x80)
+            {
+                if (ch == target ||
+                    ch is >= 'A' and <= 'Z' && ch + ('a' - 'A') == target ||
+                    target is >= 'A' and <= 'Z' && target + ('a' - 'A') == ch)
+                {
+                    valueIndex++;
+                    asciiIndex++;
+                    continue;
+                }
+
+                return false;
+            }
+
+            Rune.DecodeFromUtf16(value[valueIndex..], out var rune, out var consumed);
+            if (!StringUtilities.GoRunesEqualFold(rune.Value, target))
+            {
+                return false;
+            }
+
+            valueIndex += consumed;
+            asciiIndex++;
+        }
+
+        return asciiIndex == ascii.Length;
+    }
+
     /// <summary>
     /// Returns the root length in UTF-8 bytes, or the bitwise complement of
-    /// that length for URL-like roots. Zero means the path is relative.
+    /// that length for URL-like roots. Zero means the path is relative. The
+    /// scan preserves Go's UTF-8 byte offsets without materializing the path
+    /// as a byte array.
     /// </summary>
     public static int GetEncodedRootLength(string path)
     {
-        var bytes = PathText.ToUtf8(path);
-        var length = bytes.Length;
-        if (length == 0)
+        var charLength = path.Length;
+        if (charLength == 0)
         {
             return 0;
         }
 
-        var ch0 = bytes[0];
+        var ch0 = path[0];
 
         // POSIX or UNC.
-        if (ch0 is (byte)'/' or (byte)'\\')
+        if (ch0 is '/' or '\\')
         {
-            if (length == 1 || bytes[1] != ch0)
+            if (charLength == 1 || path[1] != ch0)
             {
                 return 1;
             }
 
             const int offset = 2;
-            var p1 = PathText.IndexOfByte(bytes, ch0, offset);
-            return p1 < 0 ? length : p1 + 1;
+            var p1 = path.IndexOf(ch0, offset);
+            return p1 < 0
+                ? Encoding.UTF8.GetByteCount(path)
+                : Encoding.UTF8.GetByteCount(path.AsSpan(0, p1)) + 1;
         }
 
         // DOS drive.
-        if (IsVolumeCharacter(ch0) && length > 1 && bytes[1] == ':')
+        if (IsVolumeCharacter(ch0) && charLength > 1 && path[1] == ':')
         {
-            if (length == 2)
+            if (charLength == 2)
             {
                 return 2;
             }
 
-            if (bytes[2] is (byte)'/' or (byte)'\\')
+            if (path[2] is '/' or '\\')
             {
                 return 3;
             }
         }
 
         // Untitled and encoded dynamic paths.
-        if (ch0 == '^' && length > 1 && bytes[1] == '/')
+        if (ch0 == '^' && charLength > 1 && path[1] == '/')
         {
             var prefix = DynamicURIFileNamePrefix;
-            if (length >= prefix.Length && bytes.AsSpan(0, prefix.Length).SequenceEqual(Encoding.UTF8.GetBytes(prefix)))
+            if (path.StartsWith(prefix, StringComparison.Ordinal))
             {
-                var schemeEnd = PathText.IndexOfByte(bytes, (byte)'/', prefix.Length);
+                var schemeEnd = path.IndexOf('/', prefix.Length);
                 if (schemeEnd != -1)
                 {
                     var authorityStart = schemeEnd + 1;
-                    var authorityEnd = PathText.IndexOfByte(bytes, (byte)'/', authorityStart);
+                    var authorityEnd = path.IndexOf('/', authorityStart);
                     if (authorityEnd != -1)
                     {
-                        return authorityEnd + 1;
+                        return Encoding.UTF8.GetByteCount(path.AsSpan(0, authorityEnd)) + 1;
                     }
 
-                    return ~length;
+                    return ~Encoding.UTF8.GetByteCount(path);
                 }
             }
 
@@ -229,55 +304,47 @@ public static partial class TsPath
         }
 
         // URL with an authority followed by a slash.
-        var schemeEndIndex = IndexOfAscii(bytes, "://"u8);
+        var schemeEndIndex = path.IndexOf(UrlSchemeSeparator, StringComparison.Ordinal);
         if (schemeEndIndex != -1)
         {
             var authorityStart = schemeEndIndex + UrlSchemeSeparator.Length;
-            var authorityEnd = PathText.IndexOfByte(bytes, (byte)'/', authorityStart);
+            var authorityEnd = path.IndexOf('/', authorityStart);
             if (authorityEnd != -1)
             {
-                var scheme = PathText.FromUtf8(bytes.AsSpan(0, schemeEndIndex));
-                var authority = PathText.FromUtf8(bytes.AsSpan(authorityStart, authorityEnd - authorityStart));
-                if (PathText.EqualsCaseInsensitive(scheme, "file") &&
-                    (authority.Length == 0 || PathText.EqualsCaseInsensitive(authority, "localhost")) &&
-                    length > authorityEnd + 2 &&
-                    IsVolumeCharacter(bytes[authorityEnd + 1]))
+                var authorityEndByte = Encoding.UTF8.GetByteCount(path.AsSpan(0, authorityEnd));
+                // The slash and an ASCII volume character each occupy one byte,
+                // and any following UTF-16 character occupies at least one byte,
+                // so this character-count guard matches Go's byte-length guard.
+                if (EqualsAsciiCaseInsensitive(path.AsSpan(0, schemeEndIndex), "file") &&
+                    (authorityEnd == authorityStart ||
+                     EqualsAsciiCaseInsensitive(path.AsSpan(authorityStart, authorityEnd - authorityStart), "localhost")) &&
+                    charLength > authorityEnd + 2 &&
+                    IsVolumeCharacter(path[authorityEnd + 1]))
                 {
-                    var volumeSeparatorEnd = GetFileUrlVolumeSeparatorEnd(bytes, authorityEnd + 2);
+                    var volumeSeparatorStart = authorityEnd + 2;
+                    var volumeSeparatorEnd = GetFileUrlVolumeSeparatorEndInChars(path, volumeSeparatorStart);
                     if (volumeSeparatorEnd != -1)
                     {
-                        if (volumeSeparatorEnd == length)
+                        var volumeSeparatorEndByte = authorityEndByte + 2 + (volumeSeparatorEnd - volumeSeparatorStart);
+                        if (volumeSeparatorEnd == charLength)
                         {
-                            return ~volumeSeparatorEnd;
+                            return ~volumeSeparatorEndByte;
                         }
 
-                        if (bytes[volumeSeparatorEnd] == '/')
+                        if (path[volumeSeparatorEnd] == '/')
                         {
-                            return ~(volumeSeparatorEnd + 1);
+                            return ~(volumeSeparatorEndByte + 1);
                         }
                     }
                 }
 
-                return ~(authorityEnd + 1);
+                return ~(authorityEndByte + 1);
             }
 
-            return ~length;
+            return ~Encoding.UTF8.GetByteCount(path);
         }
 
         return 0;
-    }
-
-    private static int IndexOfAscii(byte[] haystack, ReadOnlySpan<byte> needle)
-    {
-        for (var i = 0; i <= haystack.Length - needle.Length; i++)
-        {
-            if (haystack.AsSpan(i, needle.Length).SequenceEqual(needle))
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     /// <summary>Returns the root prefix length in UTF-8 bytes.</summary>

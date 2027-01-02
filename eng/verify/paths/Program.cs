@@ -37,6 +37,7 @@ internal static class Program
                 }
                 verifier.ThrowIfFailed();
                 verifier.WriteSummary();
+                RootLengthChecks.Verify();
                 return 0;
             }
             finally
