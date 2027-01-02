@@ -1,0 +1,29 @@
+{
+  "assemblyName": "CheckArrowVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/functionflags.go",
+    "ast/parseoptions.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/flow.go",
+    "checker/grammarchecks.go",
+    "checker/inference.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "jsnum/jsnum.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
