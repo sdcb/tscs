@@ -34,6 +34,7 @@ type rangeInput struct {
 type scenarioInput struct {
 	Name             string `json:"name"`
 	PositionEncoding string `json:"positionEncoding"`
+	LanguageKind     string `json:"languageKind"`
 	Text             string `json:"text"`
 	Hierarchical     bool   `json:"hierarchical"`
 }
@@ -132,10 +133,14 @@ func runScenario(input scenarioInput) scenarioOutput {
 		func(tspath.RootedFilePath) *lsconv.LSPLineMap { return lineMap },
 	)
 	service := &LanguageService{converters: converters}
+	scriptKind := core.ScriptKindTS
+	if input.LanguageKind != "" {
+		scriptKind = lsconv.LanguageKindToScriptKind(lsproto.LanguageKind(input.LanguageKind))
+	}
 	file := parser.ParseSourceFile(ast.SourceFileParseOptions{
 		FileName: fileName,
 		PathKey:  fileName,
-	}, input.Text, core.ScriptKindTS)
+	}, input.Text, scriptKind)
 
 	var symbols []*lsproto.DocumentSymbol
 	var seen collections.Set[struct {

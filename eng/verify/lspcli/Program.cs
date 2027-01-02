@@ -40,6 +40,7 @@ internal static class Program
             int checks = 0;
             checks += await VerifyHelpAndMalformedInvocationsAsync(launch);
             checks += await VerifyNormalSessionAsync(launch);
+            checks += await VerifyExpandoAndEmptyFoldingWireAsync(launch);
             checks += await VerifyCancellationConcurrencyAsync(launch);
             checks += await VerifyAbnormalShutdownsAsync(launch);
             checks += await VerifyFramingFailureAsync(launch);
@@ -210,6 +211,67 @@ internal static class Program
         Check(exit.StandardError.Length == 0, $"normal LSP session wrote stderr: {Quote(exit.StandardError)}");
         byte[] trailing = await client.ReadRemainingOutputAsync(TimeSpan.FromSeconds(2));
         Check(trailing.Length == 0, $"normal LSP session wrote trailing stdout bytes ({trailing.Length}).");
+        checks++;
+        return checks;
+    }
+
+    private static async Task<int> VerifyExpandoAndEmptyFoldingWireAsync(CliLaunch launch)
+    {
+        const string uri = "file:///src/expando.ts";
+        const string content =
+            "declare function Created(): void;\n" +
+            "Created.super = 1;\n";
+        string initialize =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"textDocument\":{\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}," +
+            "\"foldingRange\":{\"lineFoldingOnly\":false,\"foldingRange\":{\"collapsedText\":true}}}}}}";
+        string initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + JsonQuote(content) + "}}}";
+
+        int checks = 0;
+        using LspProcess client = LspProcess.Start(launch);
+        await client.WriteFrameAsync(initialize, FrameTimeout);
+        _ = await client.ReadFrameAsync(FrameTimeout);
+        await client.WriteRawAsync(ConcatFrames(initialized, didOpen), FrameTimeout);
+        await client.WriteRawAsync(
+            ConcatFrames(
+                RequestJson(2, "textDocument/documentSymbol", uri),
+                RequestJson(3, "textDocument/foldingRange", uri)),
+            FrameTimeout);
+        Dictionary<string, byte[]> responses = await ReadResponsesAsync(client, 2);
+        using (JsonDocument document = JsonDocument.Parse(RequireResponse(responses, 2)))
+        {
+            JsonElement result = document.RootElement.GetProperty("result");
+            Check(result.ValueKind == JsonValueKind.Array && result.GetArrayLength() == 1,
+                "expando symbol response did not contain one root");
+            JsonElement created = result[0];
+            Check(created.GetProperty("name").GetString() == "Created" &&
+                  created.GetProperty("kind").GetInt32() == 12,
+                "expando target function symbol mismatch");
+            JsonElement child = created.GetProperty("children")[0];
+            Check(created.GetProperty("children").GetArrayLength() == 1 &&
+                  child.GetProperty("name").GetString() == "super" &&
+                  child.GetProperty("kind").GetInt32() == 13,
+                "expando assignment child symbol mismatch");
+        }
+
+        Check(ReadResultText(RequireResponse(responses, 3)) == "[]",
+            "empty folding range response was not an empty JSON array");
+        checks += 2;
+
+        await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\"}", FrameTimeout);
+        byte[] shutdown = await client.ReadFrameAsync(FrameTimeout);
+        Check(GetResponseIdKey(shutdown) == "n:4" && ReadResultText(shutdown) == "null",
+            "expando session shutdown response mismatch");
+        await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}", FrameTimeout);
+        ProcessExit exit = await client.WaitForExitAsync(ExitTimeout);
+        Check(exit.ExitCode == 0 && exit.StandardError.Length == 0,
+            $"expando session exited with {exit.ExitCode}: {exit.StandardError}");
+        Check((await client.ReadRemainingOutputAsync(TimeSpan.FromSeconds(2))).Length == 0,
+            "expando session wrote trailing stdout");
         checks++;
         return checks;
     }

@@ -28,6 +28,8 @@ Covered behavior includes:
 - pipelined concurrent feature requests and `$/cancelRequest` while a large
   document-symbol request is in flight, returning JSON-RPC `-32800` and
   continuing to shutdown;
+- real-process assignment-expando document-symbol merging and the exact empty
+  `[]` folding-range wire response;
 - normal `shutdown` + `exit`, `exit` without prior shutdown, stdin EOF without
   shutdown, and malformed framing failure with stderr/exit-code checks;
 - verification that stdout contains only framed JSON-RPC responses and no

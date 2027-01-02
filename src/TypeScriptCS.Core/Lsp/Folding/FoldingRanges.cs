@@ -90,11 +90,6 @@ internal sealed class FoldingRangeService
             ranges.AddRange(projectionRanges);
         }
 
-        if (ranges.Count == 0)
-        {
-            return new FoldingRangeResponse { FoldingRanges = null };
-        }
-
         FoldingRange[] sorted = ranges
             .OrderBy(static range => range, FoldingRangeOrderComparer.Instance)
             .ToArray();

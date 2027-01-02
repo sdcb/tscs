@@ -7,7 +7,9 @@ TypeScript v7.1.2 wire shapes at commit
 Tests use manual `Content-Length` framing and raw JSON inspection for complete
 initialize, document synchronization, pull diagnostics, document symbols,
 folding ranges, cancellation, shutdown, exit, malformed params, unknown methods,
-and JSON parse errors. A short-lived child invocation exercises the public
+folding ranges, assignment-expando document symbols, empty folding arrays,
+cancellation, shutdown, exit, malformed params, unknown methods, and JSON parse
+errors. A short-lived child invocation exercises the public
 `LspServerHost.RunStdioAsync` entry over real redirected OS standard input and
 output streams; the child exits after the exit notification and is not a
 long-running service.

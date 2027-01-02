@@ -95,6 +95,26 @@ internal static class Program
         "  method(x: number) { const local = x; return local; }\n" +
         "};\n";
 
+    private const string AssignmentExpandoSource =
+        "function Created() {\n" +
+        "  return 1;\n" +
+        "}\n" +
+        "Created.version = 2;\n" +
+        "Created.prototype.run = function runInner() {\n" +
+        "  return 1;\n" +
+        "};\n" +
+        "Created[\"quoted\"] = () => 3;\n" +
+        "Derived.prototype.edge = 1;\n" +
+        "class Widget {}\n" +
+        "Widget.kind = \"widget\";\n";
+
+    private const string JavaScriptExpandoSource =
+        "function Defined() {}\n" +
+        "Object.defineProperty(Defined, \"value\", {\n" +
+        "  value: 42,\n" +
+        "  get: () => 1\n" +
+        "});\n";
+
     private static int Main(string[] args)
     {
         try
@@ -106,6 +126,7 @@ internal static class Program
             VerifyEncodingAndLineEndings(checks);
             VerifySnapshotLifecycle(checks);
             VerifyNamespaceMergeAndFlatOutput(checks);
+            VerifyAssignmentExpando(checks);
             VerifyEmptyResponses(checks);
             int differential = VerifyAgainstGo(repositoryRoot, upstreamInternal, checks);
             Console.WriteLine(
@@ -401,6 +422,57 @@ internal static class Program
         checks.True(cancelled.DocumentSymbols is null, "pre-cancelled traversal returns no symbols");
     }
 
+    private static void VerifyAssignmentExpando(Checks checks)
+    {
+        DocumentSnapshotStore store = OpenStore(AssignmentExpandoSource, PositionEncodingKind.UTF16);
+        var service = new DocumentSymbolService(store);
+        DocumentSymbol[] symbols = service.ProvideDocumentSymbols(store.Current, FileUri(ScenarioPath)).DocumentSymbols
+            ?? throw new InvalidOperationException("Assignment-expando fixture returned no symbols.");
+
+        checks.SequenceEqual(["Created", "Derived", "Widget"], symbols.Select(static symbol => symbol.Name),
+            "assignment-expando top-level symbol order");
+        DocumentSymbol created = symbols[0];
+        checks.Equal(SymbolKind.Function, created.Kind, "expando target function kind");
+        DocumentSymbol[] createdChildren = RequireChildren(created, "Created");
+        checks.SequenceEqual(["version", "run", "\"quoted\""], createdChildren.Select(static symbol => symbol.Name),
+            "binary and prototype expando children sorted by range");
+        checks.True(createdChildren.All(static symbol => symbol.Kind == SymbolKind.Variable),
+            "binary expando target property-access symbols use variable kind");
+        DocumentSymbol run = createdChildren[1];
+        checks.SequenceEqual(["runInner"], RequireChildren(run, "run").Select(static symbol => symbol.Name),
+            "prototype expando definition symbol");
+        checks.Equal(SymbolKind.Function, RequireChildren(run, "run")[0].Kind, "prototype definition function kind");
+        DocumentSymbol quoted = createdChildren[2];
+        checks.SequenceEqual(["\"quoted\""], RequireChildren(quoted, "quoted").Select(static symbol => symbol.Name),
+            "element-access expando arrow definition symbol");
+
+        DocumentSymbol derived = symbols[1];
+        checks.Equal(SymbolKind.Property, derived.Kind,
+            "undeclared prototype target produces a property-kind expando symbol");
+        checks.SequenceEqual(["edge"], RequireChildren(derived, "Derived").Select(static symbol => symbol.Name),
+            "undeclared prototype target child");
+
+        DocumentSymbol widget = symbols[2];
+        checks.Equal(SymbolKind.Class, widget.Kind, "class expando target kind");
+        checks.SequenceEqual(["kind"], RequireChildren(widget, "Widget").Select(static symbol => symbol.Name),
+            "class expando child");
+
+        DocumentSnapshotStore jsStore = OpenStore(
+            JavaScriptExpandoSource,
+            PositionEncodingKind.UTF16,
+            languageKind: "javascript");
+        var jsService = new DocumentSymbolService(jsStore);
+        DocumentSymbol[] jsSymbols = jsService.ProvideDocumentSymbols(jsStore.Current, FileUri(ScenarioPath)).DocumentSymbols
+            ?? throw new InvalidOperationException("JavaScript defineProperty fixture returned no symbols.");
+        checks.Equal("Defined", jsSymbols[0].Name, "defineProperty expando merges into target function");
+        DocumentSymbol[] definedChildren = RequireChildren(jsSymbols[0], "Defined");
+        checks.SequenceEqual(["\"value\""], definedChildren.Select(static symbol => symbol.Name),
+            "defineProperty expando property name");
+        checks.Equal(SymbolKind.Property, definedChildren[0].Kind, "defineProperty target literal kind");
+        checks.SequenceEqual(["value", "get"], RequireChildren(definedChildren[0], "value").Select(static symbol => symbol.Name),
+            "defineProperty descriptor symbol children");
+    }
+
     private static int VerifyAgainstGo(string repositoryRoot, string upstreamInternal, Checks checks)
     {
         ScenarioInput[] scenarios = BuildScenarios();
@@ -475,7 +547,7 @@ internal static class Program
     {
         var fileSystem = new MemoryFS([], caseSensitive: false);
         var store = new DocumentSnapshotStore(fileSystem, new PositionEncodingKind(scenario.PositionEncoding));
-        (_, DocumentSnapshot snapshot, _) = store.ApplyChanges([Open(ScenarioPath, 1, scenario.Text)]);
+        (_, DocumentSnapshot snapshot, _) = store.ApplyChanges([Open(ScenarioPath, 1, scenario.Text, scenario.LanguageKind)]);
         var service = new DocumentSymbolService(store);
         DocumentSymbolResponse response = service.ProvideDocumentSymbols(snapshot, FileUri(ScenarioPath), scenario.Hierarchical);
 
@@ -554,6 +626,8 @@ internal static class Program
         AddVariants(scenarios, "namespace-merge", MergeSource, hierarchicalEncodings: ["utf-16"], includeFlat: true);
         AddVariants(scenarios, "callbacks", callbackSource, hierarchicalEncodings: ["utf-16"], includeFlat: true);
         AddVariants(scenarios, "literal-members", LiteralMembersSource, hierarchicalEncodings: ["utf-16", "utf-8"], includeFlat: true);
+        AddVariants(scenarios, "assignment-expando", AssignmentExpandoSource, hierarchicalEncodings: ["utf-16", "utf-8"], includeFlat: true);
+        AddVariants(scenarios, "assignment-expando-js", JavaScriptExpandoSource, hierarchicalEncodings: ["utf-16"], includeFlat: true, languageKind: "javascript");
         AddVariants(scenarios, "exports", ExportSource, hierarchicalEncodings: ["utf-16"], includeFlat: true);
         AddVariants(scenarios, "empty", "// no declarations\r\n", hierarchicalEncodings: ["utf-16"], includeFlat: true);
         return scenarios.ToArray();
@@ -564,7 +638,8 @@ internal static class Program
         string name,
         string text,
         string[] hierarchicalEncodings,
-        bool includeFlat)
+        bool includeFlat,
+        string languageKind = "typescript")
     {
         foreach (string encoding in hierarchicalEncodings)
         {
@@ -572,6 +647,7 @@ internal static class Program
             {
                 Name = $"{name}-hierarchical-{encoding}",
                 PositionEncoding = encoding,
+                LanguageKind = languageKind,
                 Text = text,
                 Hierarchical = true,
             });
@@ -581,6 +657,7 @@ internal static class Program
                 {
                     Name = $"{name}-flat-{encoding}",
                     PositionEncoding = encoding,
+                    LanguageKind = languageKind,
                     Text = text,
                     Hierarchical = false,
                 });
@@ -691,10 +768,11 @@ internal static class Program
     private static DocumentSnapshotStore OpenStore(
         string text,
         PositionEncodingKind encoding,
-        string path = ScenarioPath)
+        string path = ScenarioPath,
+        string languageKind = "typescript")
     {
         var store = new DocumentSnapshotStore(new MemoryFS([], caseSensitive: false), encoding);
-        store.ApplyChanges([Open(path, 1, text)]);
+        store.ApplyChanges([Open(path, 1, text, languageKind)]);
         return store;
     }
 

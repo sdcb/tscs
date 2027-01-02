@@ -13,7 +13,9 @@ the syntax slice's content-keyed parser cache, and translates node, leading
 comment, JSX, template, import, call, and region outlining. It supports both
 character folding and `lineFoldingOnly` end-line adjustment, optional collapsed
 text capability, stable ordering, exact-key deduplication, UTF-8/UTF-16 range
-conversion, and cancellation checks at the same traversal points as Go.
+conversion, and cancellation checks at the same traversal points as Go. Empty
+results retain a non-null empty array, matching the upstream LSP encoder's
+`[]` wire response.
 
 Content-mapped projections are traversed through `SupplementalSourceFiles` and
 `SpanMap`, but this slice's differential fixture set covers ordinary document

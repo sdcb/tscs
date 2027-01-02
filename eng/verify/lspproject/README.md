@@ -119,21 +119,6 @@ failures, consistency failures, and disk mutations are counted separately.
 
 The full run over the pinned Vue and Hono trees processes all 282 corpus
 files plus the built-in fixture. All 2,264 recovery, close, edited-diagnostic,
-and disk-integrity checks pass. Of 3,396 strict Go differentials, 3,384 are
-exact and 12 are classified known gaps across three files:
-
-- `vue/packages/runtime-core/src/compat/global.ts`: all four
-  `documentSymbols` phases differ because mainline document symbols explicitly
-  omit JavaScript assignment-expando declarations (for example
-  `SubVue.super = Super`). Classification:
-  `unsupported.javascript-assignment-expando-symbols`.
-- `vue/packages/shared/src/index.ts` and
-  `hono/src/request/constants.ts`: all four `foldingRanges` phases return
-  `null` in mainline where Go encodes an empty folding result as `[]`.
-  Classification: `wire-gap.empty-folding-range-array`.
-
-There are zero unexpected mismatches. The remaining 279 locked files match Go
-across all 12 phase/method differentials: Vue 123/125 and Hono 156/157. The
-strict corpus run therefore reports incomplete parity and exits nonzero until
-these mainline gaps are fixed or moved into a dedicated strict oracle progress
-corpus.
+and disk-integrity checks pass. All 3,396 strict Go differentials are exact,
+covering Vue 125/125, Hono 157/157, and the built-in fixture with zero known
+gaps and zero unexpected mismatches.

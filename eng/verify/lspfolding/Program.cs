@@ -347,6 +347,7 @@ internal static class Program
             string repositoryRoot = FindRepositoryRoot();
             string upstreamInternal = ResolveUpstreamInternal(repositoryRoot, ParseUpstreamArgument(args));
             var checks = new Checks();
+            VerifyEmptyResponse(checks);
             VerifyBasicOrderingAndKinds(checks);
             VerifyEncodingPositions(checks);
             VerifyLineFoldingAndCollapsedText(checks);
@@ -423,6 +424,27 @@ internal static class Program
         }
 
         return candidate;
+    }
+
+    private static void VerifyEmptyResponse(Checks checks)
+    {
+        (FoldingRangeResponse emptyResponse, _) = ProvideSnapshotRanges(
+            string.Empty,
+            PositionEncodingKind.UTF16,
+            "typescript",
+            lineFoldingOnly: false,
+            collapsedText: false);
+        checks.True(emptyResponse.FoldingRanges is not null, "empty document keeps non-null folding array");
+        checks.Equal(0, emptyResponse.FoldingRanges?.Length ?? -1, "empty document folding array is empty");
+
+        (FoldingRangeResponse commentResponse, _) = ProvideSnapshotRanges(
+            "// only one comment",
+            PositionEncodingKind.UTF16,
+            "typescript",
+            lineFoldingOnly: false,
+            collapsedText: false);
+        checks.True(commentResponse.FoldingRanges is not null, "unfoldable comment keeps non-null folding array");
+        checks.Equal(0, commentResponse.FoldingRanges?.Length ?? -1, "unfoldable comment folding array is empty");
     }
 
     private static void VerifyBasicOrderingAndKinds(Checks checks)

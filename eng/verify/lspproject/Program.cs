@@ -25,27 +25,6 @@ internal static class Program
 
     private static readonly string[] PhaseNames = ["baseline", "edited", "recovered", "closed"];
     private static readonly string[] MethodNames = ["diagnostics", "documentSymbols", "foldingRanges"];
-    private static readonly KnownGap[] KnownCorpusGaps =
-    [
-        new KnownGap(
-            Corpus: "vue",
-            Path: "packages/runtime-core/src/compat/global.ts",
-            Method: "documentSymbols",
-            Classification: "unsupported.javascript-assignment-expando-symbols",
-            Reason: "Mainline document symbols explicitly omit JavaScript assignment-expando declarations."),
-        new KnownGap(
-            Corpus: "vue",
-            Path: "packages/shared/src/index.ts",
-            Method: "foldingRanges",
-            Classification: "wire-gap.empty-folding-range-array",
-            Reason: "Go encodes an empty folding result as [] while the mainline result is null."),
-        new KnownGap(
-            Corpus: "hono",
-            Path: "src/request/constants.ts",
-            Method: "foldingRanges",
-            Classification: "wire-gap.empty-folding-range-array",
-            Reason: "Go encodes an empty folding result as [] while the mainline result is null."),
-    ];
     private static readonly JsonSerializerOptions ReportJsonOptions = new()
     {
         WriteIndented = true,
@@ -778,8 +757,6 @@ internal static class Program
         {
             var unexpectedErrors = new List<string>();
             var mismatchEvidence = new List<string>();
-            var gapSamples = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            var gapDefinitions = new Dictionary<string, KnownGap>(StringComparer.Ordinal);
             var phaseStatuses = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             if (job.GoError is not null)
             {
@@ -807,26 +784,9 @@ internal static class Program
                             + $"(C# {csharp!.Length} chars, Go {go!.Length} chars); "
                             + $"C#={QuoteSnippet(csharp, difference)}, Go={QuoteSnippet(go, difference)}";
                         mismatchEvidence.Add(evidence);
-                        KnownGap? knownGap = FindKnownGap(job, method, csharp, go);
-                        if (knownGap is not null)
-                        {
-                            knownGapDifferentials++;
-                            methodStatuses.Add(method, "known-gap");
-                            if (!gapSamples.TryGetValue(knownGap.Classification, out List<string>? samples))
-                            {
-                                samples = [];
-                                gapSamples.Add(knownGap.Classification, samples);
-                                gapDefinitions.Add(knownGap.Classification, knownGap);
-                            }
-
-                            samples.Add(phase + "." + method);
-                        }
-                        else
-                        {
-                            unexpectedDifferentials++;
-                            methodStatuses.Add(method, "mismatch");
-                            unexpectedErrors.Add(evidence);
-                        }
+                        unexpectedDifferentials++;
+                        methodStatuses.Add(method, "mismatch");
+                        unexpectedErrors.Add(evidence);
                     }
                     else
                     {
@@ -909,23 +869,13 @@ internal static class Program
                 unexpectedErrors.Add("disk: source bytes changed during verification");
             }
 
-            var knownGaps = gapSamples
-                .Select(pair => new KnownGapDetail(
-                    Classification: pair.Key,
-                    Reason: gapDefinitions[pair.Key].Reason,
-                    Samples: pair.Value.ToArray()))
-                .ToArray();
+            KnownGapDetail[] knownGaps = [];
             string status;
             if (unexpectedErrors.Count != 0)
             {
                 failedFiles++;
                 status = "failed";
                 allErrors.Add(job.Group.Label + "/" + job.File.RelativePath + ": " + unexpectedErrors[0]);
-            }
-            else if (knownGaps.Length != 0)
-            {
-                knownGapFiles++;
-                status = "known-gap";
             }
             else
             {
@@ -1024,36 +974,6 @@ internal static class Program
         }
 
         return summary;
-    }
-
-    private static KnownGap? FindKnownGap(FileJob job, string method, string csharp, string go)
-    {
-        foreach (KnownGap candidate in KnownCorpusGaps)
-        {
-            if (candidate.Corpus != job.Group.Label
-                || candidate.Path != job.File.RelativePath
-                || candidate.Method != method)
-            {
-                continue;
-            }
-
-            if (candidate.Classification == "wire-gap.empty-folding-range-array"
-                && csharp == "null"
-                && go == "[]")
-            {
-                return candidate;
-            }
-
-            if (candidate.Classification == "unsupported.javascript-assignment-expando-symbols"
-                && job.File.Text.Contains("SubVue.super = Super", StringComparison.Ordinal)
-                && go.Contains("\"name\":\"super\"", StringComparison.Ordinal)
-                && !csharp.Contains("\"name\":\"super\"", StringComparison.Ordinal))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
     }
 
     private static string FindRepositoryRoot()
@@ -1511,13 +1431,6 @@ internal static class Program
         string ExpectedTreeSha256,
         string ExpectedConfigSha256,
         string SourceManifest);
-
-    private sealed record KnownGap(
-        string Corpus,
-        string Path,
-        string Method,
-        string Classification,
-        string Reason);
 
     private sealed record CorpusFile(
         string Corpus,

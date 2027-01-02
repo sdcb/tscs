@@ -22,6 +22,7 @@ internal sealed class ScenarioInput
 {
     public string Name { get; set; } = string.Empty;
     public string PositionEncoding { get; set; } = "utf-16";
+    public string LanguageKind { get; set; } = "typescript";
     public string Text { get; set; } = string.Empty;
     public bool Hierarchical { get; set; }
 }

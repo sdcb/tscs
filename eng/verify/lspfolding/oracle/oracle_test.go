@@ -16,6 +16,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/collections"
+	tsjson "github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsconv"
 	"github.com/microsoft/TypeScript/tsc/internal/lsp/lsproto"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
@@ -45,8 +46,8 @@ type foldingRangeOutput struct {
 }
 
 type scenarioOutput struct {
-	Name          string               `json:"name"`
-	FoldingRanges []foldingRangeOutput `json:"foldingRanges"`
+	Name          string                `json:"name"`
+	FoldingRanges *[]foldingRangeOutput `json:"foldingRanges"`
 }
 
 type oracleEnvelope struct {
@@ -54,38 +55,25 @@ type oracleEnvelope struct {
 	Results   []scenarioOutput `json:"results"`
 }
 
-func toFoldingRangeOutputs(ranges []*lsproto.FoldingRange) []foldingRangeOutput {
-	if ranges == nil {
-		return nil
+func encodeFoldingRangeResponse(ranges []*lsproto.FoldingRange) (*[]foldingRangeOutput, error) {
+	response := lsproto.FoldingRangesOrNull{FoldingRanges: &ranges}
+	data, err := tsjson.Marshal(&response)
+	if err != nil {
+		return nil, err
 	}
-	result := make([]foldingRangeOutput, len(ranges))
-	for i, foldingRange := range ranges {
-		output := foldingRangeOutput{
-			StartLine: foldingRange.StartLine,
-			EndLine:   foldingRange.EndLine,
-		}
-		if foldingRange.StartCharacter != nil {
-			value := *foldingRange.StartCharacter
-			output.StartCharacter = &value
-		}
-		if foldingRange.EndCharacter != nil {
-			value := *foldingRange.EndCharacter
-			output.EndCharacter = &value
-		}
-		if foldingRange.Kind != nil {
-			value := string(*foldingRange.Kind)
-			output.Kind = &value
-		}
-		if foldingRange.CollapsedText != nil {
-			value := *foldingRange.CollapsedText
-			output.CollapsedText = &value
-		}
-		result[i] = output
+	var outputs *[]foldingRangeOutput
+	if err := json.Unmarshal(data, &outputs); err != nil {
+		return nil, err
 	}
-	return result
+	if outputs == nil {
+		return nil, nil
+	}
+	result := make([]foldingRangeOutput, len(*outputs))
+	copy(result, *outputs)
+	return &result, nil
 }
 
-func runScenario(input scenarioInput) scenarioOutput {
+func runScenario(input scenarioInput) (scenarioOutput, error) {
 	const fileName = "/src/navigation.ts"
 	caps := &lsproto.ResolvedClientCapabilities{
 		TextDocument: lsproto.ResolvedTextDocumentClientCapabilities{
@@ -131,10 +119,14 @@ func runScenario(input scenarioInput) scenarioOutput {
 	res = slices.DeleteFunc(res, func(foldingRange *lsproto.FoldingRange) bool {
 		return !seen.AddIfAbsent(keyForFoldingRange(foldingRange))
 	})
+	outputs, err := encodeFoldingRangeResponse(res)
+	if err != nil {
+		return scenarioOutput{}, err
+	}
 	return scenarioOutput{
 		Name:          input.Name,
-		FoldingRanges: toFoldingRangeOutputs(res),
-	}
+		FoldingRanges: outputs,
+	}, nil
 }
 
 func TestLSPFoldingOracle(t *testing.T) {
@@ -157,7 +149,11 @@ func TestLSPFoldingOracle(t *testing.T) {
 		Results:   make([]scenarioOutput, 0, len(request.Scenarios)),
 	}
 	for _, scenario := range request.Scenarios {
-		response.Results = append(response.Results, runScenario(scenario))
+		result, err := runScenario(scenario)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Results = append(response.Results, result)
 	}
 
 	data, err = json.Marshal(response)

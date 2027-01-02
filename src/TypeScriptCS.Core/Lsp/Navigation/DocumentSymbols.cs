@@ -1,8 +1,10 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
-// tsc/internal/ls/symbols.go (ProvideDocumentSymbols and getDocumentSymbolsForChildren).
+// tsc/internal/ls/symbols.go (ProvideDocumentSymbols, getDocumentSymbolsForChildren,
+// isPrototypeExpando, and mergeExpandos).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated hierarchical document-symbol traversal,
-// naming, range selection, namespace/expando merging, and flat fallback to C#.
+// naming, range selection, JavaScript assignment-expando declarations,
+// namespace/expando merging, and flat fallback to C#.
 
 using System.Text;
 using TypeScriptCS.Ast;
@@ -215,6 +217,10 @@ internal sealed class DocumentSymbolService
             Kind.MethodDeclaration or Kind.MethodSignature => SymbolKind.Method,
             Kind.PropertyDeclaration or Kind.PropertySignature or Kind.PropertyAssignment
                 or Kind.ShorthandPropertyAssignment or Kind.SpreadAssignment or Kind.IndexSignature => SymbolKind.Property,
+            Kind.BinaryExpression or Kind.CallExpression => AstTools.GetAssignmentDeclarationKind(node) is
+                JSDeclarationKind.ThisProperty or JSDeclarationKind.Property or JSDeclarationKind.ObjectDefinePropertyValue
+                    ? SymbolKind.Property
+                    : SymbolKind.Variable,
             Kind.CallSignature => SymbolKind.Method,
             Kind.ConstructSignature => SymbolKind.Constructor,
             Kind.Constructor or Kind.ClassStaticBlockDeclaration => SymbolKind.Constructor,
@@ -591,8 +597,7 @@ internal sealed class DocumentSymbolService
                     break;
                 case Kind.BinaryExpression:
                 case Kind.CallExpression:
-                    // Explicitly unsupported: JavaScript assignment-expando declaration symbols.
-                    node.ForEachChild(Visit);
+                    HandleAssignmentExpression(node);
                     break;
                 case Kind.ExportAssignment:
                     var exportAssignment = (ExportAssignment)node;
@@ -612,6 +617,108 @@ internal sealed class DocumentSymbolService
             }
 
             return false;
+        }
+
+        private void HandleAssignmentExpression(Node node)
+        {
+            JSDeclarationKind assignmentKind = AstTools.GetAssignmentDeclarationKind(node);
+            switch (assignmentKind)
+            {
+                case JSDeclarationKind.None:
+                case JSDeclarationKind.ThisProperty:
+                case JSDeclarationKind.ModuleExports:
+                case JSDeclarationKind.ExportsProperty:
+                case JSDeclarationKind.ObjectDefinePropertyExports:
+                    node.ForEachChild(Visit);
+                    return;
+                case JSDeclarationKind.Property:
+                case JSDeclarationKind.ObjectDefinePropertyValue:
+                    break;
+                default:
+                    node.ForEachChild(Visit);
+                    return;
+            }
+
+            Node? target;
+            Node? targetFunction;
+            Node? definition;
+            Node? propertyName;
+            if (node.Kind == Kind.BinaryExpression)
+            {
+                var binary = (BinaryExpression)node;
+                target = binary.Left;
+                targetFunction = target is null ? null : NodeAccessors.Expression(target);
+                definition = binary.Right;
+                if (target is not null && AstTools.IsPropertyAccessExpression(target))
+                {
+                    propertyName = ((PropertyAccessExpression)target).Name;
+                }
+                else
+                {
+                    propertyName = target is null ? null : ((ElementAccessExpression)target).ArgumentExpression;
+                }
+            }
+            else
+            {
+                Node[]? arguments = NodeAccessors.Arguments(node);
+                targetFunction = arguments?[0];
+                target = arguments?[1];
+                propertyName = target;
+                definition = arguments?[2];
+            }
+
+            if (IsPrototypeExpando(targetFunction))
+            {
+                targetFunction = NodeAccessors.Expression(targetFunction!);
+                if (targetFunction is not null && AstTools.IsIdentifier(targetFunction))
+                {
+                    _expandoTargets.Add(NodeAccessors.Text(targetFunction));
+                }
+            }
+
+            if (targetFunction is not null
+                && AstTools.IsIdentifier(targetFunction)
+                && _expandoTargets.Contains(NodeAccessors.Text(targetFunction)))
+            {
+                Action endNode = StartNode(node, targetFunction);
+                AddSymbolForNode(target!, propertyName, GetSymbolsForNode(definition));
+                endNode();
+            }
+            else
+            {
+                node.ForEachChild(Visit);
+            }
+        }
+
+        private static bool IsPrototypeExpando(Node? target)
+        {
+            if (target is not null && AstTools.IsAccessExpression(target))
+            {
+                Node? accessName = AstTools.GetElementOrPropertyAccessName(target);
+                return accessName is not null && NodeAccessors.Text(accessName) == "prototype";
+            }
+
+            return false;
+        }
+
+        private Action StartNode(Node? node, Node? name)
+        {
+            if (node is null)
+            {
+                return static () => { };
+            }
+
+            HashSet<string> savedExpandoTargets = _expandoTargets;
+            _expandoTargets = new HashSet<string>(StringComparer.Ordinal);
+            List<DocumentSymbol> savedSymbols = _symbols;
+            _symbols = [];
+            return () =>
+            {
+                List<DocumentSymbol> result = _symbols;
+                _symbols = savedSymbols;
+                _expandoTargets = savedExpandoTargets;
+                AddSymbolForNode(node, name, result);
+            };
         }
 
         private List<DocumentSymbol> GetSymbolsForChildren(Node? node)

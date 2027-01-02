@@ -39,6 +39,7 @@ internal static class Program
         {
             var checks = new Checks();
             VerifyFullMemorySession(checks);
+            VerifyExpandoSymbolsAndEmptyFolding(checks);
             VerifyUtf8NegotiationAndFlatSymbols(checks);
             VerifyCancellation(checks);
             VerifyErrorsAndLifecycle(checks);
@@ -208,6 +209,55 @@ internal static class Program
             "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":null}",
             responses[10].Json,
             "shutdown response is JSON null");
+    }
+
+    private static void VerifyExpandoSymbolsAndEmptyFolding(Checks checks)
+    {
+        const string uri = "file:///src/expando.ts";
+        const string content =
+            "declare function Created(): void;\n" +
+            "Created.super = 1;\n";
+        string init =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"textDocument\":{\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}," +
+            "\"foldingRange\":{\"lineFoldingOnly\":false,\"foldingRange\":{\"collapsedText\":true}}}}}}";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + Quote(content) + "}}}";
+        byte[] output = RunMemory(
+            new MemoryFS([], caseSensitive: false),
+            Frames(
+                init,
+                "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+                didOpen,
+                Request(2, "textDocument/documentSymbol", uri),
+                Request(3, "textDocument/foldingRange", uri),
+                "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\"}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+        List<WireFrame> responses = ParseFrames(output);
+        checks.Equal(4, responses.Count, "expando session response count");
+        using (JsonDocument document = JsonDocument.Parse(responses[1].Payload))
+        {
+            JsonElement result = document.RootElement.GetProperty("result");
+            checks.Equal(1, result.GetArrayLength(), "expando symbol root count");
+            JsonElement created = result[0];
+            checks.Equal("Created", created.GetProperty("name").GetString() ?? string.Empty, "expando target name");
+            checks.Equal(12, created.GetProperty("kind").GetInt32(), "expando target kind");
+            JsonElement children = created.GetProperty("children");
+            checks.Equal(1, children.GetArrayLength(), "expando child count");
+            checks.Equal("super", children[0].GetProperty("name").GetString() ?? string.Empty, "expando child name");
+            checks.Equal(13, children[0].GetProperty("kind").GetInt32(), "expando child kind");
+        }
+
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":[]}",
+            responses[2].Json,
+            "empty folding range response is an empty JSON array");
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":null}",
+            responses[3].Json,
+            "expando shutdown response is JSON null");
     }
 
     private static void VerifyUtf8NegotiationAndFlatSymbols(Checks checks)

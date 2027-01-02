@@ -7,7 +7,9 @@ The C# runner drives `DocumentSnapshotStore`, the syntax service parser cache,
 UTF-16/UTF-8 converters, hierarchical symbols, and flat `SymbolInformation`
 output. It exercises namespace merging, nested declarations, Unicode ranges,
 CRLF/CR/LF line endings, snapshot immutability, save/close/reopen behavior, and
-empty results.
+empty results. Assignment-expando regressions cover binary property and
+element assignments, implicit prototype-target tracking, class targets, and
+JavaScript `Object.defineProperty` values in both hierarchical and flat forms.
 
 The Go oracle is injected into upstream `internal/ls` with `go test -overlay`.
 It invokes the real `getDocumentSymbolsForChildren`, `flattenDocumentSymbols`,
