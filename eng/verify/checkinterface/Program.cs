@@ -74,6 +74,7 @@ internal static class Program
         new("interface.extendsSingle", "interface A { x: string; } interface B extends A { y: number; }"),
         new("interface.extendsMultiple", "interface A { x: string; } interface B { y: number; } interface C extends A, B {}"),
         new("interface.inheritedIdentical", "interface A { x: string; } interface B { x: string; } interface C extends A, B {}"),
+        new("interface.extendsConflictingProperties", "interface A { x: string; } interface B { x: number; } interface C extends A, B {}"),
         new("interface.overrideSame", "interface A { x: string; } interface B extends A { x: string; y: number; }"),
         new("interface.merge", "interface I { x: string; } interface I { y: number; }"),
         new("interface.mergeIdenticalGeneric", "interface I<T> { x: T; } interface I<T> { y: T; }"),
@@ -100,6 +101,19 @@ internal static class Program
         new("alias.functionType", "type Fn = (x: number, y?: string) => boolean;"),
         new("alias.genericFunctionType", "type Fn<T extends string> = (x: T) => T;"),
         new("alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };"),
+        new("alias.conditionalConcrete", "type C = string extends string ? number : boolean;"),
+        new("alias.conditionalGeneric", "type IsString<T> = T extends string ? true : false;"),
+        new("alias.inferInvalid", "type Bad = infer T;"),
+        new("alias.inferInConditional", "type Element<T> = T extends { value: infer U } ? U : never;"),
+        new("alias.inferConstrainedArgument", "interface Box<T extends string> { value: T; } type Read<T> = T extends Box<infer U> ? U : never;"),
+        new("alias.keyOfInterface", "interface I { x: string; y: number; } type K = keyof I;"),
+        new("alias.keyOfTypeLiteral", "type K = keyof { x: string; y: number; };"),
+        new("alias.indexedAccessValid", "interface I { x: string; y: number; } type V = I[\"x\"];"),
+        new("alias.indexedAccessInvalid", "interface I { x: string; y: number; } type V = I[\"missing\"];"),
+        new("alias.uniqueSymbolProperty", "type T = { readonly id: unique symbol; };"),
+        new("alias.uniqueSymbolInvalid", "type U = unique symbol;"),
+        new("interface.uniqueSymbolProperty", "interface I { readonly id: unique symbol; }"),
+        new("interface.uniqueSymbolMissingReadonly", "interface I { id: unique symbol; }"),
         new("alias.named", "interface I { x: string; } type A = I;"),
         new("alias.generic", "type Id<T> = T;"),
         new("alias.genericConstraintDefault", "type Id<T extends string = \"x\"> = T;"),
@@ -251,11 +265,7 @@ internal static class Program
             else
             {
                 Node? typeNode = NodeAccessors.Type(declaration);
-                if (typeNode is
-                    {
-                        Kind: Kind.UnionType or Kind.IntersectionType or Kind.TypeLiteral or
-                            Kind.FunctionType or Kind.ConstructorType,
-                    })
+                if (typeNode is not null && ShouldProbeAliasTypeNode(typeNode))
                 {
                     CheckerType? nodeType = checker.TypeNodeLinks.TryGet(typeNode)?.ResolvedType;
                     lines.Add(prefix + ".aliasNodeResolvedNull\t" + (nodeType is null ? "true" : "false"));
@@ -280,8 +290,85 @@ internal static class Program
                         prefix + ".aliasInstCount\t" +
                         (aliasLinks.Instantiations?.Count ?? 0).ToString(CultureInfo.InvariantCulture));
                 }
+                else if (typeNode is { Kind: Kind.ConditionalType })
+                {
+                    Node? inferNode = FindFirstNode(typeNode, Kind.InferType);
+                    Node? typeParameterNode = inferNode is null
+                        ? null
+                        : NodeCasts.AsInferTypeNode(inferNode).TypeParameter;
+                    Symbol? typeParameterSymbol = typeParameterNode is null
+                        ? null
+                        : NodeAccessors.DeclarationData(typeParameterNode)?.Symbol;
+                    if (typeParameterSymbol is not null)
+                    {
+                        CheckerType typeParameter = checker.GetDeclaredTypeOfTypeParameter(typeParameterSymbol);
+                        CheckerType? constraint = typeParameter.AsTypeParameter().Constraint is not null
+                            ? checker.GetConstraintOfTypeParameter(typeParameter)
+                            : null;
+                        lines.Add(prefix + ".aliasInferConstraintNull\t" + (constraint is null ? "true" : "false"));
+                        if (constraint is not null)
+                        {
+                            lines.Add(
+                                prefix + ".aliasInferConstraintFlags\t" +
+                                ((uint)constraint.Flags()).ToString(CultureInfo.InvariantCulture));
+                            lines.Add(
+                                prefix + ".aliasInferConstraintKind\t" +
+                                ((byte)constraint.Kind()).ToString(CultureInfo.InvariantCulture));
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private static Node? FindFirstNode(Node root, Kind kind)
+    {
+        Node? found = null;
+        bool Visit(Node current)
+        {
+            if (current.Kind == kind)
+            {
+                found = current;
+                return true;
+            }
+
+            return current.ForEachChild(Visit);
+        }
+
+        _ = root.ForEachChild(Visit);
+        return found;
+    }
+
+    private static bool ShouldProbeAliasTypeNode(Node node)
+    {
+        bool supported = node.Kind is
+            Kind.UnionType or Kind.IntersectionType or Kind.TypeLiteral or
+            Kind.FunctionType or Kind.ConstructorType or Kind.ConditionalType or
+            Kind.InferType or Kind.IndexedAccessType or Kind.TypeOperator;
+        if (!supported)
+        {
+            return false;
+        }
+
+        if (node.Kind != Kind.ConditionalType)
+        {
+            return true;
+        }
+
+        bool containsInfer = false;
+        bool Visit(Node current)
+        {
+            if (current.Kind == Kind.InferType)
+            {
+                containsInfer = true;
+                return true;
+            }
+
+            return current.ForEachChild(Visit);
+        }
+
+        _ = node.ForEachChild(Visit);
+        return !containsInfer;
     }
 
     private static void EmitAliasTypeShape(
@@ -369,6 +456,38 @@ internal static class Program
                 lines.Add(item + ".valueKind\t" + ((byte)info.ValueTypeData.Kind()).ToString(CultureInfo.InvariantCulture));
                 lines.Add(item + ".readonly\t" + (info.IsReadonlyData ? "true" : "false"));
             }
+        }
+
+        if ((type.Flags() & TypeFlags.Conditional) != 0)
+        {
+            ConditionalType conditional = type.AsConditionalType();
+            CheckerType checkType = conditional.CheckTypeData
+                ?? throw new InvalidOperationException("ConditionalType has no check type.");
+            CheckerType extendsType = conditional.ExtendsTypeData
+                ?? throw new InvalidOperationException("ConditionalType has no extends type.");
+            lines.Add(prefix + ".conditionalCheckFlags\t" + ((uint)checkType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalCheckKind\t" + ((byte)checkType.Kind()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalExtendsFlags\t" + ((uint)extendsType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalExtendsKind\t" + ((byte)extendsType.Kind()).ToString(CultureInfo.InvariantCulture));
+            CheckerType trueType = checker.GetTrueTypeFromConditionalType(type);
+            CheckerType falseType = checker.GetFalseTypeFromConditionalType(type);
+            lines.Add(prefix + ".conditionalTrueFlags\t" + ((uint)trueType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalTrueKind\t" + ((byte)trueType.Kind()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalFalseFlags\t" + ((uint)falseType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".conditionalFalseKind\t" + ((byte)falseType.Kind()).ToString(CultureInfo.InvariantCulture));
+        }
+
+        if ((type.Flags() & TypeFlags.IndexedAccess) != 0)
+        {
+            IndexedAccessType indexed = type.AsIndexedAccessType();
+            CheckerType objectType = indexed.ObjectTypeData
+                ?? throw new InvalidOperationException("IndexedAccessType has no object type.");
+            CheckerType indexType = indexed.IndexTypeData
+                ?? throw new InvalidOperationException("IndexedAccessType has no index type.");
+            lines.Add(prefix + ".indexedObjectFlags\t" + ((uint)objectType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".indexedObjectKind\t" + ((byte)objectType.Kind()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".indexedIndexFlags\t" + ((uint)indexType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(prefix + ".indexedIndexKind\t" + ((byte)indexType.Kind()).ToString(CultureInfo.InvariantCulture));
         }
     }
 
@@ -529,7 +648,8 @@ internal static class Program
         (string Source, string ExpectedToken)[] cases =
         [
             ("type B = string?;", "KindJSDocNullableType"),
-            ("interface A { x: string; } interface B { x: number; } interface C extends A, B {}", "Class and interface type display"),
+            ("type IsString<T> = T extends string ? true : false; type R = IsString<\"x\" | number>;", "nested type-alias instantiation alias propagation"),
+            ("type GetX<T extends { x: string }> = T[\"x\"];", "Type flags 'Index' require checker relation support"),
             ("interface A { x: string; } interface B extends A { x: number; }", "structured object, generic, or JSX relation diagnostics"),
             ("interface I { get x(): string; }", "accessor declarations in interfaces"),
             ("interface I { [\"x\"]: string; }", "Late-bound computed member resolution"),

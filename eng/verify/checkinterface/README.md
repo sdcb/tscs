@@ -21,7 +21,10 @@ and intersection alias metadata, generic union alias type arguments, cached
 type-node/declared-type identity, type-literal properties and index signatures,
 function and constructor types, callable and constructable alias signatures,
 resolved property/signature/parameter/return/index shapes, and no-implicit-any
-diagnostics. Unsupported dependency boundaries are asserted to throw explicit
+diagnostics. Conditional types, infer type parameters and supported inferred
+constraints, `keyof` over interfaces/type literals, valid and invalid indexed
+accesses, and valid/invalid `unique symbol` properties are compared with Go.
+Unsupported dependency boundaries are asserted to throw explicit
 `NotSupportedException` instances whose messages identify the missing subsystem.
 
 Run it from the repository root:

@@ -3,15 +3,16 @@
 // checkPropertyDeclaration, checkSignatureDeclaration, checkMethodDeclaration,
 // checkTypeReferenceNode, checkTypeReferenceOrImport, checkTypeArgumentConstraints,
 // checkTypeLiteral, checkArrayType, checkTupleType, checkUnionOrIntersectionType,
-// checkTypeOperator, checkNamedTupleMember, checkTypeQuery, and the supported
-// type-node dispatch).
+// checkTypeOperator, checkConditionalType, checkInferType, checkNamedTupleMember,
+// checkIndexedAccessType, checkTypeQuery, and the supported type-node dispatch).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates the interface member and type-alias RHS
 // traversal to C#, reusing Checker Grammar, JSDocChecking, Symbols, TypeNodes,
-// ObjectTypes, Signatures, Types, Relations, and Diagnostics. Type-literal,
-// function-type, and constructor-type nodes use the shared landed type-node and
-// signature implementations. Type-node families whose resolver is not yet
-// landed fail explicitly with a NotSupportedException.
+// ObjectTypes, Signatures, Types, ConditionalTypes, IndexedAccess,
+// PropertyAccess, Relations, and Diagnostics. Type-literal, function-type,
+// constructor-type, conditional, infer, keyof, indexed-access, and unique-symbol
+// nodes use the shared landed type-node implementations. Type-node families
+// whose resolver is not yet landed fail explicitly with a NotSupportedException.
 
 using System;
 using TypeScriptCS.Ast;
@@ -147,6 +148,18 @@ internal partial class Checker
                 CheckInterfaceSignatureDeclaration(node);
                 return;
 
+            case Kind.ConditionalType:
+                CheckInterfaceConditionalType(node);
+                return;
+
+            case Kind.InferType:
+                CheckInterfaceInferType(node);
+                return;
+
+            case Kind.IndexedAccessType:
+                CheckInterfaceIndexedAccessType(node);
+                return;
+
             case Kind.UnionType:
             case Kind.IntersectionType:
                 CheckInterfaceTypeChildren(node);
@@ -176,11 +189,8 @@ internal partial class Checker
                 throw UnsupportedInterfaceChecking("type-predicate checking");
 
             case Kind.ThisType:
-            case Kind.ConditionalType:
-            case Kind.InferType:
             case Kind.TemplateLiteralType:
             case Kind.ImportType:
-            case Kind.IndexedAccessType:
             case Kind.MappedType:
                 throw UnsupportedInterfaceChecking(
                     "type node '" + node.KindString() + "'");
@@ -201,6 +211,262 @@ internal partial class Checker
         CheckIndexConstraintsForInterface(type, symbol, isStaticIndex: false);
         CheckTypeForDuplicateIndexSignatures(node);
         CheckObjectTypeForDuplicateDeclarations(node, checkPrivateNames: false);
+    }
+
+    /// <summary>Ports upstream <c>checkConditionalType</c>.</summary>
+    private void CheckInterfaceConditionalType(Node node)
+    {
+        CheckInterfaceTypeChildren(node);
+    }
+
+    /// <summary>Ports upstream <c>checkInferType</c>.</summary>
+    private void CheckInterfaceInferType(Node node)
+    {
+        if (BinderApi.GetInferTypeContainer(node) is null)
+        {
+            _ = GrammarErrorOnNode(
+                node,
+                DiagnosticMessages.XInferDeclarationsAreOnlyPermittedInTheExtendsClauseOfAConditionalType);
+        }
+
+        Node typeParameterDeclarationNode = NodeCasts.AsInferTypeNode(node).TypeParameter
+            ?? throw new InvalidOperationException("InferTypeNode has no type parameter.");
+        CheckInterfaceInferredTypeParameter(typeParameterDeclarationNode);
+        Symbol symbol = GetSymbolOfDeclaration(typeParameterDeclarationNode)
+            ?? throw new InvalidOperationException("Infer type parameter is not bound to a symbol.");
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is { Length: > 1 })
+        {
+            DeclaredTypeLinks links = DeclaredTypeLinks.Get(symbol);
+            if (!links.TypeParametersChecked)
+            {
+                links.TypeParametersChecked = true;
+                Type typeParameter = GetDeclaredTypeOfTypeParameter(symbol);
+                Node[] typeParameterDeclarations = declarations
+                    .Where(declaration => declaration.Kind == Kind.TypeParameter)
+                    .ToArray();
+                if (!AreTypeParametersIdentical(
+                        typeParameterDeclarations,
+                        [typeParameter],
+                        declaration => [declaration]))
+                {
+                    string name = SymbolToString(symbol);
+                    for (int index = 0; index < typeParameterDeclarations.Length; index++)
+                    {
+                        _ = Error(
+                            NodeAccessors.Name(typeParameterDeclarations[index]),
+                            DiagnosticMessages.AllDeclarationsOf0MustHaveIdenticalConstraints,
+                            name);
+                    }
+                }
+            }
+        }
+
+        RegisterForUnusedIdentifiersCheck(node);
+    }
+
+    /// <summary>
+    /// Ports the supported <c>checkTypeParameter</c> prefix for an inferred type
+    /// parameter while rejecting only constraint-inference contexts not yet
+    /// provided by the shared TypeParameters slice.
+    /// </summary>
+    private void CheckInterfaceInferredTypeParameter(Node node)
+    {
+        _ = CheckGrammarModifiers(node);
+        TypeParameterDeclaration declaration = NodeCasts.AsTypeParameterDeclaration(node);
+        if (declaration.Expression is not null)
+        {
+            _ = GrammarErrorOnFirstToken(declaration.Expression, DiagnosticMessages.TypeExpected);
+        }
+
+        if (declaration.Constraint is not null)
+        {
+            CheckInterfaceTypeNode(declaration.Constraint);
+        }
+
+        if (declaration.DefaultType is not null)
+        {
+            CheckInterfaceTypeNode(declaration.DefaultType);
+        }
+
+        Symbol symbol = GetSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Inferred type parameter is not bound to a symbol.");
+        Type typeParameter = GetDeclaredTypeOfTypeParameter(symbol);
+        if (!TryApplySupportedInferredInterfaceTypeParameterConstraint(node, typeParameter))
+        {
+            throw UnsupportedInterfaceChecking("inferred type-parameter constraint resolution");
+        }
+
+        Type? resolvedDefault = GetInterfaceResolvedTypeParameterDefault(typeParameter);
+        if (ReferenceEquals(resolvedDefault, GetInterfaceCircularDefaultType()))
+        {
+            _ = Error(
+                declaration.DefaultType,
+                DiagnosticMessages.TypeParameter0HasACircularDefault,
+                TypeToString(typeParameter));
+        }
+
+        Node name = declaration.Name
+            ?? throw new InvalidOperationException("TypeParameterDeclaration has no name.");
+        CheckTypeNameIsReserved(name, DiagnosticMessages.TypeParameterNameCannotBe0);
+        CheckInterfaceNodeDeferred(node);
+    }
+
+    /// <summary>
+    /// Ports the supported TypeReference branch of upstream
+    /// <c>getInferredTypeParameterConstraint</c> and returns false when another
+    /// upstream inference-context branch is required.
+    /// </summary>
+    private bool TryApplySupportedInferredInterfaceTypeParameterConstraint(
+        Node inferTypeParameter,
+        Type typeParameter)
+    {
+        List<Type>? inferences = null;
+        Node[]? declarations = typeParameter.SymbolValue?.Declarations();
+        if (declarations is null)
+        {
+            return true;
+        }
+
+        for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+        {
+            Node declaration = declarations[declarationIndex];
+            if (!AstApi.IsTypeParameterDeclaration(declaration) ||
+                declaration.Parent is not { Kind: Kind.InferType } inferType)
+            {
+                continue;
+            }
+
+            Node child = inferType;
+            Node? parent = child.Parent;
+            while (parent is { Kind: Kind.ParenthesizedType })
+            {
+                child = parent;
+                parent = child.Parent;
+            }
+
+            if (parent is null)
+            {
+                continue;
+            }
+
+            switch (parent.Kind)
+            {
+                case Kind.TypeReference:
+                {
+                    Type referenceType = GetTypeFromTypeNode(parent);
+                    if (IsErrorType(referenceType))
+                    {
+                        break;
+                    }
+
+                    Type[]? typeParameters = GetInterfaceTypeParametersForTypeReference(parent, referenceType);
+                    Node[]? typeArguments = NodeAccessors.TypeArguments(parent);
+                    if (typeParameters is null || typeArguments is null)
+                    {
+                        break;
+                    }
+
+                    int index = Array.IndexOf(typeArguments, child);
+                    if (index < 0 || index >= typeParameters.Length)
+                    {
+                        break;
+                    }
+
+                    EnsureInterfaceTypeParameterConstraintResolved(typeParameters[index]);
+                    Type? declaredConstraint = GetInterfaceConstraintOfTypeParameter(typeParameters[index]);
+                    if (declaredConstraint is null)
+                    {
+                        break;
+                    }
+
+                    if (typeArguments.Length < typeParameters.Length)
+                    {
+                        throw UnsupportedInterfaceChecking(
+                            "inferred type-parameter constraint with omitted generic arguments");
+                    }
+
+                    var deferredTargets = new Func<Type?>?[typeParameters.Length];
+                    for (int targetIndex = 0; targetIndex < typeParameters.Length; targetIndex++)
+                    {
+                        int capturedIndex = targetIndex;
+                        deferredTargets[targetIndex] = () =>
+                            GetTypeFromTypeNode(typeArguments[capturedIndex]);
+                    }
+
+                    TypeMapper mapper = NewDeferredTypeMapper(typeParameters, deferredTargets);
+                    Type? constraint = InstantiateType(declaredConstraint, mapper);
+                    if (constraint is not null && !ReferenceEquals(constraint, typeParameter))
+                    {
+                        (inferences ??= new List<Type>()).Add(constraint);
+                    }
+
+                    break;
+                }
+
+                case Kind.Parameter:
+                    if (NodeCasts.AsParameterDeclaration(parent).DotDotDotToken is not null)
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case Kind.RestType:
+                    return false;
+
+                case Kind.NamedTupleMember:
+                    if (NodeCasts.AsNamedTupleMember(parent).DotDotDotToken is not null)
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case Kind.TemplateLiteralTypeSpan:
+                    return false;
+
+                case Kind.TypeParameter:
+                    if (parent.Parent?.Kind == Kind.MappedType)
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case Kind.MappedType:
+                    if (NodeAccessors.Type(parent) is { } mappedType &&
+                        ReferenceEquals(AstApi.SkipParentheses(mappedType), child) &&
+                        parent.Parent is { Kind: Kind.ConditionalType } conditionalParent &&
+                        ReferenceEquals(NodeCasts.AsConditionalTypeNode(conditionalParent).ExtendsType, parent) &&
+                        NodeCasts.AsConditionalTypeNode(conditionalParent).CheckType is
+                            { Kind: Kind.MappedType } mappedCheck &&
+                        NodeAccessors.Type(mappedCheck) is not null)
+                    {
+                        return false;
+                    }
+
+                    break;
+            }
+        }
+
+        if (inferences is not null)
+        {
+            Type constraint = inferences.Count == 1
+                ? inferences[0]
+                : GetIntersectionType(inferences.ToArray());
+            typeParameter.AsTypeParameter().Constraint = constraint;
+        }
+
+        return true;
+    }
+
+    /// <summary>Ports upstream <c>checkIndexedAccessType</c>.</summary>
+    private void CheckInterfaceIndexedAccessType(Node node)
+    {
+        CheckInterfaceTypeChildren(node);
+        Type type = GetTypeFromIndexedAccessTypeNode(node);
+        _ = CheckIndexedAccessIndexType(type, node);
     }
 
     private void CheckInterfaceTypeChildren(Node node)
@@ -561,6 +827,11 @@ internal partial class Checker
             Node? argumentNode = argumentNodes is not null && index < argumentNodes.Length
                 ? argumentNodes[index]
                 : null;
+            if (TypeArgumentConstraintSatisfiedByIdentity(typeArguments[index], instantiated))
+            {
+                continue;
+            }
+
             result = CheckTypeAssignableTo(
                 typeArguments[index],
                 instantiated,
@@ -569,6 +840,27 @@ internal partial class Checker
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Applies the exact identity case of the upstream type-parameter constraint
+    /// shortcut before delegating other pairs to the shared relation slice.
+    /// </summary>
+    private bool TypeArgumentConstraintSatisfiedByIdentity(Type source, Type target)
+    {
+        if (ReferenceEquals(source, target))
+        {
+            return true;
+        }
+
+        if ((source.Flags() & TypeFlags.TypeParameter) == 0)
+        {
+            return false;
+        }
+
+        EnsureInterfaceTypeParameterConstraintResolved(source);
+        Type? sourceConstraint = source.AsTypeParameter().Constraint;
+        return sourceConstraint is not null && ReferenceEquals(sourceConstraint, target);
     }
 
     /// <summary>Ports upstream <c>checkTupleType</c> for statically known tuple elements.</summary>

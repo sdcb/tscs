@@ -42,6 +42,7 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"interface.extendsSingle", "interface A { x: string; } interface B extends A { y: number; }", false},
 	{"interface.extendsMultiple", "interface A { x: string; } interface B { y: number; } interface C extends A, B {}", false},
 	{"interface.inheritedIdentical", "interface A { x: string; } interface B { x: string; } interface C extends A, B {}", false},
+	{"interface.extendsConflictingProperties", "interface A { x: string; } interface B { x: number; } interface C extends A, B {}", false},
 	{"interface.overrideSame", "interface A { x: string; } interface B extends A { x: string; y: number; }", false},
 	{"interface.merge", "interface I { x: string; } interface I { y: number; }", false},
 	{"interface.mergeIdenticalGeneric", "interface I<T> { x: T; } interface I<T> { y: T; }", false},
@@ -68,6 +69,19 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.functionType", "type Fn = (x: number, y?: string) => boolean;", false},
 	{"alias.genericFunctionType", "type Fn<T extends string> = (x: T) => T;", false},
 	{"alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };", false},
+	{"alias.conditionalConcrete", "type C = string extends string ? number : boolean;", false},
+	{"alias.conditionalGeneric", "type IsString<T> = T extends string ? true : false;", false},
+	{"alias.inferInvalid", "type Bad = infer T;", false},
+	{"alias.inferInConditional", "type Element<T> = T extends { value: infer U } ? U : never;", false},
+	{"alias.inferConstrainedArgument", "interface Box<T extends string> { value: T; } type Read<T> = T extends Box<infer U> ? U : never;", false},
+	{"alias.keyOfInterface", "interface I { x: string; y: number; } type K = keyof I;", false},
+	{"alias.keyOfTypeLiteral", "type K = keyof { x: string; y: number; };", false},
+	{"alias.indexedAccessValid", `interface I { x: string; y: number; } type V = I["x"];`, false},
+	{"alias.indexedAccessInvalid", `interface I { x: string; y: number; } type V = I["missing"];`, false},
+	{"alias.uniqueSymbolProperty", "type T = { readonly id: unique symbol; };", false},
+	{"alias.uniqueSymbolInvalid", "type U = unique symbol;", false},
+	{"interface.uniqueSymbolProperty", "interface I { readonly id: unique symbol; }", false},
+	{"interface.uniqueSymbolMissingReadonly", "interface I { id: unique symbol; }", false},
 	{"alias.named", "interface I { x: string; } type A = I;", false},
 	{"alias.generic", "type Id<T> = T;", false},
 	{"alias.genericConstraintDefault", `type Id<T extends string = "x"> = T;`, false},
@@ -115,6 +129,14 @@ func initializeInterfaceOraclePrimitives(c *Checker) {
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
 	c.tupleTypes = make(map[CacheHashKey]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
+	c.stringMappingTypes = make(map[StringMappingKey]*Type)
+	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
+	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
+	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
+	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
+	c.cachedTypes = make(map[CachedTypeKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -203,7 +225,6 @@ func newInterfaceOracleChecker(fixture interfaceOracleFixture, file *ast.SourceF
 	c.comparableRelation = &Relation{}
 	c.identityRelation = &Relation{}
 	c.enumRelation = make(map[EnumRelationKey]RelationComparisonResult)
-	c.cachedTypes = make(map[CachedTypeKey]*Type)
 	c.memberLayoutCache = make(map[CacheHashKey]*MemberLayout)
 
 	empty := c.newObjectType(ObjectFlagsAnonymous, nil)
@@ -317,6 +338,39 @@ func emitInterfaceOracleTypeShape(
 			emit(item+".readonly", info.isReadonly)
 		}
 	}
+	if t.flags&TypeFlagsConditional != 0 {
+		conditional := t.AsConditionalType()
+		checkType := conditional.CheckType()
+		if checkType == nil {
+			panic("ConditionalType has no check type")
+		}
+		extendsType := conditional.ExtendsType()
+		if extendsType == nil {
+			panic("ConditionalType has no extends type")
+		}
+		emit(prefix+".conditionalCheckFlags", uint32(checkType.flags))
+		emit(prefix+".conditionalCheckKind", uint8(checkType.kind))
+		emit(prefix+".conditionalExtendsFlags", uint32(extendsType.flags))
+		emit(prefix+".conditionalExtendsKind", uint8(extendsType.kind))
+		trueType := c.getTrueTypeFromConditionalType(t)
+		falseType := c.getFalseTypeFromConditionalType(t)
+		emit(prefix+".conditionalTrueFlags", uint32(trueType.flags))
+		emit(prefix+".conditionalTrueKind", uint8(trueType.kind))
+		emit(prefix+".conditionalFalseFlags", uint32(falseType.flags))
+		emit(prefix+".conditionalFalseKind", uint8(falseType.kind))
+	}
+	if t.flags&TypeFlagsIndexedAccess != 0 {
+		indexed := t.AsIndexedAccessType()
+		objectType := indexed.ObjectType()
+		indexType := indexed.IndexType()
+		if objectType == nil || indexType == nil {
+			panic("IndexedAccessType is missing object or index type")
+		}
+		emit(prefix+".indexedObjectFlags", uint32(objectType.flags))
+		emit(prefix+".indexedObjectKind", uint8(objectType.kind))
+		emit(prefix+".indexedIndexFlags", uint32(indexType.flags))
+		emit(prefix+".indexedIndexKind", uint8(indexType.kind))
+	}
 }
 
 func emitInterfaceOracleSignatureList(
@@ -351,6 +405,54 @@ func emitInterfaceOracleSignatureList(
 		emit(item+".returnFlags", uint32(returnType.flags))
 		emit(item+".returnKind", uint8(returnType.kind))
 	}
+}
+
+func containsInterfaceOracleInferType(node *ast.Node) bool {
+	found := false
+	var visit func(*ast.Node) bool
+	visit = func(current *ast.Node) bool {
+		if current.Kind == ast.KindInferType {
+			found = true
+			return true
+		}
+		return current.ForEachChild(visit)
+	}
+	node.ForEachChild(visit)
+	return found
+}
+
+func shouldProbeInterfaceOracleAliasTypeNode(node *ast.Node) bool {
+	if node == nil {
+		return false
+	}
+	supported := false
+	switch node.Kind {
+	case ast.KindUnionType, ast.KindIntersectionType, ast.KindTypeLiteral,
+		ast.KindFunctionType, ast.KindConstructorType, ast.KindConditionalType,
+		ast.KindInferType, ast.KindIndexedAccessType, ast.KindTypeOperator:
+		supported = true
+	}
+	if !supported {
+		return false
+	}
+	if node.Kind == ast.KindConditionalType && containsInterfaceOracleInferType(node) {
+		return false
+	}
+	return true
+}
+
+func findFirstInterfaceOracleNode(root *ast.Node, kind ast.Kind) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(current *ast.Node) bool {
+		if current.Kind == kind {
+			found = current
+			return true
+		}
+		return current.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
+	return found
 }
 
 // RunTSCSCheckInterfaceOracle emits deterministic observations for comparison
@@ -435,11 +537,7 @@ func RunTSCSCheckInterfaceOracle() []string {
 				}
 			} else {
 				typeNode := declaration.Type()
-				if typeNode != nil && (typeNode.Kind == ast.KindUnionType ||
-					typeNode.Kind == ast.KindIntersectionType ||
-					typeNode.Kind == ast.KindTypeLiteral ||
-					typeNode.Kind == ast.KindFunctionType ||
-					typeNode.Kind == ast.KindConstructorType) {
+				if shouldProbeInterfaceOracleAliasTypeNode(typeNode) {
 					var nodeType *Type
 					if links := c.typeNodeLinks.TryGet(typeNode); links != nil {
 						nodeType = links.resolvedType
@@ -455,6 +553,25 @@ func RunTSCSCheckInterfaceOracle() []string {
 					emit(prefix+".aliasLinksDeclaredSame", aliasLinks.declaredType == declared)
 					emit(prefix+".aliasTypeParamCount", len(aliasLinks.typeParameters))
 					emit(prefix+".aliasInstCount", len(aliasLinks.instantiations))
+				} else if typeNode != nil && typeNode.Kind == ast.KindConditionalType {
+					var typeParameterSymbol *ast.Symbol
+					if inferNode := findFirstInterfaceOracleNode(typeNode, ast.KindInferType); inferNode != nil {
+						if typeParameterNode := inferNode.AsInferTypeNode().TypeParameter; typeParameterNode != nil {
+							typeParameterSymbol = typeParameterNode.Symbol()
+						}
+					}
+					if typeParameterSymbol != nil {
+						typeParameter := c.getDeclaredTypeOfTypeParameter(typeParameterSymbol)
+						var constraint *Type
+						if typeParameter.AsTypeParameter().constraint != nil {
+							constraint = c.getConstraintOfTypeParameter(typeParameter)
+						}
+						emit(prefix+".aliasInferConstraintNull", constraint == nil)
+						if constraint != nil {
+							emit(prefix+".aliasInferConstraintFlags", uint32(constraint.flags))
+							emit(prefix+".aliasInferConstraintKind", uint8(constraint.kind))
+						}
+					}
 				}
 			}
 		}
