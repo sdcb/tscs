@@ -2,10 +2,15 @@
 // tsc/internal/vfs/osvfs/os.go, os_test.go, realpath_test.go, helpers_test.go,
 // and tsc/internal/vfs/internal/internal.go.
 // Apache-2.0 modifications: real host-file-system verification for the
-// TypeScriptCS OsVfs implementation using only a unique scratch directory.
+// TypeScriptCS OsVfs implementation using only a unique scratch directory,
+// plus an offline Go osvfs differential oracle for read semantics.
 
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
 using TypeScriptCS.Vfs.OsVfs;
@@ -25,7 +30,8 @@ internal static class Program
     {
         try
         {
-            string scratchRoot = ResolveScratchRoot(args);
+            VerificationOptions options = ResolveOptions(args);
+            string scratchRoot = options.ScratchRoot;
             string runDirectory = Path.Combine(
                 scratchRoot,
                 $"run-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{Environment.ProcessId}");
@@ -35,7 +41,7 @@ internal static class Program
             var tests = new (string Name, Action<string> Run)[]
             {
                 ("FS singleton and case sensitivity", SingletonAndCaseSensitivity),
-                ("ReadFile decoding and failures", ReadFileDecodingAndFailures),
+                ("ReadFile decoding, Go parity, sharing, and failures", run => ReadFileDecodingAndFailures(run, options.Upstream)),
                 ("WriteFile, AppendFile, directories, and Stat", WriteAppendAndStat),
                 ("Chtimes updates host timestamps", ChtimesUpdatesTimestamps),
                 ("Symlink, junction, entries, and realpath semantics", LinkAndRealpathSemantics),
@@ -88,44 +94,116 @@ internal static class Program
         }
     }
 
-    private static void ReadFileDecodingAndFailures(string runDirectory)
+    private static void ReadFileDecodingAndFailures(string runDirectory, string upstream)
     {
         FS fs = OsVfs.FS();
         string directory = Path.Combine(runDirectory, "read");
         Directory.CreateDirectory(directory);
+        var fixtures = new List<ReadFixture>();
+
+        void AddBytes(string id, string fileName, byte[] bytes, string? expected = null, string mode = "read")
+        {
+            string path = Path.Combine(directory, fileName);
+            File.WriteAllBytes(path, bytes);
+            fixtures.Add(new ReadFixture(id, path, mode, expected));
+        }
 
         const string plainText = "const caf\u00E9 = 1;\n";
-        string plainPath = Path.Combine(directory, "plain.ts");
-        File.WriteAllBytes(plainPath, Utf8.GetBytes(plainText));
-        Check(fs.ReadFile(FileRoot(plainPath), out string contents), "plain UTF-8 read succeeds");
-        Check(contents == plainText, "plain UTF-8 content");
+        AddBytes("plain-utf8", "plain.ts", Utf8.GetBytes(plainText), plainText);
+        AddBytes("utf8-bom", "utf8-bom.ts", [0xEF, 0xBB, 0xBF, .. Utf8.GetBytes("bom-utf8")], "bom-utf8");
+        AddBytes("utf8-bom-only", "utf8-bom-only.ts", [0xEF, 0xBB, 0xBF], string.Empty);
+        AddBytes(
+            "utf8-double-bom",
+            "utf8-double-bom.ts",
+            [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, (byte)'x'],
+            "\uFEFFx");
+        AddBytes("utf8-truncated-bom", "utf8-truncated-bom.ts", [0xEF, 0xBB], "\uFFFD\uFFFD");
+        AddBytes("utf8-single-ff", "utf8-single-ff.ts", [0xFF], "\uFFFD");
+        AddBytes("utf8-invalid-truncated-e2", "utf8-invalid-truncated-e2.ts", [0xE2, 0x82], "\uFFFD\uFFFD");
+        AddBytes("utf8-invalid-truncated-f0", "utf8-invalid-truncated-f0.ts", [0xF0, 0x9F, 0x98], "\uFFFD\uFFFD\uFFFD");
+        AddBytes("utf8-invalid-overlong", "utf8-invalid-overlong.ts", [0xC0, 0x80], "\uFFFD\uFFFD");
+        AddBytes("utf8-invalid-surrogate", "utf8-invalid-surrogate.ts", [0xED, 0xA0, 0x80], "\uFFFD\uFFFD\uFFFD");
+        AddBytes("utf8-invalid-out-of-range", "utf8-invalid-out-of-range.ts", [0xF4, 0x90, 0x80, 0x80], "\uFFFD\uFFFD\uFFFD\uFFFD");
+        AddBytes(
+            "utf8-invalid-mixed",
+            "utf8-invalid-mixed.ts",
+            [0x61, 0xE2, 0x82, 0x62, 0xC3, 0xA9, 0xE2, 0x82, 0xAC],
+            "a\uFFFD\uFFFDb\u00E9\u20AC");
+        AddBytes(
+            "utf8-bom-invalid",
+            "utf8-bom-invalid.ts",
+            [0xEF, 0xBB, 0xBF, 0x80, 0xE2, 0x82],
+            "\uFFFD\uFFFD\uFFFD");
+        string unicodeBoundaries = "A\0\u007F\u0080\u07FF\u0800\uD7FF\uE000\uFFFF\U00010000\U0010FFFF\U0001F600";
+        AddBytes("utf8-valid-boundaries", "utf8-valid-boundaries.ts", Utf8.GetBytes(unicodeBoundaries), unicodeBoundaries);
 
-        byte[] utf8Bom = [0xEF, 0xBB, 0xBF, .. Utf8.GetBytes("bom-utf8")];
-        string utf8BomPath = Path.Combine(directory, "utf8-bom.ts");
-        File.WriteAllBytes(utf8BomPath, utf8Bom);
-        Check(fs.ReadFile(FileRoot(utf8BomPath), out contents) && contents == "bom-utf8", "UTF-8 BOM stripped");
+        const string utf16Text = "hello \u4E2D \U0001F600";
+        AddBytes("utf16le", "utf16le.ts", [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(utf16Text)], utf16Text);
+        AddBytes("utf16be", "utf16be.ts", [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(utf16Text)], utf16Text);
+        AddBytes("utf16le-bom-only", "utf16le-bom-only.ts", [0xFF, 0xFE], string.Empty);
+        AddBytes("utf16be-bom-only", "utf16be-bom-only.ts", [0xFE, 0xFF], string.Empty);
+        AddBytes("utf16le-odd", "utf16le-odd.ts", [0xFF, 0xFE, (byte)'A', 0x00, 0x7F], "A");
+        AddBytes("utf16le-odd-empty", "utf16le-odd-empty.ts", [0xFF, 0xFE, 0x7F], string.Empty);
+        ushort[] surrogateUnits = [0xD800, 0x0041, 0xDC00, 0xD800, 0xD800, 0xDBFF, 0xDFFF, 0xDC00];
+        const string surrogateText = "\uFFFDA\uFFFD\uFFFD\uFFFD\U0010FFFF\uFFFD";
+        AddBytes("utf16le-surrogates", "utf16le-surrogates.ts", Utf16BomUnits(bigEndian: false, surrogateUnits), surrogateText);
+        AddBytes("utf16be-surrogates", "utf16be-surrogates.ts", Utf16BomUnits(bigEndian: true, surrogateUnits), surrogateText);
 
-        const string utf16Text = "hello \u4E2D";
-        string utf16LePath = Path.Combine(directory, "utf16le.ts");
-        File.WriteAllBytes(utf16LePath, [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(utf16Text)]);
-        Check(fs.ReadFile(FileRoot(utf16LePath), out contents) && contents == utf16Text, "UTF-16LE BOM decoded");
+        AddBytes("empty", "empty.ts", [], string.Empty);
+        AddBytes("single-nul", "single-nul.ts", [0x00], "\0");
+        foreach (int size in new[] { 512, 513, 4096 })
+        {
+            byte[] pattern = AsciiPattern(size);
+            AddBytes($"size-{size.ToString(CultureInfo.InvariantCulture)}", $"size-{size.ToString(CultureInfo.InvariantCulture)}.ts", pattern, Encoding.ASCII.GetString(pattern));
+        }
 
-        string utf16BePath = Path.Combine(directory, "utf16be.ts");
-        File.WriteAllBytes(utf16BePath, [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(utf16Text)]);
-        Check(fs.ReadFile(FileRoot(utf16BePath), out contents) && contents == utf16Text, "UTF-16BE BOM decoded");
+        const string sharedText = "shared caf\u00E9";
+        AddBytes("shared-read", "shared-read.ts", Utf8.GetBytes(sharedText), sharedText, mode: "shared-read");
 
-        string oddUtf16LePath = Path.Combine(directory, "utf16le-odd.ts");
-        File.WriteAllBytes(oddUtf16LePath, [0xFF, 0xFE, (byte)'A', 0x00, 0x7F]);
-        Check(fs.ReadFile(FileRoot(oddUtf16LePath), out contents) && contents == "A", "odd trailing UTF-16 byte ignored");
+        string missing = Path.Combine(directory, "missing.ts");
+        fixtures.Add(new ReadFixture("missing", missing, "read", null));
+        string directoryFixture = Path.Combine(directory, "directory");
+        Directory.CreateDirectory(directoryFixture);
+        fixtures.Add(new ReadFixture("directory", directoryFixture, "read", null));
 
-        string emptyPath = Path.Combine(directory, "empty.ts");
-        File.WriteAllBytes(emptyPath, []);
-        Check(fs.ReadFile(FileRoot(emptyPath), out contents) && contents.Length == 0, "empty file succeeds");
+        OracleRequest[] requests = [.. fixtures.Select(static fixture =>
+            new OracleRequest(fixture.Id, fixture.Path, fixture.Mode))];
+        IReadOnlyDictionary<string, OracleResponse> oracle = RunGoOracle(runDirectory, upstream, requests);
+        Check(oracle.Count == fixtures.Count, "Go oracle returned one response per read case");
 
-        Check(!fs.ReadFile(FileRoot(Path.Combine(directory, "missing.ts")), out contents), "missing file fails");
-        Check(contents.Length == 0, "failed read returns empty content");
-        Check(!fs.ReadFile(FileRoot(directory), out contents), "directory read fails");
-        Check(contents.Length == 0, "failed directory read returns empty content");
+        foreach (ReadFixture fixture in fixtures)
+        {
+            Check(oracle.TryGetValue(fixture.Id, out OracleResponse? expected), $"Go oracle response exists for {fixture.Id}");
+            bool ok;
+            string contents;
+            if (fixture.Mode == "shared-read")
+            {
+                using var holder = new FileStream(
+                    fixture.Path,
+                    System.IO.FileMode.Open,
+                    System.IO.FileAccess.ReadWrite,
+                    System.IO.FileShare.ReadWrite,
+                    bufferSize: 1);
+                ok = fs.ReadFile(FileRoot(fixture.Path), out contents);
+            }
+            else
+            {
+                ok = fs.ReadFile(FileRoot(fixture.Path), out contents);
+            }
+
+            Check(ok == expected!.Ok, $"{fixture.Id}: success matches Go oracle");
+            if (!ok)
+            {
+                Check(contents.Length == 0, $"{fixture.Id}: failed read returns empty content");
+                continue;
+            }
+
+            Check(StringCodeUnits(contents) == expected.Units, $"{fixture.Id}: UTF-16 code units match Go oracle");
+            if (fixture.Expected is not null)
+            {
+                Check(contents == fixture.Expected, $"{fixture.Id}: expected decoded content");
+            }
+        }
     }
 
     private static void WriteAppendAndStat(string runDirectory)
@@ -436,6 +514,219 @@ internal static class Program
         }
     }
 
+    private static IReadOnlyDictionary<string, OracleResponse> RunGoOracle(
+        string runDirectory,
+        string upstream,
+        IReadOnlyList<OracleRequest> requests)
+    {
+        string oracleSource = Path.Combine(AppContext.BaseDirectory, "oracle", "main.go");
+        if (!File.Exists(oracleSource))
+        {
+            oracleSource = Path.Combine(Environment.CurrentDirectory, "eng", "verify", "osvfs", "oracle", "main.go");
+        }
+
+        if (!File.Exists(oracleSource))
+        {
+            throw new FileNotFoundException("Go oracle source was not found.", oracleSource);
+        }
+
+        string tscRoot = Path.GetFullPath(Path.Combine(upstream, ".."));
+        string goSum = Path.Combine(tscRoot, "go.sum");
+        if (!File.Exists(goSum))
+        {
+            throw new FileNotFoundException("Upstream go.sum was not found.", goSum);
+        }
+
+        string moduleDirectory = Path.Combine(runDirectory, "go-oracle");
+        Directory.CreateDirectory(moduleDirectory);
+        File.Copy(oracleSource, Path.Combine(moduleDirectory, "main.go"), overwrite: true);
+        File.Copy(goSum, Path.Combine(moduleDirectory, "go.sum"), overwrite: true);
+
+        string replacePath = tscRoot.Replace('\\', '/');
+        string goMod =
+            "module github.com/microsoft/TypeScript/tsc/verify/osvfs/oracle\n\n" +
+            "go 1.27\n\n" +
+            "require github.com/microsoft/TypeScript/tsc v0.0.0\n\n" +
+            "replace github.com/microsoft/TypeScript/tsc => " + QuoteGoModPath(replacePath) + "\n";
+        File.WriteAllText(Path.Combine(moduleDirectory, "go.mod"), goMod, new UTF8Encoding(false));
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = ResolveGoExecutable(),
+            WorkingDirectory = moduleDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Utf8,
+            StandardErrorEncoding = Utf8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("run");
+        startInfo.ArgumentList.Add("-mod=mod");
+        startInfo.ArgumentList.Add(".");
+        startInfo.Environment["GOTOOLCHAIN"] = "go1.27.4";
+        startInfo.Environment["GOWORK"] = "off";
+        startInfo.Environment["GOPROXY"] = "off";
+        startInfo.Environment["GOSUMDB"] = "off";
+        startInfo.Environment["GOFLAGS"] = string.Empty;
+
+        using var process = new Process { StartInfo = startInfo };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Unable to start the Go read oracle.");
+        }
+
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using (var writer = new StreamWriter(process.StandardInput.BaseStream, Utf8))
+        {
+            writer.Write(JsonSerializer.Serialize(requests, OsVfsJsonContext.Default.OracleRequestArray));
+        }
+
+        if (!process.WaitForExit(60_000))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+            throw new TimeoutException("The Go read oracle exceeded 60 seconds.");
+        }
+
+        process.WaitForExit();
+        string stdout = stdoutTask.GetAwaiter().GetResult();
+        string stderr = stderrTask.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+        {
+            string detail = stderr.Trim();
+            if (detail.Length > 2000)
+            {
+                detail = detail[..2000];
+            }
+
+            throw new InvalidOperationException(
+                $"Go read oracle exited with code {process.ExitCode}:{Environment.NewLine}{detail}");
+        }
+
+        OracleResponse[]? responses = JsonSerializer.Deserialize(stdout, OsVfsJsonContext.Default.OracleResponseArray);
+        if (responses is null)
+        {
+            throw new InvalidDataException("Go read oracle returned no response array.");
+        }
+
+        var byId = new Dictionary<string, OracleResponse>(StringComparer.Ordinal);
+        foreach (OracleResponse response in responses)
+        {
+            if (!byId.TryAdd(response.Id, response))
+            {
+                throw new InvalidDataException($"Go read oracle returned duplicate id '{response.Id}'.");
+            }
+        }
+
+        foreach (OracleRequest request in requests)
+        {
+            if (!byId.ContainsKey(request.Id))
+            {
+                throw new InvalidDataException($"Go read oracle omitted id '{request.Id}'.");
+            }
+        }
+
+        return byId;
+    }
+
+    private static string ResolveGoExecutable()
+    {
+        if (Environment.GetEnvironmentVariable("TSCS_GO1274") is { Length: > 0 } configured)
+        {
+            return configured;
+        }
+
+        string? moduleCache = Environment.GetEnvironmentVariable("GOMODCACHE");
+        if (string.IsNullOrWhiteSpace(moduleCache))
+        {
+            string? goPath = Environment.GetEnvironmentVariable("GOPATH");
+            moduleCache = !string.IsNullOrWhiteSpace(goPath)
+                ? Path.Combine(goPath, "pkg", "mod")
+                : Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "go",
+                    "pkg",
+                    "mod");
+        }
+
+        string architecture = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "amd64",
+            Architecture.X86 => "386",
+            Architecture.Arm64 => "arm64",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+        };
+        string platform = (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : "darwin") +
+            "-" + architecture;
+        string executable = OperatingSystem.IsWindows() ? "go.exe" : "go";
+        string cached = Path.Combine(
+            moduleCache,
+            "golang.org",
+            "toolchain@v0.0.1-go1.27.4." + platform,
+            "bin",
+            executable);
+        return File.Exists(cached) ? cached : "go";
+    }
+
+    private static string QuoteGoModPath(string path)
+    {
+        var builder = new StringBuilder(path.Length + 2);
+        builder.Append('"');
+        foreach (char character in path)
+        {
+            if (character is '\\' or '"')
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(character);
+        }
+
+        builder.Append('"');
+        return builder.ToString();
+    }
+
+    private static byte[] Utf16BomUnits(bool bigEndian, params ushort[] units)
+    {
+        byte[] bytes = new byte[2 + (units.Length * 2)];
+        bytes[0] = bigEndian ? (byte)0xFE : (byte)0xFF;
+        bytes[1] = bigEndian ? (byte)0xFF : (byte)0xFE;
+        for (int index = 0; index < units.Length; index++)
+        {
+            ushort unit = units[index];
+            int offset = 2 + (index * 2);
+            bytes[offset] = bigEndian ? (byte)(unit >> 8) : (byte)unit;
+            bytes[offset + 1] = bigEndian ? (byte)unit : (byte)(unit >> 8);
+        }
+
+        return bytes;
+    }
+
+    private static byte[] AsciiPattern(int length)
+    {
+        byte[] bytes = new byte[length];
+        for (int index = 0; index < bytes.Length; index++)
+        {
+            bytes[index] = (byte)('a' + (index % 26));
+        }
+
+        return bytes;
+    }
+
+    private static string StringCodeUnits(string value)
+    {
+        var builder = new StringBuilder(value.Length * 4);
+        foreach (char character in value)
+        {
+            builder.Append(((int)character).ToString("X4", CultureInfo.InvariantCulture));
+        }
+
+        return builder.ToString();
+    }
+
     private static void CreateDirectoryLink(string target, string link)
     {
         if (OperatingSystem.IsWindows())
@@ -484,25 +775,72 @@ internal static class Program
 
     private static RootedDirectoryPath DirRoot(string nativePath) => TsPathApi.RootedDirectoryPathFromAbsolute(nativePath);
 
-    private static string ResolveScratchRoot(string[] args)
+    private static VerificationOptions ResolveOptions(string[] args)
     {
         string? scratch = null;
+        string? upstream = null;
         for (int index = 0; index < args.Length; index++)
         {
-            if (args[index] == "--scratch" && index + 1 < args.Length)
+            switch (args[index])
             {
-                scratch = args[++index];
-            }
-            else
-            {
-                throw new ArgumentException($"Unknown argument '{args[index]}'. Usage: [--scratch <directory>]");
+                case "--scratch":
+                    scratch = NextOptionValue(args, ref index);
+                    break;
+                case "--upstream":
+                    upstream = NextOptionValue(args, ref index);
+                    break;
+                default:
+                    throw new ArgumentException(
+                        $"Unknown argument '{args[index]}'. Usage: [--scratch <directory>] [--upstream <tsc/internal>]");
             }
         }
 
         scratch ??= Path.Combine(Environment.CurrentDirectory, ".scratch", "osvfs");
         scratch = Path.GetFullPath(scratch);
         Directory.CreateDirectory(scratch);
-        return scratch;
+
+        string? configuredUpstream = upstream ?? Environment.GetEnvironmentVariable("UPSTREAM_TSC_ROOT");
+        configuredUpstream ??= Path.Combine(
+            Environment.CurrentDirectory,
+            ".reference",
+            "TypeScript",
+            "tsc",
+            "internal");
+        string resolvedUpstream = ValidateUpstream(configuredUpstream);
+        return new VerificationOptions(scratch, resolvedUpstream);
+    }
+
+    private static string NextOptionValue(string[] args, ref int index)
+    {
+        if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]))
+        {
+            throw new ArgumentException($"Missing value for '{args[index]}'.");
+        }
+
+        return args[++index];
+    }
+
+    private static string ValidateUpstream(string configured)
+    {
+        string fullPath = Path.GetFullPath(configured);
+        string[] candidates =
+        [
+            fullPath,
+            Path.Combine(fullPath, "internal"),
+            Path.Combine(fullPath, "tsc", "internal"),
+        ];
+        foreach (string candidate in candidates)
+        {
+            if (File.Exists(Path.Combine(candidate, "vfs", "osvfs", "os.go")) &&
+                File.Exists(Path.Combine(candidate, "vfs", "internal", "internal.go")) &&
+                File.Exists(Path.Combine(candidate, "..", "go.mod")))
+            {
+                return Path.GetFullPath(candidate);
+            }
+        }
+
+        throw new DirectoryNotFoundException(
+            "Upstream TypeScript v7.1.2 internal directory was not found: " + fullPath);
     }
 
     private static bool CloseEnough(DateTime actual, DateTime expected)
@@ -516,4 +854,25 @@ internal static class Program
             throw new InvalidOperationException(description);
         }
     }
+
+    private sealed record VerificationOptions(string ScratchRoot, string Upstream);
+
+    private sealed record ReadFixture(string Id, string Path, string Mode, string? Expected);
+
+    internal sealed record OracleRequest(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("path")] string Path,
+        [property: JsonPropertyName("mode")] string Mode);
+
+    internal sealed record OracleResponse(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("ok")] bool Ok,
+        [property: JsonPropertyName("units")] string Units,
+        [property: JsonPropertyName("error")] string? Error);
+}
+
+[JsonSerializable(typeof(Program.OracleRequest[]))]
+[JsonSerializable(typeof(Program.OracleResponse[]))]
+internal sealed partial class OsVfsJsonContext : JsonSerializerContext
+{
 }

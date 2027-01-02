@@ -1,0 +1,16 @@
+{
+  "assemblyName": "OsVfsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "nativepath/network.go",
+    "tspath/rooted_path.go",
+    "vfs/vfs.go",
+    "vfs/internal/internal.go",
+    "vfs/osvfs/os.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}
