@@ -1,0 +1,30 @@
+{
+  "assemblyName": "CheckIndexedVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/symbol.go",
+    "ast/symbolflags.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "checker/checker.go",
+    "checker/links.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "core/compileroptions.go",
+    "core/linkstore.go",
+    "core/scriptkind.go",
+    "jsnum/jsnum.go",
+    "jsnum/string.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
