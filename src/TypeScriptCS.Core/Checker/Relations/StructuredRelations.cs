@@ -252,7 +252,38 @@ internal partial class Checker
         Type source,
         Type target,
         bool requireOptionalProperties,
+        bool matchDiscriminantProperties) =>
+        GetUnmatchedPropertiesWorkerForRelation(
+            source,
+            target,
+            requireOptionalProperties,
+            matchDiscriminantProperties,
+            propertiesOut: null);
+
+    /// <summary>Returns every target property missing from source in upstream layout order.</summary>
+    internal Symbol[] GetUnmatchedPropertiesForRelation(
+        Type source,
+        Type target,
+        bool requireOptionalProperties,
         bool matchDiscriminantProperties)
+    {
+        var properties = new List<Symbol>();
+        _ = GetUnmatchedPropertiesWorkerForRelation(
+            source,
+            target,
+            requireOptionalProperties,
+            matchDiscriminantProperties,
+            properties);
+        return properties.ToArray();
+    }
+
+    /// <summary>Finds one or collects every unmatched target property using the upstream worker shape.</summary>
+    private Symbol? GetUnmatchedPropertiesWorkerForRelation(
+        Type source,
+        Type target,
+        bool requireOptionalProperties,
+        bool matchDiscriminantProperties,
+        List<Symbol>? propertiesOut)
     {
         PrepareTupleMembersForRelation(target);
         Symbol[] targetProperties = GetLayoutPropertiesOfType(target) ?? [];
@@ -276,7 +307,13 @@ internal partial class Checker
 
                 if (sourceProp is null)
                 {
-                    return targetProp;
+                    if (propertiesOut is null)
+                    {
+                        return targetProp;
+                    }
+
+                    propertiesOut.Add(targetProp);
+                    continue;
                 }
 
                 if (matchDiscriminantProperties)
@@ -290,7 +327,12 @@ internal partial class Checker
                                 GetRegularTypeOfLiteralType(sourceType),
                                 GetRegularTypeOfLiteralType(targetType)))
                         {
-                            return targetProp;
+                            if (propertiesOut is null)
+                            {
+                                return targetProp;
+                            }
+
+                            propertiesOut.Add(targetProp);
                         }
                     }
                 }
@@ -592,10 +634,22 @@ internal partial class Checker
         bool reportErrors)
     {
         _ = reportErrors;
+        return FindExcessPropertyForRelation(source, target, relation) is not null;
+    }
+
+    /// <summary>
+    /// Returns the first excess property in source declaration order, preserving the
+    /// upstream eligibility and empty-target exclusions for precise diagnostic locations.
+    /// </summary>
+    internal Symbol? FindExcessPropertyForRelation(
+        Type source,
+        Type target,
+        Relation relation)
+    {
         if (!IsExcessPropertyCheckTargetForRelation(target) ||
             (!NoImplicitAny && (target.ObjectFlags() & ObjectFlags.JSLiteral) != 0))
         {
-            return false;
+            return null;
         }
 
         if ((target.Flags() & TypeFlags.Union) != 0)
@@ -607,7 +661,7 @@ internal partial class Checker
              ReferenceEquals(relation, ComparableRelation)) &&
             IsEmptyObjectTypeForRelation(target))
         {
-            return false;
+            return null;
         }
 
         Symbol[] properties = GetPropertiesOfType(source) ?? [];
@@ -617,11 +671,11 @@ internal partial class Checker
             if (ShouldCheckAsExcessProperty(property, source.SymbolValue) &&
                 !IsKnownPropertyForRelation(target, property.Name()))
             {
-                return true;
+                return property;
             }
         }
 
-        return false;
+        return null;
     }
 
     /// <summary>Returns the literal key type of a supported property symbol.</summary>

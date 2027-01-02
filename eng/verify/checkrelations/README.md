@@ -33,6 +33,20 @@ class/interface/mapped/reverse-mapped objects, variadic generic tuples, computed
 property key literals, object unions in excess-property selection, object
 intersections, enums, and instantiable types.
 
+The same verifier also checks relation-error elaboration against diagnostics from
+a real in-memory Go `compiler.Program` over identical strict, no-lib TypeScript
+fixtures. It covers construct-before-call did-you-mean suggestions, object and
+tuple element errors at the source initializer, nested elaboration, excess
+properties at the property name (including spelling suggestions), missing
+properties with declaration related information, index-signature related
+information, and fallback tuple/missing-property diagnostics. The production
+entry points live in `Checker/Relations/RelationElaboration.cs` as
+`ElaborateErrorForRelation` and
+`CheckTypeRelatedToAndOptionallyElaborateForRelation`; the verifier invokes that
+combined relation slice directly while the older
+`Checker/Diagnostics/Checker.RelationDiagnostics.cs` facade remains the final
+wiring boundary.
+
 The minimal C# and Go checkers have no lib object types, so both configure a
 property-free sentinel for absent global wrapper/object types and treat tuple
 bases as resolved without inherited lib Array members. Fixed tuple assignment

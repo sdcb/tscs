@@ -10,7 +10,9 @@ using System.Text;
 using System.Text.Json;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Checker;
+using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
+using TypeScriptCS.Public.Checking;
 using AstTools = TypeScriptCS.Ast.Ast;
 using Type = TypeScriptCS.Checker.Type;
 
@@ -18,6 +20,44 @@ namespace CheckerRelationsVerifier;
 
 internal static class Program
 {
+    private sealed record ElaborationFixture(string Id, string Source);
+
+    private static readonly ElaborationFixture[] ElaborationFixtures =
+    [
+        new("valid-tuple", "let pair: [number, string] = [1, \"two\"];"),
+        new("invalid-tuple-element", "let pair: [number, string] = [1, 2];"),
+        new("valid-object", "let point: { x: number; y: number } = { x: 1, y: 2 };"),
+        new("invalid-object-property", "let point: { x: number } = { x: \"bad\" };"),
+        new(
+            "nested-object-property",
+            "let point: { outer: { x: number } } = { outer: { x: \"bad\" } };"),
+        new(
+            "did-you-mean-call",
+            "function getValue(): number { return 1; }\nlet result: number = getValue;"),
+        new(
+            "did-you-mean-call-parameter",
+            "function add(value: number): number { return value; }\nlet result: number = add;"),
+        new(
+            "did-you-mean-construct",
+            "declare const C: new () => number;\nlet result: number = C;"),
+        new("excess-object-property", "let point: { x: number } = { x: 1, y: 2 };"),
+        new("excess-object-property-typo", "let point: { value: number } = { vlaue: 1 };"),
+        new("missing-object-property", "let point: { x: number } = {};"),
+        new("missing-object-multiple", "let point: { x: number; y: string } = {};"),
+        new(
+            "missing-object-many",
+            "let point: { a: number; b: number; c: number; d: number; e: number; f: number } = {};"),
+        new(
+            "nested-missing-property",
+            "let point: { outer: { x: number } } = { outer: {} };"),
+        new("index-signature-property", "let map: { [key: string]: number } = { value: \"bad\" };"),
+        new(
+            "nested-tuple-object",
+            "let value: [number, { x: number }] = [1, { x: \"bad\" }];"),
+        new("missing-tuple-element", "let pair: [number, string] = [1];"),
+        new("tuple-too-many-elements", "let pair: [number, string] = [1, \"two\", true];"),
+    ];
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -34,7 +74,8 @@ internal static class Program
                 "strict/loose/exact-optional primitive, literal, union, intersection, object, and tuple " +
                 "assignability, identity, subtype, strict subtype, comparability, index signatures, " +
                 "optional/readonly property rules, recursive member checks, cache sizes, reliability flags, " +
-                "ternary wrappers, " +
+                "ternary wrappers, relation error elaboration, did-you-mean call/construct suggestions, " +
+                "precise object/tuple/excess/missing diagnostic locations and related information, " +
                 "and explicit unsupported-branch failures.");
             return 0;
         }
@@ -90,6 +131,7 @@ internal static class Program
         BuildMode(lines, "strict", strict: true);
         BuildMode(lines, "loose", strict: false);
         BuildStructuredMode(lines, "exact", strict: true, exactOptional: true);
+        AppendElaborationLines(lines);
         return lines;
     }
 
@@ -236,6 +278,132 @@ internal static class Program
 
         BuildStructuredMode(lines, modeName, strict, exactOptional: false);
     }
+
+    private static void AppendElaborationLines(List<string> lines)
+    {
+        foreach (ElaborationFixture fixture in ElaborationFixtures)
+        {
+            try
+            {
+                AppendElaborationLines(lines, fixture);
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidDataException(
+                    $"Elaboration fixture '{fixture.Id}' failed: {exception.Message}",
+                    exception);
+            }
+        }
+    }
+
+    private static void AppendElaborationLines(List<string> lines, ElaborationFixture fixture)
+    {
+        string fileName = "/__checkrelations__/" + fixture.Id + ".ts";
+        SourceCheckResult result = SourceChecker.CheckSourceFile(fixture.Source, fileName, ScriptKind.TS);
+        Checker checker = result.ProductionChecker
+            ?? throw new InvalidDataException($"Elaboration fixture '{fixture.Id}' has no production checker.");
+        SourceFile file = result.ProductionSourceFile
+            ?? throw new InvalidDataException($"Elaboration fixture '{fixture.Id}' has no production source file.");
+        Node declaration = FindAnnotatedVariableDeclaration(file);
+        Node initializer = NodeAccessors.Initializer(declaration)
+            ?? throw new InvalidDataException($"Elaboration fixture '{fixture.Id}' has no initializer.");
+        Node typeNode = NodeAccessors.Type(declaration)
+            ?? throw new InvalidDataException($"Elaboration fixture '{fixture.Id}' has no type annotation.");
+        Type target = checker.GetTypeFromTypeNode(typeNode);
+        Type source = checker.CheckExpressionCached(initializer);
+        bool assignable = checker.IsTypeRelatedTo(source, target, checker.AssignableRelation);
+        var diagnostics = new List<Diagnostic>();
+        if (!assignable)
+        {
+            _ = checker.CheckTypeRelatedToAndOptionallyElaborateForRelation(
+                source,
+                target,
+                checker.AssignableRelation,
+                declaration,
+                initializer,
+                headMessage: null,
+                diagnostics);
+        }
+
+        bool elaborated = diagnostics.Count != 0;
+        lines.Add($"elaboration.{fixture.Id}.assignable\t{FormatBool(assignable)}");
+        lines.Add($"elaboration.{fixture.Id}.elaborated\t{FormatBool(elaborated)}");
+        lines.Add($"elaboration.{fixture.Id}.diagCount\t{diagnostics.Count.ToString(CultureInfo.InvariantCulture)}");
+        for (int index = 0; index < diagnostics.Count; index++)
+        {
+            EmitDiagnostic(lines, $"elaboration.{fixture.Id}.diag.{index}", diagnostics[index]);
+        }
+    }
+
+    private static Node FindAnnotatedVariableDeclaration(SourceFile file)
+    {
+        Node? found = null;
+        bool Visit(Node node)
+        {
+            if (found is null &&
+                node.Kind == Kind.VariableDeclaration &&
+                NodeAccessors.Type(node) is not null &&
+                NodeAccessors.Initializer(node) is not null)
+            {
+                found = node;
+                return true;
+            }
+
+            return node.ForEachChild(Visit);
+        }
+
+        _ = file.AsNode().ForEachChild(Visit);
+        return found ?? throw new InvalidDataException("Elaboration fixture has no annotated variable declaration.");
+    }
+
+    private static void EmitDiagnostic(List<string> lines, string prefix, Diagnostic diagnostic)
+    {
+        lines.Add($"{prefix}.code\t{diagnostic.Code().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.category\t{((int)diagnostic.Category()).ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.pos\t{diagnostic.Pos().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.end\t{diagnostic.End().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.message\t{EscapeField(diagnostic.ToString())}");
+        Diagnostic[] related = diagnostic.RelatedInformation() ?? [];
+        lines.Add($"{prefix}.relatedCount\t{related.Length.ToString(CultureInfo.InvariantCulture)}");
+        for (int index = 0; index < related.Length; index++)
+        {
+            Diagnostic item = related[index];
+            string itemPrefix = $"{prefix}.related.{index}";
+            lines.Add($"{itemPrefix}.code\t{item.Code().ToString(CultureInfo.InvariantCulture)}");
+            lines.Add($"{itemPrefix}.category\t{((int)item.Category()).ToString(CultureInfo.InvariantCulture)}");
+            lines.Add($"{itemPrefix}.pos\t{item.Pos().ToString(CultureInfo.InvariantCulture)}");
+            lines.Add($"{itemPrefix}.end\t{item.End().ToString(CultureInfo.InvariantCulture)}");
+            lines.Add($"{itemPrefix}.message\t{EscapeField(item.ToString())}");
+        }
+
+        Diagnostic[] chain = diagnostic.MessageChain() ?? [];
+        lines.Add($"{prefix}.chainCount\t{chain.Length.ToString(CultureInfo.InvariantCulture)}");
+        for (int index = 0; index < chain.Length; index++)
+        {
+            EmitChainDiagnostic(lines, $"{prefix}.chain.{index}", chain[index]);
+        }
+    }
+
+    private static void EmitChainDiagnostic(List<string> lines, string prefix, Diagnostic diagnostic)
+    {
+        lines.Add($"{prefix}.code\t{diagnostic.Code().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.category\t{((int)diagnostic.Category()).ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.pos\t{diagnostic.Pos().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.end\t{diagnostic.End().ToString(CultureInfo.InvariantCulture)}");
+        lines.Add($"{prefix}.message\t{EscapeField(diagnostic.ToString())}");
+        Diagnostic[] chain = diagnostic.MessageChain() ?? [];
+        lines.Add($"{prefix}.chainCount\t{chain.Length.ToString(CultureInfo.InvariantCulture)}");
+        for (int index = 0; index < chain.Length; index++)
+        {
+            EmitChainDiagnostic(lines, $"{prefix}.chain.{index}", chain[index]);
+        }
+    }
+
+    private static string EscapeField(string value) =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\t", "\\t", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
 
     private static (string Name, Type Type)[] BuildScene(Checker checker)
     {
@@ -1247,6 +1415,12 @@ internal static class Program
                 Path.Combine(tempDirectory, "main.go"),
                 OracleMain,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            await File.WriteAllTextAsync(
+                Path.Combine(tempDirectory, "elaboration_fixtures.json"),
+                JsonSerializer.Serialize(
+                    ElaborationFixtures,
+                    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
             string virtualPath = Path.Combine(upstreamInternal, "checker", "zz_tscs_checkrelations_oracle.go")
                 .Replace('\\', '/');
@@ -1290,11 +1464,42 @@ internal static class Program
 
         import (
             "bufio"
+            "context"
+            "encoding/json"
             "fmt"
             "os"
+            "strings"
+            "time"
 
+            "github.com/microsoft/TypeScript/tsc/internal/ast"
             "github.com/microsoft/TypeScript/tsc/internal/checker"
+            "github.com/microsoft/TypeScript/tsc/internal/compiler"
+            "github.com/microsoft/TypeScript/tsc/internal/core"
+            "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
+            "github.com/microsoft/TypeScript/tsc/internal/tspath"
+            "github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
         )
+
+        const (
+            sourceFileName = "/__checkrelations__/src/main.ts"
+            configFileName = "/__checkrelations__/src/main.ts.tscsconfig.json"
+            configText = "{\n" +
+                "  \"compilerOptions\": {\n" +
+                "    \"noLib\": true,\n" +
+                "    \"strict\": true,\n" +
+                "    \"target\": \"es2022\",\n" +
+                "    \"module\": \"esnext\",\n" +
+                "    \"moduleResolution\": \"bundler\",\n" +
+                "    \"types\": []\n" +
+                "  },\n" +
+                "  \"files\": [\"main.ts\"]\n" +
+                "}\n"
+        )
+
+        type elaborationFixture struct {
+            ID     string `json:"id"`
+            Source string `json:"source"`
+        }
 
         func main() {
             lines, err := checker.RunCheckerRelationsOracle()
@@ -1302,6 +1507,12 @@ internal static class Program
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(2)
             }
+            elaborationLines, err := runElaborations()
+            if err != nil {
+                fmt.Fprintln(os.Stderr, err)
+                os.Exit(2)
+            }
+            lines = append(lines, elaborationLines...)
             w := bufio.NewWriter(os.Stdout)
             for _, line := range lines {
                 fmt.Fprintln(w, line)
@@ -1310,6 +1521,126 @@ internal static class Program
                 fmt.Fprintln(os.Stderr, "flush output:", err)
                 os.Exit(2)
             }
+        }
+
+        func runElaborations() ([]string, error) {
+            data, err := os.ReadFile("elaboration_fixtures.json")
+            if err != nil {
+                return nil, err
+            }
+            var fixtures []elaborationFixture
+            if err := json.Unmarshal(data, &fixtures); err != nil {
+                return nil, err
+            }
+            result := make([]string, 0)
+            for _, fixture := range fixtures {
+                fixtureLines, err := runElaboration(fixture)
+                if err != nil {
+                    return nil, fmt.Errorf("elaboration %s: %w", fixture.ID, err)
+                }
+                result = append(result, fixtureLines...)
+            }
+            return result, nil
+        }
+
+        func runElaboration(fixture elaborationFixture) ([]string, error) {
+            fs := vfstest.FromMap(map[string]any{
+                configFileName: configText,
+                sourceFileName: fixture.Source,
+            }, tspath.CaseSensitive)
+            parsed, readErrors := tsoptions.GetParsedCommandLineOfConfigFile(
+                tspath.RootedFilePath(configFileName),
+                nil,
+                nil,
+                tsoptions.NewDefaultParseConfigHost(fs),
+                nil,
+            )
+            if parsed == nil || len(readErrors) != 0 {
+                return nil, fmt.Errorf("configuration could not be read")
+            }
+            if configDiagnostics := parsed.GetConfigFileParsingDiagnostics(); len(configDiagnostics) != 0 {
+                return nil, fmt.Errorf("configuration diagnostics: %s", configDiagnostics[0].String())
+            }
+
+            ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+            defer cancel()
+            host := compiler.NewCompilerHost(fs, "/", nil, nil, nil)
+            program, err := compiler.NewProgram(ctx, compiler.ProgramOptions{
+                ProgramConfig: compiler.ProgramConfig{
+                    Config:         parsed,
+                    SingleThreaded: core.TSTrue,
+                },
+                ProgramHosts: compiler.ProgramHosts{
+                    Host: host,
+                },
+            })
+            if err != nil {
+                return nil, err
+            }
+            file := program.GetSourceFile(tspath.RootedFilePath(sourceFileName))
+            if file == nil {
+                return nil, fmt.Errorf("program did not load the in-memory source file")
+            }
+            diagnostics := program.GetSemanticDiagnostics(ctx, file)
+            if err := ctx.Err(); err != nil {
+                return nil, err
+            }
+
+            lines := []string{
+                fmt.Sprintf("elaboration.%s.assignable\t%t", fixture.ID, len(diagnostics) == 0),
+                fmt.Sprintf("elaboration.%s.elaborated\t%t", fixture.ID, len(diagnostics) != 0),
+                fmt.Sprintf("elaboration.%s.diagCount\t%d", fixture.ID, len(diagnostics)),
+            }
+            for index, diagnostic := range diagnostics {
+                appendGoDiagnostic(&lines, fmt.Sprintf("elaboration.%s.diag.%d", fixture.ID, index), diagnostic)
+            }
+            return lines, nil
+        }
+
+        func appendGoDiagnostic(lines *[]string, prefix string, diagnostic *ast.Diagnostic) {
+            *lines = append(*lines,
+                fmt.Sprintf("%s.code\t%d", prefix, diagnostic.Code()),
+                fmt.Sprintf("%s.category\t%d", prefix, int32(diagnostic.Category())),
+                fmt.Sprintf("%s.pos\t%d", prefix, diagnostic.Pos()),
+                fmt.Sprintf("%s.end\t%d", prefix, diagnostic.End()),
+                fmt.Sprintf("%s.message\t%s", prefix, escapeField(diagnostic.String())),
+            )
+            related := diagnostic.RelatedInformation()
+            *lines = append(*lines, fmt.Sprintf("%s.relatedCount\t%d", prefix, len(related)))
+            for index, item := range related {
+                itemPrefix := fmt.Sprintf("%s.related.%d", prefix, index)
+                *lines = append(*lines,
+                    fmt.Sprintf("%s.code\t%d", itemPrefix, item.Code()),
+                    fmt.Sprintf("%s.category\t%d", itemPrefix, int32(item.Category())),
+                    fmt.Sprintf("%s.pos\t%d", itemPrefix, item.Pos()),
+                    fmt.Sprintf("%s.end\t%d", itemPrefix, item.End()),
+                    fmt.Sprintf("%s.message\t%s", itemPrefix, escapeField(item.String())),
+                )
+            }
+            chain := diagnostic.MessageChain()
+            *lines = append(*lines, fmt.Sprintf("%s.chainCount\t%d", prefix, len(chain)))
+            for index, item := range chain {
+                appendGoChainDiagnostic(lines, fmt.Sprintf("%s.chain.%d", prefix, index), item)
+            }
+        }
+
+        func appendGoChainDiagnostic(lines *[]string, prefix string, diagnostic *ast.Diagnostic) {
+            *lines = append(*lines,
+                fmt.Sprintf("%s.code\t%d", prefix, diagnostic.Code()),
+                fmt.Sprintf("%s.category\t%d", prefix, int32(diagnostic.Category())),
+                fmt.Sprintf("%s.pos\t%d", prefix, diagnostic.Pos()),
+                fmt.Sprintf("%s.end\t%d", prefix, diagnostic.End()),
+                fmt.Sprintf("%s.message\t%s", prefix, escapeField(diagnostic.String())),
+            )
+            chain := diagnostic.MessageChain()
+            *lines = append(*lines, fmt.Sprintf("%s.chainCount\t%d", prefix, len(chain)))
+            for index, item := range chain {
+                appendGoChainDiagnostic(lines, fmt.Sprintf("%s.chain.%d", prefix, index), item)
+            }
+        }
+
+        func escapeField(value string) string {
+            return strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\r", "\\r", "\n", "\\n").Replace(value)
         }
         """;
 

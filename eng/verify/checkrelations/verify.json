@@ -14,8 +14,12 @@
     "checker/relater.go",
     "checker/types.go",
     "checker/utilities.go",
+    "compiler/program.go",
+    "core/core.go",
     "core/languagevariant.go",
-    "core/scriptkind.go"
+    "core/scriptkind.go",
+    "tsoptions/tsconfigparsing.go",
+    "vfs/vfstest/vfstest.go"
   ],
   "needsGo": true,
   "supportsAot": false
