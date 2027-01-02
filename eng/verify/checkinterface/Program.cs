@@ -42,7 +42,7 @@ internal static class Program
                 "type parameters, constraints/defaults, partial defaulted arguments, rest parameters, " +
                 "reserved names, merged exports, " +
                 "heritage/base resolution, inherited properties, duplicate members/index signatures, " +
-                "index constraints, members, supported type nodes, and diagnostics; " +
+                "index constraints, members, mapped-type properties and aliases, supported type nodes, and diagnostics; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly.");
             return 0;
         }
@@ -146,6 +146,20 @@ internal static class Program
         // type literal resolve to matching property symbols in C# and Go.
         new("alias.typeLiteralComputedLiteralMethod", "type T = { [\"x\"](): string; };"),
         new("alias.typeLiteralComputedLateBoundMethod", "declare const key: \"x\"; type T = { [key](): string; };"),
+        new("valid-mapped-property", "interface Mapped { value: { [K in \"a\" | \"b\"]: K }; }"),
+        new("invalid-mapped-property", "interface Mapped { value: { [K in boolean]: string }; }"),
+        new("mapped.any-property", "interface Mapped { value: { [K in any]: string }; }"),
+        new("mapped.keyof-property", "interface Mapped<T> { value: { [K in keyof T]: string }; }"),
+        new("mapped.keyof-union-property", "interface Mapped<T> { value: { [K in keyof T | \"fixed\"]: string }; }"),
+        new("mapped.indexed-template-property", "interface Mapped<T> { value: { [K in keyof T]: T[K] }; }"),
+        new("mapped.constrained-generic-property", "interface Mapped<T extends string> { value: { [K in T]: number }; }"),
+        new("mapped.remapped-property", "interface Mapped { value: { [K in \"a\" as \"b\" | \"c\"]?: K }; }"),
+        new("mapped.invalid-remapped-property", "interface Mapped { value: { [K in \"a\" as boolean]: string }; }"),
+        new("mapped.grammar-member-property", "interface Mapped { value: { [K in \"a\"]: string; extra: number }; }"),
+        new("mapped.missing-template-property", "interface Mapped { value: { [K in \"a\"] }; }", NoImplicitAny: true),
+        new("alias.mapped-property", "type Mapped = { readonly [K in \"a\" | \"b\"]?: K };"),
+        new("alias.mapped-generic-property", "type Mapped<T> = { [K in keyof T]: T[K] };"),
+        new("alias.mapped-remapped-property", "type Renamed = { [K in \"a\" | \"b\" as \"renamed\"]: K };"),
     ];
 
     private static List<string> BuildExpected()
@@ -361,7 +375,7 @@ internal static class Program
         bool supported = node.Kind is
             Kind.UnionType or Kind.IntersectionType or Kind.TypeLiteral or
             Kind.FunctionType or Kind.ConstructorType or Kind.ConditionalType or
-            Kind.InferType or Kind.IndexedAccessType or Kind.TypeOperator;
+            Kind.InferType or Kind.IndexedAccessType or Kind.TypeOperator or Kind.MappedType;
         if (!supported)
         {
             return false;
@@ -453,7 +467,9 @@ internal static class Program
                 lines.Add(item + ".name\t" + property.Name());
                 lines.Add(item + ".flags\t" + ((uint)property.Flags()).ToString(CultureInfo.InvariantCulture));
                 lines.Add(item + ".checkFlags\t" + ((uint)property.CheckFlags()).ToString(CultureInfo.InvariantCulture));
-                CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                CheckerType propertyType = (type.ObjectFlags() & ObjectFlags.Mapped) != 0
+                    ? checker.GetTypeOfMappedSymbolFromMappedTypes(property)
+                    : checker.GetTypeOfSymbol(property);
                 lines.Add(item + ".typeFlags\t" + ((uint)propertyType.Flags()).ToString(CultureInfo.InvariantCulture));
                 lines.Add(item + ".typeKind\t" + ((byte)propertyType.Kind()).ToString(CultureInfo.InvariantCulture));
             }

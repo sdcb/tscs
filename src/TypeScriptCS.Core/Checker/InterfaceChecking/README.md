@@ -12,7 +12,7 @@ checks, type-parameter list checks, constraint/default checks, deferred-node
 registration, and unused-identifier registration. `Checker.InterfaceChecking.SourceElements.cs`
 ports the supported member and type-node traversal used by both declaration paths.
 Type literals, function types, constructor types, conditional/infer nodes,
-`keyof`, indexed access, and unique-symbol operators route through the shared
+`keyof`, indexed access, mapped types, and unique-symbol operators route through the shared
 landed TypeNodes, ObjectTypes, Signatures, ConditionalTypes, IndexedAccess,
 PropertyAccess, and JSDocChecking implementations.
 Rest parameters use the shared relation pipeline to check assignability to
@@ -48,6 +48,14 @@ parameter annotations report the upstream diagnostic. Partially supplied generic
 type arguments with defaults, omitted defaulted arguments, and constraint checks
 against instantiated defaults are resolved through the shared TypeArguments and
 Symbols slices.
+Mapped-type annotations run the upstream `checkMappedType` order through the
+existing MappedTypes implementation: grammar for declared members, iteration
+type-parameter checking, optional name-remapping and template checking,
+no-implicit-any diagnostics for a missing template, key/name assignability to
+`string | number | symbol`, and `any` constraints normalized to that key union.
+Deferred `keyof T` constraints use their base constraint for the key check, and
+`T[K]` templates whose index parameter is constrained to `keyof T` take the same
+successful index-check branch as upstream.
 Bound union and intersection aliases use the shared real
 `TypeAlias` metadata, type-argument identity, and type-node cache so declared-type
 resolution returns the same cached type. String, numeric, union, intersection,
@@ -55,7 +63,7 @@ and generic interface references use the existing type-node and symbol resolutio
 paths.
 
 The checker explicitly throws `NotSupportedException` when a branch depends on an
-unported subsystem: structured relation diagnostics, mapped/template types, type
+unported subsystem: structured relation diagnostics, template types, type
 predicates, interface accessors, `this` types, late-bound computed names,
 relation over `TypeFlags.Index`, inference-context evaluation/remaining inferred
 constraint branches, and generic indexed-access identity constraints. No

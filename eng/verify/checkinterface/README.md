@@ -28,6 +28,11 @@ diagnostics. Conditional types, including empty type literals in true branches,
 infer type parameters and supported inferred constraints, nested type-alias
 instantiation, `keyof` over interfaces/type literals, valid and invalid indexed
 accesses, and valid/invalid `unique symbol` properties are compared with Go.
+Mapped-type interface properties and aliases are compared for valid and invalid
+key constraints, `any` and generic `keyof T` keys, `T[K]` templates, constrained
+type-parameter keys, key remapping, grammar errors, missing templates under
+noImplicitAny, and resolved mapped object flags, modifiers, properties, symbols,
+and property types through the shared MappedTypes implementation.
 Computed method signatures on type literals are compared with Go for both
 literal and late-bound identifier names, including resolved property names,
 symbol flags, check flags, and property types. Unsupported dependency

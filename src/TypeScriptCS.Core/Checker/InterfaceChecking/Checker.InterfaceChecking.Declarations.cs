@@ -602,7 +602,11 @@ internal partial class Checker
         Type constraint = GetTypeFromTypeNode(constraintDeclaration);
         if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
         {
-            constraint = RequireInitializedType(UnknownType, nameof(UnknownType));
+            // Upstream uses string | number | symbol for mapped-type key
+            // constraints that resolve to `any`, and unknown otherwise.
+            constraint = constraintDeclaration.Parent?.Parent?.Kind == Kind.MappedType
+                ? EnsureStringNumberSymbolTypeForVariable()
+                : RequireInitializedType(UnknownType, nameof(UnknownType));
         }
 
         parameter.Constraint = constraint;

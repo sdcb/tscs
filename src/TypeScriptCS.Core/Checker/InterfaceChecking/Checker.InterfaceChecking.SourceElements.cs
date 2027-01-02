@@ -4,14 +4,15 @@
 // checkParameter, checkTypeReferenceNode, checkTypeReferenceOrImport, checkTypeArgumentConstraints,
 // checkTypeLiteral, checkArrayType, checkTupleType, checkUnionOrIntersectionType,
 // checkTypeOperator, checkConditionalType, checkInferType, checkNamedTupleMember,
-// checkIndexedAccessType, checkTypeQuery, and the supported type-node dispatch).
+// checkIndexedAccessType, checkMappedType, checkTypeQuery, and the supported
+// type-node dispatch).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates the interface member and type-alias RHS
 // traversal to C#, reusing Checker Grammar, JSDocChecking, Symbols, TypeNodes,
-// ObjectTypes, Signatures, Types, ConditionalTypes, IndexedAccess,
+// ObjectTypes, Signatures, Types, ConditionalTypes, IndexedAccess, MappedTypes,
 // PropertyAccess, Relations, and Diagnostics. Type-literal, function-type,
-// constructor-type, conditional, infer, keyof, indexed-access, and unique-symbol
-// nodes use the shared landed type-node implementations. Type-node families
+// constructor-type, conditional, infer, keyof, indexed-access, mapped-type,
+// and unique-symbol nodes use the shared landed type-node implementations. Type-node families
 // whose resolver is not yet landed fail explicitly with a NotSupportedException.
 
 using System;
@@ -160,6 +161,10 @@ internal partial class Checker
                 CheckInterfaceIndexedAccessType(node);
                 return;
 
+            case Kind.MappedType:
+                CheckInterfaceMappedType(node);
+                return;
+
             case Kind.UnionType:
             case Kind.IntersectionType:
                 CheckInterfaceTypeChildren(node);
@@ -191,7 +196,6 @@ internal partial class Checker
             case Kind.ThisType:
             case Kind.TemplateLiteralType:
             case Kind.ImportType:
-            case Kind.MappedType:
                 throw UnsupportedInterfaceChecking(
                     "type node '" + node.KindString() + "'");
 
@@ -469,7 +473,181 @@ internal partial class Checker
     {
         CheckInterfaceTypeChildren(node);
         Type type = GetTypeFromIndexedAccessTypeNode(node);
+        if (InterfaceIndexedAccessSatisfiedByIndexConstraint(type))
+        {
+            return;
+        }
+
         _ = CheckIndexedAccessIndexType(type, node);
+    }
+
+    /// <summary>
+    /// Resolves the supported key-constraint branch of upstream
+    /// <c>checkIndexedAccessIndexType</c> without asking the relation slice to
+    /// relate directly to a deferred <c>keyof T</c> target.
+    /// </summary>
+    private bool InterfaceIndexedAccessSatisfiedByIndexConstraint(Type type)
+    {
+        if ((type.Flags() & TypeFlags.IndexedAccess) == 0)
+        {
+            return false;
+        }
+
+        IndexedAccessType data = type.AsIndexedAccessType();
+        Type objectType = RequireInitializedType(data.ObjectTypeData, nameof(IndexedAccessType.ObjectTypeData));
+        Type indexType = RequireInitializedType(data.IndexTypeData, nameof(IndexedAccessType.IndexTypeData));
+        Type keyType = GetIndexTypeEx(objectType, IndexFlags.None);
+        if ((keyType.Flags() & TypeFlags.Index) == 0)
+        {
+            return false;
+        }
+
+        Type numberType = RequireInitializedType(NumberType, nameof(NumberType));
+        bool hasNumberIndexInfo = GetIndexInfoOfType(objectType, numberType) is not null;
+        return EveryType(indexType, current =>
+            InterfaceTypeAssignableToDeferredIndex(current, keyType, depth: 0) ||
+            (hasNumberIndexInfo && IsApplicableIndexType(current, numberType)));
+    }
+
+    private bool InterfaceTypeAssignableToDeferredIndex(Type type, Type keyType, int depth)
+    {
+        if (ReferenceEquals(type, keyType) ||
+            (type.Flags() & (TypeFlags.Any | TypeFlags.Never)) != 0)
+        {
+            return true;
+        }
+
+        if (depth >= 32)
+        {
+            return false;
+        }
+
+        if ((type.Flags() & TypeFlags.TypeParameter) != 0)
+        {
+            Type? constraint = GetConstraintOfTypeParameter(type);
+            return constraint is not null &&
+                InterfaceTypeAssignableToDeferredIndex(constraint, keyType, depth + 1);
+        }
+
+        if ((type.Flags() & TypeFlags.Union) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (!InterfaceTypeAssignableToDeferredIndex(types[index], keyType, depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return types.Length != 0;
+        }
+
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (InterfaceTypeAssignableToDeferredIndex(types[index], keyType, depth + 1))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ((type.Flags() & TypeFlags.Index) != 0)
+        {
+            Type? keyTarget = keyType.AsIndexType().TargetData;
+            Type? sourceTarget = type.AsIndexType().TargetData;
+            return keyTarget is not null &&
+                sourceTarget is not null &&
+                ((keyTarget.Flags() & TypeFlags.Instantiable) == 0) &&
+                ((sourceTarget.Flags() & TypeFlags.Instantiable) == 0) &&
+                IsTypeAssignableTo(keyTarget, sourceTarget);
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>checkMappedType</c>.</summary>
+    private void CheckInterfaceMappedType(Node node)
+    {
+        MappedTypeNode mapped = NodeCasts.AsMappedTypeNode(node);
+        _ = CheckGrammarMappedTypeForVariable(mapped);
+
+        Node typeParameter = mapped.TypeParameter
+            ?? throw new InvalidOperationException("MappedTypeNode has no type parameter.");
+        CheckInterfaceSourceElement(typeParameter);
+        if (mapped.NameType is not null)
+        {
+            CheckInterfaceTypeNode(mapped.NameType);
+        }
+
+        if (mapped.Type is not null)
+        {
+            CheckInterfaceTypeNode(mapped.Type);
+        }
+
+        if (mapped.Type is null)
+        {
+            ReportImplicitAnyForMappedDeclaration(node);
+        }
+
+        Type mappedType = GetTypeFromMappedTypeNode(node);
+        Type stringNumberSymbolType = EnsureStringNumberSymbolTypeForVariable();
+        Type? nameType = GetNameTypeFromMappedType(mappedType);
+        if (nameType is not null)
+        {
+            _ = CheckTypeAssignableTo(
+                nameType,
+                stringNumberSymbolType,
+                mapped.NameType,
+                headMessage: null);
+        }
+        else
+        {
+            Type constraintType = GetConstraintTypeFromMappedType(mappedType);
+            if (InterfaceTypeContainsIndex(constraintType))
+            {
+                // Upstream relates TypeFlags.Index through its base constraint
+                // (string | number | symbol), which the shared relation slice
+                // does not yet normalize on its own.
+                constraintType = GetBaseConstraintOrType(constraintType);
+            }
+
+            Node? constraintNode = (mapped.TypeParameter as TypeParameterDeclaration)?.Constraint;
+            _ = CheckTypeAssignableTo(
+                constraintType,
+                stringNumberSymbolType,
+                constraintNode,
+                headMessage: null);
+        }
+    }
+
+    private static bool InterfaceTypeContainsIndex(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Index) != 0)
+        {
+            return true;
+        }
+
+        if ((type.Flags() & TypeFlags.UnionOrIntersection) == 0)
+        {
+            return false;
+        }
+
+        Type[] types = type.Types() ?? [];
+        for (int index = 0; index < types.Length; index++)
+        {
+            if (InterfaceTypeContainsIndex(types[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void CheckInterfaceTypeChildren(Node node)

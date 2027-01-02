@@ -113,6 +113,20 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	// literal resolve to matching property symbols in Go and C#.
 	{"alias.typeLiteralComputedLiteralMethod", "type T = { [\"x\"](): string; };", false},
 	{"alias.typeLiteralComputedLateBoundMethod", `declare const key: "x"; type T = { [key](): string; };`, false},
+	{"valid-mapped-property", `interface Mapped { value: { [K in "a" | "b"]: K }; }`, false},
+	{"invalid-mapped-property", "interface Mapped { value: { [K in boolean]: string }; }", false},
+	{"mapped.any-property", "interface Mapped { value: { [K in any]: string }; }", false},
+	{"mapped.keyof-property", "interface Mapped<T> { value: { [K in keyof T]: string }; }", false},
+	{"mapped.keyof-union-property", `interface Mapped<T> { value: { [K in keyof T | "fixed"]: string }; }`, false},
+	{"mapped.indexed-template-property", "interface Mapped<T> { value: { [K in keyof T]: T[K] }; }", false},
+	{"mapped.constrained-generic-property", "interface Mapped<T extends string> { value: { [K in T]: number }; }", false},
+	{"mapped.remapped-property", `interface Mapped { value: { [K in "a" as "b" | "c"]?: K }; }`, false},
+	{"mapped.invalid-remapped-property", `interface Mapped { value: { [K in "a" as boolean]: string }; }`, false},
+	{"mapped.grammar-member-property", `interface Mapped { value: { [K in "a"]: string; extra: number }; }`, false},
+	{"mapped.missing-template-property", `interface Mapped { value: { [K in "a"] }; }`, true},
+	{"alias.mapped-property", `type Mapped = { readonly [K in "a" | "b"]?: K };`, false},
+	{"alias.mapped-generic-property", "type Mapped<T> = { [K in keyof T]: T[K] };", false},
+	{"alias.mapped-remapped-property", `type Renamed = { [K in "a" | "b" as "renamed"]: K };`, false},
 }
 
 // interfaceOracleProgram embeds Program so the full method set is available
@@ -184,6 +198,8 @@ func initializeInterfaceOraclePrimitives(c *Checker) {
 	c.trueType.AsLiteralType().freshType = c.trueType
 	c.booleanType = c.getUnionType([]*Type{c.regularFalseType, c.regularTrueType})
 	c.esSymbolType = c.newIntrinsicType(TypeFlagsESSymbol, "symbol")
+	c.stringOrNumberType = c.getUnionType([]*Type{c.stringType, c.numberType})
+	c.stringNumberSymbolType = c.getUnionType([]*Type{c.stringType, c.numberType, c.esSymbolType})
 	c.voidType = c.newIntrinsicType(TypeFlagsVoid, "void")
 	c.neverType = c.newIntrinsicType(TypeFlagsNever, "never")
 	c.silentNeverType = c.newIntrinsicTypeEx(TypeFlagsNever, "never", ObjectFlagsNonInferrableType)
@@ -358,7 +374,12 @@ func emitInterfaceOracleTypeShape(
 			emit(item+".name", property.Name())
 			emit(item+".flags", uint32(property.Flags()))
 			emit(item+".checkFlags", uint32(property.CheckFlags()))
-			propertyType := c.GetTypeOfSymbol(property)
+			var propertyType *Type
+			if t.objectFlags&ObjectFlagsMapped != 0 {
+				propertyType = c.getTypeOfMappedSymbol(property)
+			} else {
+				propertyType = c.GetTypeOfSymbol(property)
+			}
 			emit(item+".typeFlags", uint32(propertyType.flags))
 			emit(item+".typeKind", uint8(propertyType.kind))
 		}
@@ -468,7 +489,7 @@ func shouldProbeInterfaceOracleAliasTypeNode(node *ast.Node) bool {
 	switch node.Kind {
 	case ast.KindUnionType, ast.KindIntersectionType, ast.KindTypeLiteral,
 		ast.KindFunctionType, ast.KindConstructorType, ast.KindConditionalType,
-		ast.KindInferType, ast.KindIndexedAccessType, ast.KindTypeOperator:
+		ast.KindInferType, ast.KindIndexedAccessType, ast.KindTypeOperator, ast.KindMappedType:
 		supported = true
 	}
 	if !supported {
