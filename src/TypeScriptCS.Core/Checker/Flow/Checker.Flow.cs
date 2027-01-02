@@ -400,7 +400,7 @@ internal partial class Checker
     }
 
     /// <summary>Ports upstream <c>getNarrowableTypeForReference</c> for non-generic types.</summary>
-    private Type GetNarrowableTypeForReferenceForFlow(Type type, Node reference)
+    internal Type GetNarrowableTypeForReferenceForFlow(Type type, Node reference)
     {
         _ = reference;
         if (IsNoInferType(type) || MaybeTypeOfKind(type, TypeFlags.Instantiable))
@@ -526,7 +526,7 @@ internal partial class Checker
             binary.Right ?? throw new InvalidOperationException("Assignment expression has no right operand."));
     }
 
-    private static bool IsDestructuringAssignmentTargetForFlow(Node node)
+    internal static bool IsDestructuringAssignmentTargetForFlow(Node node)
     {
         Node? parent = node.Parent;
         return parent is not null &&
@@ -737,7 +737,7 @@ internal partial class Checker
     }
 
     /// <summary>Returns whether an assignment target is compound-like under upstream precedence rules.</summary>
-    private static bool IsInCompoundLikeAssignment(Node node)
+    internal static bool IsInCompoundLikeAssignment(Node node)
     {
         Node? target = AstHelpers.GetAssignmentTarget(node);
         if (target is null || !AstHelpers.IsAssignmentExpression(target, excludeCompoundAssignment: true))
@@ -755,7 +755,7 @@ internal partial class Checker
     }
 
     /// <summary>Ports upstream <c>getAssignmentTargetKind</c> for Binder assignment flow nodes.</summary>
-    private static AssignmentKind GetAssignmentTargetKind(Node node)
+    internal static AssignmentKind GetAssignmentTargetKind(Node node)
     {
         Node? target = AstHelpers.GetAssignmentTarget(node);
         if (target is null)

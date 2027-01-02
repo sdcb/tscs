@@ -144,6 +144,8 @@ internal partial class Checker
     {
         switch (node.Kind)
         {
+            case Kind.Identifier:
+                return CheckIdentifier(node, checkMode);
             case Kind.NullKeyword:
                 return NullWideningType!;
             case Kind.StringLiteral:

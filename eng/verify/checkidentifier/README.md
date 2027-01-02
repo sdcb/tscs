@@ -1,0 +1,34 @@
+# Checker/Expressions identifier verification
+
+Apache-2.0 modifications: standalone differential verifier for identifier
+expressions checked through the real Program, binder, symbol resolution, and
+diagnostics path.
+
+Run from the repository root after building in Release:
+
+```powershell
+dotnet build eng/verify/checkidentifier/CheckIdentifierVerifier.csproj -c Release -m:1 -nr:false
+dotnet eng/verify/checkidentifier/bin/Release/net11.0/CheckIdentifierVerifier.dll `
+  --upstream .reference/TypeScript/tsc/internal
+```
+
+The verifier creates temporary source projects and compares the C# snapshots
+against the pinned upstream Go compiler through read-only overlay hooks. It
+checks `let a: number = 1; const b: string = a;`, valid bindings, undeclared
+identifier diagnostics (`TS2304`) including UTF-8 byte ranges, uninitialized
+variables (`TS2454`) in strict and loose null modes, readonly assignment
+diagnostics (`TS2588`), parenthesized and `typeof` identifiers, literal and
+union flow reduction, shadowed bindings, assignment and branching flow,
+`typeof` condition narrowing, and the identity of repeated identifier type
+results through the shared `Checker/Flow` implementation.
+
+The Go oracle uses the real `compiler.NewProgram` and cached checker. It runs
+source checking through `GetDiagnostics` and runs expression cases through the
+real variable-declaration and `checkExpression` entry points; expression cases
+resolve expression-position symbols first so Flow reference matching consumes
+real `SymbolNodeLinks`. Both sides emit the same diagnostic fields and stable
+type descriptions without absolute paths.
+
+Explicit boundary checks confirm that loop-label identifier flow and automatic
+uninitialized-variable typing fail with `NotSupportedException` rather than
+returning a fabricated `any` type.
