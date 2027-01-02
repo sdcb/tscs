@@ -1,0 +1,23 @@
+{
+  "assemblyName": "LSPSelectionVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ls/selectionranges.go",
+    "ls/utilities.go",
+    "ls/languageservice.go",
+    "ls/lsconv/converters.go",
+    "ls/lsconv/linemap.go",
+    "astnav/tokens.go",
+    "parser/parser.go",
+    "lsp/lsproto/lsp_generated.go",
+    "core/text.go",
+    "core/core.go",
+    "scanner/scanner.go",
+    "spanmap/spanmap.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
