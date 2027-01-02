@@ -166,6 +166,11 @@ var typeNodeOracleFixtures = []typeNodeOracleFixture{
 	{"keyof.unknown", `type T = keyof unknown;`, "root"},
 	{"keyof.generic", `type T<U> = keyof U;`, "root"},
 	{"keyof.union", `type T = keyof ({ a: string; x: number } | { b: boolean; x: number });`, "root"},
+	{"templateLiteral.string", "type T = `a${string}`;", "root"},
+	{"templateLiteral.multiple", "type T = `a${number}b${bigint}c`;", "root"},
+	{"templateLiteral.literalCollapse", "type T = `a${\"b\"}c`;", "root"},
+	{"templateLiteral.nested", "type T = `a${`b${number}`}c`;", "root"},
+	{"templateLiteral.unicode", "type T = `中${string}文`;", "root"},
 }
 
 var declaredTypeParameterOracleFixtures = []struct {
@@ -728,6 +733,21 @@ func RunTSCSCheckTypeNodesOracle() []string {
 		}
 	}
 
+	emitTemplateLiteral := func(prefix string, template *TemplateLiteralType) {
+		texts := template.Texts()
+		types := template.Types()
+		emit(prefix+".texts.length", len(texts))
+		for index, text := range texts {
+			emit(fmt.Sprintf("%s.texts.%d", prefix, index), text)
+		}
+		emit(prefix+".types.length", len(types))
+		for index, typeNode := range types {
+			emit(fmt.Sprintf("%s.types.%d.id", prefix, index), uint32(typeNode.id))
+			emit(fmt.Sprintf("%s.types.%d.flags", prefix, index), uint32(typeNode.flags))
+			emit(fmt.Sprintf("%s.types.%d.kind", prefix, index), uint8(typeNode.kind))
+		}
+	}
+
 	var emitType func(string, *Type, *Checker)
 	emitType = func(prefix string, t *Type, c *Checker) {
 		emit(prefix+".id", uint32(t.id))
@@ -748,6 +768,8 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			emitIndexedAccess(prefix, t)
 		case typeKindConditional:
 			emitConditional(prefix, t.AsConditionalType(), t)
+		case typeKindTemplateLiteral:
+			emitTemplateLiteral(prefix, t.AsTemplateLiteralType())
 		case typeKindUnion, typeKindIntersection:
 			emit(prefix+".aliasNull", t.alias == nil)
 			constituents := t.Types()

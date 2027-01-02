@@ -15,7 +15,10 @@ Coverage includes primitive keywords, literal types (strings, templates,
 numbers including signed forms, bigints, booleans, and null), unions,
 intersections, parenthesized types, readonly operators, nullable and optional
 types, type predicates, conditional and infer type nodes, and unique symbol
-type operators. Conditional coverage includes eager true/false selection,
+type operators. Template literal type coverage compares literal text segments,
+placeholder types, flags and kinds, allocation order, UTF-8 source spans,
+cache identity, literal collapse, multiple spans, nested templates, and Unicode
+text. Conditional coverage includes eager true/false selection,
 `any` branch unions, nested false-branch folding, parenthesized delegation,
 deferred generic conditionals, tuple-based deferred conditionals, nested
 generic conditionals, infer-node resolution, and root cache identity. Unique
@@ -81,8 +84,8 @@ remain parse-only so the C# and Go
 checkers execute the same eager path for the ordinary tuple matrix. Unbound
 array types and rest-only tuples still fail explicitly when no global array
 targets are initialized; deferred array cases use the bound declarations and
-production initialization path described above. Template literal types and
-conditional inference contexts still fail explicitly with
+production initialization path described above. Conditional inference contexts
+still fail explicitly with
 `NotSupportedException`. Circular type-argument fallback diagnostics are ported
 with `GetTypeArguments`, while the current differential fixtures exercise the
 acyclic lazy-resolution and cache paths. Nested named

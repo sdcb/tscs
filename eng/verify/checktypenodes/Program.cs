@@ -60,7 +60,7 @@ internal static class Program
                 "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
                 "tuple targets/references, type literals, call/construct signatures, index signatures, " +
                 "bound aliases, locally bound type parameters, conditional/infer entry points, " +
-                "indexed-access/keyof entry points, and unique symbol declarations; " +
+                "indexed-access/keyof entry points, template literal types, and unique symbol declarations; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
                 $"{deferredReferenceChecks.ToString(CultureInfo.InvariantCulture)} deferred-reference cache/identity checks passed; " +
                 $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed; " +
@@ -221,6 +221,11 @@ internal static class Program
         new("keyof.unknown", "type T = keyof unknown;", NodeSelector.Root, Bind: true),
         new("keyof.generic", "type T<U> = keyof U;", NodeSelector.Root, Bind: true),
         new("keyof.union", "type T = keyof ({ a: string; x: number } | { b: boolean; x: number });", NodeSelector.Root, Bind: true),
+        new("templateLiteral.string", "type T = `a${string}`;"),
+        new("templateLiteral.multiple", "type T = `a${number}b${bigint}c`;"),
+        new("templateLiteral.literalCollapse", "type T = `a${\"b\"}c`;"),
+        new("templateLiteral.nested", "type T = `a${`b${number}`}c`;"),
+        new("templateLiteral.unicode", "type T = `中${string}文`;"),
     ];
 
     private static readonly (string Key, string Source, NodeSelector Selector)[] DeclaredTypeParameterFixtures =
@@ -423,6 +428,9 @@ internal static class Program
                 case TypeKind.Conditional:
                     EmitConditional(prefix, type.AsConditionalType(), type);
                     break;
+                case TypeKind.TemplateLiteral:
+                    EmitTemplateLiteral(prefix, type.AsTemplateLiteralType());
+                    break;
                 case TypeKind.Union:
                 case TypeKind.Intersection:
                 {
@@ -569,6 +577,25 @@ internal static class Program
             }
         }
 
+        void EmitTemplateLiteral(string prefix, TemplateLiteralType template)
+        {
+            string[] texts = template.TextsData ?? [];
+            CheckerType[] types = template.TypesData ?? [];
+            Emit(prefix + ".texts.length", texts.Length);
+            for (int index = 0; index < texts.Length; index++)
+            {
+                Emit(prefix + $".texts.{index}", texts[index]);
+            }
+
+            Emit(prefix + ".types.length", types.Length);
+            for (int index = 0; index < types.Length; index++)
+            {
+                Emit(prefix + $".types.{index}.id", (uint)types[index].Id());
+                Emit(prefix + $".types.{index}.flags", (uint)types[index].Flags());
+                Emit(prefix + $".types.{index}.kind", (byte)types[index].Kind());
+            }
+        }
+
         void EmitTuple(string prefix, TupleType tuple)
         {
             Emit(prefix + ".tuple.minLength", tuple.MinLength);
@@ -610,6 +637,9 @@ internal static class Program
                     break;
                 case TypeKind.Conditional:
                     EmitConditional(prefix, type.AsConditionalType(), type);
+                    break;
+                case TypeKind.TemplateLiteral:
+                    EmitTemplateLiteral(prefix, type.AsTemplateLiteralType());
                     break;
                 case TypeKind.Union:
                 case TypeKind.Intersection:
@@ -1212,7 +1242,6 @@ internal static class Program
         [
             ("type T = string[];", "ArrayType"),
             ("type T = [...string[]];", "ArrayType"),
-            ("type T = `a${string}`;", "TemplateLiteralType"),
         ];
 
         foreach ((string source, string expectedToken) in cases)
