@@ -4,12 +4,15 @@
 // filterType).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports non-nullable filtering, primitive type-fact filtering, and
-// associated non-null diagnostics for TypeScriptCS. Unknown-to-object adjustment and
-// member-based fact resolution fail explicitly until their object/intersection slices arrive.
+// associated non-null diagnostics for TypeScriptCS, including entity-name spelling and
+// UTF-8-length thresholds from Go checkNonNullTypeWithReporter. Direct unknown-to-object
+// adjustment in GetAdjustedTypeWithFacts remains owned by the narrowing slice.
 
 using System;
+using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
+using AstHelpers = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
 
@@ -20,6 +23,16 @@ internal partial class Checker
     {
         if (StrictNullChecks && (type.Flags() & TypeFlags.Unknown) != 0)
         {
+            if (AstHelpers.IsEntityNameExpression(node))
+            {
+                string nodeText = EntityNameToString(node);
+                if (Encoding.UTF8.GetByteCount(nodeText) < 100)
+                {
+                    _ = Error(node, DiagnosticMessages.X0IsOfTypeUnknown, nodeText);
+                    return ErrorType!;
+                }
+            }
+
             _ = Error(node, DiagnosticMessages.ObjectIsOfTypeUnknown);
             return ErrorType!;
         }
@@ -42,9 +55,31 @@ internal partial class Checker
 
     private void ReportObjectPossiblyNullOrUndefinedError(Node node, TypeFacts facts)
     {
+        string nodeText = AstHelpers.IsEntityNameExpression(node)
+            ? EntityNameToString(node)
+            : string.Empty;
         if (node.Kind == Kind.NullKeyword)
         {
             _ = Error(node, DiagnosticMessages.TheValue0CannotBeUsedHere, "null");
+            return;
+        }
+
+        if (nodeText.Length != 0 && Encoding.UTF8.GetByteCount(nodeText) < 100)
+        {
+            if (node.Kind == Kind.Identifier && nodeText == "undefined")
+            {
+                _ = Error(node, DiagnosticMessages.TheValue0CannotBeUsedHere, "undefined");
+                return;
+            }
+
+            _ = Error(
+                node,
+                (facts & TypeFacts.IsUndefined) != 0
+                    ? ((facts & TypeFacts.IsNull) != 0
+                        ? DiagnosticMessages.X0IsPossiblyNullOrUndefined
+                        : DiagnosticMessages.X0IsPossiblyUndefined)
+                    : DiagnosticMessages.X0IsPossiblyNull,
+                nodeText);
             return;
         }
 

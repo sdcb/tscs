@@ -10,7 +10,8 @@
 // TypeScriptCS. Production assignment dispatch delegates to Checker/Assignments
 // (CheckAssignmentOperatorEx, CheckAssignmentPostfixUnaryExpression, and shared reference
 // validation). Promise/thenable awaited types, destructuring assignments, and enum base types
-// remain explicit later-slice boundaries.
+// remain explicit later-slice boundaries. InKeyword membership checks dispatch to the
+// shared CheckInExpression implementation after both operands have been checked.
 
 using System;
 using TypeScriptCS.Ast;
@@ -384,6 +385,8 @@ internal partial class Checker
                     rightType,
                     checkMode);
                 return BooleanType!;
+            case Kind.InKeyword:
+                return CheckInExpression(left, right, leftType, rightType);
             case Kind.AmpersandAmpersandToken:
             case Kind.AmpersandAmpersandEqualsToken:
             {

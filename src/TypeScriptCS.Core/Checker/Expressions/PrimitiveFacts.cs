@@ -2,8 +2,10 @@
 // Upstream files: internal/checker/checker.go (getTypeFacts, getTypeFactsWorker,
 // hasTypeFacts, and isZeroBigInt).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports primitive and union type-fact evaluation for TypeScriptCS;
-// member-based object facts and constraint resolution fail explicitly for later slices.
+// Apache-2.0 modifications: ports primitive, object, and union type-fact evaluation
+// for TypeScriptCS. Intersection and constrained type facts resolve their shared
+// base constraints before classification; unsupported mapped and conditional type
+// constraints continue to fail explicitly.
 
 using System;
 using TypeScriptCS.JsNum;
@@ -24,8 +26,9 @@ internal partial class Checker
         if ((flags & (TypeFlags.Intersection | TypeFlags.InstantiableNonPrimitive)) != 0 ||
             (flags & (TypeFlags.Index | TypeFlags.StringMapping)) != 0)
         {
-            throw new NotSupportedException(
-                "Intersection and instantiable type facts require constraint resolution.");
+            Type? constraint = GetBaseConstraintOfType(type);
+            type = constraint ?? RequireInitializedType(UnknownType, nameof(UnknownType));
+            flags = type.Flags();
         }
 
         if ((flags & (TypeFlags.String | TypeFlags.StringMapping)) != 0)
@@ -96,8 +99,39 @@ internal partial class Checker
 
         if ((flags & TypeFlags.Object) != 0)
         {
-            throw new NotSupportedException(
-                "Object type facts require structured-member resolution.");
+            TypeFacts possibleFacts = StrictNullChecks
+                ? TypeFacts.EmptyObjectStrictFacts |
+                  TypeFacts.FunctionStrictFacts |
+                  TypeFacts.ObjectStrictFacts
+                : TypeFacts.EmptyObjectFacts |
+                  TypeFacts.FunctionFacts |
+                  TypeFacts.ObjectFacts;
+            if ((callerOnlyNeeds & possibleFacts) == 0)
+            {
+                // If the caller does not care about any fact an object could produce,
+                // return zero without resolving its members.
+                return TypeFacts.None;
+            }
+
+            if ((type.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
+                !IsGenericMappedType(type) &&
+                IsEmptyObjectTypeForRelation(type))
+            {
+                return StrictNullChecks
+                    ? TypeFacts.EmptyObjectStrictFacts
+                    : TypeFacts.EmptyObjectFacts;
+            }
+
+            if (IsFunctionObjectTypeForFacts(type))
+            {
+                return StrictNullChecks
+                    ? TypeFacts.FunctionStrictFacts
+                    : TypeFacts.FunctionFacts;
+            }
+
+            return StrictNullChecks
+                ? TypeFacts.ObjectStrictFacts
+                : TypeFacts.ObjectFacts;
         }
 
         if ((flags & TypeFlags.Void) != 0)
@@ -142,6 +176,54 @@ internal partial class Checker
             return facts;
         }
 
+        if ((flags & TypeFlags.Intersection) != 0)
+        {
+            return GetIntersectionTypeFacts(type, callerOnlyNeeds);
+        }
+
         return TypeFacts.UnknownFacts;
+    }
+
+    /// <summary>Ports upstream <c>getIntersectionTypeFacts</c>.</summary>
+    private TypeFacts GetIntersectionTypeFacts(Type type, TypeFacts callerOnlyNeeds)
+    {
+        // When an intersection contains a primitive type, ignore object constituents
+        // because they are presumably type tags. Some facts are ored and others anded.
+        bool ignoreObjects = MaybeTypeOfKind(type, TypeFlags.Primitive);
+        TypeFacts oredFacts = TypeFacts.None;
+        TypeFacts andedFacts = TypeFacts.All;
+        Type[] types = type.Types() ?? [];
+        for (int index = 0; index < types.Length; index++)
+        {
+            Type constituent = types[index];
+            if (!(ignoreObjects && (constituent.Flags() & TypeFlags.Object) != 0))
+            {
+                TypeFacts constituentFacts = GetTypeFactsWorker(constituent, callerOnlyNeeds);
+                oredFacts |= constituentFacts;
+                andedFacts &= constituentFacts;
+            }
+        }
+
+        return (oredFacts & TypeFacts.OrFactsMask) |
+               (andedFacts & TypeFacts.AndFactsMask);
+    }
+
+    /// <summary>Ports upstream <c>isFunctionObjectType</c> for type-fact selection.</summary>
+    private bool IsFunctionObjectTypeForFacts(Type type)
+    {
+        if ((type.ObjectFlags() & ObjectFlags.EvolvingArray) != 0)
+        {
+            return false;
+        }
+
+        if ((GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) != 0 ||
+            (GetSignaturesOfType(type, SignatureKind.Construct)?.Length ?? 0) != 0)
+        {
+            return true;
+        }
+
+        return GetPropertyOfObjectType(type, "bind") is not null &&
+               GlobalFunctionType is not null &&
+               IsTypeSubtypeOf(type, GlobalFunctionType);
     }
 }

@@ -4,8 +4,9 @@
 // isTypeAssignableToKind) and internal/checker/relater.go (fresh-literal
 // normalization and primitive branches of isTypeRelatedTo/isSimpleTypeRelatedTo).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports primitive kind predicates and unknown-like union flag state,
-// and routes assignability through the shared Checker/Relations pipeline.
+// Apache-2.0 modifications: ports primitive kind predicates and unknown-like union
+// flag state (including anonymous empty-object constituents), and routes
+// assignability through the shared Checker/Relations pipeline.
 
 using System;
 using TypeScriptCS.Ast;
@@ -111,8 +112,7 @@ internal partial class Checker
         IsTypeAssignableToRelation(source, target);
 
     /// <summary>
-    /// Lazily marks a strict primitive union with the upstream unknown-like computed bits.
-    /// Primitive unions contain no anonymous empty-object constituent, so only the flag side effect applies.
+    /// Lazily marks a strict union with the upstream unknown-like computed bits.
     /// </summary>
     internal bool IsUnknownLikeUnionType(Type type)
     {
@@ -125,20 +125,10 @@ internal partial class Checker
         {
             type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnionComputed;
             Type[] types = type.Types() ?? [];
-            bool hasEmptyObject = false;
-            for (int index = 0; index < types.Length; index++)
-            {
-                if ((types[index].Flags() & TypeFlags.Object) != 0)
-                {
-                    throw new NotSupportedException(
-                        "Unknown-like union detection with object constituents requires structured-type membership.");
-                }
-            }
-
             if (types.Length >= 3 &&
                 (types[0].Flags() & TypeFlags.Undefined) != 0 &&
                 (types[1].Flags() & TypeFlags.Null) != 0 &&
-                hasEmptyObject)
+                SomeType(type, IsEmptyAnonymousObjectType))
             {
                 type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnion;
             }

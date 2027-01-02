@@ -1,4 +1,4 @@
-# Binary-expression diagnostic verification
+# Expression-operator diagnostic verification
 
 Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2
 (commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
@@ -14,11 +14,21 @@ operator compatibility (`TS2365`), arithmetic and boolean-bitwise diagnostics (`
 `TS2363`, `TS2447`), comma side-effect analysis including prefix/postfix updates (`TS2695`),
 nullish-coalescing nullability and mixing rules (`TS2871`, `TS2869`, `TS5076`), and production
 assignment dispatch for simple, compound, logical-assignment, bigint, readonly, and update
-operators. It includes
-literal, primitive, union, nullable, `any`, conditional-union flow preservation, compound
-nullish assignment, and non-ASCII UTF-8 range cases. `eng/verify/literaltypes` additionally
-checks shift-simplification suggestions and `TypeOnly` diagnostic suppression directly on the
-checker collections.
+operators. It also covers `in` membership (`TS2322`, unknown and nullable operand diagnostics),
+empty-object intersection reporting (`TS2638`), and `delete` property-reference, readonly,
+and optionality checks (`TS2703`, `TS2704`, `TS2790`). The private-identifier branch
+(`TS18011`) is translated for when private-name property checking lands. The matrix includes
+literals, primitives, unions, nullable values, `any`, unknown, property and element
+accesses, conditional-union flow preservation, compound nullish assignment, and non-ASCII UTF-8
+range cases. `eng/verify/literaltypes` additionally checks shift-simplification suggestions and
+`TypeOnly` diagnostic suppression directly on the checker collections.
+
+Known downstream boundaries are intentionally not counted as passing fixtures: private-name
+property and membership checking, accessor/index-signature declarations, generic-parameter flow
+narrowing, truthy narrowing of `unknown` to the distinct unknown-empty object identity, and the
+non-const assertion in the check-smoke `delete (1 as any)` sample. `SourceChecker` uses a fixed
+configuration, so the `exactOptionalPropertyTypes` branch is translated from Go but is not
+exercised through this public differential harness.
 
 Run from the repository root:
 
@@ -28,4 +38,5 @@ dotnet eng/verify/checkbinary/bin/Release/net11.0/CheckBinaryVerifier.dll --upst
 ```
 
 The `verify.json` manifest supplies the offline Go toolchain requirement and pinned upstream
-files for `eng/verify/run.ps1`.
+files for `eng/verify/run.ps1`. The verifier checks `TSCS_GO1274`, then the local module caches,
+and runs offline with `GOTOOLCHAIN=local` when it finds an explicit Go 1.27.4 executable.

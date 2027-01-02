@@ -2,11 +2,13 @@
 // internal/compiler/program.go, internal/checker/checker.go, and
 // internal/checker/grammarchecks.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: positive and negative binary-operator differential verifier
-// over the public SourceChecker and an independently built full Go Program oracle.
+// Apache-2.0 modifications: positive and negative expression-operator differential
+// verifier over the public SourceChecker and an independently built full Go Program
+// oracle, including membership and delete-expression checks.
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using TypeScriptCS.Core;
@@ -97,7 +99,7 @@ internal static class Program
                 $"PASS checkbinary: {cases.Length} positive/negative Go differential cases " +
                 $"({successCount} valid, {errorCount} semantic-error) matched code, category, UTF-8 range, " +
                 "message, related information, order, and status for equality, relational, boolean addition, " +
-                "arithmetic, bitwise, comma, nullish-coalescing, and assignment operators.");
+                "arithmetic, bitwise, comma, nullish-coalescing, assignment, membership, and delete checks.");
             return 0;
         }
         catch (Exception exception) when (
@@ -226,6 +228,69 @@ internal static class Program
         new("nullish.assign-number", "1 ??= 2;", true),
         new("nullish.assign-null", "null ??= 2;", true),
         new("nullish.unicode-range", "/*中文😀*/ 1 ?? 2;", true),
+        new("in.string-object", "const has: boolean = \"x\" in { x: 1 };", false),
+        new("in.number-object", "1 in { 1: true };", false),
+        new("in.symbol-object", "declare let key: symbol; key in {};", false),
+        new("in.left-property", "let o: { x: number } = { x: 1 }; o.x in {};", false),
+        new("in.optional-property", "let o: { x?: number } = {}; \"x\" in o;", false),
+        new("in.array-object", "let values: number[] = []; \"length\" in values;", false),
+        new("in.any-both", "let x: any; x in x;", false),
+        new("in.function-object", "\"name\" in (() => 1);", false),
+        new("in.never-left", "declare let x: never; x in {};", false),
+        new("in.never-right", "declare let x: never; \"a\" in x;", false),
+        new("in.empty-direct", "const x: {} = {}; \"x\" in x;", false),
+        new("in.number-right", "const has: boolean = 1 in 2;", true),
+        new("in.string-number-right", "\"x\" in 1;", true),
+        new("in.string-boolean-right", "\"x\" in true;", true),
+        new("in.bigint-left", "1n in {};", true),
+        new("in.bigint-right", "\"x\" in 1n;", true),
+        new("in.boolean-left-literal", "true in {};", true),
+        new("in.boolean-left-variable", "let key: boolean = true; key in {};", true),
+        new("in.boolean-right-variable", "let value: boolean = true; \"x\" in value;", true),
+        new("in.both-invalid-order", "let key: boolean = true; let value: number = 1; key in value;", true),
+        new("in.unknown-left", "let x: unknown; x in {};", true),
+        new("in.unknown-identifier-unicode", "let 变量: unknown; 变量 in {};", true),
+        new("in.unknown-right", "let o: unknown; \"a\" in o;", true),
+        new("in.unknown-property-left", "declare let o: { x: unknown }; o.x in {};", true),
+        new("in.unknown-long-property-left", "declare let obj: { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: unknown }; obj.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa in {};", true),
+        new("in.null-left-literal", "null in {};", true),
+        new("in.null-right-literal", "\"x\" in null;", true),
+        new("in.undefined-left-literal", "undefined in {};", true),
+        new("in.nullable-right", "let x: { a: 1 } | null = null; \"a\" in x;", true),
+        new("in.nullable-left", "let x: string | undefined = undefined; x in {};", true),
+        new("in.nullable-property-left", "let o: { x: string | null } = { x: null }; o.x in {};", true),
+        new("in.nullable-numeric-right", "declare let o: number | null; \"a\" in o;", true),
+        new("in.union-right-number", "let x: { a: 1 } | number = 1; \"a\" in x;", true),
+        new("in.declared-union-left", "declare let k: string | number | boolean; k in {};", true),
+        new("in.declared-union-right", "declare let o: { a: 1 } | number | boolean; \"a\" in o;", true),
+        new("in.property-right-number", "let o: { x: number } = { x: 1 }; \"x\" in o.x;", true),
+        new("in.unicode-range", "/*中文😀*/ 1 in 2;", true),
+        new("delete.optional-property", "const value: { x?: number } = {}; const ok: boolean = delete value.x;", false),
+        new("delete.optional-index", "let o: { x?: number } = {}; delete o[\"x\"];", false),
+        new("delete.optional-parenthesized", "let o: { x?: number } = {}; delete (o.x);", false),
+        new("delete.optional-chain", "let o: { x?: number } = {}; delete o?.x;", false),
+        new("delete.union-undefined", "let o: { x: number | undefined } = { x: 1 }; delete o.x;", false),
+        new("delete.any-property", "let o: { x: any } = { x: 1 }; delete o.x;", false),
+        new("delete.unknown-property", "let o: { x: unknown } = { x: 1 }; delete o.x;", false),
+        new("delete.never-property", "declare let o: { x: never }; delete o.x;", false),
+        new("delete.nested-optional", "let o: { readonly x: { y?: number } } = { x: {} }; delete o.x.y;", false),
+        new("delete.exported-optional", "export let o: { x?: number } = {}; delete o.x;", false),
+        new("delete.union-optional", "declare let o: { x?: number } | { x?: number }; delete o.x;", false),
+        new("delete.required-property", "let o: { x: number } = { x: 1 }; delete o.x;", true),
+        new("delete.required-union-null", "let o: { x: number | null } = { x: null }; delete o.x;", true),
+        new("delete.required-object-property", "let o: { x: { a: number } } = { x: { a: 1 } }; delete o.x;", true),
+        new("delete.readonly-optional", "let o: { readonly x?: number } = {}; delete o.x;", true),
+        new("delete.readonly-required", "let o: { readonly x: number } = { x: 1 }; delete o.x;", true),
+        new("delete.readonly-index-property", "let o: { readonly x?: number } = {}; delete o[\"x\"];", true),
+        new("delete.union-readonly", "declare let o: { readonly x?: number } | { readonly x?: number }; delete o.x;", true),
+        new("delete.class-readonly", "class C { readonly x?: number; } let c = new C(); delete c.x;", true),
+        new("delete.inherited-readonly", "interface A { readonly x?: number; } interface B extends A { y?: number; } let b: B = { y: 1 }; delete b.x;", true),
+        new("delete.identifier", "let x = 1; delete x;", true),
+        new("delete.literal", "delete 1;", true),
+        new("delete.call", "declare function f(): { x?: number }; delete f();", true),
+        new("delete.binary", "delete (1 < 2);", true),
+        new("delete.missing-property", "let o: { x?: number } = {}; delete o.y;", true),
+        new("delete.unicode-range", "/*中文😀*/ let o: { readonly x?: number } = {}; delete o.x;", true),
     ];
 
     private static string ResolveUpstreamInternal(string[] args)
@@ -461,13 +526,14 @@ internal static class Program
             GoRequest[] requests = cases
                 .Select(item => new GoRequest(item.Id, item.Source))
                 .ToArray();
+            string goExecutable = ResolveGo1274Executable();
             string output = await RunProcessAsync(
-                Environment.GetEnvironmentVariable("TSCS_GO1274") ?? "go",
+                goExecutable,
                 ["run", "-mod=mod", "."],
                 tempDirectory,
                 new Dictionary<string, string>
                 {
-                    ["GOTOOLCHAIN"] = "go1.27.4",
+                    ["GOTOOLCHAIN"] = Path.IsPathRooted(goExecutable) ? "local" : "go1.27.4",
                     ["GOWORK"] = "off",
                     ["GOPROXY"] = "off",
                     ["GOSUMDB"] = "off",
@@ -480,6 +546,63 @@ internal static class Program
         {
             Directory.Delete(tempDirectory, recursive: true);
         }
+    }
+
+    private static string ResolveGo1274Executable()
+    {
+        string? configured = Environment.GetEnvironmentVariable("TSCS_GO1274");
+        if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
+        {
+            return configured;
+        }
+
+        string goOs = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "darwin" : "linux";
+        string goArch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "amd64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "386",
+            Architecture.Arm => "arm",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+        };
+        string executableName = OperatingSystem.IsWindows() ? "go.exe" : "go";
+        string toolchainRelative = Path.Combine(
+            "golang.org",
+            $"toolchain@v0.0.1-go1.27.4.{goOs}-{goArch}",
+            "bin",
+            executableName);
+        var moduleCaches = new List<string>();
+        string? configuredCache = Environment.GetEnvironmentVariable("GOMODCACHE");
+        if (!string.IsNullOrEmpty(configuredCache))
+        {
+            moduleCaches.Add(configuredCache);
+        }
+
+        string? goPath = Environment.GetEnvironmentVariable("GOPATH");
+        if (!string.IsNullOrEmpty(goPath))
+        {
+            foreach (string root in goPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                moduleCaches.Add(Path.Combine(root, "pkg", "mod"));
+            }
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(userProfile))
+        {
+            moduleCaches.Add(Path.Combine(userProfile, "go", "pkg", "mod"));
+        }
+
+        foreach (string cache in moduleCaches)
+        {
+            string candidate = Path.Combine(cache, toolchainRelative);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "go";
     }
 
     private static async Task<string> RunProcessAsync(
