@@ -2182,6 +2182,28 @@ func tscsSigEmitDeclarationOracle(emit func(string, any)) {
 			emit("decl.assertsPredicate.typeNumber", false)
 		}
 	}
+
+	// Computed accessor names use the shared computed-property checks after
+	// the checker's primitive types have been initialized.
+	{
+		checker := tscsSigNewDeclarationChecker()
+		file := tscsSigParseAndBindDeclaration(
+			"declare const key: string; class C { get [key]() { return 1; } }",
+			core.ScriptKindTS,
+		)
+		for name, symbol := range file.Locals.All() {
+			checker.globals.Set(name, symbol)
+		}
+		declaration := tscsSigFindDeclarationNode(file.AsNode(), ast.KindGetAccessor)
+		before := checker.SignatureCount
+		signature := checker.getSignatureFromDeclaration(declaration)
+		emit("decl.computedAccessor.sigDelta", checker.SignatureCount-before)
+		emit("decl.computedAccessor.paramsNil", signature.parameters == nil)
+		emit("decl.computedAccessor.typeParamsNil", signature.TypeParameters() == nil)
+		emit("decl.computedAccessor.thisNil", signature.ThisParameter() == nil)
+		emit("decl.computedAccessor.minArg", int(signature.minArgumentCount))
+		emit("decl.computedAccessor.cachedSame", checker.getSignatureFromDeclaration(declaration) == signature)
+	}
 }
 
 type tscsSigRelParam struct {
