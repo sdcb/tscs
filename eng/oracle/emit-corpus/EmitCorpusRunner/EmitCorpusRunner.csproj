@@ -1,0 +1,21 @@
+<!--
+  Source: microsoft/TypeScript v7.1.2
+  (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+  .reference/TypeScript/tsc/internal/compiler/program.go and emitter.go.
+  Apache-2.0 modifications: independent public SourceEmitter corpus runner.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>EmitCorpusRunner</AssemblyName>
+    <RootNamespace>TypeScriptCS.EmitCorpusRunner</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj" />
+  </ItemGroup>
+</Project>
