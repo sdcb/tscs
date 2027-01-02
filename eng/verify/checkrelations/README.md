@@ -29,12 +29,14 @@ including leading and trailing rest elements and tuple-like object properties.
 
 The same Go differential also constructs distinct objects carrying matching
 call signatures and compares their identity in both directions and against
-itself.
+itself. The original fresh-object-to-object-union scenario is compared
+positively against Go across assignability, identity, subtype, strict subtype,
+and comparability in both directions.
 
 Unsupported branches fail explicitly with `NotSupportedException`, including
 class/interface/mapped/reverse-mapped objects, variadic generic tuples, computed
-property key literals, object unions in excess-property selection, object
-intersections, and instantiable types.
+property key literals, object intersections, protected property overrides, and
+instantiable types.
 
 The same verifier also checks relation-error elaboration against diagnostics from
 a real in-memory Go `compiler.Program` over identical strict, no-lib TypeScript
