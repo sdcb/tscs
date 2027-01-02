@@ -24,6 +24,14 @@ and LF newlines, BOM, `OutDir`/`RootDir`, multiple files, `NoEmit`, `ForceEmit`,
 `NoEmitForJsFiles`, `.mts` to `.mjs`, forced module detection, isolated modules,
 and write-error diagnostic 5033.
 
+Source-map verification compares both written JS and `.map` bytes as well as
+`EmitResult.SourceMaps` (`InputSourceFileNames`, `GeneratedFile`, raw map
+fields, mappings, and `sourcesContent`) and each callback's
+`SourceMapUrlPos`, source-file identity, and diagnostics. Cases cover external
+maps, multi-file module maps, relative/absolute `sourceRoot` and `mapRoot`,
+inline base64 maps, inline sources, Unicode paths/content, CRLF+BOM offsets,
+empty files, `NoEmit`, inline-map precedence, and map/JS write failures.
+
 The checker boundary is verified explicitly. Without `verbatimModuleSyntax`,
 value-bearing imports, value re-exports, export assignments, export-equals, and
 value import-equals fail with `EmitUnsupportedException` because upstream

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/compiler"
@@ -37,6 +38,11 @@ type oracleOptions struct {
 	VerbatimModuleSyntax bool   `json:"verbatimModuleSyntax"`
 	IsolatedModules      bool   `json:"isolatedModules"`
 	ModuleDetectionForce bool   `json:"moduleDetectionForce"`
+	SourceMap            bool   `json:"sourceMap"`
+	InlineSourceMap      bool   `json:"inlineSourceMap"`
+	InlineSources        bool   `json:"inlineSources"`
+	SourceRoot           string `json:"sourceRoot"`
+	MapRoot              string `json:"mapRoot"`
 }
 
 type oracleFile struct {
@@ -45,18 +51,39 @@ type oracleFile struct {
 }
 
 type oracleRequest struct {
-	Options       oracleOptions `json:"options"`
-	BaseDirectory string        `json:"baseDirectory"`
-	Files         []oracleFile  `json:"files"`
-	TargetFiles   []string      `json:"targetFiles"`
-	EmitOnly      int           `json:"emitOnly"`
-	ForceEmit     bool          `json:"forceEmit"`
-	FailWrite     bool          `json:"failWrite"`
+	Options           oracleOptions `json:"options"`
+	BaseDirectory     string        `json:"baseDirectory"`
+	Files             []oracleFile  `json:"files"`
+	TargetFiles       []string      `json:"targetFiles"`
+	EmitOnly          int           `json:"emitOnly"`
+	ForceEmit         bool          `json:"forceEmit"`
+	FailWrite         bool          `json:"failWrite"`
+	FailWriteContains string      `json:"failWriteContains"`
+	FailWriteExact    string      `json:"failWriteExact"`
 }
 
 type oracleOutput struct {
-	Name    string `json:"name"`
-	TextHex string `json:"textHex"`
+	Name            string `json:"name"`
+	TextHex         string `json:"textHex"`
+	SourceMapUrlPos int    `json:"sourceMapUrlPos"`
+	DataSourceFile  string `json:"dataSourceFile"`
+	DataDiagnostics []int  `json:"dataDiagnostics"`
+}
+
+type oracleRawSourceMap struct {
+	Version        int       `json:"version"`
+	File           string    `json:"file"`
+	SourceRoot     string    `json:"sourceRoot"`
+	Sources        []string  `json:"sources"`
+	Names          []string  `json:"names"`
+	Mappings       string    `json:"mappings"`
+	SourcesContent []*string `json:"sourcesContent"`
+}
+
+type oracleSourceMapResult struct {
+	InputSourceFileNames []string           `json:"inputSourceFileNames"`
+	SourceMap            oracleRawSourceMap `json:"sourceMap"`
+	GeneratedFile        string             `json:"generatedFile"`
 }
 
 type oracleResult struct {
@@ -64,6 +91,7 @@ type oracleResult struct {
 	Diagnostics  []int          `json:"diagnostics"`
 	Files        []oracleOutput `json:"files"`
 	EmittedFiles []string       `json:"emittedFiles"`
+	SourceMaps   []oracleSourceMapResult `json:"sourceMaps"`
 }
 
 func tristate(value bool) core.Tristate {
@@ -100,6 +128,21 @@ func run(req oracleRequest) (oracleResult, error) {
 	}
 	if req.Options.ModuleDetectionForce {
 		opts.ModuleDetection = core.ModuleDetectionKindForce
+	}
+	if req.Options.SourceMap {
+		opts.SourceMap = core.TSTrue
+	}
+	if req.Options.InlineSourceMap {
+		opts.InlineSourceMap = core.TSTrue
+	}
+	if req.Options.InlineSources {
+		opts.InlineSources = core.TSTrue
+	}
+	if req.Options.SourceRoot != "" {
+		opts.SourceRoot = tspath.ToSourceMapLocation(req.Options.SourceRoot)
+	}
+	if req.Options.MapRoot != "" {
+		opts.MapRoot = tspath.ToSourceMapLocation(req.Options.MapRoot)
 	}
 
 	files := make(map[string]string, len(req.Files))
@@ -150,13 +193,25 @@ func run(req oracleRequest) (oracleResult, error) {
 
 	outputs := make([]oracleOutput, 0, len(req.Files))
 	writeFile := func(fileName tspath.RootedFilePath, text string, data *compiler.WriteFileData) error {
-		_ = data
-		if req.FailWrite {
+		if req.FailWrite ||
+			req.FailWriteContains != "" && strings.Contains(fileName.AsString(), req.FailWriteContains) ||
+			req.FailWriteExact != "" && fileName.AsString() == req.FailWriteExact {
 			return errors.New("write failed")
 		}
+		diagnostics := make([]int, 0, len(data.Diagnostics))
+		for _, diagnostic := range data.Diagnostics {
+			diagnostics = append(diagnostics, int(diagnostic.Code()))
+		}
+		sourceFile := ""
+		if data.SourceFile != nil {
+			sourceFile = data.SourceFile.FileName().AsString()
+		}
 		outputs = append(outputs, oracleOutput{
-			Name:    fileName.AsString(),
-			TextHex: hex.EncodeToString([]byte(text)),
+			Name:            fileName.AsString(),
+			TextHex:         hex.EncodeToString([]byte(text)),
+			SourceMapUrlPos: data.SourceMapUrlPos,
+			DataSourceFile:  sourceFile,
+			DataDiagnostics: diagnostics,
 		})
 		return nil
 	}
@@ -179,11 +234,33 @@ func run(req oracleRequest) (oracleResult, error) {
 	for _, file := range result.EmittedFiles {
 		emittedFiles = append(emittedFiles, file.AsString())
 	}
+	sourceMaps := make([]oracleSourceMapResult, 0, len(result.SourceMaps))
+	for _, sourceMapResult := range result.SourceMaps {
+		raw := sourceMapResult.SourceMap
+		var rawCopy oracleRawSourceMap
+		if raw != nil {
+			rawCopy = oracleRawSourceMap{
+				Version:        raw.Version,
+				File:           raw.File,
+				SourceRoot:     raw.SourceRoot,
+				Sources:        raw.Sources,
+				Names:          raw.Names,
+				Mappings:       raw.Mappings,
+				SourcesContent: raw.SourcesContent,
+			}
+		}
+		sourceMaps = append(sourceMaps, oracleSourceMapResult{
+			InputSourceFileNames: sourceMapResult.InputSourceFileNames,
+			SourceMap:            rawCopy,
+			GeneratedFile:        sourceMapResult.GeneratedFile,
+		})
+	}
 	return oracleResult{
 		Skipped:      result.EmitSkipped,
 		Diagnostics:  diagnostics,
 		Files:        outputs,
 		EmittedFiles: emittedFiles,
+		SourceMaps:   sourceMaps,
 	}, nil
 }
 

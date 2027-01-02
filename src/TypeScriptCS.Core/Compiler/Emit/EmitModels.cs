@@ -5,6 +5,7 @@
 // result records to C# for the guarded in-memory JavaScript emitter slice.
 
 using TypeScriptCS.Ast;
+using TypeScriptCS.SourceMap;
 using TypeScriptCS.TsPath;
 
 namespace TypeScriptCS.Compiler.Emit;
@@ -77,6 +78,22 @@ internal sealed class EmitResult
 
     /// <summary>Gets the output paths successfully written, combined in source-file order.</summary>
     internal List<RootedFilePath> EmittedFiles { get; } = [];
+
+    /// <summary>Gets the structured source-map results in combined source-file order.</summary>
+    internal List<SourceMapEmitResult> SourceMaps { get; } = [];
+}
+
+/// <summary>Describes one generated source map and its input/output association.</summary>
+internal sealed class SourceMapEmitResult
+{
+    /// <summary>Gets or sets the original source file names in source-map index order.</summary>
+    internal string[] InputSourceFileNames { get; set; } = [];
+
+    /// <summary>Gets or sets the raw source-map data snapshot.</summary>
+    internal RawSourceMap SourceMap { get; set; } = new();
+
+    /// <summary>Gets or sets the generated JavaScript file path.</summary>
+    internal string GeneratedFile { get; set; } = string.Empty;
 }
 
 /// <summary>Signals that valid TypeScript input or options require an unimplemented emit stage.</summary>

@@ -12,6 +12,7 @@ using System.Text.Json.Serialization;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Compiler.Emit;
 using TypeScriptCS.Core;
+using TypeScriptCS.SourceMap;
 using TypeScriptCS.TsPath;
 using AstTools = TypeScriptCS.Ast.Ast;
 using ParserClass = TypeScriptCS.Parser.Parser;
@@ -617,6 +618,183 @@ internal static class Program
                 Options = new OracleOptions { IsolatedModules = true },
                 Files = [new OracleFile { Name = "/src/isolated-only.ts", Text = "const isolatedOnly: number = 1;\n" }],
             },
+            new EmitCase
+            {
+                Name = "sourcemap-script-lf",
+                Options = new OracleOptions { SourceMap = true, NewLine = (int)NewLineKind.LF },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/main.ts",
+                        Text = """
+                            interface Point { x: number; y: number; }
+                            const point: Point = { x: 1, y: 2 };
+                            function sum(a: number, b: number): number { return a + b; }
+                            console.log(sum(point.x, point.y));
+                            """,
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-multifile-modules-outdir",
+                Options = new OracleOptions
+                {
+                    SourceMap = true,
+                    VerbatimModuleSyntax = true,
+                    OutDir = "/out",
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/a.ts",
+                        Text = "import { value } from \"./sub/b\";\ntype Double = number;\nexport const doubled: Double = value * 2;\n",
+                    },
+                    new OracleFile
+                    {
+                        Name = "/src/sub/b.ts",
+                        Text = "export interface Hidden<T> { value: T; }\nexport const value: number = 21;\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-source-root-absolute",
+                Options = new OracleOptions { SourceMap = true, SourceRoot = "/sources" },
+                Files = [new OracleFile { Name = "/project/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-source-root-relative",
+                Options = new OracleOptions { SourceMap = true, SourceRoot = "../sources", OutDir = "/out" },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-map-root-relative",
+                Options = new OracleOptions { SourceMap = true, OutDir = "/out", MapRoot = "maps" },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-map-root-uri-encoded",
+                Options = new OracleOptions { SourceMap = true, OutDir = "/out", MapRoot = "../my maps" },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-map-root-absolute",
+                Options = new OracleOptions { SourceMap = true, OutDir = "/out", MapRoot = "/maps" },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "inline-sourcemap-basic",
+                Options = new OracleOptions { InlineSourceMap = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/main.ts",
+                        Text = "interface Hidden { value: number; }\nconst visible: Hidden = { value: 3 };\nconsole.log(visible.value);\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "inline-sourcemap-unicode-sources",
+                Options = new OracleOptions { InlineSourceMap = true, InlineSources = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/模块.ts",
+                        Text = "const café: string = \"你好🌍<>&\";\nconsole.log(café);\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-inline-sources-external",
+                Options = new OracleOptions { SourceMap = true, InlineSources = true },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/main.ts",
+                        Text = "const café: number = 1; // keep\nconsole.log(café);\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "inline-sourcemap-over-external",
+                Options = new OracleOptions { SourceMap = true, InlineSourceMap = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 2;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-crlf-bom",
+                Options = new OracleOptions
+                {
+                    SourceMap = true,
+                    EmitBom = true,
+                    NewLine = (int)NewLineKind.CRLF,
+                },
+                Files = [new OracleFile { Name = "/src/bom.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "inline-sources-without-map",
+                Options = new OracleOptions { InlineSources = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "noemit-sourcemap",
+                Options = new OracleOptions { SourceMap = true, NoEmit = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                TargetFiles = ["/src/main.ts"],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-empty-source",
+                Options = new OracleOptions { SourceMap = true },
+                Files = [new OracleFile { Name = "/src/empty.ts", Text = string.Empty }],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-map-write-error",
+                Options = new OracleOptions { SourceMap = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+                FailWriteContains = ".map",
+            },
+            new EmitCase
+            {
+                Name = "sourcemap-js-write-error",
+                Options = new OracleOptions { SourceMap = true },
+                Files = [new OracleFile { Name = "/src/main.ts", Text = "const value: number = 1;\n" }],
+                CaptureWithCallback = true,
+                FailWriteExact = "/src/main.js",
+            },
         ];
     }
 
@@ -792,15 +970,6 @@ internal static class Program
                     Files = [new OracleFile { Name = "/src/accessor.ts", Text = "class C { accessor value: number = 1; }\n" }],
                 },
                 "Auto-accessor"),
-            (
-                new EmitCase
-                {
-                    Name = "unsupported-source-map",
-                    Options = new OracleOptions(),
-                    Files = [new OracleFile { Name = "/src/map.ts", Text = "const x: number = 1;\n" }],
-                    UnsupportedOption = "sourceMap",
-                },
-                "Source-map"),
             (
                 new EmitCase
                 {
@@ -1077,14 +1246,125 @@ internal static class Program
             {
                 throw new InvalidOperationException(BuildByteMismatch(emitCase.Name, localFile, oracleBytes));
             }
+
+            if (localFile.SourceMapUrlPos.HasValue)
+            {
+                if (localFile.SourceMapUrlPos.Value != oracleFile.SourceMapUrlPos)
+                {
+                    throw new InvalidOperationException(
+                        $"WriteFileData.SourceMapUrlPos mismatch for {emitCase.Name} '{localFile.Name}': " +
+                        $"local={localFile.SourceMapUrlPos.Value}, go={oracleFile.SourceMapUrlPos}.");
+                }
+
+                if (!string.Equals(localFile.DataSourceFile, oracleFile.DataSourceFile, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"WriteFileData.SourceFile mismatch for {emitCase.Name} '{localFile.Name}': " +
+                        $"local='{localFile.DataSourceFile}', go='{oracleFile.DataSourceFile}'.");
+                }
+
+                string localDataDiagnostics = string.Join(',', localFile.DataDiagnostics!);
+                string oracleDataDiagnostics = string.Join(',', oracleFile.DataDiagnostics);
+                if (!string.Equals(localDataDiagnostics, oracleDataDiagnostics, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"WriteFileData.Diagnostics mismatch for {emitCase.Name} '{localFile.Name}': " +
+                        $"local=[{localDataDiagnostics}], go=[{oracleDataDiagnostics}].");
+                }
+            }
         }
 
+        CompareSourceMaps(emitCase, local.SourceMaps, oracle.SourceMaps);
         VerifyDifferentialInvariants(emitCase, local);
         return totalBytes;
     }
 
+    private static void CompareSourceMaps(
+        EmitCase emitCase,
+        IReadOnlyList<LocalSourceMapResult> localMaps,
+        IReadOnlyList<OracleSourceMapResult> oracleMaps)
+    {
+        if (localMaps.Count != oracleMaps.Count)
+        {
+            throw new InvalidOperationException(
+                $"EmitResult.SourceMaps count mismatch for {emitCase.Name}: local={localMaps.Count}, go={oracleMaps.Count}.");
+        }
+
+        for (int index = 0; index < localMaps.Count; index++)
+        {
+            LocalSourceMapResult local = localMaps[index];
+            OracleSourceMapResult oracle = oracleMaps[index];
+            RequireSequenceEqual(emitCase.Name, index, "InputSourceFileNames", local.InputSourceFileNames, oracle.InputSourceFileNames);
+            if (!string.Equals(local.GeneratedFile, oracle.GeneratedFile, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"SourceMap[{index}].GeneratedFile mismatch for {emitCase.Name}: " +
+                    $"local='{local.GeneratedFile}', go='{oracle.GeneratedFile}'.");
+            }
+
+            RawSourceMap localMap = local.SourceMap;
+            OracleRawSourceMap oracleMap = oracle.SourceMap;
+            if (localMap.Version != oracleMap.Version ||
+                !string.Equals(localMap.File, oracleMap.File, StringComparison.Ordinal) ||
+                !string.Equals(localMap.SourceRoot, oracleMap.SourceRoot, StringComparison.Ordinal) ||
+                !string.Equals(localMap.Mappings, oracleMap.Mappings, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"SourceMap[{index}] scalar fields mismatch for {emitCase.Name}: " +
+                    $"local=(version={localMap.Version}, file='{localMap.File}', sourceRoot='{localMap.SourceRoot}', " +
+                    $"mappings='{localMap.Mappings}'), go=(version={oracleMap.Version}, file='{oracleMap.File}', " +
+                    $"sourceRoot='{oracleMap.SourceRoot}', mappings='{oracleMap.Mappings}').");
+            }
+
+            RequireSequenceEqual(emitCase.Name, index, "Sources", localMap.Sources, oracleMap.Sources);
+            RequireSequenceEqual(emitCase.Name, index, "Names", localMap.Names, oracleMap.Names);
+            if (localMap.SourcesContent is null || oracleMap.SourcesContent is null)
+            {
+                if (localMap.SourcesContent is not null || oracleMap.SourcesContent is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"SourceMap[{index}].SourcesContent nullness mismatch for {emitCase.Name}.");
+                }
+            }
+            else
+            {
+                RequireSequenceEqual(
+                    emitCase.Name,
+                    index,
+                    "SourcesContent",
+                    localMap.SourcesContent,
+                    oracleMap.SourcesContent);
+            }
+        }
+    }
+
+    private static void RequireSequenceEqual<T>(
+        string caseName,
+        int mapIndex,
+        string field,
+        IReadOnlyList<T> local,
+        IReadOnlyList<T> oracle)
+    {
+        if (local.Count != oracle.Count)
+        {
+            throw new InvalidOperationException(
+                $"SourceMap[{mapIndex}].{field} length mismatch for {caseName}: local={local.Count}, go={oracle.Count}.");
+        }
+
+        for (int index = 0; index < local.Count; index++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(local[index], oracle[index]))
+            {
+                throw new InvalidOperationException(
+                    $"SourceMap[{mapIndex}].{field}[{index}] mismatch for {caseName}: " +
+                    $"local='{local[index]}', go='{oracle[index]}'.");
+            }
+        }
+    }
+
     private static void VerifyDifferentialInvariants(EmitCase emitCase, LocalOutcome local)
     {
+        VerifySourceMapInvariants(emitCase, local);
         string FirstText() => Encoding.UTF8.GetString(local.Files[0].Bytes);
 
         switch (emitCase.Name)
@@ -1202,6 +1482,249 @@ internal static class Program
         }
     }
 
+    private static void VerifySourceMapInvariants(EmitCase emitCase, LocalOutcome local)
+    {
+        switch (emitCase.Name)
+        {
+            case "sourcemap-script-lf":
+            {
+                Require(local.Files.Count == 2 &&
+                    local.Files[0].Name == "/src/main.js.map" &&
+                    local.Files[1].Name == "/src/main.js",
+                    "External source map write order must be map then JS.");
+                LocalOutput jsOutput = local.Files[1];
+                string js = OutputText(jsOutput);
+                Require(js.Contains("//# sourceMappingURL=main.js.map", StringComparison.Ordinal),
+                    "JS output is missing the external source-map URL.");
+                Require(jsOutput.SourceMapUrlPos == FindUtf8Offset(jsOutput.Bytes, "//# sourceMappingURL="),
+                    "SourceMapUrlPos does not point at the sourceMappingURL comment.");
+                Require(local.SourceMaps.Count == 1, "External source map did not populate EmitResult.SourceMaps.");
+                RawSourceMap map = local.SourceMaps[0].SourceMap;
+                Require(SequenceEqual(local.SourceMaps[0].InputSourceFileNames, ["/src/main.ts"]),
+                    "External source map input source names mismatch.");
+                Require(map.File == "main.js" && SequenceEqual(map.Sources, ["main.ts"]) && map.Mappings.Length != 0,
+                    "External source map structure is incomplete.");
+                Require(map.SourcesContent is null && map.SourceRoot.Length == 0,
+                    "Default external source map unexpectedly included sourceRoot or sourcesContent.");
+                break;
+            }
+            case "sourcemap-multifile-modules-outdir":
+            {
+                Require(local.Files.Count == 4 &&
+                    local.Files[0].Name == "/out/sub/b.js.map" &&
+                    local.Files[1].Name == "/out/sub/b.js" &&
+                    local.Files[2].Name == "/out/a.js.map" &&
+                    local.Files[3].Name == "/out/a.js",
+                    "Multi-file source-map callback order mismatch.");
+                Require(SequenceEqual(
+                    local.ResultFiles,
+                    ["/out/a.js.map", "/out/a.js", "/out/sub/b.js.map", "/out/sub/b.js"]),
+                    "Multi-file EmitResult.EmittedFiles order mismatch.");
+                Require(local.SourceMaps.Count == 2 &&
+                    local.SourceMaps[0].GeneratedFile == "/out/a.js" &&
+                    local.SourceMaps[1].GeneratedFile == "/out/sub/b.js",
+                    "Multi-file EmitResult.SourceMaps order mismatch.");
+                Require(SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["../src/a.ts"]) &&
+                    SequenceEqual(local.SourceMaps[1].SourceMap.Sources, ["../../src/sub/b.ts"]),
+                    "Multi-file source-map relative source paths mismatch.");
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=b.js.map", StringComparison.Ordinal) &&
+                    OutputText(local.Files[3]).Contains("//# sourceMappingURL=a.js.map", StringComparison.Ordinal),
+                    "Multi-file JS sourceMappingURL comments mismatch.");
+                break;
+            }
+            case "sourcemap-source-root-absolute":
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.SourceRoot == "/sources/" &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["main.ts"]),
+                    "Absolute sourceRoot configuration was not reflected in the map.");
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=main.js.map", StringComparison.Ordinal),
+                    "sourceRoot incorrectly changed the map URL file name.");
+                break;
+            case "sourcemap-source-root-relative":
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/out/main.js.map",
+                    "Relative sourceRoot should still write the map next to JS.");
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.SourceRoot == "../sources/" &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["main.ts"]),
+                    "Relative sourceRoot normalization or source directory mismatch.");
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=main.js.map", StringComparison.Ordinal),
+                    "Relative sourceRoot incorrectly changed the map URL file name.");
+                break;
+            case "sourcemap-map-root-relative":
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/out/main.js.map",
+                    "Relative mapRoot should still write the map next to JS.");
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=../src/maps/main.js.map", StringComparison.Ordinal),
+                    "Relative mapRoot sourceMappingURL mismatch.");
+                Require(local.SourceMaps.Count == 1 &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["../main.ts"]),
+                    "Relative mapRoot source directory mismatch.");
+                break;
+            case "sourcemap-map-root-uri-encoded":
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=../my%20maps/main.js.map", StringComparison.Ordinal),
+                    "mapRoot sourceMappingURL did not apply upstream URI encoding.");
+                Require(local.SourceMaps.Count == 1 &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["../src/main.ts"]),
+                    "URI-encoded mapRoot source directory mismatch.");
+                break;
+            case "sourcemap-map-root-absolute":
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/out/main.js.map",
+                    "Absolute mapRoot should still write the map next to JS.");
+                Require(OutputText(local.Files[1]).Contains("//# sourceMappingURL=/maps/main.js.map", StringComparison.Ordinal),
+                    "Absolute mapRoot sourceMappingURL mismatch.");
+                Require(local.SourceMaps.Count == 1 &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["../src/main.ts"]),
+                    "Absolute mapRoot source directory mismatch.");
+                break;
+            case "inline-sourcemap-basic":
+            {
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/main.js",
+                    "InlineSourceMap must not write a separate .map file.");
+                string js = OutputText(local.Files[0]);
+                string inlineJson = DecodeInlineSourceMap(js);
+                using JsonDocument document = JsonDocument.Parse(inlineJson);
+                JsonElement root = document.RootElement;
+                Require(root.GetProperty("version").GetInt32() == 3 &&
+                    root.GetProperty("file").GetString() == "main.js" &&
+                    root.GetProperty("sources")[0].GetString() == "main.ts" &&
+                    root.GetProperty("mappings").GetString() == local.SourceMaps[0].SourceMap.Mappings,
+                    "Inline source-map JSON does not match the structured RawSourceMap.");
+                Require(!root.TryGetProperty("sourcesContent", out _),
+                    "Inline source map unexpectedly included sourcesContent.");
+                break;
+            }
+            case "inline-sourcemap-unicode-sources":
+            {
+                string inlineJson = DecodeInlineSourceMap(OutputText(local.Files[0]));
+                Require(inlineJson.Contains("\"sources\":[\"模块.ts\"]", StringComparison.Ordinal) &&
+                    inlineJson.Contains("你好🌍<>&", StringComparison.Ordinal) &&
+                    inlineJson.Contains("café", StringComparison.Ordinal),
+                    "Inline source map did not preserve UTF-8 module/source content bytes.");
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.SourcesContent is [string content] &&
+                    content == "const café: string = \"你好🌍<>&\";\nconsole.log(café);\n",
+                    "Inline sourcesContent did not preserve the exact original source text.");
+                break;
+            }
+            case "sourcemap-inline-sources-external":
+            {
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/src/main.js.map",
+                    "External inlineSources map write order mismatch.");
+                string mapText = OutputText(local.Files[0]);
+                Require(mapText.Contains("\"sourcesContent\":[\"const café: number = 1; // keep\\nconsole.log(café);\\n\"]", StringComparison.Ordinal),
+                    "External map sourcesContent bytes or JSON escaping mismatch.");
+                Require(local.SourceMaps.Count == 1 && local.SourceMaps[0].SourceMap.SourcesContent is not null,
+                    "External map with InlineSources did not retain sourcesContent.");
+                break;
+            }
+            case "inline-sourcemap-over-external":
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/main.js" &&
+                    OutputText(local.Files[0]).Contains("//# sourceMappingURL=data:application/json;base64,", StringComparison.Ordinal),
+                    "InlineSourceMap did not take precedence when SourceMap was also enabled.");
+                Require(local.SourceMaps.Count == 1, "Inline-precedence emit lost its structured source map.");
+                break;
+            case "sourcemap-crlf-bom":
+            {
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/src/bom.js.map",
+                    "CRLF+BOM source-map write order mismatch.");
+                LocalOutput jsOutput = local.Files[1];
+                string js = OutputText(jsOutput);
+                Require(jsOutput.Bytes.Length >= 3 &&
+                    jsOutput.Bytes[0] == 0xEF && jsOutput.Bytes[1] == 0xBB && jsOutput.Bytes[2] == 0xBF,
+                    "EmitBOM did not prefix the JS with UTF-8 BOM bytes.");
+                Require(js.Contains("const value = 1;\r\n//# sourceMappingURL=bom.js.map", StringComparison.Ordinal) &&
+                    !js.EndsWith('\n') && !js.EndsWith('\r'),
+                    "CRLF source-map comment or trailing newline mismatch.");
+                Require(jsOutput.SourceMapUrlPos == FindUtf8Offset(jsOutput.Bytes, "//# sourceMappingURL=") - 3,
+                    "SourceMapUrlPos must exclude the BOM added after writer position capture.");
+                break;
+            }
+            case "inline-sources-without-map":
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/main.js" &&
+                    local.SourceMaps.Count == 0 &&
+                    local.Files[0].SourceMapUrlPos == -1 &&
+                    !OutputText(local.Files[0]).Contains("sourceMappingURL", StringComparison.Ordinal) &&
+                    OutputText(local.Files[0]).EndsWith('\n'),
+                    "InlineSources without a source-map mode must remain a normal JS emit.");
+                break;
+            case "noemit-sourcemap":
+                Require(local.Skipped && local.Files.Count == 0 && local.SourceMaps.Count == 0 &&
+                    local.ResultFiles.Count == 0 && local.Diagnostics.Count == 0,
+                    "NoEmit with SourceMap should skip without producing JS or map results.");
+                break;
+            case "sourcemap-empty-source":
+            {
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/src/empty.js.map" &&
+                    local.Files[1].Name == "/src/empty.js",
+                    "Empty source map output file set mismatch.");
+                Require(OutputText(local.Files[1]) == "\"use strict\";\n//# sourceMappingURL=empty.js.map",
+                    "Empty script JS did not contain only the strict prologue and sourceMappingURL comment.");
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.Mappings.Length == 0 &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["empty.ts"]),
+                    "Empty source map structure mismatch.");
+                break;
+            }
+            case "sourcemap-map-write-error":
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/main.js" &&
+                    local.Files[0].DataDiagnostics is [5033] &&
+                    OutputText(local.Files[0]).Contains("sourceMappingURL=main.js.map", StringComparison.Ordinal),
+                    "Map write failure must still emit JS and report diagnostic 5033.");
+                Require(SequenceEqual(local.Diagnostics, [5033]) &&
+                    SequenceEqual(local.ResultFiles, ["/src/main.js"]),
+                    "Map write failure result state mismatch.");
+                break;
+            case "sourcemap-js-write-error":
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/main.js.map" &&
+                    SequenceEqual(local.Diagnostics, [5033]) &&
+                    SequenceEqual(local.ResultFiles, ["/src/main.js.map"]),
+                    "JS write failure must retain the successfully written map and report diagnostic 5033.");
+                break;
+        }
+    }
+
+    private static string OutputText(LocalOutput output) => Encoding.UTF8.GetString(output.Bytes);
+
+    private static int FindUtf8Offset(byte[] bytes, string value)
+    {
+        byte[] pattern = Encoding.UTF8.GetBytes(value);
+        for (int start = 0; start <= bytes.Length - pattern.Length; start++)
+        {
+            if (bytes.AsSpan(start, pattern.Length).SequenceEqual(pattern))
+            {
+                return start;
+            }
+        }
+
+        return -1;
+    }
+
+    private static string DecodeInlineSourceMap(string js)
+    {
+        const string marker = "//# sourceMappingURL=data:application/json;base64,";
+        int markerIndex = js.IndexOf(marker, StringComparison.Ordinal);
+        Require(markerIndex >= 0, "Inner source map data URL was not found in JS output.");
+        string base64 = js[(markerIndex + marker.Length)..];
+        return Encoding.UTF8.GetString(Convert.FromBase64String(base64));
+    }
+
+    private static bool SequenceEqual<T>(IReadOnlyList<T> left, IReadOnlyList<T> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < left.Count; index++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(left[index], right[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static string BuildByteMismatch(string caseName, LocalOutput localFile, byte[] oracleBytes)
     {
         int common = Math.Min(localFile.Bytes.Length, oracleBytes.Length);
@@ -1242,11 +1765,40 @@ internal static class Program
         }
 
         var callbacks = new List<CapturedWrite>();
-        EmitWriteFile? writeFile = emitCase.FailWrite
-            ? static (_, _, _) => new IOException("write failed")
-            : emitCase.CaptureWithCallback
-                ? CaptureWrite(callbacks)
-                : null;
+        bool useCallbacks = emitCase.CaptureWithCallback ||
+            emitCase.FailWriteContains is not null ||
+            emitCase.FailWriteExact is not null;
+        EmitWriteFile? writeFile;
+        if (emitCase.FailWrite)
+        {
+            writeFile = static (_, _, _) => new IOException("write failed");
+        }
+        else if (emitCase.FailWriteContains is not null || emitCase.FailWriteExact is not null)
+        {
+            string? failWriteContains = emitCase.FailWriteContains;
+            string? failWriteExact = emitCase.FailWriteExact;
+            writeFile = (fileName, text, data) =>
+            {
+                if (failWriteContains is not null &&
+                        fileName.AsString().Contains(failWriteContains, StringComparison.Ordinal) ||
+                    failWriteExact is not null &&
+                        fileName.AsString() == failWriteExact)
+                {
+                    return new IOException("write failed");
+                }
+
+                callbacks.Add(new CapturedWrite(fileName, text, data));
+                return null;
+            };
+        }
+        else if (emitCase.CaptureWithCallback)
+        {
+            writeFile = CaptureWrite(callbacks);
+        }
+        else
+        {
+            writeFile = null;
+        }
 
         EmitResult? result = EmitterDriver.Emit(
             host,
@@ -1264,11 +1816,16 @@ internal static class Program
         }
 
         var outputs = new List<LocalOutput>();
-        if (emitCase.CaptureWithCallback)
+        if (useCallbacks)
         {
             foreach (CapturedWrite write in callbacks)
             {
-                outputs.Add(new LocalOutput(write.FileName.AsString(), Encoding.UTF8.GetBytes(write.Text)));
+                outputs.Add(new LocalOutput(
+                    write.FileName.AsString(),
+                    Encoding.UTF8.GetBytes(write.Text),
+                    write.Data.SourceMapUrlPos,
+                    write.Data.SourceFile?.FileName.AsString(),
+                    write.Data.Diagnostics.Select(diagnostic => diagnostic.Code()).ToArray()));
             }
         }
         else
@@ -1281,16 +1838,27 @@ internal static class Program
                         $"Emitted file '{path.AsString()}' was not retained by the in-memory host.");
                 }
 
-                outputs.Add(new LocalOutput(path.AsString(), Encoding.UTF8.GetBytes(text)));
+                outputs.Add(new LocalOutput(
+                    path.AsString(),
+                    Encoding.UTF8.GetBytes(text),
+                    null,
+                    null,
+                    null));
             }
         }
 
         string[] resultFiles = result.EmittedFiles.Select(path => path.AsString()).ToArray();
+        LocalSourceMapResult[] sourceMaps = result.SourceMaps.Select(sourceMap =>
+            new LocalSourceMapResult(
+                sourceMap.InputSourceFileNames,
+                sourceMap.SourceMap,
+                sourceMap.GeneratedFile)).ToArray();
         var outcome = new LocalOutcome(
             result.EmitSkipped,
             result.Diagnostics.Select(diagnostic => diagnostic.Code()).ToArray(),
             resultFiles,
-            outputs);
+            outputs,
+            sourceMaps);
         return new LocalRun(outcome, callbacks);
     }
 
@@ -1353,11 +1921,33 @@ internal static class Program
             options.ModuleDetection = ModuleDetectionKind.Force;
         }
 
+        if (source.SourceMap)
+        {
+            options.SourceMap = Tristate.TSTrue;
+        }
+
+        if (source.InlineSourceMap)
+        {
+            options.InlineSourceMap = Tristate.TSTrue;
+        }
+
+        if (source.InlineSources)
+        {
+            options.InlineSources = Tristate.TSTrue;
+        }
+
+        if (source.SourceRoot.Length != 0)
+        {
+            options.SourceRoot = new SourceMapLocation(source.SourceRoot);
+        }
+
+        if (source.MapRoot.Length != 0)
+        {
+            options.MapRoot = new SourceMapLocation(source.MapRoot);
+        }
+
         switch (emitCase.UnsupportedOption)
         {
-            case "sourceMap":
-                options.SourceMap = Tristate.TSTrue;
-                break;
             case "declaration":
                 options.Declaration = Tristate.TSTrue;
                 break;
@@ -1465,6 +2055,8 @@ internal static class Program
             EmitOnly = emitCase.EmitOnly,
             ForceEmit = emitCase.ForceEmit,
             FailWrite = emitCase.FailWrite,
+            FailWriteContains = emitCase.FailWriteContains,
+            FailWriteExact = emitCase.FailWriteExact,
         };
     }
 
@@ -1741,6 +2333,11 @@ internal sealed class OracleOptions
     public bool VerbatimModuleSyntax { get; set; }
     public bool IsolatedModules { get; set; }
     public bool ModuleDetectionForce { get; set; }
+    public bool SourceMap { get; set; }
+    public bool InlineSourceMap { get; set; }
+    public bool InlineSources { get; set; }
+    public string SourceRoot { get; set; } = string.Empty;
+    public string MapRoot { get; set; } = string.Empty;
 }
 
 internal sealed class OracleFile
@@ -1758,12 +2355,35 @@ internal sealed class OracleRequest
     public int EmitOnly { get; set; }
     public bool ForceEmit { get; set; }
     public bool FailWrite { get; set; }
+    public string? FailWriteContains { get; set; }
+    public string? FailWriteExact { get; set; }
 }
 
 internal sealed class OracleOutput
 {
     public string Name { get; set; } = string.Empty;
     public string TextHex { get; set; } = string.Empty;
+    public int SourceMapUrlPos { get; set; }
+    public string DataSourceFile { get; set; } = string.Empty;
+    public List<int> DataDiagnostics { get; set; } = [];
+}
+
+internal sealed class OracleRawSourceMap
+{
+    public int Version { get; set; }
+    public string File { get; set; } = string.Empty;
+    public string SourceRoot { get; set; } = string.Empty;
+    public List<string> Sources { get; set; } = [];
+    public List<string> Names { get; set; } = [];
+    public string Mappings { get; set; } = string.Empty;
+    public List<string?>? SourcesContent { get; set; }
+}
+
+internal sealed class OracleSourceMapResult
+{
+    public List<string> InputSourceFileNames { get; set; } = [];
+    public OracleRawSourceMap SourceMap { get; set; } = new();
+    public string GeneratedFile { get; set; } = string.Empty;
 }
 
 internal sealed class OracleResult
@@ -1772,6 +2392,7 @@ internal sealed class OracleResult
     public List<int> Diagnostics { get; set; } = [];
     public List<OracleOutput> Files { get; set; } = [];
     public List<string> EmittedFiles { get; set; } = [];
+    public List<OracleSourceMapResult> SourceMaps { get; set; } = [];
 }
 
 internal sealed class EmitCase
@@ -1783,6 +2404,8 @@ internal sealed class EmitCase
     public int EmitOnly { get; set; }
     public bool ForceEmit { get; set; }
     public bool FailWrite { get; set; }
+    public string? FailWriteContains { get; set; }
+    public string? FailWriteExact { get; set; }
     public bool CaptureWithCallback { get; set; }
     public string? UnsupportedOption { get; set; }
     public List<string>? BlockedFiles { get; set; }
@@ -1790,13 +2413,24 @@ internal sealed class EmitCase
     public List<string>? ProjectReferenceFiles { get; set; }
 }
 
-internal sealed record LocalOutput(string Name, byte[] Bytes);
+internal sealed record LocalOutput(
+    string Name,
+    byte[] Bytes,
+    int? SourceMapUrlPos,
+    string? DataSourceFile,
+    IReadOnlyList<int>? DataDiagnostics);
+
+internal sealed record LocalSourceMapResult(
+    IReadOnlyList<string> InputSourceFileNames,
+    RawSourceMap SourceMap,
+    string GeneratedFile);
 
 internal sealed record LocalOutcome(
     bool Skipped,
     IReadOnlyList<int> Diagnostics,
     IReadOnlyList<string> ResultFiles,
-    IReadOnlyList<LocalOutput> Files);
+    IReadOnlyList<LocalOutput> Files,
+    IReadOnlyList<LocalSourceMapResult> SourceMaps);
 
 internal sealed record CapturedWrite(RootedFilePath FileName, string Text, EmitWriteFileData Data);
 

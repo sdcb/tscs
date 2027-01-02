@@ -21,6 +21,11 @@
     "transformers/estransforms/usestrict.go",
     "transformers/moduletransforms/impliedmodule.go",
     "transformers/moduletransforms/esmodule.go",
+    "sourcemap/generator.go",
+    "sourcemap/source.go",
+    "sourcemap/lineinfo.go",
+    "json/json.go",
+    "tspath/source_map_location.go",
     "vfs/vfstest/vfstest.go"
   ],
   "needsGo": true,

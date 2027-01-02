@@ -45,7 +45,14 @@ TypeScript syntax as if it were JavaScript.
    transformer order, where `UseStrict` precedes the module transformer. Verify
    that no TypeScript-only node, modifier, or type-only import/export marker
    survived, and print with the real `Printer` into a `TextWriter`.
-7. Append the upstream printer newline, optionally add the UTF-8 BOM, invoke
+7. When `SourceMap` or `InlineSourceMap` is enabled, create the real
+   `SourceMap.Generator` with the JS base name, normalized `sourceRoot`, and
+   upstream map directory selection, then let `Printer.Write` emit mappings.
+   Snapshot `SourceMapEmitResult`, append the `//# sourceMappingURL=` comment,
+   compute `WriteFileData.SourceMapUrlPos`, write the external `.map` file
+   before the JS file, and serialize maps with the Go `json/v2` field order and
+   RFC 8785 minimal escaping. Without a generator, append the printer newline.
+8. Optionally add the UTF-8 BOM after capturing the writer byte position, invoke
    the write callback or `EmitHost.WriteFile`, and record write failures as
    diagnostic 5033, matching `Could_not_write_file_0_Colon_1`.
 
@@ -94,7 +101,15 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
 - Supported emit controls are `All`, `OnlyJs`, `TargetSourceFiles`,
   `ForceEmit`, `WriteFile`, `NoEmit`, `NoEmitForJsFiles`, `OutDir`, `RootDir`,
   `RemoveComments`, `NewLine`, `EmitBOM`, `NoEmitHelpers`, `VerbatimModuleSyntax`,
-  `IsolatedModules`, and forced module detection.
+  `IsolatedModules`, forced module detection, `SourceMap`, `InlineSourceMap`,
+  `InlineSources`, `SourceRoot`, and `MapRoot`.
+- Source maps preserve Go field order, source paths, UTF-16 generated/source
+  columns, UTF-8 source positions, relative map directories, absolute or
+  relative `mapRoot` URLs, `sourceRoot` normalization, inline base64 data URLs,
+  optional `sourcesContent`, CRLF, BOM placement, and map-before-JS write order.
+  `InlineSourceMap` takes URL precedence over `SourceMap`; `InlineSources`
+  without a map mode remains a normal JS emit. Map and JS write failures retain
+  already-written files and report diagnostic 5033 in upstream order.
 - The in-memory host suppresses declaration files, external-library files,
   referenced-project files, and blocked output paths, and retains outputs in
   write order as well as by normalized path.
@@ -112,8 +127,7 @@ The following options or constructs throw `EmitUnsupportedException`:
 - `ScriptKind.JS`, `JSX`, `TSX`, `JSON`, declaration files, and `.cts`;
 - targets other than `ESNext`, module kinds other than `ESNext`, non-ES module
   file formats, `OutFile`, and import helpers;
-- declaration emit, declaration maps, source maps, inline source maps, and
-  inline sources;
+- declaration emit and declaration maps;
 - relative import extension rewriting, incremental builds, build mode, and
   `NoEmitOnError` diagnostics;
 - content-mapped files, and declaration-only or builder-signature emit modes.
@@ -122,5 +136,6 @@ The missing upstream stages are checker-backed `ImportElision`, runtime syntax
 lowering, legacy and standard decorator transforms, JSX transforms, all ES
 downlevel transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms,
 const-enum inlining, checker/emit-resolver integration, declaration
-transformers, source-map generation, content mappers, project-reference
-redirection, build-info emit, tracing, and the parallel checker/emit scheduler.
+transformers, declaration source-map generation, content mappers,
+project-reference redirection, build-info emit, tracing, and the parallel
+checker/emit scheduler.

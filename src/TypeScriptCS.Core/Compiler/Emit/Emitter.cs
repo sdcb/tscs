@@ -9,6 +9,7 @@ using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Printer.Writer;
+using TypeScriptCS.SourceMap;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Transformer.ModuleSyntax;
 using TypeScriptCS.Transformer.TypeScript;
@@ -171,15 +172,76 @@ internal sealed class Emitter
         EmitTextWriter writer)
     {
         _ = emitContext;
-        _ = sourceMapFilePath;
         CompilerOptions options = _host.Options;
+        Generator? sourceMapGenerator = null;
         if (ShouldEmitSourceMaps(options, sourceFile))
         {
-            throw new EmitUnsupportedException("Source-map emission is not implemented.");
+            sourceMapGenerator = Generator.NewGenerator(
+                jsFilePath.BaseName(),
+                GetSourceRoot(options),
+                GetSourceMapDirectory(options, jsFilePath, sourceFile),
+                _host.CaseSensitivity);
         }
 
-        printer.Write(sourceFile.AsNode(), sourceFile, writer, sourceMapGenerator: null);
-        writer.WriteLine();
+        printer.Write(sourceFile.AsNode(), sourceFile, writer, sourceMapGenerator);
+
+        int sourceMapUrlPos = -1;
+        if (sourceMapGenerator is not null)
+        {
+            if (options.SourceMap.IsTrue() || options.InlineSourceMap.IsTrue())
+            {
+                EmitResult.SourceMaps.Add(new SourceMapEmitResult
+                {
+                    InputSourceFileNames = sourceMapGenerator.Sources().ToArray(),
+                    SourceMap = sourceMapGenerator.RawSourceMap(),
+                    GeneratedFile = jsFilePath.AsString(),
+                });
+            }
+
+            string sourceMappingURL = GetSourceMappingURL(
+                options,
+                sourceMapGenerator,
+                jsFilePath,
+                sourceMapFilePath,
+                sourceFile);
+            if (sourceMappingURL.Length != 0)
+            {
+                if (!writer.IsAtStartOfLine())
+                {
+                    writer.RawWrite(options.NewLine == NewLineKind.CRLF ? "\r\n" : "\n");
+                }
+
+                sourceMapUrlPos = writer.GetTextPos();
+                writer.WriteComment("//# sourceMappingURL=");
+                writer.WriteComment(sourceMappingURL);
+            }
+
+            if (sourceMapFilePath.AsString().Length != 0)
+            {
+                string sourceMap = sourceMapGenerator.String();
+                var mapData = new EmitWriteFileData
+                {
+                    SourceMapUrlPos = 0,
+                    SourceFile = _sourceFile,
+                };
+                Exception? mapError = WriteText(sourceMapFilePath, sourceMap, mapData);
+                if (mapError is not null)
+                {
+                    _emitterDiagnostics.Add(AstTools.NewCompilerDiagnostic(
+                        DiagnosticMessages.CouldNotWriteFile0Colon1,
+                        jsFilePath.AsString(),
+                        mapError.Message));
+                }
+                else
+                {
+                    EmitResult.EmittedFiles.Add(sourceMapFilePath);
+                }
+            }
+        }
+        else
+        {
+            writer.WriteLine();
+        }
 
         string text = writer.ToString() ?? string.Empty;
         if (options.EmitBOM.IsTrue())
@@ -189,7 +251,7 @@ internal sealed class Emitter
 
         var data = new EmitWriteFileData
         {
-            SourceMapUrlPos = -1,
+            SourceMapUrlPos = sourceMapUrlPos,
             Diagnostics = _emitterDiagnostics.GetDiagnostics(),
             SourceFile = _sourceFile,
         };
@@ -225,6 +287,86 @@ internal sealed class Emitter
     {
         return (mapOptions.SourceMap.IsTrue() || mapOptions.InlineSourceMap.IsTrue()) &&
             !sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionJson);
+    }
+
+    private static string GetSourceRoot(CompilerOptions mapOptions)
+    {
+        string sourceRoot = mapOptions.SourceRoot.AsString();
+        if (sourceRoot.Length != 0)
+        {
+            sourceRoot = TsPathApi.EnsureTrailingDirectorySeparator(sourceRoot);
+        }
+
+        return sourceRoot;
+    }
+
+    private RootedDirectoryPath GetMapRootDirectory(
+        SourceMapLocation mapRoot,
+        SourceFile? sourceFile)
+    {
+        RootedDirectoryPath sourceMapDirectory = mapRoot.ResolveDirectory(
+            _host.CommonSourceDirectory,
+            _host.BaseDirectory);
+        if (sourceFile is not null)
+        {
+            sourceMapDirectory = OutputPathsCalculator.GetSourceFileNameInNewDir(
+                sourceFile.FileName,
+                sourceMapDirectory,
+                _host.CommonSourceDirectory,
+                _host.CaseSensitivity).Directory();
+        }
+
+        return sourceMapDirectory;
+    }
+
+    private RootedDirectoryPath GetSourceMapDirectory(
+        CompilerOptions mapOptions,
+        RootedFilePath filePath,
+        SourceFile? sourceFile)
+    {
+        if (mapOptions.SourceRoot.AsString().Length != 0)
+        {
+            return _host.CommonSourceDirectory;
+        }
+
+        if (mapOptions.MapRoot.AsString().Length != 0)
+        {
+            return GetMapRootDirectory(mapOptions.MapRoot, sourceFile);
+        }
+
+        return filePath.Directory();
+    }
+
+    private string GetSourceMappingURL(
+        CompilerOptions mapOptions,
+        Generator sourceMapGenerator,
+        RootedFilePath filePath,
+        RootedFilePath sourceMapFilePath,
+        SourceFile? sourceFile)
+    {
+        if (mapOptions.InlineSourceMap.IsTrue())
+        {
+            return sourceMapGenerator.Base64DataURL();
+        }
+
+        string sourceMapFile = sourceMapFilePath.BaseName();
+        if (mapOptions.MapRoot.AsString().Length != 0)
+        {
+            RootedDirectoryPath sourceMapDirectory = GetMapRootDirectory(mapOptions.MapRoot, sourceFile);
+            RootedFilePath resolvedSourceMapFilePath = sourceMapDirectory.ResolveFile(sourceMapFile);
+            if (mapOptions.MapRoot.IsRelative())
+            {
+                return StringUtilities.EncodeURI(TsPathApi.GetRelativePathToDirectoryOrUrl(
+                    filePath.Directory().AsString(),
+                    resolvedSourceMapFilePath.AsString(),
+                    true,
+                    _host.CaseSensitivity));
+            }
+
+            return StringUtilities.EncodeURI(resolvedSourceMapFilePath.AsString());
+        }
+
+        return StringUtilities.EncodeURI(sourceMapFile);
     }
 }
 
@@ -346,6 +488,7 @@ internal static class EmitterDriver
 
             result.Diagnostics.AddRange(emitResult.Diagnostics);
             result.EmittedFiles.AddRange(emitResult.EmittedFiles);
+            result.SourceMaps.AddRange(emitResult.SourceMaps);
         }
 
         return result;

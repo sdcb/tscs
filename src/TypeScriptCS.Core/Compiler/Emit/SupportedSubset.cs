@@ -75,11 +75,6 @@ internal static class SupportedSubset
         {
             throw new EmitUnsupportedException("Declaration emit and declaration maps are not supported.");
         }
-
-        if (options.SourceMap.IsTrue() || options.InlineSourceMap.IsTrue() || options.InlineSources.IsTrue())
-        {
-            throw new EmitUnsupportedException("Source-map emit is not supported.");
-        }
     }
 
     /// <summary>Validates one source file against the exact syntax handled by this slice.</summary>
