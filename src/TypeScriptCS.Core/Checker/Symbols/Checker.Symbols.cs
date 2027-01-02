@@ -235,7 +235,7 @@ internal partial class Checker
             return;
         }
 
-        SymbolTable? members = GetExportsOfAnonymousObjectSymbol(symbol);
+        SymbolTable? members = GetExportsOfSymbol(symbol);
         SetStructuredTypeMembers(type, members, null, null, null);
 
         IndexInfo[]? indexInfos = null;
@@ -333,83 +333,6 @@ internal partial class Checker
         {
             EnsureClassStaticTypeMembers(type);
         }
-    }
-
-    /// <summary>
-    /// Returns the export table used to resolve anonymous object members for a
-    /// function, method, enum, or module symbol.
-    /// </summary>
-    private SymbolTable? GetExportsOfAnonymousObjectSymbol(Symbol symbol)
-    {
-        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) != 0)
-        {
-            return GetLateBoundExportsOfSymbol(symbol);
-        }
-
-        return GetExportsOfSymbolInternal(symbol);
-    }
-
-    /// <summary>
-    /// Resolves exports for a late-binding container. Supported function, enum,
-    /// interface, and namespace declarations contribute no late-bound names, so
-    /// computed or assignment-declared names fail explicitly instead of being
-    /// skipped; module export tables still come from the shared resolver.
-    /// </summary>
-    private SymbolTable? GetLateBoundExportsOfSymbol(Symbol symbol)
-    {
-        MembersAndExportsLinks links = MembersAndExportsLinks.Get(symbol);
-        SymbolTable? resolved = links[MembersOrExportsResolutionKind.ResolvedExports];
-        if (resolved is not null)
-        {
-            return resolved;
-        }
-
-        SymbolTable? earlySymbols = symbol.Exports();
-        if ((symbol.Flags() & SymbolFlags.Module) != 0)
-        {
-            var (exports, _) = GetExportsOfModuleWorker(symbol);
-            earlySymbols = exports;
-        }
-
-        Symbol? assignmentSymbol = symbol.Exports()?.Get(AstApi.InternalSymbolNameAssignmentDeclaration);
-        if (assignmentSymbol?.Declarations() is { Length: > 0 })
-        {
-            throw UnsupportedSymbolFeature("late-bound function export tables");
-        }
-
-        Node[]? declarations = symbol.Declarations();
-        if (declarations is not null)
-        {
-            for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
-            {
-                Node declaration = declarations[declarationIndex];
-                Node[]? members = declaration.Kind switch
-                {
-                    Kind.InterfaceDeclaration or Kind.ClassDeclaration or Kind.ClassExpression or
-                        Kind.TypeLiteral => NodeAccessors.Members(declaration),
-                    Kind.ObjectLiteralExpression => NodeAccessors.Properties(declaration),
-                    _ => null,
-                };
-                if (members is null)
-                {
-                    continue;
-                }
-
-                for (int memberIndex = 0; memberIndex < members.Length; memberIndex++)
-                {
-                    Node? name = NodeAccessors.Name(members[memberIndex]);
-                    if (name is { Kind: Kind.ComputedPropertyName })
-                    {
-                        throw UnsupportedSymbolFeature("late-bound export tables");
-                    }
-                }
-            }
-        }
-
-        // combineSymbolTables(earlySymbols, nil): an empty first table yields nil.
-        SymbolTable? combined = earlySymbols is not null && earlySymbols.Len() > 0 ? earlySymbols : null;
-        links[MembersOrExportsResolutionKind.ResolvedExports] = combined;
-        return combined;
     }
 
     /// <summary>Returns the shared numeric enum index info allocated on first use.</summary>

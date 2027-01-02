@@ -1444,18 +1444,7 @@ internal partial class Checker
 
     private SymbolTable? GetExportsOfSymbolInternal(Symbol symbol)
     {
-        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) != 0)
-        {
-            throw new NotSupportedException(
-                "late-bound export tables are outside the Checker/AliasResolution slice.");
-        }
-
-        if ((symbol.Flags() & SymbolFlags.Module) != 0)
-        {
-            return GetExportsOfModule(symbol);
-        }
-
-        return symbol.Exports();
+        return GetExportsOfSymbol(symbol);
     }
 
     /// <summary>

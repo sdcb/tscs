@@ -224,7 +224,7 @@ internal partial class Checker
 
     /// <summary>Returns whether a computed-name type can supply a concrete property name.</summary>
     internal static bool IsTypeUsableAsPropertyNameForObjectLiteral(Type type) =>
-        (type.Flags() & TypeFlags.StringOrNumberLiteralOrUnique) != 0;
+        IsTypeUsableAsPropertyName(type);
 
     /// <summary>Gets the symbol name represented by a literal string, number, or unique symbol type.</summary>
     internal static string GetPropertyNameFromType(Type type)

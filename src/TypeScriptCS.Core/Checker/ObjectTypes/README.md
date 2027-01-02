@@ -22,6 +22,11 @@ redeclaring fields or helpers owned by other slices:
 - `Checker.UnionObjectTypes.cs` ports synthetic union/intersection properties,
   access and readonly flag propagation, deferred constituent recording, and
   union and intersection index merging.
+- `Checker.ComputedProperties.cs` ports computed property name checking,
+  late-bound member and computed index-signature resolution, declaration flag
+  merging, duplicate-name diagnostics, and the shared late-binding member and
+  export tables. It reuses the existing index-info, object-literal, symbol,
+  type, and diagnostic helpers from the adjacent partial classes.
 
 Ordering follows the Go source: member tables keep insertion order, resolved
 properties sort with the shared checker symbol comparator, declared members
@@ -46,7 +51,6 @@ Branches whose owning checker services remain incomplete throw
 `NotSupportedException` rather than manufacturing partial results:
 
 - mapped-type and reverse-mapped-type member resolution;
-- computed late-bound names/index signatures;
 - interface `extends`-clause resolution and tuple base types;
 - anonymous function/class/enum/module export-member combinations;
 - deferred synthetic write types, accessor write types, and pattern-literal
@@ -65,3 +69,9 @@ are intentionally unchanged by this slice.
 checker through a temporary overlay. It covers 142 observations, including all
 boolean observations as positive assertions, and leaves the upstream directory
 read-only.
+
+`eng/verify/checkcomputed` differentially verifies computed property name
+checking, late-bound member and index-signature tables, accessor merging,
+duplicate conflicts, and TS2464 diagnostics through the real checker and a
+temporary Go overlay. It also accepts locked Vue and Hono corpus roots and
+reports unsupported containers explicitly.

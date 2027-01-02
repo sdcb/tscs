@@ -190,18 +190,6 @@ internal partial class Checker
         return null;
     }
 
-    /// <summary>Returns whether a declaration has an early-bound name or a supported late-bound dynamic name.</summary>
-    internal bool HasBindableName(Node node)
-    {
-        return !AstTools.HasDynamicName(node) || HasLateBindableName(node);
-    }
-
-    private bool HasLateBindableName(Node node)
-    {
-        throw new NotSupportedException(
-            "Late-bindable computed declaration names require expression checking and are outside the Checker/Signatures slice.");
-    }
-
     /// <summary>Returns the JSDoc full-signature type's single call signature when supported.</summary>
     private Signature? GetSignatureOfFullSignatureType(Node node)
     {

@@ -718,55 +718,6 @@ internal partial class Checker
         return data;
     }
 
-    /// <summary>Returns early- or late-bound members for a symbol.</summary>
-    internal SymbolTable? GetMembersOfSymbol(Symbol symbol)
-    {
-        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) == 0)
-        {
-            return symbol.Members();
-        }
-
-        MembersAndExportsLinks links = MembersAndExportsLinks.Get(symbol);
-        if (links[MembersOrExportsResolutionKind.ResolvedMembers] is not null)
-        {
-            return links[MembersOrExportsResolutionKind.ResolvedMembers];
-        }
-
-        SymbolTable? earlySymbols = symbol.Members();
-        links[MembersOrExportsResolutionKind.ResolvedMembers] = earlySymbols;
-        Node[]? declarations = symbol.Declarations();
-        if (declarations is not null)
-        {
-            for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
-            {
-                Node declaration = declarations[declarationIndex];
-                Node[]? members = declaration.Kind switch
-                {
-                    Kind.InterfaceDeclaration or Kind.ClassDeclaration or Kind.ClassExpression or
-                        Kind.TypeLiteral => NodeAccessors.Members(declaration),
-                    Kind.ObjectLiteralExpression => NodeAccessors.Properties(declaration),
-                    _ => null,
-                };
-                if (members is null)
-                {
-                    continue;
-                }
-
-                for (int memberIndex = 0; memberIndex < members.Length; memberIndex++)
-                {
-                    Node? name = NodeAccessors.Name(members[memberIndex]);
-                    if (name is { Kind: Kind.ComputedPropertyName })
-                    {
-                        throw new NotSupportedException(
-                            "Late-bound computed member resolution requires computed-property checking.");
-                    }
-                }
-            }
-        }
-
-        return links[MembersOrExportsResolutionKind.ResolvedMembers];
-    }
-
     /// <summary>Returns declared index signatures for a symbol.</summary>
     internal IndexInfo[]? GetIndexInfosOfSymbol(Symbol symbol)
     {
@@ -789,95 +740,200 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Builds index signatures from explicit index-signature declarations. Late-bound
-    /// computed index signatures remain owned by the computed-property checker slice.
+    /// Builds index signatures from explicit index-signature declarations and
+    /// late-bound computed index signature names in upstream declaration order.
     /// </summary>
     internal IndexInfo[]? GetIndexInfosOfIndexSymbol(Symbol indexSymbol, Symbol[]? siblingSymbols)
     {
-        _ = siblingSymbols;
-        Node[]? declarations = indexSymbol.Declarations();
-        if (declarations is null || declarations.Length == 0)
+        List<IndexInfo>? indexInfos = null;
+        bool hasComputedStringProperty = false;
+        bool hasComputedNumberProperty = false;
+        bool hasComputedSymbolProperty = false;
+        bool readonlyComputedStringProperty = true;
+        bool readonlyComputedNumberProperty = true;
+        bool readonlyComputedSymbolProperty = true;
+        var propertySymbols = new List<Symbol>();
+
+        IndexInfo? FindLocalIndexInfo(Type keyType)
         {
+            if (indexInfos is null)
+            {
+                return null;
+            }
+
+            for (int index = 0; index < indexInfos.Count; index++)
+            {
+                if (ReferenceEquals(indexInfos[index].KeyTypeData, keyType))
+                {
+                    return indexInfos[index];
+                }
+            }
+
             return null;
         }
 
-        List<IndexInfo>? indexInfos = null;
-        for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+        void AddExplicitIndexInfo(Type keyType, Type valueType, Node declaration)
         {
-            Node declaration = declarations[declarationIndex];
-            if (!AstApi.IsIndexSignatureDeclaration(declaration))
+            if (!IsValidIndexKeyType(keyType) || FindLocalIndexInfo(keyType) is not null)
             {
-                throw new NotSupportedException(
-                    "Late-bound computed index signatures require computed-property checking.");
+                return;
             }
 
-            Node[]? parameters = NodeAccessors.Parameters(declaration);
-            Node? returnTypeNode = NodeAccessors.Type(declaration);
-            if (parameters is not { Length: 1 })
-            {
-                continue;
-            }
+            indexInfos ??= new List<IndexInfo>();
+            indexInfos.Add(NewIndexInfo(
+                keyType,
+                valueType,
+                AstApi.HasSyntacticModifier(declaration, ModifierFlags.Readonly),
+                declaration,
+                components: null));
+        }
 
-            Node? typeNode = NodeAccessors.Type(parameters[0]);
-            if (typeNode is null)
+        Node[]? declarations = indexSymbol.Declarations();
+        if (declarations is not null)
+        {
+            for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
             {
-                continue;
-            }
-
-            Type valueType = returnTypeNode is null
-                ? RequireInitializedType(AnyType, nameof(AnyType))
-                : GetTypeFromTypeNode(returnTypeNode);
-            Type keySource = GetTypeFromTypeNode(typeNode);
-            List<Type> keyTypes = [];
-            if ((keySource.Flags() & TypeFlags.Union) != 0)
-            {
-                Type[]? unionTypes = keySource.Types();
-                if (unionTypes is not null)
+                Node declaration = declarations[declarationIndex];
+                if (AstApi.IsIndexSignatureDeclaration(declaration))
                 {
-                    keyTypes.AddRange(unionTypes);
+                    Node[]? parameters = NodeAccessors.Parameters(declaration);
+                    Node? returnTypeNode = NodeAccessors.Type(declaration);
+                    if (parameters is { Length: 1 })
+                    {
+                        Node? typeNode = NodeAccessors.Type(parameters[0]);
+                        if (typeNode is not null)
+                        {
+                            Type valueType = returnTypeNode is null
+                                ? RequireInitializedType(AnyType, nameof(AnyType))
+                                : GetTypeFromTypeNode(returnTypeNode);
+                            Type keySource = GetTypeFromTypeNode(typeNode);
+                            if ((keySource.Flags() & TypeFlags.Union) != 0)
+                            {
+                                Type[]? unionTypes = keySource.Types();
+                                if (unionTypes is not null)
+                                {
+                                    for (int keyIndex = 0; keyIndex < unionTypes.Length; keyIndex++)
+                                    {
+                                        AddExplicitIndexInfo(unionTypes[keyIndex], valueType, declaration);
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                AddExplicitIndexInfo(keySource, valueType, declaration);
+                            }
+                        }
+                    }
+                }
+                else if (HasLateBindableIndexSignature(declaration))
+                {
+                    Node? declName = AstApi.IsBinaryExpression(declaration)
+                        ? ((BinaryExpression)declaration).Left
+                        : NodeAccessors.Name(declaration);
+                    Type keyType;
+                    if (declName is not null && AstApi.IsElementAccessExpression(declName))
+                    {
+                        keyType = CheckExpressionCached(
+                            ((ElementAccessExpression)declName).ArgumentExpression!);
+                    }
+                    else
+                    {
+                        keyType = CheckComputedPropertyName(declName
+                            ?? throw new InvalidOperationException(
+                                "Late-bound index signature has no name."));
+                    }
+
+                    if (FindLocalIndexInfo(keyType) is not null)
+                    {
+                        continue;
+                        // Explicit index for key type takes priority.
+                    }
+
+                    if (IsTypeAssignableTo(keyType, GetStringNumberSymbolTypeForObjectLiteral()))
+                    {
+                        if (IsTypeAssignableTo(
+                                keyType,
+                                RequireInitializedType(NumberType, nameof(NumberType))))
+                        {
+                            hasComputedNumberProperty = true;
+                            if (!HasReadonlyModifier(declaration))
+                            {
+                                readonlyComputedNumberProperty = false;
+                            }
+                        }
+                        else if (IsTypeAssignableTo(
+                                     keyType,
+                                     RequireInitializedType(ESSymbolType, nameof(ESSymbolType))))
+                        {
+                            hasComputedSymbolProperty = true;
+                            if (!HasReadonlyModifier(declaration))
+                            {
+                                readonlyComputedSymbolProperty = false;
+                            }
+                        }
+                        else
+                        {
+                            hasComputedStringProperty = true;
+                            if (!HasReadonlyModifier(declaration))
+                            {
+                                readonlyComputedStringProperty = false;
+                            }
+                        }
+
+                        propertySymbols.Add(
+                            NodeAccessors.DeclarationData(declaration)?.Symbol
+                            ?? throw new InvalidOperationException(
+                                "Late-bound index signature has no declaration symbol."));
+                    }
                 }
             }
-            else
+        }
+
+        if (hasComputedStringProperty || hasComputedNumberProperty || hasComputedSymbolProperty)
+        {
+            if (siblingSymbols is not null)
             {
-                keyTypes.Add(keySource);
+                for (int index = 0; index < siblingSymbols.Length; index++)
+                {
+                    Symbol sibling = siblingSymbols[index];
+                    if (sibling is not null && !ReferenceEquals(sibling, indexSymbol))
+                    {
+                        propertySymbols.Add(sibling);
+                    }
+                }
             }
 
-            for (int keyIndex = 0; keyIndex < keyTypes.Count; keyIndex++)
+            Symbol[] properties = propertySymbols.ToArray();
+            // Aggregate similar index infos implied to be the same key into one combined index info.
+            if (hasComputedStringProperty && FindLocalIndexInfo(RequireInitializedType(StringType, nameof(StringType))) is null)
             {
-                Type keyType = keyTypes[keyIndex];
-                if (!IsValidIndexKeyType(keyType) || ContainsIndexInfo(indexInfos, keyType))
-                {
-                    continue;
-                }
-
                 indexInfos ??= [];
-                indexInfos.Add(IndexInfo.NewIndexInfo(
-                    keyType,
-                    valueType,
-                    AstApi.HasSyntacticModifier(declaration, ModifierFlags.Readonly),
-                    declaration));
+                indexInfos.Add(GetObjectLiteralIndexInfo(
+                    readonlyComputedStringProperty,
+                    properties,
+                    RequireInitializedType(StringType, nameof(StringType))));
+            }
+
+            if (hasComputedNumberProperty && FindLocalIndexInfo(RequireInitializedType(NumberType, nameof(NumberType))) is null)
+            {
+                indexInfos ??= [];
+                indexInfos.Add(GetObjectLiteralIndexInfo(
+                    readonlyComputedNumberProperty,
+                    properties,
+                    RequireInitializedType(NumberType, nameof(NumberType))));
+            }
+
+            if (hasComputedSymbolProperty && FindLocalIndexInfo(RequireInitializedType(ESSymbolType, nameof(ESSymbolType))) is null)
+            {
+                indexInfos ??= [];
+                indexInfos.Add(GetObjectLiteralIndexInfo(
+                    readonlyComputedSymbolProperty,
+                    properties,
+                    RequireInitializedType(ESSymbolType, nameof(ESSymbolType))));
             }
         }
 
         return indexInfos?.ToArray();
-    }
-
-    private static bool ContainsIndexInfo(List<IndexInfo>? indexInfos, Type keyType)
-    {
-        if (indexInfos is null)
-        {
-            return false;
-        }
-
-        for (int index = 0; index < indexInfos.Count; index++)
-        {
-            if (ReferenceEquals(indexInfos[index].KeyTypeData, keyType))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private bool IsValidIndexKeyType(Type type)

@@ -1068,7 +1068,7 @@ internal partial class Checker
     {
         Type classType = GetDeclaredTypeOfClass(symbol);
         Type baseConstructorType = GetBaseConstructorTypeOfClass(classType);
-        SymbolTable? members = GetExportsOfSymbolForClassChecking(symbol);
+        SymbolTable? members = GetExportsOfSymbol(symbol);
         SetPrototypePropertyTypes(members);
         IndexInfo? baseConstructorIndexInfo = null;
 
@@ -1162,48 +1162,6 @@ internal partial class Checker
                 links.ResolvedType ??= GetTypeOfPrototypePropertyForClass(member);
             }
         }
-    }
-
-    private SymbolTable? GetExportsOfSymbolForClassChecking(Symbol symbol)
-    {
-        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) == 0)
-        {
-            return GetExportsOfSymbolInternal(symbol);
-        }
-
-        MembersAndExportsLinks links = MembersAndExportsLinks.Get(symbol);
-        if (links[MembersOrExportsResolutionKind.ResolvedExports] is null)
-        {
-            links[MembersOrExportsResolutionKind.ResolvedExports] = symbol.Exports();
-            Node[]? declarations = symbol.Declarations();
-            if (declarations is not null)
-            {
-                for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
-                {
-                    Node declaration = declarations[declarationIndex];
-                    if (!AstApi.IsClassLike(declaration))
-                    {
-                        continue;
-                    }
-
-                    Node[] members = NodeAccessors.Members(declaration) ?? [];
-                    for (int memberIndex = 0; memberIndex < members.Length; memberIndex++)
-                    {
-                        Node member = members[memberIndex];
-                        Node? name = NodeAccessors.Name(member);
-                        if (BinderApi.IsStatic(member) &&
-                            name is not null &&
-                            AstApi.IsComputedPropertyName(name))
-                        {
-                            throw UnsupportedClassCheckingFeature(
-                                "late-bound computed static class members");
-                        }
-                    }
-                }
-            }
-        }
-
-        return links[MembersOrExportsResolutionKind.ResolvedExports];
     }
 
     private void EnsureStructuredTypeMembersForClassChecking(Type type)

@@ -1246,50 +1246,6 @@ internal partial class Checker
     private bool IsNonBindableDynamicName(Node node) =>
         AstApi.IsDynamicName(node) && !IsLateBindableName(node);
 
-    private bool IsLateBindableName(Node node)
-    {
-        if (!IsLateBindableAst(node))
-        {
-            return false;
-        }
-
-        if (AstApi.IsComputedPropertyName(node))
-        {
-            return IsTypeUsableAsPropertyName(CheckComputedPropertyName(node));
-        }
-
-        return IsTypeUsableAsPropertyName(
-            CheckExpressionCached(NodeCasts.AsElementAccessExpression(node).ArgumentExpression!));
-    }
-
-    private static bool IsTypeUsableAsPropertyName(Type type) =>
-        (type.Flags() & TypeFlags.StringOrNumberLiteralOrUnique) != 0;
-
-    private Type CheckComputedPropertyName(Node node)
-    {
-        TypeNodeLinks links = TypeNodeLinks.Get(node);
-        Type resolved = links.ResolvedType ??
-            GetRegularTypeOfLiteralType(CheckExpressionCached(NodeAccessors.Expression(node)!)) ??
-            throw new InvalidOperationException("Computed property name has no resolved type.");
-        if (links.ResolvedType is null)
-        {
-            links.ResolvedType = resolved;
-        }
-
-        return resolved;
-    }
-
-    private static bool IsLateBindableAst(Node node)
-    {
-        Node? expression = node.Kind switch
-        {
-            Kind.ComputedPropertyName => NodeAccessors.Expression(node),
-            Kind.ElementAccessExpression => NodeCasts.AsElementAccessExpression(node).ArgumentExpression,
-            _ => null,
-        };
-        return expression is not null && AstApi.IsEntityNameExpression(expression);
-    }
-
     /// <summary>Ports upstream <c>checkGrammarVariableDeclarationList</c>.</summary>
     internal bool CheckGrammarVariableDeclarationList(VariableDeclarationList declarationList)
     {

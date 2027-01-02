@@ -4,3 +4,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("CheckObjectVerifier")]
+[assembly: InternalsVisibleTo("CheckComputedVerifier")]

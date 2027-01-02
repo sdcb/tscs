@@ -48,8 +48,8 @@ Alias chains reuse the mainline `Checker/AliasResolution` link store and target 
 duplicate `AliasSymbolLinks` store or alias-chain walk in this package. Cross-module alias targets
 require `Checker.AttachProgramGraph` as defined by that slice; without an attached graph the
 boundary is explicit. The suggestion resolver also resolves alias candidates through this shared
-integration, and a real Program attaches its graph during global initialization. Late binding of
-computed class member names remains unsupported until `LateBoundLinks` is populated by the
-member-resolution slice. Successful-resolution diagnostics such as use-before-declaration checks
+integration, and a real Program attaches its graph during global initialization. Late-bound
+computed class member names are populated through `LateBoundLinks` by the object-type and
+computed-property member-resolution slice. Successful-resolution diagnostics such as use-before-declaration checks
 remain owned by their separate identifier/flow slice. No parallel symbol tables, diagnostics
 stores, compiler options, merged-symbol maps, alias link stores, or type substitutes are used.

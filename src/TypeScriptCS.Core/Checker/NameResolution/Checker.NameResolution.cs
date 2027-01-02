@@ -147,24 +147,6 @@ internal partial class Checker
         return symbol is null ? null : GetMergedSymbol(GetLateBoundSymbol(symbol));
     }
 
-    private Symbol GetLateBoundSymbol(Symbol symbol)
-    {
-        if ((symbol.Flags() & SymbolFlags.ClassMember) == 0 ||
-            symbol.Name() != AstApi.InternalSymbolNameComputed)
-        {
-            return symbol;
-        }
-
-        LateBoundLinks links = LateBoundLinks.Get(symbol);
-        if (links.LateSymbol is null)
-        {
-            throw new NotSupportedException(
-                "Late binding of computed class-member names requires the checker member-resolution slice.");
-        }
-
-        return links.LateSymbol;
-    }
-
     /// <summary>
     /// Returns the cached or newly resolved value symbol for a reference node, preserving
     /// write-only access, missing-name diagnostics, and unknown-symbol fallback.
