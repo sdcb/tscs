@@ -527,10 +527,6 @@ internal static class Program
         (Checker checker, SourceFile file, Node declaration, _, _) =
             PrepareFixture("let value: number = \"text\";", strictNullChecks: true);
         int count = 0;
-        ExpectUnsupported(() => checker.GetDiagnostics(file), "checkSourceFile");
-        count++;
-        ExpectUnsupported(() => checker.GetSuggestionDiagnostics(file), "checkSourceFile");
-        count++;
 
         CheckerType objectType = checker.NewObjectType(ObjectFlags.Anonymous, null);
         ExpectUnsupported(() => checker.TypeToString(objectType), "Unresolved anonymous object");

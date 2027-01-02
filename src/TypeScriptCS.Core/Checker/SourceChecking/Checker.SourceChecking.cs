@@ -44,13 +44,25 @@ internal partial class Checker
     /// Ports <c>getDiagnostics</c> through the supported source-checking path and returns
     /// the diagnostics stored in the shared checker collection for the source file.
     /// </summary>
-    internal Diagnostic[]? CheckSourceFileAndGetDiagnostics(SourceFile sourceFile)
+    internal Diagnostic[]? CheckSourceFileAndGetDiagnostics(SourceFile sourceFile) =>
+        CheckSourceFileAndGetDiagnostics(sourceFile, Diagnostics);
+
+    /// <summary>
+    /// Ports <c>getDiagnostics</c> for either the error or suggestion collection,
+    /// including the upstream unused-check condition for suggestion diagnostics.
+    /// </summary>
+    internal Diagnostic[]? CheckSourceFileAndGetDiagnostics(
+        SourceFile sourceFile,
+        DiagnosticsCollection collection)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
+        ArgumentNullException.ThrowIfNull(collection);
         CompilerOptions options = RequireSourceCheckingOptions();
-        bool checkUnused = options.NoUnusedLocals.IsTrue() || options.NoUnusedParameters.IsTrue();
+        bool checkUnused = options.NoUnusedLocals.IsTrue() ||
+            options.NoUnusedParameters.IsTrue() ||
+            ReferenceEquals(collection, SuggestionDiagnostics);
         CheckSourceFile(sourceFile, checkUnused);
-        return Diagnostics.GetDiagnosticsForFile(sourceFile);
+        return collection.GetDiagnosticsForFile(sourceFile);
     }
 
     /// <summary>
@@ -70,6 +82,9 @@ internal partial class Checker
         SourceFileLinks links = GetSourceFileLinks(sourceFile);
         if (!links.TypeChecked)
         {
+            List<Action>? previousDeferredCallbacks = DeferredDiagnosticCallbacks is null
+                ? null
+                : new List<Action>(DeferredDiagnosticCallbacks);
             Action<TypeAssignabilityFailure>? previousSink = TypeAssignabilityFailureSink;
             TypeAssignabilityFailureSink = failure =>
             {
@@ -99,6 +114,7 @@ internal partial class Checker
             }
             catch
             {
+                DeferredDiagnosticCallbacks = previousDeferredCallbacks;
                 _reportedUnreachableNodes.Clear();
                 throw;
             }

@@ -6,7 +6,7 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 This verifier exercises `Checker/SourceChecking` through the real Program path.
 It loads minimal `tsconfig.json` projects with the production ProgramGraph and
 Checker.Program, creates a checker with `Checker.NewChecker`, and checks source
-files through `CheckSourceFileAndGetDiagnostics`. Assignability failures flow
+files through the real `Checker.GetDiagnostics` entry. Assignability failures flow
 through `Checker.Declarations.TypeAssignabilityFailureSink` into the shared
 `Checker.Diagnostics` collection and real relation diagnostic reporter.
 
@@ -20,7 +20,11 @@ message identity, arguments, UTF-8 byte positions,
 ordering, repeated checks, and multiple files. Unannotated declarations also
 compare inferred type display, flags, object flags, and kind. C#-only checks
 cover explicit failure boundaries, repeated failure consistency, and the
-failure-sink-to-diagnostics bridge.
+failure-sink-to-diagnostics bridge. `Checker.GetSuggestionDiagnostics` enters
+the same source-checking path with upstream unused-check behavior; its current
+explicit `checkUnusedIdentifiers` boundary is checked separately. Failure
+isolation checks prove that an unsupported file does not alter diagnostics or
+check state for another file in the same Program.
 
 Run from the repository root:
 

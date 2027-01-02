@@ -141,6 +141,10 @@ foreach ($corpus in $summary.corpora) {
     else {
         'none'
     }
-    Write-Output "CSHARP_PROGRESS label=$($corpus.label) outcome=$($corpus.outcome) checked=$($corpus.fileBinding.boundAfter)/$($corpus.graphLoad.fileCount) failure=$failureText"
+    $sweep = $corpus.sourceCheckSweep
+    Write-Output "CSHARP_PROGRESS label=$($corpus.label) outcome=$($corpus.outcome) bound=$($corpus.fileBinding.boundAfter)/$($corpus.graphLoad.fileCount) sourceChecked=$($sweep.checkedFiles) sourceUnsupported=$($sweep.unsupportedFiles) sourceUnexpected=$($sweep.unexpectedFailureFiles) failure=$failureText"
+    foreach ($branch in @($sweep.firstUnsupportedBranches | Select-Object -First 5)) {
+        Write-Output "  BRANCH count=$($branch.count) method=$($branch.method) line=$($branch.line) branch=$($branch.branch)"
+    }
 }
 Write-Output 'CHECK_CORPUS_CSHARP_PROGRESS_MEASURED corpora=2 goBaselineRepeated=false'

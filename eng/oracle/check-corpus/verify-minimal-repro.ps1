@@ -69,10 +69,16 @@ if ([int]$report.schemaVersion -ne 1 -or
     $corpus.sourceDiagnosticEntry.attempted -ne $true -or
     $corpus.sourceDiagnosticEntry.succeeded -ne $false -or
     $corpus.sourceDiagnosticEntry.sourceFile -cne '<ROOT>/src/index.ts' -or
+    [int]$corpus.sourceCheckSweep.totalNonDeclarationFiles -ne 1 -or
+    [int]$corpus.sourceCheckSweep.checkedFiles -ne 0 -or
+    [int]$corpus.sourceCheckSweep.unsupportedFiles -ne 1 -or
+    [int]$corpus.sourceCheckSweep.unexpectedFailureFiles -ne 0 -or
+    $corpus.sourceCheckSweep.completed -ne $false -or
     $corpus.failure.stage -cne 'sourceDiagnosticEntry' -or
     $corpus.failure.classification -cne 'unsupported_source_check' -or
-    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.GetDiagnostics' -or
-    $corpus.failure.branch -cne 'Checker.GetDiagnostics.CheckSourceFileUnavailable') {
+    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice' -or
+    [int]$corpus.failure.line -ne 398 -or
+    $corpus.failure.branch -cne 'checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.') {
     throw 'Minimal reproduction did not produce the expected classified failure.'
 }
 
@@ -83,8 +89,9 @@ foreach ($stage in @($corpus.stages)) {
 if ($stages['checkerCreate'] -cne 'passed' -or
     $stages['globalMergeAndAugmentation'] -cne 'passed' -or
     $stages['globalDiagnostics'] -cne 'passed' -or
-    $stages['sourceDiagnosticEntry'] -cne 'unsupported') {
+    $stages['sourceDiagnosticEntry'] -cne 'unsupported' -or
+    $stages['sourceCheckSweep'] -cne 'unsupported') {
     throw 'Minimal reproduction stages did not reach the expected diagnostic boundary.'
 }
 
-Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.GetDiagnostics'
+Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice'

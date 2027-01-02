@@ -7,9 +7,8 @@ Measured on 2027-01-02 against microsoft/TypeScript v7.1.2 commit
 This slice measures C# initialization progress only. It reuses the existing
 graph-corpus lock and `ProgramGraphLoader`, then drives the mainline
 `TypeScriptCS.Checker.Program` and `Checker` code. It does not rerun the Go
-semantic baseline, compare C# semantic results with Go, modify production
-checker behavior outside external-module augmentation, or substitute fallback
-state when an unsupported path is reached.
+semantic baseline, compare full C# source diagnostics with Go, or substitute
+fallback state when an unsupported path is reached.
 
 ## Measurement path
 
@@ -30,10 +29,14 @@ order:
    augmentation merging;
 7. since Checker creation succeeds, inspect cached checker state and call
    `Checker.GetGlobalDiagnostics()`;
-8. call `Checker.GetDiagnostics()` on the first non-declaration file to measure
-   source-diagnostic entry availability;
-9. stop at the first exception, classify it, and leave downstream stages
-   explicitly `blocked`.
+8. call the real `Checker.GetDiagnostics()` entry once for every non-declaration
+   Program source file in Program order;
+9. record each file independently as `checked`, `unsupported`, or
+   `unexpected_error`, continuing after per-file failures while the entry
+   restores deferred-diagnostic state;
+10. aggregate the first unsupported branch per file into an explicit
+   distribution without mixing successful checks or unexpected exceptions into
+   the unsupported count.
 
 The probe captures only method names, source basenames, line numbers, exception
 classification, graph/Program/binding counts, and diagnostic counts/codes.
@@ -92,29 +95,55 @@ diagnostics. Global merging, global-scope augmentation merging, pattern ambient
 module merging, and non-global external-module augmentation merging therefore
 complete for both locked inputs.
 
-## Current first failure
+## Source diagnostic sweep
 
-After Checker creation and global diagnostics succeed, both corpora hit the
-same explicit source-check boundary when the probe calls
-`Checker.GetDiagnostics()` on the first non-declaration file:
+`Checker.GetDiagnostics()` now calls the real shared source-checking entry. The
+sweep attempts every non-declaration file and keeps success, unsupported, and
+unexpected failure counts separate:
 
-- outcome: `unsupported`; `semanticComplete: false`;
-- stage: `sourceDiagnosticEntry`;
-- classification: `unsupported_source_check`;
-- exception: `System.NotSupportedException`;
-- method: `TypeScriptCS.Checker.Checker.GetDiagnostics`;
-- branch: `Checker.GetDiagnostics.CheckSourceFileUnavailable`;
-- source: `Checker.Diagnostics.cs:101`;
-- message: `Checker.GetDiagnostics requires checkSourceFile from the checker core slice.`;
+| Corpus | Non-declaration files attempted | Checked success | Unsupported | Unexpected errors | Successful diagnostics |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| vue | 124 | 0 | 124 | 0 | 0 |
+| hono | 157 | 0 | 157 | 0 | 0 |
 
-| Corpus | Diagnostic entry file | Result |
-| --- | --- | --- |
-| vue | `<ROOT>/packages/shared/src/codeframe.ts` | `unsupported_source_check` |
-| hono | `<ROOT>/src/utils/http-status.ts` | `unsupported_source_check` |
+No unexpected exception is hidden or reclassified as unsupported. All 281
+files reach an explicit `NotSupportedException`. Each attempt is isolated:
+checker and deferred-diagnostic state is restored on every failure so later
+files are still attempted; the independent
+`CheckSourceVerifier` also checks this isolation on a two-file fixture.
 
-No per-file semantic diagnostic count is fabricated for this failure. The
-binding diagnostics and global diagnostics completed successfully with counts
-of zero; source semantic checking remains unmeasured.
+### First unsupported branch per file
+
+| Branch | Method | Source line | Vue | Hono | Total | Share of all 281 files |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 105 | 53 | 158 | 56.2% |
+| `checkJSDocComments is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:195` | 6 | 95 | 101 | 35.9% |
+| `checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.` | `CheckGrammarModifiersForSlice` | `Checker.SourceChecking.cs:398` | 2 | 4 | 6 | 2.1% |
+| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 4 | 0 | 4 | 1.4% |
+| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 3 | 1 | 4 | 1.4% |
+| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 2 | 0 | 2 | 0.7% |
+| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 1 | 1 | 2 | 0.7% |
+| `noImplicitAny control-flow auto typing is outside the Checker/Declarations slice.` | `GetTypeForUnannotatedVariableDeclaration` | `Checker.Declarations.cs:387` | 1 | 1 | 2 | 0.7% |
+| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 0 | 1 | 1 | 0.4% |
+| `type node 'KindTypeReference' is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:283` | 0 | 1 | 1 | 0.4% |
+
+The first files demonstrate the corpus-specific ordering: Vue starts with
+`<ROOT>/packages/shared/src/codeframe.ts` and reaches
+`KindFunctionDeclaration`; Hono starts with
+`<ROOT>/src/utils/http-status.ts` and reaches `checkJSDocComments`.
+
+The highest-impact next blockers by masked file count are:
+
+1. `KindImportDeclaration` source checking (158 files, 56.2%);
+2. JSDoc comment checking (101 files, 35.9%);
+3. variable-statement modifier grammar (6 files, 2.1%);
+4. enum declarations and export declarations (4 files each);
+5. type aliases, function declarations, unannotated control-flow typing,
+   interface declarations, and type-reference annotations.
+
+Import and JSDoc branches alone mask 259 of 281 non-declaration files (92.2%),
+so removing them will expose the next layer of blockers in most files rather
+than completing source checking.
 
 ## Minimal reproduction
 
@@ -138,7 +167,7 @@ export const value = 1;
 ~~~
 
 It creates the Checker, completes global diagnostics with zero diagnostics, and
-reproduces the exact source diagnostic-entry failure:
+reproduces the first real source-checking failure after entry wiring:
 
 ~~~powershell
 pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
@@ -147,7 +176,7 @@ pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
 Expected result:
 
 ~~~text
-CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.GetDiagnostics
+CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice
 ~~~
 
 ## Artifacts and next boundary
@@ -159,7 +188,9 @@ CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=
   `Core/Checker/Program/CorpusFriend.cs`; `CheckAugmentationVerifier` has its
   own exact `InternalsVisibleTo` declaration in `Checker.ModuleAugmentation.cs`.
 
-The next production gap is `Checker.GetDiagnostics`/`checkSourceFile` source
-checking. Once that slice exists, rerun this initialization probe to observe
-the next real checker boundary; semantic parity with Go still requires a
-separate full-program C# observation and differential comparison.
+The diagnostic entry itself is no longer blocked. The next production work is
+the branch distribution above, led by import declarations and JSDoc source
+checking. After each production slice, rerun the full per-file sweep and keep
+`checked`, `unsupported`, and `unexpected_error` counts separate; semantic parity
+with Go still requires a separate full-program C# observation and differential
+comparison.

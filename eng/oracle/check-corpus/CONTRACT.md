@@ -8,8 +8,8 @@ semantic probe must produce. The semantic baseline remains Go-only in this
 slice. It does not claim that C# matches, and the Go baseline must never be
 populated from a C# observation.
 The separate `csharp-progress.json` document records initialization progress and
-an explicit unsupported boundary; it is not a C# semantic observation and does
-not satisfy the differential observation contract below.
+the per-file first unsupported branch distribution; it is not a C# semantic
+observation and does not satisfy the differential observation contract below.
 
 ## Upstream observation sequence
 

@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Diagnostics;
@@ -59,6 +60,7 @@ internal sealed record CorpusProgress(
     CheckerStateProgress? Checker,
     DiagnosticEntryProgress? GlobalDiagnostics,
     DiagnosticEntryProgress? SourceDiagnosticEntry,
+    SourceCheckProgress? SourceCheckSweep,
     FailureInfo? Failure);
 
 internal sealed record StageProgress(string Name, string Status, string Detail);
@@ -144,6 +146,40 @@ internal sealed record DiagnosticEntryProgress(
     CategoryCount[] CategoryCounts,
     string? FailureClassification);
 
+internal sealed record SourceCheckFileProgress(
+    string File,
+    string Status,
+    string? Classification,
+    string? Branch,
+    string? Method,
+    string? SourceFile,
+    int? Line,
+    int DiagnosticCount,
+    CodeCount[] CodeCounts,
+    CategoryCount[] CategoryCounts);
+
+internal sealed record SourceCheckBranchCount(
+    string Branch,
+    string Classification,
+    string? Method,
+    string? SourceFile,
+    int? Line,
+    int Count,
+    string SampleFile);
+
+internal sealed record SourceCheckProgress(
+    string EntryPoint,
+    bool Completed,
+    int TotalNonDeclarationFiles,
+    int AttemptedFiles,
+    int CheckedFiles,
+    int UnsupportedFiles,
+    int UnexpectedFailureFiles,
+    int TotalDiagnostics,
+    CodeCount[] DiagnosticCodeCounts,
+    SourceCheckBranchCount[] FirstUnsupportedBranches,
+    SourceCheckFileProgress[]? Files);
+
 internal sealed record StackFrameProgress(string Method, string? File, int? Line);
 
 internal sealed record FailureInfo(
@@ -177,6 +213,7 @@ internal static class Program
         "globalMergeAndAugmentation",
         "globalDiagnostics",
         "sourceDiagnosticEntry",
+        "sourceCheckSweep",
     ];
 
     private static readonly JsonSerializerOptions CompactJsonOptions = new()
@@ -189,6 +226,13 @@ internal static class Program
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
+    };
+
+    private static readonly JsonSerializerOptions SummaryJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     private static int Main(string[] args)
@@ -204,7 +248,16 @@ internal static class Program
         {
             try
             {
-                string json = JsonSerializer.Serialize(report, IndentedJsonOptions) + "\n";
+                ProgressReport summary = report with
+                {
+                    Corpora = [.. report.Corpora.Select(static corpus => corpus with
+                    {
+                        SourceCheckSweep = corpus.SourceCheckSweep is null
+                            ? null
+                            : corpus.SourceCheckSweep with { Files = null },
+                    })],
+                };
+                string json = JsonSerializer.Serialize(summary, SummaryJsonOptions) + "\n";
                 File.WriteAllText(request.SummaryPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
             catch (Exception exception) when (
@@ -530,8 +583,8 @@ internal static class Program
             return Fail(accumulator, "globalDiagnostics", exception, root);
         }
 
-        SourceFile? candidate = files.FirstOrDefault(static file => !file.IsDeclarationFile);
-        if (candidate is null)
+        SourceFile[] candidates = [.. files.Where(static file => !file.IsDeclarationFile)];
+        if (candidates.Length == 0)
         {
             accumulator.SourceDiagnosticEntry = new DiagnosticEntryProgress(
                 EntryPoint: "Checker.GetDiagnostics",
@@ -542,45 +595,184 @@ internal static class Program
                 CodeCounts: [],
                 CategoryCounts: [],
                 FailureClassification: null);
+            accumulator.SourceCheckSweep = new SourceCheckProgress(
+                EntryPoint: "Checker.GetDiagnostics",
+                Completed: false,
+                TotalNonDeclarationFiles: 0,
+                AttemptedFiles: 0,
+                CheckedFiles: 0,
+                UnsupportedFiles: 0,
+                UnexpectedFailureFiles: 0,
+                TotalDiagnostics: 0,
+                DiagnosticCodeCounts: [],
+                FirstUnsupportedBranches: [],
+                Files: []);
             accumulator.Mark("blocked", "sourceDiagnosticEntry", "No non-declaration source file was loaded.");
+            accumulator.Mark("blocked", "sourceCheckSweep", "No non-declaration source file was loaded.");
             return accumulator.Build();
         }
 
-        string normalizedSourceFile = NormalizePath(candidate.FileName.AsString(), root);
-        try
+        (SourceCheckProgress sweep, List<(SourceCheckFileProgress Record, FailureInfo Failure)> failures) =
+            CollectSourceCheckProgress(checker, candidates, root);
+        accumulator.SourceCheckSweep = sweep;
+        SourceCheckFileProgress firstRecord = sweep.Files![0];
+        accumulator.SourceDiagnosticEntry = new DiagnosticEntryProgress(
+            EntryPoint: "Checker.GetDiagnostics",
+            Attempted: true,
+            Succeeded: firstRecord.Status == "checked",
+            SourceFile: firstRecord.File,
+            Count: firstRecord.DiagnosticCount,
+            CodeCounts: firstRecord.CodeCounts,
+            CategoryCounts: firstRecord.CategoryCounts,
+            FailureClassification: firstRecord.Classification);
+        accumulator.Mark(
+            firstRecord.Status == "checked" ? "passed" : FailureRecordStatus(firstRecord),
+            "sourceDiagnosticEntry",
+            firstRecord.Branch ?? string.Empty);
+
+        if (sweep.UnexpectedFailureFiles > 0)
         {
-            Diagnostic[] sourceDiagnostics = checker.GetDiagnostics(candidate) ?? [];
-            accumulator.SourceDiagnosticEntry = new DiagnosticEntryProgress(
-                EntryPoint: "Checker.GetDiagnostics",
-                Attempted: true,
-                Succeeded: true,
-                SourceFile: normalizedSourceFile,
-                Count: sourceDiagnostics.Length,
-                CodeCounts: CountCodes(sourceDiagnostics),
-                CategoryCounts: CountCategories(sourceDiagnostics),
-                FailureClassification: null);
+            FailureInfo unexpected = failures.First(static item => item.Record.Status == "unexpected_error").Failure;
+            accumulator.Failure = unexpected;
             accumulator.Mark(
-                "passed",
-                "sourceDiagnosticEntry",
-                "Single-file entry probe only; full semantic checking was not measured.");
-        }
-        catch (Exception exception)
-        {
-            string classification = ClassifyException(exception, out _);
-            accumulator.SourceDiagnosticEntry = new DiagnosticEntryProgress(
-                EntryPoint: "Checker.GetDiagnostics",
-                Attempted: true,
-                Succeeded: false,
-                SourceFile: normalizedSourceFile,
-                Count: 0,
-                CodeCounts: [],
-                CategoryCounts: [],
-                FailureClassification: classification);
-            return Fail(accumulator, "sourceDiagnosticEntry", exception, root);
+                "failed",
+                "sourceCheckSweep",
+                $"checked={sweep.CheckedFiles};unsupported={sweep.UnsupportedFiles};unexpected={sweep.UnexpectedFailureFiles}");
+            return accumulator.Build();
         }
 
+        if (sweep.UnsupportedFiles > 0)
+        {
+            accumulator.Failure = failures.First(static item => item.Record.Status == "unsupported").Failure;
+            accumulator.Mark(
+                "unsupported",
+                "sourceCheckSweep",
+                $"checked={sweep.CheckedFiles};unsupported={sweep.UnsupportedFiles};unexpected=0");
+            return accumulator.Build();
+        }
+
+        accumulator.Mark(
+            "passed",
+            "sourceCheckSweep",
+            $"checked={sweep.CheckedFiles};unsupported=0;unexpected=0");
         return accumulator.Build();
     }
+
+    private static (SourceCheckProgress Sweep, List<(SourceCheckFileProgress Record, FailureInfo Failure)> Failures)
+        CollectSourceCheckProgress(CheckerApi checker, SourceFile[] candidates, string root)
+    {
+        var records = new List<SourceCheckFileProgress>(candidates.Length);
+        var failures = new List<(SourceCheckFileProgress Record, FailureInfo Failure)>();
+        var codeCounts = new Dictionary<int, int>();
+        var branchGroups = new Dictionary<string, List<(SourceCheckFileProgress Record, FailureInfo Failure)>>(StringComparer.Ordinal);
+        int checkedFiles = 0;
+        int unsupportedFiles = 0;
+        int unexpectedFiles = 0;
+        int totalDiagnostics = 0;
+
+        for (int index = 0; index < candidates.Length; index++)
+        {
+            SourceFile file = candidates[index];
+            string normalizedFile = NormalizePath(file.FileName.AsString(), root);
+            try
+            {
+                Diagnostic[] diagnostics = checker.GetDiagnostics(file) ?? [];
+                foreach (Diagnostic diagnostic in diagnostics)
+                {
+                    int code = diagnostic.Code();
+                    codeCounts[code] = codeCounts.TryGetValue(code, out int count) ? count + 1 : 1;
+                }
+
+                checkedFiles++;
+                totalDiagnostics += diagnostics.Length;
+                records.Add(new SourceCheckFileProgress(
+                    File: normalizedFile,
+                    Status: "checked",
+                    Classification: null,
+                    Branch: null,
+                    Method: null,
+                    SourceFile: null,
+                    Line: null,
+                    DiagnosticCount: diagnostics.Length,
+                    CodeCounts: CountCodes(diagnostics),
+                    CategoryCounts: CountCategories(diagnostics)));
+            }
+            catch (Exception exception)
+            {
+                FailureInfo failure = CreateFailure("sourceDiagnosticEntry", exception, root);
+                bool unsupported = exception is NotSupportedException;
+                string status = unsupported ? "unsupported" : "unexpected_error";
+                if (unsupported)
+                {
+                    unsupportedFiles++;
+                }
+                else
+                {
+                    unexpectedFiles++;
+                }
+
+                var record = new SourceCheckFileProgress(
+                    File: normalizedFile,
+                    Status: status,
+                    Classification: failure.Classification,
+                    Branch: failure.Message,
+                    Method: failure.Method,
+                    SourceFile: failure.SourceFile,
+                    Line: failure.Line,
+                    DiagnosticCount: 0,
+                    CodeCounts: [],
+                    CategoryCounts: []);
+                records.Add(record);
+                failures.Add((record, failure));
+                if (unsupported)
+                {
+                    string groupKey = failure.Classification + "|" + failure.Message;
+                    if (!branchGroups.TryGetValue(groupKey, out List<(SourceCheckFileProgress, FailureInfo)>? group))
+                    {
+                        group = [];
+                        branchGroups.Add(groupKey, group);
+                    }
+
+                    group.Add((record, failure));
+                }
+            }
+        }
+
+        SourceCheckBranchCount[] branches = [.. branchGroups.Values
+            .Select(static group =>
+            {
+                (SourceCheckFileProgress record, FailureInfo failure) = group[0];
+                return new SourceCheckBranchCount(
+                    Branch: failure.Message,
+                    Classification: failure.Classification,
+                    Method: failure.Method,
+                    SourceFile: failure.SourceFile,
+                    Line: failure.Line,
+                    Count: group.Count,
+                    SampleFile: record.File);
+            })
+            .OrderByDescending(static item => item.Count)
+            .ThenBy(static item => item.Branch, StringComparer.Ordinal)
+            .ThenBy(static item => item.Method, StringComparer.Ordinal)];
+
+        var sweep = new SourceCheckProgress(
+            EntryPoint: "Checker.GetDiagnostics",
+            Completed: unsupportedFiles == 0 && unexpectedFiles == 0 && candidates.Length > 0,
+            TotalNonDeclarationFiles: candidates.Length,
+            AttemptedFiles: records.Count,
+            CheckedFiles: checkedFiles,
+            UnsupportedFiles: unsupportedFiles,
+            UnexpectedFailureFiles: unexpectedFiles,
+            TotalDiagnostics: totalDiagnostics,
+            DiagnosticCodeCounts: [.. codeCounts.OrderBy(static pair => pair.Key)
+                .Select(static pair => new CodeCount(pair.Key, pair.Value))],
+            FirstUnsupportedBranches: branches,
+            Files: [.. records]);
+        return (sweep, failures);
+    }
+
+    private static string FailureRecordStatus(SourceCheckFileProgress record) =>
+        record.Status == "unsupported" ? "unsupported" : "failed";
 
     private static CorpusProgress Fail(
         CorpusAccumulator accumulator,
@@ -796,6 +988,13 @@ internal static class Program
             ?? exception.GetType().FullName
             ?? exception.GetType().Name;
         string classification = ClassifyException(exception, out string branch);
+        if (exception is NotSupportedException &&
+            stage == "sourceDiagnosticEntry" &&
+            classification == "unsupported")
+        {
+            classification = "unsupported_source_check";
+            branch = NormalizeText(exception.Message, root);
+        }
         StackFrameProgress[] frames = captured.Take(16)
             .Select(static frame => new StackFrameProgress(frame.Method, frame.File, frame.Line))
             .ToArray();
@@ -1012,6 +1211,8 @@ internal static class Program
 
         internal DiagnosticEntryProgress? SourceDiagnosticEntry { get; set; }
 
+        internal SourceCheckProgress? SourceCheckSweep { get; set; }
+
         internal FailureInfo? Failure { get; set; }
 
         internal void Mark(string status, string stage, string detail = "")
@@ -1021,16 +1222,20 @@ internal static class Program
 
         internal CorpusProgress Build()
         {
-            string outcome = Failure is null
-                ? "entrypoint_ready"
-                : Failure.Classification == "unexpected_exception"
-                    ? "unexpected_error"
-                    : "unsupported";
+            string outcome = SourceCheckSweep switch
+            {
+                { UnexpectedFailureFiles: > 0 } => "unexpected_error",
+                { UnsupportedFiles: > 0 } => "unsupported",
+                { Completed: true } => "checked",
+                _ when Failure is null => "entrypoint_ready",
+                _ when Failure.Classification == "unexpected_exception" => "unexpected_error",
+                _ => "unsupported",
+            };
             return new CorpusProgress(
                 Label: Label,
                 ConfigSha256: ConfigSha256,
                 Outcome: outcome,
-                SemanticComplete: false,
+                SemanticComplete: SourceCheckSweep?.Completed == true,
                 Stages: StageNames.Select(stage => _stages[stage]).ToArray(),
                 GraphLoad: GraphLoad,
                 ProgramConstruct: ProgramConstruct,
@@ -1040,6 +1245,7 @@ internal static class Program
                 Checker: Checker,
                 GlobalDiagnostics: GlobalDiagnostics,
                 SourceDiagnosticEntry: SourceDiagnosticEntry,
+                SourceCheckSweep: SourceCheckSweep,
                 Failure: Failure);
         }
     }

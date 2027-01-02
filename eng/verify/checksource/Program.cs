@@ -151,11 +151,13 @@ internal static class Program
 
                 int boundaryChecks = VerifyExplicitBoundaries(fixtureContainer);
                 int bridgeChecks = VerifyFailureSinkBridge(fixtureContainer);
+                int isolationChecks = VerifyFailureIsolation(fixtureContainer);
                 Console.WriteLine(
                     $"PASS check source: {cases.Length.ToString(CultureInfo.InvariantCulture)} Go differential cases " +
                     $"({csharpSnapshots.Sum(static snapshot => snapshot.Lines.Length).ToString(CultureInfo.InvariantCulture)} observations), " +
                     $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} unsupported boundaries, and " +
-                    $"{bridgeChecks.ToString(CultureInfo.InvariantCulture)} failure-sink bridge checks.");
+                    $"{bridgeChecks.ToString(CultureInfo.InvariantCulture)} failure-sink bridge checks, " +
+                    $"{isolationChecks.ToString(CultureInfo.InvariantCulture)} failure-isolation checks.");
                 return 0;
             }
             finally
@@ -368,9 +370,9 @@ internal static class Program
             SourceFile file = files[index];
             string prefix = "file." + index.ToString(CultureInfo.InvariantCulture);
             Emit(lines, prefix + ".path", Normalize(file.FileName.AsString(), request.Root));
-            Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
+            Diagnostic[]? first = checker.GetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".first", first, request.Root);
-            Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
+            Diagnostic[]? second = checker.GetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".second", second, request.Root);
             EmitInferredTypes(lines, prefix, checker, file);
         }
@@ -380,14 +382,14 @@ internal static class Program
 
     private static int VerifyExplicitBoundaries(string fixtureContainer)
     {
-        (string Id, string Source, string ExpectedToken, string? Config)[] cases =
+        (string Id, string Source, string ExpectedToken, string? Config, bool Suggestion)[] cases =
         [
-            ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null),
-            ("identifier-expression", "missingName;\nlet x: number = 1;", "Expression kind 'Identifier'", null),
-            ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null),
-            ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null),
-            ("export-modifier", "export let x: number = 1;", "checkGrammarModifiers", null),
-            ("jsdoc-comment", "/** docs */\nlet x: number = 1;", "checkJSDocComments", null),
+            ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null, false),
+            ("identifier-expression", "missingName;\nlet x: number = 1;", "Expression kind 'Identifier'", null, false),
+            ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
+            ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
+            ("export-modifier", "export let x: number = 1;", "checkGrammarModifiers", null, false),
+            ("jsdoc-comment", "/** docs */\nlet x: number = 1;", "checkJSDocComments", null, false),
             (
                 "unused-check",
                 "let x: number = 1;",
@@ -402,7 +404,8 @@ internal static class Program
                   },
                   "files": ["src/main.ts"]
                 }
-                """
+                """,
+                false
             ),
             (
                 "no-implicit-any-inference",
@@ -418,11 +421,14 @@ internal static class Program
                   },
                   "files": ["src/main.ts"]
                 }
-                """
+                """,
+                false
             ),
+            ("suggestion-function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null, true),
+            ("suggestion-unused-check", "let x: number = 1;", "checkUnusedIdentifiers", null, true),
         ];
 
-        foreach ((string id, string source, string expectedToken, string? config) in cases)
+        foreach ((string id, string source, string expectedToken, string? config, bool suggestion) in cases)
         {
             string projectRoot = CreateFixture(
                 Path.Combine(fixtureContainer, "boundary-" + id),
@@ -436,14 +442,18 @@ internal static class Program
             SourceFile file = program.SourceFiles().Single();
             try
             {
-                _ = checker.CheckSourceFileAndGetDiagnostics(file);
+                _ = suggestion
+                    ? checker.GetSuggestionDiagnostics(file)
+                    : checker.GetDiagnostics(file);
             }
             catch (NotSupportedException exception) when (
                 exception.Message.Contains(expectedToken, StringComparison.Ordinal))
             {
                 try
                 {
-                    _ = checker.CheckSourceFileAndGetDiagnostics(file);
+                    _ = suggestion
+                        ? checker.GetSuggestionDiagnostics(file)
+                        : checker.GetDiagnostics(file);
                 }
                 catch (NotSupportedException repeated) when (
                     repeated.Message.Contains(expectedToken, StringComparison.Ordinal))
@@ -523,7 +533,7 @@ internal static class Program
         SourceFile file = program.SourceFiles().Single();
         var failures = new List<TypeAssignabilityFailure>();
         checker.TypeAssignabilityFailureSink = failures.Add;
-        Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
+        Diagnostic[]? first = checker.GetDiagnostics(file);
         if (failures.Count != 2 || first is not { Length: 2 } ||
             first.Any(static diagnostic => diagnostic.Code() != 2322))
         {
@@ -531,7 +541,7 @@ internal static class Program
                 "TypeAssignabilityFailureSink was not bridged to two real TS2322 diagnostics.");
         }
 
-        Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
+        Diagnostic[]? second = checker.GetDiagnostics(file);
         if (failures.Count != 2 || second is not { Length: 2 } ||
             first.Zip(second).Any(static pair =>
                 pair.First.Code() != pair.Second.Code() ||
@@ -544,6 +554,86 @@ internal static class Program
         }
 
         return 2;
+    }
+
+    private static int VerifyFailureIsolation(string fixtureContainer)
+    {
+        string projectRoot = CreateFixture(
+            Path.Combine(fixtureContainer, "failure-isolation"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = TwoFileConfig,
+                ["src/a.ts"] = "function unsupported() {}\n",
+                ["src/b.ts"] = "let value: number = \"bad\";\n",
+            });
+        var request = new OracleRequest("failure-isolation", "tsconfig.json", projectRoot.Replace('\\', '/'));
+        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        SourceFile a = program.GetSourceFile(
+            TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root).ResolveFile("src/a.ts"))
+            ?? throw new InvalidDataException("Failure-isolation source a.ts was not loaded.");
+        SourceFile b = program.GetSourceFile(
+            TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root).ResolveFile("src/b.ts"))
+            ?? throw new InvalidDataException("Failure-isolation source b.ts was not loaded.");
+
+        ExpectDiagnosticIsolationFailure(checker, a, suggestion: false);
+        Diagnostic[]? firstB = checker.GetDiagnostics(b);
+        AssertIsolatedDiagnostic(firstB);
+        ExpectDiagnosticIsolationFailure(checker, a, suggestion: false);
+        Diagnostic[]? secondB = checker.GetDiagnostics(b);
+        AssertIsolatedDiagnostic(secondB);
+        if (!firstB!.SequenceEqual(secondB!, DiagnosticIdentityComparer.Instance))
+        {
+            throw new InvalidDataException("Repeated check of file b changed diagnostics after repeated failure in file a.");
+        }
+
+        ExpectDiagnosticIsolationFailure(checker, a, suggestion: true);
+        AssertIsolatedDiagnostic(checker.GetDiagnostics(b));
+        return 3;
+    }
+
+    private static void ExpectDiagnosticIsolationFailure(CheckerApi checker, SourceFile file, bool suggestion)
+    {
+        try
+        {
+            _ = suggestion
+                ? checker.GetSuggestionDiagnostics(file)
+                : checker.GetDiagnostics(file);
+        }
+        catch (NotSupportedException exception) when (
+            exception.Message.Contains("FunctionDeclaration", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        throw new InvalidDataException(
+            "Unsupported file did not retain its explicit FunctionDeclaration boundary.");
+    }
+
+    private static void AssertIsolatedDiagnostic(Diagnostic[]? diagnostics)
+    {
+        if (diagnostics is not { Length: 1 } ||
+            diagnostics[0].Code() != 2322 ||
+            diagnostics[0].File() is null ||
+            !diagnostics[0].File()!.FileName.AsString().EndsWith("/src/b.ts", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                "A failure in file a polluted or blocked diagnostics for file b.");
+        }
+    }
+
+    private sealed class DiagnosticIdentityComparer : IEqualityComparer<Diagnostic>
+    {
+        internal static readonly DiagnosticIdentityComparer Instance = new();
+
+        public bool Equals(Diagnostic? x, Diagnostic? y) =>
+            ReferenceEquals(x, y) ||
+            (x is not null && y is not null &&
+             x.Code() == y.Code() && x.Pos() == y.Pos() && x.End() == y.End() &&
+             x.Category() == y.Category() &&
+             string.Equals(x.ToString(), y.ToString(), StringComparison.Ordinal));
+
+        public int GetHashCode(Diagnostic obj) =>
+            HashCode.Combine(obj.Code(), obj.Pos(), obj.End(), obj.Category(), obj.ToString());
     }
 
     private static (CheckerProgram Program, CheckerApi Checker) LoadProgram(OracleRequest request)

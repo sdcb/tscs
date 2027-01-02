@@ -36,9 +36,9 @@ rerun or compare the Go semantic baseline.
 - `run-csharp-progress.ps1`: lock-checked Release builder and runner that reuses
   graph-corpus loading and invokes the mainline C# Program and Checker.
 - `verify-minimal-repro.ps1`: verifies the single-file reproduction of the
-  current source-diagnostic-entry boundary.
+  first source-checking branch reached after diagnostic-entry wiring.
 - `minimal-repro/source-diagnostic-entry/`: minimal TypeScript fixture for
-  that unsupported branch.
+  that branch.
 - `csharp-progress.json` and `CSHARP_PROGRESS.md`: compact C# stage measurements,
   exact failure classification, and scope limits.
 
@@ -161,6 +161,7 @@ pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
 ~~~
 
 See `CSHARP_PROGRESS.md` for the measured stage counts, the successful
-Checker/global-merge progress, the current unsupported diagnostic-entry
-method/branch, and the next unmeasured boundary. External-module augmentation
-behavior is independently checked by `eng/verify/checkaugmentation`.
+Checker/global-merge progress, the per-file `checked` / `unsupported` /
+`unexpected_error` totals, the first unsupported branch distribution, and the
+ranked next blockers. External-module augmentation behavior is independently
+checked by `eng/verify/checkaugmentation`.

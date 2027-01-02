@@ -34,11 +34,15 @@ properties) use the real TypeDisplay spelling when assigned to primitive targets
 Bare anonymous allocations without a type-literal symbol or resolved members are
 rejected explicitly as unresolved objects.
 
-Full `Checker.GetDiagnostics` execution still needs `checkSourceFile` from the
-checker core slice and fails explicitly. Relation diagnostics beyond basic
-anonymous objects to primitive targets remain explicit boundaries: primitive-to-
-object targets, complex structured members, wrapper objects, signatures, generics,
-mapped types, and JSX. Type aliases and symbol printing, enum formatting,
-context-sensitive symbol display, and instantiable-type formatting constraints
-are also outside this slice. Nested relation elaboration is reported at the outer
-relation boundary until `Checker/Relations` exposes its reporting state.
+`Checker.GetDiagnostics` is now wired to real source checking and is compared
+against the Go oracle by `CheckSourceVerifier`; this verifier no longer carries
+the old negative assertion for that entry. `Checker.GetSuggestionDiagnostics`
+also enters real source checking and explicitly reaches its `checkUnusedIdentifiers`
+boundary on supported non-declaration files. Relation diagnostics beyond basic
+empty and basic-property anonymous objects to primitive targets remain explicit boundaries:
+primitive-to-object targets, structured members, wrapper objects, signatures,
+generics, mapped types, and JSX. Type aliases and symbol printing, enum
+formatting, context-sensitive symbol display, and instantiable-type formatting
+constraints are also outside this slice. Nested relation elaboration is reported
+at the outer relation boundary until `Checker/Relations` exposes its reporting
+state.

@@ -91,23 +91,18 @@ internal partial class Checker
         return Diagnostics.GetGlobalDiagnostics();
     }
 
-    /// <summary>
-    /// Ports the checker entry boundary while full source checking is unavailable.
-    /// The owning checker slice must supply CheckSourceFile before this entry can run.
-    /// </summary>
+    /// <summary>Ports <c>GetDiagnostics</c> through the shared source-checking entry and error collection.</summary>
     internal Diagnostic[]? GetDiagnostics(SourceFile sourceFile)
     {
-        _ = sourceFile;
-        throw new NotSupportedException(
-            "Checker.GetDiagnostics requires checkSourceFile from the checker core slice.");
+        ArgumentNullException.ThrowIfNull(sourceFile);
+        return CheckSourceFileAndGetDiagnostics(sourceFile, Diagnostics);
     }
 
-    /// <summary>Ports the suggestion-diagnostic entry boundary with the same missing dependency.</summary>
+    /// <summary>Ports <c>GetSuggestionDiagnostics</c> through source checking with unused checks enabled.</summary>
     internal Diagnostic[]? GetSuggestionDiagnostics(SourceFile sourceFile)
     {
-        _ = sourceFile;
-        throw new NotSupportedException(
-            "Checker.GetSuggestionDiagnostics requires checkSourceFile from the checker core slice.");
+        ArgumentNullException.ThrowIfNull(sourceFile);
+        return CheckSourceFileAndGetDiagnostics(sourceFile, SuggestionDiagnostics);
     }
 
     /// <summary>Queues a callback for execution when global diagnostics are requested.</summary>
