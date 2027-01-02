@@ -185,12 +185,17 @@ func RunTSCSCheckFuncOracle(program Program, c *Checker, normalizeRoot string) [
 	lines := []string{}
 	files := program.SourceFiles()
 	oracleCheckFuncEmitInt(&lines, "fileCount", len(files))
-	for index, file := range files {
-		prefix := fmt.Sprintf("file.%d", index)
+	checkedFileIndex := 0
+	for _, file := range files {
+		normalizedPath := oracleCheckFuncNormalize(file.FileName().AsString(), normalizeRoot)
+		if !oracleCheckFuncIsPrimaryFile(normalizedPath) {
+			continue
+		}
+		prefix := fmt.Sprintf("file.%d", checkedFileIndex)
 		oracleCheckFuncEmit(
 			&lines,
 			prefix+".path",
-			oracleCheckFuncNormalize(file.FileName().AsString(), normalizeRoot),
+			normalizedPath,
 		)
 		first := c.GetDiagnostics(ctx, file)
 		oracleCheckFuncEmitDiagnostics(&lines, prefix+".first", first, normalizeRoot)
@@ -211,6 +216,11 @@ func RunTSCSCheckFuncOracle(program Program, c *Checker, normalizeRoot string) [
 			functionIndex++
 		}
 		oracleCheckFuncEmitInt(&lines, prefix+".functionCount", functionIndex)
+		checkedFileIndex++
 	}
 	return lines
+}
+
+func oracleCheckFuncIsPrimaryFile(normalizedPath string) bool {
+	return strings.HasSuffix(strings.ToLower(normalizedPath), "/src/main.ts")
 }

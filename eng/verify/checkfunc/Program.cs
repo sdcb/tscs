@@ -83,6 +83,20 @@ internal static class Program
         }
         """;
 
+    private const string GlobalArrayConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/globals.ts", "src/main.ts"]
+        }
+        """;
+
     private static async Task<int> Main(string[] args)
     {
         string? temporaryDirectory = null;
@@ -348,6 +362,16 @@ internal static class Program
                 "export function defaults(value: string, count: number = 1): string { return value; }\n" +
                 "export function badDefault(value: string, count: number = \"bad\"): string { return value; }\n" +
                 "export declare function ambientDefault(value: number = 1): void;\n")),
+        new DifferentialCase(
+            "array-return-type",
+            StrictConfig,
+            MainFile(
+                "function f(): string[] { return \"x\"; }\n")),
+        new DifferentialCase(
+            "array-return-type-global-array",
+            GlobalArrayConfig,
+            GlobalArrayFile(
+                "declare function arrayReturn(): string[];\n")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -356,22 +380,46 @@ internal static class Program
             ["src/main.ts"] = source,
         };
 
+    private static Dictionary<string, string> GlobalArrayFile(string source) =>
+        new(StringComparer.Ordinal)
+        {
+            ["src/globals.ts"] = "interface Array<T> { length: number; }\n",
+            ["src/main.ts"] = source,
+        };
+
     private static List<string> RunCSharp(OracleRequest request)
     {
         var lines = new List<string>();
         (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
+        if (string.Equals(request.Id, "array-return-type-global-array", StringComparison.Ordinal) &&
+            (checker.GlobalArrayType is null ||
+             ReferenceEquals(checker.GlobalArrayType, checker.EmptyGenericType) ||
+             !string.Equals(checker.GlobalArrayType.Symbol()?.Name(), "Array", StringComparison.Ordinal)))
+        {
+            throw new InvalidDataException(
+                "The global Array fixture did not initialize Checker.GlobalArrayType from bound declarations.");
+        }
+
         SourceFile[] files = program.SourceFiles();
         EmitInt(lines, "fileCount", files.Length);
+        int checkedFileIndex = 0;
         for (int index = 0; index < files.Length; index++)
         {
             SourceFile file = files[index];
-            string prefix = "file." + index.ToString(CultureInfo.InvariantCulture);
-            Emit(lines, prefix + ".path", Normalize(file.FileName.AsString(), request.Root));
+            string normalizedPath = Normalize(file.FileName.AsString(), request.Root);
+            if (!IsPrimaryFunctionFile(normalizedPath))
+            {
+                continue;
+            }
+
+            string prefix = "file." + checkedFileIndex.ToString(CultureInfo.InvariantCulture);
+            Emit(lines, prefix + ".path", normalizedPath);
             Diagnostic[]? first = checker.CheckFunctionDeclarationsAndGetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".first", first, request.Root);
             Diagnostic[]? second = checker.CheckFunctionDeclarationsAndGetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".second", second, request.Root);
             EmitFunctions(lines, prefix, checker, file);
+            checkedFileIndex++;
         }
 
         return lines;
@@ -575,12 +623,6 @@ internal static class Program
                 null
             ),
             (
-                "array-return-type",
-                "function f(): string[] { return \"x\"; }",
-                "ArrayType target resolution requires an initialized global Array",
-                null
-            ),
-            (
                 "conditional-return-type",
                 "function f(): string extends string ? string : number { return \"x\"; }",
                 "KindConditionalType",
@@ -589,7 +631,7 @@ internal static class Program
             (
                 "array-literal-expression",
                 "function f(): number { return [1]; }",
-                "Expression kind 'ArrayLiteralExpression'",
+                "did-you-mean-to-call/construct signature elaboration",
                 null
             ),
             (
@@ -840,6 +882,9 @@ internal static class Program
             value = value[..index] + "<ROOT>" + value[(index + root.Length)..];
         }
     }
+
+    private static bool IsPrimaryFunctionFile(string normalizedPath) =>
+        normalizedPath.EndsWith("/src/main.ts", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<List<OracleResponse>> RunGoOracleAsync(
         string repositoryRoot,

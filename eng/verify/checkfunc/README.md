@@ -12,10 +12,15 @@ intersection annotations, parameter signatures, TS2322 mismatches, conditional
 return branches, strict and non-strict bare returns, code-path diagnostics,
 repeat-call stability, and UTF-8 byte ranges.
 
+The original array-return sample runs as a positive Go differential case, and
+a second fixture binds a minimal global `Array<T>` declaration before resolving
+a declared `string[]` return annotation. That fixture verifies that
+`Checker.GlobalArrayType` is initialized from Program declarations.
+
 C#-only boundary checks verify that parse diagnostics, unsupported function
 forms, unsupported parameters and type nodes, unsupported body statements and
-expressions, overloads, JSDoc, modifiers, and collision names fail explicitly
-and repeat the same failure.
+expressions, JSDoc, and unsupported library-dependent paths fail explicitly and
+repeat the same failure.
 
 Run from the repository root:
 
