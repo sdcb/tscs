@@ -4,9 +4,9 @@
 // isTypeAssignableToKind) and internal/checker/relater.go (fresh-literal
 // normalization and primitive branches of isTypeRelatedTo/isSimpleTypeRelatedTo).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports primitive kind predicates and unknown-like union
-// flag state (including anonymous empty-object constituents), and routes
-// assignability through the shared Checker/Relations pipeline.
+// Apache-2.0 modifications: ports primitive kind predicates and unknown-like union flag state
+// with structured empty-object membership (including anonymous empty-object constituents),
+// and routes assignability through the shared Checker/Relations pipeline.
 
 using System;
 using TypeScriptCS.Ast;
@@ -112,7 +112,9 @@ internal partial class Checker
         IsTypeAssignableToRelation(source, target);
 
     /// <summary>
-    /// Lazily marks a strict union with the upstream unknown-like computed bits.
+    /// Lazily marks a strict union containing undefined, null, and an empty anonymous object
+    /// with the upstream unknown-like flags. Structured member resolution is shared with the
+    /// checker relations slice, including upstream's any-function exclusion.
     /// </summary>
     internal bool IsUnknownLikeUnionType(Type type)
     {
@@ -125,10 +127,24 @@ internal partial class Checker
         {
             type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnionComputed;
             Type[] types = type.Types() ?? [];
+            bool hasEmptyObject = false;
             if (types.Length >= 3 &&
                 (types[0].Flags() & TypeFlags.Undefined) != 0 &&
-                (types[1].Flags() & TypeFlags.Null) != 0 &&
-                SomeType(type, IsEmptyAnonymousObjectType))
+                (types[1].Flags() & TypeFlags.Null) != 0)
+            {
+                for (int index = 0; index < types.Length; index++)
+                {
+                    Type constituent = types[index];
+                    if (!ReferenceEquals(constituent, AnyFunctionType) &&
+                        IsEmptyAnonymousObjectTypeForRelation(constituent))
+                    {
+                        hasEmptyObject = true;
+                        break;
+                    }
+                }
+            }
+
+            if (hasEmptyObject)
             {
                 type.ObjectFlagsValue |= ObjectFlags.IsUnknownLikeUnion;
             }

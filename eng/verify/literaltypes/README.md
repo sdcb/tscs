@@ -64,8 +64,22 @@ The primitive-check matrix independently compares `MaybeTypeOfKind`,
 `GetNonNullableType`, `GetNonNullableTypeIfNeeded`, `IsNullableType`, literal/comparison base
 mapping, definitely-falsy/truthy filtering, and base-constraint kind queries over primitive singletons, literal types,
 fresh/regular boolean literals, nullable unions, `typeof`'s eight-member union, and other
-primitive unions. It also checks the lazy `IsUnknownLikeUnionComputed` object-flag side effect
-of strict assignability.
+primitive unions.
+
+The unknown-like matrix compares strict and loose `IsUnknownLikeUnionType` state and
+assignability against Go's `isUnknownLikeUnionType` and `IsEmptyAnonymousObjectType`. It parses
+a real TypeScript corpus containing `undefined | null | {}` annotations, canonical reordering,
+duplicate reduction, extra string constituents, and non-matching unions. The object scene then
+constructs mainline type-literal, anonymous, signature, and index-signature shapes to verify the
+structured membership predicate: empty anonymous and type-literal objects match, unresolved lazy
+anonymous objects do not, non-empty properties and call/index signatures do not, and upstream's
+`anyFunctionType` exclusion is preserved. Raw unions verify the exact undefined-then-null
+constituent order, every union path checks the lazy computed and unknown-like object flags,
+member mutation checks cached results, and the strict assignability matrix checks the shared
+`relater.go` shortcut for primitive, object, signature-bearing, and function sources plus
+structured object-to-object relations. Because the minimal oracle parses without binder
+symbols, non-empty bound type-literal shapes are constructed through the shared AST symbol and
+checker type APIs in both C# and Go.
 
 The main expression oracle uses literal conditions without callable/Promise truthiness checks
 so the minimal checker harness does not require library-backed global object types. The

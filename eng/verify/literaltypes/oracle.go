@@ -171,12 +171,14 @@ func literalDescribeType(t *Type) string {
 		shape = "union:[" + strings.Join(parts, ",") + "]"
 	case typeKindIntersection:
 		shape = "intersection"
+	case typeKindObject:
+		shape = "object"
 	}
 	return fmt.Sprintf("kind=%d;flags=%d;objectFlags=%d;id=%d;shape=%s", t.kind, uint32(t.flags), uint32(t.objectFlags), t.id, shape)
 }
 
 type literalSceneEntry struct {
-	name string
+	name  string
 	type_ *Type
 }
 
@@ -238,6 +240,490 @@ func literalScene(c *Checker) []literalSceneEntry {
 	}
 }
 
+type unknownLikeCorpusNode struct {
+	name     string
+	typeNode *ast.Node
+}
+
+func parseUnknownLikeCorpus(source string) ([]unknownLikeCorpusNode, error) {
+	logicalFileName := "/oracle/unknownlikes.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("unknown-like corpus has %d parse diagnostic(s)", len(diagnostics))
+	}
+	if sourceFile.Statements == nil {
+		return nil, fmt.Errorf("unknown-like corpus has no statement list")
+	}
+	names := []string{
+		"empty",
+		"reordered",
+		"extra",
+		"duplicate",
+		"nullable",
+		"missingNull",
+		"emptyTypeOnly",
+	}
+	statements := sourceFile.Statements.Nodes
+	if len(statements) != len(names) {
+		return nil, fmt.Errorf("unknown-like corpus expected %d statements, got %d", len(names), len(statements))
+	}
+	result := make([]unknownLikeCorpusNode, len(names))
+	for index, name := range names {
+		statement := statements[index]
+		if statement.Kind != ast.KindVariableStatement {
+			return nil, fmt.Errorf("unknown-like corpus statement %d is not a variable statement", index)
+		}
+		declarationList := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
+		if declarationList.Declarations == nil || len(declarationList.Declarations.Nodes) != 1 {
+			return nil, fmt.Errorf("unknown-like corpus statement %d must have one declaration", index)
+		}
+		declaration := declarationList.Declarations.Nodes[0].AsVariableDeclaration()
+		if declaration.Type == nil {
+			return nil, fmt.Errorf("unknown-like corpus declaration %s has no type annotation", name)
+		}
+		result[index] = unknownLikeCorpusNode{name: name, typeNode: declaration.Type}
+	}
+	return result, nil
+}
+
+func initializeUnknownLikeOracle(c *Checker) {
+	c.emptyTypeLiteralType = c.newAnonymousType(
+		c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType),
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+	c.globalObjectType = c.anyType
+	c.globalStringType = c.anyType
+	c.globalNumberType = c.anyType
+	c.globalBooleanType = c.anyType
+	c.getGlobalESSymbolType = func() *Type { return c.anyType }
+	c.getGlobalBigIntType = func() *Type { return c.anyType }
+	c.emptyObjectType = c.anyType
+	c.anyFunctionType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.anyFunctionType.objectFlags |= ObjectFlagsNonInferrableType
+}
+
+func makeUnknownLikeObject(
+	c *Checker,
+	factory *ast.NodeFactory,
+	name string,
+	propertyType *Type,
+) *Type {
+	symbol := ast.NewSymbol()
+	symbol.SetFlags(ast.SymbolFlagsTypeLiteral)
+	symbol.SetName("unknownLike:" + name)
+	members := ast.NewSymbolTable()
+	declarations := make([]*ast.Node, 0, 1)
+	if propertyType != nil {
+		declaration := factory.NewPropertySignatureDeclaration(
+			nil,
+			factory.NewIdentifier("x"),
+			nil,
+			nil,
+			nil,
+		)
+		declarations = append(declarations, declaration)
+		property := ast.NewSymbol()
+		property.SetFlags(ast.SymbolFlagsProperty)
+		property.SetName("x")
+		property.SetDeclarations([]*ast.Node{declaration})
+		property.SetValueDeclaration(declaration)
+		c.valueSymbolLinks.Get(property).resolvedType = propertyType
+		members.Set("x", property)
+	}
+
+	typeLiteral := factory.NewTypeLiteralNode(factory.NewNodeList(declarations))
+	for _, declaration := range declarations {
+		declaration.Parent = typeLiteral
+	}
+	symbol.SetMembers(members, &c.symbolExtraArena)
+	symbol.SetDeclarations([]*ast.Node{typeLiteral})
+	symbol.SetValueDeclaration(typeLiteral)
+	return c.newObjectType(ObjectFlagsAnonymous, symbol)
+}
+
+func runUnknownLikeOracle(source string) ([]string, error) {
+	corpusNodes, err := parseUnknownLikeCorpus(source)
+	if err != nil {
+		return nil, err
+	}
+
+	lines := make([]string, 0, 900)
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+	modes := []struct {
+		name   string
+		strict bool
+	}{
+		{"strict", true},
+		{"loose", false},
+	}
+
+	for _, mode := range modes {
+		checker := &Checker{strictNullChecks: mode.strict, exactOptionalPropertyTypes: false}
+		initializeLiteralOracle(checker)
+		initializeUnknownLikeOracle(checker)
+		factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+
+		emptyTypeLiteral := checker.emptyTypeLiteralType
+		typedEmptyUnresolved := makeUnknownLikeObject(checker, factory, "typedEmptyUnresolved", nil)
+		nonEmptyProperty := makeUnknownLikeObject(checker, factory, "nonEmptyProperty", checker.stringType)
+		nonEmptyPropertyResolved := makeUnknownLikeObject(
+			checker, factory, "nonEmptyPropertyResolved", checker.stringType)
+		checker.resolveStructuredTypeMembers(nonEmptyPropertyResolved)
+		nonEmptyPropertyClone := makeUnknownLikeObject(
+			checker, factory, "nonEmptyPropertyClone", checker.stringType)
+		checker.resolveStructuredTypeMembers(nonEmptyPropertyClone)
+		nonEmptyNumberProperty := makeUnknownLikeObject(
+			checker, factory, "nonEmptyNumberProperty", checker.numberType)
+		checker.resolveStructuredTypeMembers(nonEmptyNumberProperty)
+		emptyAnonymous := checker.newAnonymousType(nil, nil, nil, nil, nil)
+		lazyAnonymous := checker.newObjectType(ObjectFlagsAnonymous, nil)
+		nonTypeLiteralEmpty := checker.newAnonymousType(
+			checker.newSymbol(ast.SymbolFlagsNone, "nonTypeLiteral"), nil, nil, nil, nil)
+		callSignature := checker.newSignature(
+			SignatureFlagsNone,
+			nil,
+			nil,
+			nil,
+			[]*ast.Symbol{},
+			checker.voidType,
+			nil,
+			0,
+		)
+		callSignatureOnly := checker.newAnonymousType(
+			nil, nil, []*Signature{callSignature}, nil, nil)
+		indexInfo := NewIndexInfo(checker.stringType, checker.numberType, false, nil)
+		indexSignatureOnly := checker.newAnonymousType(
+			nil, nil, nil, nil, []*IndexInfo{indexInfo})
+		anyFunction := checker.anyFunctionType
+		cacheObject := makeUnknownLikeObject(checker, factory, "cacheObject", checker.stringType)
+		stringOrNumber := checker.getUnionType([]*Type{checker.stringType, checker.numberType})
+
+		rawUnknownLike := checker.newUnionType(ObjectFlagsNone, []*Type{
+			checker.undefinedType, checker.nullType, emptyAnonymous,
+		})
+		rawWrongOrder := checker.newUnionType(ObjectFlagsNone, []*Type{
+			checker.nullType, checker.undefinedType, emptyAnonymous,
+		})
+		rawMissingNull := checker.newUnionType(ObjectFlagsNone, []*Type{
+			checker.undefinedType, checker.stringType, emptyAnonymous,
+		})
+		rawObjectFirst := checker.newUnionType(ObjectFlagsNone, []*Type{
+			emptyAnonymous, checker.undefinedType, checker.nullType,
+		})
+
+		unknownLike := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, emptyAnonymous,
+		})
+		unknownLikeReordered := checker.getUnionType([]*Type{
+			emptyAnonymous, checker.nullType, checker.undefinedType,
+		})
+		unknownLikeExtra := checker.getUnionType([]*Type{
+			checker.undefinedType,
+			checker.nullType,
+			checker.stringType,
+			emptyAnonymous,
+		})
+		unknownLikeTypedEmpty := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, typedEmptyUnresolved,
+		})
+		unknownLikeProperty := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, nonEmptyProperty,
+		})
+		unknownLikeResolvedProperty := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, nonEmptyPropertyResolved,
+		})
+		unknownLikeCallSignature := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, callSignatureOnly,
+		})
+		unknownLikeIndexSignature := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, indexSignatureOnly,
+		})
+		unknownLikeAnyFunction := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, anyFunction,
+		})
+		unknownLikeLazy := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, lazyAnonymous,
+		})
+		unknownLikeNonTypeLiteralEmpty := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, nonTypeLiteralEmpty,
+		})
+		cacheUnion := checker.getUnionType([]*Type{
+			checker.undefinedType, checker.nullType, cacheObject,
+		})
+
+		corpusTypes := make([]*Type, len(corpusNodes))
+		for index, node := range corpusNodes {
+			corpusTypes[index] = checker.getTypeFromTypeNode(node.typeNode)
+		}
+
+		type sceneEntry struct {
+			name  string
+			type_ *Type
+		}
+		scene := []sceneEntry{
+			{"any", checker.anyType},
+			{"unknown", checker.unknownType},
+			{"undefined", checker.undefinedType},
+			{"null", checker.nullType},
+			{"string", checker.stringType},
+			{"number", checker.numberType},
+			{"boolean", checker.booleanType},
+			{"emptyTypeLiteral", emptyTypeLiteral},
+			{"typedEmptyUnresolved", typedEmptyUnresolved},
+			{"nonEmptyProperty", nonEmptyProperty},
+			{"nonEmptyPropertyResolved", nonEmptyPropertyResolved},
+			{"nonEmptyPropertyClone", nonEmptyPropertyClone},
+			{"nonEmptyNumberProperty", nonEmptyNumberProperty},
+			{"emptyAnonymous", emptyAnonymous},
+			{"lazyAnonymous", lazyAnonymous},
+			{"nonTypeLiteralEmpty", nonTypeLiteralEmpty},
+			{"callSignatureOnly", callSignatureOnly},
+			{"indexSignatureOnly", indexSignatureOnly},
+			{"anyFunction", anyFunction},
+			{"cacheObject", cacheObject},
+			{"stringOrNumber", stringOrNumber},
+			{"rawUnknownLike", rawUnknownLike},
+			{"rawWrongOrder", rawWrongOrder},
+			{"rawMissingNull", rawMissingNull},
+			{"rawObjectFirst", rawObjectFirst},
+			{"unknownLike", unknownLike},
+			{"unknownLikeReordered", unknownLikeReordered},
+			{"unknownLikeExtra", unknownLikeExtra},
+			{"unknownLikeTypedEmpty", unknownLikeTypedEmpty},
+			{"unknownLikeProperty", unknownLikeProperty},
+			{"unknownLikeResolvedProperty", unknownLikeResolvedProperty},
+			{"unknownLikeCallSignature", unknownLikeCallSignature},
+			{"unknownLikeIndexSignature", unknownLikeIndexSignature},
+			{"unknownLikeAnyFunction", unknownLikeAnyFunction},
+			{"unknownLikeLazy", unknownLikeLazy},
+			{"unknownLikeNonTypeLiteralEmpty", unknownLikeNonTypeLiteralEmpty},
+			{"cacheUnion", cacheUnion},
+			{"corpus.empty", corpusTypes[0]},
+			{"corpus.reordered", corpusTypes[1]},
+			{"corpus.extra", corpusTypes[2]},
+			{"corpus.duplicate", corpusTypes[3]},
+			{"corpus.nullable", corpusTypes[4]},
+			{"corpus.missingNull", corpusTypes[5]},
+			{"corpus.emptyTypeOnly", corpusTypes[6]},
+		}
+		byName := make(map[string]*Type, len(scene))
+		for _, entry := range scene {
+			byName[entry.name] = entry.type_
+			emit("unknownLike."+mode.name+".type."+entry.name, literalDescribeType(entry.type_))
+		}
+
+		emptyCandidates := []string{
+			"emptyTypeLiteral",
+			"typedEmptyUnresolved",
+			"nonEmptyProperty",
+			"nonEmptyPropertyResolved",
+			"nonEmptyPropertyClone",
+			"nonEmptyNumberProperty",
+			"emptyAnonymous",
+			"lazyAnonymous",
+			"nonTypeLiteralEmpty",
+			"callSignatureOnly",
+			"indexSignatureOnly",
+			"cacheObject",
+		}
+		for _, name := range emptyCandidates {
+			emit(
+				"unknownLike."+mode.name+".empty."+name,
+				literalBool(checker.IsEmptyAnonymousObjectType(byName[name])),
+			)
+		}
+
+		nonUnionNames := []string{
+			"any",
+			"unknown",
+			"undefined",
+			"null",
+			"string",
+			"number",
+			"boolean",
+			"emptyTypeLiteral",
+			"typedEmptyUnresolved",
+			"nonEmptyProperty",
+			"nonEmptyPropertyResolved",
+			"nonEmptyPropertyClone",
+			"nonEmptyNumberProperty",
+			"emptyAnonymous",
+			"lazyAnonymous",
+			"nonTypeLiteralEmpty",
+			"callSignatureOnly",
+			"indexSignatureOnly",
+			"anyFunction",
+			"cacheObject",
+			"stringOrNumber",
+		}
+		for _, name := range nonUnionNames {
+			type_ := byName[name]
+			prefix := "unknownLike." + mode.name + ".nonunion." + name
+			emit(prefix+".result", literalBool(checker.isUnknownLikeUnionType(type_)))
+			emit(prefix+".flags", uint32(type_.objectFlags))
+		}
+
+		for index, node := range corpusNodes {
+			type_ := corpusTypes[index]
+			prefix := "unknownLike." + mode.name + ".corpus." + node.name
+			emit(prefix+".result", literalBool(checker.isUnknownLikeUnionType(type_)))
+			emit(prefix+".flags", uint32(type_.objectFlags))
+		}
+		emit(
+			"unknownLike."+mode.name+".corpus.reorderedSameAsEmpty",
+			literalBool(corpusTypes[0] == corpusTypes[1]),
+		)
+		emit(
+			"unknownLike."+mode.name+".corpus.duplicateSameAsEmpty",
+			literalBool(corpusTypes[0] == corpusTypes[3]),
+		)
+
+		unionNames := []string{
+			"rawUnknownLike",
+			"rawWrongOrder",
+			"rawMissingNull",
+			"rawObjectFirst",
+			"unknownLike",
+			"unknownLikeReordered",
+			"unknownLikeExtra",
+			"unknownLikeTypedEmpty",
+			"unknownLikeProperty",
+			"unknownLikeResolvedProperty",
+			"unknownLikeCallSignature",
+			"unknownLikeIndexSignature",
+			"unknownLikeAnyFunction",
+			"unknownLikeLazy",
+			"unknownLikeNonTypeLiteralEmpty",
+			"cacheUnion",
+		}
+		for _, name := range unionNames {
+			type_ := byName[name]
+			prefix := "unknownLike." + mode.name + ".union." + name
+			emit(prefix+".first", literalBool(checker.isUnknownLikeUnionType(type_)))
+			emit(prefix+".firstFlags", uint32(type_.objectFlags))
+			beforeSecond := checker.TypeCount
+			emit(prefix+".second", literalBool(checker.isUnknownLikeUnionType(type_)))
+			emit(prefix+".secondFlags", uint32(type_.objectFlags))
+			emit(prefix+".secondTypeDelta", checker.TypeCount-beforeSecond)
+		}
+
+		if mode.strict {
+			assignSources := []sceneEntry{
+				{"any", checker.anyType},
+				{"unknown", checker.unknownType},
+				{"undefined", checker.undefinedType},
+				{"null", checker.nullType},
+				{"string", checker.stringType},
+				{"number", checker.numberType},
+				{"boolean", checker.booleanType},
+				{"emptyTypeLiteral", emptyTypeLiteral},
+				{"emptyAnonymous", emptyAnonymous},
+				{"typedEmptyUnresolved", typedEmptyUnresolved},
+				{"nonEmptyProperty", nonEmptyProperty},
+				{"callSignatureOnly", callSignatureOnly},
+				{"indexSignatureOnly", indexSignatureOnly},
+				{"anyFunction", anyFunction},
+				{"lazyAnonymous", lazyAnonymous},
+				{"stringOrNumber", stringOrNumber},
+			}
+			assignTargets := []sceneEntry{
+				{"unknownLike", unknownLike},
+				{"unknownLikeExtra", unknownLikeExtra},
+				{"unknownLikeTypedEmpty", unknownLikeTypedEmpty},
+				{"unknownLikeNonTypeLiteralEmpty", unknownLikeNonTypeLiteralEmpty},
+				{"corpus.empty", corpusTypes[0]},
+				{"corpus.extra", corpusTypes[2]},
+			}
+			for _, target := range assignTargets {
+				for _, source := range assignSources {
+					emit(
+						"unknownLike.strict.assign."+target.name+"."+source.name,
+						literalBool(checker.isTypeAssignableTo(source.type_, target.type_)),
+					)
+				}
+			}
+
+			objectNames := []string{
+				"emptyTypeLiteral",
+				"emptyAnonymous",
+				"typedEmptyUnresolved",
+				"nonEmptyProperty",
+				"nonEmptyPropertyResolved",
+				"nonEmptyPropertyClone",
+				"nonEmptyNumberProperty",
+			}
+			for _, sourceName := range objectNames {
+				for _, targetName := range objectNames {
+					emit(
+						"unknownLike.strict.object."+sourceName+"."+targetName,
+						literalBool(checker.isTypeAssignableTo(
+							byName[sourceName],
+							byName[targetName],
+						)),
+					)
+				}
+			}
+		}
+
+		typedEmptySymbol := typedEmptyUnresolved.symbol
+		lateProperty := checker.newSymbol(ast.SymbolFlagsProperty, "late")
+		typedEmptyMembers := typedEmptySymbol.Members()
+		typedEmptyMembers.Set("late", lateProperty)
+		emit(
+			"unknownLike."+mode.name+".cache.typedEmptyMembers",
+			typedEmptyMembers.Len(),
+		)
+		emit(
+			"unknownLike."+mode.name+".cache.typedEmptyResult",
+			literalBool(checker.isUnknownLikeUnionType(unknownLikeTypedEmpty)),
+		)
+		emit(
+			"unknownLike."+mode.name+".cache.typedEmptyFlags",
+			uint32(unknownLikeTypedEmpty.objectFlags),
+		)
+
+		checker.resolveStructuredTypeMembers(nonEmptyProperty)
+		emit(
+			"unknownLike."+mode.name+".cache.propertyResult",
+			literalBool(checker.isUnknownLikeUnionType(unknownLikeProperty)),
+		)
+		emit(
+			"unknownLike."+mode.name+".cache.propertyFlags",
+			uint32(unknownLikeProperty.objectFlags),
+		)
+
+		cacheSymbol := cacheObject.symbol
+		cacheMembers := cacheSymbol.Members()
+		cacheMembers.Delete("x")
+		emit(
+			"unknownLike."+mode.name+".cache.cacheMembers",
+			cacheMembers.Len(),
+		)
+		emit(
+			"unknownLike."+mode.name+".cache.cacheResult",
+			literalBool(checker.isUnknownLikeUnionType(cacheUnion)),
+		)
+		emit(
+			"unknownLike."+mode.name+".cache.cacheFlags",
+			uint32(cacheUnion.objectFlags),
+		)
+
+		emit("unknownLike."+mode.name+".typeCount", checker.TypeCount)
+	}
+
+	return lines, nil
+}
+
 // RunLiteralTypesOracle evaluates expression, template, regular-expression, and
 // primitive-check observations against the locked upstream parser and checker.
 func RunLiteralTypesOracle(
@@ -249,6 +735,7 @@ func RunLiteralTypesOracle(
 	regexSource string,
 	regexDiagnosticCases []RegexDiagnosticCase,
 	boundarySource string,
+	unknownLikeSource string,
 ) ([]string, error) {
 	logicalFileName := "/oracle/literals.ts"
 	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
@@ -349,6 +836,11 @@ func RunLiteralTypesOracle(
 		emit("primitive."+mode.name+".constraint.string.esSymbolLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(stringConstraint, TypeFlagsESSymbolLike)))
 		emit("primitive."+mode.name+".constraint.string.stringLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(stringConstraint, TypeFlagsStringLike)))
 	}
+	unknownLikeLines, err := runUnknownLikeOracle(unknownLikeSource)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, unknownLikeLines...)
 
 	contextLines, err := runLiteralContextOracle(contextSource)
 	if err != nil {

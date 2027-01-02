@@ -333,11 +333,23 @@ internal static class Program
         "1 << -32;",
     ];
 
+    private static readonly string[] UnknownLikeSourceLines =
+    [
+        "let empty: undefined | null | {} = null;",
+        "let reordered: {} | null | undefined = null;",
+        "let extra: string | undefined | null | {} = null;",
+        "let duplicate: undefined | null | {} | {} = null;",
+        "let nullable: undefined | null = null;",
+        "let missingNull: undefined | {} = null;",
+        "let emptyTypeOnly: {} = null;",
+    ];
+
     private static string ExpressionSource => string.Join('\n', ExpressionSourceLines) + "\n";
     private static string ContextSource => string.Join('\n', ContextSourceLines) + "\n";
     private static string DiagnosticSource => string.Join('\n', DiagnosticSourceLines) + "\n";
     private static string TemplateContextSource => string.Join('\n', TemplateContextSourceLines) + "\n";
     private static string RegexSource => string.Join('\n', RegexSourceLines) + "\n";
+    private static string UnknownLikeSource => string.Join('\n', UnknownLikeSourceLines) + "\n";
 
     private static string BoundarySource
     {
@@ -369,7 +381,7 @@ internal static class Program
                 "comma/nullish diagnostics, shift-simplification suggestions, " +
                 "signed literals, conditional/typeof/non-null/update/binary " +
                 "results, the shared tuple/template cross-product boundary, non-nullable filtering, primitive kind checks, " +
-                "assignability, and type facts.");
+                "assignability, type facts, and unknown-like unions with parsed object constituents.");
             return 0;
         }
         catch (Exception exception)
@@ -468,6 +480,7 @@ internal static class Program
             BuildPrimitiveExpected(lines, modeName, strict);
         }
 
+        BuildUnknownLikeExpected(lines);
         BuildContextExpected(lines);
         BuildDiagnosticExpected(lines);
         BuildTemplateContextExpected(lines);
@@ -1272,12 +1285,485 @@ internal static class Program
         ];
     }
 
+    private static void BuildUnknownLikeExpected(List<string> lines)
+    {
+        (string Name, Node TypeNode)[] corpusNodes = ParseUnknownLikeCorpus();
+        (string Name, bool Strict)[] modes = [("strict", true), ("loose", false)];
+        foreach ((string modeName, bool strict) in modes)
+        {
+            Checker checker = CreateUnknownLikeChecker(strict);
+            var factory = new NodeFactory();
+            var arena = new SymbolExtraArena();
+
+            Type emptyTypeLiteral = checker.EmptyTypeLiteralType!;
+            Type typedEmptyUnresolved = MakeUnknownLikeObject(checker, factory, arena, "typedEmptyUnresolved", null);
+            Type nonEmptyProperty = MakeUnknownLikeObject(
+                checker, factory, arena, "nonEmptyProperty", checker.StringType!);
+            Type nonEmptyPropertyResolved = MakeUnknownLikeObject(
+                checker, factory, arena, "nonEmptyPropertyResolved", checker.StringType!);
+            _ = checker.ResolveStructuredTypeMembers(nonEmptyPropertyResolved);
+            Type nonEmptyPropertyClone = MakeUnknownLikeObject(
+                checker, factory, arena, "nonEmptyPropertyClone", checker.StringType!);
+            _ = checker.ResolveStructuredTypeMembers(nonEmptyPropertyClone);
+            Type nonEmptyNumberProperty = MakeUnknownLikeObject(
+                checker, factory, arena, "nonEmptyNumberProperty", checker.NumberType!);
+            _ = checker.ResolveStructuredTypeMembers(nonEmptyNumberProperty);
+            Type emptyAnonymous = checker.NewAnonymousType(null, null, null, null, null);
+            Type lazyAnonymous = checker.NewObjectType(ObjectFlags.Anonymous, null);
+            Type nonTypeLiteralEmpty = checker.NewAnonymousType(
+                checker.NewSymbolEx(SymbolFlags.None, "nonTypeLiteral", CheckFlags.None), null, null, null, null);
+            Signature callSignature = checker.NewSignature(
+                SignatureFlags.None,
+                null,
+                null,
+                null,
+                [],
+                checker.VoidType!,
+                null,
+                0);
+            Type callSignatureOnly = checker.NewAnonymousType(null, null, [callSignature], null, null);
+            IndexInfo indexInfo = IndexInfo.NewIndexInfo(
+                checker.StringType!, checker.NumberType!, isReadonly: false, declaration: null);
+            Type indexSignatureOnly = checker.NewAnonymousType(null, null, null, null, [indexInfo]);
+            Type anyFunction = checker.AnyFunctionType!;
+            Type cacheObject = MakeUnknownLikeObject(
+                checker, factory, arena, "cacheObject", checker.StringType!);
+            Type stringOrNumber = checker.GetUnionType([checker.StringType!, checker.NumberType!]);
+
+            Type rawUnknownLike = checker.NewUnionType(
+                ObjectFlags.None,
+                [checker.UndefinedType!, checker.NullType!, emptyAnonymous]);
+            Type rawWrongOrder = checker.NewUnionType(
+                ObjectFlags.None,
+                [checker.NullType!, checker.UndefinedType!, emptyAnonymous]);
+            Type rawMissingNull = checker.NewUnionType(
+                ObjectFlags.None,
+                [checker.UndefinedType!, checker.StringType!, emptyAnonymous]);
+            Type rawObjectFirst = checker.NewUnionType(
+                ObjectFlags.None,
+                [emptyAnonymous, checker.UndefinedType!, checker.NullType!]);
+
+            Type unknownLike = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, emptyAnonymous]);
+            Type unknownLikeReordered = checker.GetUnionType(
+                [emptyAnonymous, checker.NullType!, checker.UndefinedType!]);
+            Type unknownLikeExtra = checker.GetUnionType([
+                checker.UndefinedType!,
+                checker.NullType!,
+                checker.StringType!,
+                emptyAnonymous,
+            ]);
+            Type unknownLikeTypedEmpty = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, typedEmptyUnresolved]);
+            Type unknownLikeProperty = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, nonEmptyProperty]);
+            Type unknownLikeResolvedProperty = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, nonEmptyPropertyResolved]);
+            Type unknownLikeCallSignature = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, callSignatureOnly]);
+            Type unknownLikeIndexSignature = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, indexSignatureOnly]);
+            Type unknownLikeAnyFunction = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, anyFunction]);
+            Type unknownLikeLazy = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, lazyAnonymous]);
+            Type unknownLikeNonTypeLiteralEmpty = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, nonTypeLiteralEmpty]);
+            Type cacheUnion = checker.GetUnionType(
+                [checker.UndefinedType!, checker.NullType!, cacheObject]);
+
+            Type[] corpusTypes = new Type[corpusNodes.Length];
+            for (int index = 0; index < corpusNodes.Length; index++)
+            {
+                corpusTypes[index] = checker.GetTypeFromTypeNode(corpusNodes[index].TypeNode);
+            }
+
+            (string Name, Type Type)[] scene =
+            [
+                ("any", checker.AnyType!),
+                ("unknown", checker.UnknownType!),
+                ("undefined", checker.UndefinedType!),
+                ("null", checker.NullType!),
+                ("string", checker.StringType!),
+                ("number", checker.NumberType!),
+                ("boolean", checker.BooleanType!),
+                ("emptyTypeLiteral", emptyTypeLiteral),
+                ("typedEmptyUnresolved", typedEmptyUnresolved),
+                ("nonEmptyProperty", nonEmptyProperty),
+                ("nonEmptyPropertyResolved", nonEmptyPropertyResolved),
+                ("nonEmptyPropertyClone", nonEmptyPropertyClone),
+                ("nonEmptyNumberProperty", nonEmptyNumberProperty),
+                ("emptyAnonymous", emptyAnonymous),
+                ("lazyAnonymous", lazyAnonymous),
+                ("nonTypeLiteralEmpty", nonTypeLiteralEmpty),
+                ("callSignatureOnly", callSignatureOnly),
+                ("indexSignatureOnly", indexSignatureOnly),
+                ("anyFunction", anyFunction),
+                ("cacheObject", cacheObject),
+                ("stringOrNumber", stringOrNumber),
+                ("rawUnknownLike", rawUnknownLike),
+                ("rawWrongOrder", rawWrongOrder),
+                ("rawMissingNull", rawMissingNull),
+                ("rawObjectFirst", rawObjectFirst),
+                ("unknownLike", unknownLike),
+                ("unknownLikeReordered", unknownLikeReordered),
+                ("unknownLikeExtra", unknownLikeExtra),
+                ("unknownLikeTypedEmpty", unknownLikeTypedEmpty),
+                ("unknownLikeProperty", unknownLikeProperty),
+                ("unknownLikeResolvedProperty", unknownLikeResolvedProperty),
+                ("unknownLikeCallSignature", unknownLikeCallSignature),
+                ("unknownLikeIndexSignature", unknownLikeIndexSignature),
+                ("unknownLikeAnyFunction", unknownLikeAnyFunction),
+                ("unknownLikeLazy", unknownLikeLazy),
+                ("unknownLikeNonTypeLiteralEmpty", unknownLikeNonTypeLiteralEmpty),
+                ("cacheUnion", cacheUnion),
+                ("corpus.empty", corpusTypes[0]),
+                ("corpus.reordered", corpusTypes[1]),
+                ("corpus.extra", corpusTypes[2]),
+                ("corpus.duplicate", corpusTypes[3]),
+                ("corpus.nullable", corpusTypes[4]),
+                ("corpus.missingNull", corpusTypes[5]),
+                ("corpus.emptyTypeOnly", corpusTypes[6]),
+            ];
+            Dictionary<string, Type> sceneByName = scene.ToDictionary(
+                entry => entry.Name,
+                entry => entry.Type,
+                StringComparer.Ordinal);
+
+            foreach ((string name, Type type) in scene)
+            {
+                lines.Add($"unknownLike.{modeName}.type.{name}\t{DescribeType(type)}");
+            }
+
+            string[] emptyCandidates =
+            [
+                "emptyTypeLiteral",
+                "typedEmptyUnresolved",
+                "nonEmptyProperty",
+                "nonEmptyPropertyResolved",
+                "nonEmptyPropertyClone",
+                "nonEmptyNumberProperty",
+                "emptyAnonymous",
+                "lazyAnonymous",
+                "nonTypeLiteralEmpty",
+                "callSignatureOnly",
+                "indexSignatureOnly",
+                "cacheObject",
+            ];
+            foreach (string name in emptyCandidates)
+            {
+                lines.Add(
+                    $"unknownLike.{modeName}.empty.{name}\t" +
+                    FormatBool(checker.IsEmptyAnonymousObjectTypeForRelation(sceneByName[name])));
+            }
+
+            string[] nonUnionNames =
+            [
+                "any",
+                "unknown",
+                "undefined",
+                "null",
+                "string",
+                "number",
+                "boolean",
+                "emptyTypeLiteral",
+                "typedEmptyUnresolved",
+                "nonEmptyProperty",
+                "nonEmptyPropertyResolved",
+                "nonEmptyPropertyClone",
+                "nonEmptyNumberProperty",
+                "emptyAnonymous",
+                "lazyAnonymous",
+                "nonTypeLiteralEmpty",
+                "callSignatureOnly",
+                "indexSignatureOnly",
+                "anyFunction",
+                "cacheObject",
+                "stringOrNumber",
+            ];
+            foreach (string name in nonUnionNames)
+            {
+                Type type = sceneByName[name];
+                lines.Add(
+                    $"unknownLike.{modeName}.nonunion.{name}.result\t" +
+                    FormatBool(checker.IsUnknownLikeUnionType(type)));
+                lines.Add(
+                    $"unknownLike.{modeName}.nonunion.{name}.flags\t" +
+                    ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            for (int index = 0; index < corpusNodes.Length; index++)
+            {
+                Type type = corpusTypes[index];
+                string name = corpusNodes[index].Name;
+                lines.Add(
+                    $"unknownLike.{modeName}.corpus.{name}.result\t" +
+                    FormatBool(checker.IsUnknownLikeUnionType(type)));
+                lines.Add(
+                    $"unknownLike.{modeName}.corpus.{name}.flags\t" +
+                    ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            lines.Add(
+                $"unknownLike.{modeName}.corpus.reorderedSameAsEmpty\t" +
+                FormatBool(ReferenceEquals(corpusTypes[0], corpusTypes[1])));
+            lines.Add(
+                $"unknownLike.{modeName}.corpus.duplicateSameAsEmpty\t" +
+                FormatBool(ReferenceEquals(corpusTypes[0], corpusTypes[3])));
+
+            string[] unionNames =
+            [
+                "rawUnknownLike",
+                "rawWrongOrder",
+                "rawMissingNull",
+                "rawObjectFirst",
+                "unknownLike",
+                "unknownLikeReordered",
+                "unknownLikeExtra",
+                "unknownLikeTypedEmpty",
+                "unknownLikeProperty",
+                "unknownLikeResolvedProperty",
+                "unknownLikeCallSignature",
+                "unknownLikeIndexSignature",
+                "unknownLikeAnyFunction",
+                "unknownLikeLazy",
+                "unknownLikeNonTypeLiteralEmpty",
+                "cacheUnion",
+            ];
+            foreach (string name in unionNames)
+            {
+                Type type = sceneByName[name];
+                string prefix = $"unknownLike.{modeName}.union.{name}";
+                lines.Add($"{prefix}.first\t{FormatBool(checker.IsUnknownLikeUnionType(type))}");
+                lines.Add($"{prefix}.firstFlags\t{((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture)}");
+                uint beforeSecond = checker.TypeCount;
+                lines.Add($"{prefix}.second\t{FormatBool(checker.IsUnknownLikeUnionType(type))}");
+                lines.Add($"{prefix}.secondFlags\t{((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture)}");
+                lines.Add($"{prefix}.secondTypeDelta\t{(checker.TypeCount - beforeSecond).ToString(CultureInfo.InvariantCulture)}");
+            }
+
+            if (strict)
+            {
+                (string Name, Type Type)[] assignSources =
+                [
+                    ("any", checker.AnyType!),
+                    ("unknown", checker.UnknownType!),
+                    ("undefined", checker.UndefinedType!),
+                    ("null", checker.NullType!),
+                    ("string", checker.StringType!),
+                    ("number", checker.NumberType!),
+                    ("boolean", checker.BooleanType!),
+                    ("emptyTypeLiteral", emptyTypeLiteral),
+                    ("emptyAnonymous", emptyAnonymous),
+                    ("typedEmptyUnresolved", typedEmptyUnresolved),
+                    ("nonEmptyProperty", nonEmptyProperty),
+                    ("callSignatureOnly", callSignatureOnly),
+                    ("indexSignatureOnly", indexSignatureOnly),
+                    ("anyFunction", anyFunction),
+                    ("lazyAnonymous", lazyAnonymous),
+                    ("stringOrNumber", stringOrNumber),
+                ];
+                (string Name, Type Type)[] assignTargets =
+                [
+                    ("unknownLike", unknownLike),
+                    ("unknownLikeExtra", unknownLikeExtra),
+                    ("unknownLikeTypedEmpty", unknownLikeTypedEmpty),
+                    ("unknownLikeNonTypeLiteralEmpty", unknownLikeNonTypeLiteralEmpty),
+                    ("corpus.empty", corpusTypes[0]),
+                    ("corpus.extra", corpusTypes[2]),
+                ];
+                foreach ((string targetName, Type target) in assignTargets)
+                {
+                    foreach ((string sourceName, Type source) in assignSources)
+                    {
+                        lines.Add(
+                            $"unknownLike.strict.assign.{targetName}.{sourceName}\t" +
+                            FormatBool(checker.IsTypeAssignableTo(source, target)));
+                    }
+                }
+
+                string[] objectNames =
+                [
+                    "emptyTypeLiteral",
+                    "emptyAnonymous",
+                    "typedEmptyUnresolved",
+                    "nonEmptyProperty",
+                    "nonEmptyPropertyResolved",
+                    "nonEmptyPropertyClone",
+                    "nonEmptyNumberProperty",
+                ];
+                foreach (string sourceName in objectNames)
+                {
+                    foreach (string targetName in objectNames)
+                    {
+                        lines.Add(
+                            $"unknownLike.strict.object.{sourceName}.{targetName}\t" +
+                            FormatBool(checker.IsTypeAssignableTo(
+                                sceneByName[sourceName],
+                                sceneByName[targetName])));
+                    }
+                }
+            }
+
+            Symbol typedEmptySymbol = typedEmptyUnresolved.SymbolValue!;
+            Symbol lateProperty = checker.NewSymbolEx(SymbolFlags.Property, "late", CheckFlags.None);
+            SymbolTable typedEmptyMembers = typedEmptySymbol.Members()
+                ?? throw new InvalidDataException("Typed empty symbol has no member table.");
+            typedEmptyMembers.Set("late", lateProperty);
+            lines.Add(
+                $"unknownLike.{modeName}.cache.typedEmptyMembers\t" +
+                typedEmptyMembers.Len().ToString(CultureInfo.InvariantCulture));
+            lines.Add(
+                $"unknownLike.{modeName}.cache.typedEmptyResult\t" +
+                FormatBool(checker.IsUnknownLikeUnionType(unknownLikeTypedEmpty)));
+            lines.Add(
+                $"unknownLike.{modeName}.cache.typedEmptyFlags\t" +
+                ((uint)unknownLikeTypedEmpty.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+
+            _ = checker.ResolveStructuredTypeMembers(nonEmptyProperty);
+            lines.Add(
+                $"unknownLike.{modeName}.cache.propertyResult\t" +
+                FormatBool(checker.IsUnknownLikeUnionType(unknownLikeProperty)));
+            lines.Add(
+                $"unknownLike.{modeName}.cache.propertyFlags\t" +
+                ((uint)unknownLikeProperty.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+
+            Symbol cacheSymbol = cacheObject.SymbolValue!;
+            SymbolTable cacheMembers = cacheSymbol.Members()
+                ?? throw new InvalidDataException("Cached object symbol has no member table.");
+            cacheMembers.Delete("x");
+            lines.Add(
+                $"unknownLike.{modeName}.cache.cacheMembers\t" +
+                cacheMembers.Len().ToString(CultureInfo.InvariantCulture));
+            lines.Add(
+                $"unknownLike.{modeName}.cache.cacheResult\t" +
+                FormatBool(checker.IsUnknownLikeUnionType(cacheUnion)));
+            lines.Add(
+                $"unknownLike.{modeName}.cache.cacheFlags\t" +
+                ((uint)cacheUnion.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+
+            lines.Add(
+                $"unknownLike.{modeName}.typeCount\t" +
+                checker.TypeCount.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static Checker CreateUnknownLikeChecker(bool strict)
+    {
+        Checker checker = CreateChecker(strict);
+        _ = checker.EnsureEmptyTypeLiteralType();
+        checker.GlobalObjectType = checker.AnyType!;
+        checker.GlobalStringType = checker.AnyType!;
+        checker.GlobalNumberType = checker.AnyType!;
+        checker.GlobalBigIntType = checker.AnyType!;
+        checker.GlobalBooleanType = checker.AnyType!;
+        checker.GlobalESSymbolType = checker.AnyType!;
+        checker.EmptyObjectType = checker.AnyType!;
+        Type anyFunction = checker.NewAnonymousType(null, null, null, null, null);
+        anyFunction.ObjectFlagsValue |= ObjectFlags.NonInferrableType;
+        checker.AnyFunctionType = anyFunction;
+        return checker;
+    }
+
+    private static Type MakeUnknownLikeObject(
+        Checker checker,
+        NodeFactory factory,
+        SymbolExtraArena arena,
+        string name,
+        Type? propertyType)
+    {
+        Symbol container = Symbol.NewSymbol();
+        container.SetFlags(SymbolFlags.TypeLiteral);
+        container.SetName("unknownLike:" + name);
+        SymbolTable members = SymbolTable.NewSymbolTable();
+        var declarations = new List<Node>(propertyType is null ? 0 : 1);
+        if (propertyType is not null)
+        {
+            Node declaration = factory.NewPropertySignatureDeclaration(
+                null,
+                factory.NewIdentifier("x"),
+                null,
+                null,
+                null);
+            declarations.Add(declaration);
+            Symbol property = Symbol.NewSymbol();
+            property.SetFlags(SymbolFlags.Property);
+            property.SetName("x");
+            property.SetDeclarations([declaration]);
+            property.SetValueDeclaration(declaration);
+            checker.ValueSymbolLinks.Get(property).ResolvedType = propertyType;
+            members.Set("x", property);
+        }
+
+        Node[] declarationArray = declarations.ToArray();
+        Node typeLiteral = factory.NewTypeLiteralNode(factory.NewNodeList(declarationArray));
+        for (int index = 0; index < declarationArray.Length; index++)
+        {
+            declarationArray[index].Parent = typeLiteral;
+        }
+
+        container.SetMembers(members, arena);
+        container.SetDeclarations([typeLiteral]);
+        container.SetValueDeclaration(typeLiteral);
+        return checker.NewObjectType(ObjectFlags.Anonymous, container);
+    }
+
+    private static (string Name, Node TypeNode)[] ParseUnknownLikeCorpus()
+    {
+        string[] names =
+        [
+            "empty",
+            "reordered",
+            "extra",
+            "duplicate",
+            "nullable",
+            "missingNull",
+            "emptyTypeOnly",
+        ];
+        SourceFile sourceFile = Parser.ParseSourceFile(default, UnknownLikeSource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Unknown-like corpus produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        Node[] statements = sourceFile.Statements?.Nodes
+            ?? throw new InvalidDataException("Parsed unknown-like corpus has no statement list.");
+        if (statements.Length != names.Length)
+        {
+            throw new InvalidDataException(
+                $"Expected {names.Length} unknown-like statements, parsed {statements.Length}.");
+        }
+
+        var result = new (string Name, Node TypeNode)[names.Length];
+        for (int index = 0; index < names.Length; index++)
+        {
+            VariableStatement statement = statements[index] as VariableStatement
+                ?? throw new InvalidDataException("Expected an unknown-like variable statement.");
+            VariableDeclarationList declarationList = statement.DeclarationList as VariableDeclarationList
+                ?? throw new InvalidDataException("Unknown-like variable statement has no declaration list.");
+            Node[] declarations = declarationList.Declarations?.Nodes
+                ?? throw new InvalidDataException("Unknown-like declaration list is empty.");
+            if (declarations.Length != 1 || declarations[0] is not VariableDeclaration declaration)
+            {
+                throw new InvalidDataException("Expected one unknown-like variable declaration.");
+            }
+
+            Node typeNode = declaration.Type
+                ?? throw new InvalidDataException("Unknown-like declaration has no type annotation.");
+            result[index] = (names[index], typeNode);
+        }
+
+        return result;
+    }
+
     private static string DescribeType(Type type)
     {
         string shape = type.Kind() switch
         {
             TypeKind.Intrinsic => "intrinsic:" + type.AsIntrinsicType().IntrinsicName(),
             TypeKind.Literal => DescribeLiteral(type),
+            TypeKind.Object => "object",
             TypeKind.Union => DescribeUnion(type),
             TypeKind.Intersection => "intersection",
             _ => "other",
@@ -1408,6 +1894,7 @@ internal static class Program
                             target = (int)item.Target,
                         }),
                     boundarySource = BoundarySource,
+                    unknownLikeSource = UnknownLikeSource,
                 }));
             return output.Replace("\r\n", "\n", StringComparison.Ordinal)
                 .TrimEnd('\n')
@@ -1447,6 +1934,7 @@ internal static class Program
             RegexSource            string                       `json:"regexSource"`
             RegexDiagnosticCases   []checker.RegexDiagnosticCase `json:"regexDiagnosticCases"`
             BoundarySource         string                       `json:"boundarySource"`
+            UnknownLikeSource      string                       `json:"unknownLikeSource"`
         }
 
         func main() {
@@ -1464,6 +1952,7 @@ internal static class Program
                 input.RegexSource,
                 input.RegexDiagnosticCases,
                 input.BoundarySource,
+                input.UnknownLikeSource,
             )
             if err != nil {
                 fmt.Fprintln(os.Stderr, err)
