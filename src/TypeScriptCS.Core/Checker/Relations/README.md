@@ -19,7 +19,10 @@ The class, interface, and generic-object comparison slice adds:
 - deferred type-reference argument resolution and single-base normalization for
   non-augmenting class or interface references,
 - constrained type-parameter relation paths and normalized generic relation
-  cache keys, including constrained and unconstrained parameters.
+  cache keys, including constrained and unconstrained parameters,
+- cycle-safe relation preflight by exact checker type identity, without a depth
+  threshold, while recursive comparisons still use the upstream relation cache
+  and active-stack maybe-key mechanism.
 
 Object-bearing intersections, discriminated-union object fallback, mapped and
 reverse-mapped object relations, protected override checks, variadic tuple rest
@@ -29,6 +32,6 @@ boundaries. Call and construct signature comparison remains in
 `Checker.SignatureComparisons.cs` and `Relater.Signatures.cs`; diagnostic
 elaboration remains in `RelationElaboration.cs` and the diagnostics slice.
 
-`eng/verify/checkstructrel` differentially evaluates 751 observations against
+`eng/verify/checkstructrel` differentially evaluates 755 observations against
 the read-only Go checker, and `eng/oracle/check-smoke` exercises the integration
 through `SourceChecker`.

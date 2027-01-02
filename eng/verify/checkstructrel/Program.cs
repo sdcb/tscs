@@ -283,6 +283,25 @@ internal static class Program
         Type boxUnconstrainedB = checker.CreateTypeReference(boxTarget, [unconstrainedB]);
         Type wrapperConstrainedNamed = checker.CreateTypeReference(wrapper, [constrainedNamed]);
 
+        Type cycleBox = MakeInterface(
+            "CycleBox",
+            [new("value", null!)],
+            [new("T")]);
+        Type cycleBoxParameter = cycleBox.AsInterfaceType()!.TypeParameters()![0];
+        SetSinglePropertyType(checker, cycleBox.SymbolValue!, cycleBoxParameter);
+        Type cycleTwin = MakeInterface(
+            "CycleTwin",
+            [new("value", null!)],
+            [new("T")]);
+        Type cycleTwinParameter = cycleTwin.AsInterfaceType()!.TypeParameters()![0];
+        SetSinglePropertyType(checker, cycleTwin.SymbolValue!, cycleTwinParameter);
+        Type cycleA = checker.CreateTypeReference(cycleBox, [unknown]);
+        Type cycleB = checker.CreateTypeReference(cycleTwin, [never]);
+        Type cycleUnionA = checker.GetUnionType([cycleA, number]);
+        Type cycleUnionB = checker.GetUnionType([cycleB, number]);
+        cycleA.AsTypeReference()!.ResolvedTypeArguments![0] = cycleUnionA;
+        cycleB.AsTypeReference()!.ResolvedTypeArguments![0] = cycleUnionB;
+
         void Relate(string key, Type source, Type target)
         {
             Emit(key + ".assignable", checker.IsTypeAssignableToRelation(source, target));
@@ -370,6 +389,10 @@ internal static class Program
         Relate("genericKey.crossConstraintPair", boxConstrainedNamed, boxUnconstrained);
         Relate("genericKey.wrapperToBox", wrapperConstrainedNamed, boxConstrainedNamed);
         Relate("genericKey.boxToWrapper", boxConstrainedNamed, wrapperConstrainedNamed);
+        Emit("recursive.cycleSelfAssignable", checker.IsTypeAssignableToRelation(cycleA, cycleA));
+        Emit("recursive.cycleShapeIdentity", checker.IsTypeIdenticalTo(cycleA, cycleB));
+        Emit("recursive.cycleShapeIdentityReverse", checker.IsTypeIdenticalTo(cycleB, cycleA));
+        Emit("recursive.cycleIdentityCache", checker.IdentityRelation.Size());
 
         Relate("repeat.boxNumberToBoxUnknown", boxNumber, boxUnknown);
         Relate("repeat.privateAToPrivateB", privateA, privateB);

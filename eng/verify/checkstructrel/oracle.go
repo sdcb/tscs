@@ -491,6 +491,19 @@ func RunCheckStructRelOracle() []string {
 	boxUnconstrained := c.createTypeReference(boxTarget, []*Type{unconstrained})
 	boxUnconstrainedB := c.createTypeReference(boxTarget, []*Type{unconstrainedB})
 	wrapperConstrainedNamed := c.createTypeReference(wrapper, []*Type{constrainedNamed})
+
+	cycleBox := makeInterface("CycleBox", []checkStructRelPropertySpec{{name: "value"}}, checkStructRelTypeParameterSpec{name: "T"})
+	cycleBoxParameter := cycleBox.AsInterfaceType().TypeParameters()[0]
+	checkStructRelSetSinglePropertyType(c, cycleBox.Symbol(), cycleBoxParameter)
+	cycleTwin := makeInterface("CycleTwin", []checkStructRelPropertySpec{{name: "value"}}, checkStructRelTypeParameterSpec{name: "T"})
+	cycleTwinParameter := cycleTwin.AsInterfaceType().TypeParameters()[0]
+	checkStructRelSetSinglePropertyType(c, cycleTwin.Symbol(), cycleTwinParameter)
+	cycleA := c.createTypeReference(cycleBox, []*Type{unknownType})
+	cycleB := c.createTypeReference(cycleTwin, []*Type{neverType})
+	cycleUnionA := c.getUnionType([]*Type{cycleA, numberType})
+	cycleUnionB := c.getUnionType([]*Type{cycleB, numberType})
+	cycleA.AsTypeReference().resolvedTypeArguments[0] = cycleUnionA
+	cycleB.AsTypeReference().resolvedTypeArguments[0] = cycleUnionB
 	c.markerSuperType = c.newTypeParameter(nil)
 	c.markerSubType = c.newTypeParameter(nil)
 	c.markerSubType.AsTypeParameter().constraint = c.markerSuperType
@@ -582,6 +595,10 @@ func RunCheckStructRelOracle() []string {
 	relate("genericKey.crossConstraintPair", boxConstrainedNamed, boxUnconstrained)
 	relate("genericKey.wrapperToBox", wrapperConstrainedNamed, boxConstrainedNamed)
 	relate("genericKey.boxToWrapper", boxConstrainedNamed, wrapperConstrainedNamed)
+	emit("recursive.cycleSelfAssignable", c.isTypeAssignableTo(cycleA, cycleA))
+	emit("recursive.cycleShapeIdentity", c.isTypeIdenticalTo(cycleA, cycleB))
+	emit("recursive.cycleShapeIdentityReverse", c.isTypeIdenticalTo(cycleB, cycleA))
+	emit("recursive.cycleIdentityCache", c.identityRelation.size())
 
 	relate("repeat.boxNumberToBoxUnknown", boxNumber, boxUnknown)
 	relate("repeat.privateAToPrivateB", privateA, privateB)

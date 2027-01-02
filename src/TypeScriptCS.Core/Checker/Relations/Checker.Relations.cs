@@ -105,8 +105,7 @@ internal partial class Checker
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(relation);
-        RequireSupportedRelationType(source);
-        RequireSupportedRelationType(target);
+        RequireSupportedRelationTypes(source, target);
 
         if (IsFreshLiteralType(source))
         {
@@ -493,7 +492,31 @@ internal partial class Checker
         return parent is null ? null : GetMergedSymbol(GetLateBoundSymbol(parent));
     }
 
-    private void RequireSupportedRelationType(Type type)
+    /// <summary>
+    /// Preflights both relation operands without assuming their type-reference
+    /// argument graph is acyclic. Exact checker type identity breaks cycles while
+    /// the actual comparison still flows through the Go-style recursive relation
+    /// cache and active-stack checks in <see cref="Relater"/>.
+    /// </summary>
+    private void RequireSupportedRelationTypes(Type source, Type target)
+    {
+        var visited = new HashSet<Type>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<Type>();
+        pending.Push(target);
+        pending.Push(source);
+        while (pending.Count != 0)
+        {
+            Type type = pending.Pop();
+            if (!visited.Add(type))
+            {
+                continue;
+            }
+
+            RequireSupportedRelationType(type, pending);
+        }
+    }
+
+    private void RequireSupportedRelationType(Type type, Stack<Type> pending)
     {
         TypeFlags unsupported = type.Flags() & UnsupportedRelationFlags;
         if (unsupported != 0)
@@ -512,15 +535,15 @@ internal partial class Checker
 
         if ((type.Flags() & TypeFlags.Object) != 0)
         {
-            RequireSupportedObjectRelationType(type);
+            RequireSupportedObjectRelationType(type, pending);
         }
 
         if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
         {
             Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
+            for (int index = types.Length - 1; index >= 0; index--)
             {
-                RequireSupportedRelationType(types[index]);
+                pending.Push(types[index]);
             }
 
             if ((type.Flags() & TypeFlags.Intersection) != 0)
@@ -536,7 +559,7 @@ internal partial class Checker
         }
     }
 
-    private void RequireSupportedObjectRelationType(Type type)
+    private void RequireSupportedObjectRelationType(Type type, Stack<Type> pending)
     {
         ObjectFlags objectFlags = type.ObjectFlags();
         if ((objectFlags & ObjectFlags.Anonymous) != 0)
@@ -573,9 +596,9 @@ internal partial class Checker
             Type[]? typeArguments = GetTypeArgumentsForRelation(type);
             if (typeArguments is not null)
             {
-                for (int index = 0; index < typeArguments.Length; index++)
+                for (int index = typeArguments.Length - 1; index >= 0; index--)
                 {
-                    RequireSupportedRelationType(typeArguments[index]);
+                    pending.Push(typeArguments[index]);
                 }
             }
 
@@ -610,9 +633,9 @@ internal partial class Checker
             Type[]? typeArguments = GetTypeArgumentsForRelation(type);
             if (typeArguments is not null)
             {
-                for (int index = 0; index < typeArguments.Length; index++)
+                for (int index = typeArguments.Length - 1; index >= 0; index--)
                 {
-                    RequireSupportedRelationType(typeArguments[index]);
+                    pending.Push(typeArguments[index]);
                 }
             }
 

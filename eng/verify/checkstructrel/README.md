@@ -15,7 +15,10 @@ overlay. For every source/target pair it compares assignability, subtyping,
 strict subtyping, identity, and comparability, and records relation cache sizes
 after each pair. Explicit, implicit, independent, constrained, nested, and class
 generic-object shapes are included, together with deferred-reference resolution,
-single-base normalization, and constrained generic relation cache keys.
+single-base normalization, cyclic generic type-argument graphs, and constrained
+generic relation cache keys. The cyclic regression requires the support preflight
+to terminate by checker type identity and the real identity relation to resolve
+through the Go-derived recursive relation cache.
 
 Run from the repository root:
 
