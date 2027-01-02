@@ -236,6 +236,11 @@ internal static class Program
             "const value = { get child() { return { a: 1 }; } };",
             0,
             Deferred: true),
+        new(
+            "members.methodGenericReturn",
+            "const value = { identity<T>(input: T): T { return input; } };",
+            0,
+            Deferred: true),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -256,7 +261,7 @@ internal static class Program
                 "initialization, nested literals, const contexts, computed names and index infos, " +
                 "spread composition and overrides, contextual typing, fresh-to-regular identity, " +
                 "non-const type assertions, grammar diagnostics with UTF-8 ranges, and " +
-                "excess-property relation outcomes; " +
+                "excess-property relation outcomes, including generic method return narrowing; " +
                 $"critical C# semantics and {programScenes.ToString(CultureInfo.InvariantCulture)} " +
                 "real-Program scene outcomes are asserted directly; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths fail explicitly.");
@@ -976,6 +981,24 @@ internal static class Program
                     "inferred getter return widens a returned object literal");
                 break;
             }
+
+            case "members.methodGenericReturn":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "generic object method has one property and no diagnostics");
+                Signature signature = SingleCall(checker, Property(properties, "identity"));
+                CheckerType[]? typeParameters = signature.TypeParameters();
+                Symbol[] parameters = signature.Parameters() ?? [];
+                Require(typeParameters is { Length: 1 } && parameters.Length == 1,
+                    "generic object method preserves one type parameter and one value parameter");
+                CheckerType inputType = checker.GetTypeOfSymbol(parameters[0]);
+                CheckerType returnType = checker.GetReturnTypeOfSignature(signature);
+                Require((inputType.Flags() & TypeFlags.TypeParameter) != 0 &&
+                        ReferenceEquals(inputType, typeParameters![0]) &&
+                        ReferenceEquals(returnType, typeParameters[0]),
+                    "generic object method narrows the returned input through its declared type parameter");
+                break;
+            }
         }
     }
 
@@ -1032,6 +1055,14 @@ internal static class Program
                 }
             }
         }
+
+        // Upstream materializes three type-parameter constraint sentinels in
+        // NewChecker. Materialize the function-expression resolving/circular
+        // sentinels on a synthetic type parameter so generic method checking uses
+        // the same allocation sequence as the Go oracle's three sentinels.
+        CheckerType constraintSentinel = checker.NewTypeParameter(null);
+        constraintSentinel.AsTypeParameter().ResolvedDefaultType = constraintSentinel;
+        _ = checker.GetFunctionExpressionDefaultFromTypeParameter(constraintSentinel);
 
         return checker;
     }
@@ -1187,8 +1218,6 @@ internal static class Program
         [
             ("const value = { m(flag: boolean): number { while (flag) { return 1; } return 0; } };",
                 "Return statements nested in control-flow"),
-            ("const value = { identity<T>(input: T): T { return input; } };",
-                "Constraint substitution for narrowing generic"),
         ];
 
         foreach ((string source, string expectedToken) in cases)

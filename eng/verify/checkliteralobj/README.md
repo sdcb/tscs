@@ -11,9 +11,9 @@ the real `TypeScriptCS.Core` project, and is the sole target of the exact
 `src/TypeScriptCS.Core/Checker/ObjectLiterals/AssemblyInfo.cs`. It uses no
 reflection or dynamic code.
 
-Forty real parser/binder fixtures (78 fixture runs; two omitted-optional-discriminant
+Forty-one real parser/binder fixtures (80 fixture runs; two omitted-optional-discriminant
 fixtures run under strict null checks only) compare with the Go oracle. The Go
-oracle emits 2,298 observations compared line-for-line with the C# transcript,
+oracle emits 2,356 observations compared line-for-line with the C# transcript,
 including type IDs and allocation counts relative to a shared deterministic
 checker initialization. Coverage includes:
 
@@ -48,7 +48,9 @@ checker initialization. Coverage includes:
 - object-literal methods with explicit signatures, inferred returns, contextual
   untyped parameters, computed literal names, deferred body checking, signature
   ids, minimum argument counts, parameter types, return types, `if` return
-  traversal, and widened object-literal return types;
+  traversal, widened object-literal return types, and generic type-parameter
+  return narrowing through the original `identity<T>(input: T): T` sample in
+  both strict and loose Go comparisons;
 - getter and setter declarations, inferred getter return types, merged accessor
   symbols, `void` for a getter missing a return, TS2378/TS2322 diagnostics, and
   exact accessor flags/check flags, including a getter returning an object
@@ -68,11 +70,16 @@ that one sentinel to its upstream byte so identity comparisons remain meaningful
 without changing either production representation.
 
 Direct C# assertions separately require the critical flag, type, property,
-signature, parameter, return, index, diagnostic, and relation outcomes. Two
-unsupported paths are checked for explicit `NotSupportedException` failures:
+signature, parameter, return, index, diagnostic, and relation outcomes. One
+unsupported path is checked for an explicit `NotSupportedException` failure:
 return statements nested in non-block/if control flow inside object-literal
-member bodies, and generic type-parameter return narrowing owned by the Flow
-constraint slice.
+member bodies. Generic type-parameter return narrowing is verified positively
+through the complete Go differential transcript and direct type-parameter
+identity assertions.
+
+Both checker initializers materialize the three type-parameter constraint
+sentinels in the same phase. This keeps allocation ids and circular-default
+diagnostics aligned without omitting any transcript field.
 
 The Go oracle runs offline with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
 `GOPROXY=off`. `oracle_hook.go` is added to a temporary module through Go's

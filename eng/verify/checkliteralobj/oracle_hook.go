@@ -174,6 +174,13 @@ func initializeObjectLiteralOracle(c *Checker, file *ast.SourceFile, strictNullC
 			c.mergeGlobalSymbol(symbol)
 		}
 	}
+
+	// Materialize upstream's three type-parameter constraint sentinels in the
+	// same checker initialization phase as the C# verifier's matching sentinels,
+	// keeping allocation ids and circular-default diagnostics aligned.
+	c.noConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.circularConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.resolvingDefaultType = c.newAnonymousType(nil, nil, nil, nil, nil)
 }
 
 func parseObjectLiteralOracleSource(source string) *ast.SourceFile {
