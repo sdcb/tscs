@@ -43,6 +43,11 @@ type oracleOptions struct {
 	InlineSources        bool   `json:"inlineSources"`
 	SourceRoot           string `json:"sourceRoot"`
 	MapRoot              string `json:"mapRoot"`
+	Jsx                  int32  `json:"jsx"`
+	JsxFactory           string `json:"jsxFactory"`
+	JsxFragmentFactory   string `json:"jsxFragmentFactory"`
+	JsxImportSource      string `json:"jsxImportSource"`
+	ReactNamespace       string `json:"reactNamespace"`
 }
 
 type oracleFile struct {
@@ -119,6 +124,11 @@ func run(req oracleRequest) (oracleResult, error) {
 		NoEmitHelpers:        tristate(req.Options.NoEmitHelpers),
 		VerbatimModuleSyntax: tristate(req.Options.VerbatimModuleSyntax),
 		IsolatedModules:      tristate(req.Options.IsolatedModules),
+		Jsx:                  core.JsxEmit(req.Options.Jsx),
+		JsxFactory:           req.Options.JsxFactory,
+		JsxFragmentFactory:   req.Options.JsxFragmentFactory,
+		JsxImportSource:      req.Options.JsxImportSource,
+		ReactNamespace:       req.Options.ReactNamespace,
 	}
 	if req.Options.OutDir != "" {
 		opts.OutDir = tspath.RootedDirectoryPathFromNormalized(req.Options.OutDir)

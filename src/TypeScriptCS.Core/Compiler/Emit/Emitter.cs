@@ -11,6 +11,7 @@ using TypeScriptCS.Printer.Emit;
 using TypeScriptCS.Printer.Writer;
 using TypeScriptCS.SourceMap;
 using TypeScriptCS.TsPath;
+using TypeScriptCS.Transformer.Jsx;
 using TypeScriptCS.Transformer.ModuleSyntax;
 using TypeScriptCS.Transformer.TypeScript;
 using TypeScriptCS.Transformer.Visitor;
@@ -143,6 +144,17 @@ internal sealed class Emitter
         {
             sourceFile = new EmptyNamedModuleElisionTransformer(options, emitContext)
                 .TransformSourceFile(sourceFile);
+        }
+
+        if (options.GetJSXTransformEnabled() && sourceFile.LanguageVariant == LanguageVariant.JSX)
+        {
+            var jsxOptions = new JsxTransformOptions
+            {
+                CompilerOptions = options,
+                Context = emitContext,
+                EmitResolver = new JsxEmitResolver(options),
+            };
+            sourceFile = JSXTransformer.NewJSXTransformer(jsxOptions).TransformSourceFile(sourceFile);
         }
 
         sourceFile = UseStrictTransformer.TransformSourceFile(

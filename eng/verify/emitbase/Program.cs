@@ -795,6 +795,321 @@ internal static class Program
                 CaptureWithCallback = true,
                 FailWriteExact = "/src/main.js",
             },
+            new EmitCase
+            {
+                Name = "tsx-classic-basic",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.React },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/basic.tsx",
+                        Text = """
+                            const name = "World";
+                            const element = <section id="main" data-count={2} disabled>
+                              <h1 className="title">Hello {name}</h1>
+                              <p>One &amp; two</p>
+                              <svg aria-hidden={true} xlink:href="#icon" />
+                            </section>;
+                            console.log(element);
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-classic-fragment-qualified-factory",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.React,
+                    JsxFactory = "app.h",
+                    JsxFragmentFactory = "app.Frag",
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/factory.tsx",
+                        Text = """
+                            const view = <>
+                              <span>A</span>
+                              <span>B</span>
+                            </>;
+                            console.log(view);
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-classic-pragmas",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.React },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/pragma.tsx",
+                        Text = """
+                            /** @jsx dom */
+                            /** @jsxFrag Frag */
+                            declare const props: Record<string, unknown>;
+                            const view = <><div {...props} key="k">text</div></>;
+                            console.log(view);
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-classic-react-namespace",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.React,
+                    ReactNamespace = "Preact",
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/namespace.tsx",
+                        Text = "const view = <><div /></>;\nconsole.log(view);\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-classic-module-verbatim",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.React,
+                    VerbatimModuleSyntax = true,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/view.tsx",
+                        Text = """
+                            import React from "react";
+                            export interface Item { id: number; name: string; }
+                            export const renderItem = (item: Item) => <li key={item.id}>{item.name}</li>;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-module",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.ReactJSX },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/auto.tsx",
+                        Text = """
+                            export const view = <section>
+                              <span title="x">one</span>
+                              <span>two</span>
+                            </section>;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-key-after-spread",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.ReactJSX },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/spread.tsx",
+                        Text = """
+                            declare const props: Record<string, unknown>;
+                            export const view = <>
+                              <Widget {...props} key="stable" />
+                              <Widget {...props} />
+                            </>;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-import-source",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.ReactJSX,
+                    JsxImportSource = "preact",
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/preact.tsx",
+                        Text = "export const el = <div id=\"a\">hi</div>;\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-without-explicit-export",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.ReactJSX },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/auto-script.tsx",
+                        Text = "const view = <div>auto</div>;\nconsole.log(view);\n",
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-classic-override-pragma",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.ReactJSX },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/override.tsx",
+                        Text = """
+                            /** @jsxRuntime classic */
+                            /** @jsx h */
+                            export const el = <div />;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-name-collisions",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.ReactJSX },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/collision.tsx",
+                        Text = """
+                            const _jsx = "local-jsx";
+                            const _jsxs = "local-jsxs";
+                            const _Fragment = "local-fragment";
+                            export const view = <><span>{_jsx}</span><span>{_jsxs}</span></>;
+                            export const fragment = _Fragment;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-pragmas",
+                Options = new OracleOptions { Jsx = (int)JsxEmit.React },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/auto-pragma.tsx",
+                        Text = """
+                            /** @jsxRuntime automatic */
+                            /** @jsxImportSource @emotion/react */
+                            export const el = <span>style</span>;
+                            """,
+                    },
+                ],
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-dev-sourcemap",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.ReactJSXDev,
+                    SourceMap = true,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/dev.tsx",
+                        Text = """
+                            export function render(name: string) {
+                              const el = <main id="app">
+                                <h1>Hello {name}</h1>
+                              </main>;
+                              return el;
+                            }
+                            """,
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "tsx-classic-sourcemap-inline-sources",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.React,
+                    SourceMap = true,
+                    InlineSources = true,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/view.tsx",
+                        Text = """
+                            interface Props { label: string; }
+                            const props: Props = { label: "A&B" };
+                            export const view = <button disabled={false} data-label={props.label}>{props.label}</button>;
+                            """,
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "tsx-automatic-inline-sourcemap",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.ReactJSX,
+                    InlineSourceMap = true,
+                    InlineSources = true,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/inline-auto.tsx",
+                        Text = "export const el = <><span>α</span><span>β</span></>;\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
+            new EmitCase
+            {
+                Name = "tsx-multifile-modules-sourcemap",
+                Options = new OracleOptions
+                {
+                    Jsx = (int)JsxEmit.ReactJSX,
+                    VerbatimModuleSyntax = true,
+                    SourceMap = true,
+                    OutDir = "/out",
+                    NewLine = (int)NewLineKind.LF,
+                },
+                Files =
+                [
+                    new OracleFile
+                    {
+                        Name = "/src/dep.tsx",
+                        Text = "export const label: string = \"dep\";\nexport const icon = <b>!</b>;\n",
+                    },
+                    new OracleFile
+                    {
+                        Name = "/src/view.tsx",
+                        Text = "import { label } from \"./dep\";\nexport const view = <span>{label}</span>;\n",
+                    },
+                ],
+                CaptureWithCallback = true,
+            },
         ];
     }
 
@@ -997,11 +1312,38 @@ internal static class Program
             (
                 new EmitCase
                 {
-                    Name = "unsupported-jsx",
-                    Files = [new OracleFile { Name = "/src/jsx.ts", Text = "const x: number = 1;\n" }],
-                    UnsupportedOption = "jsx",
+                    Name = "unsupported-jsx-target",
+                    Options = new OracleOptions
+                    {
+                        Jsx = (int)JsxEmit.React,
+                        Target = (int)ScriptTarget.ES2022,
+                    },
+                    Files = [new OracleFile { Name = "/src/view.tsx", Text = "const x = <div />;\n" }],
                 },
-                "JSX"),
+                "ESNext emit target"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-jsx-preserve",
+                    Options = new OracleOptions { Jsx = (int)JsxEmit.Preserve },
+                    Files = [new OracleFile { Name = "/src/view.tsx", Text = "const x = <div />;\n" }],
+                },
+                "JSX emit mode Preserve"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-jsx-react-native",
+                    Options = new OracleOptions { Jsx = (int)JsxEmit.ReactNative },
+                    Files = [new OracleFile { Name = "/src/view.tsx", Text = "const x = <div />;\n" }],
+                },
+                "JSX emit mode ReactNative"),
+            (
+                new EmitCase
+                {
+                    Name = "unsupported-tsx-without-jsx-option",
+                    Files = [new OracleFile { Name = "/src/view.tsx", Text = "const x = <div />;\n" }],
+                },
+                "TSX source"),
             (
                 new EmitCase
                 {
@@ -1031,7 +1373,7 @@ internal static class Program
                     Name = "unsupported-module-extension",
                     Files = [new OracleFile { Name = "/src/module.cts", Text = "const value: number = 1;\n" }],
                 },
-                ".ts and .mts"),
+                ".ts, .mts"),
             (
                 new EmitCase
                 {
@@ -1364,6 +1706,7 @@ internal static class Program
 
     private static void VerifyDifferentialInvariants(EmitCase emitCase, LocalOutcome local)
     {
+        VerifyJsxInvariants(emitCase, local);
         VerifySourceMapInvariants(emitCase, local);
         string FirstText() => Encoding.UTF8.GetString(local.Files[0].Bytes);
 
@@ -1480,6 +1823,239 @@ internal static class Program
                     "Isolated global script did not receive a use-strict prologue.");
                 break;
         }
+    }
+
+    private static void VerifyJsxInvariants(EmitCase emitCase, LocalOutcome local)
+    {
+        switch (emitCase.Name)
+        {
+            case "tsx-classic-basic":
+            {
+                string text = OutputText(FindOutput(local, "/src/basic.js"));
+                Require(text.StartsWith("\"use strict\";\n", StringComparison.Ordinal),
+                    "Classic TSX script did not receive a use-strict prologue.");
+                Require(text.Contains("React.createElement(\"section\"", StringComparison.Ordinal) &&
+                    text.Contains("React.createElement(\"h1\"", StringComparison.Ordinal) &&
+                    text.Contains("className: \"title\"", StringComparison.Ordinal),
+                    "Classic TSX element/attribute lowering mismatch.");
+                Require(text.Contains("\"Hello \"", StringComparison.Ordinal) &&
+                    text.Contains("\"One & two\"", StringComparison.Ordinal),
+                    "Classic TSX child whitespace or entity decoding mismatch.");
+                Require(text.Contains("\"aria-hidden\": true", StringComparison.Ordinal) &&
+                    text.Contains("\"xlink:href\": \"#icon\"", StringComparison.Ordinal),
+                    "Hyphenated or namespaced JSX attribute mismatch.");
+                Require(!text.Contains("<section", StringComparison.Ordinal),
+                    "Raw JSX leaked into classic JavaScript output.");
+                break;
+            }
+            case "tsx-classic-fragment-qualified-factory":
+            {
+                string text = OutputText(FindOutput(local, "/src/factory.js"));
+                Require(text.Contains("app.h(app.Frag, null", StringComparison.Ordinal) &&
+                    text.Contains("app.h(\"span\"", StringComparison.Ordinal) &&
+                    text.Contains("\"A\"", StringComparison.Ordinal) &&
+                    text.Contains("\"B\"", StringComparison.Ordinal),
+                    "Qualified classic factory or fragment lowering mismatch.");
+                Require(!text.Contains("React.createElement", StringComparison.Ordinal),
+                    "Default React factory leaked past configured qualified factory.");
+                break;
+            }
+            case "tsx-classic-pragmas":
+            {
+                string text = OutputText(FindOutput(local, "/src/pragma.js"));
+                Require(text.Contains("dom(Frag, null", StringComparison.Ordinal) &&
+                    text.Contains("dom(\"div\"", StringComparison.Ordinal) &&
+                    text.Contains("key: \"k\"", StringComparison.Ordinal) &&
+                    text.Contains("...props", StringComparison.Ordinal),
+                    "@jsx/@jsxFrag pragma entities or spread props mismatch.");
+                Require(!text.Contains("React.createElement", StringComparison.Ordinal),
+                    "Default factory was used despite @jsx pragma.");
+                break;
+            }
+            case "tsx-classic-react-namespace":
+            {
+                string text = OutputText(FindOutput(local, "/src/namespace.js"));
+                Require(text.Contains("Preact.createElement(Preact.Fragment, null", StringComparison.Ordinal) &&
+                    text.Contains("Preact.createElement(\"div\", null)", StringComparison.Ordinal),
+                    "ReactNamespace fallback did not lower factory and fragment.");
+                break;
+            }
+            case "tsx-classic-module-verbatim":
+            {
+                string text = OutputText(FindOutput(local, "/src/view.js"));
+                Require(text.Contains("import React from \"react\";", StringComparison.Ordinal) &&
+                    text.Contains("export const renderItem", StringComparison.Ordinal) &&
+                    text.Contains("React.createElement(\"li\"", StringComparison.Ordinal) &&
+                    text.Contains("key: item.id", StringComparison.Ordinal) &&
+                    text.Contains("item.name", StringComparison.Ordinal),
+                    "Classic TSX module output or verbatim React import mismatch.");
+                Require(!text.Contains("interface Item", StringComparison.Ordinal) &&
+                    !text.Contains("\"use strict\";", StringComparison.Ordinal),
+                    "Classic TSX module retained TypeScript syntax or added strict prologue.");
+                break;
+            }
+            case "tsx-automatic-module":
+            {
+                string text = OutputText(FindOutput(local, "/src/auto.js"));
+                Require(text.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    text.Contains("jsxs as _jsxs", StringComparison.Ordinal) &&
+                    text.Contains("_jsxs(\"section\"", StringComparison.Ordinal) &&
+                    text.Contains("title: \"x\"", StringComparison.Ordinal),
+                    "Automatic JSX runtime lowering/import mismatch.");
+                Require(!text.Contains("\"use strict\";", StringComparison.Ordinal),
+                    "Automatic JSX external module received a strict prologue.");
+                break;
+            }
+            case "tsx-automatic-key-after-spread":
+            {
+                string text = OutputText(FindOutput(local, "/src/spread.js"));
+                Require(text.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    text.Contains("from \"react\"", StringComparison.Ordinal) &&
+                    text.Contains("createElement as _createElement", StringComparison.Ordinal) &&
+                    text.Contains("Fragment", StringComparison.Ordinal) &&
+                    text.Contains("...props", StringComparison.Ordinal) &&
+                    text.Contains("key: \"stable\"", StringComparison.Ordinal),
+                    "Automatic JSX key-after-spread createElement fallback mismatch.");
+                break;
+            }
+            case "tsx-automatic-import-source":
+                Require(OutputText(FindOutput(local, "/src/preact.js")).Contains(
+                        "from \"preact/jsx-runtime\"", StringComparison.Ordinal),
+                    "JsxImportSource did not select preact/jsx-runtime.");
+                break;
+            case "tsx-automatic-without-explicit-export":
+            {
+                string text = OutputText(FindOutput(local, "/src/auto-script.js"));
+                Require(text.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    text.Contains("_jsx(\"div\"", StringComparison.Ordinal) &&
+                    !text.Contains("\"use strict\";", StringComparison.Ordinal),
+                    "Automatic JSX tag did not retain an external-module runtime import.");
+                break;
+            }
+            case "tsx-automatic-classic-override-pragma":
+            {
+                string text = OutputText(FindOutput(local, "/src/override.js"));
+                Require(text.Contains("export const el = h(\"div\", null)", StringComparison.Ordinal) &&
+                    !text.Contains("react/jsx-runtime", StringComparison.Ordinal),
+                    "@jsxRuntime classic did not override automatic runtime mode.");
+                break;
+            }
+            case "tsx-automatic-name-collisions":
+            {
+                string text = OutputText(FindOutput(local, "/src/collision.js"));
+                Require(text.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    text.Contains("\"local-jsx\"", StringComparison.Ordinal) &&
+                    text.Contains("\"local-jsxs\"", StringComparison.Ordinal) &&
+                    text.Contains("\"local-fragment\"", StringComparison.Ordinal) &&
+                    text.Contains(" as _", StringComparison.Ordinal),
+                    "Automatic runtime imports did not avoid local identifier collisions.");
+                break;
+            }
+            case "tsx-automatic-pragmas":
+                Require(OutputText(FindOutput(local, "/src/auto-pragma.js")).Contains(
+                        "from \"@emotion/react/jsx-runtime\"", StringComparison.Ordinal),
+                    "Automatic JSX pragmas did not select the pragma import source.");
+                break;
+            case "tsx-automatic-dev-sourcemap":
+            {
+                Require(local.Files.Count == 2 &&
+                    local.Files[0].Name == "/src/dev.js.map" &&
+                    local.Files[1].Name == "/src/dev.js",
+                    "Dev JSX source-map write order mismatch.");
+                LocalOutput jsOutput = local.Files[1];
+                string js = OutputText(jsOutput);
+                Require(js.Contains("from \"react/jsx-dev-runtime\"", StringComparison.Ordinal) &&
+                    js.Contains("const _jsxFileName = \"/src/dev.tsx\";", StringComparison.Ordinal) &&
+                    js.Contains("_jsxDEV(\"main\"", StringComparison.Ordinal) &&
+                    js.Contains("fileName: _jsxFileName", StringComparison.Ordinal) &&
+                    js.Contains("lineNumber:", StringComparison.Ordinal) &&
+                    js.Contains("columnNumber:", StringComparison.Ordinal),
+                    "ReactJSXDev runtime, filename variable, or source location mismatch.");
+                Require(js.Contains("//# sourceMappingURL=dev.js.map", StringComparison.Ordinal) &&
+                    jsOutput.SourceMapUrlPos == FindUtf8Offset(jsOutput.Bytes, "//# sourceMappingURL="),
+                    "Dev JSX sourceMappingURL or byte position mismatch.");
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].GeneratedFile == "/src/dev.js" &&
+                    SequenceEqual(local.SourceMaps[0].InputSourceFileNames, ["/src/dev.tsx"]) &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["dev.tsx"]),
+                    "Dev JSX structured source-map association mismatch.");
+                break;
+            }
+            case "tsx-classic-sourcemap-inline-sources":
+            {
+                Require(local.Files.Count == 2 && local.Files[0].Name == "/src/view.js.map",
+                    "Classic TSX external map write order mismatch.");
+                string js = OutputText(local.Files[1]);
+                string mapText = OutputText(local.Files[0]);
+                Require(js.Contains("React.createElement(\"button\"", StringComparison.Ordinal) &&
+                    js.Contains("//# sourceMappingURL=view.js.map", StringComparison.Ordinal),
+                    "Classic TSX source JS or URL mismatch.");
+                Require(local.SourceMaps.Count == 1 &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["view.tsx"]) &&
+                    local.SourceMaps[0].SourceMap.SourcesContent is [string sourceContent] &&
+                    sourceContent.Contains("export const view = <button", StringComparison.Ordinal),
+                    "Classic TSX inlineSources content mismatch.");
+                Require(mapText.Contains("A&B", StringComparison.Ordinal) &&
+                    !mapText.Contains("\\u0026", StringComparison.Ordinal),
+                    "TSX map JSON did not preserve minimal RFC 8785 escaping.");
+                break;
+            }
+            case "tsx-automatic-inline-sourcemap":
+            {
+                Require(local.Files.Count == 1 && local.Files[0].Name == "/src/inline-auto.js",
+                    "Inline automatic TSX map unexpectedly wrote an external map.");
+                string js = OutputText(local.Files[0]);
+                Require(js.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    js.Contains("//# sourceMappingURL=data:application/json;base64,", StringComparison.Ordinal),
+                    "Automatic TSX inline source map URL missing.");
+                string mapJson = DecodeInlineSourceMap(js);
+                Require(mapJson.Contains("inline-auto.tsx", StringComparison.Ordinal) &&
+                    mapJson.Contains("<><span>α</span><span>β</span></>", StringComparison.Ordinal),
+                    "Automatic TSX inline map sources or sourcesContent mismatch.");
+                Require(local.SourceMaps.Count == 1 &&
+                    local.SourceMaps[0].SourceMap.SourcesContent is [string content] &&
+                    content == "export const el = <><span>α</span><span>β</span></>;\n",
+                    "Automatic TSX inline map structured source content mismatch.");
+                break;
+            }
+            case "tsx-multifile-modules-sourcemap":
+            {
+                Require(local.Files.Count == 4 &&
+                    local.Files[0].Name == "/out/view.js.map" &&
+                    local.Files[1].Name == "/out/view.js" &&
+                    local.Files[2].Name == "/out/dep.js.map" &&
+                    local.Files[3].Name == "/out/dep.js",
+                    "Multi-file TSX source-map callback order mismatch.");
+                Require(local.SourceMaps.Count == 2 &&
+                    local.SourceMaps[0].GeneratedFile == "/out/dep.js" &&
+                    local.SourceMaps[1].GeneratedFile == "/out/view.js" &&
+                    SequenceEqual(local.SourceMaps[0].SourceMap.Sources, ["../src/dep.tsx"]) &&
+                    SequenceEqual(local.SourceMaps[1].SourceMap.Sources, ["../src/view.tsx"]),
+                    "Multi-file TSX source-map paths mismatch.");
+                string viewJs = OutputText(FindOutput(local, "/out/view.js"));
+                string depJs = OutputText(FindOutput(local, "/out/dep.js"));
+                Require(viewJs.Contains("from \"react/jsx-runtime\"", StringComparison.Ordinal) &&
+                    viewJs.Contains("import { label } from \"./dep\";", StringComparison.Ordinal) &&
+                    viewJs.Contains("export const view", StringComparison.Ordinal) &&
+                    depJs.Contains("export const label = \"dep\";", StringComparison.Ordinal) &&
+                    depJs.Contains("export const icon = _jsx(\"b\"", StringComparison.Ordinal),
+                    "Multi-file TSX module imports/exports mismatch.");
+                break;
+            }
+        }
+    }
+
+    private static LocalOutput FindOutput(LocalOutcome local, string fileName)
+    {
+        foreach (LocalOutput output in local.Files)
+        {
+            if (string.Equals(output.Name, fileName, StringComparison.Ordinal))
+            {
+                return output;
+            }
+        }
+
+        throw new InvalidOperationException("Expected output was not emitted: " + fileName);
     }
 
     private static void VerifySourceMapInvariants(EmitCase emitCase, LocalOutcome local)
@@ -1946,13 +2522,16 @@ internal static class Program
             options.MapRoot = new SourceMapLocation(source.MapRoot);
         }
 
+        options.Jsx = (JsxEmit)source.Jsx;
+        options.JsxFactory = source.JsxFactory;
+        options.JsxFragmentFactory = source.JsxFragmentFactory;
+        options.JsxImportSource = source.JsxImportSource;
+        options.ReactNamespace = source.ReactNamespace;
+
         switch (emitCase.UnsupportedOption)
         {
             case "declaration":
                 options.Declaration = Tristate.TSTrue;
-                break;
-            case "jsx":
-                options.Jsx = JsxEmit.React;
                 break;
             case "noEmitOnError":
                 options.NoEmitOnError = Tristate.TSTrue;
@@ -1978,7 +2557,9 @@ internal static class Program
             RootedFilePath fileName = RootedFilePathFromNormalized(file.Name);
             ScriptKind scriptKind = TsPathApi.FileExtensionIs(file.Name, TsPathApi.ExtensionJs)
                 ? ScriptKind.JS
-                : ScriptKind.TS;
+                : TsPathApi.FileExtensionIs(file.Name, TsPathApi.ExtensionTsx)
+                    ? ScriptKind.TSX
+                    : ScriptKind.TS;
             var metadata = new SourceFileMetaData();
             var parseOptions = new SourceFileParseOptions
             {
@@ -2338,6 +2919,11 @@ internal sealed class OracleOptions
     public bool InlineSources { get; set; }
     public string SourceRoot { get; set; } = string.Empty;
     public string MapRoot { get; set; } = string.Empty;
+    public int Jsx { get; set; }
+    public string JsxFactory { get; set; } = string.Empty;
+    public string JsxFragmentFactory { get; set; } = string.Empty;
+    public string JsxImportSource { get; set; } = string.Empty;
+    public string ReactNamespace { get; set; } = string.Empty;
 }
 
 internal sealed class OracleFile

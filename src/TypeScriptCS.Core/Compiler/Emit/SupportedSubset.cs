@@ -48,9 +48,10 @@ internal static class SupportedSubset
             throw new EmitUnsupportedException("Decorator transforms are not supported.");
         }
 
-        if (options.Jsx != JsxEmit.None || options.GetJSXTransformEnabled())
+        if (options.Jsx != JsxEmit.None && !options.GetJSXTransformEnabled())
         {
-            throw new EmitUnsupportedException("JSX emit is not supported.");
+            throw new EmitUnsupportedException(
+                $"JSX emit mode {options.Jsx} is not supported; use React, ReactJSX, or ReactJSXDev.");
         }
 
         if (options.RewriteRelativeImportExtensions.IsTrue())
@@ -83,17 +84,32 @@ internal static class SupportedSubset
         ArgumentNullException.ThrowIfNull(sourceFile);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (sourceFile.ScriptKind != ScriptKind.TS)
+        bool isTsxSource = sourceFile.ScriptKind == ScriptKind.TSX;
+        if (sourceFile.ScriptKind != ScriptKind.TS && !isTsxSource)
         {
             throw new EmitUnsupportedException(
-                $"Only ScriptKind.TS source files are supported; found {sourceFile.ScriptKind}.");
+                $"Only ScriptKind.TS and ScriptKind.TSX source files are supported; found {sourceFile.ScriptKind}.");
         }
 
-        if (!sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionTs) &&
-            !sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionMts))
+        if (isTsxSource)
+        {
+            if (!sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionTsx))
+            {
+                throw new EmitUnsupportedException(
+                    $"ScriptKind.TSX requires a .tsx file name; found '{sourceFile.FileName.AsString()}'.");
+            }
+
+            if (!options.GetJSXTransformEnabled())
+            {
+                throw new EmitUnsupportedException(
+                    $"TSX source '{sourceFile.FileName.AsString()}' requires jsx to be react, react-jsx, or react-jsxdev.");
+            }
+        }
+        else if (!sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionTs) &&
+                 !sourceFile.FileName.ExtensionIs(TsPathApi.ExtensionMts))
         {
             throw new EmitUnsupportedException(
-                $"Only .ts and .mts source files are supported; found '{sourceFile.FileName.AsString()}'.");
+                $"Only .ts, .mts, and .tsx source files are supported; found '{sourceFile.FileName.AsString()}'.");
         }
 
         if (sourceFile.CommonJSModuleIndicator is not null)
@@ -102,7 +118,10 @@ internal static class SupportedSubset
                 $"CommonJS module source '{sourceFile.FileName.AsString()}' is not supported by the ESNext module slice.");
         }
 
-        ValidateUnsupportedSyntax(sourceFile, "source");
+        ValidateUnsupportedSyntax(
+            sourceFile,
+            "source",
+            allowJsx: isTsxSource && options.GetJSXTransformEnabled());
         ValidateModuleDependencyBoundary(sourceFile, options);
     }
 
@@ -121,7 +140,7 @@ internal static class SupportedSubset
     internal static void ValidateTransformedSourceFile(SourceFile sourceFile)
     {
         ArgumentNullException.ThrowIfNull(sourceFile);
-        ValidateUnsupportedSyntax(sourceFile, "transformed source");
+        ValidateUnsupportedSyntax(sourceFile, "transformed source", allowJsx: false);
 
         Walk(sourceFile, node =>
         {
@@ -198,7 +217,7 @@ internal static class SupportedSubset
         });
     }
 
-    private static void ValidateUnsupportedSyntax(SourceFile sourceFile, string context)
+    private static void ValidateUnsupportedSyntax(SourceFile sourceFile, string context, bool allowJsx)
     {
         Walk(sourceFile, node =>
         {
@@ -209,8 +228,9 @@ internal static class SupportedSubset
                 Kind.NamespaceExportDeclaration => "namespace export declaration transform",
                 Kind.Decorator => "decorator transform",
                 Kind.JsxElement or Kind.JsxSelfClosingElement or Kind.JsxOpeningElement or Kind.JsxClosingElement or
-                    Kind.JsxFragment or Kind.JsxAttributes or Kind.JsxAttribute or Kind.JsxExpression or Kind.JsxText or
-                    Kind.JsxNamespacedName or Kind.JsxTextAllWhiteSpaces => "JSX transform",
+                    Kind.JsxFragment or Kind.JsxOpeningFragment or Kind.JsxClosingFragment or Kind.JsxAttributes or
+                    Kind.JsxAttribute or Kind.JsxSpreadAttribute or Kind.JsxExpression or Kind.JsxText or
+                    Kind.JsxNamespacedName or Kind.JsxTextAllWhiteSpaces => allowJsx ? null : "JSX transform",
                 _ => null,
             };
 

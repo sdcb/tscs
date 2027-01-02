@@ -13,15 +13,16 @@ This directory ports the JavaScript emit driver from upstream
 `internal/compiler/emitter.go` and the emit-entry part of `program.go`. It is a
 deliberately narrow slice: it closes the path from parsed TypeScript source to
 JavaScript text in memory using the repository's real `Parser`,
-`TypeEraserTransformer`, merged ESNext `ESModuleTransformer`, `Printer`,
-`TextWriter`, and AST node factory.
+`TypeEraserTransformer`, `JSXTransformer`, merged ESNext `ESModuleTransformer`,
+`Printer`, `TextWriter`, and AST node factory.
 
 It is not a complete transpiler. The upstream transformer chain includes
-checker-backed import elision, runtime syntax lowering, decorators, JSX,
-downleveling, non-ESNext module emit, const-enum inlining, and checker-backed
-resolution. Those stages are absent. `SupportedSubset` therefore rejects every
-input or option whose emitted bytes would depend on them instead of printing
-TypeScript syntax as if it were JavaScript.
+checker-backed import elision and resolution, runtime syntax lowering,
+decorator transforms, preserved/React Native JSX modes, ES downleveling,
+non-ESNext module emit, and const-enum inlining. Those stages are outside this
+slice. `SupportedSubset` therefore rejects every input or option whose emitted
+bytes would depend on them instead of printing TypeScript syntax as if it were
+JavaScript.
 
 ## Execution order
 
@@ -39,12 +40,16 @@ TypeScript syntax as if it were JavaScript.
    reverse source order, while `CombineEmitResults` preserves source order in
    `EmitResult.EmittedFiles`.
 6. For each emitter, create one `EmitContext`, run the real
-   `TypeEraserTransformer`, apply the upstream `UseStrictTransformer` prologue
-   rule, and then run the merged `Transformer.ModuleSyntax.ESModuleTransformer`
-   in the same context. Calling the module stage directly preserves upstream
-   transformer order, where `UseStrict` precedes the module transformer. Verify
-   that no TypeScript-only node, modifier, or type-only import/export marker
-   survived, and print with the real `Printer` into a `TextWriter`.
+   `TypeEraserTransformer`, the checker-independent empty-module elision subset,
+   and then the real `Transformer.Jsx.JSXTransformer` when JSX emission is
+   enabled for a JSX-language source file. Apply the upstream
+   `UseStrictTransformer` prologue rule and run the merged
+   `Transformer.ModuleSyntax.ESModuleTransformer` in the same context. Calling
+   these stages directly preserves upstream transformer order, where JSX runs
+   before `UseStrict` and `UseStrict` precedes the module transformer. Verify
+   that no TypeScript-only node, modifier, type-only import/export marker, or
+   residual JSX node survived, and print with the real `Printer` into a
+   `TextWriter`.
 7. When `SourceMap` or `InlineSourceMap` is enabled, create the real
    `SourceMap.Generator` with the JS base name, normalized `sourceRoot`, and
    upstream map directory selection, then let `Printer.Write` emit mappings.
@@ -64,7 +69,9 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
 
 ## Supported boundary
 
-- Input is a non-declaration `.ts` or `.mts` file with `ScriptKind.TS`.
+- Input is a non-declaration `.ts`, `.mts`, or `.tsx` source file with
+  `ScriptKind.TS` or `ScriptKind.TSX`; `.tsx` is accepted only with an enabled
+  JSX transform mode.
 - Both global scripts and real ESNext modules are supported. External modules,
   `import.meta`, dynamic `import()`, forced module detection, and `.mts` module
   output to `.mjs` are accepted when the emitted format is ES2015 or newer.
@@ -79,6 +86,24 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
 - Runtime JavaScript syntax at `ESNext` is preserved, including classes,
   async/await, optional chaining, nullish coalescing, template literals,
   destructuring, Unicode identifiers, and comments.
+- Classic JSX (`JsxEmit.React`) lowers through `React.createElement`/
+  `React.Fragment`, `jsxFactory`, `jsxFragmentFactory`, qualified entity names,
+  `ReactNamespace`, and `@jsx`/`@jsxFrag` pragmas. Children, entities, fragments,
+  boolean/string/expression attributes, hyphenated and namespaced attributes,
+  nested elements, spreads, and class-like entity factories are handled by the
+  real `JSXTransformer`.
+- Automatic JSX (`JsxEmit.ReactJSX`) emits sorted `jsx`/`jsxs`/`Fragment`
+  runtime imports from `jsxImportSource` (default `react`) and supports
+  key-after-spread `createElement` fallback. Development JSX
+  (`JsxEmit.ReactJSXDev`) emits `jsxDEV`, `_jsxFileName`, `source` line/column
+  metadata, `self`, and static-child flags. `@jsxRuntime`,
+  `@jsxImportSource`, `@jsx`, and `@jsxFrag` pragmas override options in the
+  upstream order.
+- `JsxEmitResolver` supplies only checker-independent factory/fragment and
+  pragma selection for the guarded subset. Namespace/module containers that
+  would require checker export-container qualification are rejected before
+  transform; generated runtime imports are inserted after ImportElision, so no
+  checker import-link table is required.
 - With `verbatimModuleSyntax`, upstream skips checker-backed import elision and
   const-enum inlining. Runtime default, named, namespace, side-effect, and
   re-export forms are preserved without checker results. Inline `type`
@@ -102,7 +127,8 @@ not receive a `"use strict"` prologue, matching upstream `UseStrict`.
   `ForceEmit`, `WriteFile`, `NoEmit`, `NoEmitForJsFiles`, `OutDir`, `RootDir`,
   `RemoveComments`, `NewLine`, `EmitBOM`, `NoEmitHelpers`, `VerbatimModuleSyntax`,
   `IsolatedModules`, forced module detection, `SourceMap`, `InlineSourceMap`,
-  `InlineSources`, `SourceRoot`, and `MapRoot`.
+  `InlineSources`, `SourceRoot`, `MapRoot`, `Jsx`, `JsxFactory`,
+  `JsxFragmentFactory`, `JsxImportSource`, and `ReactNamespace`.
 - Source maps preserve Go field order, source paths, UTF-16 generated/source
   columns, UTF-8 source positions, relative map directories, absolute or
   relative `mapRoot` URLs, `sourceRoot` normalization, inline base64 data URLs,
@@ -120,11 +146,15 @@ The following options or constructs throw `EmitUnsupportedException`:
 
 - enums and enum members, namespaces/modules, parameter properties, and
   auto-accessor fields;
-- decorators, JSX, `using` declarations, namespace export declarations, and
-  CommonJS module indicators;
+- decorators, `using` declarations, namespace export declarations, and CommonJS
+  module indicators;
+- `JsxEmit.Preserve`, `JsxEmit.ReactNative`, TSX without a `react`,
+  `react-jsx`, or `react-jsxdev` transform mode, and JSX factory qualification
+  requiring checker namespace containers;
 - checker-dependent import elision forms without `verbatimModuleSyntax`, as
   listed above;
-- `ScriptKind.JS`, `JSX`, `TSX`, `JSON`, declaration files, and `.cts`;
+- `ScriptKind.JS`, `ScriptKind.JSX`, `ScriptKind.JSON`, declaration files,
+  and `.cts`;
 - targets other than `ESNext`, module kinds other than `ESNext`, non-ES module
   file formats, `OutFile`, and import helpers;
 - declaration emit and declaration maps;
@@ -133,9 +163,9 @@ The following options or constructs throw `EmitUnsupportedException`:
 - content-mapped files, and declaration-only or builder-signature emit modes.
 
 The missing upstream stages are checker-backed `ImportElision`, runtime syntax
-lowering, legacy and standard decorator transforms, JSX transforms, all ES
-downlevel transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms,
-const-enum inlining, checker/emit-resolver integration, declaration
-transformers, declaration source-map generation, content mappers,
+lowering, legacy and standard decorator transforms, all ES downlevel
+transforms, CommonJS/AMD/UMD/System/Node/Preserve module transforms, const-enum
+inlining, checker/emit-resolver integration, declaration transformers,
+declaration source-map generation, content mappers,
 project-reference redirection, build-info emit, tracing, and the parallel
 checker/emit scheduler.

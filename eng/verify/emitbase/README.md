@@ -32,6 +32,15 @@ maps, multi-file module maps, relative/absolute `sourceRoot` and `mapRoot`,
 inline base64 maps, inline sources, Unicode paths/content, CRLF+BOM offsets,
 empty files, `NoEmit`, inline-map precedence, and map/JS write failures.
 
+TSX verification covers classic `react`, automatic `react-jsx`, and development
+`react-jsxdev` across scripts and ESNext modules. Cases exercise factory and
+fragment options, qualified entities, `ReactNamespace`, `@jsx`/`@jsxFrag`,
+`@jsxRuntime`/`@jsxImportSource`, entities and whitespace, spread/key fallback,
+generated-name collisions, dev filename/source locations, multiple `.tsx`
+modules, and external/inline source maps with TSX input mappings. Unsupported
+`preserve`, `react-native`, non-ESNext target, and TSX-without-JSX options fail
+explicitly.
+
 The checker boundary is verified explicitly. Without `verbatimModuleSyntax`,
 value-bearing imports, value re-exports, export assignments, export-equals, and
 value import-equals fail with `EmitUnsupportedException` because upstream
