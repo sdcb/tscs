@@ -67,12 +67,30 @@ type measurementIdentity struct {
 }
 
 type diagnosticRecord struct {
-	File     string "json:\"file\""
-	Pos      int    "json:\"pos\""
-	End      int    "json:\"end\""
-	Code     int32  "json:\"code\""
-	Category int32  "json:\"category\""
-	Source   string "json:\"source\""
+	File               string                      "json:\"file\""
+	Pos                int                         "json:\"pos\""
+	End                int                         "json:\"end\""
+	Len                int                         "json:\"len\""
+	Code               int32                       "json:\"code\""
+	Category           int32                       "json:\"category\""
+	Source             string                      "json:\"source\""
+	Message            string                      "json:\"message\""
+	MessageText        string                      "json:\"messageText\""
+	MessageKey         string                      "json:\"messageKey\""
+	MessageArgs        []string                    "json:\"messageArgs\""
+	MessageChain       []diagnosticRecord          "json:\"messageChain\""
+	RelatedInformation []diagnosticRecord          "json:\"relatedInformation\""
+	ReportsUnnecessary bool                        "json:\"reportsUnnecessary\""
+	ReportsDeprecated  bool                        "json:\"reportsDeprecated\""
+	SkippedOnNoEmit    bool                        "json:\"skippedOnNoEmit\""
+	RepopulateInfo     *repopulateDiagnosticRecord "json:\"repopulateInfo\""
+}
+
+type repopulateDiagnosticRecord struct {
+	Kind            int    "json:\"kind\""
+	ModuleReference string "json:\"moduleReference\""
+	Mode            int    "json:\"mode\""
+	PackageName     string "json:\"packageName\""
 }
 
 type codeCount struct {
@@ -111,20 +129,22 @@ type fileStats struct {
 }
 
 type corpusReport struct {
-	Label                   string             "json:\"label\""
-	ConfigSha256            string             "json:\"configSha256\""
-	OK                      bool               "json:\"ok\""
-	ErrorKind               string             "json:\"errorKind\""
-	Error                   string             "json:\"error\""
-	ConfigDiagnosticCount   int                "json:\"configDiagnosticCount\""
-	SemanticDiagnosticCount int                "json:\"semanticDiagnosticCount\""
-	GlobalDiagnosticCount   int                "json:\"globalDiagnosticCount\""
-	DiagnosticCount         int                "json:\"diagnosticCount\""
-	DiagnosticDigest        string             "json:\"diagnosticDigest\""
-	CategoryCounts          []categoryCount    "json:\"categoryCounts\""
-	CodeCounts              []codeCount        "json:\"codeCounts\""
-	FileStats               fileStats          "json:\"fileStats\""
-	Diagnostics             []diagnosticRecord "json:\"diagnostics\""
+	Label                      string             "json:\"label\""
+	ConfigSha256               string             "json:\"configSha256\""
+	OK                         bool               "json:\"ok\""
+	ErrorKind                  string             "json:\"errorKind\""
+	Error                      string             "json:\"error\""
+	ConfigDiagnosticCount      int                "json:\"configDiagnosticCount\""
+	SemanticDiagnosticCount    int                "json:\"semanticDiagnosticCount\""
+	GlobalDiagnosticCount      int                "json:\"globalDiagnosticCount\""
+	DiagnosticCount            int                "json:\"diagnosticCount\""
+	DiagnosticDigest           string             "json:\"diagnosticDigest\""
+	CategoryCounts             []categoryCount    "json:\"categoryCounts\""
+	CodeCounts                 []codeCount        "json:\"codeCounts\""
+	FileStats                  fileStats          "json:\"fileStats\""
+	CheckedFiles               []string           "json:\"checkedFiles\""
+	CheckedNonDeclarationFiles []string           "json:\"checkedNonDeclarationFiles\""
+	Diagnostics                []diagnosticRecord "json:\"diagnostics\""
 }
 
 type reportEnvelope struct {
@@ -323,6 +343,19 @@ func runCorpus(label string, root string, timeoutSeconds int) corpusReport {
 	}
 
 	stats, checkedSet := collectFileStats(program)
+	checkedFiles := make([]string, 0, stats.CheckedFiles)
+	checkedNonDeclarationFiles := make([]string, 0, stats.CheckedNonDeclarationFiles)
+	for _, file := range program.SourceFiles() {
+		if checkedSet[file] {
+			normalizedFile := normalizePath(file.FileName().AsString(), rootText)
+			checkedFiles = append(checkedFiles, normalizedFile)
+			if !file.IsDeclarationFile {
+				checkedNonDeclarationFiles = append(checkedNonDeclarationFiles, normalizedFile)
+			}
+		}
+	}
+	slices.Sort(checkedFiles)
+	slices.Sort(checkedNonDeclarationFiles)
 	semantic := program.GetSemanticDiagnostics(ctx, nil)
 	if ctx.Err() != nil {
 		return failureReport(label, "go_timeout", ctx.Err().Error(), rootText)
@@ -340,47 +373,40 @@ func runCorpus(label string, root string, timeoutSeconds int) corpusReport {
 		if diagnostic == nil {
 			continue
 		}
-		fileName := ""
-		if diagnostic.File() != nil {
-			fileName = normalizePath(diagnostic.File().FileName().AsString(), rootText)
-		}
-		records = append(records, diagnosticRecord{
-			File:     fileName,
-			Pos:      diagnostic.Pos(),
-			End:      diagnostic.End(),
-			Code:     diagnostic.Code(),
-			Category: int32(diagnostic.Category()),
-			Source:   normalizeText(diagnostic.Source(), rootText),
-		})
+		records = append(records, describeDiagnostic(diagnostic, rootText))
 	}
 	finalizeDiagnosticRecords(records)
 
 	return corpusReport{
-		Label:                   label,
-		ConfigSha256:            configSha256,
-		OK:                      true,
-		ConfigDiagnosticCount:   len(parsed.GetConfigFileParsingDiagnostics()),
-		SemanticDiagnosticCount: len(semantic),
-		GlobalDiagnosticCount:   len(global),
-		DiagnosticCount:         len(records),
-		DiagnosticDigest:        diagnosticDigest(records),
-		CategoryCounts:          countDiagnosticCategories(records),
-		CodeCounts:              countDiagnosticCodes(records),
-		FileStats:               stats,
-		Diagnostics:             records,
+		Label:                      label,
+		ConfigSha256:               configSha256,
+		OK:                         true,
+		ConfigDiagnosticCount:      len(parsed.GetConfigFileParsingDiagnostics()),
+		SemanticDiagnosticCount:    len(semantic),
+		GlobalDiagnosticCount:      len(global),
+		DiagnosticCount:            len(records),
+		DiagnosticDigest:           diagnosticDigest(records),
+		CategoryCounts:             countDiagnosticCategories(records),
+		CodeCounts:                 countDiagnosticCodes(records),
+		FileStats:                  stats,
+		CheckedFiles:               checkedFiles,
+		CheckedNonDeclarationFiles: checkedNonDeclarationFiles,
+		Diagnostics:                records,
 	}
 }
 
 func failureReport(label string, kind string, message string, root string) corpusReport {
 	return corpusReport{
-		Label:          label,
-		OK:             false,
-		ErrorKind:      kind,
-		Error:          normalizeText(message, root),
-		CategoryCounts: []categoryCount{},
-		CodeCounts:     []codeCount{},
-		FileStats:      emptyFileStats(),
-		Diagnostics:    []diagnosticRecord{},
+		Label:                      label,
+		OK:                         false,
+		ErrorKind:                  kind,
+		Error:                      normalizeText(message, root),
+		CategoryCounts:             []categoryCount{},
+		CodeCounts:                 []codeCount{},
+		FileStats:                  emptyFileStats(),
+		CheckedFiles:               []string{},
+		CheckedNonDeclarationFiles: []string{},
+		Diagnostics:                []diagnosticRecord{},
 	}
 }
 
@@ -473,6 +499,55 @@ func populateDiagnosticFileStats(stats *fileStats, checkedSet map[*ast.SourceFil
 
 func finalizeDiagnosticRecords(records []diagnosticRecord) {
 	slices.SortStableFunc(records, compareDiagnosticRecords)
+}
+
+func describeDiagnostics(values []*ast.Diagnostic, root string) []diagnosticRecord {
+	result := make([]diagnosticRecord, 0, len(values))
+	for _, value := range values {
+		if value != nil {
+			result = append(result, describeDiagnostic(value, root))
+		}
+	}
+	return result
+}
+
+func describeDiagnostic(value *ast.Diagnostic, root string) diagnosticRecord {
+	fileName := ""
+	if file := value.File(); file != nil {
+		fileName = normalizePath(file.FileName().AsString(), root)
+	}
+	args := make([]string, 0, len(value.MessageArgs()))
+	for _, arg := range value.MessageArgs() {
+		args = append(args, normalizeArgument(arg, root))
+	}
+	var repopulateInfo *repopulateDiagnosticRecord
+	if info := value.RepopulateInfo(); info != nil {
+		repopulateInfo = &repopulateDiagnosticRecord{
+			Kind:            int(info.Kind),
+			ModuleReference: normalizeArgument(info.ModuleReference, root),
+			Mode:            int(info.Mode),
+			PackageName:     normalizeText(info.PackageName, root),
+		}
+	}
+	return diagnosticRecord{
+		File:               fileName,
+		Pos:                value.Pos(),
+		End:                value.End(),
+		Len:                value.Len(),
+		Code:               value.Code(),
+		Category:           int32(value.Category()),
+		Source:             normalizeText(value.Source(), root),
+		Message:            normalizeText(value.String(), root),
+		MessageText:        normalizeText(value.MessageText(), root),
+		MessageKey:         string(value.MessageKey()),
+		MessageArgs:        args,
+		MessageChain:       describeDiagnostics(value.MessageChain(), root),
+		RelatedInformation: describeDiagnostics(value.RelatedInformation(), root),
+		ReportsUnnecessary: value.ReportsUnnecessary(),
+		ReportsDeprecated:  value.ReportsDeprecated(),
+		SkippedOnNoEmit:    value.SkippedOnNoEmit(),
+		RepopulateInfo:     repopulateInfo,
+	}
 }
 
 func compareDiagnosticRecords(left diagnosticRecord, right diagnosticRecord) int {
@@ -593,6 +668,13 @@ func isRootedPath(value string) bool {
 		return true
 	}
 	return len(value) >= 2 && value[1] == ':'
+}
+
+func normalizeArgument(value string, root string) string {
+	if isRootedPath(value) {
+		return normalizePath(value, root)
+	}
+	return normalizeText(value, root)
 }
 
 func normalizeText(value string, root string) string {

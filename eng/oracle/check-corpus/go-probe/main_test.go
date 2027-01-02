@@ -10,6 +10,10 @@ import (
 	"encoding/hex"
 	"reflect"
 	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 )
 
 func TestNormalizePath(t *testing.T) {
@@ -76,5 +80,67 @@ func TestDiagnosticDigestContract(t *testing.T) {
 	}
 	if got := diagnosticDigest(records[:1]); got == want {
 		t.Fatal("digest did not preserve duplicate multiplicity")
+	}
+}
+
+func TestDescribeDiagnosticDetails(t *testing.T) {
+	root := `X:\locked\vue`
+	chain := ast.NewDiagnosticFromText(
+		nil,
+		core.NewTextRange(4, 6),
+		2322,
+		diagnostics.CategoryError,
+		"nested chain",
+		nil,
+		nil,
+		false,
+		true,
+	)
+	related := ast.NewDiagnosticFromText(
+		nil,
+		core.NewTextRange(1, 2),
+		2322,
+		diagnostics.CategoryError,
+		"declared here",
+		nil,
+		nil,
+		true,
+		false,
+	)
+	diagnostic := ast.NewDiagnostic(
+		nil,
+		core.NewTextRange(3, 7),
+		diagnostics.Type_0_is_not_assignable_to_type_1,
+		"number",
+		root+`\types.ts`,
+	).SetMessageChain([]*ast.Diagnostic{chain}).SetRelatedInfo([]*ast.Diagnostic{related})
+
+	record := describeDiagnostic(diagnostic, root)
+	if record.File != "" || record.Pos != 3 || record.End != 7 || record.Len != 4 ||
+		record.Code != 2322 || record.Category != int32(diagnostics.CategoryError) ||
+		record.Source != "" {
+		t.Fatalf("identity projection = %+v", record)
+	}
+	if record.Message != "Type 'number' is not assignable to type '<ROOT>/types.ts'." ||
+		record.MessageText != "" ||
+		record.MessageKey != "Type_0_is_not_assignable_to_type_1_2322" {
+		t.Fatalf("message projection = %+v", record)
+	}
+	wantArgs := []string{"number", "<ROOT>/types.ts"}
+	if !reflect.DeepEqual(record.MessageArgs, wantArgs) {
+		t.Fatalf("messageArgs = %q, want %q", record.MessageArgs, wantArgs)
+	}
+	if len(record.MessageChain) != 1 || record.MessageChain[0].Message != "nested chain" ||
+		!record.MessageChain[0].ReportsDeprecated || record.MessageChain[0].MessageArgs == nil ||
+		record.MessageChain[0].MessageChain == nil {
+		t.Fatalf("messageChain = %+v", record.MessageChain)
+	}
+	if len(record.RelatedInformation) != 1 || record.RelatedInformation[0].Message != "declared here" ||
+		!record.RelatedInformation[0].ReportsUnnecessary || record.RelatedInformation[0].MessageArgs == nil ||
+		record.RelatedInformation[0].RelatedInformation == nil {
+		t.Fatalf("relatedInformation = %+v", record.RelatedInformation)
+	}
+	if record.RepopulateInfo != nil || record.ReportsUnnecessary || record.ReportsDeprecated || record.SkippedOnNoEmit {
+		t.Fatalf("unexpected optional diagnostic state: %+v", record)
 	}
 }

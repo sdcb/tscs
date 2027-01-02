@@ -103,6 +103,31 @@ internal sealed record CodeCount(int Code, int Count);
 
 internal sealed record CategoryCount(int Category, int Count);
 
+internal sealed record RepopulateDiagnosticObservation(
+    int Kind,
+    string ModuleReference,
+    int Mode,
+    string PackageName);
+
+internal sealed record DiagnosticObservation(
+    string File,
+    int Pos,
+    int End,
+    int Len,
+    int Code,
+    int Category,
+    string Source,
+    string Message,
+    string MessageText,
+    string MessageKey,
+    string[] MessageArgs,
+    DiagnosticObservation[] MessageChain,
+    DiagnosticObservation[] RelatedInformation,
+    bool ReportsUnnecessary,
+    bool ReportsDeprecated,
+    bool SkippedOnNoEmit,
+    RepopulateDiagnosticObservation? RepopulateInfo);
+
 internal sealed record DiagnosticSetProgress(
     string EntryPoint,
     bool Attempted,
@@ -156,7 +181,8 @@ internal sealed record SourceCheckFileProgress(
     int? Line,
     int DiagnosticCount,
     CodeCount[] CodeCounts,
-    CategoryCount[] CategoryCounts);
+    CategoryCount[] CategoryCounts,
+    DiagnosticObservation[] Diagnostics);
 
 internal sealed record SourceCheckBranchCount(
     string Branch,
@@ -677,6 +703,7 @@ internal static class Program
             try
             {
                 Diagnostic[] diagnostics = checker.GetDiagnostics(file) ?? [];
+                DiagnosticObservation[] diagnosticObservations = DescribeDiagnostics(diagnostics, root);
                 foreach (Diagnostic diagnostic in diagnostics)
                 {
                     int code = diagnostic.Code();
@@ -695,7 +722,8 @@ internal static class Program
                     Line: null,
                     DiagnosticCount: diagnostics.Length,
                     CodeCounts: CountCodes(diagnostics),
-                    CategoryCounts: CountCategories(diagnostics)));
+                    CategoryCounts: CountCategories(diagnostics),
+                    Diagnostics: diagnosticObservations));
             }
             catch (Exception exception)
             {
@@ -721,7 +749,8 @@ internal static class Program
                     Line: failure.Line,
                     DiagnosticCount: 0,
                     CodeCounts: [],
-                    CategoryCounts: []);
+                    CategoryCounts: [],
+                    Diagnostics: []);
                 records.Add(record);
                 failures.Add((record, failure));
                 if (unsupported)
@@ -978,6 +1007,58 @@ internal static class Program
             .ToArray();
     }
 
+    private static DiagnosticObservation[] DescribeDiagnostics(Diagnostic[]? diagnostics, string root)
+    {
+        if (diagnostics is null || diagnostics.Length == 0)
+        {
+            return [];
+        }
+
+        var result = new List<DiagnosticObservation>(diagnostics.Length);
+        foreach (Diagnostic? diagnostic in diagnostics)
+        {
+            if (diagnostic is not null)
+            {
+                result.Add(DescribeDiagnostic(diagnostic, root));
+            }
+        }
+
+        return [.. result];
+    }
+
+    private static DiagnosticObservation DescribeDiagnostic(Diagnostic diagnostic, string root)
+    {
+        string fileName = diagnostic.File() is { } file
+            ? NormalizePath(file.FileName.AsString(), root)
+            : string.Empty;
+        string[] messageArgs = [.. (diagnostic.MessageArgs() ?? []).Select(arg => NormalizeArgument(arg, root))];
+        RepopulateDiagnosticObservation? repopulateInfo = diagnostic.RepopulateInfo() is { } info
+            ? new RepopulateDiagnosticObservation(
+                Kind: (int)info.Kind,
+                ModuleReference: NormalizeArgument(info.ModuleReference, root),
+                Mode: (int)info.Mode,
+                PackageName: NormalizeText(info.PackageName, root))
+            : null;
+        return new DiagnosticObservation(
+            File: fileName,
+            Pos: diagnostic.Pos(),
+            End: diagnostic.End(),
+            Len: diagnostic.Len(),
+            Code: diagnostic.Code(),
+            Category: (int)diagnostic.Category(),
+            Source: NormalizeText(diagnostic.Source(), root),
+            Message: NormalizeText(diagnostic.ToString(), root),
+            MessageText: NormalizeText(diagnostic.MessageText(), root),
+            MessageKey: diagnostic.MessageKey().Value,
+            MessageArgs: messageArgs,
+            MessageChain: DescribeDiagnostics(diagnostic.MessageChain(), root),
+            RelatedInformation: DescribeDiagnostics(diagnostic.RelatedInformation(), root),
+            ReportsUnnecessary: diagnostic.ReportsUnnecessary(),
+            ReportsDeprecated: diagnostic.ReportsDeprecated(),
+            SkippedOnNoEmit: diagnostic.SkippedOnNoEmit(),
+            RepopulateInfo: repopulateInfo);
+    }
+
     private static FailureInfo CreateFailure(string defaultStage, Exception exception, string root)
     {
         CapturedFrame[] captured = CaptureFrames(exception);
@@ -1175,6 +1256,12 @@ internal static class Program
         value = value.TrimStart('/');
         return value.Length == 0 ? "<EXTERNAL>" : "<EXTERNAL>/" + value;
     }
+
+    private static string NormalizeArgument(string value, string root) =>
+        IsRootedPath(value) ? NormalizePath(value, root) : NormalizeText(value, root);
+
+    private static bool IsRootedPath(string value) =>
+        value.StartsWith('/') || (value.Length >= 2 && value[1] == ':');
 
     private static string NormalizeText(string value, string root)
     {

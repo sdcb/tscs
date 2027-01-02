@@ -10,6 +10,11 @@ graph-corpus lock and `ProgramGraphLoader`, then drives the mainline
 semantic baseline, compare full C# source diagnostics with Go, or substitute
 fallback state when an unsupported path is reached.
 
+The full runtime report now also retains each checked file's detailed
+diagnostics for the separate checked-file comparison documented in
+`CSHARP_DIAGNOSTIC_COMPARE.md`. The compact progress summary and
+`csharp-progress.json` shape are unchanged.
+
 ## Measurement path
 
 One probe invocation processes the fixed Vue and Hono inputs once each in this
@@ -285,3 +290,14 @@ rerun the full per-file sweep and keep
 `checked`, `unsupported`, and `unexpected_error` counts separate; semantic parity
 with Go still requires a separate full-program C# observation and differential
 comparison.
+
+## Checked-file diagnostic comparison
+
+The standalone `run-csharp-diagnostic-compare.ps1` runner compares every C#
+`checked` file's real diagnostics against the matching file in the one-run Go
+whole-project observation, reporting `checkedMatched`, `checkedDifferent`,
+`unsupported`, and `unexpected` groups with full diagnostic arrays and
+field-level differences. On the current locked inputs it reports 19 matched
+zero-diagnostic Hono files, 0 differing checked files, 262 unsupported files,
+and 0 unexpected failures; `observationComplete` and `matched` remain false
+because the locked C# sweep is incomplete. See `CSHARP_DIAGNOSTIC_COMPARE.md`.

@@ -52,9 +52,10 @@ ScriptKind values are the upstream numeric values: 0 unknown, 1 JS, 2 JSX,
 0 warning, 1 error, 2 suggestion, and 3 message. Diagnostic `code` is the
 upstream `int32` value.
 
-## Normalized diagnostic record
+## Normalized diagnostic projection
 
-Each record has exactly these fields in this order:
+The six-field projection used for canonical ordering, counts, and the digest
+has these fields:
 
 ~~~json
 {"file":"<ROOT>/src/example.ts","pos":120,"end":127,"code":2322,"category":1,"source":""}
@@ -71,11 +72,19 @@ Each record has exactly these fields in this order:
 - `category`: upstream numeric category as `int32`.
 - `source`: normalized diagnostic source text; normally empty.
 
-Source text, localized messages, message arguments, related information, and
-message chains are intentionally absent from the projection. Upstream
-deduplication runs before projection using the complete upstream diagnostic
-identity. Projection must preserve multiplicity: two upstream diagnostics that
-project to identical six-field records remain two records.
+The compact baseline contains only this projection. Upstream deduplication runs
+before projection using the complete upstream diagnostic identity. Projection
+must preserve multiplicity: two upstream diagnostics that project to identical
+six-field records remain two records.
+
+The full runtime report retains the same six fields plus additive detailed
+fields so the current C# progress probe can compare real diagnostics without
+inventing a second Go measurement: `len`, formatted `message`, `messageText`,
+`messageKey`, `messageArgs`, recursive `messageChain` and `relatedInformation`,
+`reportsUnnecessary`, `reportsDeprecated`, `skippedOnNoEmit`, and
+`repopulateInfo`. Paths and arguments are normalized with the same rules as the
+six-field projection, while formatted messages replace project-root text with
+`<ROOT>`. These additive fields do not alter the digest or compact baseline.
 
 ### Path normalization
 
@@ -146,7 +155,15 @@ and exactly two corpora. Each corpus carries:
 - `label`, `configSha256`, `ok`, `errorKind`, `error`;
 - `configDiagnosticCount`, the stage counts above, `diagnosticCount`, and
   `diagnosticDigest`;
-- `categoryCounts`, `codeCounts`, `fileStats`, and `diagnostics`.
+- `categoryCounts`, `codeCounts`, `fileStats`, `checkedFiles`,
+  `checkedNonDeclarationFiles`, and `diagnostics`.
+
+`checkedFiles` lists every Go-checked file in strictly sorted normalized path
+order and matches `fileStats.checkedFiles`. `checkedNonDeclarationFiles` is the
+strictly sorted subset corresponding to the C# progress probe's non-declaration
+sweep and matches `fileStats.checkedNonDeclarationFiles`. The full Go report's
+`diagnostics` retain the six-field ordering and digest projection plus the
+additive detail fields described above.
 
 The compact baseline has kind `tscs-check-corpus-go-baseline`. It repeats the
 identity, measurement metadata, and per-corpus counts, histograms, statistics,
@@ -197,3 +214,45 @@ storage so the coordinator can locate the first differing record. Both probes
 must still run each fixed project once, must not modify the upstream tree, and
 must write their comparison outcome to a separate ignored report. The committed
 Go baseline remains a Go measurement and is not rewritten by C# results.
+
+## Current C# checked-file comparison extension
+
+`run-csharp-diagnostic-compare.ps1` is a narrower current differential slice,
+not the future full-Program six-field C# observation above. It reads the full
+Go report produced once by `go-probe` and the full report produced once by
+`CheckCorpusProgramProbe`, then compares every C# file recorded as `checked`
+against the Go diagnostics for the same normalized file path from the combined
+full-Program semantic and global diagnostic set.
+
+For each fixed corpus, the comparison report exposes four explicit arrays and
+matching counts:
+
+- `checkedMatched`: the C# file was checked and every Go/C# diagnostic field
+  matches in order, including both zero-diagnostic arrays;
+- `checkedDifferent`: the C# file was checked, both diagnostic arrays are
+  retained, and every differing field or count is listed with Go and C# values;
+- `unsupported`: the C# probe reached an explicit unsupported boundary; the
+  entry is never counted as checked or complete and retains the corresponding
+  Go diagnostics and C# failure classification;
+- `unexpected`: an unexpected C# exception, Go corpus failure, missing full
+  report data, checked-file manifest disagreement, or Go diagnostic outside
+  the compared per-file scope occurred; none is silently skipped.
+
+Compared diagnostic fields are `file`, `pos`, `end`, `len`, `code`, `category`,
+`source`, `message`, `messageText`, `messageKey`, `messageArgs`, `messageChain`,
+`relatedInformation`, `reportsUnnecessary`, `reportsDeprecated`,
+`skippedOnNoEmit`, and `repopulateInfo`. Arrays recurse through message chains
+and related information without dropping nested differences.
+
+Go-checked declaration files are outside the C# non-declaration sweep and are
+reported separately by `goCheckedDeclarationFileCount` and
+`goCheckedDeclarationDiagnosticCount` rather than treated as C# files. Go
+locationless/global diagnostics are not tied to a checked file; when present
+they are placed in `unexpected` with their full records so they cannot be
+silently discarded.
+
+`observationComplete` is true only when both fixed Go corpora succeeded, the C#
+sweep checked every non-declaration candidate, and no unsupported or unexpected
+entry exists. `matched` requires `observationComplete` plus zero
+`checkedDifferent` entries. A valid comparison with incomplete or differing
+results still writes the full report and explicitly sets these flags to false.

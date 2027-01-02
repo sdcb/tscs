@@ -64,12 +64,30 @@ type measurementIdentity struct {
 }
 
 type diagnosticRecord struct {
-	File     string "json:\"file\""
-	Pos      int    "json:\"pos\""
-	End      int    "json:\"end\""
-	Code     int32  "json:\"code\""
-	Category int32  "json:\"category\""
-	Source   string "json:\"source\""
+	File               string                      "json:\"file\""
+	Pos                int                         "json:\"pos\""
+	End                int                         "json:\"end\""
+	Len                int                         "json:\"len\""
+	Code               int32                       "json:\"code\""
+	Category           int32                       "json:\"category\""
+	Source             string                      "json:\"source\""
+	Message            string                      "json:\"message\""
+	MessageText        string                      "json:\"messageText\""
+	MessageKey         string                      "json:\"messageKey\""
+	MessageArgs        []string                    "json:\"messageArgs\""
+	MessageChain       []diagnosticRecord          "json:\"messageChain\""
+	RelatedInformation []diagnosticRecord          "json:\"relatedInformation\""
+	ReportsUnnecessary bool                        "json:\"reportsUnnecessary\""
+	ReportsDeprecated  bool                        "json:\"reportsDeprecated\""
+	SkippedOnNoEmit    bool                        "json:\"skippedOnNoEmit\""
+	RepopulateInfo     *repopulateDiagnosticRecord "json:\"repopulateInfo\""
+}
+
+type repopulateDiagnosticRecord struct {
+	Kind            int    "json:\"kind\""
+	ModuleReference string "json:\"moduleReference\""
+	Mode            int    "json:\"mode\""
+	PackageName     string "json:\"packageName\""
 }
 
 type codeCount struct {
@@ -108,20 +126,22 @@ type fileStats struct {
 }
 
 type corpusReport struct {
-	Label                   string             "json:\"label\""
-	ConfigSha256            string             "json:\"configSha256\""
-	OK                      bool               "json:\"ok\""
-	ErrorKind               string             "json:\"errorKind\""
-	Error                   string             "json:\"error\""
-	ConfigDiagnosticCount   int                "json:\"configDiagnosticCount\""
-	SemanticDiagnosticCount int                "json:\"semanticDiagnosticCount\""
-	GlobalDiagnosticCount   int                "json:\"globalDiagnosticCount\""
-	DiagnosticCount         int                "json:\"diagnosticCount\""
-	DiagnosticDigest        string             "json:\"diagnosticDigest\""
-	CategoryCounts          []categoryCount    "json:\"categoryCounts\""
-	CodeCounts              []codeCount        "json:\"codeCounts\""
-	FileStats               fileStats          "json:\"fileStats\""
-	Diagnostics             []diagnosticRecord "json:\"diagnostics\""
+	Label                      string             "json:\"label\""
+	ConfigSha256               string             "json:\"configSha256\""
+	OK                         bool               "json:\"ok\""
+	ErrorKind                  string             "json:\"errorKind\""
+	Error                      string             "json:\"error\""
+	ConfigDiagnosticCount      int                "json:\"configDiagnosticCount\""
+	SemanticDiagnosticCount    int                "json:\"semanticDiagnosticCount\""
+	GlobalDiagnosticCount      int                "json:\"globalDiagnosticCount\""
+	DiagnosticCount            int                "json:\"diagnosticCount\""
+	DiagnosticDigest           string             "json:\"diagnosticDigest\""
+	CategoryCounts             []categoryCount    "json:\"categoryCounts\""
+	CodeCounts                 []codeCount        "json:\"codeCounts\""
+	FileStats                  fileStats          "json:\"fileStats\""
+	CheckedFiles               []string           "json:\"checkedFiles\""
+	CheckedNonDeclarationFiles []string           "json:\"checkedNonDeclarationFiles\""
+	Diagnostics                []diagnosticRecord "json:\"diagnostics\""
 }
 
 type reportEnvelope struct {
@@ -266,8 +286,38 @@ func validateCorpus(label string, corpus corpusReport) error {
 	if corpus.DiagnosticCount != len(corpus.Diagnostics) || corpus.Diagnostics == nil {
 		return fmt.Errorf("diagnosticCount = %d but diagnostics length = %d", corpus.DiagnosticCount, len(corpus.Diagnostics))
 	}
-	if corpus.CategoryCounts == nil || corpus.CodeCounts == nil || corpus.FileStats.CheckedByScriptKind == nil {
+	if corpus.CategoryCounts == nil || corpus.CodeCounts == nil || corpus.FileStats.CheckedByScriptKind == nil ||
+		corpus.CheckedFiles == nil || corpus.CheckedNonDeclarationFiles == nil {
 		return errors.New("array fields must be JSON arrays")
+	}
+	if len(corpus.CheckedFiles) != corpus.FileStats.CheckedFiles {
+		return fmt.Errorf("checkedFiles length = %d but checkedFiles count = %d", len(corpus.CheckedFiles), corpus.FileStats.CheckedFiles)
+	}
+	for index, checkedFile := range corpus.CheckedFiles {
+		if checkedFile == "" || !validNormalizedFile(checkedFile) {
+			return fmt.Errorf("checkedFiles[%d] %q is not normalized", index, checkedFile)
+		}
+		if index > 0 && strings.Compare(corpus.CheckedFiles[index-1], checkedFile) >= 0 {
+			return fmt.Errorf("checkedFiles are not strictly sorted at index %d", index)
+		}
+	}
+	if len(corpus.CheckedNonDeclarationFiles) != corpus.FileStats.CheckedNonDeclarationFiles {
+		return fmt.Errorf("checkedNonDeclarationFiles length = %d but checkedNonDeclarationFiles count = %d", len(corpus.CheckedNonDeclarationFiles), corpus.FileStats.CheckedNonDeclarationFiles)
+	}
+	checkedFileSet := make(map[string]struct{}, len(corpus.CheckedFiles))
+	for _, checkedFile := range corpus.CheckedFiles {
+		checkedFileSet[checkedFile] = struct{}{}
+	}
+	for index, checkedFile := range corpus.CheckedNonDeclarationFiles {
+		if checkedFile == "" || !validNormalizedFile(checkedFile) {
+			return fmt.Errorf("checkedNonDeclarationFiles[%d] %q is not normalized", index, checkedFile)
+		}
+		if index > 0 && strings.Compare(corpus.CheckedNonDeclarationFiles[index-1], checkedFile) >= 0 {
+			return fmt.Errorf("checkedNonDeclarationFiles are not strictly sorted at index %d", index)
+		}
+		if _, found := checkedFileSet[checkedFile]; !found {
+			return fmt.Errorf("checkedNonDeclarationFiles[%d] %q is not in checkedFiles", index, checkedFile)
+		}
 	}
 
 	for index, record := range corpus.Diagnostics {
@@ -303,6 +353,9 @@ func validateDiagnostic(record diagnosticRecord) error {
 	if record.Pos < 0 || record.End < record.Pos {
 		return fmt.Errorf("invalid half-open range [%d,%d)", record.Pos, record.End)
 	}
+	if record.Len != record.End-record.Pos {
+		return fmt.Errorf("len = %d does not match range [%d,%d)", record.Len, record.Pos, record.End)
+	}
 	if record.Code <= 0 {
 		return fmt.Errorf("code %d must be positive", record.Code)
 	}
@@ -311,6 +364,25 @@ func validateDiagnostic(record diagnosticRecord) error {
 	}
 	if strings.Contains(record.File, "\\") || strings.Contains(record.Source, "\\") {
 		return errors.New("normalized strings must use POSIX separators")
+	}
+	if record.MessageArgs == nil || record.MessageChain == nil || record.RelatedInformation == nil {
+		return errors.New("diagnostic detail arrays must be JSON arrays")
+	}
+	for index, item := range record.MessageChain {
+		if err := validateDiagnostic(item); err != nil {
+			return fmt.Errorf("messageChain[%d]: %w", index, err)
+		}
+	}
+	for index, item := range record.RelatedInformation {
+		if err := validateDiagnostic(item); err != nil {
+			return fmt.Errorf("relatedInformation[%d]: %w", index, err)
+		}
+	}
+	if record.RepopulateInfo != nil {
+		if strings.Contains(record.RepopulateInfo.ModuleReference, "\\") ||
+			strings.Contains(record.RepopulateInfo.PackageName, "\\") {
+			return errors.New("repopulateInfo strings must use POSIX separators")
+		}
 	}
 	return nil
 }
