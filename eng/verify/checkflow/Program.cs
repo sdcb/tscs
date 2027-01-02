@@ -19,7 +19,12 @@ namespace CheckFlowVerifier;
 
 internal static class Program
 {
-    private sealed record CaseSpec(string Name, bool Strict, string Source);
+    private sealed record CaseSpec(
+        string Name,
+        bool Strict,
+        string Source,
+        bool NoImplicitAny = false,
+        string Mode = "flow");
 
     private static readonly CaseSpec[] Cases =
     [
@@ -99,6 +104,44 @@ internal static class Program
             "let x: \"a\" | \"b\"; x += \"c\"; x;"),
         new("loose_null_branch_keeps_declared", false,
             "let x: string | null; if (x !== null) { 0; } else { x; }"),
+        new("auto_assign_number", true,
+            "let x; x = 1; x;", NoImplicitAny: true),
+        new("auto_assign_string", true,
+            "let x; x = \"value\"; x;", NoImplicitAny: true),
+        new("auto_assign_boolean", true,
+            "let x; x = true; x;", NoImplicitAny: true),
+        new("auto_reassign_after_null", true,
+            "let x = null; x = \"a\"; x = 1; x;", NoImplicitAny: true),
+        new("auto_assign_declared_union", true,
+            "declare let source: string | number; let x; x = source; x;", NoImplicitAny: true),
+        new("auto_if_without_else", true,
+            "declare let cond: { flag: boolean }; let x; if (cond.flag) { x = \"a\"; } x;", NoImplicitAny: true),
+        new("auto_if_else_union", true,
+            "declare let cond: { flag: boolean }; let x; if (cond.flag) { x = \"a\"; } else { x = 1; } x;", NoImplicitAny: true),
+        new("auto_array_empty_final", true,
+            "let x = []; x;", NoImplicitAny: true),
+        new("symbol.auto_uninitialized", true,
+            "let x;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.auto_null", true,
+            "let x = null;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.auto_parenthesized_null", true,
+            "let x = (null);", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.no_implicit_any_false", true,
+            "let x;", NoImplicitAny: false, Mode: "symbol"),
+        new("symbol.infer_number", true,
+            "let x = 1;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.infer_const_string", true,
+            "const x = \"a\";", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.infer_boolean", true,
+            "let x = true;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.forward_noncircular", true,
+            "let first = 1;\nlet second = first;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.circular_inference", true,
+            "let first = second;\nlet second = first;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.circular_const", true,
+            "const first = second;\nconst second = first;", NoImplicitAny: true, Mode: "symbol"),
+        new("symbol.circular_self", true,
+            "let x = x;", NoImplicitAny: true, Mode: "symbol"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -115,7 +158,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checkflow: {expected.Count.ToString(CultureInfo.InvariantCulture)} differential observations " +
                 "cover simple assignment/declaration narrowing, typeof/null/truthiness branches, logical conditions, " +
-                "compound assignment, and if/else branch merging over real Binder flow nodes; " +
+                "compound assignment, if/else branch merging, noImplicitAny auto typing, and circular inference " +
+                "diagnostics over real Binder flow nodes; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported branches failed explicitly.");
             return 0;
         }
@@ -145,10 +189,26 @@ internal static class Program
 
     private static string EvaluateCase(CaseSpec item)
     {
+        if (item.Mode == "symbol")
+        {
+            return EvaluateSymbolCase(item);
+        }
+
+        if (item.Mode != "flow")
+        {
+            throw new InvalidOperationException("Unknown checkflow case mode: " + item.Mode);
+        }
+
         try
         {
-            (Checker checker, Node reference, Type declaredType) = BindCase(item.Source, item.Strict);
-            Type result = checker.GetFlowTypeOfReference(reference, declaredType);
+            (Checker checker, Node reference, Type declaredType, Type initialType) =
+                BindCase(item.Source, item.Strict, item.NoImplicitAny);
+            Type result = checker.GetFlowTypeOfReferenceEx(
+                reference,
+                declaredType,
+                initialType,
+                flowContainer: null,
+                flowNode: null);
             return DescribeType(result);
         }
         catch (Exception exception) when (
@@ -158,7 +218,96 @@ internal static class Program
         }
     }
 
-    private static (Checker Checker, Node Reference, Type DeclaredType) BindCase(string source, bool strict)
+    private static string EvaluateSymbolCase(CaseSpec item)
+    {
+        try
+        {
+            (SourceFile file, Checker checker, List<Symbol> symbols) =
+                BindDeclarations(item.Source, item.Strict, item.NoImplicitAny);
+            var types = new string[symbols.Count];
+            for (int index = 0; index < symbols.Count; index++)
+            {
+                types[index] = DescribeType(checker.GetTypeOfSymbol(symbols[index]));
+            }
+
+            TypeScriptCS.Ast.Diagnostic[] errors =
+                checker.Diagnostics.GetDiagnosticsForFile(file) ?? [];
+            TypeScriptCS.Ast.Diagnostic[] suggestions =
+                checker.SuggestionDiagnostics.GetDiagnosticsForFile(file) ?? [];
+            return string.Join(',', types) +
+                ";errors=" + DescribeDiagnostics(errors) +
+                ";suggestions=" + DescribeDiagnostics(suggestions);
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or NotSupportedException or InvalidDataException)
+        {
+            throw new InvalidDataException($"C# symbol case '{item.Name}': {exception.Message}", exception);
+        }
+    }
+
+    private static (Checker Checker, Node Reference, Type DeclaredType, Type InitialType) BindCase(
+        string source,
+        bool strict,
+        bool noImplicitAny = false)
+    {
+        (SourceFile file, Checker checker, List<Symbol> _) =
+            BindDeclarations(source, strict, noImplicitAny);
+
+        Node? declaration = null;
+        Node? reference = null;
+        void VisitReference(Node node)
+        {
+            if (node.Kind == Kind.VariableDeclaration &&
+                NodeAccessors.Name(node) is { Kind: Kind.Identifier } name &&
+                NodeAccessors.Text(name) == "x" &&
+                declaration is null)
+            {
+                declaration = node;
+            }
+
+            if (node.Kind == Kind.Identifier && NodeAccessors.Text(node) == "x")
+            {
+                reference = node;
+            }
+
+            node.ForEachChild(child =>
+            {
+                VisitReference(child);
+                return false;
+            });
+        }
+
+        VisitReference(file);
+        if (declaration is null || reference is null)
+        {
+            throw new InvalidDataException("Fixture is missing its x declaration or reference: " + source);
+        }
+
+        bool isTrailingReference = reference.Parent is not null &&
+            (reference.Parent.Kind == Kind.ExpressionStatement ||
+             (reference.Parent.Kind == Kind.NonNullExpression &&
+              reference.Parent.Parent?.Kind == Kind.ExpressionStatement));
+        if (!isTrailingReference)
+        {
+            throw new InvalidDataException("Fixture is missing its trailing x reference: " + source);
+        }
+
+        Symbol symbol = NodeAccessors.DeclarationData(declaration)?.Symbol
+            ?? throw new InvalidDataException("Bound x declaration has no symbol: " + source);
+        Type declaredType = checker.TryGetTypeFromTypeNode(declaration)
+            ?? checker.GetTypeOfSymbol(symbol);
+        Type initialType = ReferenceEquals(declaredType, checker.AutoType) ||
+            ReferenceEquals(declaredType, checker.AutoArrayType)
+            ? checker.UndefinedType
+                ?? throw new InvalidOperationException("UndefinedType is not initialized.")
+            : declaredType;
+        return (checker, reference, declaredType, initialType);
+    }
+
+    private static (SourceFile File, Checker Checker, List<Symbol> Symbols) BindDeclarations(
+        string source,
+        bool strict,
+        bool noImplicitAny)
     {
         SourceFile file = Parser.ParseSourceFile(default, source, ScriptKind.TS);
         if (file.Diagnostics() is { Length: > 0 } diagnostics)
@@ -172,27 +321,22 @@ internal static class Program
         {
             StrictNullChecks = strict,
             ExactOptionalPropertyTypes = false,
+            NoImplicitAny = noImplicitAny,
         };
         checker.InitializePrimitiveTypes();
         checker.InitializeExpressionTypes();
+        InitializeStandaloneArrayTypes(checker);
 
-        Node? declaration = null;
-        Node? reference = null;
-        var identifiers = new List<Node>();
+        var declarations = new List<Symbol>();
+        var symbolsByName = new Dictionary<string, Symbol>(StringComparer.Ordinal);
         void Visit(Node node)
         {
             if (node.Kind == Kind.VariableDeclaration &&
                 NodeAccessors.Name(node) is { Kind: Kind.Identifier } name &&
-                NodeAccessors.Text(name) == "x" &&
-                declaration is null)
+                NodeAccessors.DeclarationData(node)?.Symbol is { } symbol)
             {
-                declaration = node;
-            }
-
-            if (node.Kind == Kind.Identifier && NodeAccessors.Text(node) == "x")
-            {
-                identifiers.Add(node);
-                reference = node;
+                declarations.Add(symbol);
+                symbolsByName.TryAdd(NodeAccessors.Text(name), symbol);
             }
 
             node.ForEachChild(child =>
@@ -203,25 +347,48 @@ internal static class Program
         }
 
         Visit(file);
-        bool isTrailingReference = reference?.Parent is not null &&
-            (reference.Parent.Kind == Kind.ExpressionStatement ||
-             (reference.Parent.Kind == Kind.NonNullExpression &&
-              reference.Parent.Parent?.Kind == Kind.ExpressionStatement));
-        if (declaration is null || reference is null || !isTrailingReference)
+        void WireIdentifiers(Node node)
         {
-            throw new InvalidDataException("Fixture is missing its x declaration or trailing x reference: " + source);
+            if (node.Kind == Kind.Identifier &&
+                symbolsByName.TryGetValue(NodeAccessors.Text(node), out Symbol? symbol))
+            {
+                checker.SymbolNodeLinks.Get(node).ResolvedSymbol = symbol;
+            }
+
+            node.ForEachChild(child =>
+            {
+                WireIdentifiers(child);
+                return false;
+            });
         }
 
-        Symbol? symbol = NodeAccessors.DeclarationData(declaration)?.Symbol
-            ?? throw new InvalidDataException("Bound x declaration has no symbol: " + source);
-        foreach (Node identifier in identifiers)
+        WireIdentifiers(file);
+        return (file, checker, declarations);
+    }
+
+    private static void InitializeStandaloneArrayTypes(Checker checker)
+    {
+        checker.GlobalArrayType ??= checker.NewObjectType(
+            ObjectFlags.Interface,
+            checker.NewSymbol(SymbolFlags.Interface, "Array"));
+        checker.AutoArrayType ??= checker.CreateArrayType(
+            checker.AutoType ?? throw new InvalidOperationException("AutoType is not initialized."));
+        checker.AnyArrayType ??= checker.CreateArrayType(
+            checker.AnyType ?? throw new InvalidOperationException("AnyType is not initialized."));
+    }
+
+    private static string DescribeDiagnostics(TypeScriptCS.Ast.Diagnostic[] diagnostics)
+    {
+        var parts = new string[diagnostics.Length];
+        for (int index = 0; index < diagnostics.Length; index++)
         {
-            checker.SymbolNodeLinks.Get(identifier).ResolvedSymbol = symbol;
+            TypeScriptCS.Ast.Diagnostic diagnostic = diagnostics[index];
+            string messageHex = Convert.ToHexString(Encoding.UTF8.GetBytes(diagnostic.ToString()));
+            parts[index] = FormattableString.Invariant(
+                $"{diagnostic.Code()}:{(int)diagnostic.Category()}:{diagnostic.Pos()}:{diagnostic.End()}:{messageHex}");
         }
 
-        Type declaredType = checker.TryGetTypeFromTypeNode(declaration)
-            ?? throw new InvalidDataException("Fixture x declaration has no type annotation: " + source);
-        return (checker, reference, declaredType);
+        return string.Join(',', parts);
     }
 
     private static string DescribeType(Type type)
@@ -296,7 +463,7 @@ internal static class Program
         int failures = 0;
         foreach ((string name, string source) in cases)
         {
-            (Checker checker, Node reference, Type declaredType) = BindCase(source, strict: true);
+            (Checker checker, Node reference, Type declaredType, Type _) = BindCase(source, strict: true);
             try
             {
                 _ = checker.GetFlowTypeOfReference(reference, declaredType);

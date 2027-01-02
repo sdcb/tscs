@@ -24,19 +24,27 @@ import (
 
 // CheckFlowCase is one complete source fixture sent by the C# verifier.
 type CheckFlowCase struct {
-	Name   string `json:"name"`
-	Strict bool   `json:"strict"`
-	Source string `json:"source"`
+	Name          string `json:"name"`
+	Strict        bool   `json:"strict"`
+	Source        string `json:"source"`
+	NoImplicitAny bool   `json:"noImplicitAny"`
+	Mode          string `json:"mode"`
 }
 
-func initializeCheckFlowOracle(c *Checker, strict bool) {
+func initializeCheckFlowOracle(c *Checker, strict bool, noImplicitAny bool) {
 	c.strictNullChecks = strict
 	c.exactOptionalPropertyTypes = false
+	c.noImplicitAny = noImplicitAny
 	c.compilerOptions = &core.CompilerOptions{}
 	if strict {
 		c.compilerOptions.StrictNullChecks = core.TSTrue
 	} else {
 		c.compilerOptions.StrictNullChecks = core.TSFalse
+	}
+	if noImplicitAny {
+		c.compilerOptions.NoImplicitAny = core.TSTrue
+	} else {
+		c.compilerOptions.NoImplicitAny = core.TSFalse
 	}
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -104,6 +112,11 @@ func initializeCheckFlowOracle(c *Checker, strict bool) {
 		c.getStringLiteralType("symbol"),
 		c.getStringLiteralType("undefined"),
 	})
+	arrayTarget := c.newObjectType(ObjectFlagsInterface, c.newSymbol(ast.SymbolFlagsInterface, "Array"))
+	arrayTarget.AsObjectType().instantiations = make(map[CacheHashKey]*Type)
+	c.globalArrayType = arrayTarget
+	c.autoArrayType = c.createArrayType(c.autoType)
+	c.anyArrayType = c.createArrayType(c.anyType)
 	c.unknownSymbol = ast.NewSymbol()
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
@@ -184,6 +197,13 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 		}
 	}()
 
+	if item.Mode == "symbol" {
+		return evaluateCheckFlowSymbolCase(item)
+	}
+	if item.Mode != "" && item.Mode != "flow" {
+		return "", fmt.Errorf("unknown checkflow case mode %q", item.Mode)
+	}
+
 	logicalFileName := "/oracle/checkflow.ts"
 	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
 	parseOptions := ast.SourceFileParseOptions{
@@ -197,11 +217,8 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 	binder.BindSourceFile(sourceFile)
 
 	c := &Checker{}
-	initializeCheckFlowOracle(c, item.Strict)
-	symbol := sourceFile.Locals.Get("x")
-	if symbol == nil {
-		return "", fmt.Errorf("case %q has no top-level x symbol", item.Name)
-	}
+	initializeCheckFlowOracle(c, item.Strict, item.NoImplicitAny)
+	wireCheckFlowSceneSymbols(c, sourceFile)
 
 	var declaration *ast.Node
 	var reference *ast.Node
@@ -213,7 +230,6 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 			}
 		}
 		if node.Kind == ast.KindIdentifier && node.Text() == "x" {
-			c.symbolNodeLinks.Get(node).resolvedSymbol = symbol
 			reference = node
 		}
 		node.ForEachChild(func(child *ast.Node) bool {
@@ -222,8 +238,8 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 		})
 	}
 	visit(sourceFile.AsNode())
-	if declaration == nil || declaration.Type() == nil || reference == nil {
-		return "", fmt.Errorf("case %q is missing x declaration, type annotation, or reference", item.Name)
+	if declaration == nil || reference == nil {
+		return "", fmt.Errorf("case %q is missing x declaration or reference", item.Name)
 	}
 	isTrailingReference := reference.Parent != nil && (reference.Parent.Kind == ast.KindExpressionStatement ||
 		(reference.Parent.Kind == ast.KindNonNullExpression && reference.Parent.Parent != nil && reference.Parent.Parent.Kind == ast.KindExpressionStatement))
@@ -231,9 +247,111 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 		return "", fmt.Errorf("case %q final x is not the trailing reference expression", item.Name)
 	}
 
-	declaredType := c.getTypeFromTypeNode(declaration.Type())
-	flowType := c.getFlowTypeOfReference(reference, declaredType)
+	var declaredType *Type
+	if declaration.Type() != nil {
+		declaredType = c.getTypeFromTypeNode(declaration.Type())
+	} else {
+		declaredType = c.getTypeOfSymbol(declaration.Symbol())
+	}
+	initialType := declaredType
+	if declaredType == c.autoType || declaredType == c.autoArrayType {
+		initialType = c.undefinedType
+	}
+	flowType := c.getFlowTypeOfReferenceEx(reference, declaredType, initialType, nil, nil)
 	return item.Name + "\t" + describeCheckFlowType(flowType), nil
+}
+
+func evaluateCheckFlowSymbolCase(item CheckFlowCase) (line string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic: %v", recovered)
+		}
+	}()
+
+	logicalFileName := "/oracle/checkflow.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, item.Source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return "", fmt.Errorf("case %q has %d parse diagnostic(s)", item.Name, len(diagnostics))
+	}
+	binder.BindSourceFile(sourceFile)
+
+	c := &Checker{}
+	initializeCheckFlowOracle(c, item.Strict, item.NoImplicitAny)
+	declarations := wireCheckFlowSceneSymbols(c, sourceFile)
+	types := make([]string, 0, len(declarations))
+	for _, symbol := range declarations {
+		t := c.getTypeOfSymbol(symbol)
+		types = append(types, describeCheckFlowType(t))
+	}
+	errors := c.diagnostics.GetDiagnosticsForFile(sourceFile)
+	suggestions := c.suggestionDiagnostics.GetDiagnosticsForFile(sourceFile)
+	return item.Name + "\t" + strings.Join(types, ",") +
+		";errors=" + describeCheckFlowDiagnostics(errors) +
+		";suggestions=" + describeCheckFlowDiagnostics(suggestions), nil
+}
+
+func wireCheckFlowSceneSymbols(c *Checker, sourceFile *ast.SourceFile) []*ast.Symbol {
+	var declarations []*ast.Symbol
+	symbolsByName := make(map[string]*ast.Symbol)
+	var collect func(*ast.Node)
+	collect = func(node *ast.Node) {
+		if node.Kind == ast.KindVariableDeclaration {
+			if name := node.Name(); name != nil && name.Kind == ast.KindIdentifier {
+				if symbol := node.Symbol(); symbol != nil {
+					declarations = append(declarations, symbol)
+					if _, exists := symbolsByName[name.Text()]; !exists {
+						symbolsByName[name.Text()] = symbol
+					}
+				}
+			}
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			collect(child)
+			return false
+		})
+	}
+	collect(sourceFile.AsNode())
+
+	var wire func(*ast.Node)
+	wire = func(node *ast.Node) {
+		if node.Kind == ast.KindIdentifier {
+			if symbol := symbolsByName[node.Text()]; symbol != nil {
+				c.symbolNodeLinks.Get(node).resolvedSymbol = symbol
+				isVariableDeclarationName := node.Parent != nil && ast.IsVariableDeclaration(node.Parent) && node.Parent.Name() == node
+				if !isVariableDeclarationName &&
+					symbol.Flags()&(ast.SymbolFlagsBlockScopedVariable|ast.SymbolFlagsClass|ast.SymbolFlagsEnum) != 0 {
+					c.checkResolvedBlockScopedVariable(symbol, node)
+				}
+			}
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			wire(child)
+			return false
+		})
+	}
+	wire(sourceFile.AsNode())
+	return declarations
+}
+
+func describeCheckFlowDiagnostics(diagnostics []*ast.Diagnostic) string {
+	parts := make([]string, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		message := strings.ToUpper(hex.EncodeToString([]byte(diagnostic.String())))
+		parts = append(parts, fmt.Sprintf(
+			"%d:%d:%d:%d:%s",
+			diagnostic.Code(),
+			diagnostic.Category(),
+			diagnostic.Pos(),
+			diagnostic.End(),
+			message,
+		))
+	}
+	return strings.Join(parts, ",")
 }
 
 // RunCheckFlowOracle evaluates each complete fixture with real Binder flow nodes.

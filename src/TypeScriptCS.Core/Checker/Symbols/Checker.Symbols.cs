@@ -616,7 +616,20 @@ internal partial class Checker
             (AstApi.GetCombinedModifierFlags(declaration) & ModifierFlags.Export) == 0 &&
             (declaration.Flags & NodeFlags.Ambient) == 0)
         {
-            throw UnsupportedSymbolFeature("noImplicitAny control-flow auto typing");
+            // Use the control-flow tracked any type for non-ambient, non-exported
+            // declarations without an initializer or with a null/undefined initializer.
+            Node? initializer = NodeAccessors.Initializer(declaration);
+            if ((GetCombinedNodeFlagsCached(declaration) & NodeFlags.Constant) == 0 &&
+                (initializer is null || IsNullOrUndefinedForNoImplicitAny(initializer)))
+            {
+                return RequireInitializedType(AutoType, nameof(AutoType));
+            }
+
+            // Track element evolution for empty array literal initializers.
+            if (initializer is not null && IsEmptyArrayLiteral(initializer))
+            {
+                return RequireInitializedType(AutoArrayType, nameof(AutoArrayType));
+            }
         }
 
         if (AstApi.IsParameterDeclaration(declaration))
@@ -626,7 +639,10 @@ internal partial class Checker
 
         if (NodeAccessors.Initializer(declaration) is not null)
         {
-            throw UnsupportedSymbolFeature("checkDeclarationInitializer");
+            Type initialized = WidenTypeInferredFromInitializer(
+                declaration,
+                CheckDeclarationInitializer(declaration, checkMode));
+            return AddOptionalityEx(initialized, isProperty, isOptional);
         }
 
         if (NoImplicitAny && AstApi.IsPropertyDeclaration(declaration))
@@ -644,10 +660,9 @@ internal partial class Checker
             throw UnsupportedSymbolFeature("getTypeFromBindingPattern");
         }
 
-        // Upstream returns nil here and its caller falls back to implicit-any
-        // diagnostics. Those diagnostics and control-flow types are not part of
-        // this slice, so fail explicitly instead of manufacturing a result.
-        throw UnsupportedSymbolFeature("unannotated declaration type inference");
+        // No annotation or initializer was available. The caller supplies the
+        // upstream implicit-any fallback and diagnostic decision.
+        return null;
     }
 
     /// <summary>Widens and validates the type selected for a variable-like declaration.</summary>
@@ -684,7 +699,7 @@ internal partial class Checker
         type = RequireInitializedType(AnyType, nameof(AnyType));
         if (reportErrors)
         {
-            throw UnsupportedSymbolFeature("reportImplicitAny diagnostics");
+            ReportImplicitAny(declaration, type, WideningKind.Normal);
         }
 
         return type;
@@ -770,6 +785,37 @@ internal partial class Checker
         {
             throw UnsupportedSymbolFeature("reportErrorsFromWidening diagnostics");
         }
+    }
+
+    /// <summary>
+    /// Ports the variable-declaration branch of upstream <c>reportImplicitAny</c>,
+    /// reporting the exact error or suggestion identity and declaration range.
+    /// </summary>
+    private void ReportImplicitAny(Node declaration, Type type, WideningKind wideningKind)
+    {
+        if ((declaration.Flags & NodeFlags.JavaScriptFile) != 0)
+        {
+            throw UnsupportedSymbolFeature("JavaScript implicit-any diagnostics");
+        }
+
+        if (declaration.Kind != Kind.VariableDeclaration)
+        {
+            throw UnsupportedSymbolFeature(
+                "reportImplicitAny diagnostics for " + declaration.KindString());
+        }
+
+        string typeAsString = TypeToString(GetWidenedType(type));
+        Message diagnostic = NoImplicitAny
+            ? DiagnosticMessages.Variable0ImplicitlyHasAn1Type
+            : DiagnosticMessages.Variable0ImplicitlyHasAn1TypeButABetterTypeMayBeInferredFromUsage;
+        Node name = NodeAccessors.Name(declaration)
+            ?? throw new InvalidOperationException("Variable declaration has no name.");
+        ErrorOrSuggestion(
+            NoImplicitAny,
+            declaration,
+            diagnostic,
+            TypeScriptCS.Binder.Binder.DeclarationNameToString(name),
+            typeAsString);
     }
 
     private bool IsParameterOfContextSensitiveSignature(Symbol symbol)

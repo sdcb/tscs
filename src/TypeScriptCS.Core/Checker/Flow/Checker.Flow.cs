@@ -105,14 +105,13 @@ internal partial class Checker
             PutFlowState(state);
         }
 
-        Type resultType;
-        if ((evolvedType.ObjectFlags() & ObjectFlags.EvolvingArray) != 0)
-        {
-            throw new NotSupportedException(
-                "Evolving-array operation and finalization flow paths require the array-flow slice.");
-        }
-
-        resultType = evolvedType;
+        // Evolving arrays remain internal to flow queries. An operation target observes
+        // autoArrayType so empty-array mutations can evolve, while every other reference
+        // observes the finalized manifest array type.
+        Type resultType = (evolvedType.ObjectFlags() & ObjectFlags.EvolvingArray) != 0 &&
+            IsEvolvingArrayOperationTarget(reference)
+            ? RequireInitializedType(AutoArrayType, nameof(AutoArrayType))
+            : FinalizeEvolvingArrayType(evolvedType);
         if (ReferenceEquals(resultType, UnreachableNeverType) ||
             (reference.Parent is not null &&
              AstHelpers.IsNonNullExpression(reference.Parent) &&
@@ -311,22 +310,27 @@ internal partial class Checker
                     previous.Incomplete);
             }
 
-            if (ReferenceEquals(state.DeclaredType, AutoType))
+            if (ReferenceEquals(state.DeclaredType, AutoType) ||
+                ReferenceEquals(state.DeclaredType, AutoArrayType))
             {
                 if (IsEmptyArrayAssignment(node))
                 {
-                    throw new NotSupportedException(
-                        "Empty-array assignment narrowing requires the evolving-array slice.");
+                    return new FlowType(
+                        GetEvolvingArrayType(RequireInitializedType(NeverType, nameof(NeverType))),
+                        false);
                 }
 
-                Type assignedType = GetWidenedLiteralType(GetInitialOrAssignedType(state, flow));
-                if (IsTypeAssignableTo(assignedType, state.DeclaredType!))
+                Type assignedType = GetWidenedLiteralTypeForFlow(GetInitialOrAssignedType(state, flow));
+                bool assignable = ReferenceEquals(state.DeclaredType, AutoType) ||
+                    IsTypeAssignableToAutoArray(assignedType);
+                if (assignable)
                 {
                     return new FlowType(assignedType, false);
                 }
 
-                throw new NotSupportedException(
-                    "Implicit-array assignment fallback requires the checker array-type slice.");
+                return new FlowType(
+                    RequireInitializedType(AnyArrayType, nameof(AnyArrayType)),
+                    false);
             }
 
             Type declaredType = state.DeclaredType!;
@@ -397,6 +401,57 @@ internal partial class Checker
             ? GetInitialType(node)
             : GetAssignedType(node);
         return GetNarrowableTypeForReferenceForFlow(type, state.Reference!);
+    }
+
+    /// <summary>Ports upstream <c>getWidenedLiteralType</c> over union and non-union types.</summary>
+    private Type GetWidenedLiteralTypeForFlow(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Union) == 0)
+        {
+            return GetWidenedLiteralType(type);
+        }
+
+        return MapType(type, GetWidenedLiteralType)
+            ?? throw new InvalidOperationException("Union literal widening returned null.");
+    }
+
+    /// <summary>
+    /// Evaluates assignability to the upstream <c>autoArrayType</c> marker. Every type is
+    /// assignable to the <c>autoType</c> any target. For <c>autoArrayType</c>, primitive
+    /// and array-reference cases are resolved directly while structured relation work stays
+    /// behind the checker relation boundary.
+    /// </summary>
+    private bool IsTypeAssignableToAutoArray(Type source)
+    {
+        TypeFlags flags = source.Flags();
+        if ((flags & TypeFlags.Never) != 0 || (flags & TypeFlags.Any) != 0)
+        {
+            return true;
+        }
+
+        if ((flags & TypeFlags.Unknown) != 0)
+        {
+            return false;
+        }
+
+        if ((flags & (TypeFlags.Null | TypeFlags.Undefined)) != 0)
+        {
+            return !StrictNullChecks;
+        }
+
+        if ((flags & TypeFlags.Primitive) != 0)
+        {
+            return false;
+        }
+
+        if ((source.ObjectFlags() & ObjectFlags.Reference) != 0 &&
+            ReferenceEquals(source.Target(), GlobalArrayType))
+        {
+            return true;
+        }
+
+        throw new NotSupportedException(
+            "Auto-array assignment relation for structured source types requires the checker relation slice.");
     }
 
     /// <summary>Ports upstream <c>getNarrowableTypeForReference</c> for non-generic types.</summary>
@@ -647,22 +702,41 @@ internal partial class Checker
     /// <summary>Combines branch types and preserves declared-union identity when constituents agree.</summary>
     private Type GetUnionOrEvolvingArrayType(FlowState state, Type[] types, UnionReduction subtypeReduction)
     {
+        if (IsEvolvingArrayTypeList(types))
+        {
+            var elementTypes = new Type[types.Length];
+            for (int index = 0; index < types.Length; index++)
+            {
+                elementTypes[index] = GetElementTypeOfEvolvingArrayType(types[index]);
+            }
+
+            return GetEvolvingArrayType(GetUnionType(elementTypes));
+        }
+
+        var finalizedTypes = new Type[types.Length];
         for (int index = 0; index < types.Length; index++)
         {
-            if ((types[index].ObjectFlags() & ObjectFlags.EvolvingArray) != 0)
-            {
-                throw new NotSupportedException(
-                    "Evolving-array branch unions require the array-flow slice.");
-            }
+            finalizedTypes[index] = FinalizeEvolvingArrayType(types[index]);
         }
 
-        if (subtypeReduction == UnionReduction.Subtype)
+        UnionReduction reduction = subtypeReduction;
+        if (reduction == UnionReduction.Subtype)
         {
-            throw new NotSupportedException(
-                "Subtype-reduced flow unions require the checker subtype-reduction slice.");
+            // Literal reduction is identical to subtype reduction for primitive and
+            // literal flow types. Structured subtype removal remains an explicit boundary.
+            for (int index = 0; index < finalizedTypes.Length; index++)
+            {
+                if (!CanReduceSubtypeAsLiteral(finalizedTypes[index]))
+                {
+                    throw new NotSupportedException(
+                        "Subtype-reduced structured flow unions require the checker subtype-reduction slice.");
+                }
+            }
+
+            reduction = UnionReduction.Literal;
         }
 
-        Type result = RecombineUnknownType(GetUnionTypeEx(types, subtypeReduction, null, null));
+        Type result = RecombineUnknownType(GetUnionTypeEx(finalizedTypes, reduction, null, null));
         Type declaredType = state.DeclaredType!;
         if (!ReferenceEquals(result, declaredType) &&
             ((result.Flags() & declaredType.Flags()) & TypeFlags.Union) != 0 &&
@@ -1037,15 +1111,204 @@ internal partial class Checker
         return blockScopeKind is NodeFlags.Const or NodeFlags.Using or NodeFlags.AwaitUsing;
     }
 
-    /// <summary>Finalizes an evolving array type, or returns supported non-array types unchanged.</summary>
-    private static Type FinalizeEvolvingArrayType(Type type)
+    /// <summary>Returns whether primitive-only subtype reduction is equivalent to literal reduction.</summary>
+    private static bool CanReduceSubtypeAsLiteral(Type type)
+    {
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.Union) != 0)
+        {
+            Type[]? constituents = type.Types();
+            if (constituents is null)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                if (!CanReduceSubtypeAsLiteral(constituents[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        const TypeFlags primitiveFlags =
+            TypeFlags.Primitive | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Never;
+        return (flags & ~primitiveFlags) == 0;
+    }
+
+    /// <summary>Returns the normalized reference root while skipping transparent wrappers.</summary>
+    private static Node GetReferenceRootForFlow(Node node)
+    {
+        Node? parent = node.Parent;
+        if (parent is not null)
+        {
+            if (AstHelpers.IsParenthesizedExpression(parent) ||
+                (parent.Kind == Kind.BinaryExpression &&
+                 NodeCasts.AsBinaryExpression(parent) is { } binary &&
+                 ((binary.OperatorToken?.Kind == Kind.EqualsToken && ReferenceEquals(binary.Left, node)) ||
+                  (binary.OperatorToken?.Kind == Kind.CommaToken && ReferenceEquals(binary.Right, node)))))
+            {
+                return GetReferenceRootForFlow(parent);
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>isEvolvingArrayOperationTarget</c> for length, push,
+    /// unshift, and numeric element-assignment targets.
+    /// </summary>
+    private bool IsEvolvingArrayOperationTarget(Node node)
+    {
+        Node root = GetReferenceRootForFlow(node);
+        Node? parent = root.Parent;
+        if (parent is null)
+        {
+            return false;
+        }
+
+        if (parent.Kind == Kind.PropertyAccessExpression)
+        {
+            PropertyAccessExpression access = NodeCasts.AsPropertyAccessExpression(parent);
+            if (!ReferenceEquals(access.Expression, root) || access.Name?.Kind != Kind.Identifier)
+            {
+                return false;
+            }
+
+            string name = NodeAccessors.Text(access.Name);
+            if (name == "length")
+            {
+                return true;
+            }
+
+            return name is "push" or "unshift" &&
+                parent.Parent?.Kind == Kind.CallExpression;
+        }
+
+        if (parent.Kind != Kind.ElementAccessExpression)
+        {
+            return false;
+        }
+
+        ElementAccessExpression elementAccess = NodeCasts.AsElementAccessExpression(parent);
+        if (!ReferenceEquals(elementAccess.Expression, root) ||
+            parent.Parent?.Kind != Kind.BinaryExpression)
+        {
+            return false;
+        }
+
+        BinaryExpression assignment = NodeCasts.AsBinaryExpression(parent.Parent);
+        if (assignment.OperatorToken?.Kind != Kind.EqualsToken ||
+            !ReferenceEquals(assignment.Left, parent) ||
+            AstHelpers.IsAssignmentTarget(parent.Parent) ||
+            elementAccess.ArgumentExpression is null)
+        {
+            return false;
+        }
+
+        Type indexType = GetTypeOfExpression(elementAccess.ArgumentExpression);
+        return IsTypeAssignableToKind(indexType, TypeFlags.NumberLike);
+    }
+
+    /// <summary>Returns the cached evolving-array marker for an element type.</summary>
+    private Type GetEvolvingArrayType(Type elementType)
+    {
+        CachedTypes ??= new Dictionary<CachedTypeKey, Type>();
+        var key = new CachedTypeKey(CachedTypeKind.EvolvingArrayType, elementType.Id());
+        if (!CachedTypes.TryGetValue(key, out Type? result))
+        {
+            result = NewObjectType(ObjectFlags.EvolvingArray, null);
+            result.AsEvolvingArrayType().ElementType = elementType;
+            CachedTypes[key] = result;
+        }
+
+        return result;
+    }
+
+    /// <summary>Returns an evolving array's element type, or never for other flow types.</summary>
+    private Type GetElementTypeOfEvolvingArrayType(Type type)
     {
         if ((type.ObjectFlags() & ObjectFlags.EvolvingArray) != 0)
         {
-            throw new NotSupportedException(
-                "Finalizing evolving-array flow types requires the array-flow slice.");
+            return type.AsEvolvingArrayType().ElementType
+                ?? throw new InvalidOperationException("Evolving array type has no element type.");
         }
 
-        return type;
+        return RequireInitializedType(NeverType, nameof(NeverType));
+    }
+
+    /// <summary>Returns whether a non-empty type list consists solely of evolving arrays.</summary>
+    private static bool IsEvolvingArrayTypeList(Type[] types)
+    {
+        bool hasEvolvingArrayType = false;
+        for (int index = 0; index < types.Length; index++)
+        {
+            Type type = types[index];
+            if ((type.Flags() & TypeFlags.Never) != 0)
+            {
+                continue;
+            }
+
+            if ((type.ObjectFlags() & ObjectFlags.EvolvingArray) == 0)
+            {
+                return false;
+            }
+
+            hasEvolvingArrayType = true;
+        }
+
+        return hasEvolvingArrayType;
+    }
+
+    /// <summary>Finalizes an evolving array type into its manifest array type.</summary>
+    private Type FinalizeEvolvingArrayType(Type type)
+    {
+        return (type.ObjectFlags() & ObjectFlags.EvolvingArray) != 0
+            ? GetFinalArrayType(type.AsEvolvingArrayType())
+            : type;
+    }
+
+    /// <summary>Returns or caches the manifest array type for an evolving array.</summary>
+    private Type GetFinalArrayType(EvolvingArrayType type)
+    {
+        if (type.FinalArrayType is null)
+        {
+            Type elementType = type.ElementType
+                ?? throw new InvalidOperationException("Evolving array type has no element type.");
+            type.FinalArrayType = CreateFinalArrayType(elementType);
+        }
+
+        return type.FinalArrayType;
+    }
+
+    /// <summary>Creates the manifest array type, preserving auto-array and subtype-reduced unions.</summary>
+    private Type CreateFinalArrayType(Type elementType)
+    {
+        if ((elementType.Flags() & TypeFlags.Never) != 0)
+        {
+            return RequireInitializedType(AutoArrayType, nameof(AutoArrayType));
+        }
+
+        if ((elementType.Flags() & TypeFlags.Union) != 0)
+        {
+            if (!CanReduceSubtypeAsLiteral(elementType))
+            {
+                throw new NotSupportedException(
+                    "Finalizing structured evolving-array element unions requires subtype reduction.");
+            }
+
+            Type reduced = GetUnionTypeEx(
+                elementType.Types(),
+                UnionReduction.Literal,
+                alias: null,
+                origin: null);
+            return CreateArrayType(reduced);
+        }
+
+        return CreateArrayType(elementType);
     }
 }

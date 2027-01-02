@@ -14,13 +14,16 @@ Implemented paths:
   single-antecedent labels, and the unreachable/default path.
 - Simple assignment and variable-declaration narrowing through
   `GetInitialType` / `GetAssignedType`, `GetAssignmentReducedType`, compound-like
-  assignment base types, and the `AutoType`-specific branch where its dependencies are
-  available.
+  assignment base types, and the `NoImplicitAny` `AutoType` / `AutoArrayType` branches,
+  including union literal widening, empty-array evolving types, primitive `any[]`
+  fallback, and manifest array finalization.
 - Condition narrowing through the existing `NarrowType` implementation for `typeof`,
   `null` equality, truthiness/falsiness, logical expressions, and parenthesized or
   non-null conditions.
 - Branch-label merging with reference-identity de-duplication, declared-type
-  fast paths, primitive union construction, and declared-union identity restoration.
+  fast paths, evolving-array element unions, primitive union construction (including
+  primitive-only subtype reduction through equivalent literal reduction), and
+  declared-union identity restoration.
 - Reachability for the supported assignment/condition/branch/start graph shapes, and
   declaration-symbol matching for Binder assignment nodes. Callers must populate
   `SymbolNodeLinks` for identifiers that match a distinct reference/declaration.
@@ -30,8 +33,12 @@ Explicitly blocked until their owning checker slices are present:
 - Call flow effects and assertion/never-return signatures.
 - Switch-clause and switch-exhaustiveness flow.
 - Loop-label fixed-point analysis and flow-loop caches.
-- Array mutation and evolving-array flow.
-- Subtype-reduced or foreign-type branch unions.
+- Array-mutation flow nodes (`push`, `unshift`, and element assignments), although the
+  evolving-array representation, empty-array assignment, operation-target detection,
+  and finalization are present.
+- Structured subtype-reduced or foreign-type branch unions; primitive-only subtype
+  reduction is supported, and structured `AutoArrayType` assignment relations stop
+  explicitly at the relation boundary.
 - Binding-element/destructuring, for-of iteration, generic/`NoInfer` constraint
   substitution, structured/discriminant property flow, and declaration diagnostics.
 - Conditions that require the expression slice to resolve non-literal identifiers
