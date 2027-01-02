@@ -9,7 +9,9 @@ initializers. An unresolved call initializer (`make()`) is checked through the
 shared invocation path and compared with the real TS2304 Go diagnostic.
 Declaration type annotations exercise real interface/alias/local
 type-parameter, class, and namespace-qualified interface resolution, eager
-generics and constraints, arrays, tuples, simple object and
+generics and constraints, default and partially omitted generic interface
+arguments, TS2314/TS2707 arity diagnostics with error-type identity and exact
+UTF-8 ranges, arrays, tuples, simple object and
 function/constructor types, `typeof` queries, `readonly` operators, and
 `unique symbol` annotations. Unique-symbol fixtures retain the original
 `let x: unique symbol;` grammar sample, compare valid ambient const and

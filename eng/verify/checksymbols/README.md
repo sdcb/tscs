@@ -10,8 +10,9 @@ checks that unported paths fail explicitly.
 The corpus covers explicit type aliases (forward chains, exported and block
 local aliases, eager generic instantiations, bound union-alias metadata, self
 and mutual circularity),
-interfaces (non-generic declarations, eager generic references, and type
-argument diagnostics), annotated function and method symbols, interface member
+interfaces (non-generic declarations, eager and deferred generic references,
+required/defaulted/partial type-argument filling, and TypeScript arity
+diagnostics), annotated function and method symbols, interface member
 tables, callable interfaces, overloaded function and method signatures,
 parameter and return types, simple identifier `typeof` queries, missing names,
 diagnostic deduplication, numeric/string/mixed enums, namespace and ambient
@@ -31,6 +32,11 @@ verifier covers the integrated `Checker/TypeNodes`, `Checker/Symbols`, and
 Additional direct checks verify cached function/interface type and signature
 identity, the reused `GetSignatureFromDeclaration` path, and explicit failure
 for return-type body inference without caching a partial signature result.
+Generic interface checks compare required and defaulted arity errors, omitted
+arguments, and the former negative samples against Go, then cover JavaScript
+implicit-any suppression and truncation as well as `noImplicitAny` TS2314,
+TS8026, and TS8027 diagnostics while retaining the permissive JavaScript
+reference after an arity error.
 Module/enum checks cover enum index info, nested exports, ambient-module any
 types, and merged declaration export tables without duplicating the shared
 member, enum, module, or Program merge implementations.

@@ -17,7 +17,9 @@ selection rules.
 Named resolution supports same-file lexical scopes, global script symbols,
 external-module local symbols and exports, explicit non-generic type aliases,
 forward alias chains, eager generic alias instantiations, non-generic and eager
-generic class/interface references, and simple identifier `typeof` queries. It reuses
+generic class/interface references, defaulted and omitted interface type
+arguments, upstream generic arity diagnostics, JavaScript implicit-any arity
+suppression, deferred interface references, and simple identifier `typeof` queries. It reuses
 the existing type-node, value-symbol, and symbol-node link stores, and adds the
 declared-type and type-alias instantiation caches from upstream. Program-owned
 checkers receive the canonical `Globals` table from `Checker.NewChecker` and
@@ -65,7 +67,11 @@ and JavaScript full signatures fail explicitly.
 Diagnostics are accumulated through the shared `DiagnosticsCollection` and use
 the upstream node error ranges and deduplication. Covered paths include missing
 type names, circular type aliases, circular variable type annotations, and type
-arguments on non-generic named types.
+arguments on non-generic named types. Generic interface references report
+TS2314/TS2707 for TypeScript arity errors, TS8026/TS8027 for missing JavaScript
+JSDoc `@extends` arguments, inherit the shared type display with
+`WriteArrayAsGenericType`, and return the cached error type only in the
+non-JavaScript case exactly as upstream.
 
 `Checker/TypeNodes` and this package share a single resolver. `ResolveEntityName`
 and `ResolveTypeReferenceName` delegate to `Checker/NameResolution` through the
@@ -76,7 +82,7 @@ type/type-alias caches remain the only symbol-to-type state owned here.
 
 Inference without an annotation, accessors, import/export aliases, mapped
 symbols, class/interface base-type member resolution in `Checker/ObjectTypes`,
-generic arity diagnostic formatting, omitted default type arguments,
+non-interface generic arity diagnostics, `typeof` alias resolution,
 control-flow/narrowing, JSDoc, and specialized diagnostics remain in their
 owning checker slices. Encountering one of those paths throws
 `NotSupportedException` with the missing upstream feature name. Composite type

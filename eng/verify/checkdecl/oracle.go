@@ -115,6 +115,13 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"typeReference.missing", "let x: Missing;"},
 	{"typeReference.interface", "interface Box { value: string; } let x: Box;"},
 	{"typeReference.genericInterface", "interface Box<T> { value: T; } let x: Box<number>;"},
+	{"typeReference.genericInterfaceMissing", "interface Box<T> { value: T; } let x: Box;"},
+	{"typeReference.genericInterfaceTooMany", "interface Box<T> { value: T; } let x: Box<string, number>;"},
+	{"typeReference.genericInterfaceRequiredMissing", "interface Pair<T, U> { first: T; second: U; } let x: Pair<string>;"},
+	{"typeReference.genericInterfaceOptionalMissing", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair;"},
+	{"typeReference.genericInterfaceOptionalTooMany", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<string, number, boolean>;"},
+	{"typeReference.genericInterfaceDefault", "interface Box<T = string> { value: T; } let x: Box;"},
+	{"typeReference.genericInterfaceDefaultPartial", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<number>;"},
 	{"typeReference.genericAlias", "type Id<T> = T; let x: Id<number>;"},
 	{"typeReference.typeParameter", "function f<T>(p: T) { let y: T; }"},
 	{"typeReference.nonGenericArgs", "interface Box { value: string; } let x: Box<number>;"},
@@ -315,6 +322,10 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.getGlobalPromiseType = func() *Type { return nil }
 	c.getGlobalPromiseTypeChecked = func() *Type { return nil }
 	c.getGlobalPromiseLikeType = func() *Type { return nil }
+	c.getGlobalIterableType = func() *Type { return nil }
+	c.getGlobalIterableIteratorType = func() *Type { return nil }
+	c.getGlobalAsyncIterableType = func() *Type { return nil }
+	c.getGlobalAsyncIterableIteratorType = func() *Type { return nil }
 	c.getGlobalNonNullableTypeAliasOrNil = func() *ast.Symbol { return nil }
 	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
 	c.compareTypesAssignable = c.compareTypesAssignableWorker

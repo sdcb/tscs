@@ -159,6 +159,13 @@ internal static class Program
         new("typeReference.missing", "let x: Missing;"),
         new("typeReference.interface", "interface Box { value: string; } let x: Box;"),
         new("typeReference.genericInterface", "interface Box<T> { value: T; } let x: Box<number>;"),
+        new("typeReference.genericInterfaceMissing", "interface Box<T> { value: T; } let x: Box;"),
+        new("typeReference.genericInterfaceTooMany", "interface Box<T> { value: T; } let x: Box<string, number>;"),
+        new("typeReference.genericInterfaceRequiredMissing", "interface Pair<T, U> { first: T; second: U; } let x: Pair<string>;"),
+        new("typeReference.genericInterfaceOptionalMissing", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair;"),
+        new("typeReference.genericInterfaceOptionalTooMany", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<string, number, boolean>;"),
+        new("typeReference.genericInterfaceDefault", "interface Box<T = string> { value: T; } let x: Box;"),
+        new("typeReference.genericInterfaceDefaultPartial", "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<number>;"),
         new("typeReference.genericAlias", "type Id<T> = T; let x: Id<number>;"),
         new("typeReference.typeParameter", "function f<T>(p: T) { let y: T; }"),
         new("typeReference.nonGenericArgs", "interface Box { value: string; } let x: Box<number>;"),
@@ -589,7 +596,6 @@ internal static class Program
             ("conditionalType", "let x: string extends number ? true : false;", "ConditionalType"),
             ("indexedAccessType", "interface Box { value: string; } let x: Box[\"value\"];", "IndexedAccessType"),
             ("mappedType", "let x: { [K in \"a\"]: string };", "MappedType"),
-            ("genericInterfaceArity", "interface Box<T> { value: T; } let x: Box;", "generic interface type-argument diagnostics"),
             ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
             ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),
             ("varShadow", "var x: number = 1;", "var-declared name shadow checking"),
@@ -745,6 +751,50 @@ internal static class Program
         Check(!HasAnyDiagnostic(genericChecker), "Valid generic interface reference must not report diagnostics.");
         Check((genericType.ObjectFlags() & ObjectFlags.Reference) != 0,
             "Valid generic interface reference must be an eager TypeReference.");
+
+        (Checker missingArityChecker, VariableDeclaration missingArityDeclaration) = Run(
+            "interface Box<T> { value: T; } let x: Box;");
+        CheckerType missingArityType = ReadType(missingArityChecker, missingArityDeclaration);
+        Check(ReferenceEquals(missingArityType, missingArityChecker.ErrorType),
+            "Generic interface with too few arguments must return the shared error type.");
+        Check(HasDiagnostic(missingArityChecker, 2314),
+            "Generic interface with too few required arguments must report TS2314.");
+        Check(missingArityChecker.Diagnostics.GetDiagnostics().Any(diagnostic =>
+                diagnostic.ToString() == "Generic type 'Box<T>' requires 1 type argument(s)."),
+            "Generic interface arity diagnostic must use upstream type display and message text.");
+
+        (Checker extraArityChecker, VariableDeclaration extraArityDeclaration) = Run(
+            "interface Box<T> { value: T; } let x: Box<string, number>;");
+        Check(ReferenceEquals(ReadType(extraArityChecker, extraArityDeclaration), extraArityChecker.ErrorType) &&
+              HasDiagnostic(extraArityChecker, 2314),
+            "Generic interface with too many arguments must report TS2314 and return the error type.");
+
+        (Checker optionalArityChecker, VariableDeclaration optionalArityDeclaration) = Run(
+            "interface Pair<T, U = T> { first: T; second: U; } let x: Pair;");
+        Check(ReferenceEquals(ReadType(optionalArityChecker, optionalArityDeclaration), optionalArityChecker.ErrorType),
+            "Defaulted generic interface with too few arguments must return the shared error type.");
+        Check(optionalArityChecker.Diagnostics.GetDiagnostics().Any(diagnostic =>
+                diagnostic.Code() == 2707 &&
+                diagnostic.ToString() == "Generic type 'Pair<T, U>' requires between 1 and 2 type arguments."),
+            "Defaulted generic interface arity error must report TS2707 with the minimum and maximum counts.");
+
+        (Checker defaultArgChecker, VariableDeclaration defaultArgDeclaration) = Run(
+            "interface Box<T = string> { value: T; } let x: Box;");
+        CheckerType defaultArgType = ReadType(defaultArgChecker, defaultArgDeclaration);
+        Check(!HasAnyDiagnostic(defaultArgChecker) &&
+              defaultArgType.Kind() == TypeKind.TypeReference &&
+              defaultArgType.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } defaultArguments &&
+              ReferenceEquals(defaultArguments[0], defaultArgChecker.StringType),
+            "Omitted generic interface argument must fill its declaration default.");
+
+        (Checker partialDefaultChecker, VariableDeclaration partialDefaultDeclaration) = Run(
+            "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<number>;");
+        CheckerType partialDefaultType = ReadType(partialDefaultChecker, partialDefaultDeclaration);
+        Check(!HasAnyDiagnostic(partialDefaultChecker) &&
+              partialDefaultType.AsTypeReference()!.ResolvedTypeArguments is { Length: 2 } partialArguments &&
+              ReferenceEquals(partialArguments[0], partialDefaultChecker.NumberType) &&
+              ReferenceEquals(partialArguments[1], partialDefaultChecker.NumberType),
+            "Partial generic interface arguments must fill defaults with earlier effective arguments.");
 
         (Checker aliasChecker, VariableDeclaration aliasDeclaration) = Run(
             "type Id<T> = T; let x: Id<number>;");

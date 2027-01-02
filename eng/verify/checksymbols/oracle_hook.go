@@ -58,6 +58,7 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"variable.parenthesized", "let x: (string | number);", "variable"},
 	{"variable.initializerAnnotated", `let x: number = "ignored";`, "variable"},
 	{"variable.constAnnotated", "const x: string = 42;", "variable"},
+	{"variable.unannotated", "let x;", "variable"},
 	{"parameter.string", "function f(x: string) {}", "parameter"},
 	{"parameter.optionalNumber", "function f(x?: number) {}", "parameter"},
 	{"parameter.unionOptional", "function f(x?: string | null) {}", "parameter"},
@@ -82,6 +83,7 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"alias.forwardChain", "type A = B; type B = C; type C = number; let v: A;", "variable"},
 	{"alias.generic", "type Id<T> = T; let v: Id<string>;", "variable"},
 	{"alias.genericNumber", "type Id<T> = T; let v: Id<number>;", "variable"},
+	{"alias.genericDefault", "type Box<T = string> = T; let v: Box;", "variable"},
 	{"alias.exported", "export type A = string; let v: A;", "variable"},
 	{"alias.blockLocal", "function f() { type A = number; let v: A; }", "variable"},
 	{"alias.circular", "type A = A; let v: A;", "variable"},
@@ -90,6 +92,13 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"interface.basic", "interface I { x: string; } let v: I;", "variable"},
 	{"interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", "variable"},
 	{"interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", "variable"},
+	{"interface.genericMissing", "interface Box<T> { value: T; } let v: Box;", "variable"},
+	{"interface.genericTooMany", "interface Box<T> { value: T; } let v: Box<string, number>;", "variable"},
+	{"interface.genericRequiredMissing", "interface Pair<T, U> { first: T; second: U; } let v: Pair<string>;", "variable"},
+	{"interface.genericOptionalMissing", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair;", "variable"},
+	{"interface.genericOptionalTooMany", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair<string, number, boolean>;", "variable"},
+	{"interface.genericDefault", "interface Box<T = string> { value: T; } let v: Box;", "variable"},
+	{"interface.genericDefaultPartial", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair<number>;", "variable"},
 	{"interface.exported", "export interface I {} let v: I;", "variable"},
 	{"interface.notGenericArgs", "interface I {} let v: I<string>;", "variable"},
 	{"named.missing", "let v: Missing;", "variable"},
@@ -241,6 +250,10 @@ func initializeSymbolPrimitiveOracle(c *Checker) {
 	c.emptyStringType = c.getStringLiteralType("")
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
+	c.getGlobalIterableType = func() *Type { return nil }
+	c.getGlobalIterableIteratorType = func() *Type { return nil }
+	c.getGlobalAsyncIterableType = func() *Type { return nil }
+	c.getGlobalAsyncIterableIteratorType = func() *Type { return nil }
 }
 
 func newSymbolOracleChecker(config symbolOracleConfig, file *ast.SourceFile) *Checker {

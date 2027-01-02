@@ -12,15 +12,17 @@
 // Apache-2.0 modifications: ports explicit type-alias and interface declared
 // types, class declared types with this-type parameters, interface heritage
 // this-type analysis, outer type-parameter collection, named type-reference
-// resolution, generic eager instantiation, and typeof variable references to
-// TypeScriptCS. This file is the single named-type implementation shared by
-// Checker/Symbols and Checker/TypeNodes.
+// resolution, generic arity diagnostics and default argument filling, eager
+// and deferred references, and typeof variable references to TypeScriptCS. This
+// file is the single named-type implementation shared by Checker/Symbols and
+// Checker/TypeNodes.
 
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
+using BinderApi = TypeScriptCS.Binder.Binder;
 
 namespace TypeScriptCS.Checker;
 
@@ -124,12 +126,49 @@ internal partial class Checker
             Node[]? typeArgumentNodes = NodeAccessors.TypeArguments(node);
             int numTypeArguments = typeArgumentNodes?.Length ?? 0;
             int minTypeArgumentCount = GetMinTypeArgumentCount(typeParameters);
-            if (numTypeArguments < minTypeArgumentCount || numTypeArguments > typeParameters.Length)
+            bool isJs = AstApi.IsInJSFile(node);
+            bool isJsImplicitAny = !NoImplicitAny && isJs;
+            if (!isJsImplicitAny &&
+                (numTypeArguments < minTypeArgumentCount || numTypeArguments > typeParameters.Length))
             {
-                throw UnsupportedSymbolFeature("generic interface type-argument diagnostics");
+                Message message;
+                bool missingAugmentsTag = isJs && AstApi.IsExpressionWithTypeArguments(node);
+                if (missingAugmentsTag)
+                {
+                    message = minTypeArgumentCount < typeParameters.Length
+                        ? DiagnosticMessages.Expected01TypeArgumentsProvideTheseWithAnExtendsTag
+                        : DiagnosticMessages.Expected0TypeArgumentsProvideTheseWithAnExtendsTag;
+                }
+                else
+                {
+                    message = minTypeArgumentCount < typeParameters.Length
+                        ? DiagnosticMessages.GenericType0RequiresBetween1And2TypeArguments
+                        : DiagnosticMessages.GenericType0Requires1TypeArgumentS;
+                }
+
+                string typeStr = TypeToStringEx(
+                    declaredType,
+                    null,
+                    TypeFormatFlags.WriteArrayAsGenericType,
+                    null);
+                Error(
+                    node,
+                    message,
+                    typeStr,
+                    minTypeArgumentCount,
+                    typeParameters.Length);
+                if (!isJs)
+                {
+                    return RequireInitializedType(ErrorType, nameof(ErrorType));
+                }
             }
 
-            bool isJs = AstApi.IsInJSFile(node);
+            if (node.Kind == Kind.TypeReference &&
+                IsDeferredTypeReferenceNode(node, numTypeArguments != typeParameters.Length))
+            {
+                return CreateDeferredTypeReference(declaredType, node, null, null);
+            }
+
             Type[] localTypeArguments = FillMissingTypeArguments(
                 GetTypeArgumentsFromNode(node),
                 typeParameters,
@@ -189,14 +228,15 @@ internal partial class Checker
         {
             typeName = SymbolToString(symbol);
         }
-        else if (node.Kind == Kind.TypeReference &&
-                 NodeCasts.AsTypeReferenceNode(node).TypeName is { Kind: Kind.Identifier } typeNameNode)
+        else if (node.Kind == Kind.TypeReference)
         {
-            typeName = NodeAccessors.Text(typeNameNode);
+            typeName = BinderApi.DeclarationNameToString(
+                NodeCasts.AsTypeReferenceNode(node).TypeName);
         }
         else
         {
-            throw UnsupportedSymbolFeature("non-identifier non-generic type name formatting");
+            throw new InvalidOperationException(
+                "Non-generic type arguments require a type-reference node when no symbol is available.");
         }
 
         Error(node, DiagnosticMessages.Type0IsNotGeneric, typeName);

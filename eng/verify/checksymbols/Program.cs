@@ -12,6 +12,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
 using TypeScriptCS.TsPath;
 using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
@@ -87,6 +88,7 @@ internal static class Program
             int aliasValueChecks = VerifyAliasValueSymbols();
             int linkChecks = VerifyNonMissingType();
             int namedTypeChecks = VerifyNamedTypeResolution();
+            int genericArgumentChecks = VerifyGenericInterfaceTypeArguments();
             int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
             int moduleEnumChecks = VerifyModuleAndEnumResolution();
             int classInterfaceChecks = VerifyClassAndInterfaceDeclarations();
@@ -99,6 +101,7 @@ internal static class Program
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly; " +
                 $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks and " +
                 $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks and " +
+                $"{genericArgumentChecks.ToString(CultureInfo.InvariantCulture)} generic interface argument checks and " +
                 $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks and " +
                 $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks and " +
                 $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks and " +
@@ -144,6 +147,7 @@ internal static class Program
         new("variable.parenthesized", "let x: (string | number);", NodeSelector.Variable),
         new("variable.initializerAnnotated", "let x: number = \"ignored\";", NodeSelector.Variable),
         new("variable.constAnnotated", "const x: string = 42;", NodeSelector.Variable),
+        new("variable.unannotated", "let x;", NodeSelector.Variable),
         new("parameter.string", "function f(x: string) {}", NodeSelector.Parameter),
         new("parameter.optionalNumber", "function f(x?: number) {}", NodeSelector.Parameter),
         new("parameter.unionOptional", "function f(x?: string | null) {}", NodeSelector.Parameter),
@@ -168,6 +172,7 @@ internal static class Program
         new("alias.forwardChain", "type A = B; type B = C; type C = number; let v: A;", NodeSelector.Variable),
         new("alias.generic", "type Id<T> = T; let v: Id<string>;", NodeSelector.Variable),
         new("alias.genericNumber", "type Id<T> = T; let v: Id<number>;", NodeSelector.Variable),
+        new("alias.genericDefault", "type Box<T = string> = T; let v: Box;", NodeSelector.Variable),
         new("alias.exported", "export type A = string; let v: A;", NodeSelector.Variable),
         new("alias.blockLocal", "function f() { type A = number; let v: A; }", NodeSelector.Variable),
         new("alias.circular", "type A = A; let v: A;", NodeSelector.Variable),
@@ -176,6 +181,13 @@ internal static class Program
         new("interface.basic", "interface I { x: string; } let v: I;", NodeSelector.Variable),
         new("interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", NodeSelector.Variable),
         new("interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", NodeSelector.Variable),
+        new("interface.genericMissing", "interface Box<T> { value: T; } let v: Box;", NodeSelector.Variable),
+        new("interface.genericTooMany", "interface Box<T> { value: T; } let v: Box<string, number>;", NodeSelector.Variable),
+        new("interface.genericRequiredMissing", "interface Pair<T, U> { first: T; second: U; } let v: Pair<string>;", NodeSelector.Variable),
+        new("interface.genericOptionalMissing", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair;", NodeSelector.Variable),
+        new("interface.genericOptionalTooMany", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair<string, number, boolean>;", NodeSelector.Variable),
+        new("interface.genericDefault", "interface Box<T = string> { value: T; } let v: Box;", NodeSelector.Variable),
+        new("interface.genericDefaultPartial", "interface Pair<T, U = T> { first: T; second: U; } let v: Pair<number>;", NodeSelector.Variable),
         new("interface.exported", "export interface I {} let v: I;", NodeSelector.Variable),
         new("interface.notGenericArgs", "interface I {} let v: I<string>;", NodeSelector.Variable),
         new("named.missing", "let v: Missing;", NodeSelector.Variable),
@@ -1083,15 +1095,29 @@ internal static class Program
         return file;
     }
 
-    private static SourceFile ParseSource(string name, string source)
+    private static SourceFile ParseAndBindScript(string name, string source, ScriptKind scriptKind)
     {
-        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/" + name + ".ts");
+        SourceFile file = ParseSource(name, source, scriptKind);
+        Binder.BindSourceFile(file);
+        return file;
+    }
+
+    private static SourceFile ParseSource(string name, string source, ScriptKind scriptKind = ScriptKind.TS)
+    {
+        string extension = scriptKind switch
+        {
+            ScriptKind.JS => ".js",
+            ScriptKind.JSX => ".jsx",
+            ScriptKind.TSX => ".tsx",
+            _ => ".ts",
+        };
+        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/" + name + extension);
         var options = new SourceFileParseOptions
         {
             FileName = filePath,
             PathKey = CaseSensitivity.CaseSensitive.PathKey(filePath.AsPath()),
         };
-        return InternalParser.ParseSourceFile(options, source, ScriptKind.TS);
+        return InternalParser.ParseSourceFile(options, source, scriptKind);
     }
 
     private static Node SelectDeclaration(SourceFile file, NodeSelector selector)
@@ -1142,7 +1168,6 @@ internal static class Program
         (string Source, NodeSelector Selector, string ExpectedToken)[] cases =
         [
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
-            ("interface G<T> {} let x: G;", NodeSelector.Variable, "generic interface type-argument diagnostics"),
             ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
             ("type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable, "nested type-alias instantiation alias propagation"),
             ("let a: string; let b: typeof a.member;", NodeSelector.LastVariable, "qualified type-query expression checking"),
@@ -1554,6 +1579,233 @@ internal static class Program
         }
 
         return 10;
+    }
+
+    private static int VerifyGenericInterfaceTypeArguments()
+    {
+        int checks = 0;
+        void Check(bool condition, string message)
+        {
+            if (!condition)
+            {
+                throw new InvalidDataException(message);
+            }
+
+            checks++;
+        }
+
+        void CheckTypeScriptArityError(string source, int expectedCode, string expectedMessage)
+        {
+            SourceFile file = ParseAndBind(source);
+            Node declaration = SelectDeclaration(file, NodeSelector.Variable);
+            Symbol symbol = RequireSymbol(declaration, "generic interface arity");
+            Checker checker = NewChecker(Configs()[0], file);
+            CheckerType type = checker.GetTypeOfSymbol(symbol);
+            Diagnostic[] diagnostics = checker.GetDiagnosticsForFile(file) ?? [];
+            Check(
+                ReferenceEquals(type, checker.ErrorType),
+                $"Invalid generic interface arity did not return the shared error type for '{source}'.");
+            Check(
+                diagnostics.Length == 1 &&
+                diagnostics[0].Code() == expectedCode &&
+                diagnostics[0].Category() == Category.Error &&
+                diagnostics[0].ToString() == expectedMessage,
+                $"Generic interface arity diagnostic diverged for '{source}': count={diagnostics.Length}, " +
+                $"actual={(diagnostics.Length > 0 ? $"{diagnostics[0].Code()}:{diagnostics[0]}" : "none")}.");
+            Check(
+                ReferenceEquals(checker.GetTypeOfSymbol(symbol), type) &&
+                (checker.GetDiagnosticsForFile(file)?.Length ?? 0) == 1,
+                $"Repeated generic interface resolution changed identity or duplicated diagnostics for '{source}'.");
+        }
+
+        CheckTypeScriptArityError(
+            "interface Box<T> { value: T; } let x: Box;",
+            2314,
+            "Generic type 'Box<T>' requires 1 type argument(s).");
+        CheckTypeScriptArityError(
+            "interface Box<T> { value: T; } let x: Box<string, number>;",
+            2314,
+            "Generic type 'Box<T>' requires 1 type argument(s).");
+        CheckTypeScriptArityError(
+            "interface Pair<T, U> { first: T; second: U; } let x: Pair<string>;",
+            2314,
+            "Generic type 'Pair<T, U>' requires 2 type argument(s).");
+        CheckTypeScriptArityError(
+            "interface Pair<T, U = T> { first: T; second: U; } let x: Pair;",
+            2707,
+            "Generic type 'Pair<T, U>' requires between 1 and 2 type arguments.");
+        CheckTypeScriptArityError(
+            "interface Pair<T, U = T> { first: T; second: U; } let x: Pair<string, number, boolean>;",
+            2707,
+            "Generic type 'Pair<T, U>' requires between 1 and 2 type arguments.");
+
+        SourceFile defaultFile = ParseAndBind(
+            "interface Box<T = string> { value: T; } let a: Box; let b: Box<number>;");
+        List<Node> defaultVariables = SelectDeclarations(defaultFile, Kind.VariableDeclaration);
+        Checker defaultChecker = NewChecker(Configs()[0], defaultFile);
+        CheckerType defaultBox = defaultChecker.GetTypeOfSymbol(
+            RequireSymbol(defaultVariables[0], "default box"));
+        CheckerType numberBox = defaultChecker.GetTypeOfSymbol(
+            RequireSymbol(defaultVariables[1], "number box"));
+        Check(
+            defaultBox.Kind() == TypeKind.TypeReference &&
+            defaultBox.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } defaultArguments &&
+            ReferenceEquals(defaultArguments[0], defaultChecker.StringType) &&
+            numberBox.Kind() == TypeKind.TypeReference &&
+            numberBox.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } numberArguments &&
+            ReferenceEquals(numberArguments[0], defaultChecker.NumberType) &&
+            (defaultChecker.GetDiagnosticsForFile(defaultFile)?.Length ?? 0) == 0,
+            "Defaulted interface type arguments did not fill from the declaration or explicit argument.");
+
+        SourceFile partialFile = ParseAndBind(
+            "interface Pair<T, U = T> { first: T; second: U; } let a: Pair<number>; let b: Pair<string, boolean>;");
+        List<Node> partialVariables = SelectDeclarations(partialFile, Kind.VariableDeclaration);
+        Checker partialChecker = NewChecker(Configs()[0], partialFile);
+        CheckerType partialNumber = partialChecker.GetTypeOfSymbol(
+            RequireSymbol(partialVariables[0], "partial pair number"));
+        CheckerType partialMixed = partialChecker.GetTypeOfSymbol(
+            RequireSymbol(partialVariables[1], "partial pair mixed"));
+        Check(
+            partialNumber.AsTypeReference()!.ResolvedTypeArguments is { Length: 2 } firstPair &&
+            ReferenceEquals(firstPair[0], partialChecker.NumberType) &&
+            ReferenceEquals(firstPair[1], partialChecker.NumberType) &&
+            partialMixed.AsTypeReference()!.ResolvedTypeArguments is { Length: 2 } secondPair &&
+            ReferenceEquals(secondPair[0], partialChecker.StringType) &&
+            ReferenceEquals(secondPair[1], partialChecker.BooleanType) &&
+            (partialChecker.GetDiagnosticsForFile(partialFile)?.Length ?? 0) == 0,
+            "Partial interface defaults did not substitute earlier type arguments in declaration order.");
+
+        SourceFile aliasDefaultFile = ParseAndBind("type Box<T = string> = T; let x: Box;");
+        Checker aliasDefaultChecker = NewChecker(Configs()[0], aliasDefaultFile);
+        CheckerType aliasDefaultType = aliasDefaultChecker.GetTypeOfSymbol(
+            RequireSymbol(SelectDeclaration(aliasDefaultFile, NodeSelector.Variable), "default alias box"));
+        Check(
+            ReferenceEquals(aliasDefaultType, aliasDefaultChecker.StringType) &&
+            (aliasDefaultChecker.GetDiagnosticsForFile(aliasDefaultFile)?.Length ?? 0) == 0,
+            "Former unsupported defaulted type-alias sample did not resolve as a strict positive case.");
+
+        SourceFile jsFile = ParseAndBindScript(
+            "generic-interface-implicit",
+            "interface Box<T = unknown> { value: T; } interface Empty<T = {}> { value: T; } " +
+            "let a: Box; let b: Empty; let c: Box<string, number>;",
+            ScriptKind.JS);
+        List<Node> jsVariables = SelectDeclarations(jsFile, Kind.VariableDeclaration);
+        Checker jsChecker = NewChecker(Configs()[0], jsFile);
+        jsChecker.EmptyObjectType ??= jsChecker.NewObjectType(ObjectFlags.Anonymous, null);
+        jsChecker.SetStructuredTypeMembers(jsChecker.EmptyObjectType, null, null, null, null);
+        CheckerType jsUnknownDefault = jsChecker.GetTypeOfSymbol(RequireSymbol(jsVariables[0], "js unknown default"));
+        CheckerType jsEmptyDefault = jsChecker.GetTypeOfSymbol(RequireSymbol(jsVariables[1], "js empty default"));
+        CheckerType jsTooMany = jsChecker.GetTypeOfSymbol(RequireSymbol(jsVariables[2], "js too many"));
+        CheckerType[]? jsUnknownArguments = jsUnknownDefault.AsTypeReference()?.ResolvedTypeArguments;
+        CheckerType[]? jsEmptyArguments = jsEmptyDefault.AsTypeReference()?.ResolvedTypeArguments;
+        CheckerType[]? jsTooManyArguments = jsTooMany.AsTypeReference()?.ResolvedTypeArguments;
+        Check(
+            jsUnknownArguments is { Length: 1 } &&
+            ReferenceEquals(jsUnknownArguments[0], jsChecker.AnyType) &&
+            jsEmptyArguments is { Length: 1 } &&
+            ReferenceEquals(jsEmptyArguments[0], jsChecker.AnyType) &&
+            jsTooManyArguments is { Length: 1 } &&
+            ReferenceEquals(jsTooManyArguments[0], jsChecker.StringType) &&
+            (jsChecker.GetDiagnosticsForFile(jsFile)?.Length ?? 0) == 0,
+            "JavaScript implicit-any interface arguments did not suppress arity errors and fill or truncate as upstream: " +
+            $"kinds={jsUnknownDefault.Kind()}/{jsEmptyDefault.Kind()}/{jsTooMany.Kind()}, " +
+            $"counts={jsUnknownArguments?.Length ?? -1}/{jsEmptyArguments?.Length ?? -1}/{jsTooManyArguments?.Length ?? -1}, " +
+            $"any={ReferenceEquals(jsUnknownArguments?.ElementAtOrDefault(0), jsChecker.AnyType)}/" +
+            $"{ReferenceEquals(jsEmptyArguments?.ElementAtOrDefault(0), jsChecker.AnyType)}, " +
+            $"string={ReferenceEquals(jsTooManyArguments?.ElementAtOrDefault(0), jsChecker.StringType)}, " +
+            $"diags={jsChecker.GetDiagnosticsForFile(jsFile)?.Length ?? -1}.");
+
+        SourceFile jsStrictFile = ParseAndBindScript(
+            "generic-interface-strict-js",
+            "interface Box<T> { value: T; } let a: Box; let b: Box<string, number>;",
+            ScriptKind.JS);
+        List<Node> jsStrictVariables = SelectDeclarations(jsStrictFile, Kind.VariableDeclaration);
+        Checker jsStrictChecker = NewChecker(Configs()[0], jsStrictFile);
+        jsStrictChecker.NoImplicitAny = true;
+        CheckerType jsMissingType = jsStrictChecker.GetTypeOfSymbol(
+            RequireSymbol(jsStrictVariables[0], "strict js missing"));
+        CheckerType jsExtraType = jsStrictChecker.GetTypeOfSymbol(
+            RequireSymbol(jsStrictVariables[1], "strict js extra"));
+        Diagnostic[] jsStrictDiagnostics = jsStrictChecker.GetDiagnosticsForFile(jsStrictFile) ?? [];
+        TextRange jsMissingRange = Binder.GetErrorRangeForNode(
+            jsStrictFile,
+            NodeAccessors.Type(jsStrictVariables[0])
+                ?? throw new InvalidOperationException("JavaScript variable has no type node."));
+        Check(
+            jsMissingType.Kind() == TypeKind.TypeReference &&
+            jsMissingType.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } jsMissingArguments &&
+            ReferenceEquals(jsMissingArguments[0], jsStrictChecker.AnyType) &&
+            jsExtraType.Kind() == TypeKind.TypeReference &&
+            jsExtraType.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } jsExtraArguments &&
+            ReferenceEquals(jsExtraArguments[0], jsStrictChecker.StringType) &&
+            jsStrictDiagnostics.Length == 2 &&
+            jsStrictDiagnostics.All(diagnostic =>
+                diagnostic.Code() == 2314 &&
+                diagnostic.ToString() == "Generic type 'Box<T>' requires 1 type argument(s).") &&
+            jsStrictDiagnostics[0].Pos() == jsMissingRange.Pos &&
+            jsStrictDiagnostics[0].End() == jsMissingRange.End,
+            "JavaScript noImplicitAny interface arity errors did not report and keep permissive references as upstream.");
+
+        SourceFile jsHeritageFile = ParseAndBindScript(
+            "generic-interface-heritage-js",
+            "interface Box<T> {} class C extends Box {}",
+            ScriptKind.JS);
+        List<Node> jsHeritageNodes = SelectDeclarations(jsHeritageFile, Kind.ExpressionWithTypeArguments);
+        Checker jsHeritageChecker = NewChecker(Configs()[0], jsHeritageFile);
+        jsHeritageChecker.NoImplicitAny = true;
+        CheckerType jsHeritageType = jsHeritageChecker.GetTypeFromTypeNode(jsHeritageNodes.Single());
+        Diagnostic[] jsHeritageDiagnostics = jsHeritageChecker.GetDiagnosticsForFile(jsHeritageFile) ?? [];
+        CheckerType[]? jsHeritageArguments = jsHeritageType.AsTypeReference()?.ResolvedTypeArguments;
+        Check(
+            jsHeritageType.Kind() == TypeKind.TypeReference &&
+            jsHeritageArguments is { Length: 1 } &&
+            ReferenceEquals(jsHeritageArguments[0], jsHeritageChecker.AnyType) &&
+            jsHeritageDiagnostics.Length == 1 &&
+            jsHeritageDiagnostics[0].Code() == 8026 &&
+            jsHeritageDiagnostics[0].ToString() ==
+                "Expected Box<T> type arguments; provide these with an '@extends' tag.",
+            "JavaScript heritage generic arity did not report TS8026 and keep the fallback reference: " +
+            $"kind={jsHeritageType.Kind()}, argCount={jsHeritageArguments?.Length ?? -1}, " +
+            $"any={ReferenceEquals(jsHeritageArguments?.ElementAtOrDefault(0), jsHeritageChecker.AnyType)}, " +
+            $"diagCount={jsHeritageDiagnostics.Length}, " +
+            $"diag={(jsHeritageDiagnostics.Length > 0 ? $"{jsHeritageDiagnostics[0].Code()}:{jsHeritageDiagnostics[0]}" : "none")}.");
+
+        SourceFile jsOptionalHeritageFile = ParseAndBindScript(
+            "generic-interface-optional-heritage-js",
+            "interface Pair<T, U = T> {} class D extends Pair {}",
+            ScriptKind.JS);
+        List<Node> jsOptionalHeritageNodes = SelectDeclarations(
+            jsOptionalHeritageFile,
+            Kind.ExpressionWithTypeArguments);
+        Checker jsOptionalHeritageChecker = NewChecker(Configs()[0], jsOptionalHeritageFile);
+        jsOptionalHeritageChecker.NoImplicitAny = true;
+        _ = jsOptionalHeritageChecker.GetTypeFromTypeNode(jsOptionalHeritageNodes.Single());
+        Diagnostic[] jsOptionalHeritageDiagnostics =
+            jsOptionalHeritageChecker.GetDiagnosticsForFile(jsOptionalHeritageFile) ?? [];
+        Check(
+            jsOptionalHeritageDiagnostics.Length == 1 &&
+            jsOptionalHeritageDiagnostics[0].Code() == 8027 &&
+            jsOptionalHeritageDiagnostics[0].ToString() ==
+                "Expected Pair<T, U>-1 type arguments; provide these with an '@extends' tag.",
+            "JavaScript heritage defaulted generic arity did not report TS8027.");
+
+        SourceFile jsImplicitHeritageFile = ParseAndBindScript(
+            "generic-interface-implicit-heritage-js",
+            "interface Box<T> {} class C extends Box {}",
+            ScriptKind.JS);
+        List<Node> jsImplicitHeritageNodes = SelectDeclarations(
+            jsImplicitHeritageFile,
+            Kind.ExpressionWithTypeArguments);
+        Checker jsImplicitHeritageChecker = NewChecker(Configs()[0], jsImplicitHeritageFile);
+        CheckerType jsImplicitHeritageType =
+            jsImplicitHeritageChecker.GetTypeFromTypeNode(jsImplicitHeritageNodes.Single());
+        Check(
+            jsImplicitHeritageType.AsTypeReference()!.ResolvedTypeArguments is { Length: 1 } implicitArguments &&
+            ReferenceEquals(implicitArguments[0], jsImplicitHeritageChecker.AnyType) &&
+            (jsImplicitHeritageChecker.GetDiagnosticsForFile(jsImplicitHeritageFile)?.Length ?? 0) == 0,
+            "JavaScript implicit-any heritage arity did not suppress diagnostics and fill any.");
+
+        return checks;
     }
 
     private static int VerifyFunctionAndInterfaceResolution()
