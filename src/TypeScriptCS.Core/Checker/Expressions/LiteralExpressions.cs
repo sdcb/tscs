@@ -173,6 +173,8 @@ internal partial class Checker
                 return CheckConditionalExpression(node, checkMode);
             case Kind.BinaryExpression:
                 return CheckBinaryExpression(node, checkMode);
+            case Kind.CallExpression:
+                return CheckCallExpression(node, checkMode);
             case Kind.TemplateExpression:
                 return CheckTemplateExpression(node);
             default:
