@@ -41,6 +41,14 @@ resolve expression-position symbols first so Flow reference matching consumes
 real `SymbolNodeLinks`. Both sides emit the same diagnostic fields and stable
 type descriptions without absolute paths.
 
-Explicit boundary checks confirm that automatic uninitialized-variable typing
-fails with `NotSupportedException` rather than returning a fabricated `any`
-type, and that direct readonly assignment checking emits `TS2588`.
+Control-flow automatic typing for uninitialized variables is covered through
+expression cases for unassigned and assigned locals, the valid `for-in` loop
+flow that produces `string`, the merged `undefined`/assigned types through
+`try`/`finally` and `try`/`catch`/`finally`, and the `TS7034`/`TS7005` implicit-
+any diagnostics when a nested function reference cannot resolve the flow.
+Because the shared declaration slice intentionally stops at `AutoType`, the
+expression harness leaves those declarations for the real symbol and flow
+resolution reached by the selected identifier check; the Go oracle still runs
+its complete declaration check and compares every diagnostic and type field.
+The remaining explicit boundary confirms that direct readonly assignment
+checking emits `TS2588`.

@@ -822,6 +822,54 @@ internal static class Program
             [2454],
             "shape=intrinsic:number"),
         new(
+            "expr.autoUnassigned",
+            "expression",
+            "let x;\nx;\n",
+            1,
+            StrictConfig,
+            [],
+            "shape=intrinsic:undefined"),
+        new(
+            "expr.autoAssigned",
+            "expression",
+            "let x;\nx = 1;\nx;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.autoForInLoop",
+            "expression",
+            "let x;\nfor (x in {}) {\nx;\n}\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.autoTryFinally",
+            "expression",
+            "let x;\ntry {\nx = 1;\n} finally {\nx;\n}\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=union:[flags=4"),
+        new(
+            "expr.autoTryCatchFinally",
+            "expression",
+            "let x;\ntry {\nx = 1;\n} catch {\nx = \"fallback\";\n} finally {\nx;\n}\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=union:[flags=4"),
+        new(
+            "expr.autoTryCatchFinallyInvalid",
+            "expression",
+            "let x;\ntry {\nx = 1;\n} catch {\nx = \"fallback\";\n} finally {\nfunction read() {\nx;\n}\n}\n",
+            4,
+            StrictConfig,
+            [7005, 7034],
+            "shape=intrinsic:any"),
+        new(
             "expr.unresolved",
             "expression",
             "const a: number = missing;\n",
@@ -966,6 +1014,14 @@ internal static class Program
                 continue;
             }
 
+            if (IsAutomaticUninitializedDeclaration(checker, declaration))
+            {
+                // The shared declaration slice intentionally stops at AutoType.
+                // Resolve the real symbol and flow graph when the selected
+                // identifier is checked instead.
+                continue;
+            }
+
             checker.CheckVariableDeclaration(declaration);
         }
 
@@ -993,6 +1049,18 @@ internal static class Program
             request.Root);
         return [.. lines];
     }
+
+    private static bool IsAutomaticUninitializedDeclaration(CheckerApi checker, Node declaration) =>
+        checker.NoImplicitAny &&
+        declaration.Kind == Kind.VariableDeclaration &&
+        declaration.Parent?.Kind == Kind.VariableDeclarationList &&
+        declaration.Parent?.Parent?.Kind is not Kind.ForInStatement and not Kind.ForOfStatement &&
+        NodeAccessors.Name(declaration) is { Kind: Kind.Identifier } &&
+        NodeAccessors.Type(declaration) is null &&
+        NodeAccessors.Initializer(declaration) is null &&
+        (checker.GetCombinedNodeFlagsCached(declaration) & NodeFlags.Constant) == 0 &&
+        (Ast.GetCombinedModifierFlags(declaration) & ModifierFlags.Export) == 0 &&
+        (declaration.Flags & NodeFlags.Ambient) == 0;
 
     private static void PrepareIdentifierLinks(CheckerApi checker, IReadOnlyList<Node> identifiers)
     {
@@ -1105,12 +1173,6 @@ internal static class Program
     {
         (string Id, string Source, int Occurrence, string Config, string ExpectedToken)[] cases =
         [
-            (
-                "automatic-without-initializer",
-                "let x;\nx;\n",
-                1,
-                StrictNoImplicitAnyConfig,
-                "unannotated declaration type inference"),
             (
                 "const-assign-diagnostic",
                 "const a: number = 1;\na = 2;\n",

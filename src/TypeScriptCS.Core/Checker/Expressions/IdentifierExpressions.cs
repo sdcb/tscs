@@ -10,8 +10,9 @@
 // Apache-2.0 modifications: ports source identifier checking over the shared
 // NameResolution, Symbols, Program, Diagnostics, AliasResolution, and Flow state,
 // including real alias type lookup, referenced-alias tracking, and JSDoc deprecation
-// suggestions, closure flow-container extension, assignment-position scanning, and
-// automatic/evolving-array flow conversion. Remaining flow boundaries fail explicitly.
+// suggestions, closure flow-container extension, assignment-position scanning,
+// control-flow auto typing and implicit-any diagnostics for uninitialized variables,
+// and automatic/evolving-array flow conversion. Remaining flow boundaries fail explicitly.
 
 using System;
 using TypeScriptCS.Ast;
@@ -142,17 +143,6 @@ internal partial class Checker
         if (declaration is null)
         {
             return t;
-        }
-
-        // An unannotated, uninitialized declaration requires upstream autoType
-        // control-flow typing. The shared Symbols slice either rejects that
-        // inference or lacks the autoType value, so block this path before an
-        // implicit any can escape through an identifier.
-        if (declaration.Kind == Kind.VariableDeclaration &&
-            NodeAccessors.Type(declaration) is null &&
-            NodeAccessors.Initializer(declaration) is null)
-        {
-            throw UnsupportedIdentifierFeature("control-flow auto typing for an uninitialized variable");
         }
 
         t = GetNarrowableTypeForReferenceForFlow(t, node);
