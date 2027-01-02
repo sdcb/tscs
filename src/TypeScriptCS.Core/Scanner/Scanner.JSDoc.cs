@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream file: tsc/internal/scanner/scanner.go.
-// Apache-2.0 modifications: ported JSDoc token scanning and string-literal source offset lookup to C#.
+// Apache-2.0 modifications: ported JSDoc token scanning with bounded raw-byte views and string-literal source offset lookup to C#.
 
 using TypeScriptCS.Ast;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
@@ -15,7 +15,7 @@ public partial class Scanner
     {
         _state.FullStartPos = _state.Pos;
         _state.TokenFlags = TokenFlagSet.None;
-        if (_state.Pos >= _utf8Text.Length)
+        if (_state.Pos >= _end)
         {
             _state.Token = Kind.EndOfFile;
             return _state.Token;
@@ -23,7 +23,7 @@ public partial class Scanner
 
         _state.TokenStart = _state.Pos;
         (int ch, int size) = CharAndSize();
-        while (_state.Pos < _utf8Text.Length && !StringUtilities.IsLineBreak(ch) && ch != '`')
+        while (_state.Pos < _end && !StringUtilities.IsLineBreak(ch) && ch != '`')
         {
             if (!inBackticks)
             {
@@ -37,7 +37,8 @@ public partial class Scanner
                     (int previous, _) = ScannerUTF8.DecodeLastRune(_utf8Text.AsSpan(0, _state.Pos));
                     if (StringUtilities.IsWhiteSpaceSingleLine(previous))
                     {
-                        (int next, _) = ScannerUTF8.DecodeRune(_utf8Text.AsSpan(_state.Pos + size));
+                        int nextStart = _state.Pos + size;
+                        (int next, _) = ScannerUTF8.DecodeRune(_utf8Text.AsSpan(nextStart, _end - nextStart));
                         if (IsIdentifierStart(next))
                         {
                             break;
@@ -61,11 +62,11 @@ public partial class Scanner
     /// <summary>Returns whether a JSDoc tag can follow the current position after an at sign.</summary>
     public bool CanFollowJSDocAt()
     {
-        if (_state.Pos >= _utf8Text.Length)
+        if (_state.Pos >= _end)
         {
             return true;
         }
-        (int ch, _) = ScannerUTF8.DecodeRune(_utf8Text.AsSpan(_state.Pos));
+        (int ch, _) = ScannerUTF8.DecodeRune(_utf8Text.AsSpan(_state.Pos, _end - _state.Pos));
         return IsIdentifierStart(ch) ||
             StringUtilities.IsWhiteSpaceSingleLine(ch) ||
             StringUtilities.IsLineBreak(ch);
@@ -76,7 +77,7 @@ public partial class Scanner
     {
         _state.FullStartPos = _state.Pos;
         _state.TokenFlags = TokenFlagSet.None;
-        if (_state.Pos >= _utf8Text.Length)
+        if (_state.Pos >= _end)
         {
             _state.Token = Kind.EndOfFile;
             return _state.Token;

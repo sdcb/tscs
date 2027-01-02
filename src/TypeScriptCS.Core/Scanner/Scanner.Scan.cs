@@ -1,6 +1,6 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream file: tsc/internal/scanner/scanner.go.
-// Apache-2.0 modifications: ported the main Scan loop, strings, templates, escapes, and numbers to C#.
+// Apache-2.0 modifications: ported the main Scan loop, strings, templates, escapes, numbers, and bounded invalid-byte fallback to C#.
 
 using System.Globalization;
 using System.Text;
@@ -638,7 +638,7 @@ public partial class Scanner
                     if (ch == ScannerUTF8.RuneError)
                     {
                         ErrorAt(DiagnosticMessages.FileAppearsToBeBinary, 0, 0);
-                        _state.Pos = _utf8Text.Length;
+                        _state.Pos = _end;
                         _state.Token = Kind.NonTextFileMarkerTrivia;
                         break;
                     }

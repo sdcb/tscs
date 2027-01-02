@@ -1,0 +1,24 @@
+<!--
+  Apache-2.0 modifications: standalone JSDoc bounded-view differential and
+  allocation verifier for TypeScriptCS.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>DocPerfVerifier</AssemblyName>
+    <RootNamespace>DocPerfVerifier</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <None Include="upstream-oracle/main.go" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/DocPerfVerifierFriend.targets</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

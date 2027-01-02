@@ -2,19 +2,23 @@
 // Upstream file: .reference/TypeScript/tsc/internal/parser/jsdoc.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports JSDoc comment parsing, comment text/link segmentation, tag dispatch,
-// speculative state rollback, and UTF-8 byte offsets to the TypeScriptCS parser.
+// speculative state rollback, UTF-8 byte offsets, and bounded raw source views to the TypeScriptCS parser.
 
+using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
+using SourceTextBytes = TypeScriptCS.Scanner.SourceTextBytes;
 using StringUtilities = TypeScriptCS.StringUtil.StringUtil;
 
 namespace TypeScriptCS.Parser;
 
 internal partial class Parser
 {
+    private static readonly UTF8Encoding JSDocUtf8Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
     private enum JSDocState : int
     {
         BeginningOfLine = 0,
@@ -137,17 +141,18 @@ internal partial class Parser
     internal Node? ParseJSDocComment(Node? parent, int start, int end, int fullStart)
     {
         _ = parent;
+        SourceTextBytes sourceBytes = Scanner.SourceBytes();
         if (end == -1)
         {
-            end = Utf8ByteLength(SourceText);
+            end = sourceBytes.Length;
         }
 
-        if (!ParserUtilities.IsJSDocLikeText(SliceUtf8(SourceText, start)))
+        if (!IsJSDocLikeText(sourceBytes, start))
         {
             return null;
         }
 
-        string saveSourceText = SourceText;
+        int saveTextEnd = sourceBytes.Length;
         Kind saveToken = Token;
         NodeFlags saveContextFlags = ContextFlags;
         ParsingContexts saveParsingContexts = ParsingContexts;
@@ -156,11 +161,10 @@ internal partial class Parser
         bool saveHasParseError = HasParseError;
         bool saveHasAwaitIdentifier = StatementHasAwaitIdentifier;
 
-        byte[] sourceBytes = ScannerUTF8.Encode(SourceText);
         int lastNewline = sourceBytes.AsSpan(0, start).LastIndexOf((byte)'\n');
         int initialIndent = start + 4 - (lastNewline + 1);
-        SourceText = ScannerUTF8.Decode(sourceBytes.AsSpan(0, end - 2));
-        Scanner.SetText(SourceText);
+        SourceTextBytes commentSourceBytes = sourceBytes.Slice(0, end - 2);
+        Scanner.SetTextEnd(commentSourceBytes.Length);
         Scanner.ResetPos(start + 3);
         SetContextFlags(NodeFlags.JSDoc, true);
         ParsingContexts |= ParsingContexts.JSDocComment;
@@ -184,8 +188,7 @@ internal partial class Parser
             _parseDiagnostics.RemoveRange(saveDiagnosticsLength, _parseDiagnostics.Count - saveDiagnosticsLength);
         }
 
-        SourceText = saveSourceText;
-        Scanner.SetText(SourceText);
+        Scanner.SetTextEnd(saveTextEnd);
         ParsingContexts = saveParsingContexts;
         ContextFlags = saveContextFlags;
         Scanner.Rewind(saveScannerState);
@@ -964,30 +967,47 @@ internal partial class Parser
         return kind == "link" || kind == "linkcode" || kind == "linkplain";
     }
 
-    private static int Utf8ByteLength(string value)
+    /// <summary>
+    /// Returns the UTF-8 byte length using the same replacement fallback as scanner source encoding.
+    /// </summary>
+    internal static int Utf8ByteLength(string value)
     {
-        return ScannerUTF8.Encode(value).Length;
+        return JSDocUtf8Encoding.GetByteCount(value);
     }
 
     private static string SliceUtf8(string value, int start, int? end = null)
     {
-        byte[] bytes = ScannerUTF8.Encode(value);
-        int actualEnd = end ?? bytes.Length;
-        if ((uint)start > (uint)actualEnd || actualEnd > bytes.Length)
+        int byteLength = Utf8ByteLength(value);
+        int actualEnd = end ?? byteLength;
+        if ((uint)start > (uint)actualEnd || actualEnd > byteLength)
         {
             throw new ArgumentOutOfRangeException(nameof(start), "UTF-8 slice is outside the supplied text");
         }
 
+        if (byteLength == value.Length)
+        {
+            return value[start..actualEnd];
+        }
+
+        byte[] bytes = ScannerUTF8.Encode(value);
         return ScannerUTF8.Decode(bytes.AsSpan(start, actualEnd - start));
     }
 
-    private static bool SourceTextStartsWithAtByte(string text, int bytePos, string expectedAscii)
+    private static bool IsJSDocLikeText(SourceTextBytes text, int start)
     {
-        byte[] bytes = ScannerUTF8.Encode(text);
-        byte[] expected = ScannerUTF8.Encode(expectedAscii);
+        ReadOnlySpan<byte> bytes = text.AsSpan(start);
+        return bytes.Length >= 4
+            && bytes[1] == (byte)'*'
+            && bytes[2] == (byte)'*'
+            && bytes[3] != (byte)'/';
+    }
+
+    private static bool SourceTextStartsWithAtByte(SourceTextBytes text, int bytePos, ReadOnlySpan<byte> expectedAscii)
+    {
+        ReadOnlySpan<byte> bytes = text.AsSpan();
         return bytePos >= 0
-            && bytePos + expected.Length <= bytes.Length
-            && bytes.AsSpan(bytePos, expected.Length).SequenceEqual(expected);
+            && bytePos <= bytes.Length
+            && bytes[bytePos..].StartsWith(expectedAscii);
     }
 
     private static string TrimEndBy(string value, Func<int, bool> predicate)

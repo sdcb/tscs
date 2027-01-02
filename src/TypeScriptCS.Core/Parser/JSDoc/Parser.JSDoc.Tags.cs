@@ -272,7 +272,7 @@ internal partial class Parser
     /// </summary>
     private Node ParseSeeTag(int start, Node tagName, int indent, string indentText)
     {
-        bool hasNameReference = (IsIdentifier() && !SourceTextStartsWithAtByte(SourceText, Scanner.TokenEnd(), "://"))
+        bool hasNameReference = (IsIdentifier() && !SourceTextStartsWithAtByte(Scanner.SourceBytes(), Scanner.TokenEnd(), "://"u8))
             || Token == Kind.OpenBraceToken && LookAhead(static parser => parser.NextTokenIsIdentifierOrKeyword());
         Node? nameExpression = hasNameReference ? ParseJSDocNameReference() : null;
         NodeList? comments = ParseTrailingTagComments(start, NodePos(), indent, indentText);

@@ -1,7 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/scanner/scanner.go.
 // Apache-2.0 modifications for TypeScriptCS, including optimized JIT code generation
-// for Rewind state restoration.
+// for Rewind state restoration and bounded raw-byte source views.
 
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -373,6 +373,24 @@ public partial class Scanner
         _state = default;
     }
 
+    /// <summary>
+    /// Restricts scanning to a prefix of the current raw UTF-8 source without replacing or copying its backing buffer.
+    /// </summary>
+    /// <remarks>
+    /// Like <see cref="SetText"/>, this resets token state while preserving scanner configuration. The full immutable
+    /// backing buffer and the original <see cref="Text"/> value remain intact, so a later call can restore a larger end.
+    /// </remarks>
+    internal void SetTextEnd(int end)
+    {
+        if ((uint)end > (uint)_utf8Text.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(end));
+        }
+
+        _end = end;
+        _state = default;
+    }
+
     /// <summary>Sets the language variant used for JSX-sensitive scans.</summary>
     public void SetLanguageVariant(LanguageVariant languageVariant)
     {
@@ -502,7 +520,7 @@ public partial class Scanner
         }
         pos++;
 
-        ReadOnlySpan<byte> remaining = _utf8Text.AsSpan(pos);
+        ReadOnlySpan<byte> remaining = _utf8Text.AsSpan(pos, _end - pos);
         CommentDirectiveKind kind;
         if (ScannerUTF8.StartsWithASCII(remaining, "ts-expect-error"))
         {
