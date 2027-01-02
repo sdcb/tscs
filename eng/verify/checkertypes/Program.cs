@@ -3421,10 +3421,23 @@ internal static class Program
         workerMappedSource.AsMappedType().Declaration = mappedTypeDeclaration;
         workerMappedSource.AsMappedType().TypeParameterData = mappedOriginalParameter;
         instObject.TypeNodeLinks.Get(mappedTypeDeclaration).SetOuterTypeParameters(instObject, [objTpA]);
-        if (!DidPanic(() => _ = instObject.InstantiateType(workerMappedSource, objMapperAString)))
-        {
-            throw new InvalidDataException("Mapped type instantiation through the worker must fail explicitly until mapped templates are ported.");
-        }
+        Type workerMappedResult = instObject.InstantiateType(
+            workerMappedSource,
+            objMapperAString)!;
+        Emit("instantiate.workerMapped.distinct", !ReferenceEquals(workerMappedResult, workerMappedSource));
+        Emit("instantiate.workerMapped.objectFlags", (uint)workerMappedResult.ObjectFlags());
+        Emit("instantiate.workerMapped.target", ReferenceEquals(
+            workerMappedResult.Target(),
+            workerMappedSource));
+        Emit("instantiate.workerMapped.mapperA", ReferenceEquals(
+            workerMappedResult.AsObjectType()!.Mapper!.Map(objTpA),
+            instObject.StringType));
+        Emit("instantiate.workerMapped.freshTarget", ReferenceEquals(
+            workerMappedResult.AsMappedType().TypeParameterData!.AsTypeParameter().TargetData,
+            mappedOriginalParameter));
+        Emit("instantiate.workerMapped.repeat", ReferenceEquals(
+            instObject.InstantiateType(workerMappedSource, objMapperAString),
+            workerMappedResult));
 
         return lines;
     }

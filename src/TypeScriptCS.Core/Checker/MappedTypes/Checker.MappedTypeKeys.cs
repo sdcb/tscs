@@ -121,7 +121,7 @@ internal partial class Checker
             modifiersType,
             TypeFlags.StringOrNumberLiteralOrUnique,
             stringsOnly: false,
-            keyType => mappedKeys.Add(InstantiateMappedSliceType(
+            keyType => mappedKeys.Add(InstantiateType(
                 nameType,
                 AppendTypeMapping(
                     targetType.AsMappedType().Mapper,

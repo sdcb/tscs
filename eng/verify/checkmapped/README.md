@@ -14,11 +14,12 @@ modifies the upstream checkout.
 The Go oracle is an in-package overlay copied into a temporary module. It calls
 the pinned upstream mapped-type functions directly and emits deterministic
 observations. `verify.json` lists the read-only upstream inputs. Across 27 real
-source cases, the transcript currently compares 837 observations covering:
+source cases, the transcript currently compares 859 observations covering:
 
 - the `TypeNodes` mapped-type entry, `GetTypeFromMappedTypeNode` node-link
   caching, spans, type allocation flags, aliases, constraints, templates, name
-  types, homomorphic variables, and generic classification;
+  types, homomorphic variables, generic mapped classification, and the shared
+  `IsGenericType` generic-object flags;
 - literal, keyof, property, and index-signature key enumeration;
 - `ResolveMappedTypeMembers`, mapped-symbol flags and check flags, name types,
   key types, containing-type identity, synthetic origins, declaration links,
@@ -37,7 +38,10 @@ source cases, the transcript currently compares 837 observations covering:
 `GetTypeFromMappedTypeNode(node)` and owns mapped template conditional-flow
 constraints through the mapped slice helpers. `Checker/IndexedAccess` owns the
 single shared keyof and literal-property implementation, including mapped-key
-enumeration. The remaining mainline stubs are intentionally untouched:
+enumeration. Production `GetObjectTypeInstantiation` now dispatches mapped
+targets to `InstantiateMappedType`, and `IsGenericMappedType` delegates to
+`IsGenericMappedTypeFromMappedTypes` through the owning checker. The remaining
+mainline stubs outside this slice are intentionally untouched:
 
 - `Checker/ObjectTypes/Checker.ObjectTypes.cs`: replace the mapped branch in
   `ResolveStructuredTypeMembers` with `ResolveMappedTypeMembers(type)`, and the
@@ -45,19 +49,14 @@ enumeration. The remaining mainline stubs are intentionally untouched:
   `GetApparentTypeOfMappedType(type)`.
 - `Checker/Symbols/Checker.Symbols.cs`: replace the `GetTypeOfMappedSymbol` stub
   with `return GetTypeOfMappedSymbolFromMappedTypes(symbol);`.
-- `Checker/Types/InstantiationTypes.cs`: make `IsGenericMappedType` an instance
-  method delegating to `IsGenericMappedTypeFromMappedTypes(type)`, and replace
-  the mapped branch in `GetObjectTypeInstantiation` with
-  `InstantiateMappedType(target, typeParameters, newMapper, newAlias)`.
-- `Checker/Types/InstantiationTypes.cs`: eventually route the standard `Index`
-  instantiation branch to `GetIndexType(InstantiateType(target, mapper))`; the
-  mapped slice currently provides that routing internally through
-  `InstantiateMappedSliceType`.
 
-`GetObjectTypeInstantiationForMappedType`, `GetTypeOfMappedSymbolFromMappedTypes`,
-and `IsGenericMappedTypeFromMappedTypes` are the standalone entry points used by
-the verifier until those stubs are replaced. They preserve upstream parameter,
-cache, and symbol-link behavior and are not placeholder results.
+The verifier calls the production `GetObjectTypeInstantiation` for mapped
+instantiation and compares `Checker.IsGenericType` with Go `isGenericType`.
+`InstantiateMappedSliceType` remains only as a forwarding shim for the
+remaining `Checker/IndexedAccess` caller and delegates directly to production
+`InstantiateType`. `GetTypeOfMappedSymbolFromMappedTypes` and
+`IsGenericMappedTypeFromMappedTypes` remain entry points used by the verifier
+until the ObjectTypes and Symbols stubs are replaced.
 
 Known integration gaps are explicit and bounded:
 
@@ -71,6 +70,9 @@ Known integration gaps are explicit and bounded:
 - `GetMappedTypeNameTypeKind` uses the identity fast path for `as K`; where the
   existing relation slice cannot compare another instantiable name expression,
   it uses the remapping path used by the generic differential cases.
+- Substitution instantiation applies upstream identity and union-constituent
+  assignability before delegating to the relation slice; non-identity
+  template-literal relation checks still await relation support.
 
 Run from the repository root:
 

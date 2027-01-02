@@ -64,11 +64,14 @@ This verifier exercises the checker type contract against the real
   counters; permissive/restrictive instantiation caches; generic object/index
   flags.
 - Object instantiation for anonymous object shells, instantiation-expression
-  objects, deferred references, and directly instantiated mapped shells:
+  objects, deferred references, and mapped targets dispatched through the
+  production `InstantiateType` worker to `InstantiateMappedType`:
   lazy outer-parameter discovery and syntactic reference filtering, outer-parameter
   mapping through composite mappers, target/mapper/alias links,
   identity cache prepopulation, instantiation key byte streams, cache reuse,
   propagating alias flags, and deferred target/node/mapper/alias creation.
+  The mapped worker checks cover result identity, object flags, target,
+  composite outer mapping, cloned iteration-parameter target, and cache reuse.
 - `IndexInfo` single and list instantiation, preserving key types, readonly and
   declaration identity, component slices, nil-versus-empty lists, and rejecting
   stale synthetic index symbols on newly instantiated entries.
@@ -127,12 +130,11 @@ extension points on the partial classes:
   parameters on first use, including filtering by syntactic references to
   parameters in scope. Bound type-alias metadata and distributive conditional
   context lookup use the shared symbol helpers. Mapped-target instantiation
-  through the worker still fails because mapped
-  template/modifier resolution is incomplete; the anonymous mapped shell helper
-  is implemented and directly verified. Reverse-mapped inference, string-mapping
-  instantiation, array/tuple template mapped instantiations, AST constraint/
-  default resolution, and mapped/generic-tuple/template/string-mapping/
-  indexed-access base constraints also fail explicitly.
+  through the production worker dispatches to `InstantiateMappedType` and is
+  compared directly with Go. Reverse-mapped inference, string-mapping
+  instantiation, AST constraint/default resolution, and
+  mapped/generic-tuple/template/string-mapping/indexed-access base constraints
+  still fail explicitly.
 - Tuple normalization branches that need general indexed-access interning or
   structured assignability, the 10,000-element tuple diagnostic, and the
   100,000-element union cross-product diagnostic fail explicitly until their

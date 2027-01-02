@@ -6,8 +6,8 @@
 // object instantiation with lazy outer-type-parameter discovery, index-info
 // instantiation, primitive/literal, union, intersection, index, indexed-access,
 // template-literal, conditional, substitution, generic string-like detection,
-// and cache paths. Mapped-template, reverse-mapped, and out-of-slice node
-// branches fail explicitly.
+// mapped-type dispatch through Checker.MappedTypes, and cache paths.
+// Reverse-mapped, string-mapping, and out-of-slice node branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -250,9 +250,7 @@ internal partial class Checker
             }
 
             if ((constraint.Flags() & TypeFlags.AnyOrUnknown) != 0 ||
-                IsTypeAssignableToRelation(
-                    GetRestrictiveInstantiation(baseType),
-                    GetRestrictiveInstantiation(constraint)))
+                IsAssignableToRestrictiveConstraint(baseType, constraint))
             {
                 return baseType;
             }
@@ -266,6 +264,35 @@ internal partial class Checker
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// Mirrors upstream assignability's identity and union-constituent fast paths
+    /// before delegating to the relation slice. Identity is decidable even when a
+    /// target union also contains a template literal outside that slice's support.
+    /// </summary>
+    private bool IsAssignableToRestrictiveConstraint(Type baseType, Type constraint)
+    {
+        Type restrictiveBase = GetRestrictiveInstantiation(baseType);
+        Type restrictiveConstraint = GetRestrictiveInstantiation(constraint);
+        if (ReferenceEquals(restrictiveBase, restrictiveConstraint))
+        {
+            return true;
+        }
+
+        if ((restrictiveConstraint.Flags() & TypeFlags.Union) != 0)
+        {
+            Type[] types = restrictiveConstraint.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (ReferenceEquals(restrictiveBase, types[index]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return IsTypeAssignableToRelation(restrictiveBase, restrictiveConstraint);
     }
 
     /// <summary>Builds the upstream instantiation key from arguments, alias, and single-signature marker.</summary>
@@ -427,8 +454,7 @@ internal partial class Checker
             }
             else if ((target.ObjectFlags() & ObjectFlags.Mapped) != 0)
             {
-                throw new InvalidOperationException(
-                    "Mapped type instantiation requires mapped template and modifier resolution.");
+                result = InstantiateMappedType(target, typeParameters, newMapper, newAlias);
             }
             else
             {
@@ -1288,16 +1314,9 @@ internal partial class Checker
         return combinedFlags;
     }
 
-    private static bool IsGenericMappedType(Type type)
-    {
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
-        {
-            throw new InvalidOperationException(
-                "Generic mapped type detection requires mapped constraint resolution.");
-        }
-
-        return false;
-    }
+    /// <summary>Delegates generic mapped detection to the owning checker's mapped-type slice.</summary>
+    private static bool IsGenericMappedType(Type type) =>
+        type.Owner() is { } owner && owner.IsGenericMappedTypeFromMappedTypes(type);
 
     /// <summary>Returns whether a template or string-mapping type still contains generic placeholders.</summary>
     private static bool IsGenericStringLikeType(Type type)

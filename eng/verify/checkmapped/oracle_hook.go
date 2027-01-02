@@ -404,6 +404,7 @@ func mappedOracleEmitState(lines *[]string, prefix string, c *Checker, t *Type) 
 	mappedOracleEmit(lines, prefix+".nameKind", strconv.Itoa(int(c.getMappedTypeNameTypeKind(t))))
 	mappedOracleEmit(lines, prefix+".homomorphic", mappedOracleDescribeType(c.getHomomorphicTypeVariable(t), c, 0))
 	mappedOracleEmit(lines, prefix+".generic", mappedOracleBool(c.isGenericMappedType(t)))
+	mappedOracleEmit(lines, prefix+".genericType", mappedOracleBool(c.isGenericType(t)))
 	mappedOracleEmit(lines, prefix+".apparentType", mappedOracleDescribeType(c.getApparentTypeOfMappedType(t), c, 0))
 	mappedOracleEmit(lines, prefix+".indexType", mappedOracleDescribeType(c.getIndexType(t), c, 0))
 }

@@ -2626,6 +2626,20 @@ func runMapperInstantiationOracle() []string {
 		emit("instantiate.lazyOuter.this.mapped", false)
 	}
 
+	workerMappedSymbol := instObject.newSymbol(ast.SymbolFlagsTypeLiteral, "workerMapped")
+	workerMappedSymbol.SetDeclarations([]*ast.Node{mappedTypeDeclaration.AsNode()})
+	workerMappedSource := instObject.newObjectType(ObjectFlagsMapped, workerMappedSymbol)
+	workerMappedSource.AsMappedType().declaration = mappedTypeDeclaration
+	workerMappedSource.AsMappedType().typeParameter = mappedOriginalParameter
+	instObject.typeNodeLinks.Get(mappedTypeDeclaration.AsNode()).setOuterTypeParameters(instObject, []*Type{objTpA})
+	workerMappedResult := instObject.instantiateType(workerMappedSource, objMapperAString)
+	emit("instantiate.workerMapped.distinct", workerMappedResult != workerMappedSource)
+	emit("instantiate.workerMapped.objectFlags", uint32(workerMappedResult.objectFlags))
+	emit("instantiate.workerMapped.target", workerMappedResult.Target() == workerMappedSource)
+	emit("instantiate.workerMapped.mapperA", workerMappedResult.AsObjectType().mapper.Map(objTpA) == instObject.stringType)
+	emit("instantiate.workerMapped.freshTarget", workerMappedResult.AsMappedType().typeParameter.AsTypeParameter().target == mappedOriginalParameter)
+	emit("instantiate.workerMapped.repeat", instObject.instantiateType(workerMappedSource, objMapperAString) == workerMappedResult)
+
 	return lines
 }
 

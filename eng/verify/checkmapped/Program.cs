@@ -224,11 +224,11 @@ internal static class Program
             .ToArray();
         CheckerType[] outer = mapped.AliasValue?.TypeArguments()
             ?? throw new InvalidDataException("Mapped alias has no type arguments.");
-        CheckerType first = checker.GetObjectTypeInstantiationForMappedType(
+        CheckerType first = checker.GetObjectTypeInstantiation(
             mapped,
             Checker.NewTypeMapper(outer, targets),
             alias: null);
-        CheckerType second = checker.GetObjectTypeInstantiationForMappedType(
+        CheckerType second = checker.GetObjectTypeInstantiation(
             mapped,
             Checker.NewTypeMapper(outer, targets),
             alias: null);
@@ -315,6 +315,7 @@ internal static class Program
         Emit(lines, prefix + ".nameKind", (int)checker.GetMappedTypeNameTypeKind(type));
         Emit(lines, prefix + ".homomorphic", DescribeType(checker.GetHomomorphicTypeVariable(type), checker));
         Emit(lines, prefix + ".generic", checker.IsGenericMappedTypeFromMappedTypes(type));
+        Emit(lines, prefix + ".genericType", checker.IsGenericType(type));
         Emit(lines, prefix + ".apparentType", DescribeType(checker.GetApparentTypeOfMappedType(type), checker));
         Emit(lines, prefix + ".indexType", DescribeType(checker.GetIndexType(type), checker));
     }

@@ -11,8 +11,8 @@
 // Apache-2.0 modifications: ports mapped-type construction, member synthesis,
 // homomorphic instantiation, modifier propagation, key remapping, and cache
 // identity to the existing checker type, symbol, mapper, tuple, and alias
-// models. Conflicting mainline stubs stay untouched; dedicated entry points
-// are provided for their later wiring.
+// models. Production object instantiation dispatches mapped targets to
+// instantiateMappedType, and generic mapped detection delegates to this slice.
 
 using System;
 using System.Collections.Generic;
@@ -72,7 +72,7 @@ internal partial class Checker
         if (mapped.NameTypeData is null)
         {
             Type nameType = GetTypeFromTypeNode(mapped.Declaration.NameType);
-            mapped.NameTypeData = InstantiateMappedSliceType(nameType, mapped.Mapper);
+            mapped.NameTypeData = InstantiateType(nameType, mapped.Mapper);
         }
 
         return mapped.NameTypeData;
@@ -91,7 +91,7 @@ internal partial class Checker
                     template,
                     isProperty: true,
                     isOptional: (GetMappedTypeModifiers(type) & MappedTypeModifiers.IncludeOptional) != 0);
-                mapped.TemplateTypeData = InstantiateMappedSliceType(template, mapped.Mapper)
+                mapped.TemplateTypeData = InstantiateType(template, mapped.Mapper)
                     ?? throw new InvalidOperationException("Mapped template instantiation returned null.");
             }
             else
@@ -115,7 +115,7 @@ internal partial class Checker
                     ?? throw new InvalidOperationException("Mapped keyof declaration has no constraint.");
                 Type constraintType = GetTypeFromTypeNode(NodeAccessors.Type(constraint)
                     ?? throw new InvalidOperationException("Keyof constraint has no operand type."));
-                mapped.ModifiersType = InstantiateMappedSliceType(constraintType, mapped.Mapper)
+                mapped.ModifiersType = InstantiateType(constraintType, mapped.Mapper)
                     ?? throw new InvalidOperationException("Mapped modifiers-type instantiation returned null.");
             }
             else
@@ -131,7 +131,7 @@ internal partial class Checker
 
                 if (extendedConstraint is not null && (extendedConstraint.Flags() & TypeFlags.Index) != 0)
                 {
-                    mapped.ModifiersType = InstantiateMappedSliceType(
+                    mapped.ModifiersType = InstantiateType(
                         extendedConstraint.AsIndexType().TargetData!,
                         mapped.Mapper);
                 }
@@ -304,7 +304,7 @@ internal partial class Checker
         Type? nameType = GetNameTypeFromMappedType(type);
         if (nameType is not null)
         {
-            Type substituted = InstantiateMappedSliceType(
+            Type substituted = InstantiateType(
                 nameType,
                 NewSimpleTypeMapper(GetTypeParameterFromMappedType(type), constraint))
                 ?? throw new InvalidOperationException("Mapped name-type substitution returned null.");
@@ -413,7 +413,7 @@ internal partial class Checker
                     indexKeyType = RequireInitializedType(NumberType, nameof(NumberType));
                 }
 
-                Type propType = InstantiateMappedSliceType(
+                Type propType = InstantiateType(
                     templateType,
                     AppendTypeMapping(type.AsMappedType().Mapper, typeParameter, keyType))!;
                 IndexInfo? modifiersIndexInfo = GetApplicableIndexInfo(modifiersType, propNameType);
@@ -433,7 +433,7 @@ internal partial class Checker
             Type propNameType = keyType;
             if (nameType is not null)
             {
-                propNameType = InstantiateMappedSliceType(
+                propNameType = InstantiateType(
                     nameType,
                     AppendTypeMapping(type.AsMappedType().Mapper, typeParameter, keyType))!;
             }
@@ -483,7 +483,7 @@ internal partial class Checker
                     mapped.Mapper,
                     GetTypeParameterFromMappedType(mappedType),
                     mappedLinks.KeyType!);
-                propType = InstantiateMappedSliceType(templateType, mapper)
+                propType = InstantiateType(templateType, mapper)
                     ?? throw new InvalidOperationException("Mapped property type instantiation returned null.");
                 if (StrictNullChecks &&
                     (symbol.Flags() & SymbolFlags.Optional) != 0 &&
@@ -585,7 +585,7 @@ internal partial class Checker
 
         if (typeVariable is not null)
         {
-            Type mappedTypeVariable = InstantiateMappedSliceType(typeVariable, mapper)
+            Type mappedTypeVariable = InstantiateType(typeVariable, mapper)
                 ?? throw new InvalidOperationException("Mapped type-variable instantiation returned null.");
             if (!ReferenceEquals(typeVariable, mappedTypeVariable))
             {
@@ -596,7 +596,7 @@ internal partial class Checker
             }
         }
 
-        if (ReferenceEquals(InstantiateMappedSliceType(GetConstraintTypeFromMappedType(type), mapper), WildcardType))
+        if (ReferenceEquals(InstantiateType(GetConstraintTypeFromMappedType(type), mapper), WildcardType))
         {
             return RequireInitializedType(WildcardType, nameof(WildcardType));
         }
@@ -695,13 +695,13 @@ internal partial class Checker
             }
             else if ((flags & ElementFlags.Variadic) != 0)
             {
-                mapped = InstantiateMappedSliceType(
+                mapped = InstantiateType(
                     mappedType,
                     PrependTypeMapping(typeVariable, elementTypes[index], mapper))!;
             }
             else
             {
-                Type mappedArray = InstantiateMappedSliceType(
+                Type mappedArray = InstantiateType(
                     mappedType,
                     PrependTypeMapping(
                         typeVariable,
@@ -749,7 +749,7 @@ internal partial class Checker
             GetTypeParameterFromMappedType(type),
             key);
         Type templateType = GetTemplateTypeFromMappedType(type.AsMappedType().TargetData ?? type);
-        Type propType = InstantiateMappedSliceType(templateType, templateMapper)
+        Type propType = InstantiateType(templateType, templateMapper)
             ?? throw new InvalidOperationException("Mapped template instantiation returned null.");
         MappedTypeModifiers modifiers = GetMappedTypeModifiers(type);
         if (StrictNullChecks &&
@@ -815,7 +815,7 @@ internal partial class Checker
                     baseConstraint,
                     current => IsArrayOrTupleType(current) || IsArrayOrTupleOrIntersection(current)))
             {
-                return InstantiateMappedSliceType(
+                return InstantiateType(
                     target,
                     PrependTypeMapping(typeVariable, baseConstraint, mapped.Mapper))!;
             }
@@ -825,213 +825,13 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Standalone mapped branch of getObjectTypeInstantiation. Existing
-    /// InstantiateTypes still owns the shared object-instantiation stub; this
-    /// entry point preserves upstream outer-parameter mapping and caching for
-    /// verification and later wiring.
+    /// Forwards legacy mapped-slice callers to production type instantiation.
+    /// Upstream <c>instantiateType</c> owns the shared index, indexed-access,
+    /// mapped, conditional, template-literal, union/intersection, and
+    /// substitution branches.
     /// </summary>
-    internal Type GetObjectTypeInstantiationForMappedType(
-        Type type,
-        TypeMapper mapper,
-        TypeAlias? alias)
-    {
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) == 0)
-        {
-            throw new InvalidOperationException("Expected a mapped object type for mapped instantiation.");
-        }
-
-        Node? declaration = type.SymbolValue?.Declarations() is { Length: > 0 } declarations
-            ? declarations[0]
-            : type.AsMappedType().Declaration?.AsNode();
-        if (declaration is null)
-        {
-            throw new InvalidOperationException("Mapped type instantiation requires a declaration node.");
-        }
-
-        Type target = (type.ObjectFlags() & ObjectFlags.Instantiated) != 0
-            ? type.Target()!
-            : type;
-        TypeNodeLinks links = TypeNodeLinks.Get(declaration);
-        Type[] typeParameters = links.GetOuterTypeParameters()
-            ?? GetMappedSliceOuterTypeParameters(declaration);
-        links.SetOuterTypeParameters(this, typeParameters);
-        if (typeParameters.Length == 0)
-        {
-            return type;
-        }
-
-        ObjectType sourceObject = type.AsObjectType()
-            ?? throw new InvalidCastException("Expected a mapped object type.");
-        var typeArguments = new Type[typeParameters.Length];
-        for (int index = 0; index < typeParameters.Length; index++)
-        {
-            typeArguments[index] = MapTypeWithCompositeMapper(
-                typeParameters[index],
-                sourceObject.Mapper,
-                mapper) ?? throw new InvalidOperationException("Mapped type argument mapped to null.");
-        }
-
-        TypeAlias? newAlias = alias ?? InstantiateTypeAlias(type.AliasValue, mapper);
-        ObjectType targetObject = target.AsObjectType()
-            ?? throw new InvalidCastException("Expected a mapped object target.");
-        CacheHashKey key = GetTypeInstantiationKey(
-            typeArguments,
-            newAlias,
-            (type.ObjectFlags() & ObjectFlags.SingleSignatureType) != 0);
-        if (targetObject.Instantiations is null)
-        {
-            targetObject.Instantiations = new Dictionary<CacheHashKey, Type>();
-            if (!IsInDistributiveContext(declaration))
-            {
-                targetObject.Instantiations[
-                    GetTypeInstantiationKey(typeParameters, target.AliasValue, singleSignature: false)] = target;
-            }
-        }
-
-        if (!targetObject.Instantiations.TryGetValue(key, out Type? result))
-        {
-            TypeMapper newMapper = NewTypeMapper(typeParameters, typeArguments);
-            if ((target.ObjectFlags() & ObjectFlags.SingleSignatureType) != 0)
-            {
-                newMapper = CombineTypeMappers(newMapper, mapper)
-                    ?? throw new InvalidOperationException("Combined mapped mapper returned null.");
-            }
-
-            result = InstantiateMappedType(target, typeParameters, newMapper, newAlias);
-            targetObject.Instantiations[key] = result;
-            if ((result.Flags() & TypeFlags.ObjectFlagsType) != 0 &&
-                (result.ObjectFlags() & ObjectFlags.CouldContainTypeVariablesComputed) == 0)
-            {
-                bool resultCouldContain = AnyTypeMatches(typeArguments, CouldContainTypeVariables);
-                if ((result.ObjectFlags() &
-                     (ObjectFlags.Mapped | ObjectFlags.Anonymous | ObjectFlags.Reference)) != 0)
-                {
-                    result.ObjectFlagsValue |= ObjectFlags.CouldContainTypeVariablesComputed |
-                        (resultCouldContain
-                            ? ObjectFlags.CouldContainTypeVariables
-                            : ObjectFlags.None);
-                }
-                else if (!resultCouldContain)
-                {
-                    result.ObjectFlagsValue |= ObjectFlags.CouldContainTypeVariablesComputed;
-                }
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>Instantiates mapped-slice index, mapped, and conditional types before delegating.</summary>
-    internal Type? InstantiateMappedSliceType(Type? type, TypeMapper? mapper)
-    {
-        if (type is null || mapper is null)
-        {
-            return type;
-        }
-
-        TypeFlags flags = type.Flags();
-        if ((flags & TypeFlags.Index) != 0)
-        {
-            Type target = InstantiateMappedSliceType(type.AsIndexType().TargetData, mapper)!;
-            return GetIndexType(target);
-        }
-
-        if ((flags & TypeFlags.IndexedAccess) != 0)
-        {
-            IndexedAccessType indexed = type.AsIndexedAccessType();
-            TypeAlias? indexedAlias = InstantiateTypeAlias(type.AliasValue, mapper);
-            Type objectType = InstantiateMappedSliceType(indexed.ObjectTypeData, mapper)
-                ?? throw new InvalidOperationException("Indexed-access object type mapped to null.");
-            Type indexType = InstantiateMappedSliceType(indexed.IndexTypeData, mapper)
-                ?? throw new InvalidOperationException("Indexed-access index type mapped to null.");
-            return GetIndexedAccessTypeEx(
-                objectType,
-                indexType,
-                indexed.AccessFlags,
-                accessNode: null,
-                indexedAlias);
-        }
-
-        if ((flags & TypeFlags.Object) != 0 &&
-            (type.ObjectFlags() & ObjectFlags.Mapped) != 0)
-        {
-            return GetObjectTypeInstantiationForMappedType(type, mapper, alias: null);
-        }
-
-        if ((flags & TypeFlags.Conditional) != 0)
-        {
-            ConditionalType conditional = type.AsConditionalType();
-            TypeMapper combined = CombineTypeMappers(conditional.Mapper, mapper)
-                ?? throw new InvalidOperationException("Combined conditional mapper returned null.");
-            return GetConditionalTypeInstantiation(type, combined, forConstraint: false, alias: null);
-        }
-
-        if ((flags & TypeFlags.TemplateLiteral) != 0)
-        {
-            TemplateLiteralType template = type.AsTemplateLiteralType();
-            Type[] placeholderTypes = template.TypesData ?? [];
-            var mappedTypes = new Type[placeholderTypes.Length];
-            for (int index = 0; index < placeholderTypes.Length; index++)
-            {
-                mappedTypes[index] = InstantiateMappedSliceType(placeholderTypes[index], mapper)!;
-            }
-
-            return GetTemplateLiteralType(template.TextsData!, mappedTypes);
-        }
-
-        if ((flags & TypeFlags.UnionOrIntersection) != 0)
-        {
-            Type source = type;
-            if ((flags & TypeFlags.Union) != 0 &&
-                type.AsUnionType().OriginData is { } origin &&
-                (origin.Flags() & TypeFlags.UnionOrIntersection) != 0)
-            {
-                source = origin;
-            }
-
-            Type[] types = source.Types() ?? [];
-            var mappedTypes = new Type[types.Length];
-            bool changed = false;
-            for (int index = 0; index < types.Length; index++)
-            {
-                mappedTypes[index] = InstantiateMappedSliceType(types[index], mapper)!;
-                changed |= !ReferenceEquals(mappedTypes[index], types[index]);
-            }
-
-            if (!changed)
-            {
-                return type;
-            }
-
-            TypeAlias? alias = InstantiateTypeAlias(type.AliasValue, mapper);
-            return (source.Flags() & TypeFlags.Intersection) != 0
-                ? GetIntersectionTypeEx(mappedTypes, IntersectionFlags.None, alias)
-                : GetUnionTypeEx(mappedTypes, UnionReduction.Literal, alias, null);
-        }
-
-        try
-        {
-            return InstantiateType(type, mapper);
-        }
-        catch (Exception exception) when (
-            (flags & TypeFlags.Substitution) != 0 &&
-            exception is NotSupportedException or InvalidOperationException)
-        {
-            SubstitutionType substitution = type.AsSubstitutionType();
-            Type newBaseType = InstantiateMappedSliceType(substitution.BaseTypeData, mapper)
-                ?? throw new InvalidOperationException("Substitution base type mapped to null.");
-            Type newConstraint = InstantiateMappedSliceType(substitution.Constraint, mapper)
-                ?? throw new InvalidOperationException("Substitution constraint mapped to null.");
-            if (ReferenceEquals(newBaseType, newConstraint) ||
-                ((newConstraint.Flags() & TypeFlags.Union) != 0 &&
-                 Array.Exists(newConstraint.Types() ?? [], member => ReferenceEquals(member, newBaseType))))
-            {
-                return newBaseType;
-            }
-
-            throw;
-        }
-    }
+    internal Type? InstantiateMappedSliceType(Type? type, TypeMapper? mapper) =>
+        InstantiateType(type, mapper);
 
     private Type? GetMappedTypeParameterConstraint(Type typeParameter)
     {
@@ -1052,7 +852,7 @@ internal partial class Checker
             Type? targetConstraint = GetMappedTypeParameterConstraint(parameter.TargetData);
             if (targetConstraint is not null)
             {
-                constraint = InstantiateMappedSliceType(targetConstraint, parameter.Mapper);
+                constraint = InstantiateType(targetConstraint, parameter.Mapper);
             }
         }
         else
@@ -1136,101 +936,7 @@ internal partial class Checker
         (type.Flags() & TypeFlags.Intersection) != 0 &&
         EveryMappedSliceType(type, IsArrayOrTupleType);
 
-    private bool IsGenericIndexTypeForMappedTypes(Type type)
-    {
-        TypeFlags flags = type.Flags();
-        if ((flags & TypeFlags.UnionOrIntersection) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (IsGenericIndexTypeForMappedTypes(types[index]))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        if ((flags & TypeFlags.Substitution) != 0)
-        {
-            SubstitutionType substitution = type.AsSubstitutionType();
-            return (substitution.BaseTypeData is not null &&
-                    IsGenericIndexTypeForMappedTypes(substitution.BaseTypeData)) ||
-                   (substitution.Constraint is not null &&
-                    IsGenericIndexTypeForMappedTypes(substitution.Constraint));
-        }
-
-        if ((flags & (TypeFlags.InstantiableNonPrimitive | TypeFlags.Index)) != 0)
-        {
-            return true;
-        }
-
-        return (type.ObjectFlags() & ObjectFlags.Mapped) != 0 &&
-               IsGenericMappedTypeFromMappedTypes(type);
-    }
-
-    private Type[] GetMappedSliceOuterTypeParameters(Node declaration)
-    {
-        var result = new List<Type>();
-        for (Node? current = declaration.Parent; current is not null; current = current.Parent)
-        {
-            var levelParameters = new List<Type>();
-            switch (current.Kind)
-            {
-                case Kind.ClassDeclaration:
-                case Kind.ClassExpression:
-                case Kind.InterfaceDeclaration:
-                case Kind.FunctionDeclaration:
-                case Kind.FunctionExpression:
-                case Kind.ArrowFunction:
-                case Kind.MethodDeclaration:
-                case Kind.MethodSignature:
-                case Kind.CallSignature:
-                case Kind.ConstructSignature:
-                case Kind.FunctionType:
-                case Kind.ConstructorType:
-                case Kind.TypeAliasDeclaration:
-                case Kind.JSTypeAliasDeclaration:
-                    Node[]? parameters = NodeAccessors.TypeParameters(current);
-                    if (parameters is not null)
-                    {
-                        for (int index = 0; index < parameters.Length; index++)
-                        {
-                            Symbol? symbol = GetSymbolOfDeclaration(parameters[index]);
-                            if (symbol is not null)
-                            {
-                                Type parameter = GetDeclaredTypeOfTypeParameter(symbol);
-                                if (!levelParameters.Contains(parameter))
-                                {
-                                    levelParameters.Add(parameter);
-                                }
-                            }
-                        }
-                    }
-
-                    break;
-                case Kind.MappedType:
-                    Node? mappedParameter = NodeCasts.AsMappedTypeNode(current).TypeParameter;
-                    if (mappedParameter is not null)
-                    {
-                        Symbol? symbol = GetSymbolOfDeclaration(mappedParameter);
-                        if (symbol is not null)
-                        {
-                            levelParameters.Add(GetDeclaredTypeOfTypeParameter(symbol));
-                        }
-                    }
-
-                    break;
-            }
-
-            if (levelParameters.Count != 0)
-            {
-                result.InsertRange(0, levelParameters);
-            }
-        }
-
-        return result.ToArray();
-    }
+    /// <summary>Delegates generic index detection to the shared upstream generic-object flags.</summary>
+    private bool IsGenericIndexTypeForMappedTypes(Type type) =>
+        (GetGenericObjectFlags(type) & ObjectFlags.IsGenericIndexType) != 0;
 }
