@@ -15,6 +15,7 @@ using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
 using TypeScriptCS.Vfs.OsVfs;
 using AstApi = TypeScriptCS.Ast.Ast;
+using CheckerProgram = TypeScriptCS.Checker.Program;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 
 namespace CheckAliasVerifier;
@@ -108,6 +109,81 @@ internal static class Program
         ("no-default.ts", """
             export const onlyNamed = 1;
             """),
+        ("ambient-base.d.ts", """
+            declare module "augmented-pkg" {
+                export interface BaseShape { base: string; }
+            }
+            declare module "ambient-default" {
+                export default class AmbientDefault {}
+            }
+            declare module "node:events" {
+                class AmbientEmitter {}
+                namespace AmbientEmitter {
+                    export { AmbientEmitter };
+                    export interface AmbientEmitterOptions { capture?: boolean; }
+                    export type AmbientEventTarget<T> = T;
+                }
+                export = AmbientEmitter;
+                export interface SupplementalShape { value: string; }
+            }
+            declare module "node:stream" {
+                class AmbientStream {}
+                namespace AmbientStream {
+                    export { AmbientStream };
+                    export class AmbientReadable extends AmbientStream {}
+                    export class AmbientWritable extends AmbientStream {}
+                }
+                export = AmbientStream;
+            }
+            declare module "events" {
+                import events = require("node:events");
+                export = events;
+            }
+            declare module "ambient-callable" {
+                function CallableTarget(value: number): string;
+                export = CallableTarget;
+            }
+            declare module "ambient-callable-var" {
+                const CallableVariable: (value: number) => string;
+                export = CallableVariable;
+            }
+            declare module "ambient-object-var" {
+                const ObjectDefault: { default: string; value: number };
+                export = ObjectDefault;
+            }
+            """),
+        ("ambient-augment.ts", """
+            export {};
+            declare module "augmented-pkg" {
+                export const addedByAugmentation: boolean;
+            }
+            """),
+        ("pattern-base.d.ts", """
+            declare module "wild/*" {
+                export const wildValue: number;
+            }
+            """),
+        ("pattern-deep.d.ts", """
+            declare module "wild/deep/*" {
+                export const deepValue: string;
+                export const wildValue: boolean;
+            }
+            """),
+        ("pattern-augment.ts", """
+            export {};
+            declare module "wild/special" {
+                export const addedToPattern: string;
+            }
+            """),
+        ("augmented-real.ts", """
+            export const baseRealValue = 1;
+            """),
+        ("augmented-real-extra.ts", """
+            export {};
+            declare module "./augmented-real" {
+                export const extraRealValue: string;
+            }
+            """),
         ("main.ts", """
             /* 偏移😀 */
             import DefClass from "./a";
@@ -140,6 +216,26 @@ internal static class Program
             import { missingExport as missingBinding } from "./a";
             import MissingDefault from "./no-default";
             import { absent as absentBinding } from "./missing-module";
+            import AmbientDefault from "ambient-default";
+            import {
+              AmbientEmitter,
+              AmbientEmitterOptions,
+              AmbientEventTarget,
+              SupplementalShape,
+            } from "node:events";
+            import { AmbientReadable } from "node:stream";
+            import EventsDefault from "events";
+            import * as NodeEventsNamespace from "node:events";
+            import * as LegacyEventsNamespace from "events";
+            import { BaseShape, addedByAugmentation } from "augmented-pkg";
+            import { wildValue as patternWildValue } from "wild/example";
+            import { deepValue as patternDeepValue, wildValue as patternDeepWildValue } from "wild/deep/item";
+            import { addedToPattern } from "wild/special";
+            import { baseRealValue, extraRealValue } from "./augmented-real";
+            import { nonexistent as missingNodeCore } from "node:sqlite";
+            import * as CallableNamespace from "ambient-callable";
+            import * as CallableVariableNamespace from "ambient-callable-var";
+            import * as ObjectDefaultNamespace from "ambient-object-var";
             """),
     ];
 
@@ -156,9 +252,9 @@ internal static class Program
             {
                 List<AliasProbe> probes = WriteFixture(fixtureRoot);
                 string[] actual = RunCSharpProbes(fixtureRoot, probes, out Dictionary<string, ProbeRun> runs);
-                VerifyIdentityAndCache(runs);
                 List<string> oracle = await RunGoOracleAsync(upstreamInternal, fixtureRoot);
                 Compare(oracle, actual);
+                VerifyIdentityAndCache(runs);
                 Console.WriteLine(
                     "ALL PASSED: Checker/AliasResolution " +
                     actual.Length.ToString(CultureInfo.InvariantCulture) + " probes matched Go");
@@ -242,6 +338,27 @@ internal static class Program
             new("main.missing-export", "main.ts", (int)Kind.ImportSpecifier, "missingBinding"),
             new("main.missing-default", "main.ts", (int)Kind.ImportClause, "MissingDefault"),
             new("main.missing-module", "main.ts", (int)Kind.ImportSpecifier, "absentBinding"),
+            new("main.ambient-default", "main.ts", (int)Kind.ImportClause, "AmbientDefault"),
+            new("main.ambient-emitter", "main.ts", (int)Kind.ImportSpecifier, "AmbientEmitter"),
+            new("main.ambient-options", "main.ts", (int)Kind.ImportSpecifier, "AmbientEmitterOptions"),
+            new("main.ambient-event-target", "main.ts", (int)Kind.ImportSpecifier, "AmbientEventTarget"),
+            new("main.ambient-supplemental", "main.ts", (int)Kind.ImportSpecifier, "SupplementalShape"),
+            new("main.ambient-readable", "main.ts", (int)Kind.ImportSpecifier, "AmbientReadable"),
+            new("main.events-default", "main.ts", (int)Kind.ImportClause, "EventsDefault"),
+            new("main.node-events-namespace", "main.ts", (int)Kind.NamespaceImport, "NodeEventsNamespace"),
+            new("main.legacy-events-namespace", "main.ts", (int)Kind.NamespaceImport, "LegacyEventsNamespace"),
+            new("main.ambient-base-shape", "main.ts", (int)Kind.ImportSpecifier, "BaseShape"),
+            new("main.ambient-augmented", "main.ts", (int)Kind.ImportSpecifier, "addedByAugmentation"),
+            new("main.pattern-wild", "main.ts", (int)Kind.ImportSpecifier, "patternWildValue"),
+            new("main.pattern-deep", "main.ts", (int)Kind.ImportSpecifier, "patternDeepValue"),
+            new("main.pattern-deep-wild", "main.ts", (int)Kind.ImportSpecifier, "patternDeepWildValue"),
+            new("main.pattern-augmented", "main.ts", (int)Kind.ImportSpecifier, "addedToPattern"),
+            new("main.real-base", "main.ts", (int)Kind.ImportSpecifier, "baseRealValue"),
+            new("main.real-extra", "main.ts", (int)Kind.ImportSpecifier, "extraRealValue"),
+            new("main.missing-node-core", "main.ts", (int)Kind.ImportSpecifier, "missingNodeCore"),
+            new("main.callable-namespace", "main.ts", (int)Kind.NamespaceImport, "CallableNamespace"),
+            new("main.callable-variable-namespace", "main.ts", (int)Kind.NamespaceImport, "CallableVariableNamespace"),
+            new("main.object-default-namespace", "main.ts", (int)Kind.NamespaceImport, "ObjectDefaultNamespace"),
             new("bridge-b.middle", "bridge-b.ts", (int)Kind.ExportSpecifier, "middle"),
             new("bridge-c.finalName", "bridge-c.ts", (int)Kind.ExportSpecifier, "finalName"),
             new("bridge-c.finalDefault", "bridge-c.ts", (int)Kind.ExportSpecifier, "finalDefault"),
@@ -257,6 +374,21 @@ internal static class Program
             new("star-cycle-b.starB", "star-cycle-b.ts", (int)Kind.VariableDeclaration, "starB"),
             new("collision-left.clash", "collision-left.ts", (int)Kind.VariableDeclaration, "clash"),
             new("type-leaf.Shape", "type-leaf.ts", (int)Kind.InterfaceDeclaration, "Shape"),
+            new("ambient-base.AmbientDefault", "ambient-base.d.ts", (int)Kind.ClassDeclaration, "AmbientDefault"),
+            new("ambient-base.AmbientEmitter", "ambient-base.d.ts", (int)Kind.ClassDeclaration, "AmbientEmitter"),
+            new("ambient-base.AmbientEmitterOptions", "ambient-base.d.ts", (int)Kind.InterfaceDeclaration, "AmbientEmitterOptions"),
+            new("ambient-base.AmbientEventTarget", "ambient-base.d.ts", (int)Kind.TypeAliasDeclaration, "AmbientEventTarget"),
+            new("ambient-base.SupplementalShape", "ambient-base.d.ts", (int)Kind.InterfaceDeclaration, "SupplementalShape"),
+            new("ambient-base.AmbientReadable", "ambient-base.d.ts", (int)Kind.ClassDeclaration, "AmbientReadable"),
+            new("ambient-base.BaseShape", "ambient-base.d.ts", (int)Kind.InterfaceDeclaration, "BaseShape"),
+            new("ambient-base.events-export-equals", "ambient-base.d.ts", (int)Kind.ExportAssignment, ""),
+            new("ambient-base.CallableTarget", "ambient-base.d.ts", (int)Kind.FunctionDeclaration, "CallableTarget"),
+            new("ambient-base.CallableVariable", "ambient-base.d.ts", (int)Kind.VariableDeclaration, "CallableVariable"),
+            new("ambient-base.ObjectDefault", "ambient-base.d.ts", (int)Kind.VariableDeclaration, "ObjectDefault"),
+            new("pattern-base.wildValue", "pattern-base.d.ts", (int)Kind.VariableDeclaration, "wildValue"),
+            new("pattern-deep.wildValue", "pattern-deep.d.ts", (int)Kind.VariableDeclaration, "wildValue"),
+            new("pattern-deep.deepValue", "pattern-deep.d.ts", (int)Kind.VariableDeclaration, "deepValue"),
+            new("augmented-real.baseRealValue", "augmented-real.ts", (int)Kind.VariableDeclaration, "baseRealValue"),
         };
 
         File.WriteAllText(
@@ -275,10 +407,10 @@ internal static class Program
         ProgramGraph graph = ProgramGraphLoader.LoadFromConfigFile(
             rootDirectory.ResolveFile("tsconfig.json"),
             OsVfs.FS());
-        var checker = new Checker();
+        var program = new CheckerProgram(graph);
+        Checker checker = program.GetTypeChecker();
         var failures = new List<AliasResolutionFailure>();
         checker.AliasResolutionFailureSink = failures.Add;
-        checker.AttachProgramGraph(graph);
 
         var files = new Dictionary<string, SourceFile>(StringComparer.OrdinalIgnoreCase);
         foreach (ProgramGraphNode node in graph.Files)
@@ -354,6 +486,13 @@ internal static class Program
             throw new InvalidDataException("Expected a missing-module failure.");
         }
 
+        if (!failures.Any(failure =>
+                failure.Kind == AliasResolutionFailureKind.CannotResolveModule &&
+                failure.Name == "node:sqlite"))
+        {
+            throw new InvalidDataException("Expected a real unresolved node core module failure.");
+        }
+
         if (failures.Count(failure => failure.Kind == AliasResolutionFailureKind.MissingExport) < 2)
         {
             throw new InvalidDataException("Expected missing named and default export failures.");
@@ -394,6 +533,16 @@ internal static class Program
         AssertIdentity(runs, "main.imported-type-shape", "target", "type-leaf.Shape");
         AssertIdentity(runs, "main.star-type-shape", "target", "type-leaf.Shape");
         AssertIdentity(runs, "main.renamed-imported-local", "target", "a.alpha");
+        AssertIdentity(runs, "main.ambient-default", "target", "ambient-base.AmbientDefault");
+        AssertIdentity(runs, "main.ambient-emitter", "target", "ambient-base.AmbientEmitter");
+        AssertIdentity(runs, "main.ambient-supplemental", "target", "ambient-base.SupplementalShape");
+        AssertIdentity(runs, "main.ambient-readable", "target", "ambient-base.AmbientReadable");
+        AssertIdentity(runs, "main.events-default", "target", "ambient-base.events-export-equals");
+        AssertIdentity(runs, "main.ambient-base-shape", "target", "ambient-base.BaseShape");
+        AssertIdentity(runs, "main.pattern-wild", "target", "pattern-base.wildValue");
+        AssertIdentity(runs, "main.pattern-deep", "target", "pattern-deep.deepValue");
+        AssertIdentity(runs, "main.pattern-deep-wild", "target", "pattern-deep.wildValue");
+        AssertIdentity(runs, "main.pattern-deep-wild", "target", "pattern-base.wildValue", expectEqual: false);
         AssertIdentity(runs, "main.reexported-default", "target", "a.root-default-class");
         AssertIdentity(runs, "main.cycle-star", "target", "star-cycle-b.starB");
         AssertIdentity(runs, "main.collision-star", "target", "collision-left.clash");
@@ -408,14 +557,16 @@ internal static class Program
 
         if (runs["main.cycle"].ResolvedOk || runs["main.missing-export"].ResolvedOk ||
             runs["main.missing-default"].ResolvedOk || runs["main.missing-module"].ResolvedOk ||
-            runs["main.star-default-missing"].ResolvedOk)
+            runs["main.star-default-missing"].ResolvedOk || runs["main.missing-node-core"].ResolvedOk ||
+            runs["main.ambient-options"].ResolvedOk || runs["main.ambient-event-target"].ResolvedOk)
         {
             throw new InvalidDataException("Failed alias resolution unexpectedly reported success.");
         }
 
         if (runs["main.missing-export"].Immediate is not null ||
             runs["main.missing-default"].Immediate is not null ||
-            runs["main.missing-module"].Immediate is not null)
+            runs["main.missing-module"].Immediate is not null ||
+            runs["main.missing-node-core"].Immediate is not null)
         {
             throw new InvalidDataException("Missing targets must produce a null immediate target.");
         }
@@ -427,6 +578,38 @@ internal static class Program
         {
             throw new InvalidDataException("Type-only alias markers did not propagate as expected.");
         }
+
+        Symbol? nodeNamespaceTarget = runs["main.node-events-namespace"].Target;
+        Symbol? legacyNamespaceTarget = runs["main.legacy-events-namespace"].Target;
+        if (nodeNamespaceTarget is null || legacyNamespaceTarget is null ||
+            (nodeNamespaceTarget.Flags() & (SymbolFlags.Alias | SymbolFlags.NamespaceModule | SymbolFlags.Transient)) !=
+                (SymbolFlags.Alias | SymbolFlags.NamespaceModule | SymbolFlags.Transient) ||
+            (legacyNamespaceTarget.Flags() & (SymbolFlags.Alias | SymbolFlags.NamespaceModule | SymbolFlags.Transient)) !=
+                (SymbolFlags.Alias | SymbolFlags.NamespaceModule | SymbolFlags.Transient) ||
+            nodeNamespaceTarget.Name() != AstApi.InternalSymbolNameExportEquals ||
+            legacyNamespaceTarget.Name() != AstApi.InternalSymbolNameExportEquals ||
+            ReferenceEquals(nodeNamespaceTarget, legacyNamespaceTarget) ||
+            ReferenceEquals(nodeNamespaceTarget, runs["ambient-base.events-export-equals"].Symbol))
+        {
+            throw new InvalidDataException(
+                "Ambient export= namespace imports did not produce the expected transient export= wrappers.");
+        }
+
+        AssertTransientNamespaceClone(
+            runs,
+            "main.callable-namespace",
+            "ambient-base.CallableTarget",
+            SymbolFlags.Function);
+        AssertTransientNamespaceClone(
+            runs,
+            "main.callable-variable-namespace",
+            "ambient-base.CallableVariable",
+            SymbolFlags.BlockScopedVariable);
+        AssertTransientNamespaceClone(
+            runs,
+            "main.object-default-namespace",
+            "ambient-base.ObjectDefault",
+            SymbolFlags.BlockScopedVariable);
 
         foreach (ProbeRun run in runs.Values.Where(run => (run.Symbol.Flags() & SymbolFlags.Alias) != 0))
         {
@@ -475,6 +658,27 @@ internal static class Program
         {
             throw new InvalidDataException(
                 "Alias target identity assertion failed: " + sourceId + " vs " + expectedId);
+        }
+    }
+
+    private static void AssertTransientNamespaceClone(
+        Dictionary<string, ProbeRun> runs,
+        string namespaceId,
+        string sourceId,
+        SymbolFlags expectedFlags)
+    {
+        Symbol? target = runs[namespaceId].Target;
+        Symbol source = runs[sourceId].Symbol;
+        if (target is null ||
+            target.Name() != source.Name() ||
+            (target.Flags() & (expectedFlags | SymbolFlags.Transient)) !=
+                (expectedFlags | SymbolFlags.Transient) ||
+            ReferenceEquals(target, source))
+        {
+            throw new InvalidDataException(
+                "Namespace clone assertion failed: " + namespaceId + " from " + sourceId +
+                " target=" + target?.Name() + ":" + ((uint)(target?.Flags() ?? 0)).ToString(CultureInfo.InvariantCulture) +
+                " source=" + source.Name() + ":" + ((uint)source.Flags()).ToString(CultureInfo.InvariantCulture));
         }
     }
 

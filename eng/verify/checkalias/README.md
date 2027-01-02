@@ -12,7 +12,11 @@ never modified. Each probe compares immediate targets, resolved target symbols,
 declaration lists, parent links, flags, type-only markers, and exact UTF-8 node
 ranges. Extra C# assertions verify reference identity across named imports,
 default exports, local re-exports, chained re-exports, `export *`, type-only
-chains, missing targets, and cycles, along with alias-link cache identity.
+chains, missing targets, and cycles, along with alias-link cache identity. The
+fixture also covers exact ambient modules, best-match pattern ambient modules,
+ambient and external-module augmentations, `export =` class/function/variable
+namespaces, internal import-equals, missing node-core failures, and transient
+module-symbol clones for namespace imports.
 
 Run it from the repository root:
 

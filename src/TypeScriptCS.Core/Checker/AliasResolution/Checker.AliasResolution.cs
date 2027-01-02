@@ -10,14 +10,20 @@
 // getExportsOfModuleWorker, extendExportSymbols, ResolveAlias, resolveAlias,
 // resolveIndirectionAlias, tryResolveAlias, getSymbolFlagsEx,
 // getDeclarationOfAliasSymbol, getTypeOnlyAliasDeclaration,
-// getTypeOnlyAliasDeclarationEx), and checker/links.go.
+// getTypeOnlyAliasDeclarationEx, resolveExternalModule,
+// tryFindAmbientModule, tryResolvePatternAmbientModule, resolveEntityName,
+// resolveQualifiedName, resolveESModuleSymbol, getPropertyOfVariable,
+// export-equals property helpers, and the
+// getSymbolOfPartOfRightHandSideOfImportEquals path), checker/exports.go,
+// and checker/links.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates the cross-module alias target path to C#.
-// Module resolution reuses the real ProgramGraph resolved import edges and targets,
-// declarations and raw exports come from the repository Binder, and target and link
-// identity always remain the original AST Symbol/SymbolTable objects. Diagnostics,
-// synthetic default module-type wrappers, late-bound exports, and ambient modules
-// fail explicitly or report through the failure sink at their upstream boundary.
+// Module resolution checks exact and pattern ambient modules and their augmentations
+// before reusing real ProgramGraph edges and targets. Declarations, raw exports,
+// export= namespace tables, and merged symbols come from the repository Binder and
+// checker program, and target and link identity remain the original AST Symbol objects.
+// Structured failures reach the owned diagnostics sink; full synthetic module-type
+// materialization and late-bound exports remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -25,6 +31,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Binder;
 using TypeScriptCS.Compiler.Graph;
 using TypeScriptCS.Core;
+using TypeScriptCS.Diagnostics;
 using TypeScriptCS.Module;
 using AstApi = TypeScriptCS.Ast.Ast;
 
@@ -50,10 +57,8 @@ internal partial class Checker
         internal bool Result { get; set; }
     }
 
-    private Symbol? _aliasUnknownSymbol;
     private List<AliasResolutionFrame>? _aliasResolutionFrames;
     private Dictionary<(SourceFile File, TextRange Range), ProgramGraphEdge>? _aliasImportEdges;
-    private readonly SymbolExtraArena _aliasSymbolExtraArena = new();
     private ProgramGraph? _aliasProgramGraph;
 
     /// <summary>Stores lazy alias-target and type-only links keyed by symbol ID.</summary>
@@ -68,8 +73,7 @@ internal partial class Checker
     /// </summary>
     internal Action<AliasResolutionFailure>? AliasResolutionFailureSink;
 
-    private Symbol AliasUnknownSymbol =>
-        _aliasUnknownSymbol ??= CreateAliasNamedSymbol(SymbolFlags.Property, "unknown");
+    private Symbol AliasUnknownSymbol => GetUnknownSymbol();
 
     /// <summary>
     /// Attaches the loaded program graph, binds its real source files, and indexes each
@@ -244,7 +248,7 @@ internal partial class Checker
 
             Node node = GetDeclarationOfAliasSymbol(symbol)
                 ?? throw new InvalidOperationException(
-                    "Unexpected nil in resolveAlias for symbol: " + DescribeAliasSymbol(symbol));
+                    "Unexpected nil in resolveAlias for symbol: " + symbol.Name());
             Symbol? target = GetTargetOfAliasDeclaration(node, dontRecursivelyResolve: false);
             if (AstApi.IsNonLocalAlias(
                     target,
@@ -270,7 +274,7 @@ internal partial class Checker
 
     private Symbol ResolveIndirectionAlias(Symbol source, Symbol target)
     {
-        Symbol result = GetAliasMergedSymbol(ResolveAliasCore(target))!;
+        Symbol result = GetMergedSymbol(ResolveAliasCore(target))!;
         AliasSymbolLinks targetLinks = AliasSymbolLinks.Get(target);
         if (targetLinks.TypeOnlyDeclaration is not null)
         {
@@ -379,8 +383,28 @@ internal partial class Checker
 
     private Symbol? GetSymbolOfPartOfRightHandSideOfImportEquals(Node entityName)
     {
-        throw new NotSupportedException(
-            "import-equals entity-name target resolution is outside the Checker/AliasResolution slice.");
+        if (entityName.Kind == Kind.Identifier &&
+            IsRightSideOfQualifiedNameOrPropertyAccess(entityName))
+        {
+            entityName = entityName.Parent!;
+        }
+
+        if (entityName.Kind == Kind.Identifier || entityName.Parent?.Kind == Kind.QualifiedName)
+        {
+            return ResolveAliasEntityName(
+                entityName,
+                SymbolFlags.Namespace,
+                ignoreErrors: false,
+                dontResolveAlias: true,
+                location: null);
+        }
+
+        return ResolveAliasEntityName(
+            entityName,
+            SymbolFlags.Value | SymbolFlags.Type | SymbolFlags.Namespace,
+            ignoreErrors: false,
+            dontResolveAlias: true,
+            location: null);
     }
 
     private Symbol? GetTargetOfImportClause(Node node)
@@ -461,13 +485,9 @@ internal partial class Checker
         bool dontResolveAlias)
     {
         Symbol? exportValue = moduleSymbol.Exports()?.Get(AstApi.InternalSymbolNameExportEquals);
-        if (exportValue is not null)
-        {
-            throw new NotSupportedException(
-                "export= module member type lookup is outside the Checker/AliasResolution slice.");
-        }
-
-        Symbol? exportSymbol = moduleSymbol.Exports()?.Get(name);
+        Symbol? exportSymbol = exportValue is not null
+            ? GetPropertyOfExportEqualsTarget(exportValue, name)
+            : moduleSymbol.Exports()?.Get(name);
         Symbol? resolved = ResolveSymbolEx(exportSymbol, dontResolveAlias);
         MarkSymbolOfAliasDeclarationIfTypeOnly(sourceNode, exportStarDeclaration: null);
         return resolved;
@@ -563,16 +583,13 @@ internal partial class Checker
             return moduleSymbol;
         }
 
-        if (moduleSymbol is not null && moduleSymbol.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is not null)
-        {
-            throw new NotSupportedException(
-                "export= module member type lookup is outside the Checker/AliasResolution slice.");
-        }
-
-        Symbol? symbolFromVariable = GetPropertyOfVariable(targetSymbol, nameText);
+        Symbol? exportEquals = moduleSymbol?.Exports()?.Get(AstApi.InternalSymbolNameExportEquals);
+        Symbol? symbolFromVariable = exportEquals is not null
+            ? GetPropertyOfExportEqualsTarget(exportEquals, nameText)
+            : GetPropertyOfVariable(targetSymbol, nameText);
         symbolFromVariable = ResolveSymbolEx(symbolFromVariable, dontResolveAlias);
         Symbol? symbolFromModule = GetExportOfModule(
-            targetSymbol,
+            exportEquals is not null ? moduleSymbol! : targetSymbol,
             nameText,
             specifier,
             dontResolveAlias);
@@ -613,11 +630,43 @@ internal partial class Checker
     {
         if ((symbol.Flags() & SymbolFlags.Variable) != 0)
         {
-            throw new NotSupportedException(
-                "variable type-member alias targets are outside the Checker/AliasResolution slice.");
+            Node? typeAnnotation = symbol.ValueDeclaration() is { } declaration
+                ? NodeAccessors.Type(declaration)
+                : null;
+            if (typeAnnotation is not null)
+            {
+                return ResolveSymbolEx(
+                    GetPropertyOfType(GetTypeFromTypeNode(typeAnnotation), name),
+                    dontResolveAlias: false);
+            }
         }
 
         return null;
+    }
+
+    private Symbol? GetPropertyOfExportEqualsTarget(Symbol exportEquals, string name)
+    {
+        Symbol? target = exportEquals;
+        var seen = new HashSet<Symbol>(ReferenceEqualityComparer.Instance);
+        while (target is not null &&
+               (target.Flags() & SymbolFlags.Alias) != 0 &&
+               seen.Add(target))
+        {
+            target = ResolveAliasCore(target);
+        }
+
+        if (target is null || ReferenceEquals(target, AliasUnknownSymbol))
+        {
+            return null;
+        }
+
+        Symbol? property = target.Exports()?.Get(name);
+        if (property is not null && SymbolIsValueEx(property, includeTypeOnlyMembers: false))
+        {
+            return property;
+        }
+
+        return GetPropertyOfVariable(target, name);
     }
 
     private Symbol CombineValueAndTypeSymbols(Symbol valueSymbol, Symbol typeSymbol)
@@ -637,12 +686,12 @@ internal partial class Checker
             return valueSymbol;
         }
 
-        Symbol result = CreateAliasNamedSymbol(valueSymbol.Flags() | typeSymbol.Flags(), valueSymbol.Name());
+        Symbol result = NewSymbol(valueSymbol.Flags() | typeSymbol.Flags(), valueSymbol.Name());
         result.SetDeclarations(CombineDeclarations(valueSymbol.Declarations(), typeSymbol.Declarations()));
         result.SetParent(valueSymbol.Parent() ?? typeSymbol.Parent());
         result.SetValueDeclaration(valueSymbol.ValueDeclaration());
-        result.SetMembers(typeSymbol.Members().Clone(), _aliasSymbolExtraArena);
-        result.SetExports(valueSymbol.Exports().Clone(), _aliasSymbolExtraArena);
+        result.SetMembers(typeSymbol.Members().Clone(), SymbolExtraArena);
+        result.SetExports(valueSymbol.Exports().Clone(), SymbolExtraArena);
         return result;
     }
 
@@ -729,13 +778,7 @@ internal partial class Checker
         Symbol moduleSymbol,
         bool dontResolveAlias)
     {
-        if (file is null)
-        {
-            return true;
-        }
-
-        SourceFile sourceFile = file;
-        if (sourceFile.IsDeclarationFile)
+        if (file is null || file.IsDeclarationFile)
         {
             Symbol? defaultExportSymbol = ResolveExportByName(
                 moduleSymbol,
@@ -761,6 +804,7 @@ internal partial class Checker
             return true;
         }
 
+        SourceFile sourceFile = file;
         if (!AstApi.IsSourceFileJS(sourceFile))
         {
             return moduleSymbol.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is not null;
@@ -989,7 +1033,6 @@ internal partial class Checker
         bool ignoreErrors,
         Type? importAttributesType = null)
     {
-        _ = ignoreErrors;
         _ = importAttributesType;
         if (moduleReferenceExpression is null ||
             !AstApi.IsStringLiteralLike(moduleReferenceExpression))
@@ -1001,6 +1044,17 @@ internal partial class Checker
             ProgramGraphModes.IsSourcePhaseImportDeclarationOrCall(moduleReferenceExpression.Parent))
         {
             return null;
+        }
+
+        string moduleReference = NodeAccessors.Text(moduleReferenceExpression);
+        Symbol? ambientModule = TryFindAmbientModuleForAugmentation(
+            moduleReference,
+            withAugmentations: true);
+        if (ambientModule is not null)
+        {
+            return TryResolvePatternAmbientModuleForAugmentation(
+                moduleReference,
+                resolvedSymbol: ambientModule);
         }
 
         if (_aliasProgramGraph is null || _aliasImportEdges is null)
@@ -1015,24 +1069,41 @@ internal partial class Checker
                 (importingSourceFile, moduleReferenceExpression.Loc),
                 out ProgramGraphEdge? edge))
         {
+            Symbol? patternAmbientModule = TryResolvePatternAmbientModuleForAugmentation(
+                moduleReference,
+                resolvedSymbol: null);
+            if (patternAmbientModule is not null)
+            {
+                return patternAmbientModule;
+            }
+
             throw new InvalidOperationException(
                 "ProgramGraph import edge was not found for module specifier at " +
                 moduleReferenceExpression.Loc.Pos + ".." + moduleReferenceExpression.Loc.End + ".");
         }
 
-        if (edge.IsAmbientModule)
+        if (edge.IsAmbientModule ||
+            !edge.IsResolved ||
+            edge.ResolvedModule is null ||
+            !edge.ResolvedModule.IsResolved())
         {
-            throw new NotSupportedException(
-                "alias resolution for ambient modules is outside the Checker/AliasResolution slice.");
-        }
+            Symbol? patternAmbientModule = TryResolvePatternAmbientModuleForAugmentation(
+                moduleReference,
+                resolvedSymbol: null);
+            if (patternAmbientModule is not null)
+            {
+                return patternAmbientModule;
+            }
 
-        if (!edge.IsResolved || edge.ResolvedModule is null || !edge.ResolvedModule.IsResolved())
-        {
-            ReportAliasFailure(
-                new AliasResolutionFailure(
-                    AliasResolutionFailureKind.CannotResolveModule,
-                    moduleReferenceExpression,
-                    NodeAccessors.Text(moduleReferenceExpression)));
+            if (!ignoreErrors)
+            {
+                ReportAliasFailure(
+                    new AliasResolutionFailure(
+                        AliasResolutionFailureKind.CannotResolveModule,
+                        moduleReferenceExpression,
+                        moduleReference));
+            }
+
             return null;
         }
 
@@ -1051,7 +1122,7 @@ internal partial class Checker
         }
 
         Binder.Binder.BindSourceFile(target.SourceFile);
-        return GetAliasMergedSymbol(target.SourceFile.Symbol);
+        return GetMergedSymbol(target.SourceFile.Symbol);
     }
 
     private Symbol? ResolveExternalModuleSymbol(Symbol? moduleSymbol, bool dontResolveAlias)
@@ -1063,7 +1134,7 @@ internal partial class Checker
                 dontResolveAlias);
             if (exportEquals is not null)
             {
-                return GetAliasMergedSymbol(exportEquals);
+                return GetMergedSymbol(exportEquals);
             }
         }
 
@@ -1088,7 +1159,7 @@ internal partial class Checker
         {
             Symbol source = GetAliasSymbolOfDeclaration(node)
                 ?? throw new InvalidOperationException("ES module alias reference has no symbol.");
-            symbol = GetAliasMergedSymbol(ResolveIndirectionAlias(source, symbol!));
+            symbol = GetMergedSymbol(ResolveIndirectionAlias(source, symbol!));
         }
 
         if (symbol is not null && moduleSpecifier.Parent is ImportDeclaration importDeclaration)
@@ -1099,17 +1170,14 @@ internal partial class Checker
                     : null;
             if (namespaceImport is not null)
             {
-                SourceFile? targetFile = FindDeclarationOfKind(moduleSymbol, Kind.SourceFile) as SourceFile;
-                if (moduleSymbol?.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is not null ||
-                    targetFile is null ||
-                    targetFile.IsDeclarationFile ||
-                    AstApi.IsSourceFileJS(targetFile))
-                {
-                    throw new NotSupportedException(
-                        "namespace-import synthetic/default module wrappers are outside the Checker/AliasResolution slice.");
-                }
-
-                if (GetExportsOfModule(symbol).Get(AstApi.InternalSymbolNameDefault) is not null)
+                Symbol effectiveValueSymbol = ResolveAliasChainForTypeLookup(symbol);
+                Symbol? defaultExport = effectiveValueSymbol.Exports()?.Get(
+                    AstApi.InternalSymbolNameDefault);
+                if (ValueSymbolNeedsNamespaceModuleType(
+                        effectiveValueSymbol,
+                        new HashSet<Symbol>(ReferenceEqualityComparer.Instance)) ||
+                    defaultExport is not null &&
+                    SymbolIsValueEx(defaultExport, includeTypeOnlyMembers: false))
                 {
                     return CloneTypeAsModuleType(symbol, moduleSpecifier.Parent);
                 }
@@ -1122,15 +1190,265 @@ internal partial class Checker
     private Symbol CloneTypeAsModuleType(Symbol symbol, Node referenceParent)
     {
         _ = referenceParent;
-        Symbol result = CreateAliasNamedSymbol(symbol.Flags(), symbol.Name());
+        Symbol result = NewSymbol(symbol.Flags(), symbol.Name());
         result.SetDeclarations(symbol.Declarations() is { } declarations
             ? (Node[])declarations.Clone()
             : null);
         result.SetValueDeclaration(symbol.ValueDeclaration());
-        result.SetMembers(symbol.Members().Clone(), _aliasSymbolExtraArena);
-        result.SetExports(symbol.Exports().Clone(), _aliasSymbolExtraArena);
+        result.SetMembers(symbol.Members().Clone(), SymbolExtraArena);
+        result.SetExports(symbol.Exports().Clone(), SymbolExtraArena);
         result.SetParent(symbol.Parent());
         return result;
+    }
+
+    private Symbol ResolveAliasChainForTypeLookup(Symbol symbol)
+    {
+        Symbol target = symbol;
+        var seen = new HashSet<Symbol>(ReferenceEqualityComparer.Instance);
+        while ((target.Flags() & SymbolFlags.Alias) != 0 && seen.Add(target))
+        {
+            Symbol resolved = ResolveAliasCore(target);
+            if (ReferenceEquals(resolved, AliasUnknownSymbol))
+            {
+                return target;
+            }
+
+            target = resolved;
+        }
+
+        return target;
+    }
+
+    private bool HasSignatures(Type type)
+    {
+        return (GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) != 0 ||
+            (GetSignaturesOfType(type, SignatureKind.Construct)?.Length ?? 0) != 0;
+    }
+
+    private bool ValueSymbolNeedsNamespaceModuleType(Symbol symbol, HashSet<Symbol> seen)
+    {
+        Symbol? defaultExport = symbol.Exports()?.Get(AstApi.InternalSymbolNameDefault);
+        if ((symbol.Flags() & (SymbolFlags.Class | SymbolFlags.Function)) != 0 ||
+            defaultExport is not null &&
+            SymbolIsValueEx(defaultExport, includeTypeOnlyMembers: false))
+        {
+            return true;
+        }
+
+        if ((symbol.Flags() & SymbolFlags.Variable) == 0)
+        {
+            return false;
+        }
+
+        Node? declaration = symbol.ValueDeclaration();
+        Node? typeNode = declaration is null ? null : NodeAccessors.Type(declaration);
+        if (typeNode is null)
+        {
+            return false;
+        }
+
+        bool? known = TypeNodeNeedsNamespaceModuleType(typeNode, seen);
+        if (known is not null)
+        {
+            return known.Value;
+        }
+
+        Type valueType = GetTypeOfSymbol(symbol);
+        return HasSignatures(valueType) ||
+            GetPropertyOfTypeEx(
+                valueType,
+                AstApi.InternalSymbolNameDefault,
+                skipObjectFunctionPropertyAugment: true,
+                includeTypeOnlyMembers: false) is not null;
+    }
+
+    private bool? TypeNodeNeedsNamespaceModuleType(Node typeNode, HashSet<Symbol> seen)
+    {
+        switch (typeNode.Kind)
+        {
+            case Kind.FunctionType:
+            case Kind.ConstructorType:
+                return true;
+            case Kind.ParenthesizedType:
+                return ((ParenthesizedTypeNode)typeNode).Type is { } inner
+                    ? TypeNodeNeedsNamespaceModuleType(inner, seen)
+                    : false;
+            case Kind.TypeLiteral:
+                return TypeMembersNeedNamespaceModuleType(((TypeLiteralNode)typeNode).Members);
+            case Kind.UnionType:
+            case Kind.IntersectionType:
+                if (((IUnionOrIntersectionTypeNodeBase)typeNode) is not { Types.Nodes: { } types })
+                {
+                    return false;
+                }
+
+                foreach (Node constituent in types)
+                {
+                    if (TypeNodeNeedsNamespaceModuleType(constituent, seen) == true)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case Kind.TypeReference:
+            {
+                Node? typeName = ((TypeReferenceNode)typeNode).TypeName;
+                if (typeName is null)
+                {
+                    return false;
+                }
+
+                Symbol? referenced = ResolveAliasEntityName(
+                    typeName,
+                    SymbolFlags.Type,
+                    ignoreErrors: true,
+                    dontResolveAlias: false,
+                    location: null);
+                if (referenced is null || ReferenceEquals(referenced, AliasUnknownSymbol))
+                {
+                    return false;
+                }
+
+                return DeclaredSymbolNeedsNamespaceModuleType(referenced, seen);
+            }
+            case Kind.TypeQuery:
+            {
+                Node? exprName = ((TypeQueryNode)typeNode).ExprName;
+                if (exprName is null)
+                {
+                    return false;
+                }
+
+                Symbol? referenced = ResolveAliasEntityName(
+                    exprName,
+                    SymbolFlags.Value,
+                    ignoreErrors: true,
+                    dontResolveAlias: false,
+                    location: null);
+                if (referenced is null || ReferenceEquals(referenced, AliasUnknownSymbol))
+                {
+                    return false;
+                }
+
+                return ValueSymbolNeedsNamespaceModuleType(referenced, seen);
+            }
+            default:
+                if (typeNode.Kind is Kind.AnyKeyword or Kind.UnknownKeyword or Kind.NeverKeyword or
+                    Kind.VoidKeyword or Kind.UndefinedKeyword or Kind.NullKeyword or Kind.BooleanKeyword or
+                    Kind.StringKeyword or Kind.NumberKeyword or Kind.BigIntKeyword or Kind.SymbolKeyword or
+                    Kind.ObjectKeyword or Kind.LiteralType)
+                {
+                    return false;
+                }
+
+                return null;
+        }
+    }
+
+    private bool? DeclaredSymbolNeedsNamespaceModuleType(Symbol symbol, HashSet<Symbol> seen)
+    {
+        if (!seen.Add(symbol))
+        {
+            return false;
+        }
+
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null || declarations.Length == 0)
+        {
+            return null;
+        }
+
+        bool? result = false;
+        foreach (Node declaration in declarations)
+        {
+            switch (declaration.Kind)
+            {
+                case Kind.InterfaceDeclaration:
+                {
+                    var interfaceDeclaration = (InterfaceDeclaration)declaration;
+                    if (TypeMembersNeedNamespaceModuleType(interfaceDeclaration.Members) == true)
+                    {
+                        return true;
+                    }
+
+                    if (interfaceDeclaration.HeritageClauses is not null)
+                    {
+                        result = null;
+                    }
+
+                    break;
+                }
+                case Kind.TypeAliasDeclaration:
+                {
+                    var typeAlias = (TypeAliasDeclaration)declaration;
+                    bool? aliasResult = typeAlias.Type is { } aliasType
+                        ? TypeNodeNeedsNamespaceModuleType(aliasType, seen)
+                        : false;
+                    if (aliasResult == true)
+                    {
+                        return true;
+                    }
+
+                    if (aliasResult is null)
+                    {
+                        result = null;
+                    }
+
+                    break;
+                }
+                case Kind.ClassDeclaration:
+                {
+                    var classDeclaration = (ClassDeclaration)declaration;
+                    if (TypeMembersNeedNamespaceModuleType(classDeclaration.Members) == true)
+                    {
+                        return true;
+                    }
+
+                    if (classDeclaration.HeritageClauses is not null)
+                    {
+                        result = null;
+                    }
+
+                    break;
+                }
+                default:
+                    result = null;
+                    break;
+            }
+        }
+
+        return result;
+    }
+
+    private static bool? TypeMembersNeedNamespaceModuleType(NodeList? members)
+    {
+        if (members?.Nodes is not { } memberNodes)
+        {
+            return false;
+        }
+
+        foreach (Node member in memberNodes)
+        {
+            if (member.Kind is Kind.CallSignature or Kind.ConstructSignature)
+            {
+                return true;
+            }
+
+            if (member.Kind is Kind.PropertySignature or Kind.MethodSignature or
+                Kind.PropertyDeclaration or Kind.MethodDeclaration or Kind.GetAccessor or
+                Kind.SetAccessor or Kind.PropertyAssignment or Kind.ShorthandPropertyAssignment)
+            {
+                Node? name = NodeAccessors.Name(member);
+                if (name is not null &&
+                    NodeAccessors.Text(name) == AstApi.InternalSymbolNameDefault)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private SymbolTable? GetExportsOfSymbolInternal(Symbol symbol)
@@ -1255,13 +1573,39 @@ internal partial class Checker
             return symbols;
         }
 
-        if (moduleSymbol.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is not null)
+        Symbol? originalModule = null;
+        if (moduleSymbol.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is not null &&
+            ResolveSymbolEx(
+                moduleSymbol.Exports()!.Get(AstApi.InternalSymbolNameExportEquals),
+                dontResolveAlias: false) is not null)
         {
-            throw new NotSupportedException(
-                "export= module export tables are outside the Checker/AliasResolution slice.");
+            originalModule = moduleSymbol;
         }
 
-        SymbolTable exports = Visit(moduleSymbol, exportStar: null, isTypeOnly: false);
+        Symbol resolvedModuleSymbol = ResolveExternalModuleSymbol(moduleSymbol, dontResolveAlias: false)
+            ?? moduleSymbol;
+        SymbolTable exports = Visit(resolvedModuleSymbol, exportStar: null, isTypeOnly: false);
+        if (originalModule is not null && (originalModule.Exports()?.Len() ?? 0) > 1)
+        {
+            foreach ((_, Symbol? symbol) in originalModule.Exports()!.All())
+            {
+                if (symbol is null ||
+                    symbol.Name() == AstApi.InternalSymbolNameExportEquals ||
+                    symbol.Name() == AstApi.InternalSymbolNameExportStar)
+                {
+                    continue;
+                }
+
+                SymbolFlags flags = GetSymbolFlagsForAliasResolution(symbol);
+                if ((flags & (SymbolFlags.Type | SymbolFlags.Namespace)) != 0 &&
+                    (flags & SymbolFlags.Value) == 0 &&
+                    exports.Get(symbol.Name()) is null)
+                {
+                    exports.Set(symbol.Name(), symbol);
+                }
+            }
+        }
+
         if (typeOnlyExportStarMap is not null)
         {
             foreach (string name in nonTypeOnlyNames)
@@ -1328,7 +1672,6 @@ internal partial class Checker
         bool dontResolveAlias,
         Node? location)
     {
-        _ = ignoreErrors;
         if (name.Pos() == name.End())
         {
             return null;
@@ -1338,33 +1681,108 @@ internal partial class Checker
         switch (name.Kind)
         {
             case Kind.Identifier:
-                symbol = ResolveAliasTopLevelName(location ?? name, NodeAccessors.Text(name), meaning);
+            {
+                Message? message = null;
+                if (!ignoreErrors)
+                {
+                    if (meaning == SymbolFlags.Namespace ||
+                        (name.Flags & NodeFlags.Synthesized) != 0)
+                    {
+                        message = DiagnosticMessages.CannotFindNamespace0;
+                    }
+                    else
+                    {
+                        message = GetCannotFindNameDiagnosticForName(name);
+                    }
+                }
+
+                Node resolveLocation = location ?? name;
+                if (meaning == SymbolFlags.Namespace)
+                {
+                    symbol = GetMergedSymbol(ResolveName(
+                        resolveLocation,
+                        NodeAccessors.Text(name),
+                        meaning,
+                        nameNotFoundMessage: null,
+                        isUse: true,
+                        excludeGlobals: false));
+                    if (symbol is null)
+                    {
+                        Symbol? alias = GetMergedSymbol(ResolveName(
+                            resolveLocation,
+                            NodeAccessors.Text(name),
+                            SymbolFlags.Alias,
+                            nameNotFoundMessage: null,
+                            isUse: true,
+                            excludeGlobals: false));
+                        if (alias is not null &&
+                            alias.Name() == AstApi.InternalSymbolNameExportEquals)
+                        {
+                            symbol = alias.Parent();
+                        }
+                    }
+
+                    if (symbol is null && message is not null)
+                    {
+                        _ = ResolveName(
+                            resolveLocation,
+                            NodeAccessors.Text(name),
+                            meaning,
+                            message,
+                            isUse: true,
+                            excludeGlobals: false);
+                    }
+                }
+                else
+                {
+                    symbol = GetMergedSymbol(ResolveName(
+                        resolveLocation,
+                        NodeAccessors.Text(name),
+                        meaning,
+                        message,
+                        isUse: true,
+                        excludeGlobals: false));
+                }
+
                 break;
+            }
             case Kind.QualifiedName:
                 var qualified = (QualifiedName)name;
                 symbol = ResolveAliasQualifiedName(
+                    name,
                     qualified.Left!,
                     qualified.Right!,
                     meaning,
-                    ignoreErrors: true,
+                    ignoreErrors,
                     location);
                 break;
             case Kind.PropertyAccessExpression:
                 var access = (PropertyAccessExpression)name;
                 symbol = ResolveAliasQualifiedName(
+                    name,
                     access.Expression!,
                     access.Name!,
                     meaning,
-                    ignoreErrors: true,
+                    ignoreErrors,
                     location);
                 break;
             default:
-                return null;
+                throw new InvalidOperationException("Unknown entity name kind");
         }
 
         if (symbol is not null && !ReferenceEquals(symbol, AliasUnknownSymbol))
         {
-            while ((symbol.Flags() & meaning) == 0 && !dontResolveAlias &&
+            if ((name.Flags & NodeFlags.Synthesized) == 0 && AstApi.IsEntityName(name) &&
+                ((symbol.Flags() & SymbolFlags.Alias) != 0 ||
+                 name.Parent?.Kind == Kind.ExportAssignment))
+            {
+                MarkSymbolOfAliasDeclarationIfTypeOnly(
+                    GetAliasDeclarationFromName(name),
+                    exportStarDeclaration: null);
+            }
+
+            while ((symbol.Flags() & meaning) == 0 &&
+                   !dontResolveAlias &&
                    (symbol.Flags() & SymbolFlags.Alias) != 0)
             {
                 symbol = ResolveAliasCore(symbol);
@@ -1375,6 +1793,7 @@ internal partial class Checker
     }
 
     private Symbol? ResolveAliasQualifiedName(
+        Node name,
         Node left,
         Node right,
         SymbolFlags meaning,
@@ -1384,7 +1803,7 @@ internal partial class Checker
         Symbol? @namespace = ResolveAliasEntityName(
             left,
             SymbolFlags.Namespace,
-            ignoreErrors: ignoreErrors,
+            ignoreErrors,
             dontResolveAlias: false,
             location);
         if (@namespace is null || right.Pos() == right.End())
@@ -1398,148 +1817,25 @@ internal partial class Checker
         }
 
         string text = NodeAccessors.Text(right);
-        Symbol? symbol = LookupAliasSymbol(GetExportsOfSymbolInternal(@namespace), text, meaning);
+        Symbol? symbol = GetMergedSymbol(
+            GetSymbol(GetExportsOfSymbolInternal(@namespace), text, meaning));
         if (symbol is null && (@namespace.Flags() & SymbolFlags.Alias) != 0)
         {
-            symbol = LookupAliasSymbol(
+            symbol = GetMergedSymbol(GetSymbol(
                 GetExportsOfSymbolInternal(ResolveAliasCore(@namespace)),
                 text,
-                meaning);
+                meaning));
         }
 
         return symbol;
     }
 
-    private Symbol? ResolveAliasTopLevelName(Node location, string name, SymbolFlags meaning)
+    private static bool IsRightSideOfQualifiedNameOrPropertyAccess(Node node)
     {
-        SourceFile? file = AstApi.GetSourceFileOfNode(location);
-        if (file is null)
-        {
-            return null;
-        }
-
-        Binder.Binder.BindSourceFile(file);
-        Symbol? result = LookupAliasSymbol(NodeAccessors.LocalsContainerData(file)?.Locals, name, meaning);
-        if (result is not null)
-        {
-            return result;
-        }
-
-        if (!AstApi.IsExternalOrCommonJSModule(file))
-        {
-            return null;
-        }
-
-        Symbol? moduleSymbol = file.Symbol;
-        SymbolTable? moduleExports = moduleSymbol?.Exports();
-        if (moduleExports is null)
-        {
-            return null;
-        }
-
-        Symbol? defaultSymbol = moduleExports.Get(AstApi.InternalSymbolNameDefault);
-        if (defaultSymbol is not null)
-        {
-            Symbol? localDefault = GetLocalSymbolForExportDefault(defaultSymbol);
-            if (localDefault is not null &&
-                (defaultSymbol.Flags() & meaning) != 0 &&
-                localDefault.Name() == name)
-            {
-                return localDefault;
-            }
-        }
-
-        Symbol? moduleExport = moduleExports.Get(name);
-        if (moduleExport is not null && moduleExport.Flags() == SymbolFlags.Alias &&
-            (HasDeclarationOfKind(moduleExport, Kind.ExportSpecifier) ||
-             HasDeclarationOfKind(moduleExport, Kind.NamespaceExport)))
-        {
-            return null;
-        }
-
-        if (name != AstApi.InternalSymbolNameDefault)
-        {
-            result = LookupAliasSymbol(moduleExports, name, meaning & SymbolFlags.ModuleMember);
-            if (result is not null)
-            {
-                if (file.CommonJSModuleIndicator is not null &&
-                    (result.Flags() & SymbolFlags.Type) == 0)
-                {
-                    return null;
-                }
-
-                return result;
-            }
-        }
-
-        return null;
-    }
-
-    private Symbol? LookupAliasSymbol(
-        SymbolTable? symbols,
-        string name,
-        SymbolFlags meaning)
-    {
-        if (symbols is null || meaning == SymbolFlags.None)
-        {
-            return null;
-        }
-
-        Symbol? symbol = symbols.Get(name);
-        if (symbol is null)
-        {
-            return null;
-        }
-
-        if ((symbol.Flags() & meaning) != 0)
-        {
-            return symbol;
-        }
-
-        if ((symbol.Flags() & SymbolFlags.Alias) != 0 &&
-            (GetSymbolFlagsForAliasResolution(symbol) & meaning) != 0)
-        {
-            return symbol;
-        }
-
-        return null;
-    }
-
-    private static Symbol? GetLocalSymbolForExportDefault(Symbol symbol)
-    {
-        if (symbol.Declarations() is not { } declarations)
-        {
-            return null;
-        }
-
-        foreach (Node declaration in declarations)
-        {
-            Symbol? localSymbol = NodeAccessors.ExportableData(declaration)?.LocalSymbol;
-            if (localSymbol is not null)
-            {
-                return localSymbol;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool HasDeclarationOfKind(Symbol symbol, Kind kind)
-    {
-        if (symbol.Declarations() is not { } declarations)
-        {
-            return false;
-        }
-
-        foreach (Node declaration in declarations)
-        {
-            if (declaration.Kind == kind)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return node.Parent is { } parent &&
+            (parent.Kind == Kind.QualifiedName && ReferenceEquals(((QualifiedName)parent).Right, node) ||
+             parent.Kind == Kind.PropertyAccessExpression &&
+             ReferenceEquals(((PropertyAccessExpression)parent).Name, node));
     }
 
     private static Node? FindDeclarationOfKind(Symbol? symbol, Kind kind)
@@ -1586,10 +1882,8 @@ internal partial class Checker
             symbol = symbol.ExportSymbol()!;
         }
 
-        return GetAliasMergedSymbol(symbol)!;
+        return GetMergedSymbol(symbol)!;
     }
-
-    private static Symbol? GetAliasMergedSymbol(Symbol? symbol) => symbol;
 
     private static Symbol? GetAliasSymbolOfDeclaration(Node node) =>
         NodeAccessors.DeclarationData(node)?.Symbol;
@@ -1691,16 +1985,6 @@ internal partial class Checker
             ?? ModuleKind.None);
         return (int)ModuleKind.Node20 <= moduleKind && moduleKind <= (int)ModuleKind.NodeNext;
     }
-
-    private static Symbol CreateAliasNamedSymbol(SymbolFlags flags, string name)
-    {
-        Symbol symbol = Symbol.NewSymbol();
-        symbol.SetFlags(flags | SymbolFlags.Transient);
-        symbol.SetName(name);
-        return symbol;
-    }
-
-    private static string DescribeAliasSymbol(Symbol symbol) => symbol.Name();
 
     private void ReportAliasFailure(AliasResolutionFailure failure)
     {
