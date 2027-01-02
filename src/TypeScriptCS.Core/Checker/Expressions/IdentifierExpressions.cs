@@ -10,8 +10,8 @@
 // Apache-2.0 modifications: ports source identifier checking over the shared
 // NameResolution, Symbols, Program, Diagnostics, AliasResolution, and Flow state,
 // including real alias type lookup, referenced-alias tracking, and JSDoc deprecation
-// suggestions, closure flow-container extension, and assignment-position scanning.
-// Unported automatic typing and remaining flow boundaries fail explicitly.
+// suggestions, closure flow-container extension, assignment-position scanning, and
+// automatic/evolving-array flow conversion. Remaining flow boundaries fail explicitly.
 
 using System;
 using TypeScriptCS.Ast;
@@ -246,12 +246,28 @@ internal partial class Checker
             flowType = GetFlowTypeOfReferenceEx(node, t, initialType, flowContainer, null);
         }
 
-        if (typeIsAutomatic)
+        if (!IsEvolvingArrayOperationTarget(node) && typeIsAutomatic)
         {
-            throw UnsupportedIdentifierFeature("automatic/evolving array control-flow typing");
-        }
+            if (ReferenceEquals(flowType, AutoType) || ReferenceEquals(flowType, AutoArrayType))
+            {
+                if (NoImplicitAny)
+                {
+                    _ = Error(
+                        AstHelpers.GetNameOfDeclaration(declaration),
+                        DiagnosticMessages.Variable0ImplicitlyHasType1InSomeLocationsWhereItsTypeCannotBeDetermined,
+                        SymbolToString(symbol),
+                        TypeToString(flowType));
+                    _ = Error(
+                        node,
+                        DiagnosticMessages.Variable0ImplicitlyHasAn1Type,
+                        SymbolToString(symbol),
+                        TypeToString(flowType));
+                }
 
-        if (!assumeInitialized &&
+                return ConvertAutoToAnyForFlow(flowType);
+            }
+        }
+        else if (!assumeInitialized &&
             !ContainsUndefinedTypeForIdentifier(t) &&
             ContainsUndefinedTypeForIdentifier(flowType))
         {

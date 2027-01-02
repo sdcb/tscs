@@ -132,6 +132,22 @@ internal partial class Checker
         return resultType;
     }
 
+    /// <summary>Ports upstream <c>convertAutoToAny</c> for flow and identifier results.</summary>
+    private Type ConvertAutoToAnyForFlow(Type type)
+    {
+        if (ReferenceEquals(type, AutoType))
+        {
+            return RequireInitializedType(AnyType, nameof(AnyType));
+        }
+
+        if (ReferenceEquals(type, AutoArrayType))
+        {
+            return RequireInitializedType(AnyArrayType, nameof(AnyArrayType));
+        }
+
+        return type;
+    }
+
     /// <summary>Ports the supported cases of upstream <c>getTypeAtFlowNode</c>.</summary>
     internal FlowType GetTypeAtFlowNode(FlowState state, FlowNode flow)
     {
@@ -268,7 +284,7 @@ internal partial class Checker
                 }
                 else
                 {
-                    flowType = new FlowType(ConvertAutoToAny(state.DeclaredType!), false);
+                    flowType = new FlowType(ConvertAutoToAnyForFlow(state.DeclaredType!), false);
                 }
 
                 if (sharedFlow is not null)
