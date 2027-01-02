@@ -37,15 +37,15 @@ The differential transcript covers:
 - unchecked indexed-access expression-position undefined insertion and its
   identity with persistent `IncludeUndefined` queries.
 
-Three additional assertions confirm that mapped-type `keyof` and
-deprecated-property indexed access fail explicitly instead of returning a
-fabricated type, while expression element access resolves through the shared
-property path.
+Three additional assertions confirm that mapped-type `keyof` uses the unified
+constraint entry and preserves its generic index identity, while expression
+element access resolves through the shared property path and deprecated-property
+indexed access fails explicitly instead of returning a fabricated type.
 
-Mapped-type `keyof`, computed property-name late binding, expression-access
-side effects, reference-marking and flow-sensitive element-access checks, and
-deprecation suggestion chains remain outside this type-level slice and fail
-explicitly instead of returning a substitute type. The existing
+Computed property-name late binding, expression-access side effects,
+reference-marking and flow-sensitive element-access checks, and deprecation
+suggestion chains remain outside this type-level slice and fail explicitly
+instead of returning a substitute type. The existing
 `Checker/TypeNodes` dispatch still owns the top-level switch arms; the two
 entry points in `IndexedAccess` preserve the upstream node resolution and share
 the same `TypeNodeLinks` cache so that dispatch wiring is a direct delegation.

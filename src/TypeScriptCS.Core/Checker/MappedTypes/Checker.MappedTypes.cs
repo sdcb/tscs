@@ -1048,7 +1048,7 @@ internal partial class Checker
                 if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
                 {
                     constraint = declaration.Parent?.Parent?.Kind == Kind.MappedType
-                        ? GetStringNumberSymbolTypeForMappedTypes()
+                        ? GetStringNumberSymbolTypeForIndexedAccess()
                         : RequireInitializedType(UnknownType, nameof(UnknownType));
                 }
             }
@@ -1129,21 +1129,6 @@ internal partial class Checker
         (type.ObjectFlags() & ObjectFlags.Mapped) != 0
             ? GetApparentTypeOfMappedType(type)
             : GetApparentType(type);
-
-    private Type GetStringNumberSymbolTypeForMappedTypes()
-    {
-        if (StringNumberSymbolType is null)
-        {
-            StringNumberSymbolType = GetUnionType(
-            [
-                RequireInitializedType(StringType, nameof(StringType)),
-                RequireInitializedType(NumberType, nameof(NumberType)),
-                RequireInitializedType(ESSymbolType, nameof(ESSymbolType)),
-            ]);
-        }
-
-        return StringNumberSymbolType;
-    }
 
     private Type RemoveMissingOrUndefinedTypeForMappedTypes(Type type)
     {

@@ -10,9 +10,11 @@
 // The shared indexed-access implementation lives in
 // Checker/PropertyAccess/Checker.ElementAccess.cs.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: translates keyof, deferred indexed-access models,
-// cache keys, constraints, and type-node resolution to C#. Shared indexed-access
-// lookup and diagnostics are owned solely by Checker/PropertyAccess.
+// Apache-2.0 modifications: translates keyof, mapped keyof, deferred
+// indexed-access models, cache keys, constraints, and type-node resolution to
+// C#. Shared indexed-access lookup and diagnostics are owned solely by
+// Checker/PropertyAccess; mapped-specific helpers are reused from
+// Checker/MappedTypes.
 
 using System;
 using System.Collections.Generic;
@@ -265,15 +267,11 @@ internal partial class Checker
     private bool ShouldDeferIndexType(Type type, IndexFlags indexFlags)
     {
         if ((type.Flags() & TypeFlags.InstantiableNonPrimitive) != 0 ||
-            IsGenericTupleType(type))
+            IsGenericTupleType(type) ||
+            (IsGenericMappedTypeForIndexedAccess(type) &&
+             GetNameTypeFromMappedType(type) is not null))
         {
             return true;
-        }
-
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
-        {
-            throw new NotSupportedException(
-                "keyof over mapped types requires the mapped-type checker slice.");
         }
 
         if ((type.Flags() & TypeFlags.Union) != 0 &&
@@ -318,13 +316,70 @@ internal partial class Checker
         return indexType;
     }
 
-    /// <summary>Reports the explicit mapped-type boundary for <c>keyof</c>.</summary>
+    /// <summary>Returns mapped keys after applying the constraint, name type, and mapper.</summary>
     private Type GetIndexTypeForMappedType(Type type, IndexFlags indexFlags)
     {
-        _ = type;
-        _ = indexFlags;
-        throw new NotSupportedException(
-            "keyof over mapped types requires constraint, name-type, and mapper support outside this slice.");
+        Type typeParameter = GetTypeParameterFromMappedType(type);
+        Type constraintType = GetConstraintTypeFromMappedType(type);
+        Type? nameType = GetNameTypeFromMappedType(type.AsMappedType().TargetData ?? type);
+        if (nameType is null && (indexFlags & IndexFlags.NoIndexSignatures) == 0)
+        {
+            return constraintType;
+        }
+
+        var keyTypes = new List<Type>();
+        void AddMemberForKeyType(Type keyType)
+        {
+            Type propNameType = keyType;
+            if (nameType is not null)
+            {
+                propNameType = InstantiateMappedSliceType(
+                    nameType,
+                    AppendTypeMapping(type.AsMappedType().Mapper, typeParameter, keyType))!;
+            }
+
+            keyTypes.Add(ReferenceEquals(propNameType, StringType)
+                ? GetStringOrNumberTypeForIndexedAccess()
+                : propNameType);
+        }
+
+        if (IsGenericIndexTypeForIndexedAccess(constraintType))
+        {
+            if (IsMappedTypeWithKeyofConstraintDeclaration(type))
+            {
+                return GetIndexTypeForGenericType(type, indexFlags);
+            }
+
+            ForEachUnionOrSelf(constraintType, AddMemberForKeyType);
+        }
+        else if (IsMappedTypeWithKeyofConstraintDeclaration(type))
+        {
+            Type modifiersType = GetApparentTypeForMappedTypes(GetModifiersTypeFromMappedType(type));
+            ForEachMappedTypePropertyKeyTypeAndIndexSignatureKeyType(
+                modifiersType,
+                TypeFlags.StringOrNumberLiteralOrUnique,
+                stringsOnly: (indexFlags & IndexFlags.StringsOnly) != 0,
+                AddMemberForKeyType);
+        }
+        else
+        {
+            ForEachUnionOrSelf(GetLowerBoundOfKeyType(constraintType), AddMemberForKeyType);
+        }
+
+        Type result = (indexFlags & IndexFlags.NoIndexSignatures) != 0
+            ? FilterType(
+                GetUnionType(keyTypes.ToArray()),
+                static (_, constituent) =>
+                    (constituent.Flags() & (TypeFlags.Any | TypeFlags.String)) == 0)
+            : GetUnionType(keyTypes.ToArray());
+        if ((result.Flags() & TypeFlags.Union) != 0 &&
+            (constraintType.Flags() & TypeFlags.Union) != 0 &&
+            GetTypeListKey(result.Types()) == GetTypeListKey(constraintType.Types()))
+        {
+            return constraintType;
+        }
+
+        return result;
     }
 
     /// <summary>Returns the constraint of a deferred indexed-access type when it is non-circular.</summary>
@@ -425,20 +480,49 @@ internal partial class Checker
     }
 
     /// <summary>Returns whether an index type contains a generic key component.</summary>
-    private bool IsGenericIndexTypeForIndexedAccess(Type type) =>
-        (GetGenericObjectFlags(type) & ObjectFlags.IsGenericIndexType) != 0;
-
-    /// <summary>Reports the explicit mapped-type boundary for generic mapped checks.</summary>
-    private static bool IsGenericMappedTypeForIndexedAccess(Type type)
+    private bool IsGenericIndexTypeForIndexedAccess(Type type)
     {
-        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.UnionOrIntersection) != 0)
         {
-            throw new NotSupportedException(
-                "Generic mapped-type detection requires mapped constraint and name-type resolution.");
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (IsGenericIndexTypeForIndexedAccess(types[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
-        return false;
+        if ((flags & TypeFlags.Substitution) != 0)
+        {
+            SubstitutionType substitution = type.AsSubstitutionType();
+            return (substitution.BaseTypeData is not null &&
+                    IsGenericIndexTypeForIndexedAccess(substitution.BaseTypeData)) ||
+                   (substitution.Constraint is not null &&
+                    IsGenericIndexTypeForIndexedAccess(substitution.Constraint));
+        }
+
+        if ((flags & (TypeFlags.InstantiableNonPrimitive | TypeFlags.Index)) != 0)
+        {
+            return true;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
+        {
+            return IsGenericMappedTypeFromMappedTypes(type);
+        }
+
+        return (GetGenericObjectFlags(type) & ObjectFlags.IsGenericIndexType) != 0;
     }
+
+    /// <summary>Returns whether a mapped type remains generic after key substitution.</summary>
+    private bool IsGenericMappedTypeForIndexedAccess(Type type) =>
+        (type.ObjectFlags() & ObjectFlags.Mapped) != 0 &&
+        IsGenericMappedTypeFromMappedTypes(type);
 
     /// <summary>Returns whether a union or intersection can reduce after instantiation.</summary>
     private bool IsGenericReducibleType(Type type)

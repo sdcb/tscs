@@ -437,14 +437,23 @@ internal static class Program
 
     private static int VerifyUnsupportedBoundaries()
     {
-        var checker = new Checker { StrictNullChecks = true };
-        checker.InitializePrimitiveTypes();
-        checker.EnsureEmptyTypeLiteralType();
-        checker.InitializeIndexedAccessTypes();
-        CheckerType mapped = checker.NewObjectType(ObjectFlags.Mapped, null);
-        RequireThrows<NotSupportedException>(
-            () => _ = checker.GetIndexType(mapped),
-            "Mapped-type keyof did not fail explicitly.");
+        SourceFile mappedFile = ParseAndBindSource(
+            "type Source = { a: string; b: number }; type Keys<T> = { [K in keyof T]: K };");
+        Checker mappedChecker = CreateChecker(
+            mappedFile,
+            strictNullChecks: true,
+            exactOptionalPropertyTypes: false,
+            out _);
+        Node mappedNode = FindFirstNode(mappedFile.AsNode(), Kind.MappedType);
+        CheckerType mapped = mappedChecker.GetTypeFromMappedTypeNode(mappedNode);
+        CheckerType mappedConstraint = mappedChecker.GetConstraintTypeFromMappedType(mapped);
+        CheckerType mappedKeyOf = mappedChecker.GetIndexType(mapped);
+        Require(
+            ReferenceEquals(mappedKeyOf, mappedConstraint),
+            "Mapped-type keyof did not reuse the unified mapped constraint path.");
+        Require(
+            mappedKeyOf.Kind() == TypeKind.Index,
+            "Mapped-type keyof did not preserve the generic keyof index type.");
 
         SourceFile expressionFile = ParseAndBindSource("declare const box: { a: string }; box[\"a\"];");
         Checker expressionChecker = CreateChecker(
