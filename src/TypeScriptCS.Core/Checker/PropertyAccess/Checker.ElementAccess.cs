@@ -5,15 +5,16 @@
 // hasNumericPropertyNames, checkIndexedAccessIndexType, getConstituentProperty,
 // getIndexedAccessType, getIndexedAccessTypeEx, getIndexedAccessTypeOrUndefined,
 // getPropertyTypeForIndexType, getPropertyNameFromIndex, shouldDeferIndexedAccessType,
-// isStringIndexSignatureOnlyType, errorIfWritingToReadonlyIndex) and utilities.go
-// (isTypeUsableAsPropertyName). getPropertyNameFromType is reused from the shared
-// Checker/ObjectLiterals implementation, and getIndexedAccessTypeOrUndefined is
-// reused from the shared Checker/ArrayLiterals implementation.
+// isStringIndexSignatureOnlyType, indexTypeLessThan, isJSLiteralType,
+// errorIfWritingToReadonlyIndex) and utilities.go (isTypeUsableAsPropertyName).
+// getPropertyNameFromType is reused from Checker/ObjectLiterals, and keyof /
+// deferred-type cache models are reused from Checker/IndexedAccess.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports literal-key and basic index-signature element access
-// to TypeScriptCS, preserving Go lookup order, access flags, readonly diagnostics,
-// optional-chain propagation, UTF-8 spans, and explicit rejection of deferred generic,
-// mapped, tuple, private, and JavaScript-only branches.
+// Apache-2.0 modifications: owns the single shared indexed-access implementation
+// used by Checker/PropertyAccess, Checker/ArrayLiterals, and Checker/IndexedAccess.
+// Preserves Go lookup order, access flags, deferred generic cache identity, tuple and
+// array handling, readonly diagnostics, optional-chain propagation, UTF-8 spans, and
+// explicit unsupported boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -199,8 +200,55 @@ internal partial class Checker
             return type;
         }
 
-        _ = accessNode;
-        throw UnsupportedElementAccessFeature("deferred indexed-access key validation");
+        ArgumentNullException.ThrowIfNull(accessNode);
+        IndexedAccessType data = type.AsIndexedAccessType();
+        Type objectType = RequireInitializedType(data.ObjectTypeData, nameof(IndexedAccessType.ObjectTypeData));
+        Type indexType = RequireInitializedType(data.IndexTypeData, nameof(IndexedAccessType.IndexTypeData));
+        bool hasNumberIndexInfo = GetIndexInfoOfType(
+            objectType,
+            RequireInitializedType(NumberType, nameof(NumberType))) is not null;
+        Type keyType = GetIndexTypeEx(objectType, IndexFlags.None);
+        if (EveryType(indexType, current =>
+                IsTypeAssignableTo(current, keyType) ||
+                (hasNumberIndexInfo && IsApplicableIndexType(
+                    current,
+                    RequireInitializedType(NumberType, nameof(NumberType))))))
+        {
+            if (AstTools.IsElementAccessExpression(accessNode) &&
+                AstTools.IsAssignmentTarget(accessNode) &&
+                (objectType.ObjectFlags() & ObjectFlags.Mapped) != 0)
+            {
+                throw UnsupportedElementAccessFeature("readonly mapped-type assignment checks");
+            }
+
+            return type;
+        }
+
+        if (IsGenericObjectType(objectType))
+        {
+            string propertyName = GetPropertyNameFromIndex(indexType, accessNode);
+            if (propertyName != AstTools.InternalSymbolNameMissing)
+            {
+                Symbol? property = GetConstituentProperty(objectType, propertyName);
+                if (property is not null &&
+                    (GetDeclarationModifierFlagsFromSymbol(property) &
+                     ModifierFlags.NonPublicAccessibilityModifier) != 0)
+                {
+                    _ = Error(
+                        accessNode,
+                        DiagnosticMessages.PrivateOrProtectedMember0CannotBeAccessedOnATypeParameter,
+                        propertyName);
+                    return ErrorType!;
+                }
+            }
+        }
+
+        _ = Error(
+            accessNode,
+            DiagnosticMessages.Type0CannotBeUsedToIndexType1,
+            TypeToStringForAccess(indexType),
+            TypeToStringForAccess(objectType));
+        return ErrorType!;
     }
 
     /// <summary>Returns the first property with the supplied name across distributed apparent constituents.</summary>
@@ -235,6 +283,138 @@ internal partial class Checker
         return result ?? (accessNode is not null
             ? RequireInitializedType(ErrorType, nameof(ErrorType))
             : RequireInitializedType(UnknownType, nameof(UnknownType)));
+    }
+
+    /// <summary>Builds the upstream cache key for a deferred indexed-access type.</summary>
+    private static CacheHashKey GetIndexedAccessKey(
+        Type objectType,
+        Type indexType,
+        AccessFlags accessFlags,
+        TypeAlias? alias)
+    {
+        var builder = new KeyBuilder();
+        builder.WriteType(objectType);
+        builder.WriteType(indexType);
+        builder.WriteUInt32((uint)accessFlags);
+        builder.WriteAlias(alias);
+        return builder.Hash();
+    }
+
+    /// <summary>Ports <c>getIndexedAccessTypeOrUndefined</c> with deferred interning and array/tuple support.</summary>
+    internal Type? GetIndexedAccessTypeOrUndefined(
+        Type objectType,
+        Type indexType,
+        AccessFlags accessFlags,
+        Node? accessNode,
+        TypeAlias? alias)
+    {
+        if (ReferenceEquals(objectType, WildcardType) || ReferenceEquals(indexType, WildcardType))
+        {
+            return WildcardType;
+        }
+
+        objectType = GetReducedType(objectType);
+        if (IsStringIndexSignatureOnlyType(objectType) &&
+            (indexType.Flags() & TypeFlags.Nullable) == 0 &&
+            IsTypeAssignableToKind(indexType, TypeFlags.String | TypeFlags.Number))
+        {
+            indexType = RequireInitializedType(StringType, nameof(StringType));
+        }
+
+        if (CompilerOptions?.NoUncheckedIndexedAccess == Tristate.TSTrue &&
+            (accessFlags & AccessFlags.ExpressionPosition) != 0)
+        {
+            accessFlags |= AccessFlags.IncludeUndefined;
+        }
+
+        if (ShouldDeferIndexedAccessType(objectType, indexType, accessNode))
+        {
+            if ((objectType.Flags() & TypeFlags.AnyOrUnknown) != 0)
+            {
+                return objectType;
+            }
+
+            AccessFlags persistentAccessFlags = accessFlags & AccessFlags.Persistent;
+            CacheHashKey key = GetIndexedAccessKey(
+                objectType,
+                indexType,
+                persistentAccessFlags,
+                alias);
+            _indexedAccessTypes ??= new Dictionary<CacheHashKey, Type>();
+            if (!_indexedAccessTypes.TryGetValue(key, out Type? type))
+            {
+                type = NewIndexedAccessType(objectType, indexType, persistentAccessFlags);
+                type.AliasValue = alias;
+                _indexedAccessTypes[key] = type;
+            }
+
+            return type;
+        }
+
+        if (accessNode is null && (IsArrayType(objectType) || IsTupleType(objectType)))
+        {
+            return GetArrayLiteralElementTypeForIndex(objectType, indexType, accessFlags, accessNode);
+        }
+
+        if (IsTupleType(objectType))
+        {
+            Type? tupleResult = GetArrayLiteralElementTypeForIndex(objectType, indexType, accessFlags, accessNode);
+            if (tupleResult is not null)
+            {
+                return tupleResult;
+            }
+        }
+
+        Type apparentObjectType = GetReducedApparentType(objectType);
+        if ((indexType.Flags() & TypeFlags.Union) != 0 &&
+            (indexType.Flags() & TypeFlags.Boolean) == 0)
+        {
+            var propTypes = new List<Type>();
+            bool wasMissingProp = false;
+            Type[] constituents = indexType.Types() ?? [];
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                Type? propType = GetPropertyTypeForIndexType(
+                    objectType,
+                    apparentObjectType,
+                    constituents[index],
+                    indexType,
+                    accessNode,
+                    accessFlags | (wasMissingProp ? AccessFlags.SuppressNoImplicitAnyError : AccessFlags.None));
+                if (propType is not null)
+                {
+                    propTypes.Add(propType);
+                }
+                else if (accessNode is null)
+                {
+                    return null;
+                }
+                else
+                {
+                    wasMissingProp = true;
+                }
+            }
+
+            if (wasMissingProp)
+            {
+                return null;
+            }
+
+            if ((accessFlags & AccessFlags.Writing) != 0)
+            {
+                return GetIntersectionTypeEx(propTypes.ToArray(), IntersectionFlags.None, alias);
+            }
+
+            return GetUnionTypeEx(propTypes.ToArray(), UnionReduction.Literal, alias, origin: null);
+        }
+
+        return GetPropertyTypeForIndexType(
+            objectType,
+            apparentObjectType,
+            indexType,
+            indexType,
+            accessNode,
+            accessFlags | AccessFlags.CacheSymbol | AccessFlags.ReportDeprecated);
     }
 
     /// <summary>Ports <c>getPropertyTypeForIndexType</c> for literal keys and index signatures.</summary>
@@ -433,18 +613,9 @@ internal partial class Checker
                 ErrorIfWritingToReadonlyIndex(indexInfo, objectType, accessExpression);
                 Type indexValueType = indexInfo.ValueTypeData
                     ?? throw new InvalidOperationException("Index signature has no value type.");
-                if ((accessFlags & AccessFlags.IncludeUndefined) != 0)
+                if ((accessFlags & AccessFlags.IncludeUndefined) != 0 &&
+                    !IsEnumIndexAccessExempt(objectType, indexType))
                 {
-                    Symbol? objectSymbol = objectType.SymbolValue;
-                    if (objectSymbol is not null &&
-                        (objectSymbol.Flags() & (SymbolFlags.RegularEnum | SymbolFlags.ConstEnum)) != 0 &&
-                        indexType.SymbolValue is { } indexSymbol &&
-                        (indexType.Flags() & TypeFlags.EnumLiteral) != 0 &&
-                        ReferenceEquals(indexSymbol.Parent(), objectSymbol))
-                    {
-                        throw UnsupportedElementAccessFeature("enum self-indexed access");
-                    }
-
                     return GetUnionType([
                         indexValueType,
                         RequireInitializedType(MissingType, nameof(MissingType)),
@@ -461,7 +632,7 @@ internal partial class Checker
 
             if (IsJSLiteralType(objectType))
             {
-                throw UnsupportedElementAccessFeature("JavaScript literal indexed-access typing");
+                return RequireInitializedType(AnyType, nameof(AnyType));
             }
 
             if (accessExpression is not null && !IsConstEnumObjectType(objectType))
@@ -598,7 +769,7 @@ internal partial class Checker
 
         if (IsJSLiteralType(objectType))
         {
-            throw UnsupportedElementAccessFeature("JavaScript literal indexed-access fallback");
+            return RequireInitializedType(AnyType, nameof(AnyType));
         }
 
         if (accessNode is not null)
@@ -660,7 +831,7 @@ internal partial class Checker
     {
         if ((type.Flags() & TypeFlags.Object) != 0 &&
             (type.ObjectFlags() & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) == 0 &&
-            !IsGenericMappedType(type) &&
+            !IsGenericMappedTypeForIndexedAccess(type) &&
             GetPropertyCountOfType(type) == 0 &&
             (GetIndexInfosOfType(type)?.Length ?? 0) == 1 &&
             GetIndexInfoOfType(type, RequireInitializedType(StringType, nameof(StringType))) is not null)
@@ -687,7 +858,7 @@ internal partial class Checker
 
     private bool ShouldDeferIndexedAccessType(Type objectType, Type indexType, Node? accessNode)
     {
-        if (IsGenericIndexType(indexType))
+        if (IsGenericIndexTypeForIndexedAccess(indexType))
         {
             return true;
         }
@@ -698,48 +869,44 @@ internal partial class Checker
                    !IndexTypeLessThan(indexType, GetTotalFixedElementCount(objectType.TargetTupleType()!));
         }
 
-        if (IsGenericObjectType(objectType) &&
-            !(IsTupleType(objectType) &&
-              IndexTypeLessThan(indexType, GetTotalFixedElementCount(objectType.TargetTupleType()!))))
-        {
-            return true;
-        }
-
-        if (MaybeTypeOfKind(objectType, TypeFlags.Instantiable))
-        {
-            throw UnsupportedElementAccessFeature("generic reducible indexed-access deferral");
-        }
-
-        return false;
+        return (IsGenericObjectType(objectType) &&
+                !(IsTupleType(objectType) &&
+                  IndexTypeLessThan(indexType, GetTotalFixedElementCount(objectType.TargetTupleType()!)))) ||
+               IsGenericReducibleType(objectType);
     }
 
     private static bool IndexTypeLessThan(Type indexType, int limit)
     {
-        Type[] types = (indexType.Flags() & TypeFlags.UnionOrIntersection) != 0
-            ? indexType.Types() ?? []
-            : [indexType];
-        for (int typeIndex = 0; typeIndex < types.Length; typeIndex++)
+        static bool LessThan(Type type, int fixedLimit)
         {
-            Type type = types[typeIndex];
-            if ((type.Flags() & TypeFlags.StringOrNumberLiteral) == 0)
+            if ((type.Flags() & TypeFlags.Union) != 0)
             {
-                return false;
+                Type[] types = type.Types() ?? [];
+                for (int index = 0; index < types.Length; index++)
+                {
+                    if (!LessThan(types[index], fixedLimit))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
 
-            string propertyName = GetPropertyNameFromType(type);
-            if (!JsNumber.IsNumericLiteralName(propertyName))
+            if ((type.Flags() & TypeFlags.StringOrNumberLiteral) != 0)
             {
-                return false;
+                string propertyName = GetPropertyNameFromType(type);
+                if (JsNumber.IsNumericLiteralName(propertyName))
+                {
+                    double index = JsNumber.FromString(propertyName).Value;
+                    return index >= 0 && index < fixedLimit;
+                }
             }
 
-            Number number = Number.FromString(propertyName);
-            if (!(number.Value >= 0 && number.Value < limit))
-            {
-                return false;
-            }
+            return false;
         }
 
-        return true;
+        return LessThan(indexType, limit);
     }
 
     private string GetSuggestionForNonexistentProperty(string name, Type containingType)
@@ -751,25 +918,43 @@ internal partial class Checker
         return symbol?.Name() ?? string.Empty;
     }
 
-    private static bool IsJSLiteralType(Type type)
+    private bool IsJSLiteralType(Type type)
     {
-        if ((type.Flags() & TypeFlags.Object) != 0)
+        if (NoImplicitAny)
         {
-            return (type.ObjectFlags() & ObjectFlags.JSLiteral) != 0;
+            return false;
         }
 
-        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
+        if ((type.ObjectFlags() & ObjectFlags.JSLiteral) != 0)
+        {
+            return true;
+        }
+
+        if ((type.Flags() & TypeFlags.Union) != 0)
+        {
+            return EveryType(type, IsJSLiteralType);
+        }
+
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
         {
             Type[] types = type.Types() ?? [];
             for (int index = 0; index < types.Length; index++)
             {
-                if (!IsJSLiteralType(types[index]))
+                if (IsJSLiteralType(types[index]))
                 {
-                    return false;
+                    return true;
                 }
             }
 
-            return true;
+            return false;
+        }
+
+        if ((type.Flags() & TypeFlags.Instantiable) != 0)
+        {
+            Type? constraint = GetResolvedBaseConstraint(type, null);
+            return constraint is not null &&
+                   !ReferenceEquals(constraint, type) &&
+                   IsJSLiteralType(constraint);
         }
 
         return false;
@@ -805,6 +990,247 @@ internal partial class Checker
                 ?? throw new InvalidOperationException("Computed property name has no expression."),
             _ => accessNode,
         };
+    }
+
+    private Type? GetArrayLiteralElementTypeForIndex(
+        Type objectType,
+        Type indexType,
+        AccessFlags accessFlags,
+        Node? accessNode)
+    {
+        if ((indexType.Flags() & TypeFlags.Union) != 0 &&
+            (indexType.Flags() & TypeFlags.Boolean) == 0)
+        {
+            Type[] indexTypes = indexType.Types() ?? [];
+            var propertyTypes = new Type[indexTypes.Length];
+            for (int index = 0; index < indexTypes.Length; index++)
+            {
+                Type? propertyType = GetArrayLiteralElementTypeForIndex(
+                    objectType,
+                    indexTypes[index],
+                    accessFlags,
+                    accessNode);
+                if (propertyType is null)
+                {
+                    return null;
+                }
+
+                propertyTypes[index] = propertyType;
+            }
+
+            return GetUnionTypeEx(propertyTypes, UnionReduction.Literal, alias: null, origin: null);
+        }
+
+        if (IsTupleType(objectType))
+        {
+            TupleType tuple = objectType.TargetTupleType()!;
+            if (TryGetArrayLiteralIndexValue(indexType, out JsNumber? numericIndex))
+            {
+                if (numericIndex is null)
+                {
+                    return null;
+                }
+
+                double value = numericIndex.Value;
+                int tupleIndex = (int)value;
+                Type[] typeArguments = GetTypeArguments(objectType) ?? [];
+                if (value == tupleIndex && tupleIndex >= 0 && tupleIndex < typeArguments.Length)
+                {
+                    if (accessNode is not null &&
+                        tuple.Readonly &&
+                        (AstTools.IsAssignmentTarget(accessNode) || IsDeleteTarget(accessNode)))
+                    {
+                        Node argument = NodeCasts.AsElementAccessExpression(accessNode).ArgumentExpression
+                            ?? throw new InvalidOperationException("Element access expression has no argument.");
+                        _ = Error(
+                            argument,
+                            DiagnosticMessages.CannotAssignTo0BecauseItIsAReadOnlyProperty,
+                            GetArrayLiteralIndexPropertyName(indexType) ?? numericIndex.ToString());
+                        return ErrorType!;
+                    }
+
+                    return typeArguments[tupleIndex];
+                }
+
+                bool isFixedTuple = (tuple.CombinedFlags & ElementFlags.Variable) == 0;
+                if (value < 0)
+                {
+                    if (accessNode is not null && isFixedTuple && (accessFlags & AccessFlags.AllowMissing) == 0)
+                    {
+                        Node indexNode = GetIndexNodeForAccessExpression(accessNode);
+                        _ = Error(indexNode, DiagnosticMessages.ATupleTypeCannotBeIndexedWithANegativeValue);
+                        return UndefinedType;
+                    }
+
+                    return null;
+                }
+
+                if (accessNode is not null && isFixedTuple && (accessFlags & AccessFlags.AllowMissing) == 0)
+                {
+                    Node indexNode = GetIndexNodeForAccessExpression(accessNode);
+                    _ = Error(
+                        indexNode,
+                        DiagnosticMessages.TupleType0OfLength1HasNoElementAtIndex2,
+                        TypeToStringForAccess(objectType),
+                        GetTypeReferenceArity(objectType),
+                        GetArrayLiteralIndexPropertyName(indexType) ?? numericIndex.ToString());
+                }
+
+                if (value == tupleIndex && tupleIndex >= 0)
+                {
+                    return GetTupleElementTypeOutOfStartCount(
+                        objectType,
+                        numericIndex.Value,
+                        (accessFlags & AccessFlags.IncludeUndefined) != 0
+                            ? RequireInitializedType(MissingType, nameof(MissingType))
+                            : null);
+                }
+
+                return null;
+            }
+
+            string? indexPropertyName = GetArrayLiteralIndexPropertyName(indexType);
+            if (indexPropertyName == "length")
+            {
+                Symbol? lengthSymbol = tuple.DeclaredMembers?.Get("length");
+                if (lengthSymbol is not null)
+                {
+                    return GetTypeOfSymbol(lengthSymbol);
+                }
+            }
+
+            if (ReferenceEquals(indexType, NumberType) ||
+                ((indexType.Flags() & TypeFlags.NumberLike) != 0 &&
+                 (indexType.Flags() & TypeFlags.NumberLiteral) == 0))
+            {
+                if (accessNode is not null &&
+                    tuple.Readonly &&
+                    (AstTools.IsAssignmentTarget(accessNode) || IsDeleteTarget(accessNode)))
+                {
+                    _ = Error(
+                        accessNode,
+                        DiagnosticMessages.IndexSignatureInType0OnlyPermitsReading,
+                        TypeToStringForAccess(objectType));
+                    return ErrorType!;
+                }
+
+                Type? elementType = GetElementTypeOfSliceOfTupleType(
+                    objectType,
+                    index: 0,
+                    endSkipCount: 0,
+                    writing: false,
+                    noReductions: false);
+                return elementType is null
+                    ? null
+                    : IncludeUndefinedInIndexedAccess(elementType, accessFlags);
+            }
+        }
+        else if (IsArrayType(objectType))
+        {
+            if (ReferenceEquals(indexType, NumberType) ||
+                (indexType.Flags() & TypeFlags.NumberLike) != 0 ||
+                (TryGetArrayLiteralIndexValue(indexType, out JsNumber? _) &&
+                 (indexType.Flags() & (TypeFlags.NumberLiteral | TypeFlags.StringLiteral)) != 0 &&
+                 GetArrayLiteralIndexPropertyName(indexType) is not null))
+            {
+                Type[] typeArguments = GetTypeArguments(objectType) ?? [];
+                if (typeArguments.Length != 0)
+                {
+                    return IncludeUndefinedInIndexedAccess(typeArguments[0], accessFlags);
+                }
+            }
+        }
+
+        string? propertyName = GetArrayLiteralIndexPropertyName(indexType);
+        if (propertyName is not null)
+        {
+            Symbol? property = GetPropertyOfType(objectType, propertyName);
+            if (property is not null)
+            {
+                return IncludeUndefinedInIndexedAccess(GetTypeOfSymbol(property), accessFlags);
+            }
+        }
+
+        if (IsTupleType(objectType))
+        {
+            return null;
+        }
+
+        IndexInfo? indexInfo = GetApplicableIndexInfo(objectType, indexType);
+        return indexInfo is null
+            ? null
+            : IncludeUndefinedInIndexedAccess(indexInfo.ValueTypeData!, accessFlags);
+    }
+
+    private Type IncludeUndefinedInIndexedAccess(Type type, AccessFlags accessFlags)
+    {
+        if ((accessFlags & AccessFlags.IncludeUndefined) == 0)
+        {
+            return type;
+        }
+
+        return GetUnionTypeEx(
+            [type, RequireInitializedType(MissingType, nameof(MissingType))],
+            UnionReduction.Subtype,
+            alias: null,
+            origin: null);
+    }
+
+    private static bool TryGetArrayLiteralIndexValue(Type indexType, out JsNumber? value)
+    {
+        value = null;
+        if ((indexType.Flags() & TypeFlags.NumberLiteral) != 0 &&
+            indexType.AsLiteralType().ValueData is JsNumber number)
+        {
+            value = number;
+            return true;
+        }
+
+        if ((indexType.Flags() & TypeFlags.StringLiteral) != 0 &&
+            indexType.AsLiteralType().ValueData is string text &&
+            JsNumber.IsNumericLiteralName(text))
+        {
+            value = JsNumber.FromString(text);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? GetArrayLiteralIndexPropertyName(Type indexType)
+    {
+        if ((indexType.Flags() & TypeFlags.StringLiteral) != 0 &&
+            indexType.AsLiteralType().ValueData is string text)
+        {
+            return text;
+        }
+
+        if ((indexType.Flags() & TypeFlags.NumberLiteral) != 0 &&
+            indexType.AsLiteralType().ValueData is JsNumber number)
+        {
+            return number.ToString();
+        }
+
+        return null;
+    }
+
+    /// <summary>Exempts enum-object self-indexing from unchecked indexed-access undefined insertion.</summary>
+    private bool IsEnumIndexAccessExempt(Type objectType, Type indexType)
+    {
+        Symbol? objectSymbol = objectType.SymbolValue;
+        Symbol? indexSymbol = indexType.SymbolValue;
+        return objectSymbol is not null &&
+               (objectSymbol.Flags() & (SymbolFlags.RegularEnum | SymbolFlags.ConstEnum)) != 0 &&
+               indexSymbol is not null &&
+               (indexType.Flags() & TypeFlags.EnumLiteral) != 0 &&
+               ReferenceEquals(GetParentOfSymbolForIndexedAccess(indexSymbol), objectSymbol);
+    }
+
+    /// <summary>Returns the merged late-bound parent symbol used by enum self-index checks.</summary>
+    private Symbol? GetParentOfSymbolForIndexedAccess(Symbol symbol)
+    {
+        Symbol? parent = symbol.Parent();
+        return parent is null ? null : GetMergedSymbol(GetLateBoundSymbol(parent));
     }
 
     private void ErrorIfWritingToReadonlyIndex(IndexInfo? indexInfo, Type objectType, Node? accessExpression)

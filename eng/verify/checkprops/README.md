@@ -16,7 +16,8 @@ string and number index signatures, `noPropertyAccessFromIndexSignature`,
 `noUncheckedIndexedAccess`, named and missing literal element access, invalid
 index keys, UTF-8 byte ranges with CJK and emoji text, and literal-null wrapper
 paths. Five additional checks cover explicit unsupported boundaries, optional
-marker identity, and deferred TS2339 deduplication. Go runs through a temporary
+marker identity, cached deferred generic indexed access, and deferred TS2339
+deduplication. Go runs through a temporary
 overlay of the read-only upstream tree; no upstream file is modified.
 
 Run from the repository root:

@@ -304,9 +304,14 @@ internal static class Program
         }
 
         CheckerType typeParameter = checker.NewTypeParameter(symbol: null);
-        ExpectUnsupported(
-            () => checker.GetIndexedAccessType(leftType, typeParameter),
-            "Generic template placeholders");
+        CheckerType deferredIndex = checker.GetIndexedAccessType(leftType, typeParameter);
+        if ((deferredIndex.Flags() & TypeFlags.IndexedAccess) == 0 ||
+            !ReferenceEquals(deferredIndex.AsIndexedAccessType().ObjectType(), leftType) ||
+            !ReferenceEquals(deferredIndex.AsIndexedAccessType().IndexType(), typeParameter) ||
+            !ReferenceEquals(deferredIndex, checker.GetIndexedAccessType(leftType, typeParameter)))
+        {
+            throw new InvalidDataException("Generic indexed access did not produce the cached deferred type.");
+        }
 
         SourceFile privateFile = ParseAndBind("class C { #x = 1; m() { return this.#x; } }");
         Checker privateChecker = NewChecker(Cfg(), privateFile);

@@ -37,9 +37,10 @@ The differential transcript covers:
 - unchecked indexed-access expression-position undefined insertion and its
   identity with persistent `IncludeUndefined` queries.
 
-Three additional assertions confirm that mapped-type `keyof`, expression
-element access, and deprecated-property indexed access fail explicitly instead
-of returning a fabricated type.
+Three additional assertions confirm that mapped-type `keyof` and
+deprecated-property indexed access fail explicitly instead of returning a
+fabricated type, while expression element access resolves through the shared
+property path.
 
 Mapped-type `keyof`, computed property-name late binding, expression-access
 side effects, reference-marking and flow-sensitive element-access checks, and

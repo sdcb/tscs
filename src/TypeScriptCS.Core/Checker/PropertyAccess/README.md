@@ -16,8 +16,9 @@ The slice provides these entry points, dispatched from `CheckExpressionWorker` i
   `PropagateOptionalTypeMarker`
 - `CheckIndexedAccess`, `CheckElementAccessChain`, and
   `CheckElementAccessExpression`
-- `GetIndexedAccessType` and `GetIndexedAccessTypeEx`, which delegate to the
-  shared `Checker/ArrayLiterals` `GetIndexedAccessTypeOrUndefined`
+- `GetIndexedAccessType`, `GetIndexedAccessTypeEx`, and
+  `GetIndexedAccessTypeOrUndefined`, the single shared Go-faithful implementation
+  reused by `Checker/ArrayLiterals` and `Checker/IndexedAccess`
 
 The supported property path resolves existing and missing named interface and
 resolved object members, optional properties, readonly writes, index-signature
@@ -27,7 +28,8 @@ and strict-null and optional-chain type propagation. The basic element path
 resolves literal string and number keys (reusing `Checker/ObjectLiterals`'
 `GetPropertyNameFromType`), named members, string/number index
 signatures, readonly index writes, boolean/invalid keys, missing-property
-TS2339/TS7053 chains, and optional-chain propagation.
+TS2339/TS7053 chains, optional-chain propagation, deferred generic cache
+identity, tuple/array indexed access, and `keyof`-aligned access flags.
 
 `Checker.AccessNullability.cs` supplies the object nullability facts and
 non-null union filtering needed by this slice while the shared primitive-facts
@@ -50,7 +52,7 @@ already computed a receiver type may still use
 
 Private identifiers, class accessibility analysis, deprecated-member
 suggestions, alias-accessibility tracking, Promise unwrapping diagnostics, DOM
-empty-element suggestions, tuple/generic/mapped deferred indexed-access types,
-JS literal property paths, generic fact filtering, base-class property flow,
-and TypeLiteral annotations in the shared TypeNodes slice fail explicitly with
-`NotSupportedException` instead of returning fabricated results.
+empty-element suggestions, mapped-type indexed-access operations, generic fact
+filtering, base-class property flow, and TypeLiteral annotations in the shared
+TypeNodes slice fail explicitly with `NotSupportedException` instead of
+returning fabricated results.

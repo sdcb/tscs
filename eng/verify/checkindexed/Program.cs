@@ -177,7 +177,7 @@ internal static class Program
                 "differential observations cover indexed-access type nodes, keyof type operators, " +
                 "interface and type-literal properties, optionality, unions/intersections, generic " +
                 "deferral and constraints, index signatures, caching, UTF-8 spans, and diagnostics; " +
-                $"{explicitBoundaryChecks.ToString(CultureInfo.InvariantCulture)} unsupported boundaries fail explicitly.");
+                $"{explicitBoundaryChecks.ToString(CultureInfo.InvariantCulture)} explicit integration and unsupported-boundary checks.");
             return 0;
         }
         catch (Exception exception) when (
@@ -453,19 +453,10 @@ internal static class Program
             exactOptionalPropertyTypes: false,
             out _);
         Node elementAccess = FindFirstNode(expressionFile.AsNode(), Kind.ElementAccessExpression);
-        Node variable = FindFirstNode(expressionFile.AsNode(), Kind.VariableDeclaration);
-        Node boxTypeNode = NodeAccessors.Type(variable)
-            ?? throw new InvalidOperationException("Boundary variable has no type annotation.");
-        CheckerType box = expressionChecker.GetTypeFromTypeNode(boxTypeNode);
-        CheckerType key = expressionChecker.GetStringLiteralType("a");
-        RequireThrows<NotSupportedException>(
-            () => _ = expressionChecker.GetIndexedAccessTypeEx(
-                box,
-                key,
-                AccessFlags.None,
-                elementAccess,
-                null),
-            "Expression indexed access did not fail explicitly.");
+        CheckerType expressionResult = expressionChecker.CheckIndexedAccess(elementAccess, CheckMode.Normal);
+        Require(
+            ReferenceEquals(expressionResult, expressionChecker.StringType),
+            "Expression indexed access did not resolve through the shared property path.");
 
         SourceFile deprecatedFile = ParseAndBindSource(
             "interface DeprecatedShape { /** @deprecated */ a: string; } type X = DeprecatedShape[\"a\"];");

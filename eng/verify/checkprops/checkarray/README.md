@@ -1,8 +1,8 @@
 # CheckPropsCheckArrayVerifier
 
 Apache-2.0 modifications: this verifier checks the single shared
-`GetIndexedAccessTypeOrUndefined` implementation used by both
-`Checker/ArrayLiterals` and `Checker/PropertyAccess`.
+`GetIndexedAccessTypeOrUndefined` implementation used by
+`Checker/ArrayLiterals`, `Checker/PropertyAccess`, and `Checker/IndexedAccess`.
 
 It parses and binds real tuple, union-index, optional-chain, and interface
 index-signature sources, enters element fixtures through `Checker.CheckExpression`

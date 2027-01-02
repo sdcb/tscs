@@ -5,10 +5,11 @@ Source: microsoft/TypeScript v7.1.2, commit
 `.reference/TypeScript/tsc/internal/checker/checker.go`, `types.go`, and
 `utilities.go`. Apache-2.0 modifications for the TypeScriptCS port.
 
-This slice ports the type-level `keyof` and indexed-access operations while
-reusing the production `Ast`, `ObjectTypes`, `Symbols`, `Types`, `TypeNodes`,
-`Relations`, `TypeDisplay`, and `Diagnostics` contracts. It adds no parallel
-type model or property resolver.
+This slice owns the type-level `keyof` operations, deferred indexed-access
+models and constraints, and AST type-node entry points while reusing the
+production `Ast`, `ObjectTypes`, `Symbols`, `Types`, `TypeNodes`, `Relations`,
+`TypeDisplay`, and `Diagnostics` contracts. The shared indexed-access lookup
+and diagnostics are implemented once in `Checker/PropertyAccess`.
 
 `GetIndexType` and `GetIndexTypeEx` collect property names from layout
 properties and index-signature keys into literal unions. Interface and class
@@ -18,16 +19,13 @@ keys union, generic keys use the shared `CachedTypes` index-type slots, and
 `PropertiesTypesKey` caches completed key sets by type ID, include flags, and
 origin inclusion.
 
-`GetIndexedAccessType`, `GetIndexedAccessTypeEx`, and
-`GetIndexedAccessTypeOrUndefined` resolve property access, string and number
-index signatures, union key reads and writes, `includeUndefined`, unchecked
-expression reads, tuple fixed indices, and generic deferral. Deferred types use
-the upstream `getIndexedAccessKey` byte layout and preserve the persistent
-access flags and alias identity. Generic constraints are computed through
-`GetConstraintOfIndexedAccess` and cached in the existing `IndexedAccessType`
-slot. `CheckIndexedAccessIndexType` validates deferred generic keys against
+Deferred indexed-access types share the upstream `getIndexedAccessKey` cache
+layout and preserve persistent access flags and alias identity. Generic
+constraints are computed through `GetConstraintOfIndexedAccess` and cached in
+the existing `IndexedAccessType` slot. Validation of deferred keys against
 `keyof T`, numeric index applicability, and private/protected constituent
-members while reusing the shared relation and diagnostic pipelines.
+members is provided by the single shared implementation in
+`Checker/PropertyAccess`.
 
 `GetTypeFromIndexedAccessTypeNode` and `GetTypeFromKeyOfTypeOperatorNode`
 implement the two upstream AST-node branches and share `TypeNodeLinks` with the
@@ -35,11 +33,12 @@ existing `Checker/TypeNodes` slice. The top-level `GetTypeFromTypeNode` and
 `GetTypeFromTypeOperatorNode` switches remain owned by `Checker/TypeNodes`; the
 dispatch integration is a direct delegation to these entry points.
 
-Mapped-type operations, computed-name late binding, expression element-access
-side effects, flow-sensitive property access, contextual indexed access, and
-deprecated suggestion emission remain explicit `NotSupportedException`
-boundaries. Type-level missing-property, missing-index-signature, and invalid
-index-key diagnostics use the shared diagnostic collection.
+Mapped-type operations, computed-name late binding, contextual indexed access,
+and deprecated suggestion emission remain explicit `NotSupportedException`
+boundaries. Expression element access, reference marking, readonly checks, and
+flow-sensitive indexed access are handled by the shared property-access path.
+Type-level missing-property, missing-index-signature, and invalid index-key
+diagnostics use the shared diagnostic collection.
 
 `InitializeIndexedAccessTypes` creates the shared string-or-number union,
 string-or-number-or-symbol union, and the absent-constraint sentinel. The
