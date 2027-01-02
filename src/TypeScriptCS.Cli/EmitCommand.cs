@@ -2,7 +2,7 @@
 // .reference/TypeScript/tsc/internal/execute/tsc.go and
 // .reference/TypeScript/tsc/internal/execute/tsc/emit.go.
 // Apache-2.0 modifications: fail-closed --emit command over the public
-// in-memory SourceEmitter facade for fixed ESNext JavaScript output.
+// in-memory SourceEmitter facade for fixed ESNext JavaScript and module output.
 
 using System.Text;
 using TypeScriptCS.Public.Emit;
@@ -30,7 +30,7 @@ internal static class EmitCommand
         if (args.Length != 2)
         {
             Console.Error.WriteLine("tscs: --emit expects exactly one input file.");
-            Console.Error.WriteLine("Usage: tscs --emit <file.ts>");
+            Console.Error.WriteLine("Usage: tscs --emit <file.ts|file.mts>");
             return InvalidInvocationExitCode;
         }
 
@@ -49,12 +49,13 @@ internal static class EmitCommand
             return InvalidInvocationExitCode;
         }
 
-        if (!rootedFileName.ExtensionIs(TsPathHelpers.ExtensionTs) ||
+        if ((!rootedFileName.ExtensionIs(TsPathHelpers.ExtensionTs) &&
+             !rootedFileName.ExtensionIs(TsPathHelpers.ExtensionMts)) ||
             TsPathHelpers.IsDeclarationFileName(rootedFileName.AsString()))
         {
             Console.Error.WriteLine($"tscs: unsupported input for --emit: '{inputPath}'.");
             Console.Error.WriteLine(
-                "tscs: --emit accepts only one non-declaration .ts source file with an exact lowercase .ts extension.");
+                "tscs: --emit accepts only one non-declaration .ts or .mts source file with an exact lowercase extension.");
             return InvalidInvocationExitCode;
         }
 

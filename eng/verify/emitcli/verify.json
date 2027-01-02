@@ -7,6 +7,7 @@
     "../go.sum",
     "../cmd/tsc/main.go",
     "../cmd/tsc/sys.go",
+    "binder/binder.go",
     "compiler/emitter.go",
     "compiler/program.go",
     "core/compileroptions.go",
@@ -15,6 +16,10 @@
     "execute/tsc/emit.go",
     "tsoptions/commandlineparser.go",
     "tsoptions/options_generated.go",
+    "transformers/transformer.go",
+    "transformers/tstransforms/importelision.go",
+    "transformers/moduletransforms/impliedmodule.go",
+    "transformers/moduletransforms/esmodule.go",
     "vfs/internal/internal.go"
   ],
   "upstreamDirectories": [

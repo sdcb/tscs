@@ -106,13 +106,22 @@ if ($helpResult.ExitCode -ne 0 -or
     $helpResult.StdOut -notmatch '--scan' -or
     $helpResult.StdOut -notmatch '--parse' -or
     $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.ts>') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.mts>') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('--check <file.ts>') -or
     $helpResult.StdOut -notmatch 'fixed to ESNext' -or
+    $helpResult.StdOut -notmatch 'ESNext modules supported by SourceEmitter are emitted' -or
+    $helpResult.StdOut -notmatch 'Strict semantic check preview:' -or
+    $helpResult.StdOut -notmatch 'noLib, strict, target ES2022, module ESNext' -or
+    $helpResult.StdOut -notmatch 'error TS2322: message' -or
+    $helpResult.StdOut -notmatch 'not a complete compiler or type checker' -or
     $helpResult.StdOut -notmatch 'no files are written' -or
     $helpResult.StdOut -notmatch 'never fall back' -or
     $helpResult.StdOut -notmatch [regex]::Escape('--listFilesOnly -p <config-file>') -or
     $helpResult.StdOut -notmatch 'does not type-check or emit' -or
     $helpResult.StdOut -notmatch '--listFilesOnly source-loading feature is not supported' -or
-    $helpResult.StdOut -notmatch [regex]::Escape('6  --emit input is outside the guarded ESNext emit slice')) {
+    $helpResult.StdOut -notmatch [regex]::Escape('6  --emit input is outside the guarded ESNext emit slice') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('7  --check reported semantic diagnostics') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('8  --check reached an unsupported source or checker slice')) {
     throw "Unexpected --help result (exit $($helpResult.ExitCode))."
 }
 
@@ -145,6 +154,15 @@ try {
     $emitRefusePath = Join-Path $projectDirectory 'emit refuse.ts'
     $emitUnsupportedPath = Join-Path $projectDirectory 'emit unsupported.tsx'
     $emitInvalidUtf8Path = Join-Path $projectDirectory 'emit invalid utf8.ts'
+    $emitMtsPath = Join-Path $projectDirectory 'emit module.mts'
+    $emitModulePath = Join-Path $projectDirectory 'emit module.ts'
+    $checkSuccessPath = Join-Path $projectDirectory 'check success.ts'
+    $checkBomPath = Join-Path $projectDirectory 'check bom.ts'
+    $checkSemanticPath = Join-Path $projectDirectory 'check semantic.ts'
+    $checkSyntaxPath = Join-Path $projectDirectory 'check syntax.ts'
+    $checkPartialPath = Join-Path $projectDirectory 'check partial.ts'
+    $checkUnsupportedPath = Join-Path $projectDirectory 'check unsupported.tsx'
+    $checkInvalidUtf8Path = Join-Path $projectDirectory 'check invalid utf8.ts'
     Write-FixtureFile -Path $scanPath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parsePath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parseErrorPath -Content "const value: = 1;`n"
@@ -156,8 +174,18 @@ try {
     Write-FixtureFile -Path $emitParseErrorPath -Content "const 名称: string = `"值`";`nconst broken: number = ;`nconsole.log(broken);`n"
     Write-FixtureFile -Path $emitRefusePath -Content "enum Color { Red, Blue }`nconst color: Color = Color.Red;`n"
     Write-FixtureFile -Path $emitUnsupportedPath -Content "const view = <div />;`n"
+    Write-FixtureFile -Path $emitMtsPath -Content "const native: number = 1;`n"
+    Write-FixtureFile -Path $emitModulePath -Content "import `"./side-effect`";`nimport type { Foo } from `"./types`";`nexport type { Foo } from `"./types`";`nexport * from `"./all`";`nexport * as grouped from `"./grouped`";`nexport const value: number = 1;`n"
+    Write-FixtureFile -Path $checkSuccessPath -Content "let good: string = `"ok`";`nconst count: number = 42;`n"
+    $checkBomContent = [System.Text.Encoding]::UTF8.GetBytes("let ok: string = `"值`";`n")
+    [System.IO.File]::WriteAllBytes($checkBomPath, [byte[]] (@(0xEF, 0xBB, 0xBF) + $checkBomContent))
+    Write-FixtureFile -Path $checkSemanticPath -Content "let first: string = 42;`nlet second: number = `"wrong`";`n"
+    Write-FixtureFile -Path $checkSyntaxPath -Content "let value: number = ;`n"
+    Write-FixtureFile -Path $checkPartialPath -Content "let bad: number = `"x`";`nfunction f(): void {}`n"
+    Write-FixtureFile -Path $checkUnsupportedPath -Content "const view = <div />;`n"
     $invalidUtf8Content = [byte[]] (@([System.Text.Encoding]::UTF8.GetBytes('const value = "')) + @(0xFF) + [System.Text.Encoding]::UTF8.GetBytes('"' + [char]10))
     [System.IO.File]::WriteAllBytes($emitInvalidUtf8Path, $invalidUtf8Content)
+    [System.IO.File]::WriteAllBytes($checkInvalidUtf8Path, $invalidUtf8Content)
     $scanResult = Invoke-Cli -Arguments @('--scan', $scanPath)
     if ($scanResult.ExitCode -ne 0 -or $scanResult.StdErr.Length -ne 0) {
         throw "--scan with a spaced path failed (exit $($scanResult.ExitCode)): $($scanResult.StdErr)"
@@ -283,6 +311,25 @@ try {
         throw "--emit invalid-UTF-8 path was unexpected (exit $($emitInvalidUtf8Result.ExitCode))."
     }
 
+    $emitMtsResult = Invoke-Cli -Arguments @('--emit', $emitMtsPath)
+    $expectedMtsEmit = 'const native = 1;' + "`n" + 'export {};' + "`n"
+    if ($emitMtsResult.ExitCode -ne 0 -or
+        $emitMtsResult.StdErr.Length -ne 0 -or
+        $emitMtsResult.StdOut -cne $expectedMtsEmit) {
+        throw "--emit .mts result was unexpected (exit $($emitMtsResult.ExitCode)): $($emitMtsResult.StdErr)"
+    }
+
+    $emitModuleResult = Invoke-Cli -Arguments @('--emit', $emitModulePath)
+    $expectedModuleEmit = ('import "./side-effect";' + "`n" +
+        'export * from "./all";' + "`n" +
+        'export * as grouped from "./grouped";' + "`n" +
+        'export const value = 1;' + "`n")
+    if ($emitModuleResult.ExitCode -ne 0 -or
+        $emitModuleResult.StdErr.Length -ne 0 -or
+        $emitModuleResult.StdOut -cne $expectedModuleEmit) {
+        throw "--emit ESNext module result was unexpected (exit $($emitModuleResult.ExitCode)): $($emitModuleResult.StdErr)"
+    }
+
     $missingEmit = Invoke-Cli -Arguments @('--emit', (Join-Path $projectDirectory 'missing emit.ts'))
     if ($missingEmit.ExitCode -ne 1 -or
         $missingEmit.StdOut.Length -ne 0 -or
@@ -299,10 +346,80 @@ try {
         }
     }
 
+    $checkSuccessResult = Invoke-Cli -Arguments @('--check', 'check success.ts') -WorkingDirectory $projectDirectory
+    if ($checkSuccessResult.ExitCode -ne 0 -or
+        $checkSuccessResult.StdOut.Length -ne 0 -or
+        $checkSuccessResult.StdErr.Length -ne 0) {
+        throw "--check strict success path was unexpected (exit $($checkSuccessResult.ExitCode)): $($checkSuccessResult.StdErr)"
+    }
+
+    $checkBomResult = Invoke-Cli -Arguments @('--check', 'check bom.ts') -WorkingDirectory $projectDirectory
+    if ($checkBomResult.ExitCode -ne 0 -or
+        $checkBomResult.StdOut.Length -ne 0 -or
+        $checkBomResult.StdErr.Length -ne 0) {
+        throw "--check UTF-8 BOM path was unexpected (exit $($checkBomResult.ExitCode)): $($checkBomResult.StdErr)"
+    }
+
+    $checkSemanticResult = Invoke-Cli -Arguments @('--check', 'check semantic.ts') -WorkingDirectory $projectDirectory
+    $expectedCheckSemantic = ('check semantic.ts(1,5): error TS2322: Type ''number'' is not assignable to type ''string''.' + "`n" +
+        'check semantic.ts(2,5): error TS2322: Type ''string'' is not assignable to type ''number''.' + "`n")
+    if ($checkSemanticResult.ExitCode -ne 7 -or
+        $checkSemanticResult.StdErr.Length -ne 0 -or
+        $checkSemanticResult.StdOut -cne $expectedCheckSemantic) {
+        throw "--check semantic diagnostics were unexpected (exit $($checkSemanticResult.ExitCode)): $($checkSemanticResult.StdOut) $($checkSemanticResult.StdErr)"
+    }
+
+    $checkSyntaxResult = Invoke-Cli -Arguments @('--check', 'check syntax.ts') -WorkingDirectory $projectDirectory
+    if ($checkSyntaxResult.ExitCode -ne 3 -or
+        $checkSyntaxResult.StdErr.Length -ne 0 -or
+        $checkSyntaxResult.StdOut -notmatch 'check syntax\.ts\(1,21\): error TS1109: Expression expected\.') {
+        throw "--check syntax diagnostic was unexpected (exit $($checkSyntaxResult.ExitCode)): $($checkSyntaxResult.StdOut) $($checkSyntaxResult.StdErr)"
+    }
+
+    $checkPartialResult = Invoke-Cli -Arguments @('--check', 'check partial.ts') -WorkingDirectory $projectDirectory
+    if ($checkPartialResult.ExitCode -ne 8 -or
+        $checkPartialResult.StdErr.Length -ne 0 -or
+        $checkPartialResult.StdOut -notmatch 'error TS2322:' -or
+        $checkPartialResult.StdOut -notmatch '(?m): unsupported: ' -or
+        $checkPartialResult.StdOut -notmatch 'FunctionDeclaration') {
+        throw "--check partial unsupported path was unexpected (exit $($checkPartialResult.ExitCode)): $($checkPartialResult.StdOut) $($checkPartialResult.StdErr)"
+    }
+
+    $checkUnsupportedExtResult = Invoke-Cli -Arguments @('--check', $checkUnsupportedPath)
+    if ($checkUnsupportedExtResult.ExitCode -ne 2 -or
+        $checkUnsupportedExtResult.StdOut.Length -ne 0 -or
+        $checkUnsupportedExtResult.StdErr -notmatch 'unsupported input for --check' -or
+        $checkUnsupportedExtResult.StdErr -notmatch 'non-declaration \.ts') {
+        throw "--check unsupported-extension path was unexpected (exit $($checkUnsupportedExtResult.ExitCode))."
+    }
+
+    $checkInvalidUtf8Result = Invoke-Cli -Arguments @('--check', $checkInvalidUtf8Path)
+    if ($checkInvalidUtf8Result.ExitCode -ne 1 -or
+        $checkInvalidUtf8Result.StdOut.Length -ne 0 -or
+        $checkInvalidUtf8Result.StdErr -notmatch 'not valid UTF-8') {
+        throw "--check invalid-UTF-8 path was unexpected (exit $($checkInvalidUtf8Result.ExitCode))."
+    }
+
+    $missingCheck = Invoke-Cli -Arguments @('--check', (Join-Path $projectDirectory 'missing check.ts'))
+    if ($missingCheck.ExitCode -ne 1 -or
+        $missingCheck.StdOut.Length -ne 0 -or
+        $missingCheck.StdErr -notmatch 'failed to read') {
+        throw "--check missing-file error path was unexpected (exit $($missingCheck.ExitCode))."
+    }
+
+    foreach ($checkArguments in @(@('--check'), @('--check', 'check success.ts', 'extra.ts'), @('--check', '--strict', 'check success.ts'))) {
+        $malformedCheck = Invoke-Cli -Arguments $checkArguments -WorkingDirectory $projectDirectory
+        if ($malformedCheck.ExitCode -ne 2 -or
+            $malformedCheck.StdOut.Length -ne 0 -or
+            $malformedCheck.StdErr -notmatch '--check expects exactly one input file') {
+            throw "Malformed --check invocation was unexpected: $($checkArguments -join ' ')"
+        }
+    }
+
     $projectFilesAfterEmit = @(Get-ChildItem -LiteralPath $projectDirectory -File | Sort-Object Name | ForEach-Object Name)
     if (($projectFilesBeforeEmit -join "`n") -cne ($projectFilesAfterEmit -join "`n") -or
         @(Get-ChildItem -LiteralPath $projectDirectory -Filter '*.js' -File).Count -ne 0) {
-        throw '--emit unexpectedly wrote files to disk.'
+        throw '--emit or --check unexpectedly wrote files to disk.'
     }
 
     $dependencyPath = Join-Path $projectDirectory 'dep.ts'
@@ -410,4 +527,4 @@ finally {
     }
 }
 
-Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, emit, listFilesOnly, UTF-8, no-disk, diagnostics, and fail-closed error paths."
+Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, emit, check, listFilesOnly, UTF-8, no-disk, diagnostics, and fail-closed error paths."

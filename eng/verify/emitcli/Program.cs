@@ -112,15 +112,22 @@ internal static class Program
         [
             $"tscs {ExpectedVersion} (preview)",
             "  tscs --emit <file.ts>",
+            "  tscs --emit <file.mts>",
+            "  tscs --check <file.ts>",
             "JavaScript emit preview:",
             "The target and module kind are fixed to ESNext",
+            "ESNext modules supported by SourceEmitter are emitted",
+            "forced-module .mts output",
             "A leading UTF-8 BOM in the input is accepted and removed.",
             "No type checking, compiler options, or tsconfig discovery are performed,",
-            "and no files are written. The exact lowercase .ts extension is required.",
+            "and no files are written. An exact lowercase .ts or .mts extension is required.",
             "Success writes only JavaScript bytes to stdout.",
             "to stderr, write no JavaScript to stdout, and never fall back.",
-            "  3  parsing or emit diagnostics were reported (--emit writes no JavaScript)",
+            "Strict semantic check preview:",
+            "  3  syntax, parse, or emit diagnostics were reported (--emit writes no JavaScript)",
             "  6  --emit input is outside the guarded ESNext emit slice",
+            "  7  --check reported semantic diagnostics",
+            "  8  --check reached an unsupported source or checker slice",
             "  tscs --listFilesOnly -p <config-file>",
             "  tscs --listFilesOnly [--project <config-file>]",
             "Option names are case-insensitive.",
@@ -220,7 +227,7 @@ internal static class Program
             Check(result.StandardOutput.Length == 0, $"malformed '{label}' wrote stdout");
             Check(result.StandardErrorText.Contains("--emit expects exactly one input file", StringComparison.Ordinal),
                 $"malformed '{label}' missed its usage diagnostic");
-            Check(result.StandardErrorText.Contains("Usage: tscs --emit <file.ts>", StringComparison.Ordinal),
+            Check(result.StandardErrorText.Contains("Usage: tscs --emit <file.ts|file.mts>", StringComparison.Ordinal),
                 $"malformed '{label}' missed its usage line");
             checks++;
         }
@@ -228,12 +235,13 @@ internal static class Program
         (string Name, string Content)[] unsupportedFiles =
         [
             ("view.tsx", "const view = <div />;\n"),
-            ("module.mts", "export const value = 1;\n"),
             ("common.cts", "const value = 1;\n"),
             ("plain.js", "const value = 1;\n"),
             ("data.json", "{ \"value\": 1 }\n"),
             ("ambient.d.ts", "declare const value: number;\n"),
+            ("ambient.d.mts", "declare const value: number;\n"),
             ("upper.TS", "const value: number = 1;\n"),
+            ("upper.MTS", "const value: number = 1;\n"),
             ("no-extension", "const value = 1;\n"),
         ];
         foreach ((string name, string content) in unsupportedFiles)
@@ -306,7 +314,7 @@ internal static class Program
         string root)
     {
         Directory.CreateDirectory(root);
-        var cases = new List<(string Name, byte[] Source)>();
+        var cases = new List<(string Name, string FileName, byte[] Source)>();
 
         const string erasedTypesAndUnicode = """
             type Maybe<T> = T | null;
@@ -320,7 +328,7 @@ internal static class Program
             const 答案: number = (42 as number) satisfies number;
             console.log(greet({ id: 1, name: "你好🌍" }), 答案);
             """;
-        cases.Add(("erased-types-unicode", StrictUtf8.GetBytes(erasedTypesAndUnicode)));
+        cases.Add(("erased-types-unicode", "main.ts", StrictUtf8.GetBytes(erasedTypesAndUnicode)));
 
         const string modernRuntime = """
             interface Boxed<T> { value: T; }
@@ -331,7 +339,7 @@ internal static class Program
             }
             console.log(load({ value: 3 }));
             """;
-        cases.Add(("modern-esnext-runtime", StrictUtf8.GetBytes(modernRuntime)));
+        cases.Add(("modern-esnext-runtime", "main.ts", StrictUtf8.GetBytes(modernRuntime)));
 
         const string comments = """
             /* retained block 注释 */
@@ -343,31 +351,70 @@ internal static class Program
             const 文本: string = "你好🌍"; // trailing 注释
             console.log(文本);
             """;
-        cases.Add(("comments-retained", StrictUtf8.GetBytes(comments)));
+        cases.Add(("comments-retained", "main.ts", StrictUtf8.GetBytes(comments)));
 
         cases.Add((
             "semantic-error-not-checked",
+            "main.ts",
             StrictUtf8.GetBytes("const answer: string = 42;\nconsole.log(answer);\n")));
         cases.Add((
             "type-only-source",
+            "main.ts",
             StrictUtf8.GetBytes("type Only = { value: string };\ninterface Shape { value: string }\n")));
-        cases.Add(("empty-source", []));
+        cases.Add(("empty-source", "main.ts", []));
         cases.Add((
             "simple-export-and-type-export",
+            "main.ts",
             StrictUtf8.GetBytes(
                 "export type Only = { value: string };\nexport const answer: number = 42;\n")));
-        cases.Add(("import-meta", StrictUtf8.GetBytes("const meta = import.meta;\n")));
+        cases.Add(("import-meta", "main.ts", StrictUtf8.GetBytes("const meta = import.meta;\n")));
+
+        const string sideEffectTypeAndStar = """
+            import "./side-effect";
+            import type { Foo } from "./types";
+            export type { Foo } from "./types";
+            export * from "./all";
+            export * as grouped from "./grouped";
+            export const value: number = 1;
+            """;
+        cases.Add(("module-side-effect-type-star", "main.ts", StrictUtf8.GetBytes(sideEffectTypeAndStar)));
+
+        const string typeOnlyModule = """
+            import type { Model } from "./model";
+            import { type Other } from "./other";
+            export type { Model } from "./model";
+            export { type Other } from "./other";
+            export type * from "./star";
+            export type * as Bundle from "./bundle";
+            export interface Shape { readonly label: string; }
+            """;
+        cases.Add(("module-type-only-synthetic-export", "main.ts", StrictUtf8.GetBytes(typeOnlyModule)));
+
+        const string importMetaDynamic = """
+            export const url: string = import.meta.url;
+            export async function load(): Promise<string> {
+              const module = await import("./dynamic");
+              return module.default ?? url;
+            }
+            """;
+        cases.Add(("module-import-meta-dynamic", "main.ts", StrictUtf8.GetBytes(importMetaDynamic)));
+        cases.Add(("module-mts-forced", "main.mts", StrictUtf8.GetBytes("const native: number = 1;\n")));
+        cases.Add((
+            "module-empty-export-order",
+            "main.ts",
+            StrictUtf8.GetBytes("export {};\nconst ordered: number = 1;\n")));
 
         string bomSource = "const 值: number = 1;\nconsole.log(\"你好🌍\", 值);\n";
-        cases.Add(("utf8-bom-input", [.. Utf8Bom, .. StrictUtf8.GetBytes(bomSource)]));
+        cases.Add(("utf8-bom-input", "main.ts", [.. Utf8Bom, .. StrictUtf8.GetBytes(bomSource)]));
         cases.Add((
             "crlf-source",
+            "main.ts",
             StrictUtf8.GetBytes("const value: number = 1;\r\nconsole.log(value);\r\n")));
 
         int totalBytes = 0;
         for (int index = 0; index < cases.Count; index++)
         {
-            (string name, byte[] source) = cases[index];
+            (string name, string fileName, byte[] source) = cases[index];
             string caseRoot = Path.Combine(root, $"{index:D2} {name} 路径");
             string goDirectory = Path.Combine(caseRoot, "go");
             string localDirectory = Path.Combine(caseRoot, "local");
@@ -378,8 +425,8 @@ internal static class Program
                 "{ \"compilerOptions\": { \"target\": \"not-a-target\" }, \"files\": [\"main.ts\"] }\n";
             File.WriteAllBytes(Path.Combine(goDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
             File.WriteAllBytes(Path.Combine(localDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
-            File.WriteAllBytes(Path.Combine(goDirectory, "main.ts"), source);
-            string localSourcePath = Path.Combine(localDirectory, "main.ts");
+            File.WriteAllBytes(Path.Combine(goDirectory, fileName), source);
+            string localSourcePath = Path.Combine(localDirectory, fileName);
             File.WriteAllBytes(localSourcePath, source);
 
             string[] goArguments =
@@ -390,7 +437,7 @@ internal static class Program
                 "--module", "esnext",
                 "--noEmitOnError",
                 "--outDir", "out",
-                "main.ts",
+                fileName,
             ];
             CliResult goResult = await goTsc.RunAsync(goDirectory, goArguments, CliTimeout);
             Check(
@@ -399,12 +446,13 @@ internal static class Program
             Check(goResult.StandardOutput.Length == 0, $"Go ESNext case '{name}' wrote stdout");
             Check(goResult.StandardError.Length == 0, $"Go ESNext case '{name}' wrote stderr");
 
-            string goOutputPath = Path.Combine(goDirectory, "out", "main.js");
-            Check(File.Exists(goOutputPath), $"Go ESNext case '{name}' did not emit out/main.js");
+            string goOutputName = fileName.EndsWith(".mts", StringComparison.Ordinal) ? "main.mjs" : "main.js";
+            string goOutputPath = Path.Combine(goDirectory, "out", goOutputName);
+            Check(File.Exists(goOutputPath), $"Go ESNext case '{name}' did not emit out/{goOutputName}");
             byte[] expected = File.ReadAllBytes(goOutputPath);
 
             string[] before = SnapshotFiles(localDirectory);
-            string localArgument = name == "utf8-bom-input" ? localSourcePath : "main.ts";
+            string localArgument = name == "utf8-bom-input" ? localSourcePath : fileName;
             CliResult local = await tscs.RunAsync(localDirectory, ["--emit", localArgument], CliTimeout);
             Check(local.ExitCode == 0, $"tscs --emit case '{name}' exited with {local.ExitCode}: {local.StandardErrorText}");
             Check(local.StandardError.Length == 0,
@@ -419,6 +467,12 @@ internal static class Program
             {
                 Check(!local.StandardOutput.AsSpan().StartsWith(Utf8Bom),
                     "UTF-8 BOM input unexpectedly produced a BOM-prefixed JavaScript output");
+            }
+
+            if (name == "module-mts-forced")
+            {
+                Check(local.StandardOutputText.Contains("export {};", StringComparison.Ordinal),
+                    ".mts forced-module output did not contain the synthetic export marker");
             }
 
             totalBytes += expected.Length;
