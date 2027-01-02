@@ -1,0 +1,34 @@
+{
+  "assemblyName": "LSPProjectVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "bundled/bundled.go",
+    "bundled/embed.go",
+    "compiler/program.go",
+    "core/core.go",
+    "ls/diagnostics.go",
+    "ls/folding.go",
+    "ls/host.go",
+    "ls/languageservice.go",
+    "ls/lsconv/converters.go",
+    "ls/lsutil/userpreferences.go",
+    "ls/symbols.go",
+    "lsp/lsproto/lsp.go",
+    "lsp/lsproto/lsp_generated.go",
+    "lsp/server.go",
+    "project/session.go",
+    "project/snapshothost.go",
+    "project/snapshot.go",
+    "vfs/osvfs/os.go"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "arguments": [
+    "--report",
+    "{repo}/.scratch/lspproject/strict-progress.json"
+  ],
+  "supportsAot": false
+}
