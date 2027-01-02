@@ -142,6 +142,9 @@ internal static class Program
         }
         """;
 
+    private const string SuggestionClassAccessorSource =
+        "class C { get x(): number { return 1; } }\nlet x: number = 1;";
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -658,6 +661,14 @@ internal static class Program
             },
             [2322]),
         new DifferentialCase(
+            "class-accessor-suggestion-sample",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = SuggestionClassAccessorSource,
+            },
+            []),
+        new DifferentialCase(
             "enum-declarations",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -987,8 +998,8 @@ internal static class Program
             ),
             (
                 "suggestion-class-accessor",
-                "class C { get x(): number { return 1; } }\nlet x: number = 1;",
-                "source checking for class member kind",
+                SuggestionClassAccessorSource,
+                "checkUnusedIdentifiers",
                 null,
                 true
             ),

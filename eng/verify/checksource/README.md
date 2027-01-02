@@ -50,7 +50,11 @@ spelling suggestions, TS2304 unresolved callees, TS2721/TS2722/TS2723 nullable
 callees, and TS18046 unknown callees through the real `checkDeferredNode` path.
 `Checker.GetSuggestionDiagnostics` enters
 the same source-checking path with upstream unused-check behavior; its current
-explicit `checkUnusedIdentifiers` boundary is checked separately. Failure
+explicit `checkUnusedIdentifiers` boundary is checked separately. The preserved
+class-accessor suggestion sample (`class C { get x(): number { return 1; } }`
+followed by `let x: number = 1;`) also runs through the regular `GetDiagnostics`
+differential against Go, while its original `GetSuggestionDiagnostics` call
+asserts the remaining `checkUnusedIdentifiers` boundary on repeated checks. Failure
 isolation checks prove that an unsupported file does not alter diagnostics or
 check state for another file in the same Program.
 
