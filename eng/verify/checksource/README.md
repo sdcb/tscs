@@ -30,9 +30,10 @@ including exported/default/declare function modifiers, overloads, function
 expression/arrow deferred bodies, deferred type-parameter checks, class
 declarations, and enum declarations/members. JSDoc links on classes resolve
 prototype and inherited instance members through the shared class base-type
-path before declaration dispatch. An inherited interface member link remains an
-explicit unsupported boundary with repeated-failure assertions. Exported and
-ambient variable cases cover `export`/`declare` modifiers, ambient initializers,
+path before declaration dispatch. The inherited interface member link resolves
+through the shared interface base-type path and is compared against strict Go
+diagnostics in both check passes. Exported and ambient variable cases cover
+`export`/`declare` modifiers, ambient initializers,
 and the external-module export pass. C#-only checks cover explicit failure
 boundaries, including grammatically valid modifiers whose semantics are not
 ported, repeated failure consistency, and the failure-sink-to-diagnostics
