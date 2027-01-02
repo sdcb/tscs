@@ -48,6 +48,7 @@ type stepInput struct {
 	LanguageKind string               `json:"languageKind"`
 	Text         string               `json:"text"`
 	Changes      []contentChangeInput `json:"changes"`
+	Positions    []positionInput      `json:"positions"`
 }
 
 type scenarioInput struct {
@@ -74,6 +75,7 @@ type initializeOutput struct {
 	WorkspaceDiagnostics   bool   `json:"workspaceDiagnostics"`
 	DocumentSymbolProvider bool   `json:"documentSymbolProvider"`
 	FoldingRangeProvider   bool   `json:"foldingRangeProvider"`
+	SelectionRangeProvider bool   `json:"selectionRangeProvider"`
 	ServerName             string `json:"serverName"`
 	ServerVersion          string `json:"serverVersion"`
 }
@@ -129,6 +131,11 @@ type foldingRangeOutput struct {
 	CollapsedText  *string `json:"collapsedText"`
 }
 
+type selectionRangeOutput struct {
+	Range  rangeInput            `json:"range"`
+	Parent *selectionRangeOutput `json:"parent"`
+}
+
 type stepOutput struct {
 	Kind               string                    `json:"kind"`
 	URI                string                    `json:"uri"`
@@ -137,6 +144,7 @@ type stepOutput struct {
 	DocumentSymbols    []documentSymbolOutput    `json:"documentSymbols"`
 	SymbolInformations []symbolInformationOutput `json:"symbolInformations"`
 	FoldingRanges      []foldingRangeOutput      `json:"foldingRanges"`
+	SelectionRanges    *[]selectionRangeOutput   `json:"selectionRanges"`
 }
 
 type scenarioOutput struct {
@@ -322,6 +330,16 @@ func toFoldingRangeOutputs(ranges []*lsproto.FoldingRange) []foldingRangeOutput 
 	return result
 }
 
+func toSelectionRangeOutput(value *lsproto.SelectionRange) *selectionRangeOutput {
+	if value == nil {
+		return nil
+	}
+	return &selectionRangeOutput{
+		Range:  toRangeInput(value.Range),
+		Parent: toSelectionRangeOutput(value.Parent),
+	}
+}
+
 func runScenario(input scenarioInput) scenarioOutput {
 	initialFiles := make(map[string]any, len(input.InitialDisk))
 	for path, content := range input.InitialDisk {
@@ -380,6 +398,7 @@ func runScenario(input scenarioInput) scenarioOutput {
 		WorkspaceDiagnostics:   diagnosticOptions.WorkspaceDiagnostics,
 		DocumentSymbolProvider: resultCaps.DocumentSymbolProvider != nil && resultCaps.DocumentSymbolProvider.Boolean != nil && *resultCaps.DocumentSymbolProvider.Boolean,
 		FoldingRangeProvider:   resultCaps.FoldingRangeProvider != nil && resultCaps.FoldingRangeProvider.Boolean != nil && *resultCaps.FoldingRangeProvider.Boolean,
+		SelectionRangeProvider: resultCaps.SelectionRangeProvider != nil && resultCaps.SelectionRangeProvider.Boolean != nil && *resultCaps.SelectionRangeProvider.Boolean,
 		ServerName:             initResult.ServerInfo.Name,
 		ServerVersion:          "",
 	}
@@ -478,6 +497,31 @@ func runScenario(input scenarioInput) scenarioOutput {
 			}
 			if response.FoldingRanges != nil {
 				stepResult.FoldingRanges = toFoldingRangeOutputs(*response.FoldingRanges)
+			}
+		case "selection":
+			ls, lsErr := projectSession.GetLanguageService(ctx, uri)
+			if lsErr != nil {
+				panic(lsErr)
+			}
+			positions := make([]lsproto.Position, len(step.Positions))
+			for index, position := range step.Positions {
+				positions[index] = lsproto.Position{Line: position.Line, Character: position.Character}
+			}
+			response, selectionErr := srv.handleSelectionRange(ctx, ls, &lsproto.SelectionRangeParams{
+				TextDocument: lsproto.TextDocumentIdentifier{Uri: uri},
+				Positions:    positions,
+			})
+			if selectionErr != nil {
+				panic(selectionErr)
+			}
+			if response.SelectionRanges != nil {
+				values := make([]selectionRangeOutput, len(*response.SelectionRanges))
+				for index, selectionRange := range *response.SelectionRanges {
+					if selectionRange != nil {
+						values[index] = *toSelectionRangeOutput(selectionRange)
+					}
+				}
+				stepResult.SelectionRanges = &values
 			}
 		default:
 			panic("unknown step kind: " + step.Kind)

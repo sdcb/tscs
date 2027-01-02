@@ -20,6 +20,7 @@
     "ls/diagnostics.go",
     "ls/symbols.go",
     "ls/folding.go",
+    "ls/selectionranges.go",
     "ls/languageservice.go",
     "ls/lsconv/converters.go",
     "ls/lsconv/linemap.go",

@@ -8,6 +8,7 @@
 using TypeScriptCS.Lsp.Folding;
 using TypeScriptCS.Lsp.Navigation;
 using TypeScriptCS.Lsp.Protocol;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Lsp.Session;
 using TypeScriptCS.Lsp.Transport;
 using TypeScriptCS.Vfs;
@@ -29,6 +30,7 @@ internal sealed class LspServer
     private const string MethodDiagnostic = "textDocument/diagnostic";
     private const string MethodDocumentSymbol = "textDocument/documentSymbol";
     private const string MethodFoldingRange = "textDocument/foldingRange";
+    private const string MethodSelectionRange = "textDocument/selectionRange";
 
     private readonly FS _fileSystem;
 
@@ -253,6 +255,8 @@ internal sealed class LspServer
                     ServerResults.SerializeDocumentSymbolResponse(symbols.Result),
                 SessionResult<FoldingRangeResponse> folding =>
                     ServerResults.SerializeFoldingRangeResponse(folding.Result),
+                SessionResult<SelectionRangeResponse> selection =>
+                    ServerResults.SerializeSelectionRangeResponse(selection.Result),
                 _ => JsonValue.Null,
             };
             writeResponse(new ResponseMessage { ID = id, Result = result });
@@ -307,6 +311,7 @@ internal sealed class LspServer
             MethodDiagnostic => new DocumentDiagnosticRequest(ServerParams.ParseDocumentDiagnostic(message.Params)),
             MethodDocumentSymbol => new DocumentSymbolRequest(ServerParams.ParseDocumentSymbol(message.Params)),
             MethodFoldingRange => new FoldingRangeRequest(ServerParams.ParseFoldingRange(message.Params)),
+            MethodSelectionRange => new SelectionRangeRequest(ServerParams.ParseSelectionRange(message.Params)),
             MethodShutdown => ParseShutdownRequest(message.Params),
             MethodExit => ParseExitNotification(message.Params),
             _ => throw new InvalidOperationException("Unknown LSP method: " + message.Method),
@@ -357,6 +362,14 @@ internal sealed class LspServer
                         Result = ServerResults.SerializeFoldingRangeResponse(folding),
                     });
                     break;
+                case SelectionRangeRequest:
+                    SelectionRangeResponse selection = ((SessionResult<SelectionRangeResponse>)response).Result;
+                    writeResponse(new ResponseMessage
+                    {
+                        ID = message.ID,
+                        Result = ServerResults.SerializeSelectionRangeResponse(selection),
+                    });
+                    break;
             }
         }
 
@@ -388,6 +401,7 @@ internal sealed class LspServer
             MethodDiagnostic => new DocumentDiagnosticRequest(ServerParams.ParseDocumentDiagnostic(message.Params)),
             MethodDocumentSymbol => new DocumentSymbolRequest(ServerParams.ParseDocumentSymbol(message.Params)),
             MethodFoldingRange => new FoldingRangeRequest(ServerParams.ParseFoldingRange(message.Params)),
+            MethodSelectionRange => new SelectionRangeRequest(ServerParams.ParseSelectionRange(message.Params)),
             _ => throw new InvalidOperationException("Method is not a feature request: " + message.Method),
         };
     }
@@ -434,7 +448,8 @@ internal sealed class LspServer
             or MethodDidClose
             or MethodDiagnostic
             or MethodDocumentSymbol
-            or MethodFoldingRange;
+            or MethodFoldingRange
+            or MethodSelectionRange;
     }
 
     private static bool IsRequestMethod(string method)
@@ -443,12 +458,13 @@ internal sealed class LspServer
             or MethodShutdown
             or MethodDiagnostic
             or MethodDocumentSymbol
-            or MethodFoldingRange;
+            or MethodFoldingRange
+            or MethodSelectionRange;
     }
 
     private static bool IsFeatureRequestMethod(string method)
     {
-        return method is MethodDiagnostic or MethodDocumentSymbol or MethodFoldingRange;
+        return method is MethodDiagnostic or MethodDocumentSymbol or MethodFoldingRange or MethodSelectionRange;
     }
 
     private static bool IsSessionAvailableFor(string method, SessionDispatcher dispatcher)

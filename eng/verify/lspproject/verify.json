@@ -15,6 +15,7 @@
     "ls/languageservice.go",
     "ls/lsconv/converters.go",
     "ls/lsutil/userpreferences.go",
+    "ls/selectionranges.go",
     "ls/symbols.go",
     "lsp/lsproto/lsp.go",
     "lsp/lsproto/lsp_generated.go",

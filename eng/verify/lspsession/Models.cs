@@ -35,6 +35,7 @@ internal sealed class StepInput
     public string LanguageKind { get; set; } = "typescript";
     public string Text { get; set; } = string.Empty;
     public ContentChangeInput[]? Changes { get; set; }
+    public PositionInput[]? Positions { get; set; }
 }
 
 internal sealed class ScenarioInput
@@ -64,6 +65,7 @@ internal sealed class InitializeOutput
     public bool WorkspaceDiagnostics { get; set; }
     public bool DocumentSymbolProvider { get; set; }
     public bool FoldingRangeProvider { get; set; }
+    public bool SelectionRangeProvider { get; set; }
     public string ServerName { get; set; } = string.Empty;
     public string ServerVersion { get; set; } = string.Empty;
 }
@@ -125,6 +127,12 @@ internal sealed class FoldingRangeOutput
     public string? CollapsedText { get; set; }
 }
 
+internal sealed class SelectionRangeOutput
+{
+    public RangeInput Range { get; set; } = new();
+    public SelectionRangeOutput? Parent { get; set; }
+}
+
 internal sealed class StepOutput
 {
     public string Kind { get; set; } = string.Empty;
@@ -134,6 +142,7 @@ internal sealed class StepOutput
     public DocumentSymbolOutput[]? DocumentSymbols { get; set; }
     public SymbolInformationOutput[]? SymbolInformations { get; set; }
     public FoldingRangeOutput[]? FoldingRanges { get; set; }
+    public SelectionRangeOutput[]? SelectionRanges { get; set; }
 }
 
 internal sealed class ScenarioOutput

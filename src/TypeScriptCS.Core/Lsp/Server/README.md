@@ -14,7 +14,7 @@ Document notifications and requests preserve input order behind a session gate;
 `$/cancelRequest` notifications are handled directly by the read loop while a
 feature request is pending. The server maps initialize, initialized, didOpen,
 didChange, didSave, didClose, pull diagnostics, documentSymbol, foldingRange,
-shutdown, exit, cancellation, unknown methods, malformed params, and read
+selectionRange, shutdown, exit, cancellation, unknown methods, malformed params, and read
 protocol errors using upstream error codes and lifecycle ordering.
 
 Params decoding and result serialization are manual `System.Text.Json` and
@@ -22,7 +22,7 @@ Params decoding and result serialization are manual `System.Text.Json` and
 string escaping and result field order follow the transport's Go-compatible
 wire encoding. `LspServerHost.RunAsync` and `RunStdioAsync` provide CLI entry
 points over caller streams and standard input/output. The server advertises
-only the providers implemented by this slice, and pull diagnostics remain the
+`selectionRangeProvider: true` with the other implemented providers, and pull diagnostics remain the
 existing syntactic diagnostics subset. Initialize params beyond the client
 capabilities consumed by this slice (for example process ID, root URI, locale,
 workspace folders, and tracing options) are accepted and ignored; workspace or

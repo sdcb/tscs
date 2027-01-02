@@ -154,6 +154,9 @@ internal sealed class ServerCapabilities
 
     /// <summary>Gets or inits whether folding ranges are provided.</summary>
     internal bool FoldingRangeProvider { get; init; }
+
+    /// <summary>Gets or inits whether selection ranges are provided.</summary>
+    internal bool SelectionRangeProvider { get; init; }
 }
 
 /// <summary>Represents the typed initialize response result.</summary>
@@ -247,6 +250,16 @@ internal sealed class FoldingRangeParams
     internal TextDocumentIdentifier TextDocument { get; init; }
 }
 
+/// <summary>Represents selection-range request parameters.</summary>
+internal sealed class SelectionRangeParams
+{
+    /// <summary>Gets or inits the target document identifier.</summary>
+    internal TextDocumentIdentifier TextDocument { get; init; }
+
+    /// <summary>Gets or inits the protocol positions at which selection ranges are requested.</summary>
+    internal Position[] Positions { get; init; } = [];
+}
+
 /// <summary>Represents an empty successful shutdown result.</summary>
 internal sealed class ShutdownResult
 {
@@ -309,6 +322,9 @@ internal sealed record DocumentSymbolRequest(DocumentSymbolParams Params) : Sess
 
 /// <summary>Requests folding ranges for one document.</summary>
 internal sealed record FoldingRangeRequest(FoldingRangeParams Params) : SessionRequest;
+
+/// <summary>Requests selection ranges for positions in one document.</summary>
+internal sealed record SelectionRangeRequest(SelectionRangeParams Params) : SessionRequest;
 
 /// <summary>Requests server shutdown.</summary>
 internal sealed record ShutdownRequest : SessionRequest;

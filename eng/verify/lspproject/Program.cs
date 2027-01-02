@@ -24,7 +24,7 @@ internal static class Program
     private const string ExpectedUpstreamCommit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7";
 
     private static readonly string[] PhaseNames = ["baseline", "edited", "recovered", "closed"];
-    private static readonly string[] MethodNames = ["diagnostics", "documentSymbols", "foldingRanges"];
+    private static readonly string[] MethodNames = ["diagnostics", "documentSymbols", "foldingRanges", "selectionRanges"];
     private static readonly JsonSerializerOptions ReportJsonOptions = new()
     {
         WriteIndented = true,
@@ -382,11 +382,52 @@ internal static class Program
         {
             foreach (CorpusFile file in group.Files)
             {
-                jobs.Add(new FileJob(jobs.Count, group, file));
+                jobs.Add(new FileJob(jobs.Count, group, file, BuildSelectionPositions(file.Text)));
             }
         }
 
         return jobs;
+    }
+
+    private static SelectionPosition[] BuildSelectionPositions(string text)
+    {
+        var lineLengths = new List<int>();
+        int lineStart = 0;
+        for (int index = 0; index < text.Length; index++)
+        {
+            char ch = text[index];
+            if (ch == '\r')
+            {
+                lineLengths.Add(index - lineStart);
+                if (index + 1 < text.Length && text[index + 1] == '\n')
+                {
+                    index++;
+                }
+
+                lineStart = index + 1;
+            }
+            else if (ch == '\n')
+            {
+                lineLengths.Add(index - lineStart);
+                lineStart = index + 1;
+            }
+        }
+
+        lineLengths.Add(text.Length - lineStart);
+        int middleLine = (lineLengths.Count - 1) / 2;
+        var positions = new List<SelectionPosition>(2);
+        var seen = new HashSet<SelectionPosition>();
+        void Add(SelectionPosition position)
+        {
+            if (seen.Add(position))
+            {
+                positions.Add(position);
+            }
+        }
+
+        Add(new SelectionPosition(0, 0));
+        Add(new SelectionPosition((uint)middleLine, (uint)(lineLengths[middleLine] / 2)));
+        return positions.ToArray();
     }
 
     private static CSharpHostRun RunCSharpHost(List<FileJob> jobs)
@@ -406,7 +447,7 @@ internal static class Program
             {
                 int id = nextId++;
                 requestIds.Add((job.Index, "baseline", method), id);
-                WriteFeatureRequest(input, id, method, file.Uri);
+                WriteFeatureRequest(input, id, method, file.Uri, job.SelectionPositions);
             }
 
             WriteInsertChange(input, file.Uri, version: 2);
@@ -414,7 +455,7 @@ internal static class Program
             {
                 int id = nextId++;
                 requestIds.Add((job.Index, "edited", method), id);
-                WriteFeatureRequest(input, id, method, file.Uri);
+                WriteFeatureRequest(input, id, method, file.Uri, job.SelectionPositions);
             }
 
             WriteRestoreChange(input, file.Uri, version: 3);
@@ -422,7 +463,7 @@ internal static class Program
             {
                 int id = nextId++;
                 requestIds.Add((job.Index, "recovered", method), id);
-                WriteFeatureRequest(input, id, method, file.Uri);
+                WriteFeatureRequest(input, id, method, file.Uri, job.SelectionPositions);
             }
 
             WriteDidClose(input, file.Uri);
@@ -430,7 +471,7 @@ internal static class Program
             {
                 int id = nextId++;
                 requestIds.Add((job.Index, "closed", method), id);
-                WriteFeatureRequest(input, id, method, file.Uri);
+                WriteFeatureRequest(input, id, method, file.Uri, job.SelectionPositions);
             }
         }
 
@@ -551,6 +592,11 @@ internal static class Program
                     path = job.File.FullPath,
                     uri = job.File.Uri,
                     languageId = job.File.LanguageId,
+                    positions = job.SelectionPositions.Select(static position => new
+                    {
+                        line = position.Line,
+                        character = position.Character,
+                    }),
                 }),
             });
             File.WriteAllText(requestsPath, requestsJson, new UTF8Encoding(false));
@@ -705,6 +751,7 @@ internal static class Program
                     job.GoResults.Add((phaseName, "diagnostics"), phase.GetProperty("diagnostics").GetRawText());
                     job.GoResults.Add((phaseName, "documentSymbols"), phase.GetProperty("documentSymbols").GetRawText());
                     job.GoResults.Add((phaseName, "foldingRanges"), phase.GetProperty("foldingRanges").GetRawText());
+                    job.GoResults.Add((phaseName, "selectionRanges"), phase.GetProperty("selectionRanges").GetRawText());
                 }
             }
 
@@ -1146,26 +1193,44 @@ internal static class Program
             });
     }
 
-    private static void WriteFeatureRequest(Stream stream, int id, string method, string uri)
+    private static void WriteFeatureRequest(
+        Stream stream,
+        int id,
+        string method,
+        string uri,
+        IReadOnlyList<SelectionPosition> selectionPositions)
     {
         string protocolMethod = method switch
         {
             "diagnostics" => "textDocument/diagnostic",
             "documentSymbols" => "textDocument/documentSymbol",
             "foldingRanges" => "textDocument/foldingRange",
+            "selectionRanges" => "textDocument/selectionRange",
             _ => throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown feature method."),
         };
+        var parameters = new Dictionary<string, object?>
+        {
+            ["textDocument"] = new Dictionary<string, object?>
+            {
+                ["uri"] = uri,
+            },
+        };
+        if (method == "selectionRanges")
+        {
+            parameters["positions"] = selectionPositions
+                .Select(static position => new Dictionary<string, object?>
+                {
+                    ["line"] = position.Line,
+                    ["character"] = position.Character,
+                })
+                .ToArray();
+        }
+
         WriteRequest(
             stream,
             id,
             protocolMethod,
-            new Dictionary<string, object?>
-            {
-                ["textDocument"] = new Dictionary<string, object?>
-                {
-                    ["uri"] = uri,
-                },
-            });
+            parameters);
     }
 
     private static void WriteRequest(Stream stream, int id, string method, object? parameters)
@@ -1453,20 +1518,28 @@ internal static class Program
 
     private sealed class FileJob
     {
-        internal FileJob(int index, CaseGroup group, CorpusFile file)
+        internal FileJob(
+            int index,
+            CaseGroup group,
+            CorpusFile file,
+            SelectionPosition[] selectionPositions)
         {
             Index = index;
             Group = group;
             File = file;
+            SelectionPositions = selectionPositions;
         }
 
         internal int Index { get; }
         internal CaseGroup Group { get; }
         internal CorpusFile File { get; }
+        internal SelectionPosition[] SelectionPositions { get; }
         internal Dictionary<(string Phase, string Method), string> CSharpResults { get; } = [];
         internal Dictionary<(string Phase, string Method), string> GoResults { get; } = [];
         internal string? GoError { get; set; }
     }
+
+    private readonly record struct SelectionPosition(uint Line, uint Character);
 
     private sealed record ProtocolResponse(int Id, string Result, string? Error);
 

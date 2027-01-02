@@ -1,11 +1,11 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // tsc/internal/project/session.go, tsc/internal/ls/symbols.go,
-// tsc/internal/ls/folding.go, tsc/internal/ls/diagnostics.go, and
+// tsc/internal/ls/folding.go, tsc/internal/ls/selectionranges.go, tsc/internal/ls/diagnostics.go, and
 // tsc/internal/ls/lsconv/converters.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: persistent per-corpus session oracle exposing raw
-// Go protocol JSON for syntactic diagnostics, document symbols, and folding
-// ranges over open/edit/recover/close document lifecycles.
+// Go protocol JSON for syntactic diagnostics, document symbols, folding
+// ranges, and selection ranges over open/edit/recover/close lifecycles.
 
 package main
 
@@ -33,11 +33,17 @@ const (
 )
 
 type fileRequest struct {
-	Index      int    `json:"index"`
-	Root       string `json:"root"`
-	Path       string `json:"path"`
-	Uri        string `json:"uri"`
-	LanguageID string `json:"languageId"`
+	Index      int             `json:"index"`
+	Root       string          `json:"root"`
+	Path       string          `json:"path"`
+	Uri        string          `json:"uri"`
+	LanguageID string          `json:"languageId"`
+	Positions  []positionInput `json:"positions"`
+}
+
+type positionInput struct {
+	Line      uint32 `json:"line"`
+	Character uint32 `json:"character"`
 }
 
 type oracleInput struct {
@@ -49,6 +55,7 @@ type phaseResult struct {
 	Diagnostics     json.RawMessage `json:"diagnostics"`
 	DocumentSymbols json.RawMessage `json:"documentSymbols"`
 	FoldingRanges   json.RawMessage `json:"foldingRanges"`
+	SelectionRanges json.RawMessage `json:"selectionRanges"`
 }
 
 type fileResult struct {
@@ -159,7 +166,7 @@ func executeFile(entry *sessionEntry, request fileRequest) (result fileResult) {
 	}
 
 	session.DidOpenFile(ctx, uri, 1, contents, languageKind)
-	baseline, err := capturePhases(ctx, session, uri)
+	baseline, err := capturePhases(ctx, session, uri, request.Positions)
 	if err != nil {
 		return fileResult{Index: request.Index, Error: "baseline: " + err.Error()}
 	}
@@ -171,7 +178,7 @@ func executeFile(entry *sessionEntry, request fileRequest) (result fileResult) {
 			Text:  insertText,
 		},
 	}})
-	edited, err := capturePhases(ctx, session, uri)
+	edited, err := capturePhases(ctx, session, uri, request.Positions)
 	if err != nil {
 		return fileResult{Index: request.Index, Error: "edited: " + err.Error()}
 	}
@@ -185,13 +192,13 @@ func executeFile(entry *sessionEntry, request fileRequest) (result fileResult) {
 			Text: "",
 		},
 	}})
-	recovered, err := capturePhases(ctx, session, uri)
+	recovered, err := capturePhases(ctx, session, uri, request.Positions)
 	if err != nil {
 		return fileResult{Index: request.Index, Error: "recovered: " + err.Error()}
 	}
 
 	session.DidCloseFile(ctx, uri)
-	closed, err := capturePhases(ctx, session, uri)
+	closed, err := capturePhases(ctx, session, uri, request.Positions)
 	if err != nil {
 		return fileResult{Index: request.Index, Error: "closed: " + err.Error()}
 	}
@@ -212,6 +219,7 @@ type capturedPhase struct {
 	diagnostics     json.RawMessage
 	documentSymbols json.RawMessage
 	foldingRanges   json.RawMessage
+	selectionRanges json.RawMessage
 }
 
 func newPhaseResult(name string, captured capturedPhase) phaseResult {
@@ -220,10 +228,16 @@ func newPhaseResult(name string, captured capturedPhase) phaseResult {
 		Diagnostics:     captured.diagnostics,
 		DocumentSymbols: captured.documentSymbols,
 		FoldingRanges:   captured.foldingRanges,
+		SelectionRanges: captured.selectionRanges,
 	}
 }
 
-func capturePhases(ctx context.Context, session *project.Session, uri lsproto.DocumentUri) (capturedPhase, error) {
+func capturePhases(
+	ctx context.Context,
+	session *project.Session,
+	uri lsproto.DocumentUri,
+	positions []positionInput,
+) (capturedPhase, error) {
 	service, err := session.GetLanguageService(ctx, uri)
 	if err != nil {
 		return capturedPhase{}, err
@@ -249,10 +263,26 @@ func capturePhases(ctx context.Context, session *project.Session, uri lsproto.Do
 	if err != nil {
 		return capturedPhase{}, fmt.Errorf("foldingRange marshal: %w", err)
 	}
+	selectionPositions := make([]lsproto.Position, len(positions))
+	for index, position := range positions {
+		selectionPositions[index] = lsproto.Position{Line: position.Line, Character: position.Character}
+	}
+	selection, err := service.ProvideSelectionRanges(ctx, &lsproto.SelectionRangeParams{
+		TextDocument: lsproto.TextDocumentIdentifier{Uri: uri},
+		Positions:    selectionPositions,
+	})
+	if err != nil {
+		return capturedPhase{}, fmt.Errorf("selectionRange: %w", err)
+	}
+	encodedSelection, err := tsjson.Marshal(&selection)
+	if err != nil {
+		return capturedPhase{}, fmt.Errorf("selectionRange marshal: %w", err)
+	}
 	return capturedPhase{
 		diagnostics:     diagnostics,
 		documentSymbols: encodedSymbols,
 		foldingRanges:   encodedFolding,
+		selectionRanges: encodedSelection,
 	}, nil
 }
 

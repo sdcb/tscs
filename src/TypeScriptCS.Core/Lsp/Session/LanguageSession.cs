@@ -9,6 +9,7 @@ using TypeScriptCS.Lsp.Documents;
 using TypeScriptCS.Lsp.Folding;
 using TypeScriptCS.Lsp.Navigation;
 using TypeScriptCS.Lsp.Protocol;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Lsp.Syntax;
 using TypeScriptCS.Vfs;
 
@@ -21,6 +22,7 @@ internal sealed class LanguageSession
     private readonly SyntacticDiagnosticService _syntax;
     private readonly DocumentSymbolService _navigation;
     private readonly FoldingRangeService _folding;
+    private readonly SelectionRangeService _selectionRanges;
 
     /// <summary>Initializes language services over a host file system and negotiated encoding.</summary>
     internal LanguageSession(FS fileSystem, PositionEncodingKind positionEncoding)
@@ -29,6 +31,7 @@ internal sealed class LanguageSession
         _syntax = new SyntacticDiagnosticService(_documents);
         _navigation = new DocumentSymbolService(_documents);
         _folding = new FoldingRangeService(_documents);
+        _selectionRanges = new SelectionRangeService(_documents);
     }
 
     /// <summary>Gets the most recently applied immutable document snapshot.</summary>
@@ -161,5 +164,20 @@ internal sealed class LanguageSession
             FoldingRange = new ClientFoldingRangeOptions { CollapsedText = collapsedText },
         };
         return _folding.ProvideFoldingRange(snapshot, uri, capabilities, cancellationToken);
+    }
+
+    /// <summary>Returns smart selection ranges for positions in the current snapshot.</summary>
+    internal SelectionRangeResponse SelectionRange(DocumentUri uri, Position[] positions)
+    {
+        return SelectionRange(_documents.Current, uri, positions);
+    }
+
+    /// <summary>Returns smart selection ranges for positions in an explicit immutable snapshot.</summary>
+    internal SelectionRangeResponse SelectionRange(
+        DocumentSnapshot snapshot,
+        DocumentUri uri,
+        Position[] positions)
+    {
+        return _selectionRanges.ProvideSelectionRanges(snapshot, uri, positions);
     }
 }

@@ -38,6 +38,7 @@ The migrated algorithm preserves the upstream traversal and ordering:
 - range deduplication, innermost-to-outermost parent construction, and the
   1000-range ring-buffer depth cap.
 
-Server registration and JSON-RPC dispatch are intentionally not wired in this
-slice. `SelectionRangeService` is the reusable core entry point for a later
-Session/Server integration.
+`SelectionRangeService` is wired through `LanguageSession`,
+`SessionDispatcher`, and `LspServer` as `textDocument/selectionRange`, including
+`selectionRangeProvider: true` capability advertisement, UTF-8/UTF-16 protocol
+positions, cancellation checks, and recursive parent serialization.

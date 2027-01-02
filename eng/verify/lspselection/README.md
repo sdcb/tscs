@@ -14,6 +14,9 @@ v7.1.2 at commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. The standalone
 project has the unique assembly identity `LSPSelectionVerifier`, matches the
 `lspselection` directory, references the real `TypeScriptCS.Core` project, and
 uses the module-owned `InternalsVisibleTo("LSPSelectionVerifier")` grant.
+The same service is now exercised over the real `SessionDispatcher`,
+`LspServer`, and CLI stdio by the `lspsession`, `lspserver`, and `lspcli`
+verifiers; this project remains the strict core and locked-corpus oracle.
 
 The Go oracle is injected into upstream `internal/ls` with `go test -overlay`.
 It calls the real `getSmartSelectionRange`, converter position projection, and

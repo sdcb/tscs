@@ -8,6 +8,7 @@
 using TypeScriptCS.Lsp.Folding;
 using TypeScriptCS.Lsp.Navigation;
 using TypeScriptCS.Lsp.Protocol;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Vfs;
 
 namespace TypeScriptCS.Lsp.Session;
@@ -69,6 +70,7 @@ internal sealed class SessionDispatcher
                 },
                 DocumentSymbolProvider = true,
                 FoldingRangeProvider = true,
+                SelectionRangeProvider = true,
             },
         };
     }
@@ -184,6 +186,27 @@ internal sealed class SessionDispatcher
         }
     }
 
+    /// <summary>Handles a selection-range request over the active document snapshot.</summary>
+    internal SelectionRangeResponse SelectionRange(
+        SelectionRangeParams parameters,
+        CancellationToken cancellationToken = default)
+    {
+        LanguageSession session = RequireRunning();
+        ThrowIfCancellationRequested(cancellationToken);
+        try
+        {
+            SelectionRangeResponse response = session.SelectionRange(
+                parameters.TextDocument.Uri,
+                parameters.Positions);
+            ThrowIfCancellationRequested(cancellationToken);
+            return response;
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new SessionException(SessionErrorCode.InternalError, exception.Message);
+        }
+    }
+
     /// <summary>Handles shutdown and marks the session as no longer accepting requests.</summary>
     internal ShutdownResult Shutdown()
     {
@@ -246,6 +269,9 @@ internal sealed class SessionDispatcher
             case FoldingRangeRequest folding:
                 return new SessionResult<FoldingRangeResponse>(
                     FoldingRange(folding.Params, cancellationToken));
+            case SelectionRangeRequest selection:
+                return new SessionResult<SelectionRangeResponse>(
+                    SelectionRange(selection.Params, cancellationToken));
             case ShutdownRequest:
                 return new SessionResult<ShutdownResult>(Shutdown());
             case ExitNotification:

@@ -425,7 +425,7 @@ internal static class Program
         Console.Out.WriteLine("  --lsp          Run the stdio LSP server over Content-Length framed JSON-RPC on stdin/stdout.");
         Console.Out.WriteLine("                 stdio is implicit; no additional arguments or project options are accepted.");
         Console.Out.WriteLine("                 Supports initialize/initialized, didOpen/didChange/didSave/didClose, pull");
-        Console.Out.WriteLine("                 diagnostics, documentSymbol, foldingRange, $/cancelRequest, shutdown, and exit.");
+        Console.Out.WriteLine("                 diagnostics, documentSymbol, foldingRange, selectionRange, $/cancelRequest, shutdown, and exit.");
         Console.Out.WriteLine("                 Standard output contains only LSP frames; errors go to stderr. A shutdown request");
         Console.Out.WriteLine("                 followed by exit, an exit notification, or stdin EOF terminates the process.");
         Console.Out.WriteLine("                 Stdio/framing errors exit with code 1; malformed invocations exit with code 2;");

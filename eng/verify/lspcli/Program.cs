@@ -41,6 +41,7 @@ internal static class Program
             checks += await VerifyHelpAndMalformedInvocationsAsync(launch);
             checks += await VerifyNormalSessionAsync(launch);
             checks += await VerifyExpandoAndEmptyFoldingWireAsync(launch);
+            checks += await VerifySelectionRangeWireAsync(launch);
             checks += await VerifyCancellationConcurrencyAsync(launch);
             checks += await VerifyAbnormalShutdownsAsync(launch);
             checks += await VerifyFramingFailureAsync(launch);
@@ -76,6 +77,7 @@ internal static class Program
             "Language Server Protocol:",
             "Content-Length framed JSON-RPC on stdin/stdout",
             "stdio is implicit",
+            "selectionRange",
             "$/cancelRequest",
             "shutdown",
             "exit",
@@ -276,6 +278,236 @@ internal static class Program
         return checks;
     }
 
+    private static async Task<int> VerifySelectionRangeWireAsync(CliLaunch launch)
+    {
+        int checks = 0;
+        const string uri = "file:///src/selection.ts";
+        const string emptyUri = "file:///src/selection-empty.ts";
+        const string content = "const value = add(first, second);\n";
+        int firstStart = content.IndexOf("first", StringComparison.Ordinal);
+        int secondStart = content.IndexOf("second", StringComparison.Ordinal);
+        string initialize =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-16\"]}}}}";
+        string initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + JsonQuote(content) + "}}}";
+        string didOpenEmpty =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + emptyUri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":\"\"}}}";
+
+        using (LspProcess client = LspProcess.Start(launch))
+        {
+            await client.WriteFrameAsync(initialize, FrameTimeout);
+            byte[] initializeResponse = await client.ReadFrameAsync(FrameTimeout);
+            Check(GetResponseIdKey(initializeResponse) == "n:1", "selection initialize ID mismatch");
+            VerifyInitializeResult(initializeResponse);
+            checks++;
+
+            await client.WriteRawAsync(ConcatFrames(initialized, didOpen), FrameTimeout);
+            await client.WriteRawAsync(
+                ConcatFrames(
+                    SelectionRangeRequestJson(
+                        2,
+                        uri,
+                        $"[{{\"line\":0,\"character\":{firstStart + 2}}}]"),
+                    SelectionRangeRequestJson(
+                        3,
+                        uri,
+                        $"[{{\"line\":0,\"character\":{secondStart + 2}}}]")),
+                FrameTimeout);
+            Dictionary<string, byte[]> initialResponses = await ReadResponsesAsync(client, 2);
+            VerifySelectionRangeResult(
+                RequireResponse(initialResponses, 2),
+                2,
+                firstStart,
+                firstStart + 5,
+                "first CLI selection range");
+            VerifySelectionRangeResult(
+                RequireResponse(initialResponses, 3),
+                3,
+                secondStart,
+                secondStart + 6,
+                "second CLI selection range");
+            checks++;
+
+            await client.WriteRawAsync(
+                ConcatFrames(
+                    didOpenEmpty,
+                    SelectionRangeRequestJson(4, uri, "[]"),
+                    SelectionRangeRequestJson(5, emptyUri, "[{\"line\":0,\"character\":0}]")),
+                FrameTimeout);
+            Dictionary<string, byte[]> emptyResponses = await ReadResponsesAsync(client, 2);
+            Check(ReadResultText(RequireResponse(emptyResponses, 4)) == "[]",
+                "empty selection positions did not serialize to []");
+            Check(
+                ReadResultText(RequireResponse(emptyResponses, 5)) ==
+                "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}}]",
+                "empty document selection range mismatch");
+            checks++;
+
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"shutdown\"}", FrameTimeout);
+            byte[] shutdown = await client.ReadFrameAsync(FrameTimeout);
+            Check(GetResponseIdKey(shutdown) == "n:6" && ReadResultText(shutdown) == "null",
+                "selection UTF-16 shutdown mismatch");
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}", FrameTimeout);
+            ProcessExit exit = await client.WaitForExitAsync(ExitTimeout);
+            Check(exit.ExitCode == 0 && exit.StandardError.Length == 0,
+                $"selection UTF-16 session exited with {exit.ExitCode}: {exit.StandardError}");
+            Check((await client.ReadRemainingOutputAsync(TimeSpan.FromSeconds(2))).Length == 0,
+                "selection UTF-16 session wrote trailing stdout");
+            checks++;
+        }
+
+        const string utf8Uri = "file:///src/selection-utf8.ts";
+        const string utf8Content = "const smile = \"😀\"; const café = 1;\n";
+        int cafeUtf16 = utf8Content.IndexOf("café", StringComparison.Ordinal);
+        int cafeUtf8 = Encoding.UTF8.GetByteCount(utf8Content[..cafeUtf16]);
+        int endUtf8 = cafeUtf8 + Encoding.UTF8.GetByteCount("café");
+        string utf8Initialize =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]}}}}";
+        string utf8DidOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + utf8Uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + JsonQuote(utf8Content) + "}}}";
+        using (LspProcess client = LspProcess.Start(launch))
+        {
+            await client.WriteFrameAsync(utf8Initialize, FrameTimeout);
+            _ = await client.ReadFrameAsync(FrameTimeout);
+            await client.WriteRawAsync(ConcatFrames(initialized, utf8DidOpen), FrameTimeout);
+            await client.WriteFrameAsync(
+                SelectionRangeRequestJson(
+                    2,
+                    utf8Uri,
+                    $"[{{\"line\":0,\"character\":{cafeUtf8 + 1}}}]"),
+                FrameTimeout);
+            byte[] response = await client.ReadFrameAsync(FrameTimeout);
+            using (JsonDocument document = JsonDocument.Parse(response))
+            {
+                Check(GetResponseIdKey(response) == "n:2", "UTF-8 selection response ID mismatch");
+                JsonElement range = document.RootElement.GetProperty("result")[0].GetProperty("range");
+                Check(range.GetProperty("start").GetProperty("character").GetInt32() == cafeUtf8,
+                    "UTF-8 selection start column mismatch");
+                Check(range.GetProperty("end").GetProperty("character").GetInt32() == endUtf8,
+                    "UTF-8 selection end column mismatch");
+            }
+
+            checks++;
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\"}", FrameTimeout);
+            _ = await client.ReadFrameAsync(FrameTimeout);
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}", FrameTimeout);
+            ProcessExit exit = await client.WaitForExitAsync(ExitTimeout);
+            Check(exit.ExitCode == 0 && exit.StandardError.Length == 0,
+                $"selection UTF-8 session exited with {exit.ExitCode}: {exit.StandardError}");
+            Check((await client.ReadRemainingOutputAsync(TimeSpan.FromSeconds(2))).Length == 0,
+                "selection UTF-8 session wrote trailing stdout");
+            checks++;
+        }
+
+        var largeSource = new StringBuilder(500_000);
+        for (int index = 0; index < 12_000; index++)
+        {
+            largeSource.Append("function f")
+                .Append(index.ToString(CultureInfo.InvariantCulture))
+                .Append("() {\n  return ")
+                .Append(index.ToString(CultureInfo.InvariantCulture))
+                .Append(";\n}\n");
+        }
+
+        const string largeUri = "file:///src/selection-large.ts";
+        string largeOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + largeUri + "\",\"languageId\":\"typescript\"," +
+            "\"version\":1,\"text\":" + JsonQuote(largeSource.ToString()) + "}}}";
+        using (LspProcess client = LspProcess.Start(launch))
+        {
+            await client.WriteFrameAsync(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}",
+                FrameTimeout);
+            _ = await client.ReadFrameAsync(FrameTimeout);
+            await client.WriteRawAsync(ConcatFrames(initialized, largeOpen), FrameTimeout);
+            await client.WriteRawAsync(
+                ConcatFrames(
+                    SelectionRangeRequestJson(2, largeUri, "[{\"line\":35998,\"character\":10}]"),
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\",\"params\":{\"id\":2}}"),
+                FrameTimeout);
+            byte[] cancelled = await client.ReadFrameAsync(FrameTimeout);
+            using (JsonDocument document = JsonDocument.Parse(cancelled))
+            {
+                Check(GetResponseIdKey(cancelled) == "n:2", "selection cancellation response ID mismatch");
+                JsonElement error = document.RootElement.GetProperty("error");
+                Check(error.GetProperty("code").GetInt32() == -32800 &&
+                      error.GetProperty("message").GetString() == "RequestCancelled",
+                    "selection cancellation error mismatch");
+            }
+
+            checks++;
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\"}", FrameTimeout);
+            byte[] shutdown = await client.ReadFrameAsync(FrameTimeout);
+            Check(GetResponseIdKey(shutdown) == "n:3" && ReadResultText(shutdown) == "null",
+                "selection cancellation shutdown mismatch");
+            await client.WriteFrameAsync("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}", FrameTimeout);
+            ProcessExit exit = await client.WaitForExitAsync(ExitTimeout);
+            Check(exit.ExitCode == 0 && exit.StandardError.Length == 0,
+                $"selection cancellation session exited with {exit.ExitCode}: {exit.StandardError}");
+            Check((await client.ReadRemainingOutputAsync(TimeSpan.FromSeconds(2))).Length == 0,
+                "selection cancellation session wrote trailing stdout");
+            checks++;
+        }
+
+        return checks;
+    }
+
+    private static string SelectionRangeRequestJson(int id, string uri, string positionsJson)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id.ToString(CultureInfo.InvariantCulture) +
+            ",\"method\":\"textDocument/selectionRange\",\"params\":{\"textDocument\":{\"uri\":\"" +
+            uri + "\"},\"positions\":" + positionsJson + "}}";
+    }
+
+    private static void VerifySelectionRangeResult(
+        byte[] payload,
+        int expectedId,
+        int expectedStart,
+        int expectedEnd,
+        string name)
+    {
+        using JsonDocument document = JsonDocument.Parse(payload);
+        Check(GetResponseIdKey(payload) == "n:" + expectedId.ToString(CultureInfo.InvariantCulture),
+            $"{name}: response ID mismatch");
+        JsonElement result = document.RootElement.GetProperty("result");
+        Check(result.ValueKind == JsonValueKind.Array && result.GetArrayLength() == 1,
+            $"{name}: result must contain one selection range");
+        JsonElement current = result[0];
+        int depth = 0;
+        while (true)
+        {
+            depth++;
+            string[] keys = current.EnumerateObject().Select(static property => property.Name).ToArray();
+            Check(keys.Length is 1 or 2 && keys[0] == "range" && (keys.Length == 1 || keys[1] == "parent"),
+                $"{name}: selection range field order mismatch");
+            if (!current.TryGetProperty("parent", out JsonElement parent))
+            {
+                break;
+            }
+
+            current = parent;
+        }
+
+        JsonElement leaf = result[0].GetProperty("range");
+        Check(leaf.GetProperty("start").GetProperty("line").GetInt32() == 0 &&
+              leaf.GetProperty("start").GetProperty("character").GetInt32() == expectedStart &&
+              leaf.GetProperty("end").GetProperty("character").GetInt32() == expectedEnd,
+            $"{name}: innermost range mismatch");
+        Check(depth >= 4, $"{name}: selection chain is too shallow");
+        Check(!Encoding.UTF8.GetString(payload).Contains("\"parent\":null", StringComparison.Ordinal),
+            $"{name}: null parent was serialized");
+    }
+
     private static async Task<int> VerifyCancellationConcurrencyAsync(CliLaunch launch)
     {
         const string uri = "file:///src/large.ts";
@@ -411,6 +643,8 @@ internal static class Program
             "documentSymbolProvider capability missing");
         Check(capabilities.GetProperty("foldingRangeProvider").GetBoolean(),
             "foldingRangeProvider capability missing");
+        Check(capabilities.GetProperty("selectionRangeProvider").GetBoolean(),
+            "selectionRangeProvider capability missing");
         JsonElement diagnostics = capabilities.GetProperty("diagnosticProvider");
         Check(diagnostics.GetProperty("identifier").GetString() == "typescript" &&
               diagnostics.GetProperty("interFileDependencies").GetBoolean() &&

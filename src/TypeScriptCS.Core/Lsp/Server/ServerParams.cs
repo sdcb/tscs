@@ -226,6 +226,31 @@ internal static class ServerParams
         };
     }
 
+    /// <summary>Decodes selection-range params and their ordered protocol positions.</summary>
+    internal static SelectionRangeParams ParseSelectionRange(JsonValue? rawParams)
+    {
+        using JsonDocument document = ParseObject(rawParams);
+        JsonElement root = document.RootElement;
+        JsonElement textDocument = RequireObject(root, "textDocument");
+        JsonElement positionsElement = RequireArray(root, "positions");
+        var positions = new List<Position>();
+        foreach (JsonElement item in positionsElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw InvalidParams("expected object start, but encountered " + KindName(item.ValueKind));
+            }
+
+            positions.Add(ParsePosition(item));
+        }
+
+        return new SelectionRangeParams
+        {
+            TextDocument = new TextDocumentIdentifier(ParseUri(textDocument, "uri")),
+            Positions = positions.ToArray(),
+        };
+    }
+
     /// <summary>Rejects params for upstream NoParams methods.</summary>
     internal static void EnsureNoParams(JsonValue? rawParams)
     {

@@ -9,10 +9,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Lsp.Server;
 using TypeScriptCS.Lsp.Transport;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
+using Position = TypeScriptCS.Lsp.Protocol.Position;
+using Range = TypeScriptCS.Lsp.Protocol.Range;
 using VfsFileInfo = TypeScriptCS.Vfs.FileInfo;
 
 namespace TypeScriptCS.Verify.LSPServer;
@@ -40,6 +43,11 @@ internal static class Program
             var checks = new Checks();
             VerifyFullMemorySession(checks);
             VerifyExpandoSymbolsAndEmptyFolding(checks);
+            VerifySelectionRangeWire(checks);
+            VerifyUtf8SelectionRange(checks);
+            VerifySelectionRangeErrors(checks);
+            VerifySelectionRangeCancellation(checks);
+            VerifySelectionRangeSerializationDepth(checks);
             VerifyUtf8NegotiationAndFlatSymbols(checks);
             VerifyCancellation(checks);
             VerifyErrorsAndLifecycle(checks);
@@ -120,7 +128,7 @@ internal static class Program
         const string expectedInitialize =
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{" +
             "\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true}," +
-            "\"documentSymbolProvider\":true,\"foldingRangeProvider\":true," +
+            "\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true," +
             "\"diagnosticProvider\":{\"identifier\":\"typescript\",\"interFileDependencies\":true,\"workspaceDiagnostics\":false}}," +
             "\"serverInfo\":{\"name\":\"typescript\",\"version\":\"7.1.2\"}}}";
         checks.Equal(expectedInitialize, responses[0].Json, "initialize wire JSON field order and values");
@@ -258,6 +266,333 @@ internal static class Program
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":null}",
             responses[3].Json,
             "expando shutdown response is JSON null");
+    }
+
+    private static void VerifySelectionRangeWire(Checks checks)
+    {
+        const string uri = "file:///src/selection.ts";
+        const string emptyUri = "file:///src/empty.ts";
+        const string content = "const value = add(first, second);\n";
+        int firstStart = content.IndexOf("first", StringComparison.Ordinal);
+        int secondStart = content.IndexOf("second", StringComparison.Ordinal);
+        string init =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-16\"]}}}}";
+        string initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + Quote(content) + "}}}";
+        string openEmpty =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + emptyUri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":\"\"}}}";
+        string firstRequest = SelectionRangeRequest(
+            2,
+            uri,
+            $"[{{\"line\":0,\"character\":{firstStart + 2}}}]");
+        string secondRequest = SelectionRangeRequest(
+            3,
+            uri,
+            $"[{{\"line\":0,\"character\":{secondStart + 2}}}]");
+        string emptyPositions = SelectionRangeRequest(4, uri, "[]");
+        string emptyDocument = SelectionRangeRequest(5, emptyUri, "[{\"line\":0,\"character\":0}]");
+        byte[] output = RunMemory(
+            new MemoryFS([], caseSensitive: false),
+            Frames(
+                init,
+                initialized,
+                didOpen,
+                firstRequest,
+                secondRequest,
+                emptyPositions,
+                openEmpty,
+                emptyDocument,
+                "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"shutdown\"}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+        List<WireFrame> responses = ParseFrames(output);
+        checks.Equal(6, responses.Count, "selection range response count");
+
+        using (JsonDocument first = JsonDocument.Parse(responses[1].Payload))
+        {
+            checks.Equal(2, first.RootElement.GetProperty("id").GetInt32(), "first selection response ID");
+            JsonElement result = first.RootElement.GetProperty("result");
+            checks.Equal(1, result.GetArrayLength(), "first selection result count");
+            JsonElement leafRange = result[0].GetProperty("range");
+            checks.Equal(0, leafRange.GetProperty("start").GetProperty("line").GetInt32(), "first selection start line");
+            checks.Equal(firstStart, leafRange.GetProperty("start").GetProperty("character").GetInt32(), "first selection start character");
+            checks.Equal(firstStart + 5, leafRange.GetProperty("end").GetProperty("character").GetInt32(), "first selection end character");
+            int depth = VerifySelectionChainWire(checks, result[0], "first selection chain");
+            checks.True(depth >= 4, "first selection chain includes enclosing syntax");
+        }
+
+        using (JsonDocument second = JsonDocument.Parse(responses[2].Payload))
+        {
+            checks.Equal(3, second.RootElement.GetProperty("id").GetInt32(), "second selection response ID");
+            JsonElement result = second.RootElement.GetProperty("result");
+            checks.Equal(1, result.GetArrayLength(), "second selection result count");
+            JsonElement leafRange = result[0].GetProperty("range");
+            checks.Equal(secondStart, leafRange.GetProperty("start").GetProperty("character").GetInt32(), "second selection start character");
+            checks.Equal(secondStart + 6, leafRange.GetProperty("end").GetProperty("character").GetInt32(), "second selection end character");
+            VerifySelectionChainWire(checks, result[0], "second selection chain");
+        }
+
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":[]}",
+            responses[3].Json,
+            "selection range with empty positions serializes to empty array");
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0}," +
+            "\"end\":{\"line\":0,\"character\":0}}}]}",
+            responses[4].Json,
+            "empty document selection range omits leaf parent");
+        checks.True(
+            !responses[1].Json.Contains("\"parent\":null", StringComparison.Ordinal)
+            && !responses[2].Json.Contains("\"parent\":null", StringComparison.Ordinal),
+            "selection range omits null parents");
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":null}",
+            responses[5].Json,
+            "selection shutdown response is JSON null");
+    }
+
+    private static void VerifyUtf8SelectionRange(Checks checks)
+    {
+        const string uri = "file:///src/selection-utf8.ts";
+        const string content = "const smile = \"😀\"; const café = 1;\n";
+        int cafeUtf16 = content.IndexOf("café", StringComparison.Ordinal);
+        int cafeUtf8 = Encoding.UTF8.GetByteCount(content[..cafeUtf16]);
+        int endUtf8 = cafeUtf8 + Encoding.UTF8.GetByteCount("café");
+        string init =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{" +
+            "\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-8\"]}}}}";
+        string initialized = "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + Quote(content) + "}}}";
+        string request = SelectionRangeRequest(
+            2,
+            uri,
+            $"[{{\"line\":0,\"character\":{cafeUtf8 + 1}}}]");
+        byte[] output = RunMemory(
+            new MemoryFS([], caseSensitive: false),
+            Frames(
+                init,
+                initialized,
+                didOpen,
+                request,
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\"}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+        List<WireFrame> responses = ParseFrames(output);
+        checks.Equal(3, responses.Count, "UTF-8 selection response count");
+        using JsonDocument initialize = JsonDocument.Parse(responses[0].Payload);
+        checks.Equal(
+            "utf-8",
+            initialize.RootElement.GetProperty("result").GetProperty("capabilities").GetProperty("positionEncoding").GetString() ?? string.Empty,
+            "UTF-8 selection negotiated encoding");
+        using JsonDocument selection = JsonDocument.Parse(responses[1].Payload);
+        JsonElement range = selection.RootElement.GetProperty("result")[0].GetProperty("range");
+        checks.Equal(cafeUtf8, range.GetProperty("start").GetProperty("character").GetInt32(), "UTF-8 selection start byte column");
+        checks.Equal(endUtf8, range.GetProperty("end").GetProperty("character").GetInt32(), "UTF-8 selection end byte column");
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}",
+            responses[2].Json,
+            "UTF-8 selection shutdown response");
+    }
+
+    private static void VerifySelectionRangeErrors(Checks checks)
+    {
+        const string uri = "file:///src/errors.ts";
+        byte[] output = RunMemory(
+            new MemoryFS([], caseSensitive: false),
+            Frames(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+                "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+                "\"text\":\"const x = 1;\"}}}",
+                SelectionRangeRawRequest(2, "{\"textDocument\":{\"uri\":\"" + uri + "\"}}"),
+                SelectionRangeRawRequest(3, "{\"textDocument\":{\"uri\":\"" + uri + "\"},\"positions\":[\"bad\"]}"),
+                SelectionRangeRawRequest(4, "{\"positions\":[]}"),
+                "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\"}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+        List<WireFrame> responses = ParseFrames(output);
+        checks.Equal(5, responses.Count, "selection error response count");
+        AssertErrorContains(
+            checks,
+            responses[1],
+            2,
+            -32602,
+            "missing required properties: positions",
+            "missing selection positions");
+        AssertErrorContains(
+            checks,
+            responses[2],
+            3,
+            -32602,
+            "expected object start, but encountered string",
+            "invalid selection position item");
+        AssertErrorContains(
+            checks,
+            responses[3],
+            4,
+            -32602,
+            "missing required properties: textDocument",
+            "missing selection text document");
+    }
+
+    private static void VerifySelectionRangeCancellation(Checks checks)
+    {
+        var source = new StringBuilder(400_000);
+        for (int i = 0; i < 12_000; i++)
+        {
+            source.Append("function f").Append(i.ToString(CultureInfo.InvariantCulture)).Append("() {\n  return ")
+                .Append(i.ToString(CultureInfo.InvariantCulture)).Append(";\n}\n");
+        }
+
+        const string uri = "file:///src/selection-large.ts";
+        string didOpen =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{" +
+            "\"textDocument\":{\"uri\":\"" + uri + "\",\"languageId\":\"typescript\",\"version\":1," +
+            "\"text\":" + Quote(source.ToString()) + "}}}";
+        byte[] output = RunMemory(
+            new MemoryFS([], caseSensitive: false),
+            Frames(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+                didOpen,
+                SelectionRangeRequest(2, uri, "[{\"line\":35998,\"character\":10}]"),
+                "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\",\"params\":{\"id\":2}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"shutdown\"}",
+                "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+        List<WireFrame> responses = ParseFrames(output);
+        checks.Equal(3, responses.Count, "selection cancellation response count");
+        using (JsonDocument error = JsonDocument.Parse(responses[1].Payload))
+        {
+            checks.Equal(2, error.RootElement.GetProperty("id").GetInt32(), "cancelled selection request ID");
+            checks.Equal(-32800, error.RootElement.GetProperty("error").GetProperty("code").GetInt32(), "selection cancellation error code");
+            checks.Equal(
+                "RequestCancelled",
+                error.RootElement.GetProperty("error").GetProperty("message").GetString() ?? string.Empty,
+                "selection cancellation error message");
+        }
+
+        checks.Equal(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}",
+            responses[2].Json,
+            "server continues after selection cancellation");
+    }
+
+    private static void VerifySelectionRangeSerializationDepth(Checks checks)
+    {
+        checks.Equal(
+            "null",
+            ServerResults.SerializeSelectionRangeResponse(new SelectionRangeResponse()).ToJsonText(),
+            "null selection range union serializes to JSON null");
+        checks.Equal(
+            "[]",
+            ServerResults.SerializeSelectionRangeResponse(new SelectionRangeResponse { SelectionRanges = [] }).ToJsonText(),
+            "empty selection range union serializes to array");
+
+        SelectionRange? chain = null;
+        for (int index = 0; index < 1000; index++)
+        {
+            chain = new SelectionRange
+            {
+                Range = new Range(new Position((uint)index, 0), new Position((uint)index, 1)),
+                Parent = chain,
+            };
+        }
+
+        JsonValue serializedValue = ServerResults.SerializeSelectionRangeResponse(
+            new SelectionRangeResponse { SelectionRanges = [chain!] });
+        byte[] wire = JsonRPCWire.Serialize(new ResponseMessage
+        {
+            ID = ID.NewInt(1),
+            Result = serializedValue,
+        });
+        using JsonDocument document = JsonDocument.Parse(
+            wire,
+            new JsonDocumentOptions { MaxDepth = 10000 });
+        checks.Equal(1, document.RootElement.GetProperty("id").GetInt32(), "deep selection response wire ID");
+        JsonElement current = document.RootElement.GetProperty("result")[0];
+        int depth = 0;
+        while (true)
+        {
+            depth++;
+            checks.Equal("range", current.EnumerateObject().First().Name, "serialized selection range field order");
+            JsonElement range = current.GetProperty("range");
+            checks.Equal(1000 - depth, range.GetProperty("start").GetProperty("line").GetInt32(), "serialized selection range level");
+            if (!current.TryGetProperty("parent", out JsonElement parent))
+            {
+                break;
+            }
+
+            current = parent;
+        }
+
+        checks.Equal(1000, depth, "selection range response serializes 1000 levels");
+    }
+
+    private static int VerifySelectionChainWire(Checks checks, JsonElement current, string name)
+    {
+        int depth = 0;
+        int previousStartLine = int.MaxValue;
+        int previousStartCharacter = int.MaxValue;
+        int previousEndLine = int.MinValue;
+        int previousEndCharacter = int.MinValue;
+        while (true)
+        {
+            depth++;
+            string[] keys = current.EnumerateObject().Select(static property => property.Name).ToArray();
+            checks.True(
+                keys.Length is 1 or 2 && keys[0] == "range" && (keys.Length == 1 || keys[1] == "parent"),
+                $"{name}: field order range then parent");
+            JsonElement range = current.GetProperty("range");
+            JsonElement start = range.GetProperty("start");
+            JsonElement end = range.GetProperty("end");
+            int startLine = start.GetProperty("line").GetInt32();
+            int startCharacter = start.GetProperty("character").GetInt32();
+            int endLine = end.GetProperty("line").GetInt32();
+            int endCharacter = end.GetProperty("character").GetInt32();
+            checks.True(
+                startLine < endLine || (startLine == endLine && startCharacter <= endCharacter),
+                $"{name}: range {depth - 1} is ordered");
+            if (depth > 1)
+            {
+                checks.True(
+                    (startLine < previousStartLine || (startLine == previousStartLine && startCharacter <= previousStartCharacter))
+                    && (endLine > previousEndLine || (endLine == previousEndLine && endCharacter >= previousEndCharacter)),
+                    $"{name}: parent contains child at depth {depth - 1}");
+            }
+
+            previousStartLine = startLine;
+            previousStartCharacter = startCharacter;
+            previousEndLine = endLine;
+            previousEndCharacter = endCharacter;
+            if (!current.TryGetProperty("parent", out JsonElement parent))
+            {
+                break;
+            }
+
+            current = parent;
+        }
+
+        return depth;
+    }
+
+    private static string SelectionRangeRequest(int id, string uri, string positionsJson)
+    {
+        return SelectionRangeRawRequest(
+            id,
+            "{\"textDocument\":{\"uri\":\"" + uri + "\"},\"positions\":" + positionsJson + "}");
+    }
+
+    private static string SelectionRangeRawRequest(int id, string paramsJson)
+    {
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id.ToString(CultureInfo.InvariantCulture)
+            + ",\"method\":\"textDocument/selectionRange\",\"params\":" + paramsJson + "}";
     }
 
     private static void VerifyUtf8NegotiationAndFlatSymbols(Checks checks)

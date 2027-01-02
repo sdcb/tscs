@@ -2,7 +2,7 @@
   Derived from microsoft/TypeScript v7.1.2
   (715a8bf8d11b6ffac48be74167ea8caefa09e7a7), tsc/internal/lsp/server.go,
   tsc/internal/project/session.go, tsc/internal/ls/diagnostics.go,
-  tsc/internal/ls/symbols.go, and tsc/internal/ls/folding.go.
+  tsc/internal/ls/symbols.go, tsc/internal/ls/folding.go, and tsc/internal/ls/selectionranges.go.
   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
   Apache-2.0 modifications: real-host project corpus lifecycle and strict Go differential verification.
 -->
@@ -28,15 +28,15 @@ sends:
 
 1. `textDocument/didOpen` with the full disk text and version 1;
 2. `textDocument/diagnostic`, `textDocument/documentSymbol`, and
-   `textDocument/foldingRange` for the baseline;
+   `textDocument/foldingRange`, and `textDocument/selectionRange` for the baseline;
 3. one incremental `textDocument/didChange` at `(0,0)` inserting
-   `const __tscs_lspproject_probe = ;` and a newline, followed by all three pulls;
+   `const __tscs_lspproject_probe = ;` and a newline, followed by all four pulls;
 4. one incremental `textDocument/didChange` deleting that exact line, followed
-   by all three pulls;
-5. `textDocument/didClose`, followed by all three pulls.
+   by all four pulls;
+5. `textDocument/didClose`, followed by all four pulls.
 
 The recovered and closed responses must be byte-for-byte identical to the
-baseline for diagnostics, symbols, and folding. The edited response must
+baseline for diagnostics, symbols, folding, and selection ranges. The edited response must
 contain at least one pull diagnostic. Every source file is re-read and
 re-hashed after the run to prove that the host never modified disk bytes.
 
@@ -52,10 +52,10 @@ directly from the supplied read-only upstream tree. It keeps one real
 close sequence on the same real files. Its syntactic diagnostic report is
 built from upstream `Program.GetSyntacticDiagnostics` and
 `lsconv.DiagnosticToLSPPull`; document symbols and folding ranges come from
-upstream `LanguageService.ProvideDocumentSymbols` and
-`LanguageService.ProvideFoldingRange`.
+upstream `LanguageService.ProvideDocumentSymbols`,
+`LanguageService.ProvideFoldingRange`, and `LanguageService.ProvideSelectionRanges`.
 
-For each of the 4 phases and 3 features, the raw JSON result emitted by the
+For each of the 4 phases and 4 features, the raw JSON result emitted by the
 real C# host is compared ordinally with the raw JSON produced by the upstream
 Go package encoders. No sample is skipped. The Go module is generated in a
 uniquely named temporary directory with `GOWORK=off`, `GOPROXY=off`,
@@ -104,7 +104,7 @@ machine-local corpus paths.
 ## Strict progress report
 
 `--report <path>` writes one record for every processed file, including all
-four phases, all three methods, recovery/close consistency, source SHA256,
+four phases, all four methods, recovery/close consistency, source SHA256,
 corpus lock identities, and exact mismatch evidence. The schema is
 `tscs-lsp-project-strict-progress`. Report paths are outputs supplied by the
 caller; the verifier itself never writes under the upstream tree or any
@@ -118,7 +118,7 @@ failures, consistency failures, and disk mutations are counted separately.
 ## Observed locked-corpus result
 
 The full run over the pinned Vue and Hono trees processes all 282 corpus
-files plus the built-in fixture. All 2,264 recovery, close, edited-diagnostic,
-and disk-integrity checks pass. All 3,396 strict Go differentials are exact,
+files plus the built-in fixture. All 2,830 recovery, close, edited-diagnostic,
+and disk-integrity checks pass. All 4,528 strict Go differentials are exact,
 covering Vue 125/125, Hono 157/157, and the built-in fixture with zero known
 gaps and zero unexpected mismatches.

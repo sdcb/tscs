@@ -24,12 +24,15 @@ Covered behavior includes:
 - fragmented initialization frames and multiple coalesced frames on stdin;
 - initialize capability negotiation, string request IDs, initialized
   notification, didOpen/didChange/didSave/didClose, and document symbol,
-  folding range, and syntax pull diagnostics;
+  folding range, selection range, and syntax pull diagnostics;
 - pipelined concurrent feature requests and `$/cancelRequest` while a large
   document-symbol request is in flight, returning JSON-RPC `-32800` and
   continuing to shutdown;
 - real-process assignment-expando document-symbol merging and the exact empty
   `[]` folding-range wire response;
+- real-process `textDocument/selectionRange` over UTF-16 and UTF-8 sessions,
+  pipelined requests, empty documents/positions, cancellation `-32800`, and
+  recursive parent chains with omitted leaf parents;
 - normal `shutdown` + `exit`, `exit` without prior shutdown, stdin EOF without
   shutdown, and malformed framing failure with stderr/exit-code checks;
 - verification that stdout contains only framed JSON-RPC responses and no

@@ -10,6 +10,7 @@ using System.Text;
 using TypeScriptCS.Lsp.Folding;
 using TypeScriptCS.Lsp.Navigation;
 using TypeScriptCS.Lsp.Protocol;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Lsp.Session;
 using TypeScriptCS.Lsp.Transport;
 using IntegerOrString = TypeScriptCS.Lsp.Protocol.IntegerOrString;
@@ -39,6 +40,8 @@ internal static class ServerResults
         AppendBool(writer, result.Capabilities.DocumentSymbolProvider);
         AppendAscii(writer, ",\"foldingRangeProvider\":");
         AppendBool(writer, result.Capabilities.FoldingRangeProvider);
+        AppendAscii(writer, ",\"selectionRangeProvider\":");
+        AppendBool(writer, result.Capabilities.SelectionRangeProvider);
         AppendAscii(writer, ",\"diagnosticProvider\":{\"identifier\":");
         AppendString(writer, result.Capabilities.DiagnosticProvider.Identifier);
         AppendAscii(writer, ",\"interFileDependencies\":");
@@ -141,6 +144,31 @@ internal static class ServerResults
             }
 
             AppendFoldingRange(writer, response.FoldingRanges[i]);
+        }
+
+        AppendByte(writer, (byte)']');
+        return JsonValue.Parse(writer.WrittenSpan);
+    }
+
+    /// <summary>Serializes selection ranges or the upstream nullable response union.</summary>
+    internal static JsonValue SerializeSelectionRangeResponse(SelectionRangeResponse response)
+    {
+        var writer = new ArrayBufferWriter<byte>(256);
+        if (response.SelectionRanges is null)
+        {
+            AppendAscii(writer, "null");
+            return JsonValue.Parse(writer.WrittenSpan);
+        }
+
+        AppendByte(writer, (byte)'[');
+        for (int index = 0; index < response.SelectionRanges.Length; index++)
+        {
+            if (index != 0)
+            {
+                AppendByte(writer, (byte)',');
+            }
+
+            AppendSelectionRange(writer, response.SelectionRanges[index]);
         }
 
         AppendByte(writer, (byte)']');
@@ -306,6 +334,19 @@ internal static class ServerResults
         AppendAscii(writer, ",\"range\":");
         AppendRange(writer, symbol.Location.Range);
         AppendAscii(writer, "}}");
+    }
+
+    private static void AppendSelectionRange(ArrayBufferWriter<byte> writer, SelectionRange range)
+    {
+        AppendAscii(writer, "{\"range\":");
+        AppendRange(writer, range.Range);
+        if (range.Parent is not null)
+        {
+            AppendAscii(writer, ",\"parent\":");
+            AppendSelectionRange(writer, range.Parent);
+        }
+
+        AppendByte(writer, (byte)'}');
     }
 
     private static void AppendFoldingRange(ArrayBufferWriter<byte> writer, FoldingRange range)

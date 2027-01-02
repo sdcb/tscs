@@ -15,6 +15,7 @@ using TypeScriptCS.Lsp.Documents;
 using TypeScriptCS.Lsp.Folding;
 using TypeScriptCS.Lsp.Navigation;
 using TypeScriptCS.Lsp.Protocol;
+using TypeScriptCS.Lsp.SelectionRanges;
 using TypeScriptCS.Lsp.Session;
 using TypeScriptCS.TsPath;
 using TypeScriptCS.Vfs;
@@ -110,6 +111,7 @@ internal static class Program
             Path.Combine(candidate, "ls", "diagnostics.go"),
             Path.Combine(candidate, "ls", "symbols.go"),
             Path.Combine(candidate, "ls", "folding.go"),
+            Path.Combine(candidate, "ls", "selectionranges.go"),
         ];
         if (required.Any(path => !File.Exists(path)))
         {
@@ -159,6 +161,11 @@ internal static class Program
         ExpectSessionError(
             checks,
             SessionErrorCode.ServerNotInitialized,
+            () => dispatcher.SelectionRange(SelectionParams("/src/a.ts", P(0, 0))),
+            "selection ranges before initialize");
+        ExpectSessionError(
+            checks,
+            SessionErrorCode.ServerNotInitialized,
             () => dispatcher.Shutdown(),
             "shutdown before initialize");
         ExpectSessionError(
@@ -203,6 +210,7 @@ internal static class Program
         checks.True(!result.Capabilities.DiagnosticProvider.WorkspaceDiagnostics, "workspace diagnostics default");
         checks.True(result.Capabilities.DocumentSymbolProvider, "document symbol provider");
         checks.True(result.Capabilities.FoldingRangeProvider, "folding range provider");
+        checks.True(result.Capabilities.SelectionRangeProvider, "selection range provider");
 
         ExpectSessionError(
             checks,
@@ -219,6 +227,11 @@ internal static class Program
             SessionErrorCode.ServerNotInitialized,
             () => dispatcher.PullDiagnostics(DiagnosticsParams("/src/a.ts")),
             "request before initialized notification");
+        ExpectSessionError(
+            checks,
+            SessionErrorCode.ServerNotInitialized,
+            () => dispatcher.SelectionRange(SelectionParams("/src/a.ts", P(0, 0))),
+            "selection before initialized notification");
         ExpectSessionError(
             checks,
             SessionErrorCode.ServerNotInitialized,
@@ -279,6 +292,11 @@ internal static class Program
         checks.True(cleanSymbols.DocumentSymbols!.Any(static symbol => symbol.Name == "live"), "clean function symbol");
         FoldingRangeResponse cleanFolds = dispatcher.FoldingRange(FoldingParams(uriText));
         checks.True(cleanFolds.FoldingRanges is { Length: > 0 }, "clean folding ranges");
+        SelectionRangeResponse cleanSelection = dispatcher.SelectionRange(SelectionParams(uriText, P(0, 10)));
+        checks.Equal(
+            new Range(new Position(0, 9), new Position(0, 13)),
+            SelectionLeafRange(cleanSelection),
+            "clean selection range leaf");
 
         dispatcher.DidChange(ChangeParams(uriText, 2, WholeChange(broken)));
         DocumentSnapshot snapshot2 = session.CurrentSnapshot;
@@ -298,6 +316,12 @@ internal static class Program
         checks.True(
             session.FoldingRange(snapshot1, uri, lineFoldingOnly: false, collapsedText: false).FoldingRanges is { Length: > 0 },
             "folding works on explicit old snapshot");
+        SelectionRangeResponse brokenSelection = dispatcher.SelectionRange(SelectionParams(uriText, P(0, 10)));
+        checks.True(brokenSelection.SelectionRanges is { Length: 1 }, "selection ranges after change");
+        checks.Equal(
+            new Range(new Position(0, 9), new Position(0, 13)),
+            SelectionLeafRange(session.SelectionRange(snapshot2, uri, [new Position(0, 10)])),
+            "explicit snapshot selection range");
 
         dispatcher.DidSave(new DidSaveTextDocumentParams { TextDocument = new TextDocumentIdentifier(uri) });
         checks.Equal(2, session.CurrentSnapshot.GetFile(new RootedFilePath(uriText))!.Version, "save preserves version");
@@ -313,6 +337,11 @@ internal static class Program
             dispatcher.DocumentSymbol(SymbolsParams(uriText)).DocumentSymbols!.Any(static symbol => symbol.Name == "disk"),
             "close restores disk symbol");
         checks.True(dispatcher.FoldingRange(FoldingParams(uriText)).FoldingRanges is { Length: > 0 }, "close restores disk folds");
+        SelectionRangeResponse diskSelection = dispatcher.SelectionRange(SelectionParams(uriText, P(0, 10)));
+        checks.Equal(
+            new Range(new Position(0, 9), new Position(0, 13)),
+            SelectionLeafRange(diskSelection),
+            "close restores disk selection range");
         checks.Equal(brokenDiagnostics.Length, session.PullDiagnostics(snapshot2, uri).Items.Length, "pre-close snapshot remains usable");
 
         dispatcher.DidOpen(OpenParams(uriText, 3, reopened));
@@ -320,6 +349,10 @@ internal static class Program
         checks.True(
             dispatcher.DocumentSymbol(SymbolsParams(uriText)).DocumentSymbols!.Any(static symbol => symbol.Name == "Again"),
             "reopened class symbol");
+        checks.Equal(
+            new Range(new Position(0, 6), new Position(0, 11)),
+            SelectionLeafRange(dispatcher.SelectionRange(SelectionParams(uriText, P(0, 7)))),
+            "reopened document selection range");
     }
 
     private static void VerifyCapabilitiesDispatchAndTermination(Checks checks)
@@ -410,6 +443,11 @@ internal static class Program
         checks.True(
             dispatched.Dispatch(new FoldingRangeRequest(FoldingParams(uriText))) is SessionResult<FoldingRangeResponse>,
             "dispatch folding response type");
+        SessionResponse selectionResponse = dispatched.Dispatch(
+            new SelectionRangeRequest(SelectionParams(uriText, P(0, 1))));
+        checks.True(
+            selectionResponse is SessionResult<SelectionRangeResponse>,
+            "dispatch selection range response type");
 
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -430,6 +468,11 @@ internal static class Program
             "cancelled folding request");
         ExpectSessionError(
             checks,
+            SessionErrorCode.RequestCancelled,
+            () => dispatched.SelectionRange(SelectionParams(uriText, P(0, 1)), cancellation.Token),
+            "cancelled selection range request");
+        ExpectSessionError(
+            checks,
             SessionErrorCode.InternalError,
             () => dispatched.PullDiagnostics(DiagnosticsParams("/src/missing.ts")),
             "missing document maps to internal error");
@@ -443,6 +486,11 @@ internal static class Program
             SessionErrorCode.InternalError,
             () => dispatched.FoldingRange(FoldingParams("/src/missing.ts")),
             "missing folding document maps to internal error");
+        ExpectSessionError(
+            checks,
+            SessionErrorCode.InternalError,
+            () => dispatched.SelectionRange(SelectionParams("/src/missing.ts", P(0, 0))),
+            "missing selection document maps to internal error");
 
         LanguageSession first = dispatched.CurrentSession!;
         dispatched.Initialized();
@@ -465,6 +513,11 @@ internal static class Program
         ExpectSessionError(
             checks,
             SessionErrorCode.InvalidRequest,
+            () => dispatched.SelectionRange(SelectionParams(uriText, P(0, 1))),
+            "selection ranges after shutdown");
+        ExpectSessionError(
+            checks,
+            SessionErrorCode.InvalidRequest,
             () => dispatched.Shutdown(),
             "second shutdown");
         SessionResponse exitResponse = dispatched.Dispatch(new ExitNotification());
@@ -476,6 +529,11 @@ internal static class Program
             SessionErrorCode.InvalidRequest,
             () => dispatched.DocumentSymbol(SymbolsParams(uriText)),
             "request after exit");
+        ExpectSessionError(
+            checks,
+            SessionErrorCode.InvalidRequest,
+            () => dispatched.SelectionRange(SelectionParams(uriText, P(0, 1))),
+            "selection ranges after exit");
         ExpectSessionError(
             checks,
             SessionErrorCode.InvalidRequest,
@@ -523,7 +581,7 @@ internal static class Program
                     $"C#: {Truncate(localJson)}{Environment.NewLine}Go: {Truncate(oracleJson)}");
             }
 
-            fields += 14;
+            fields += 15;
             foreach (StepOutput step in localResult.Steps)
             {
                 fields += 3;
@@ -549,6 +607,15 @@ internal static class Program
                 if (step.FoldingRanges is { } foldingRanges)
                 {
                     fields += 1 + foldingRanges.Length * 6;
+                }
+
+                if (step.SelectionRanges is { } selectionRanges)
+                {
+                    fields += 1;
+                    foreach (SelectionRangeOutput selectionRange in selectionRanges)
+                    {
+                        fields += CountSelectionRangeFields(selectionRange);
+                    }
                 }
             }
         }
@@ -639,6 +706,11 @@ internal static class Program
         }
 
         return count;
+    }
+
+    private static int CountSelectionRangeFields(SelectionRangeOutput range)
+    {
+        return 4 + (range.Parent is null ? 0 : 1 + CountSelectionRangeFields(range.Parent));
     }
 
     private static ScenarioOutput BuildScenario(ScenarioInput scenario)
@@ -741,6 +813,17 @@ internal static class Program
                         });
                     output.FoldingRanges = folding.FoldingRanges?.Select(ToOutput).ToArray();
                     break;
+                case "selection":
+                    SelectionRangeResponse selection = dispatcher.SelectionRange(
+                        new SelectionRangeParams
+                        {
+                            TextDocument = new TextDocumentIdentifier(new DocumentUri(step.Uri)),
+                            Positions = (step.Positions ?? [])
+                                .Select(static position => new Position(position.Line, position.Character))
+                                .ToArray(),
+                        });
+                    output.SelectionRanges = selection.SelectionRanges?.Select(ToOutput).ToArray();
+                    break;
                 default:
                     throw new InvalidOperationException($"Unknown scenario step '{step.Kind}'.");
             }
@@ -774,6 +857,7 @@ internal static class Program
             WorkspaceDiagnostics = capabilities.DiagnosticProvider.WorkspaceDiagnostics,
             DocumentSymbolProvider = capabilities.DocumentSymbolProvider,
             FoldingRangeProvider = capabilities.FoldingRangeProvider,
+            SelectionRangeProvider = capabilities.SelectionRangeProvider,
             ServerName = result.ServerInfo.Name,
             ServerVersion = result.ServerInfo.Version,
         };
@@ -844,6 +928,15 @@ internal static class Program
         };
     }
 
+    private static SelectionRangeOutput ToOutput(SelectionRange range)
+    {
+        return new SelectionRangeOutput
+        {
+            Range = ToOutput(range.Range),
+            Parent = range.Parent is null ? null : ToOutput(range.Parent),
+        };
+    }
+
     private static RangeInput ToOutput(Range range)
     {
         return new RangeInput
@@ -881,19 +974,23 @@ internal static class Program
                 Diagnostics(appUri),
                 Symbols(appUri),
                 Folding(appUri),
+                Selection(appUri, P(1, 10), P(2, 9)),
                 Change(appUri, 2, Whole("// header\nfunction live() {\n  const broken = ;\n  return 1;\n}\n")),
                 Save(appUri),
                 Diagnostics(appUri),
                 Symbols(appUri),
                 Folding(appUri),
+                Selection(appUri, P(1, 10), P(2, 9)),
                 Close(appUri),
                 Diagnostics(appUri),
                 Symbols(appUri),
                 Folding(appUri),
+                Selection(appUri, P(0, 10), P(1, 3)),
                 Open(appUri, 3, "class Again {\n  method() {\n    return 2;\n  }\n}\n"),
                 Diagnostics(appUri),
                 Symbols(appUri),
                 Folding(appUri),
+                Selection(appUri, P(0, 7)),
             ],
         };
 
@@ -916,6 +1013,7 @@ internal static class Program
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(0, 8), P(2, 10)),
                 Change(
                     unicodeUri,
                     2,
@@ -931,10 +1029,12 @@ internal static class Program
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(2, 10), P(3, 10)),
                 Close(unicodeUri),
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(0, 7)),
             ],
         };
 
@@ -961,6 +1061,7 @@ internal static class Program
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(0, 28), P(1, 10)),
                 Change(
                     unicodeUri,
                     2,
@@ -970,10 +1071,12 @@ internal static class Program
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(0, 28), P(1, 10)),
                 Close(unicodeUri),
                 Diagnostics(unicodeUri),
                 Symbols(unicodeUri),
                 Folding(unicodeUri),
+                Selection(unicodeUri, P(1, 7)),
             ],
         };
 
@@ -1009,12 +1112,15 @@ internal static class Program
                 Open(tsxUri, 1, jsxV1, "typescriptreact"),
                 Symbols(tsxUri),
                 Folding(tsxUri),
+                Selection(tsxUri, P(4, 20), P(9, 24)),
                 Change(tsxUri, 2, Whole(jsxV2)),
                 Symbols(tsxUri),
                 Folding(tsxUri),
+                Selection(tsxUri, P(4, 20), P(9, 24)),
                 Close(tsxUri),
                 Symbols(tsxUri),
                 Folding(tsxUri),
+                Selection(tsxUri, P(1, 15)),
             ],
         };
 
@@ -1037,19 +1143,24 @@ internal static class Program
                 Symbols(bUri),
                 Folding(aUri),
                 Folding(bUri),
+                Selection(aUri, P(0, 12), P(1, 5)),
+                Selection(bUri, P(0, 8), P(1, 5)),
                 Change(aUri, 2, Whole("interface Alpha {\n  other: string;\n}\n")),
                 Diagnostics(aUri),
                 Symbols(aUri),
                 Folding(aUri),
+                Selection(aUri, P(1, 5)),
                 Close(aUri),
                 Diagnostics(aUri),
                 Symbols(aUri),
                 Folding(aUri),
+                Selection(aUri, P(0, 12)),
                 Diagnostics(bUri),
                 Close(bUri),
                 Diagnostics(bUri),
                 Symbols(bUri),
                 Folding(bUri),
+                Selection(bUri, P(0, 10)),
             ],
         };
 
@@ -1070,10 +1181,12 @@ internal static class Program
                 Diagnostics(errorsUri),
                 Symbols(errorsUri),
                 Folding(errorsUri),
+                Selection(errorsUri, P(2, 10), P(3, 4)),
                 Close(errorsUri),
                 Diagnostics(errorsUri),
                 Symbols(errorsUri),
                 Folding(errorsUri),
+                Selection(errorsUri, P(0, 10)),
             ],
         };
 
@@ -1158,6 +1271,21 @@ internal static class Program
 
     private static StepInput Folding(string uri) => new() { Kind = "folding", Uri = FileUri(uri).Value };
 
+    private static StepInput Selection(string uri, params PositionInput[] positions)
+    {
+        return new StepInput
+        {
+            Kind = "selection",
+            Uri = FileUri(uri).Value,
+            Positions = positions,
+        };
+    }
+
+    private static PositionInput P(uint line, uint character)
+    {
+        return new PositionInput { Line = line, Character = character };
+    }
+
     private static ContentChangeInput Whole(string text)
     {
         return new ContentChangeInput { Kind = "whole", WholeText = text };
@@ -1237,6 +1365,26 @@ internal static class Program
         {
             TextDocument = new TextDocumentIdentifier(new DocumentUri(FileUri(path).Value)),
         };
+    }
+
+    private static SelectionRangeParams SelectionParams(string path, params PositionInput[] positions)
+    {
+        return new SelectionRangeParams
+        {
+            TextDocument = new TextDocumentIdentifier(new DocumentUri(FileUri(path).Value)),
+            Positions = positions
+                .Select(static position => new Position(position.Line, position.Character))
+                .ToArray(),
+        };
+    }
+
+    private static Range SelectionLeafRange(SelectionRangeResponse response)
+    {
+        SelectionRange range = response.SelectionRanges
+            is { Length: 1 } selections
+            ? selections[0]
+            : throw new InvalidOperationException("Expected one selection range.");
+        return range.Range;
     }
 
     private static TextDocumentContentChangePartialOrWholeDocument WholeChange(string text)

@@ -6,13 +6,14 @@ against TypeScript v7.1.2 at commit
 
 The C# runner checks initialization negotiation, lifecycle error codes,
 didOpen/didChange/didSave/didClose snapshot transitions, pull diagnostics,
-document symbols, folding ranges, shutdown, exit, and cancellation. It drives
-the real `DocumentSnapshotStore`, syntax, navigation, and folding services.
+document symbols, folding ranges, selection ranges, shutdown, exit, and
+cancellation. It drives the real `DocumentSnapshotStore`, syntax, navigation,
+folding, and selection-range services.
 
 The Go oracle is injected into upstream `internal/lsp` with `go test -overlay`.
 It calls the real `Server.handleInitialize`, document notification handlers,
-diagnostic/symbol/folding handlers, and `project.Session`/`LanguageService`,
-then compares normalized initialize results and per-step outputs exactly with
-the C# typed dispatcher.
+diagnostic/symbol/folding/selection-range handlers, and
+`project.Session`/`LanguageService`, then compares normalized initialize
+results and per-step outputs exactly with the C# typed dispatcher.
 
 Run it through the repository verifier with `-Name lspsession`.
