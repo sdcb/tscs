@@ -94,10 +94,11 @@ internal static class Program
         Check(help.StandardError.Length == 0, $"--help wrote stderr: {Quote(help.StandardError)}");
         string[] requiredHelpFragments =
         [
-            $"tscs {Version} (lexical preview)",
+            $"tscs {Version} (preview)",
             "  tscs --help",
             "  tscs --version",
             "  tscs --scan <file>",
+            "  tscs --emit <file.ts>",
             "NDJSON",
             "kind, text, start, end",
             "diagnostics, eof",
@@ -107,9 +108,10 @@ internal static class Program
             "  0  success",
             "  1  input or output error",
             "  2  invalid or unsupported invocation",
-            "The TypeScript compiler is not implemented in this preview build.",
+            "  6  --emit input is outside the guarded ESNext emit slice",
+            "The TypeScript compiler is not yet complete in this preview build.",
             "Lexical scanning is available only through --scan <file>.",
-            "Type checking, emit, project references, and watch mode are unavailable.",
+            "Full type checking, downlevel emit, module transforms, project references, build orchestration, and watch mode are unavailable.",
         ];
         foreach (string fragment in requiredHelpFragments)
         {

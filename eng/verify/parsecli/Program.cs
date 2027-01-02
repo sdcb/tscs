@@ -119,11 +119,12 @@ internal static class Program
         Check(help.StandardError.Length == 0, $"--help wrote stderr: {Quote(help.StandardError)}");
         string[] requiredHelpFragments =
         [
-            $"tscs {Version} (lexical preview)",
+            $"tscs {Version} (preview)",
             "  tscs --help",
             "  tscs --version",
             "  tscs --scan <file>",
             "  tscs --parse <file>",
+            "  tscs --emit <file.ts>",
             "kind, text, start, end",
             "diagnostics, eof",
             "kind and category use C# enum member names",
@@ -132,11 +133,12 @@ internal static class Program
             "scriptKind",
             "half-open UTF-8 byte offsets",
             "unsigned uint value",
-            "  3  parsing completed with error diagnostics",
+            "  3  parsing or emit diagnostics were reported (--emit writes no JavaScript)",
             "  4  parser slice is not supported for this input",
-            "The TypeScript compiler is not implemented in this preview build.",
+            "  6  --emit input is outside the guarded ESNext emit slice",
+            "The TypeScript compiler is not yet complete in this preview build.",
             "Lexical scanning is available only through --scan <file>.",
-            "Type checking, emit, project references, and watch mode are unavailable.",
+            "Full type checking, downlevel emit, module transforms, project references, build orchestration, and watch mode are unavailable.",
             "The --parse preview produces syntax trees only; it does not type-check or emit code.",
         ];
         foreach (string fragment in requiredHelpFragments)

@@ -1,8 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // .reference/TypeScript/tsc/internal/scanner/scanner.go,
-// .reference/TypeScript/tsc/internal/core/core.go, and
-// .reference/TypeScript/tsc/internal/parser/parser.go.
-// Apache-2.0 modifications: lexical and syntax-tree preview CLI commands over the public Core facades.
+// .reference/TypeScript/tsc/internal/core/core.go,
+// .reference/TypeScript/tsc/internal/parser/parser.go, and
+// .reference/TypeScript/tsc/internal/compiler/emitter.go.
+// Apache-2.0 modifications: preview CLI commands over the public Core facades.
 
 using System.Text;
 using System.Text.Json;
@@ -53,13 +54,18 @@ internal static class Program
             return RunParseCommand(args);
         }
 
+        if (args.Length > 0 && args[0] == "--emit")
+        {
+            return EmitCommand.Run(args);
+        }
+
         if (args.Length > 0 && ListFilesCommand.IsListFilesInvocation(args))
         {
             return ListFilesCommand.Run(args);
         }
 
         Console.Error.WriteLine("tscs: this preview does not implement compiling TypeScript.");
-        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
+        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', 'tscs --emit <file.ts>', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
         return UnsupportedInvocationExitCode;
     }
 
@@ -334,13 +340,14 @@ internal static class Program
 
     internal static void WriteHelp()
     {
-        Console.Out.WriteLine($"tscs {CompilerVersion.Version} (lexical preview)");
+        Console.Out.WriteLine($"tscs {CompilerVersion.Version} (preview)");
         Console.Out.WriteLine();
         Console.Out.WriteLine("Usage:");
         Console.Out.WriteLine("  tscs --help");
         Console.Out.WriteLine("  tscs --version");
         Console.Out.WriteLine("  tscs --scan <file>");
         Console.Out.WriteLine("  tscs --parse <file>");
+        Console.Out.WriteLine("  tscs --emit <file.ts>");
         Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
         Console.Out.WriteLine("  tscs --listFilesOnly [--project <config-file>]");
         Console.Out.WriteLine();
@@ -359,6 +366,19 @@ internal static class Program
         Console.Out.WriteLine("                 also contains scriptKind. Diagnostics follow in emission order.");
         Console.Out.WriteLine("                 Offsets are half-open UTF-8 byte offsets and flags is the unsigned uint value.");
         Console.Out.WriteLine();
+        Console.Out.WriteLine("JavaScript emit preview:");
+        Console.Out.WriteLine("  --emit <file.ts> Parse and emit one strictly UTF-8 non-declaration .ts file to JavaScript");
+        Console.Out.WriteLine("                 on stdout. The target and module kind are fixed to ESNext, comments are");
+        Console.Out.WriteLine("                 retained, line endings are LF, and output has no byte-order mark.");
+        Console.Out.WriteLine("                 A leading UTF-8 BOM in the input is accepted and removed.");
+        Console.Out.WriteLine("                 No type checking, compiler options, or tsconfig discovery are performed,");
+        Console.Out.WriteLine("                 and no files are written. The exact lowercase .ts extension is required.");
+        Console.Out.WriteLine("                 Only the guarded SourceEmitter subset is accepted; module syntax that");
+        Console.Out.WriteLine("                 requires elision or transforms, enums, namespaces, decorators, JSX,");
+        Console.Out.WriteLine("                 parameter properties, using declarations, and auto-accessors are rejected.");
+        Console.Out.WriteLine("                 Success writes only JavaScript bytes to stdout. Failures write a diagnostic");
+        Console.Out.WriteLine("                 to stderr, write no JavaScript to stdout, and never fall back.");
+        Console.Out.WriteLine();
         Console.Out.WriteLine("Project file listing:");
         Console.Out.WriteLine("  --listFilesOnly [-p|--project <config-file>]");
         Console.Out.WriteLine("                 Load one tsconfig through the source-loading program graph and write each");
@@ -373,16 +393,18 @@ internal static class Program
         Console.Out.WriteLine();
         Console.Out.WriteLine("Exit codes:");
         Console.Out.WriteLine("  0  success");
-        Console.Out.WriteLine("  1  input or output error, or --listFilesOnly completed with diagnostics");
-        Console.Out.WriteLine("  2  invalid or unsupported invocation, or project configuration read error");
-        Console.Out.WriteLine("  3  parsing completed with error diagnostics");
+        Console.Out.WriteLine("  1  input or output error, invalid UTF-8, or --listFilesOnly completed with diagnostics");
+        Console.Out.WriteLine("  2  invalid or unsupported invocation, unsupported input, or project configuration read error");
+        Console.Out.WriteLine("  3  parsing or emit diagnostics were reported (--emit writes no JavaScript)");
         Console.Out.WriteLine("  4  parser slice is not supported for this input");
         Console.Out.WriteLine("  5  --listFilesOnly source-loading feature is not supported");
+        Console.Out.WriteLine("  6  --emit input is outside the guarded ESNext emit slice");
         Console.Out.WriteLine();
-        Console.Out.WriteLine("The TypeScript compiler is not implemented in this preview build.");
+        Console.Out.WriteLine("The TypeScript compiler is not yet complete in this preview build.");
         Console.Out.WriteLine("Lexical scanning is available only through --scan <file>.");
-        Console.Out.WriteLine("Full compiler support is unavailable. Type checking, emit, project references, and watch mode are unavailable.");
+        Console.Out.WriteLine("Full type checking, downlevel emit, module transforms, project references, build orchestration, and watch mode are unavailable.");
         Console.Out.WriteLine("The --parse preview produces syntax trees only; it does not type-check or emit code.");
+        Console.Out.WriteLine("The --emit preview performs guarded single-file ESNext JavaScript emit only; it does not type-check.");
         Console.Out.WriteLine("The --listFilesOnly preview reports source loading only; it does not type-check or emit code.");
         Console.Out.WriteLine("Compilation invocations remain unsupported and exit with code 2.");
     }

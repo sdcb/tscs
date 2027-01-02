@@ -1,0 +1,27 @@
+{
+  "assemblyName": "EmitCliVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "../cmd/tsc/main.go",
+    "../cmd/tsc/sys.go",
+    "compiler/emitter.go",
+    "compiler/program.go",
+    "core/compileroptions.go",
+    "execute/tsc.go",
+    "execute/tsc/compile.go",
+    "execute/tsc/emit.go",
+    "tsoptions/commandlineparser.go",
+    "tsoptions/options_generated.go",
+    "vfs/internal/internal.go"
+  ],
+  "upstreamDirectories": [
+    ".",
+    "../cmd/tsc"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "supportsAot": true
+}

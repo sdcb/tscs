@@ -1,3 +1,8 @@
+# Source: microsoft/TypeScript v7.1.2 (715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
+# .reference/TypeScript/tsc/internal/execute/tsc.go and
+# .reference/TypeScript/tsc/internal/execute/tsc/emit.go.
+# Apache-2.0 modifications: release smoke contract for the preview CLI,
+# including guarded UTF-8 ESNext emit, stdout/stderr isolation, and no disk writes.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -20,6 +25,8 @@ function Invoke-Cli {
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $startInfo.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
     if (-not [string]::IsNullOrEmpty($WorkingDirectory)) {
         $startInfo.WorkingDirectory = $WorkingDirectory
     }
@@ -93,14 +100,19 @@ if ($versionResult.ExitCode -ne 0 -or $versionText -ne "Version $Version") {
 
 $helpResult = Invoke-Cli -Arguments @('--help')
 if ($helpResult.ExitCode -ne 0 -or
-    $helpResult.StdOut -notmatch 'The TypeScript compiler is not implemented in this preview build\.' -or
+    $helpResult.StdOut -notmatch 'The TypeScript compiler is not yet complete in this preview build\.' -or
     $helpResult.StdOut -notmatch '--version' -or
     $helpResult.StdOut -notmatch '--help' -or
     $helpResult.StdOut -notmatch '--scan' -or
     $helpResult.StdOut -notmatch '--parse' -or
+    $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.ts>') -or
+    $helpResult.StdOut -notmatch 'fixed to ESNext' -or
+    $helpResult.StdOut -notmatch 'no files are written' -or
+    $helpResult.StdOut -notmatch 'never fall back' -or
     $helpResult.StdOut -notmatch [regex]::Escape('--listFilesOnly -p <config-file>') -or
     $helpResult.StdOut -notmatch 'does not type-check or emit' -or
-    $helpResult.StdOut -notmatch '--listFilesOnly source-loading feature is not supported') {
+    $helpResult.StdOut -notmatch '--listFilesOnly source-loading feature is not supported' -or
+    $helpResult.StdOut -notmatch [regex]::Escape('6  --emit input is outside the guarded ESNext emit slice')) {
     throw "Unexpected --help result (exit $($helpResult.ExitCode))."
 }
 
@@ -126,11 +138,26 @@ try {
     $parsePath = Join-Path $projectDirectory 'parse input.ts'
     $parseErrorPath = Join-Path $projectDirectory 'parse error.ts'
     $unsupportedParsePath = Join-Path $projectDirectory 'unsupported parse.txt'
+    $emitPath = Join-Path $projectDirectory 'emit input.ts'
+    $emitBomPath = Join-Path $projectDirectory 'emit bom.ts'
+    $emitSemanticPath = Join-Path $projectDirectory 'emit semantic.ts'
+    $emitParseErrorPath = Join-Path $projectDirectory 'emit parse error.ts'
+    $emitRefusePath = Join-Path $projectDirectory 'emit refuse.ts'
+    $emitUnsupportedPath = Join-Path $projectDirectory 'emit unsupported.tsx'
+    $emitInvalidUtf8Path = Join-Path $projectDirectory 'emit invalid utf8.ts'
     Write-FixtureFile -Path $scanPath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parsePath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parseErrorPath -Content "const value: = 1;`n"
     Write-FixtureFile -Path $unsupportedParsePath -Content "plain text`n"
-
+    Write-FixtureFile -Path $emitPath -Content "type Greeting = string;`nconst 问候: Greeting = `"你好🌍`";`nconsole.log(问候);`n"
+    $emitBomContent = [System.Text.Encoding]::UTF8.GetBytes("const bom: number = 7;`nconsole.log(bom);`n")
+    [System.IO.File]::WriteAllBytes($emitBomPath, [byte[]] (@(0xEF, 0xBB, 0xBF) + $emitBomContent))
+    Write-FixtureFile -Path $emitSemanticPath -Content "const bad: string = 123;`nconsole.log(bad);`n"
+    Write-FixtureFile -Path $emitParseErrorPath -Content "const 名称: string = `"值`";`nconst broken: number = ;`nconsole.log(broken);`n"
+    Write-FixtureFile -Path $emitRefusePath -Content "enum Color { Red, Blue }`nconst color: Color = Color.Red;`n"
+    Write-FixtureFile -Path $emitUnsupportedPath -Content "const view = <div />;`n"
+    $invalidUtf8Content = [byte[]] (@([System.Text.Encoding]::UTF8.GetBytes('const value = "')) + @(0xFF) + [System.Text.Encoding]::UTF8.GetBytes('"' + [char]10))
+    [System.IO.File]::WriteAllBytes($emitInvalidUtf8Path, $invalidUtf8Content)
     $scanResult = Invoke-Cli -Arguments @('--scan', $scanPath)
     if ($scanResult.ExitCode -ne 0 -or $scanResult.StdErr.Length -ne 0) {
         throw "--scan with a spaced path failed (exit $($scanResult.ExitCode)): $($scanResult.StdErr)"
@@ -198,6 +225,84 @@ try {
         $missingParse.StdOut.Length -ne 0 -or
         $missingParse.StdErr -notmatch 'failed to read') {
         throw "--parse missing-file error path was unexpected (exit $($missingParse.ExitCode))."
+    }
+
+    $projectFilesBeforeEmit = @(Get-ChildItem -LiteralPath $projectDirectory -File | Sort-Object Name | ForEach-Object Name)
+    $emitResult = Invoke-Cli -Arguments @('--emit', $emitPath)
+    $expectedEmit = '"use strict";' + "`n" + 'const 问候 = "你好🌍";' + "`n" + 'console.log(问候);' + "`n"
+    if ($emitResult.ExitCode -ne 0 -or
+        $emitResult.StdErr.Length -ne 0 -or
+        $emitResult.StdOut -cne $expectedEmit) {
+        throw "--emit UTF-8 ESNext result was unexpected (exit $($emitResult.ExitCode)): $($emitResult.StdErr)"
+    }
+
+    $emitBomResult = Invoke-Cli -Arguments @('--emit', $emitBomPath)
+    $expectedBomEmit = '"use strict";' + "`n" + 'const bom = 7;' + "`n" + 'console.log(bom);' + "`n"
+    if ($emitBomResult.ExitCode -ne 0 -or
+        $emitBomResult.StdErr.Length -ne 0 -or
+        $emitBomResult.StdOut -cne $expectedBomEmit) {
+        throw "--emit UTF-8 BOM input was unexpected (exit $($emitBomResult.ExitCode)): $($emitBomResult.StdErr)"
+    }
+
+    $emitSemanticResult = Invoke-Cli -Arguments @('--emit', $emitSemanticPath)
+    if ($emitSemanticResult.ExitCode -ne 0 -or
+        $emitSemanticResult.StdErr.Length -ne 0 -or
+        $emitSemanticResult.StdOut -notmatch 'const bad = 123;') {
+        throw "--emit semantic type error was incorrectly checked (exit $($emitSemanticResult.ExitCode)): $($emitSemanticResult.StdErr)"
+    }
+
+    $emitParseErrorResult = Invoke-Cli -Arguments @('--emit', $emitParseErrorPath)
+    if ($emitParseErrorResult.ExitCode -ne 3 -or
+        $emitParseErrorResult.StdOut.Length -ne 0 -or
+        $emitParseErrorResult.StdErr -notmatch 'TS1109 Error \[53\.\.54\): Expression expected\.' -or
+        $emitParseErrorResult.StdErr -notmatch 'no JavaScript was written') {
+        throw "--emit parse-error path was unexpected (exit $($emitParseErrorResult.ExitCode)): $($emitParseErrorResult.StdErr)"
+    }
+
+    $emitRefuseResult = Invoke-Cli -Arguments @('--emit', $emitRefusePath)
+    if ($emitRefuseResult.ExitCode -ne 6 -or
+        $emitRefuseResult.StdOut.Length -ne 0 -or
+        $emitRefuseResult.StdErr -notmatch 'enum runtime transform' -or
+        $emitRefuseResult.StdErr -notmatch 'fail closed' -or
+        $emitRefuseResult.StdErr -notmatch 'no fallback was attempted') {
+        throw "--emit unsupported-slice refusal was unexpected (exit $($emitRefuseResult.ExitCode)): $($emitRefuseResult.StdErr)"
+    }
+
+    $emitUnsupportedResult = Invoke-Cli -Arguments @('--emit', $emitUnsupportedPath)
+    if ($emitUnsupportedResult.ExitCode -ne 2 -or
+        $emitUnsupportedResult.StdOut.Length -ne 0 -or
+        $emitUnsupportedResult.StdErr -notmatch 'unsupported input for --emit' -or
+        $emitUnsupportedResult.StdErr -notmatch 'non-declaration \.ts') {
+        throw "--emit unsupported-extension path was unexpected (exit $($emitUnsupportedResult.ExitCode))."
+    }
+
+    $emitInvalidUtf8Result = Invoke-Cli -Arguments @('--emit', $emitInvalidUtf8Path)
+    if ($emitInvalidUtf8Result.ExitCode -ne 1 -or
+        $emitInvalidUtf8Result.StdOut.Length -ne 0 -or
+        $emitInvalidUtf8Result.StdErr -notmatch 'not valid UTF-8') {
+        throw "--emit invalid-UTF-8 path was unexpected (exit $($emitInvalidUtf8Result.ExitCode))."
+    }
+
+    $missingEmit = Invoke-Cli -Arguments @('--emit', (Join-Path $projectDirectory 'missing emit.ts'))
+    if ($missingEmit.ExitCode -ne 1 -or
+        $missingEmit.StdOut.Length -ne 0 -or
+        $missingEmit.StdErr -notmatch 'failed to read') {
+        throw "--emit missing-file error path was unexpected (exit $($missingEmit.ExitCode))."
+    }
+
+    foreach ($emitArguments in @(@('--emit'), @('--emit', $emitPath, 'extra.ts'), @('--emit', '--target', 'esnext', $emitPath))) {
+        $malformedEmit = Invoke-Cli -Arguments $emitArguments
+        if ($malformedEmit.ExitCode -ne 2 -or
+            $malformedEmit.StdOut.Length -ne 0 -or
+            $malformedEmit.StdErr -notmatch '--emit expects exactly one input file') {
+            throw "Malformed --emit invocation was unexpected: $($emitArguments -join ' ')"
+        }
+    }
+
+    $projectFilesAfterEmit = @(Get-ChildItem -LiteralPath $projectDirectory -File | Sort-Object Name | ForEach-Object Name)
+    if (($projectFilesBeforeEmit -join "`n") -cne ($projectFilesAfterEmit -join "`n") -or
+        @(Get-ChildItem -LiteralPath $projectDirectory -Filter '*.js' -File).Count -ne 0) {
+        throw '--emit unexpectedly wrote files to disk.'
     }
 
     $dependencyPath = Join-Path $projectDirectory 'dep.ts'
@@ -297,6 +402,7 @@ try {
         $malformedList.StdErr -notmatch 'requires exactly one project configuration') {
         throw "Malformed --listFilesOnly invocation was unexpected (exit $($malformedList.ExitCode))."
     }
+
 }
 finally {
     if (Test-Path -LiteralPath $fixtureRoot) {
@@ -304,4 +410,4 @@ finally {
     }
 }
 
-Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, listFilesOnly, diagnostics, and fail-closed error paths."
+Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, emit, listFilesOnly, UTF-8, no-disk, diagnostics, and fail-closed error paths."
