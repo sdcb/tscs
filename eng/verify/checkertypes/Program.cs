@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Checker;
+using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using Type = TypeScriptCS.Checker.Type;
 
@@ -848,6 +849,447 @@ internal static class Program
         Emit("compare.identity", Sign(literals.CompareTypes(unionSA, unionSA)));
         Emit("compare.nullBeforeString", Sign(literals.CompareTypes(null, unionSA)));
 
+        var deferredCompare = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        deferredCompare.InitializePrimitiveTypes();
+        Type deferredTarget = deferredCompare.NewObjectType(ObjectFlags.Interface, null);
+        deferredTarget.AsInterfaceType()!.Instantiations = new Dictionary<CacheHashKey, Type>();
+        Type mapperLitA = deferredCompare.GetStringLiteralType("a");
+        Type mapperLitB = deferredCompare.GetStringLiteralType("b");
+        Type mapperLitC = deferredCompare.GetStringLiteralType("c");
+        TypeMapper simpleAC = Checker.NewSimpleTypeMapper(mapperLitA, mapperLitC);
+        TypeMapper simpleBA = Checker.NewSimpleTypeMapper(mapperLitB, mapperLitA);
+        TypeMapper simpleAB = Checker.NewSimpleTypeMapper(mapperLitA, mapperLitB);
+
+        var deferredFactory = new NodeFactory();
+        Node deferredFileNode1 = deferredFactory.NewSourceFile(default, "first", null, null);
+        Node deferredFileNode2 = deferredFactory.NewSourceFile(default, "second", null, null);
+        SourceFile deferredFile1 = deferredFileNode1.AsSourceFile();
+        SourceFile deferredFile2 = deferredFileNode2.AsSourceFile();
+        deferredCompare.FileIndexMap[deferredFile1] = 2;
+        deferredCompare.FileIndexMap[deferredFile2] = 7;
+
+        Node deferredNodeEarly = deferredFactory.NewIdentifier("earlyNode");
+        deferredNodeEarly.Parent = deferredFileNode1;
+        deferredNodeEarly.Loc = new TextRange(10, 19);
+        Node deferredNodeLate = deferredFactory.NewIdentifier("lateNode");
+        deferredNodeLate.Parent = deferredFileNode1;
+        deferredNodeLate.Loc = new TextRange(40, 48);
+        Type createdEarlyAtLateNode = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            deferredNodeLate,
+            simpleAC,
+            null);
+        Type createdLateAtEarlyNode = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            deferredNodeEarly,
+            simpleBA,
+            null);
+        Emit("compare.deferred.nodePositionDelta", deferredCompare.CompareTypes(
+            createdEarlyAtLateNode,
+            createdLateAtEarlyNode));
+        Emit("compare.deferred.nodePositionReverseDelta", deferredCompare.CompareTypes(
+            createdLateAtEarlyNode,
+            createdEarlyAtLateNode));
+        Type deferredUnion = deferredCompare.GetUnionTypeEx(
+            [createdEarlyAtLateNode, createdLateAtEarlyNode],
+            UnionReduction.None,
+            null,
+            null);
+        Type deferredUnionReversed = deferredCompare.GetUnionTypeEx(
+            [createdLateAtEarlyNode, createdEarlyAtLateNode],
+            UnionReduction.None,
+            null,
+            null);
+        Emit("compare.deferred.unionIdentity", ReferenceEquals(deferredUnion, deferredUnionReversed));
+        Emit("compare.deferred.unionCount", deferredUnion.Types()?.Length ?? 0);
+        Emit("compare.deferred.unionFirstEarlierNode", ReferenceEquals(
+            deferredUnion.Types()![0],
+            createdLateAtEarlyNode));
+        Emit("compare.deferred.unionSecondLaterNode", ReferenceEquals(
+            deferredUnion.Types()![1],
+            createdEarlyAtLateNode));
+        Emit("compare.deferred.repeatStable",
+            Sign(deferredCompare.CompareTypes(createdEarlyAtLateNode, createdLateAtEarlyNode)) == 1 &&
+            Sign(deferredCompare.CompareTypes(createdEarlyAtLateNode, createdLateAtEarlyNode)) == 1);
+
+        Type eagerReference = deferredCompare.CreateTypeReference(deferredTarget, [mapperLitA]);
+        Emit("compare.deferred.vsEager", Sign(deferredCompare.CompareTypes(
+            createdEarlyAtLateNode,
+            eagerReference)));
+        Emit("compare.deferred.vsEagerReverse", Sign(deferredCompare.CompareTypes(
+            eagerReference,
+            createdEarlyAtLateNode)));
+
+        Node crossNodeFile1 = deferredFactory.NewIdentifier("crossFileFirst");
+        crossNodeFile1.Parent = deferredFileNode1;
+        crossNodeFile1.Loc = new TextRange(100, 114);
+        Node crossNodeFile2 = deferredFactory.NewIdentifier("crossFileSecond");
+        crossNodeFile2.Parent = deferredFileNode2;
+        crossNodeFile2.Loc = new TextRange(5, 20);
+        Type crossReferenceFile1 = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            crossNodeFile1,
+            simpleBA,
+            null);
+        Type crossReferenceFile2 = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            crossNodeFile2,
+            simpleAC,
+            null);
+        Emit("compare.deferred.crossFileIndexDelta", deferredCompare.CompareTypes(
+            crossReferenceFile1,
+            crossReferenceFile2));
+        Emit("compare.deferred.crossFileIndexReverseDelta", deferredCompare.CompareTypes(
+            crossReferenceFile2,
+            crossReferenceFile1));
+        Type crossUnion = deferredCompare.GetUnionTypeEx(
+            [crossReferenceFile2, crossReferenceFile1],
+            UnionReduction.None,
+            null,
+            null);
+        Type crossUnionReversed = deferredCompare.GetUnionTypeEx(
+            [crossReferenceFile1, crossReferenceFile2],
+            UnionReduction.None,
+            null,
+            null);
+        Emit("compare.deferred.crossFileUnionIdentity", ReferenceEquals(crossUnion, crossUnionReversed));
+        Emit("compare.deferred.crossFileUnionFirst", ReferenceEquals(
+            crossUnion.Types()![0],
+            crossReferenceFile1));
+        Emit("compare.deferred.crossFileUnionSecond", ReferenceEquals(
+            crossUnion.Types()![1],
+            crossReferenceFile2));
+
+        Node nestedParent1 = deferredFactory.NewIdentifier("nestedParentFirst");
+        nestedParent1.Parent = deferredFileNode1;
+        Node nestedParent2 = deferredFactory.NewIdentifier("nestedParentSecond");
+        nestedParent2.Parent = deferredFileNode1;
+        Node nestedNodeEarly = deferredFactory.NewIdentifier("nestedEarly");
+        nestedNodeEarly.Parent = nestedParent1;
+        nestedNodeEarly.Loc = new TextRange(20, 31);
+        Node nestedNodeLate = deferredFactory.NewIdentifier("nestedLate");
+        nestedNodeLate.Parent = nestedParent2;
+        nestedNodeLate.Loc = new TextRange(80, 90);
+        Type nestedReferenceEarly = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            nestedNodeEarly,
+            simpleBA,
+            null);
+        Type nestedReferenceLate = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            nestedNodeLate,
+            simpleAC,
+            null);
+        Emit("compare.deferred.sameFileNestedParentDelta", deferredCompare.CompareTypes(
+            nestedReferenceEarly,
+            nestedReferenceLate));
+        Emit("compare.deferred.sameFileNestedParentReverseDelta", deferredCompare.CompareTypes(
+            nestedReferenceLate,
+            nestedReferenceEarly));
+
+        var unindexedDeferred = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        unindexedDeferred.InitializePrimitiveTypes();
+        Type unindexedTarget = unindexedDeferred.NewObjectType(ObjectFlags.Interface, null);
+        Type unindexedFirst = unindexedDeferred.CreateDeferredTypeReference(
+            unindexedTarget,
+            crossNodeFile1,
+            null,
+            null);
+        Type unindexedSecond = unindexedDeferred.CreateDeferredTypeReference(
+            unindexedTarget,
+            crossNodeFile2,
+            null,
+            null);
+        Emit("compare.deferred.unindexedFilesIdOrder", Sign(unindexedDeferred.CompareTypes(
+            unindexedFirst,
+            unindexedSecond)));
+        Emit("compare.deferred.unindexedFilesReverseOrder", Sign(unindexedDeferred.CompareTypes(
+            unindexedSecond,
+            unindexedFirst)));
+
+        Node sharedMapperNode = deferredFactory.NewIdentifier("sharedMapperNode");
+        sharedMapperNode.Parent = deferredFileNode1;
+        sharedMapperNode.Loc = new TextRange(12, 28);
+        Type noMapperFirst = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            null,
+            null);
+        Type mapperACReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            simpleAC,
+            null);
+        Type noMapperSecond = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            null,
+            null);
+        Emit("compare.mapper.nonNilBeforeNil", Sign(deferredCompare.CompareTypes(
+            mapperACReference,
+            noMapperFirst)));
+        Emit("compare.mapper.nonNilBeforeNilReverse", Sign(deferredCompare.CompareTypes(
+            noMapperFirst,
+            mapperACReference)));
+        Emit("compare.mapper.bothNilIdOrder", Sign(deferredCompare.CompareTypes(
+            noMapperFirst,
+            noMapperSecond)));
+        Emit("compare.mapper.bothNilReverseOrder", Sign(deferredCompare.CompareTypes(
+            noMapperSecond,
+            noMapperFirst)));
+
+        Type simpleACReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            simpleAC,
+            null);
+        Type simpleBAReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            simpleBA,
+            null);
+        Type simpleABReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            simpleAB,
+            null);
+        Emit("compare.mapper.simpleSourceOrder", Sign(deferredCompare.CompareTypes(
+            simpleACReference,
+            simpleBAReference)));
+        Emit("compare.mapper.simpleSourceReverse", Sign(deferredCompare.CompareTypes(
+            simpleBAReference,
+            simpleACReference)));
+        Emit("compare.mapper.simpleTargetOrder", Sign(deferredCompare.CompareTypes(
+            simpleABReference,
+            simpleACReference)));
+        Emit("compare.mapper.simpleTargetReverse", Sign(deferredCompare.CompareTypes(
+            simpleACReference,
+            simpleABReference)));
+        Type simpleNullSourceReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewSimpleTypeMapper(null, mapperLitA),
+            null);
+        Type simpleNullTargetReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewSimpleTypeMapper(mapperLitA, null),
+            null);
+        Emit("compare.mapper.simpleNullSourceOrder", Sign(deferredCompare.CompareTypes(
+            simpleNullSourceReference,
+            simpleBAReference)));
+        Emit("compare.mapper.simpleNullTargetOrder", Sign(deferredCompare.CompareTypes(
+            simpleNullTargetReference,
+            simpleABReference)));
+
+        TypeMapper arraySourceA = Checker.NewArrayTypeMapper(
+            [mapperLitA, mapperLitC],
+            [mapperLitC]);
+        TypeMapper arraySourceB = Checker.NewArrayTypeMapper(
+            [mapperLitB, mapperLitA],
+            [mapperLitA]);
+        TypeMapper arrayTargetB = Checker.NewArrayTypeMapper(
+            [mapperLitA, mapperLitC],
+            [mapperLitB]);
+        TypeMapper arrayTargetC = Checker.NewArrayTypeMapper(
+            [mapperLitA, mapperLitC],
+            [mapperLitC]);
+        Type arraySourceAReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, arraySourceA, null);
+        Type arraySourceBReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, arraySourceB, null);
+        Type arrayTargetBReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, arrayTargetB, null);
+        Type arrayTargetCReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, arrayTargetC, null);
+        Emit("compare.mapper.arraySourceOrder", Sign(deferredCompare.CompareTypes(
+            arraySourceAReference,
+            arraySourceBReference)));
+        Emit("compare.mapper.arraySourceReverse", Sign(deferredCompare.CompareTypes(
+            arraySourceBReference,
+            arraySourceAReference)));
+        Emit("compare.mapper.arrayTargetOrder", Sign(deferredCompare.CompareTypes(
+            arrayTargetBReference,
+            arrayTargetCReference)));
+        Emit("compare.mapper.arrayTargetReverse", Sign(deferredCompare.CompareTypes(
+            arrayTargetCReference,
+            arrayTargetBReference)));
+        Type arrayLengthShortReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewArrayTypeMapper([mapperLitA], [mapperLitB]),
+            null);
+        Type arrayLengthLongReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewArrayTypeMapper(
+                [mapperLitA, mapperLitA],
+                [mapperLitB, mapperLitB]),
+            null);
+        Emit("compare.mapper.arrayLengthOrder", Sign(deferredCompare.CompareTypes(
+            arrayLengthShortReference,
+            arrayLengthLongReference)));
+        Type arrayNilReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewArrayTypeMapper(null, null),
+            null);
+        Type arrayEmptyReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewArrayTypeMapper([], []),
+            null);
+        Emit("compare.mapper.arrayNilEmptyIdOrder", Sign(deferredCompare.CompareTypes(
+            arrayNilReference,
+            arrayEmptyReference)));
+        Emit("compare.mapper.arrayNilEmptyReverseOrder", Sign(deferredCompare.CompareTypes(
+            arrayEmptyReference,
+            arrayNilReference)));
+
+        TypeMapper mergedSourceA = Checker.NewMergedTypeMapper(simpleAC, arrayTargetB);
+        TypeMapper mergedSourceB = Checker.NewMergedTypeMapper(simpleBA, arrayTargetC);
+        TypeMapper mergedSecondB = Checker.NewMergedTypeMapper(simpleAC, arrayTargetB);
+        TypeMapper mergedSecondC = Checker.NewMergedTypeMapper(simpleAC, arrayTargetC);
+        TypeMapper mergedNilFirst = Checker.NewMergedTypeMapper(null, arrayTargetB);
+        TypeMapper mergedNonNilFirst = Checker.NewMergedTypeMapper(simpleAC, arrayTargetB);
+        Type mergedSourceAReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedSourceA, null);
+        Type mergedSourceBReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedSourceB, null);
+        Type mergedSecondBReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedSecondB, null);
+        Type mergedSecondCReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedSecondC, null);
+        Type mergedNilFirstReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedNilFirst, null);
+        Type mergedNonNilFirstReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, mergedNonNilFirst, null);
+        Emit("compare.mapper.mergedFirstOrder", Sign(deferredCompare.CompareTypes(
+            mergedSourceAReference,
+            mergedSourceBReference)));
+        Emit("compare.mapper.mergedFirstReverse", Sign(deferredCompare.CompareTypes(
+            mergedSourceBReference,
+            mergedSourceAReference)));
+        Emit("compare.mapper.mergedSecondOrder", Sign(deferredCompare.CompareTypes(
+            mergedSecondBReference,
+            mergedSecondCReference)));
+        Emit("compare.mapper.mergedSecondReverse", Sign(deferredCompare.CompareTypes(
+            mergedSecondCReference,
+            mergedSecondBReference)));
+        Emit("compare.mapper.mergedNilFirstOrder", Sign(deferredCompare.CompareTypes(
+            mergedNilFirstReference,
+            mergedNonNilFirstReference)));
+        Emit("compare.mapper.mergedNilFirstReverse", Sign(deferredCompare.CompareTypes(
+            mergedNonNilFirstReference,
+            mergedNilFirstReference)));
+        Emit("compare.mapper.kindSimpleMinusMerged", deferredCompare.CompareTypes(
+            simpleACReference,
+            mergedNilFirstReference));
+        Emit("compare.mapper.kindSimpleMinusMergedReverse", deferredCompare.CompareTypes(
+            mergedNilFirstReference,
+            simpleACReference));
+
+        Type unknownMapperReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            new TypeMapper(),
+            null);
+        Type inferenceMapperReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            new TypeMapper(TypeMapperKind.Inference),
+            null);
+        Emit("compare.mapper.unknownBeforeSimple", Sign(deferredCompare.CompareTypes(
+            unknownMapperReference,
+            simpleACReference)));
+        Emit("compare.mapper.inferenceBeforeSimple", Sign(deferredCompare.CompareTypes(
+            inferenceMapperReference,
+            simpleACReference)));
+        Emit("compare.mapper.unknownInferenceIdOrder", Sign(deferredCompare.CompareTypes(
+            unknownMapperReference,
+            inferenceMapperReference)));
+        Emit("compare.mapper.unknownInferenceReverse", Sign(deferredCompare.CompareTypes(
+            inferenceMapperReference,
+            unknownMapperReference)));
+
+        int deferredMapperCalls = 0;
+        TypeMapper orderDeferredMapper = Checker.NewDeferredTypeMapper(
+            [mapperLitA],
+            new Func<Type?>?[]
+            {
+                () =>
+                {
+                    deferredMapperCalls++;
+                    return mapperLitC;
+                },
+            });
+        Type deferredMapperReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget, sharedMapperNode, orderDeferredMapper, null);
+        Type arraySingleReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewArrayToSingleTypeMapper([mapperLitA], mapperLitB),
+            null);
+        Emit("compare.mapper.deferredArraySingleIdOrder", Sign(deferredCompare.CompareTypes(
+            deferredMapperReference,
+            arraySingleReference)));
+        Emit("compare.mapper.deferredArraySingleReverse", Sign(deferredCompare.CompareTypes(
+            arraySingleReference,
+            deferredMapperReference)));
+
+        int functionMapperCalls = 0;
+        Type functionMapperReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewFunctionTypeMapper(_ =>
+            {
+                functionMapperCalls++;
+                return mapperLitC;
+            }),
+            null);
+        Type compositeMapperReference = deferredCompare.CreateDeferredTypeReference(
+            deferredTarget,
+            sharedMapperNode,
+            Checker.NewCompositeTypeMapper(deferredCompare, simpleAC, null),
+            null);
+        Emit("compare.mapper.functionCompositeIdOrder", Sign(deferredCompare.CompareTypes(
+            functionMapperReference,
+            compositeMapperReference)));
+        Emit("compare.mapper.functionCompositeReverse", Sign(deferredCompare.CompareTypes(
+            compositeMapperReference,
+            functionMapperReference)));
+
+        Type stableDeferredUnion = deferredCompare.GetUnionTypeEx(
+            [arraySingleReference, deferredMapperReference],
+            UnionReduction.None,
+            null,
+            null);
+        Type stableDeferredUnionReversed = deferredCompare.GetUnionTypeEx(
+            [deferredMapperReference, arraySingleReference],
+            UnionReduction.None,
+            null,
+            null);
+        Type stableDeferredUnionRepeat = deferredCompare.GetUnionTypeEx(
+            [arraySingleReference, deferredMapperReference],
+            UnionReduction.None,
+            null,
+            null);
+        Emit("compare.mapper.stableUnionIdentity", ReferenceEquals(
+            stableDeferredUnion,
+            stableDeferredUnionReversed));
+        Emit("compare.mapper.stableUnionRepeatIdentity", ReferenceEquals(
+            stableDeferredUnion,
+            stableDeferredUnionRepeat));
+        Emit("compare.mapper.stableUnionCount", stableDeferredUnion.Types()?.Length ?? 0);
+        Emit("compare.mapper.stableUnionFirstLowerId", ReferenceEquals(
+            stableDeferredUnion.Types()![0],
+            deferredMapperReference));
+        Emit("compare.mapper.stableUnionSecondHigherId", ReferenceEquals(
+            stableDeferredUnion.Types()![1],
+            arraySingleReference));
+        Emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls);
+        Emit("compare.mapper.lazyFunctionCalls", functionMapperCalls);
+
         var looseChecker = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
         looseChecker.InitializePrimitiveTypes();
         Emit("union.loose.nullString", ReferenceEquals(looseChecker.GetUnionType([looseChecker.NullType!, looseChecker.StringType!]), looseChecker.StringType));
@@ -1643,6 +2085,22 @@ internal static class Program
         Emit("instantiate.substitution.typeVariableDistinct", !ReferenceEquals(
             substitutionTypeVariableResult,
             substitutionTypeVariable));
+        Type substitutionRelationTypeVariable = instChecker.InstantiateType(
+            instChecker.NewSubstitutionType(instA, instChecker.StringType!),
+            Checker.NewSimpleTypeMapper(instA, instB))!;
+        Type expectedSubstitutionRelationTypeVariable = instChecker.GetSubstitutionType(
+            instB,
+            instChecker.StringType!);
+        Emit("instantiate.substitution.relationTypeVariableIdentity", ReferenceEquals(
+            substitutionRelationTypeVariable,
+            expectedSubstitutionRelationTypeVariable));
+        Emit("instantiate.substitution.relationTypeVariableFlags", (uint)substitutionRelationTypeVariable.Flags());
+        Emit("instantiate.substitution.relationTypeVariableBase", ReferenceEquals(
+            substitutionRelationTypeVariable.AsSubstitutionType().BaseType(),
+            instB));
+        Emit("instantiate.substitution.relationTypeVariableConstraint", ReferenceEquals(
+            substitutionRelationTypeVariable.AsSubstitutionType().SubstConstraint(),
+            instChecker.StringType));
 
         Type indexForInstantiation = instChecker.GetIndexType(instA);
         Type indexInstantiated = instChecker.InstantiateType(

@@ -858,8 +858,21 @@ internal partial class Checker
                 }
                 else
                 {
-                    throw new InvalidOperationException(
-                        "Ordering deferred type references requires node and mapper comparison support.");
+                    // Deferred references to the same target are ordered by source location first.
+                    int nodeComparison = CompareNodes(r1.Node, r2.Node);
+                    if (nodeComparison != 0)
+                    {
+                        return nodeComparison;
+                    }
+
+                    // Instantiations of the same deferred reference are then ordered by mapper.
+                    int mapperComparison = CompareTypeMappers(
+                        r1.Mapper,
+                        r2.Mapper);
+                    if (mapperComparison != 0)
+                    {
+                        return mapperComparison;
+                    }
                 }
             }
             else if (reference1)
@@ -1177,11 +1190,93 @@ internal partial class Checker
         SourceFile? file2 = AstApi.GetSourceFileOfNode(n2);
         if (!ReferenceEquals(file1, file2))
         {
-            throw new InvalidOperationException(
-                "Comparing nodes from different source files requires the checker file index map.");
+            int fileIndex1 = file1 is not null && FileIndexMap.TryGetValue(file1, out int index1)
+                ? index1
+                : 0;
+            int fileIndex2 = file2 is not null && FileIndexMap.TryGetValue(file2, out int index2)
+                ? index2
+                : 0;
+            return fileIndex1 - fileIndex2;
         }
 
         return n1.Pos() - n2.Pos();
+    }
+
+    private int CompareTypeMappers(TypeMapper? m1, TypeMapper? m2)
+    {
+        if (ReferenceEquals(m1, m2))
+        {
+            return 0;
+        }
+
+        if (m1 is null)
+        {
+            return 1;
+        }
+
+        if (m2 is null)
+        {
+            return -1;
+        }
+
+        TypeMapperKind kind1 = ComparableMapperKind(m1.Kind());
+        TypeMapperKind kind2 = ComparableMapperKind(m2.Kind());
+        if (kind1 != kind2)
+        {
+            return (int)kind1 - (int)kind2;
+        }
+
+        switch (kind1)
+        {
+            case TypeMapperKind.Simple:
+            {
+                SimpleTypeMapper simple1 = (SimpleTypeMapper)m1;
+                SimpleTypeMapper simple2 = (SimpleTypeMapper)m2;
+                int sourceComparison = CompareTypes(simple1.Source, simple2.Source);
+                if (sourceComparison != 0)
+                {
+                    return sourceComparison;
+                }
+
+                return CompareTypes(simple1.Target, simple2.Target);
+            }
+            case TypeMapperKind.Array:
+            {
+                ArrayTypeMapper array1 = (ArrayTypeMapper)m1;
+                ArrayTypeMapper array2 = (ArrayTypeMapper)m2;
+                int sourcesComparison = CompareTypeLists(array1.Sources, array2.Sources);
+                if (sourcesComparison != 0)
+                {
+                    return sourcesComparison;
+                }
+
+                return CompareTypeLists(array1.Targets, array2.Targets);
+            }
+            case TypeMapperKind.Merged:
+            {
+                MergedTypeMapper merged1 = (MergedTypeMapper)m1;
+                MergedTypeMapper merged2 = (MergedTypeMapper)m2;
+                int firstComparison = CompareTypeMappers(merged1.M1, merged2.M1);
+                if (firstComparison != 0)
+                {
+                    return firstComparison;
+                }
+
+                return CompareTypeMappers(merged1.M2, merged2.M2);
+            }
+        }
+
+        return 0;
+    }
+
+    // Only simple, array, and merged mappers have structural ordering; other kinds compare equal.
+    private static TypeMapperKind ComparableMapperKind(TypeMapperKind kind)
+    {
+        return kind switch
+        {
+            TypeMapperKind.Simple or TypeMapperKind.Array or TypeMapperKind.Merged => kind,
+            _ => TypeMapperKind.Unknown,
+        };
     }
 
     private int CompareTypeLists(Type[]? s1, Type[]? s2)

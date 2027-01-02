@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 )
 
@@ -869,6 +870,515 @@ func runUnionTypeOracle() []string {
 	emit("compare.identity", oracleSign(CompareTypes(sA, sA)))
 	emit("compare.nullBeforeString", oracleSign(CompareTypes(nil, sA)))
 
+	{
+		deferredCompare := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+		initializePrimitiveOracle(deferredCompare)
+		deferredCompare.compareSymbols = deferredCompare.compareSymbolsWorker
+		deferredTarget := deferredCompare.newObjectType(ObjectFlagsInterface, nil)
+		deferredTarget.AsInterfaceType().instantiations = make(map[CacheHashKey]*Type)
+		mapperLitA := deferredCompare.getStringLiteralType("a")
+		mapperLitB := deferredCompare.getStringLiteralType("b")
+		mapperLitC := deferredCompare.getStringLiteralType("c")
+		simpleAC := newSimpleTypeMapper(mapperLitA, mapperLitC)
+		simpleBA := newSimpleTypeMapper(mapperLitB, mapperLitA)
+		simpleAB := newSimpleTypeMapper(mapperLitA, mapperLitB)
+
+		deferredFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+		deferredFileNode1 := deferredFactory.NewSourceFile(ast.SourceFileParseOptions{}, "first", nil, nil)
+		deferredFileNode2 := deferredFactory.NewSourceFile(ast.SourceFileParseOptions{}, "second", nil, nil)
+		deferredFile1 := deferredFileNode1.AsSourceFile()
+		deferredFile2 := deferredFileNode2.AsSourceFile()
+		deferredCompare.fileIndexMap = map[*ast.SourceFile]int{
+			deferredFile1: 2,
+			deferredFile2: 7,
+		}
+
+		deferredNodeEarly := deferredFactory.NewIdentifier("earlyNode")
+		deferredNodeEarly.Parent = deferredFileNode1
+		deferredNodeEarly.Loc = core.NewTextRange(10, 19)
+		deferredNodeLate := deferredFactory.NewIdentifier("lateNode")
+		deferredNodeLate.Parent = deferredFileNode1
+		deferredNodeLate.Loc = core.NewTextRange(40, 48)
+		createdEarlyAtLateNode := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			deferredNodeLate,
+			simpleAC,
+			nil,
+		)
+		createdLateAtEarlyNode := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			deferredNodeEarly,
+			simpleBA,
+			nil,
+		)
+		emit("compare.deferred.nodePositionDelta", CompareTypes(
+			createdEarlyAtLateNode,
+			createdLateAtEarlyNode,
+		))
+		emit("compare.deferred.nodePositionReverseDelta", CompareTypes(
+			createdLateAtEarlyNode,
+			createdEarlyAtLateNode,
+		))
+		deferredUnion := deferredCompare.getUnionTypeEx(
+			[]*Type{createdEarlyAtLateNode, createdLateAtEarlyNode},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		deferredUnionReversed := deferredCompare.getUnionTypeEx(
+			[]*Type{createdLateAtEarlyNode, createdEarlyAtLateNode},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		emit("compare.deferred.unionIdentity", deferredUnion == deferredUnionReversed)
+		emit("compare.deferred.unionCount", len(deferredUnion.Types()))
+		emit("compare.deferred.unionFirstEarlierNode", deferredUnion.Types()[0] == createdLateAtEarlyNode)
+		emit("compare.deferred.unionSecondLaterNode", deferredUnion.Types()[1] == createdEarlyAtLateNode)
+		emit("compare.deferred.repeatStable",
+			oracleSign(CompareTypes(createdEarlyAtLateNode, createdLateAtEarlyNode)) == "1" &&
+				oracleSign(CompareTypes(createdEarlyAtLateNode, createdLateAtEarlyNode)) == "1")
+
+		eagerReference := deferredCompare.createTypeReference(deferredTarget, []*Type{mapperLitA})
+		emit("compare.deferred.vsEager", oracleSign(CompareTypes(
+			createdEarlyAtLateNode,
+			eagerReference,
+		)))
+		emit("compare.deferred.vsEagerReverse", oracleSign(CompareTypes(
+			eagerReference,
+			createdEarlyAtLateNode,
+		)))
+
+		crossNodeFile1 := deferredFactory.NewIdentifier("crossFileFirst")
+		crossNodeFile1.Parent = deferredFileNode1
+		crossNodeFile1.Loc = core.NewTextRange(100, 114)
+		crossNodeFile2 := deferredFactory.NewIdentifier("crossFileSecond")
+		crossNodeFile2.Parent = deferredFileNode2
+		crossNodeFile2.Loc = core.NewTextRange(5, 20)
+		crossReferenceFile1 := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			crossNodeFile1,
+			simpleBA,
+			nil,
+		)
+		crossReferenceFile2 := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			crossNodeFile2,
+			simpleAC,
+			nil,
+		)
+		emit("compare.deferred.crossFileIndexDelta", CompareTypes(
+			crossReferenceFile1,
+			crossReferenceFile2,
+		))
+		emit("compare.deferred.crossFileIndexReverseDelta", CompareTypes(
+			crossReferenceFile2,
+			crossReferenceFile1,
+		))
+		crossUnion := deferredCompare.getUnionTypeEx(
+			[]*Type{crossReferenceFile2, crossReferenceFile1},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		crossUnionReversed := deferredCompare.getUnionTypeEx(
+			[]*Type{crossReferenceFile1, crossReferenceFile2},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		emit("compare.deferred.crossFileUnionIdentity", crossUnion == crossUnionReversed)
+		emit("compare.deferred.crossFileUnionFirst", crossUnion.Types()[0] == crossReferenceFile1)
+		emit("compare.deferred.crossFileUnionSecond", crossUnion.Types()[1] == crossReferenceFile2)
+
+		nestedParent1 := deferredFactory.NewIdentifier("nestedParentFirst")
+		nestedParent1.Parent = deferredFileNode1
+		nestedParent2 := deferredFactory.NewIdentifier("nestedParentSecond")
+		nestedParent2.Parent = deferredFileNode1
+		nestedNodeEarly := deferredFactory.NewIdentifier("nestedEarly")
+		nestedNodeEarly.Parent = nestedParent1
+		nestedNodeEarly.Loc = core.NewTextRange(20, 31)
+		nestedNodeLate := deferredFactory.NewIdentifier("nestedLate")
+		nestedNodeLate.Parent = nestedParent2
+		nestedNodeLate.Loc = core.NewTextRange(80, 90)
+		nestedReferenceEarly := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			nestedNodeEarly,
+			simpleBA,
+			nil,
+		)
+		nestedReferenceLate := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			nestedNodeLate,
+			simpleAC,
+			nil,
+		)
+		emit("compare.deferred.sameFileNestedParentDelta", CompareTypes(
+			nestedReferenceEarly,
+			nestedReferenceLate,
+		))
+		emit("compare.deferred.sameFileNestedParentReverseDelta", CompareTypes(
+			nestedReferenceLate,
+			nestedReferenceEarly,
+		))
+
+		unindexedDeferred := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+		initializePrimitiveOracle(unindexedDeferred)
+		unindexedDeferred.compareSymbols = unindexedDeferred.compareSymbolsWorker
+		unindexedTarget := unindexedDeferred.newObjectType(ObjectFlagsInterface, nil)
+		unindexedFirst := unindexedDeferred.createDeferredTypeReference(
+			unindexedTarget,
+			crossNodeFile1,
+			nil,
+			nil,
+		)
+		unindexedSecond := unindexedDeferred.createDeferredTypeReference(
+			unindexedTarget,
+			crossNodeFile2,
+			nil,
+			nil,
+		)
+		emit("compare.deferred.unindexedFilesIdOrder", oracleSign(CompareTypes(
+			unindexedFirst,
+			unindexedSecond,
+		)))
+		emit("compare.deferred.unindexedFilesReverseOrder", oracleSign(CompareTypes(
+			unindexedSecond,
+			unindexedFirst,
+		)))
+
+		sharedMapperNode := deferredFactory.NewIdentifier("sharedMapperNode")
+		sharedMapperNode.Parent = deferredFileNode1
+		sharedMapperNode.Loc = core.NewTextRange(12, 28)
+		noMapperFirst := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			nil,
+			nil,
+		)
+		mapperACReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			simpleAC,
+			nil,
+		)
+		noMapperSecond := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			nil,
+			nil,
+		)
+		emit("compare.mapper.nonNilBeforeNil", oracleSign(CompareTypes(
+			mapperACReference,
+			noMapperFirst,
+		)))
+		emit("compare.mapper.nonNilBeforeNilReverse", oracleSign(CompareTypes(
+			noMapperFirst,
+			mapperACReference,
+		)))
+		emit("compare.mapper.bothNilIdOrder", oracleSign(CompareTypes(
+			noMapperFirst,
+			noMapperSecond,
+		)))
+		emit("compare.mapper.bothNilReverseOrder", oracleSign(CompareTypes(
+			noMapperSecond,
+			noMapperFirst,
+		)))
+
+		simpleACReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			simpleAC,
+			nil,
+		)
+		simpleBAReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			simpleBA,
+			nil,
+		)
+		simpleABReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			simpleAB,
+			nil,
+		)
+		emit("compare.mapper.simpleSourceOrder", oracleSign(CompareTypes(
+			simpleACReference,
+			simpleBAReference,
+		)))
+		emit("compare.mapper.simpleSourceReverse", oracleSign(CompareTypes(
+			simpleBAReference,
+			simpleACReference,
+		)))
+		emit("compare.mapper.simpleTargetOrder", oracleSign(CompareTypes(
+			simpleABReference,
+			simpleACReference,
+		)))
+		emit("compare.mapper.simpleTargetReverse", oracleSign(CompareTypes(
+			simpleACReference,
+			simpleABReference,
+		)))
+		simpleNullSourceReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newSimpleTypeMapper(nil, mapperLitA),
+			nil,
+		)
+		simpleNullTargetReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newSimpleTypeMapper(mapperLitA, nil),
+			nil,
+		)
+		emit("compare.mapper.simpleNullSourceOrder", oracleSign(CompareTypes(
+			simpleNullSourceReference,
+			simpleBAReference,
+		)))
+		emit("compare.mapper.simpleNullTargetOrder", oracleSign(CompareTypes(
+			simpleNullTargetReference,
+			simpleABReference,
+		)))
+
+		arraySourceA := newArrayTypeMapper(
+			[]*Type{mapperLitA, mapperLitC},
+			[]*Type{mapperLitC},
+		)
+		arraySourceB := newArrayTypeMapper(
+			[]*Type{mapperLitB, mapperLitA},
+			[]*Type{mapperLitA},
+		)
+		arrayTargetB := newArrayTypeMapper(
+			[]*Type{mapperLitA, mapperLitC},
+			[]*Type{mapperLitB},
+		)
+		arrayTargetC := newArrayTypeMapper(
+			[]*Type{mapperLitA, mapperLitC},
+			[]*Type{mapperLitC},
+		)
+		arraySourceAReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, arraySourceA, nil)
+		arraySourceBReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, arraySourceB, nil)
+		arrayTargetBReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, arrayTargetB, nil)
+		arrayTargetCReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, arrayTargetC, nil)
+		emit("compare.mapper.arraySourceOrder", oracleSign(CompareTypes(
+			arraySourceAReference,
+			arraySourceBReference,
+		)))
+		emit("compare.mapper.arraySourceReverse", oracleSign(CompareTypes(
+			arraySourceBReference,
+			arraySourceAReference,
+		)))
+		emit("compare.mapper.arrayTargetOrder", oracleSign(CompareTypes(
+			arrayTargetBReference,
+			arrayTargetCReference,
+		)))
+		emit("compare.mapper.arrayTargetReverse", oracleSign(CompareTypes(
+			arrayTargetCReference,
+			arrayTargetBReference,
+		)))
+		arrayLengthShortReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newArrayTypeMapper([]*Type{mapperLitA}, []*Type{mapperLitB}),
+			nil,
+		)
+		arrayLengthLongReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newArrayTypeMapper(
+				[]*Type{mapperLitA, mapperLitA},
+				[]*Type{mapperLitB, mapperLitB},
+			),
+			nil,
+		)
+		emit("compare.mapper.arrayLengthOrder", oracleSign(CompareTypes(
+			arrayLengthShortReference,
+			arrayLengthLongReference,
+		)))
+		arrayNilReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newArrayTypeMapper(nil, nil),
+			nil,
+		)
+		arrayEmptyReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newArrayTypeMapper([]*Type{}, []*Type{}),
+			nil,
+		)
+		emit("compare.mapper.arrayNilEmptyIdOrder", oracleSign(CompareTypes(
+			arrayNilReference,
+			arrayEmptyReference,
+		)))
+		emit("compare.mapper.arrayNilEmptyReverseOrder", oracleSign(CompareTypes(
+			arrayEmptyReference,
+			arrayNilReference,
+		)))
+
+		mergedSourceA := newMergedTypeMapper(simpleAC, arrayTargetB)
+		mergedSourceB := newMergedTypeMapper(simpleBA, arrayTargetC)
+		mergedSecondB := newMergedTypeMapper(simpleAC, arrayTargetB)
+		mergedSecondC := newMergedTypeMapper(simpleAC, arrayTargetC)
+		mergedNilFirst := newMergedTypeMapper(nil, arrayTargetB)
+		mergedNonNilFirst := newMergedTypeMapper(simpleAC, arrayTargetB)
+		mergedSourceAReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedSourceA, nil)
+		mergedSourceBReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedSourceB, nil)
+		mergedSecondBReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedSecondB, nil)
+		mergedSecondCReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedSecondC, nil)
+		mergedNilFirstReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedNilFirst, nil)
+		mergedNonNilFirstReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, mergedNonNilFirst, nil)
+		emit("compare.mapper.mergedFirstOrder", oracleSign(CompareTypes(
+			mergedSourceAReference,
+			mergedSourceBReference,
+		)))
+		emit("compare.mapper.mergedFirstReverse", oracleSign(CompareTypes(
+			mergedSourceBReference,
+			mergedSourceAReference,
+		)))
+		emit("compare.mapper.mergedSecondOrder", oracleSign(CompareTypes(
+			mergedSecondBReference,
+			mergedSecondCReference,
+		)))
+		emit("compare.mapper.mergedSecondReverse", oracleSign(CompareTypes(
+			mergedSecondCReference,
+			mergedSecondBReference,
+		)))
+		emit("compare.mapper.mergedNilFirstOrder", oracleSign(CompareTypes(
+			mergedNilFirstReference,
+			mergedNonNilFirstReference,
+		)))
+		emit("compare.mapper.mergedNilFirstReverse", oracleSign(CompareTypes(
+			mergedNonNilFirstReference,
+			mergedNilFirstReference,
+		)))
+		emit("compare.mapper.kindSimpleMinusMerged", CompareTypes(
+			simpleACReference,
+			mergedNilFirstReference,
+		))
+		emit("compare.mapper.kindSimpleMinusMergedReverse", CompareTypes(
+			mergedNilFirstReference,
+			simpleACReference,
+		))
+
+		unknownMapperReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			&TypeMapper{},
+			nil,
+		)
+		inferenceMapperReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			&TypeMapper{kind: TypeMapperKindInference},
+			nil,
+		)
+		emit("compare.mapper.unknownBeforeSimple", oracleSign(CompareTypes(
+			unknownMapperReference,
+			simpleACReference,
+		)))
+		emit("compare.mapper.inferenceBeforeSimple", oracleSign(CompareTypes(
+			inferenceMapperReference,
+			simpleACReference,
+		)))
+		emit("compare.mapper.unknownInferenceIdOrder", oracleSign(CompareTypes(
+			unknownMapperReference,
+			inferenceMapperReference,
+		)))
+		emit("compare.mapper.unknownInferenceReverse", oracleSign(CompareTypes(
+			inferenceMapperReference,
+			unknownMapperReference,
+		)))
+
+		deferredMapperCalls := 0
+		orderDeferredMapper := newDeferredTypeMapper(
+			[]*Type{mapperLitA},
+			[]func() *Type{
+				func() *Type {
+					deferredMapperCalls++
+					return mapperLitC
+				},
+			},
+		)
+		deferredMapperReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget, sharedMapperNode, orderDeferredMapper, nil)
+		arraySingleReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newArrayToSingleTypeMapper([]*Type{mapperLitA}, mapperLitB),
+			nil,
+		)
+		emit("compare.mapper.deferredArraySingleIdOrder", oracleSign(CompareTypes(
+			deferredMapperReference,
+			arraySingleReference,
+		)))
+		emit("compare.mapper.deferredArraySingleReverse", oracleSign(CompareTypes(
+			arraySingleReference,
+			deferredMapperReference,
+		)))
+
+		functionMapperCalls := 0
+		functionMapperReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newFunctionTypeMapper(func(*Type) *Type {
+				functionMapperCalls++
+				return mapperLitC
+			}),
+			nil,
+		)
+		compositeMapperReference := deferredCompare.createDeferredTypeReference(
+			deferredTarget,
+			sharedMapperNode,
+			newCompositeTypeMapper(deferredCompare, simpleAC, nil),
+			nil,
+		)
+		emit("compare.mapper.functionCompositeIdOrder", oracleSign(CompareTypes(
+			functionMapperReference,
+			compositeMapperReference,
+		)))
+		emit("compare.mapper.functionCompositeReverse", oracleSign(CompareTypes(
+			compositeMapperReference,
+			functionMapperReference,
+		)))
+
+		stableDeferredUnion := deferredCompare.getUnionTypeEx(
+			[]*Type{arraySingleReference, deferredMapperReference},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		stableDeferredUnionReversed := deferredCompare.getUnionTypeEx(
+			[]*Type{deferredMapperReference, arraySingleReference},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		stableDeferredUnionRepeat := deferredCompare.getUnionTypeEx(
+			[]*Type{arraySingleReference, deferredMapperReference},
+			UnionReductionNone,
+			nil,
+			nil,
+		)
+		emit("compare.mapper.stableUnionIdentity", stableDeferredUnion == stableDeferredUnionReversed)
+		emit("compare.mapper.stableUnionRepeatIdentity", stableDeferredUnion == stableDeferredUnionRepeat)
+		emit("compare.mapper.stableUnionCount", len(stableDeferredUnion.Types()))
+		emit("compare.mapper.stableUnionFirstLowerId", stableDeferredUnion.Types()[0] == deferredMapperReference)
+		emit("compare.mapper.stableUnionSecondHigherId", stableDeferredUnion.Types()[1] == arraySingleReference)
+		emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls)
+		emit("compare.mapper.lazyFunctionCalls", functionMapperCalls)
+	}
+
 	loose := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
 	initializePrimitiveOracle(loose)
 	emit("union.loose.nullString", loose.getUnionType([]*Type{loose.nullType, loose.stringType}) == loose.stringType)
@@ -1528,6 +2038,15 @@ func runMapperInstantiationOracle() []string {
 	emit("instantiate.substitution.typeVariableBase", substitutionTypeVariableResult.AsSubstitutionType().BaseType() == iB)
 	emit("instantiate.substitution.typeVariableConstraint", substitutionTypeVariableResult.AsSubstitutionType().SubstConstraint() == inst.stringType)
 	emit("instantiate.substitution.typeVariableDistinct", substitutionTypeVariableResult != substitutionTypeVariable)
+	substitutionRelationTypeVariable := inst.instantiateType(
+		inst.newSubstitutionType(iA, inst.stringType),
+		newSimpleTypeMapper(iA, iB),
+	)
+	expectedSubstitutionRelationTypeVariable := inst.getSubstitutionType(iB, inst.stringType)
+	emit("instantiate.substitution.relationTypeVariableIdentity", substitutionRelationTypeVariable == expectedSubstitutionRelationTypeVariable)
+	emit("instantiate.substitution.relationTypeVariableFlags", uint32(substitutionRelationTypeVariable.flags))
+	emit("instantiate.substitution.relationTypeVariableBase", substitutionRelationTypeVariable.AsSubstitutionType().BaseType() == iB)
+	emit("instantiate.substitution.relationTypeVariableConstraint", substitutionRelationTypeVariable.AsSubstitutionType().SubstConstraint() == inst.stringType)
 
 	indexForInstantiation := inst.getIndexType(iA)
 	indexInstantiated := inst.instantiateType(indexForInstantiation, newSimpleTypeMapper(iA, inst.unknownType))
