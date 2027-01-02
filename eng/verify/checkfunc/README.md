@@ -21,6 +21,10 @@ An array literal returned from a numeric function is compared with the real Go
 Program diagnostic, including its wrapper-object message chain, rather than
 remaining an unsupported boundary.
 
+A `while` statement inside a function body and a conditional return type are
+also compared with the real Go Program as positive differential cases instead
+of remaining unsupported boundaries.
+
 The original array-return sample runs as a positive Go differential case, and
 a second fixture binds a minimal global `Array<T>` declaration before resolving
 a declared `string[]` return annotation. That fixture verifies that

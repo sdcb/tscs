@@ -542,6 +542,16 @@ internal static class Program
             StrictConfig,
             MainFile(
                 "function f(): number { return [1]; }\n")),
+        new DifferentialCase(
+            "while-statement",
+            StrictConfig,
+            MainFile(
+                "function f(): number { while (false) {} return 1; }")),
+        new DifferentialCase(
+            "conditional-return-type",
+            StrictConfig,
+            MainFile(
+                "function f(): string extends string ? string : number { return \"x\"; }")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -730,12 +740,6 @@ internal static class Program
                 "function-var-statement",
                 "function f(): number { var x: number = 1; return x; }",
                 "var variable declarations",
-                null
-            ),
-            (
-                "conditional-return-type",
-                "function f(): string extends string ? string : number { return \"x\"; }",
-                "KindConditionalType",
                 null
             ),
             (
