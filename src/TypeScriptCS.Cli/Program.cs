@@ -54,7 +54,7 @@ internal static class Program
             return RunParseCommand(args);
         }
 
-        if (args.Length > 0 && args[0] == "--emit")
+        if (EmitCommand.IsEmitInvocation(args))
         {
             return EmitCommand.Run(args);
         }
@@ -354,6 +354,7 @@ internal static class Program
         Console.Out.WriteLine("  tscs --parse <file>");
         Console.Out.WriteLine("  tscs --emit <file.ts>");
         Console.Out.WriteLine("  tscs --emit <file.mts>");
+        Console.Out.WriteLine("  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>");
         Console.Out.WriteLine("  tscs --check <file.ts>");
         Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
         Console.Out.WriteLine("  tscs --listFilesOnly [--project <config-file>]");
@@ -384,9 +385,12 @@ internal static class Program
         Console.Out.WriteLine("                 ESNext modules supported by SourceEmitter are emitted: exported declarations,");
         Console.Out.WriteLine("                 side-effect imports, type-only imports/exports, export *, import.meta,");
         Console.Out.WriteLine("                 dynamic import, and forced-module .mts output. Checker-dependent value");
-        Console.Out.WriteLine("                 imports/exports require verbatimModuleSyntax, which this CLI does not expose.");
-        Console.Out.WriteLine("                 Enums, namespaces, decorators, JSX, parameter properties, using declarations,");
-        Console.Out.WriteLine("                 and auto-accessors are rejected.");
+        Console.Out.WriteLine("                 imports/exports require --verbatimModuleSyntax. That flag maps to");
+        Console.Out.WriteLine("                 SourceEmitOptions.VerbatimModuleSyntax = true; it may appear before or after");
+        Console.Out.WriteLine("                 --emit or the input file. It preserves runtime import/export bindings and");
+        Console.Out.WriteLine("                 enables guarded runtime emit for enums, namespaces, and parameter properties.");
+        Console.Out.WriteLine("                 Default --emit keeps the checker-independent behavior and rejects those constructs.");
+        Console.Out.WriteLine("                 Decorators, JSX, using declarations, and auto-accessors remain rejected.");
         Console.Out.WriteLine("                 Success writes only JavaScript bytes to stdout. Failures write a diagnostic");
         Console.Out.WriteLine("                 to stderr, write no JavaScript to stdout, and never fall back.");
         Console.Out.WriteLine();

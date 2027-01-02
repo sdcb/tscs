@@ -10,7 +10,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>Sdcb.TypeScriptCS.Cli</PackageId>
     <Title>TypeScriptCS CLI</Title>
-    <Description>Command-line entry point (tscs) for TypeScriptCS, an independent C#/.NET migration of the Microsoft TypeScript v7.1.2 Go compiler. This preview supports --help, --version, lexical --scan &lt;file&gt;, syntax-tree --parse &lt;file&gt;, guarded single-file ESNext --emit &lt;file.ts|file.mts&gt;, strict single-file semantic --check &lt;file.ts&gt;, and source-loading --listFilesOnly; full compilation, complete type checking, module/downlevel transforms, and watch mode are not implemented. Native AOT publish is supported.</Description>
+    <Description>Command-line entry point (tscs) for TypeScriptCS, an independent C#/.NET migration of the Microsoft TypeScript v7.1.2 Go compiler. This preview supports --help, --version, lexical --scan &lt;file&gt;, syntax-tree --parse &lt;file&gt;, guarded single-file ESNext --emit [--verbatimModuleSyntax] &lt;file.ts|file.mts&gt;, strict single-file semantic --check &lt;file.ts&gt;, and source-loading --listFilesOnly; full compilation, complete type checking, non-ESNext/downlevel transforms, and watch mode are not implemented. Native AOT publish is supported.</Description>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>tscs</ToolCommandName>
     <PackageIcon>icon.png</PackageIcon>

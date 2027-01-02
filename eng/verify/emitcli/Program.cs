@@ -113,11 +113,17 @@ internal static class Program
             $"tscs {ExpectedVersion} (preview)",
             "  tscs --emit <file.ts>",
             "  tscs --emit <file.mts>",
+            "  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>",
             "  tscs --check <file.ts>",
             "JavaScript emit preview:",
             "The target and module kind are fixed to ESNext",
             "ESNext modules supported by SourceEmitter are emitted",
             "forced-module .mts output",
+            "imports/exports require --verbatimModuleSyntax",
+            "SourceEmitOptions.VerbatimModuleSyntax = true",
+            "it may appear before or after",
+            "enables guarded runtime emit for enums, namespaces, and parameter properties",
+            "Default --emit keeps the checker-independent behavior and rejects those constructs.",
             "A leading UTF-8 BOM in the input is accepted and removed.",
             "No type checking, compiler options, or tsconfig discovery are performed,",
             "and no files are written. An exact lowercase .ts or .mts extension is required.",
@@ -218,6 +224,11 @@ internal static class Program
             ["--emit", samplePath, "extra.ts"],
             ["--emit", "--target", "esnext", samplePath],
             ["--emit", samplePath, "--outDir", "out"],
+            ["--emit", "--verbatimModuleSyntax"],
+            ["--emit", samplePath, "extra.ts", "--verbatimModuleSyntax"],
+            ["--emit", "--verbatimModuleSyntax", "--verbatimModuleSyntax", samplePath],
+            ["--emit", "--unknown", samplePath],
+            ["--verbatimModuleSyntax", "--emit"],
         ];
         foreach (string[] arguments in malformedEmitInvocations)
         {
@@ -227,7 +238,9 @@ internal static class Program
             Check(result.StandardOutput.Length == 0, $"malformed '{label}' wrote stdout");
             Check(result.StandardErrorText.Contains("--emit expects exactly one input file", StringComparison.Ordinal),
                 $"malformed '{label}' missed its usage diagnostic");
-            Check(result.StandardErrorText.Contains("Usage: tscs --emit <file.ts|file.mts>", StringComparison.Ordinal),
+            Check(result.StandardErrorText.Contains(
+                    "Usage: tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>",
+                    StringComparison.Ordinal),
                 $"malformed '{label}' missed its usage line");
             checks++;
         }
@@ -415,52 +428,159 @@ internal static class Program
         for (int index = 0; index < cases.Count; index++)
         {
             (string name, string fileName, byte[] source) = cases[index];
-            string caseRoot = Path.Combine(root, $"{index:D2} {name} 路径");
-            string goDirectory = Path.Combine(caseRoot, "go");
-            string localDirectory = Path.Combine(caseRoot, "local");
-            Directory.CreateDirectory(goDirectory);
-            Directory.CreateDirectory(localDirectory);
-
-            const string invalidConfig =
-                "{ \"compilerOptions\": { \"target\": \"not-a-target\" }, \"files\": [\"main.ts\"] }\n";
-            File.WriteAllBytes(Path.Combine(goDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
-            File.WriteAllBytes(Path.Combine(localDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
-            File.WriteAllBytes(Path.Combine(goDirectory, fileName), source);
-            string localSourcePath = Path.Combine(localDirectory, fileName);
-            File.WriteAllBytes(localSourcePath, source);
-
-            string[] goArguments =
-            [
-                "--ignoreConfig",
-                "--noCheck",
-                "--target", "esnext",
-                "--module", "esnext",
-                "--noEmitOnError",
-                "--outDir", "out",
+            totalBytes += await RunDifferentialCaseAsync(
+                goTsc,
+                tscs,
+                root,
+                index,
+                name,
                 fileName,
-            ];
-            CliResult goResult = await goTsc.RunAsync(goDirectory, goArguments, CliTimeout);
-            Check(
-                goResult.ExitCode == 0,
-                $"Go ESNext case '{name}' exited with {goResult.ExitCode}: {goResult.StandardErrorText}");
-            Check(goResult.StandardOutput.Length == 0, $"Go ESNext case '{name}' wrote stdout");
-            Check(goResult.StandardError.Length == 0, $"Go ESNext case '{name}' wrote stderr");
+                source,
+                verbatimModuleSyntax: false,
+                checkOrderVariants: false);
+        }
 
-            string goOutputName = fileName.EndsWith(".mts", StringComparison.Ordinal) ? "main.mjs" : "main.js";
-            string goOutputPath = Path.Combine(goDirectory, "out", goOutputName);
-            Check(File.Exists(goOutputPath), $"Go ESNext case '{name}' did not emit out/{goOutputName}");
-            byte[] expected = File.ReadAllBytes(goOutputPath);
+        const string runtimeEnumVerbatim = """
+            export enum Direction {
+              Up,
+              Down = 10,
+              Left = Down + 2,
+            }
+            export const enum Edge { A = 3, B = A + 1 }
+            export const value: number = Direction.Left + Edge.B;
+            """;
+        const string runtimeNamespaceVerbatim = """
+            namespace Runtime.Nested {
+              export const value: number = 1;
+              export function read(): number { return value; }
+              export enum State { Ready, Done }
+            }
+            console.log(Runtime.Nested.read(), Runtime.Nested.State.Done);
+            """;
+        const string runtimeParameterPropertyVerbatim = """
+            class Base { constructor(public base: number) {} }
+            class Child extends Base {
+              constructor(public value: number, private readonly scale = 2) {
+                super(value * scale);
+              }
+            }
+            new Child(3);
+            """;
+        (string Name, string FileName, byte[] Source, bool CheckOrderVariants)[] verbatimCases =
+        [
+            ("verbatim-enum-runtime", "main.ts", StrictUtf8.GetBytes(runtimeEnumVerbatim), true),
+            ("verbatim-namespace-runtime", "main.ts", StrictUtf8.GetBytes(runtimeNamespaceVerbatim), false),
+            ("verbatim-parameter-property-runtime", "main.ts", StrictUtf8.GetBytes(runtimeParameterPropertyVerbatim), false),
+            (
+                "verbatim-value-import",
+                "main.ts",
+                StrictUtf8.GetBytes("import { value } from \"./other\";\nconst result: number = value;\n"),
+                true),
+            (
+                "verbatim-mts-enum",
+                "main.mts",
+                StrictUtf8.GetBytes("export enum Mode { A, B }\nexport const mode: Mode = Mode.B;\n"),
+                false),
+        ];
+        for (int index = 0; index < verbatimCases.Length; index++)
+        {
+            (string name, string fileName, byte[] source, bool checkOrderVariants) = verbatimCases[index];
+            totalBytes += await RunDifferentialCaseAsync(
+                goTsc,
+                tscs,
+                root,
+                cases.Count + index,
+                name,
+                fileName,
+                source,
+                verbatimModuleSyntax: true,
+                checkOrderVariants);
+        }
 
-            string[] before = SnapshotFiles(localDirectory);
-            string localArgument = name == "utf8-bom-input" ? localSourcePath : fileName;
-            CliResult local = await tscs.RunAsync(localDirectory, ["--emit", localArgument], CliTimeout);
-            Check(local.ExitCode == 0, $"tscs --emit case '{name}' exited with {local.ExitCode}: {local.StandardErrorText}");
+        return (cases.Count + verbatimCases.Length, totalBytes);
+    }
+
+    private static async Task<int> RunDifferentialCaseAsync(
+        CliProcess goTsc,
+        CliProcess tscs,
+        string root,
+        int index,
+        string name,
+        string fileName,
+        byte[] source,
+        bool verbatimModuleSyntax,
+        bool checkOrderVariants)
+    {
+        string caseRoot = Path.Combine(root, $"{index:D2} {name} 路径");
+        string goDirectory = Path.Combine(caseRoot, "go");
+        string localDirectory = Path.Combine(caseRoot, "local");
+        Directory.CreateDirectory(goDirectory);
+        Directory.CreateDirectory(localDirectory);
+
+        const string invalidConfig =
+            "{ \"compilerOptions\": { \"target\": \"not-a-target\" }, \"files\": [\"main.ts\"] }\n";
+        File.WriteAllBytes(Path.Combine(goDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
+        File.WriteAllBytes(Path.Combine(localDirectory, "tsconfig.json"), StrictUtf8.GetBytes(invalidConfig));
+        File.WriteAllBytes(Path.Combine(goDirectory, fileName), source);
+        string localSourcePath = Path.Combine(localDirectory, fileName);
+        File.WriteAllBytes(localSourcePath, source);
+
+        var goArguments = new List<string>
+        {
+            "--ignoreConfig",
+            "--noCheck",
+        };
+        if (verbatimModuleSyntax)
+        {
+            goArguments.Add("--verbatimModuleSyntax");
+        }
+
+        goArguments.AddRange(
+        [
+            "--target", "esnext",
+            "--module", "esnext",
+            "--noEmitOnError",
+            "--outDir", "out",
+            fileName,
+        ]);
+        CliResult goResult = await goTsc.RunAsync(goDirectory, goArguments, CliTimeout);
+        Check(
+            goResult.ExitCode == 0,
+            $"Go ESNext case '{name}' exited with {goResult.ExitCode}: {goResult.StandardErrorText}");
+        Check(goResult.StandardOutput.Length == 0, $"Go ESNext case '{name}' wrote stdout");
+        Check(goResult.StandardError.Length == 0, $"Go ESNext case '{name}' wrote stderr");
+
+        string goOutputName = fileName.EndsWith(".mts", StringComparison.Ordinal) ? "main.mjs" : "main.js";
+        string goOutputPath = Path.Combine(goDirectory, "out", goOutputName);
+        Check(File.Exists(goOutputPath), $"Go ESNext case '{name}' did not emit out/{goOutputName}");
+        byte[] expected = File.ReadAllBytes(goOutputPath);
+
+        string[] before = SnapshotFiles(localDirectory);
+        string localArgument = name == "utf8-bom-input" ? localSourcePath : fileName;
+        List<string[]> localInvocations = verbatimModuleSyntax
+            ? [["--emit", "--verbatimModuleSyntax", localArgument]]
+            : [["--emit", localArgument]];
+        if (checkOrderVariants)
+        {
+            localInvocations.Add(["--emit", localArgument, "--verbatimModuleSyntax"]);
+            localInvocations.Add(["--verbatimModuleSyntax", "--emit", localArgument]);
+            localInvocations.Add(["--verbatimModuleSyntax", localArgument, "--emit"]);
+            localInvocations.Add([localArgument, "--emit", "--verbatimModuleSyntax"]);
+            localInvocations.Add([localArgument, "--verbatimModuleSyntax", "--emit"]);
+        }
+
+        foreach (string[] invocation in localInvocations)
+        {
+            CliResult local = await tscs.RunAsync(localDirectory, invocation, CliTimeout);
+            string label = string.Join(' ', invocation);
+            Check(local.ExitCode == 0,
+                $"tscs {label} for case '{name}' exited with {local.ExitCode}: {local.StandardErrorText}");
             Check(local.StandardError.Length == 0,
-                $"tscs --emit case '{name}' wrote stderr: {Quote(local.StandardErrorText)}");
-            CheckNoWrites(localDirectory, before, $"successful emit case '{name}'");
+                $"tscs {label} for case '{name}' wrote stderr: {Quote(local.StandardErrorText)}");
+            CheckNoWrites(localDirectory, before, $"successful emit case '{name}' via {label}");
             if (!local.StandardOutput.AsSpan().SequenceEqual(expected))
             {
-                throw new InvalidDataException(BuildByteMismatch(name, local.StandardOutput, expected));
+                throw new InvalidDataException(BuildByteMismatch(name + " [" + label + "]", local.StandardOutput, expected));
             }
 
             if (name == "utf8-bom-input")
@@ -474,11 +594,9 @@ internal static class Program
                 Check(local.StandardOutputText.Contains("export {};", StringComparison.Ordinal),
                     ".mts forced-module output did not contain the synthetic export marker");
             }
-
-            totalBytes += expected.Length;
         }
 
-        return (cases.Count, totalBytes);
+        return expected.Length;
     }
 
     private static async Task<int> VerifyParseErrorsAndRefusalsAsync(

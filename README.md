@@ -36,12 +36,12 @@ The documented preview surfaces are:
   for source-loading project file lists and diagnostics through the production
   `ProgramGraph` and host OS file system.
 - `tscs --help`, `tscs --version`, `tscs --scan <file>`, `tscs --parse <file>`,
-  `tscs --emit <file.ts|file.mts>`, `tscs --check <file.ts>`, and
+  `tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>`, `tscs --check <file.ts>`, and
   `tscs --listFilesOnly -p <config-file>` in the `Sdcb.TypeScriptCS.Cli` .NET
   tool package.
 
 `--scan` performs lexical tokenization only. `--parse` produces a syntax tree and
-parse diagnostics only. `--emit <file.ts|file.mts>` parses and emits one `.ts`
+parse diagnostics only. `--emit [--verbatimModuleSyntax] <file.ts|file.mts>` parses and emits one `.ts`
 or `.mts` file to JavaScript on standard output through `SourceEmitter` with the
 target and module kind fixed to `ESNext`; it performs no type checking and
 writes no files. `--check <file.ts>` runs a narrow strict parse/bind/check slice
@@ -80,7 +80,7 @@ Supported invocations:
 | `tscs --version` | Prints `Version <version>` and exits with code 0. |
 | `tscs --scan <file>` | Scans exactly one file and writes token NDJSON to standard output. |
 | `tscs --parse <file>` | Parses exactly one file and writes syntax-tree and diagnostic NDJSON to standard output. |
-| `tscs --emit <file.ts>` / `tscs --emit <file.mts>` | Emits one non-declaration `.ts` or `.mts` file as guarded ESNext JavaScript/modules to standard output without type checking or disk writes. |
+| `tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>` | Emits one non-declaration `.ts` or `.mts` file as guarded ESNext JavaScript/modules to standard output without type checking or disk writes; the flag maps `SourceEmitOptions.VerbatimModuleSyntax`. |
 | `tscs --check <file.ts>` | Runs the strict single-file checker slice and writes user-readable diagnostics one per line; never emits code or writes files. |
 | `tscs --listFilesOnly -p <config-file>` | Loads one project through `ProgramGraph` and writes diagnostics followed by one file path per line. |
 
@@ -88,7 +88,10 @@ Supported invocations:
 `--emit`, and `--check` each expect exactly one input path; `--emit` accepts an
 exact lowercase, non-declaration `.ts` or `.mts` file, and `--check` accepts an
 exact lowercase, non-declaration `.ts` file. None of these commands accepts
-compiler options. `--listFilesOnly` accepts the canonical
+compiler options, except that `--emit` accepts the exact
+`--verbatimModuleSyntax` switch. The `--emit`, `--verbatimModuleSyntax`, and
+input-path tokens may appear in any order; the flag may not be duplicated and
+unknown options are rejected. `--listFilesOnly` accepts the canonical
 `--listFilesOnly -p <config-file>` form and the equivalent reversed order
 `-p <config-file> --listFilesOnly`; the project argument may be a config file or
 a directory containing `tsconfig.json`. Extra compiler options, `--project=...`,
@@ -208,15 +211,17 @@ output, and exits with code 4. A zero exit code means only that the parser
 preview completed without a `Category.Error` diagnostic; it does not imply that
 the source type-checks, compiles, or is covered by the checker.
 
-### `--emit <file.ts|file.mts>`: guarded ESNext JavaScript and modules
+### `--emit [--verbatimModuleSyntax] <file.ts|file.mts>`: guarded ESNext JavaScript and modules
 
 `--emit` reads one strictly UTF-8 non-declaration `.ts` or `.mts` file,
 normalizes its rooted path, and calls
 `TypeScriptCS.Public.Emit.SourceEmitter.EmitSourceFile` with its default
-options. A leading UTF-8 byte-order mark is accepted and removed before
-parsing; invalid UTF-8 is rejected. The input extension must be the exact
-lowercase `.ts` or `.mts` suffix. Files such as `.d.ts`, `.d.mts`, `.tsx`,
-`.cts`, `.js`, or uppercase `.TS`/`.MTS` are rejected before parsing.
+options, or with `SourceEmitOptions.VerbatimModuleSyntax = true` when the
+`--verbatimModuleSyntax` switch is present. A leading UTF-8 byte-order mark is
+accepted and removed before parsing; invalid UTF-8 is rejected. The input
+extension must be the exact lowercase `.ts` or `.mts` suffix. Files such as
+`.d.ts`, `.d.mts`, `.tsx`, `.cts`, `.js`, or uppercase `.TS`/`.MTS` are rejected
+before parsing.
 
 The target and module kind are fixed to `ESNext`. Output uses LF line endings,
 retains comments, and has no UTF-8 BOM. The command performs no type checking,
@@ -261,13 +266,42 @@ const native = 1;
 export {};
 ```
 
-Checker-dependent value import/export bindings (such as value named imports,
-value named re-exports, `export default <expression>`, `export =`, and value
-`import =`) are rejected because the CLI does not expose
-`SourceEmitter`'s `verbatimModuleSyntax` option; they fail with exit code 6.
-Enums, namespaces, decorators, JSX, parameter properties, `using` declarations,
-and auto-accessors are also rejected explicitly. There is no fallback to a
-different emitter or compiler mode.
+Default `--emit` behavior remains checker-independent: checker-dependent value
+import/export bindings (such as value named imports, value named re-exports,
+`export default <expression>`, `export =`, and value `import =`), enums,
+namespaces, and parameter properties are rejected with exit code 6.
+
+Passing `--verbatimModuleSyntax` maps directly to
+`SourceEmitOptions.VerbatimModuleSyntax = true`. The switch and input path may
+be interchanged around `--emit`; these forms are equivalent:
+
+```powershell
+tscs --emit --verbatimModuleSyntax .scratch/runtime.ts
+tscs --emit .scratch/runtime.ts --verbatimModuleSyntax
+tscs --verbatimModuleSyntax --emit .scratch/runtime.ts
+```
+
+Duplicate flags, missing files, extra positional arguments, and unknown
+options fail with exit code 2. Under verbatim module syntax the guarded
+`SourceEmitter` preserves runtime import/export bindings without checker-backed
+import elision and emits the ported runtime-syntax forms for enums (including
+preserved const enums), namespaces, and parameter properties. For example,
+`.scratch/runtime.ts` containing `enum Direction { Up, Down }` and
+`console.log(Direction.Down);` emits:
+
+```js
+"use strict";
+var Direction;
+(function (Direction) {
+    Direction[Direction["Up"] = 0] = "Up";
+    Direction[Direction["Down"] = 1] = "Down";
+})(Direction || (Direction = {}));
+console.log(Direction.Down);
+```
+
+Decorators, JSX, `using` declarations, auto-accessors, non-ESNext transforms,
+and declaration/source-map emit remain rejected explicitly under either mode.
+There is no fallback to a different emitter or compiler mode.
 
 On failure, standard output is empty and diagnostics go to standard error:
 
@@ -300,9 +334,12 @@ The supported semantic slice currently covers unmodified top-level `let` and
 `const` variable statements, empty statements, and the migrated primitive,
 literal, union, intersection, parenthesized, unary, conditional, and binary
 type/expression forms. Unmodified initialized `let`/`const` declarations use
-the production inference path. Functions, classes, imports/exports, loops,
-ambient declarations, comment directives such as `@ts-ignore`, triple-slash
-references, and other unmigrated branches are explicit unsupported boundaries.
+the production inference path. Identifier references in this slice use the
+shared symbol resolver: an unresolved name reports `TS2304` at the identifier,
+while declared locals and their references check without that diagnostic.
+Functions, classes, imports/exports, loops, ambient declarations, comment
+directives such as `@ts-ignore`, triple-slash references, and other unmigrated
+branches are explicit unsupported boundaries.
 
 Diagnostics are written to standard output, one per line, as:
 
@@ -435,12 +472,14 @@ checking, emit, or watch mode. Its syntax-tree diagnostics describe parser
 results rather than semantic or type errors. `--emit` accepts one strictly UTF-8
 `.ts` or `.mts` file and writes guarded ESNext JavaScript and supported modules
 to standard output only; it does not type-check, load project configuration,
-write files, downlevel, or preserve checker-dependent module bindings without
-`verbatimModuleSyntax`. `--check` accepts one strictly UTF-8 `.ts` file and runs
-only the fixed-option strict checker slice; its diagnostics are not evidence of
-complete type checking. `--listFilesOnly` loads project sources but stops before
-binding, checking, emit, and watch/build orchestration; its file list is
-evidence of source loading, not a successfully compiled program.
+write files, or downlevel. Without `--verbatimModuleSyntax`, checker-dependent
+module bindings and runtime enums/namespaces/parameter properties are rejected;
+with the flag, the guarded runtime emitter and verbatim import/export handling
+are used. `--check` accepts one strictly UTF-8 `.ts` file and runs only the
+fixed-option strict checker slice; its diagnostics are not evidence of complete
+type checking. `--listFilesOnly` loads project sources but stops before binding,
+checking, emit, and watch/build orchestration; its file list is evidence of
+source loading, not a successfully compiled program.
 
 ## Core `SourceScanner` example
 
@@ -579,7 +618,7 @@ pipeline is complete or that the internal APIs are stable.
 | Checker | Checker flag inventories, type/signature IDs and contracts, link stores and caches, type allocation, and primitive, literal, structured, and union type construction. | No complete semantic checker, assignability/relation engine, control-flow analysis, checker diagnostics, or emitter exists end to end. |
 | Source checking preview | Public `SourceChecker` facade over a real in-memory Program, Binder, and migrated checker slice; strict noLib single-file type checking for top-level `let`/`const`, empty statements, and primitive/literal/union/intersection/parenthesized/unary/conditional/binary expressions, with strict and exact Go Program differentials. | Narrow strict preview only; functions, classes, modules/imports/exports, loops, ambient declarations, comment/reference directives, and other unmigrated statements or checker branches return explicit Unsupported results. See `src/TypeScriptCS.Core/Public/Checking/README.md`. |
 | Printer writer | Standalone text writers with indentation and byte/column tracking, emit text channels, trailing-semicolon deferral, pooled single-line writers, and JS/JSX string escaping. | Writer and escaping utilities plus the printer paths exercised by the guarded emitter; full printing, declaration emit, and source maps remain partial or unavailable. |
-| Emit | Public `SourceEmitter` facade over the guarded in-memory `EmitterDriver` slice for `.ts` and `.mts`, with ESNext module support, UTF-8 byte differentials against real Go ESNext output, explicit unsupported-syntax rejection, and no-disk-write guarantees. | Fixed ESNext target/module single-file emit without type checking only. Downleveling, non-ESNext module transforms, enum/namespace/decorator/JSX/parameter-property/`using`/auto-accessor transforms, declaration/source-map emit, and program-wide emit are unavailable and fail explicitly. Checker-dependent import/export bindings require the API-only `verbatimModuleSyntax` option. See `src/TypeScriptCS.Core/Public/Emit/README.md`. |
+| Emit | Public `SourceEmitter` facade over the guarded in-memory `EmitterDriver` slice for `.ts` and `.mts`, with ESNext module support, checker-backed runtime enum/namespace/parameter-property emit under `verbatimModuleSyntax`, UTF-8 byte differentials against real Go ESNext output, explicit unsupported-syntax rejection, and no-disk-write guarantees. | Fixed ESNext target/module single-file emit without type checking only. Default mode remains checker-independent; the CLI's `--verbatimModuleSyntax` maps the public option and enables the ported runtime stage plus verbatim import/export preservation. Downleveling, non-ESNext module transforms, decorators, JSX, `using`, auto-accessors, declaration/source-map emit, and program-wide emit remain unavailable and fail explicitly. See `src/TypeScriptCS.Core/Public/Emit/README.md`. |
 | Project source loading | `ProjectLoader`, `ProgramGraphLoader`, default and explicit bundled libraries, triple-slash and module/type references, resolver integration, dependency postorder, package deduplication, cycle analysis, and the public `ProjectFileLister` facade. | Source loading and graph diagnostics only. Project references and `libReplacement` fail explicitly; `Program.verifyCompilerOptions` and checker/emit stages are not included. See `src/TypeScriptCS.Core/Compiler/Graph/README.md` and `src/TypeScriptCS.Core/Public/Projects/README.md`. |
 | Supporting services | Generated diagnostic messages and formatting, script/module/compiler options, command-line and `tsconfig` parsing, project file discovery and include-reason diagnostics, paths and VFS/OS VFS, `package.json`/semver, package-entry/`node_modules`/`exports`/`imports` resolution helpers, JS numeric behavior, string/identifier utilities, collections, link stores, source and span maps, and embedded standard library declarations. | Many services are partial or internal and are not yet wired into an end-to-end build pipeline. See `src/TypeScriptCS.Core/Bundled/README.md` for bundled declarations and resource validation. |
 
@@ -670,14 +709,17 @@ pwsh ./eng/oracle/lib-corpus/run-lib-corpus.ps1 `
   `--parse` produce syntax trees and parser diagnostics only; they do not bind,
   type-check, emit, or prove that a program is semantically valid. A zero
   `--parse` exit code only means no `Category.Error` parser diagnostic was reported.
-- `--emit <file.ts|file.mts>` is a guarded single-file ESNext emit preview only.
-  It does not type-check, read `tsconfig.json`, expose compiler options, write
-  files, downlevel, produce declarations or source maps, or run unsupported
-  module/runtime-syntax transforms. Driver-supported ESNext modules and
-  forced-module `.mts` files are accepted; checker-dependent value import/export
-  bindings require the API-only `verbatimModuleSyntax` option and fail closed
-  with exit code 6. Stdout JavaScript is verified byte-for-byte against the real
-  Go ESNext CLI for supported inputs.
+- `--emit [--verbatimModuleSyntax] <file.ts|file.mts>` is a guarded single-file
+  ESNext emit preview only. It does not type-check, read `tsconfig.json`, expose
+  arbitrary compiler options, write files, downlevel, produce declarations or
+  source maps, or run unsupported transforms. Default mode is checker-independent
+  and rejects checker-dependent value import/export bindings, enums, namespaces,
+  and parameter properties with exit code 6. The exact `--verbatimModuleSyntax`
+  switch maps `SourceEmitOptions.VerbatimModuleSyntax = true` and enables the
+  ported runtime enum/namespace/parameter-property forms and verbatim
+  import/export preservation; unsupported forms (for example decorators, JSX,
+  `using`, and auto-accessors) still fail closed. Stdout JavaScript is verified
+  byte-for-byte against the real Go ESNext CLI for supported inputs.
 - `--check <file.ts>` is a narrow strict semantic preview over the public
   `SourceChecker`, not a complete type checker. It uses fixed noLib/strict ES2022
   ESNext options, ignores `tsconfig.json`, never emits code, and reports syntax,
@@ -717,7 +759,7 @@ The package IDs are:
   internal compiler slices.
 - `Sdcb.TypeScriptCS.Cli`: framework-dependent .NET tool package that provides
   the `tscs` command with lexical `--scan`, syntax-tree `--parse`, guarded
-  ESNext `--emit <file.ts|file.mts>`, strict semantic `--check <file.ts>`, and
+  ESNext `--emit [--verbatimModuleSyntax] <file.ts|file.mts>`, strict semantic `--check <file.ts>`, and
   source-loading `--listFilesOnly -p <config-file>` previews.
 
 Both packages target `net11.0`, include symbol packages (`.snupkg`), and pack the

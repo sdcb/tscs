@@ -107,9 +107,14 @@ if ($helpResult.ExitCode -ne 0 -or
     $helpResult.StdOut -notmatch '--parse' -or
     $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.ts>') -or
     $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.mts>') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('--emit --verbatimModuleSyntax <file.ts|file.mts>') -or
     $helpResult.StdOut -notmatch [regex]::Escape('--check <file.ts>') -or
     $helpResult.StdOut -notmatch 'fixed to ESNext' -or
     $helpResult.StdOut -notmatch 'ESNext modules supported by SourceEmitter are emitted' -or
+    $helpResult.StdOut -notmatch 'imports/exports require --verbatimModuleSyntax' -or
+    $helpResult.StdOut -notmatch 'SourceEmitOptions.VerbatimModuleSyntax = true' -or
+    $helpResult.StdOut -notmatch 'enables guarded runtime emit for enums, namespaces, and parameter properties' -or
+    $helpResult.StdOut -notmatch 'Default --emit keeps the checker-independent behavior' -or
     $helpResult.StdOut -notmatch 'Strict semantic check preview:' -or
     $helpResult.StdOut -notmatch 'noLib, strict, target ES2022, module ESNext' -or
     $helpResult.StdOut -notmatch 'error TS2322: message' -or
@@ -156,6 +161,10 @@ try {
     $emitInvalidUtf8Path = Join-Path $projectDirectory 'emit invalid utf8.ts'
     $emitMtsPath = Join-Path $projectDirectory 'emit module.mts'
     $emitModulePath = Join-Path $projectDirectory 'emit module.ts'
+    $emitVerbatimEnumPath = Join-Path $projectDirectory 'emit verbatim enum.ts'
+    $emitVerbatimNamespacePath = Join-Path $projectDirectory 'emit verbatim namespace.ts'
+    $emitVerbatimParameterPath = Join-Path $projectDirectory 'emit verbatim parameter.ts'
+    $emitVerbatimImportPath = Join-Path $projectDirectory 'emit verbatim import.ts'
     $checkSuccessPath = Join-Path $projectDirectory 'check success.ts'
     $checkBomPath = Join-Path $projectDirectory 'check bom.ts'
     $checkSemanticPath = Join-Path $projectDirectory 'check semantic.ts'
@@ -163,6 +172,8 @@ try {
     $checkPartialPath = Join-Path $projectDirectory 'check partial.ts'
     $checkUnsupportedPath = Join-Path $projectDirectory 'check unsupported.tsx'
     $checkInvalidUtf8Path = Join-Path $projectDirectory 'check invalid utf8.ts'
+    $checkUndeclaredPath = Join-Path $projectDirectory 'check undeclared.ts'
+    $checkDeclaredPath = Join-Path $projectDirectory 'check declared.ts'
     Write-FixtureFile -Path $scanPath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parsePath -Content "const answer = 42;`n"
     Write-FixtureFile -Path $parseErrorPath -Content "const value: = 1;`n"
@@ -176,6 +187,10 @@ try {
     Write-FixtureFile -Path $emitUnsupportedPath -Content "const view = <div />;`n"
     Write-FixtureFile -Path $emitMtsPath -Content "const native: number = 1;`n"
     Write-FixtureFile -Path $emitModulePath -Content "import `"./side-effect`";`nimport type { Foo } from `"./types`";`nexport type { Foo } from `"./types`";`nexport * from `"./all`";`nexport * as grouped from `"./grouped`";`nexport const value: number = 1;`n"
+    Write-FixtureFile -Path $emitVerbatimEnumPath -Content "enum Direction { Up, Down }`nconsole.log(Direction.Down);`n"
+    Write-FixtureFile -Path $emitVerbatimNamespacePath -Content "namespace Runtime {`n  export const value: number = 1;`n  export function read(): number { return value; }`n}`nconsole.log(Runtime.read());`n"
+    Write-FixtureFile -Path $emitVerbatimParameterPath -Content "class Box { constructor(public value: number) {} }`nnew Box(1);`n"
+    Write-FixtureFile -Path $emitVerbatimImportPath -Content "import { value } from `"./other`";`nconst result: number = value;`n"
     Write-FixtureFile -Path $checkSuccessPath -Content "let good: string = `"ok`";`nconst count: number = 42;`n"
     $checkBomContent = [System.Text.Encoding]::UTF8.GetBytes("let ok: string = `"值`";`n")
     [System.IO.File]::WriteAllBytes($checkBomPath, [byte[]] (@(0xEF, 0xBB, 0xBF) + $checkBomContent))
@@ -183,6 +198,8 @@ try {
     Write-FixtureFile -Path $checkSyntaxPath -Content "let value: number = ;`n"
     Write-FixtureFile -Path $checkPartialPath -Content "let bad: number = `"x`";`nfunction f(): void {}`n"
     Write-FixtureFile -Path $checkUnsupportedPath -Content "const view = <div />;`n"
+    Write-FixtureFile -Path $checkUndeclaredPath -Content "let value: number = missing;`n"
+    Write-FixtureFile -Path $checkDeclaredPath -Content "let declared: number = 1;`nlet value: number = declared;`n"
     $invalidUtf8Content = [byte[]] (@([System.Text.Encoding]::UTF8.GetBytes('const value = "')) + @(0xFF) + [System.Text.Encoding]::UTF8.GetBytes('"' + [char]10))
     [System.IO.File]::WriteAllBytes($emitInvalidUtf8Path, $invalidUtf8Content)
     [System.IO.File]::WriteAllBytes($checkInvalidUtf8Path, $invalidUtf8Content)
@@ -330,6 +347,62 @@ try {
         throw "--emit ESNext module result was unexpected (exit $($emitModuleResult.ExitCode)): $($emitModuleResult.StdErr)"
     }
 
+    $emitVerbatimInvocations = @(
+        @('--emit', '--verbatimModuleSyntax', $emitVerbatimEnumPath),
+        @('--emit', $emitVerbatimEnumPath, '--verbatimModuleSyntax'),
+        @('--verbatimModuleSyntax', '--emit', $emitVerbatimEnumPath),
+        @('--verbatimModuleSyntax', $emitVerbatimEnumPath, '--emit'),
+        @($emitVerbatimEnumPath, '--emit', '--verbatimModuleSyntax'),
+        @($emitVerbatimEnumPath, '--verbatimModuleSyntax', '--emit')
+    )
+    $emitVerbatimEnumResult = $null
+    foreach ($verbatimArguments in $emitVerbatimInvocations) {
+        $verbatimResult = Invoke-Cli -Arguments $verbatimArguments
+        if ($verbatimResult.ExitCode -ne 0 -or
+            $verbatimResult.StdErr.Length -ne 0 -or
+            $verbatimResult.StdOut -notmatch 'var Direction;' -or
+            $verbatimResult.StdOut -notmatch 'Direction\[Direction\["Down"\] = 1\] = "Down";') {
+            throw "--emit --verbatimModuleSyntax enum result was unexpected for '$($verbatimArguments -join ' ')' (exit $($verbatimResult.ExitCode)): $($verbatimResult.StdErr)"
+        }
+        if ($null -eq $emitVerbatimEnumResult) {
+            $emitVerbatimEnumResult = $verbatimResult
+        }
+        elseif ($verbatimResult.StdOut -cne $emitVerbatimEnumResult.StdOut) {
+            throw "--emit --verbatimModuleSyntax order variant '$($verbatimArguments -join ' ')' produced different output."
+        }
+    }
+
+    $emitVerbatimNamespaceResult = Invoke-Cli -Arguments @('--emit', '--verbatimModuleSyntax', $emitVerbatimNamespacePath)
+    if ($emitVerbatimNamespaceResult.ExitCode -ne 0 -or
+        $emitVerbatimNamespaceResult.StdErr.Length -ne 0 -or
+        $emitVerbatimNamespaceResult.StdOut -notmatch 'var Runtime;' -or
+        $emitVerbatimNamespaceResult.StdOut -notmatch 'Runtime\.value = 1;' -or
+        $emitVerbatimNamespaceResult.StdOut -notmatch 'Runtime\.read = read;') {
+        throw "--emit --verbatimModuleSyntax namespace result was unexpected (exit $($emitVerbatimNamespaceResult.ExitCode)): $($emitVerbatimNamespaceResult.StdErr)"
+    }
+
+    $emitVerbatimParameterResult = Invoke-Cli -Arguments @('--emit', '--verbatimModuleSyntax', $emitVerbatimParameterPath)
+    if ($emitVerbatimParameterResult.ExitCode -ne 0 -or
+        $emitVerbatimParameterResult.StdErr.Length -ne 0 -or
+        $emitVerbatimParameterResult.StdOut -notmatch 'this\.value = value;') {
+        throw "--emit --verbatimModuleSyntax parameter-property result was unexpected (exit $($emitVerbatimParameterResult.ExitCode)): $($emitVerbatimParameterResult.StdErr)"
+    }
+
+    $emitVerbatimImportResult = Invoke-Cli -Arguments @('--emit', '--verbatimModuleSyntax', $emitVerbatimImportPath)
+    $expectedVerbatimImport = 'import { value } from "./other";' + "`n" + 'const result = value;' + "`n"
+    if ($emitVerbatimImportResult.ExitCode -ne 0 -or
+        $emitVerbatimImportResult.StdErr.Length -ne 0 -or
+        $emitVerbatimImportResult.StdOut -cne $expectedVerbatimImport) {
+        throw "--emit --verbatimModuleSyntax value-import result was unexpected (exit $($emitVerbatimImportResult.ExitCode)): $($emitVerbatimImportResult.StdErr)"
+    }
+
+    $emitDefaultImportResult = Invoke-Cli -Arguments @('--emit', $emitVerbatimImportPath)
+    if ($emitDefaultImportResult.ExitCode -ne 6 -or
+        $emitDefaultImportResult.StdOut.Length -ne 0 -or
+        $emitDefaultImportResult.StdErr -notmatch 'ImportElision') {
+        throw "--emit default value-import refusal was unexpected (exit $($emitDefaultImportResult.ExitCode))."
+    }
+
     $missingEmit = Invoke-Cli -Arguments @('--emit', (Join-Path $projectDirectory 'missing emit.ts'))
     if ($missingEmit.ExitCode -ne 1 -or
         $missingEmit.StdOut.Length -ne 0 -or
@@ -337,7 +410,15 @@ try {
         throw "--emit missing-file error path was unexpected (exit $($missingEmit.ExitCode))."
     }
 
-    foreach ($emitArguments in @(@('--emit'), @('--emit', $emitPath, 'extra.ts'), @('--emit', '--target', 'esnext', $emitPath))) {
+    foreach ($emitArguments in @(
+        @('--emit'),
+        @('--emit', $emitPath, 'extra.ts'),
+        @('--emit', '--target', 'esnext', $emitPath),
+        @('--emit', '--verbatimModuleSyntax'),
+        @('--emit', '--verbatimModuleSyntax', '--verbatimModuleSyntax', $emitPath),
+        @('--emit', '--verbatimModuleSyntax', $emitPath, 'extra.ts'),
+        @('--emit', '--unknown', $emitPath)
+    )) {
         $malformedEmit = Invoke-Cli -Arguments $emitArguments
         if ($malformedEmit.ExitCode -ne 2 -or
             $malformedEmit.StdOut.Length -ne 0 -or
@@ -383,6 +464,21 @@ try {
         $checkPartialResult.StdOut -notmatch '(?m): unsupported: ' -or
         $checkPartialResult.StdOut -notmatch 'FunctionDeclaration') {
         throw "--check partial unsupported path was unexpected (exit $($checkPartialResult.ExitCode)): $($checkPartialResult.StdOut) $($checkPartialResult.StdErr)"
+    }
+
+    $checkUndeclaredResult = Invoke-Cli -Arguments @('--check', 'check undeclared.ts') -WorkingDirectory $projectDirectory
+    $expectedCheckUndeclared = "check undeclared.ts(1,21): error TS2304: Cannot find name 'missing'.`n"
+    if ($checkUndeclaredResult.ExitCode -ne 7 -or
+        $checkUndeclaredResult.StdErr.Length -ne 0 -or
+        $checkUndeclaredResult.StdOut -cne $expectedCheckUndeclared) {
+        throw "--check TS2304 identifier diagnostic was unexpected (exit $($checkUndeclaredResult.ExitCode)): $($checkUndeclaredResult.StdOut) $($checkUndeclaredResult.StdErr)"
+    }
+
+    $checkDeclaredResult = Invoke-Cli -Arguments @('--check', 'check declared.ts') -WorkingDirectory $projectDirectory
+    if ($checkDeclaredResult.ExitCode -ne 0 -or
+        $checkDeclaredResult.StdOut.Length -ne 0 -or
+        $checkDeclaredResult.StdErr.Length -ne 0) {
+        throw "--check declared identifier negative assertion failed (exit $($checkDeclaredResult.ExitCode)): $($checkDeclaredResult.StdOut) $($checkDeclaredResult.StdErr)"
     }
 
     $checkUnsupportedExtResult = Invoke-Cli -Arguments @('--check', $checkUnsupportedPath)

@@ -2,7 +2,8 @@
 // .reference/TypeScript/tsc/internal/execute/tsc.go and
 // .reference/TypeScript/tsc/internal/execute/tsc/emit.go.
 // Apache-2.0 modifications: fail-closed --emit command over the public
-// in-memory SourceEmitter facade for fixed ESNext JavaScript and module output.
+// in-memory SourceEmitter facade for fixed ESNext JavaScript and module output,
+// including optional verbatimModuleSyntax mapping.
 
 using System.Text;
 using TypeScriptCS.Public.Emit;
@@ -27,14 +28,14 @@ internal static class EmitCommand
 
     internal static int Run(string[] args)
     {
-        if (args.Length != 2)
+        if (!TryParseInvocation(args, out string inputPath, out bool verbatimModuleSyntax))
         {
-            Console.Error.WriteLine("tscs: --emit expects exactly one input file.");
-            Console.Error.WriteLine("Usage: tscs --emit <file.ts|file.mts>");
+            Console.Error.WriteLine(
+                "tscs: --emit expects exactly one input file and an optional --verbatimModuleSyntax flag.");
+            Console.Error.WriteLine("Usage: tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>");
             return InvalidInvocationExitCode;
         }
 
-        string inputPath = args[1];
         RootedFilePath rootedFileName;
         try
         {
@@ -85,7 +86,10 @@ internal static class EmitCommand
         SourceEmitResult result;
         try
         {
-            result = SourceEmitter.EmitSourceFile(sourceText, rootedFileName.AsString());
+            SourceEmitOptions emitOptions = verbatimModuleSyntax
+                ? new SourceEmitOptions(verbatimModuleSyntax: true)
+                : default;
+            result = SourceEmitter.EmitSourceFile(sourceText, rootedFileName.AsString(), emitOptions);
         }
         catch (NotSupportedException exception)
         {
@@ -148,6 +152,78 @@ internal static class EmitCommand
         }
 
         return SuccessExitCode;
+    }
+
+    internal static bool IsEmitInvocation(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return false;
+        }
+
+        if (args[0] == "--emit")
+        {
+            return true;
+        }
+
+        bool hasEmit = false;
+        bool hasVerbatimModuleSyntax = false;
+        foreach (string argument in args)
+        {
+            hasEmit |= argument == "--emit";
+            hasVerbatimModuleSyntax |= argument == "--verbatimModuleSyntax";
+        }
+
+        return hasEmit && hasVerbatimModuleSyntax;
+    }
+
+    private static bool TryParseInvocation(
+        string[] args,
+        out string inputPath,
+        out bool verbatimModuleSyntax)
+    {
+        inputPath = string.Empty;
+        verbatimModuleSyntax = false;
+        bool emitSeen = false;
+        int fileCount = 0;
+        foreach (string argument in args)
+        {
+            switch (argument)
+            {
+                case "--emit":
+                    if (emitSeen)
+                    {
+                        return false;
+                    }
+
+                    emitSeen = true;
+                    break;
+                case "--verbatimModuleSyntax":
+                    if (verbatimModuleSyntax)
+                    {
+                        return false;
+                    }
+
+                    verbatimModuleSyntax = true;
+                    break;
+                default:
+                    if (argument.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    fileCount++;
+                    if (fileCount > 1)
+                    {
+                        return false;
+                    }
+
+                    inputPath = argument;
+                    break;
+            }
+        }
+
+        return emitSeen && fileCount == 1;
     }
 
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];

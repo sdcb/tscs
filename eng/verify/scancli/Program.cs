@@ -100,6 +100,7 @@ internal static class Program
             "  tscs --scan <file>",
             "  tscs --emit <file.ts>",
             "  tscs --emit <file.mts>",
+            "  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>",
             "  tscs --check <file.ts>",
             "NDJSON",
             "kind, text, start, end",
