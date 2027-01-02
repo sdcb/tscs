@@ -7,7 +7,9 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports relation-error elaboration and its precise
 // element/property diagnostic locations to TypeScriptCS using the shared AST,
-// checker, relation, indexed-access, signature, and object-type slices.
+// checker, relation, indexed-access, signature, and object-type slices. Structured
+// fallback replays the relation with an error reporter so generic-reference
+// type-argument failures preserve the upstream compatibility-pyramid chain.
 
 using System;
 using System.Collections.Generic;
@@ -1033,12 +1035,39 @@ internal partial class Checker
         Diagnostic? diagnostic;
         if (CanDisplayRelationErrorTypes(source, target))
         {
-            ReportPrimitiveWrapperErrorIfNeededForElaboration(reporter, source, target);
-            reporter.ReportRelationError(headMessage, source, target);
-            diagnostic = CreateDiagnosticChainFromErrorChain(
-                reporter.ErrorChain,
-                reporter.ErrorNode,
-                reporter.RelatedInfo?.ToArray());
+            var chainReporter = new RelationDiagnosticReporter(
+                this,
+                relation,
+                errorNode,
+                allowStructuredRelationDiagnostics: true);
+            Relater relater = GetRelater();
+            relater.Relation = relation;
+            relater.RelationCount = (16_000_000 - relation.Size()) / 8;
+            relater.DiagnosticReporter = chainReporter;
+            _ = relater.IsRelatedToEx(
+                source,
+                target,
+                RecursionFlags.Both,
+                reportErrors: true,
+                IntersectionState.None,
+                headMessage);
+            PutRelater(relater);
+            if (chainReporter.ErrorChain is not null)
+            {
+                diagnostic = CreateDiagnosticChainFromErrorChain(
+                    chainReporter.ErrorChain,
+                    chainReporter.ErrorNode,
+                    chainReporter.RelatedInfo?.ToArray());
+            }
+            else
+            {
+                ReportPrimitiveWrapperErrorIfNeededForElaboration(reporter, source, target);
+                reporter.ReportRelationError(headMessage, source, target);
+                diagnostic = CreateDiagnosticChainFromErrorChain(
+                    reporter.ErrorChain,
+                    reporter.ErrorNode,
+                    reporter.RelatedInfo?.ToArray());
+            }
         }
         else
         {

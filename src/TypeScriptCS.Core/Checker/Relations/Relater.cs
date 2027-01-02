@@ -4,13 +4,16 @@
 // and the simple union/intersection relation workers).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported relation traversal, cache recording, recursion stacks,
-// and union/intersection decomposition for primitive-capable checker types. Error reporting
-// and structural member branches remain explicit failures.
+// and union/intersection decomposition for primitive-capable checker types. Diagnostic
+// elaboration replays cached failures and records nested generic-reference errors in the
+// shared compatibility pyramid. Unsupported structural diagnostic branches remain explicit.
 
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
+using Diagnostic = TypeScriptCS.Ast.Diagnostic;
 
 namespace TypeScriptCS.Checker;
 
@@ -27,6 +30,11 @@ internal sealed partial class Relater
     internal bool Overflow;
     internal int RelationCount;
     internal Relater? Next;
+    internal RelationDiagnosticReporter? DiagnosticReporter;
+
+    private readonly record struct RelationErrorState(
+        ErrorChain? ErrorChain,
+        List<Diagnostic>? RelatedInfo);
 
     /// <summary>Relates two types without diagnostics using both recursion stacks.</summary>
     internal Ternary IsRelatedToSimple(Type source, Type target) =>
@@ -53,7 +61,8 @@ internal sealed partial class Relater
         Type originalTarget,
         RecursionFlags recursionFlags,
         bool reportErrors,
-        IntersectionState intersectionState)
+        IntersectionState intersectionState,
+        Message? headMessage = null)
     {
         if (ReferenceEquals(originalSource, originalTarget))
         {
@@ -69,6 +78,16 @@ internal sealed partial class Relater
                 Checker.IsSimpleTypeRelatedTo(originalSource, originalTarget, Relation, null))
             {
                 return Ternary.True;
+            }
+
+            if (reportErrors && DiagnosticReporter is not null)
+            {
+                DiagnosticReporter.ReportErrorResults(
+                    originalSource,
+                    originalTarget,
+                    originalSource,
+                    originalTarget,
+                    headMessage);
             }
 
             return Ternary.False;
@@ -195,6 +214,16 @@ internal sealed partial class Relater
             {
                 return result;
             }
+        }
+
+        if (reportErrors && DiagnosticReporter is not null)
+        {
+            DiagnosticReporter.ReportErrorResults(
+                originalSource,
+                originalTarget,
+                source,
+                target,
+                headMessage);
         }
 
         return Ternary.False;
@@ -531,10 +560,16 @@ internal sealed partial class Relater
         RelationComparisonResult entry = Relation.Get(id);
         if (entry != RelationComparisonResult.None)
         {
-            Checker.ReliabilityFlags |= entry & RelationComparisonResult.ReportsMask;
-            return (entry & RelationComparisonResult.Succeeded) != 0
-                ? Ternary.True
-                : Ternary.False;
+            bool retryFailedComparison = reportErrors &&
+                (entry & RelationComparisonResult.Failed) != 0 &&
+                (entry & RelationComparisonResult.ComplexityOverflow) == 0;
+            if (!retryFailedComparison)
+            {
+                Checker.ReliabilityFlags |= entry & RelationComparisonResult.ReportsMask;
+                return (entry & RelationComparisonResult.Succeeded) != 0
+                    ? Ternary.True
+                    : Ternary.False;
+            }
         }
 
         if (RelationCount <= 0)
@@ -660,6 +695,7 @@ internal sealed partial class Relater
         bool reportErrors,
         IntersectionState intersectionState)
     {
+        RelationErrorState savedErrorState = GetErrorState();
         Ternary result = StructuredTypeRelatedToWorker(source, target, reportErrors, intersectionState);
         if (!ReferenceEquals(Relation, Checker.IdentityRelation))
         {
@@ -741,7 +777,26 @@ internal sealed partial class Relater
             }
         }
 
+        if (result != Ternary.False)
+        {
+            RestoreErrorState(savedErrorState);
+        }
+
         return result;
+    }
+
+    private RelationErrorState GetErrorState() =>
+        new(DiagnosticReporter?.ErrorChain, DiagnosticReporter?.RelatedInfo);
+
+    private void RestoreErrorState(RelationErrorState state)
+    {
+        if (DiagnosticReporter is null)
+        {
+            return;
+        }
+
+        DiagnosticReporter.ErrorChain = state.ErrorChain;
+        DiagnosticReporter.RelatedInfo = state.RelatedInfo;
     }
 
     private bool IsSourceIntersectionNeedingExtraCheck(Type source, Type target)
@@ -780,6 +835,8 @@ internal sealed partial class Relater
     {
         Ternary result;
         bool varianceCheckFailed = false;
+        ErrorChain? originalErrorChain = null;
+        RelationErrorState savedErrorState = GetErrorState();
 
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
@@ -869,6 +926,8 @@ internal sealed partial class Relater
                 aliasVariances,
                 reportErrors,
                 intersectionState,
+                savedErrorState,
+                ref originalErrorChain,
                 out varianceCheckFailed);
             if (aliasFinal)
             {
@@ -1034,6 +1093,8 @@ internal sealed partial class Relater
                     variances,
                     reportErrors,
                     intersectionState,
+                    savedErrorState,
+                    ref originalErrorChain,
                     out varianceCheckFailed);
                 if (varianceFinal)
                 {
@@ -1078,7 +1139,9 @@ internal sealed partial class Relater
             if ((source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
                 (target.Flags() & TypeFlags.Object) != 0)
             {
-                bool reportStructuralErrors = reportErrors && !sourceIsPrimitive;
+                bool reportStructuralErrors = reportErrors &&
+                    GetErrorState().ErrorChain == savedErrorState.ErrorChain &&
+                    !sourceIsPrimitive;
                 result = PropertiesRelatedTo(
                     source,
                     target,
@@ -1118,6 +1181,18 @@ internal sealed partial class Relater
                 {
                     return result;
                 }
+
+                if (result != Ternary.False)
+                {
+                    if (originalErrorChain is not null && DiagnosticReporter is not null)
+                    {
+                        DiagnosticReporter.ErrorChain = originalErrorChain;
+                    }
+                    else if (DiagnosticReporter is not null && DiagnosticReporter.ErrorChain is null)
+                    {
+                        DiagnosticReporter.ErrorChain = savedErrorState.ErrorChain;
+                    }
+                }
             }
 
             if ((source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
@@ -1142,6 +1217,8 @@ internal sealed partial class Relater
         VarianceFlags[] variances,
         bool reportErrors,
         IntersectionState intersectionState,
+        RelationErrorState savedErrorState,
+        ref ErrorChain? originalErrorChain,
         out bool varianceCheckFailed)
     {
         Ternary result = TypeArgumentsRelatedTo(
@@ -1160,6 +1237,8 @@ internal sealed partial class Relater
         {
             if ((variances[index] & VarianceFlags.AllowsStructuralFallback) != 0)
             {
+                originalErrorChain = null;
+                RestoreErrorState(savedErrorState);
                 varianceCheckFailed = false;
                 return (Ternary.False, false);
             }
@@ -1175,6 +1254,9 @@ internal sealed partial class Relater
             {
                 return (Ternary.False, true);
             }
+
+            originalErrorChain = DiagnosticReporter?.ErrorChain;
+            RestoreErrorState(savedErrorState);
         }
 
         return (Ternary.False, false);
@@ -1361,6 +1443,7 @@ internal partial class Checker
         relater.ExpandingFlags = ExpandingFlags.None;
         relater.Overflow = false;
         relater.RelationCount = 0;
+        relater.DiagnosticReporter = null;
         relater.Next = FreeRelater;
         FreeRelater = relater;
     }

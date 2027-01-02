@@ -12,9 +12,9 @@
 // Apache-2.0 modifications: ports diagnostic reporting and error-chain composition
 // over the existing primitive-capable relation engine. Resolved anonymous objects
 // with empty or basic property member sets can report against primitive targets;
-// nested relation elaboration that requires
-// Relater-owned error state is reported at the outer relation boundary; arrow return
-// elaboration delegates to Relations.RelationElaboration. Unsupported outer
+// generic-reference elaboration can collect nested type-argument failures into the
+// same relation error chain; arrow return elaboration delegates to
+// Relations.RelationElaboration. Unsupported outer
 // callable-signature chains, generic, mapped, and JSX diagnostic branches fail
 // explicitly.
 
@@ -296,15 +296,21 @@ internal sealed class RelationDiagnosticReporter
 {
     internal readonly Checker Checker;
     internal readonly Relation Relation;
+    internal readonly bool AllowStructuredRelationDiagnostics;
     internal Node? ErrorNode;
     internal ErrorChain? ErrorChain;
     internal List<Diagnostic>? RelatedInfo;
 
-    internal RelationDiagnosticReporter(Checker checker, Relation relation, Node? errorNode)
+    internal RelationDiagnosticReporter(
+        Checker checker,
+        Relation relation,
+        Node? errorNode,
+        bool allowStructuredRelationDiagnostics = false)
     {
         Checker = checker;
         Relation = relation;
         ErrorNode = errorNode;
+        AllowStructuredRelationDiagnostics = allowStructuredRelationDiagnostics;
     }
 
     /// <summary>Ports the supported portion of Relater.reportErrorResults.</summary>
@@ -341,7 +347,8 @@ internal sealed class RelationDiagnosticReporter
             basicObjectToPrimitive = true;
         }
 
-        if (!basicObjectToPrimitive &&
+        if (!AllowStructuredRelationDiagnostics &&
+            !basicObjectToPrimitive &&
             ((originalSource.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) != 0 ||
              (originalTarget.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) != 0))
         {
