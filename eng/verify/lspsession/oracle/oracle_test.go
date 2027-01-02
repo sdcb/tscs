@@ -204,9 +204,9 @@ func toTagOutputs(tags *[]lsproto.SymbolTag) *[]uint32 {
 }
 
 func toDiagnosticOutputs(items []*lsproto.Diagnostic) []diagnosticOutput {
-	if items == nil {
-		return nil
-	}
+	// Upstream tsjson uses encoding/json/v2, whose default encodes nil slices as [].
+	// The response converters below preserve that encoding; runScenario still
+	// checks union pointers to distinguish an absent response from an empty array.
 	result := make([]diagnosticOutput, len(items))
 	for i, value := range items {
 		output := diagnosticOutput{
@@ -253,9 +253,6 @@ func toDiagnosticOutputs(items []*lsproto.Diagnostic) []diagnosticOutput {
 }
 
 func toDocumentSymbolOutputs(symbols []*lsproto.DocumentSymbol) []documentSymbolOutput {
-	if symbols == nil {
-		return nil
-	}
 	result := make([]documentSymbolOutput, len(symbols))
 	for i, symbol := range symbols {
 		result[i] = documentSymbolOutput{
@@ -280,9 +277,6 @@ func toDocumentSymbolOutputsPtr(symbols *[]*lsproto.DocumentSymbol) []documentSy
 }
 
 func toSymbolInformationOutputs(infos []*lsproto.SymbolInformation) []symbolInformationOutput {
-	if infos == nil {
-		return nil
-	}
 	result := make([]symbolInformationOutput, len(infos))
 	for i, info := range infos {
 		result[i] = symbolInformationOutput{
@@ -301,9 +295,6 @@ func toSymbolInformationOutputs(infos []*lsproto.SymbolInformation) []symbolInfo
 }
 
 func toFoldingRangeOutputs(ranges []*lsproto.FoldingRange) []foldingRangeOutput {
-	if ranges == nil {
-		return nil
-	}
 	result := make([]foldingRangeOutput, len(ranges))
 	for i, foldingRange := range ranges {
 		output := foldingRangeOutput{

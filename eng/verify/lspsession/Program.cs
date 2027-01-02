@@ -513,10 +513,13 @@ internal static class Program
             ScenarioOutput oracleResult = oracle.Results[i];
             string localJson = JsonSerializer.Serialize(localResult, JsonOptions);
             string oracleJson = JsonSerializer.Serialize(oracleResult, JsonOptions);
-            if (!JsonNode.DeepEquals(JsonNode.Parse(localJson), JsonNode.Parse(oracleJson)))
+            JsonNode? localNode = JsonNode.Parse(localJson);
+            JsonNode? oracleNode = JsonNode.Parse(oracleJson);
+            if (!JsonNode.DeepEquals(localNode, oracleNode))
             {
                 throw new InvalidOperationException(
-                    $"Go session mismatch for '{scenarios[i].Name}'.{Environment.NewLine}" +
+                    $"Go session mismatch for '{scenarios[i].Name}' at " +
+                    $"{FindFirstJsonDifference(localNode, oracleNode, "$") ?? "$"}.{Environment.NewLine}" +
                     $"C#: {Truncate(localJson)}{Environment.NewLine}Go: {Truncate(oracleJson)}");
             }
 
@@ -552,6 +555,75 @@ internal static class Program
 
         checks.Add(fields);
         return fields;
+    }
+
+    private static string? FindFirstJsonDifference(JsonNode? local, JsonNode? oracle, string path)
+    {
+        if (local is null || oracle is null)
+        {
+            return local is null && oracle is null
+                ? null
+                : $"{path} (C# {DescribeJson(local)}, Go {DescribeJson(oracle)})";
+        }
+
+        if (local is JsonObject localObject && oracle is JsonObject oracleObject)
+        {
+            foreach ((string name, JsonNode? localValue) in localObject)
+            {
+                if (!oracleObject.TryGetPropertyValue(name, out JsonNode? oracleValue))
+                {
+                    return $"{path}.{name} (missing in Go)";
+                }
+
+                string? difference = FindFirstJsonDifference(localValue, oracleValue, $"{path}.{name}");
+                if (difference is not null)
+                {
+                    return difference;
+                }
+            }
+
+            foreach ((string name, _) in oracleObject)
+            {
+                if (!localObject.ContainsKey(name))
+                {
+                    return $"{path}.{name} (missing in C#)";
+                }
+            }
+
+            return null;
+        }
+
+        if (local is JsonArray localArray && oracle is JsonArray oracleArray)
+        {
+            int sharedLength = Math.Min(localArray.Count, oracleArray.Count);
+            for (int i = 0; i < sharedLength; i++)
+            {
+                string? difference = FindFirstJsonDifference(localArray[i], oracleArray[i], $"{path}[{i}]");
+                if (difference is not null)
+                {
+                    return difference;
+                }
+            }
+
+            return localArray.Count == oracleArray.Count
+                ? null
+                : $"{path} (C# length {localArray.Count}, Go length {oracleArray.Count})";
+        }
+
+        return local.ToJsonString() == oracle.ToJsonString()
+            ? null
+            : $"{path} (C# {DescribeJson(local)}, Go {DescribeJson(oracle)})";
+    }
+
+    private static string DescribeJson(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return "null";
+        }
+
+        string value = node.ToJsonString();
+        return value.Length <= 160 ? value : value[..160] + "...";
     }
 
     private static int CountDocumentSymbolFields(DocumentSymbolOutput symbol)
