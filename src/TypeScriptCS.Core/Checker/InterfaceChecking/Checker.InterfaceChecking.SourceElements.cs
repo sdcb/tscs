@@ -2,13 +2,16 @@
 // .reference/TypeScript/tsc/internal/checker/checker.go (checkPropertySignature,
 // checkPropertyDeclaration, checkSignatureDeclaration, checkMethodDeclaration,
 // checkTypeReferenceNode, checkTypeReferenceOrImport, checkTypeArgumentConstraints,
-// checkArrayType, checkTupleType, checkUnionOrIntersectionType, checkTypeOperator,
-// checkNamedTupleMember, checkTypeQuery, and the supported type-node dispatch).
+// checkTypeLiteral, checkArrayType, checkTupleType, checkUnionOrIntersectionType,
+// checkTypeOperator, checkNamedTupleMember, checkTypeQuery, and the supported
+// type-node dispatch).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates the interface member and type-alias RHS
-// traversal to C#, reusing Checker Grammar, Symbols, TypeNodes, Types, Relations,
-// and Diagnostics. Type-node families whose resolver is not yet landed fail
-// explicitly with a NotSupportedException.
+// traversal to C#, reusing Checker Grammar, JSDocChecking, Symbols, TypeNodes,
+// ObjectTypes, Signatures, Types, Relations, and Diagnostics. Type-literal,
+// function-type, and constructor-type nodes use the shared landed type-node and
+// signature implementations. Type-node families whose resolver is not yet
+// landed fail explicitly with a NotSupportedException.
 
 using System;
 using TypeScriptCS.Ast;
@@ -37,10 +40,7 @@ internal partial class Checker
     /// <summary>Ports the supported declaration and type-node branches of <c>checkSourceElement</c>.</summary>
     private void CheckInterfaceSourceElement(Node node)
     {
-        if ((node.Flags & NodeFlags.HasJSDoc) != 0)
-        {
-            throw UnsupportedInterfaceChecking("JSDoc comment checking");
-        }
+        CheckSourceElementJSDoc(node);
 
         switch (node.Kind)
         {
@@ -93,6 +93,8 @@ internal partial class Checker
     /// <summary>Ports the supported source-element dispatch of upstream <c>checkSourceElement</c> for type nodes.</summary>
     private void CheckInterfaceTypeNode(Node node)
     {
+        CheckSourceElementJSDoc(node);
+
         switch (node.Kind)
         {
             case Kind.AnyKeyword:
@@ -136,6 +138,15 @@ internal partial class Checker
                 CheckInterfaceNamedTupleMember(node);
                 return;
 
+            case Kind.TypeLiteral:
+                CheckInterfaceTypeLiteral(node);
+                return;
+
+            case Kind.FunctionType:
+            case Kind.ConstructorType:
+                CheckInterfaceSignatureDeclaration(node);
+                return;
+
             case Kind.UnionType:
             case Kind.IntersectionType:
                 CheckInterfaceTypeChildren(node);
@@ -165,9 +176,6 @@ internal partial class Checker
                 throw UnsupportedInterfaceChecking("type-predicate checking");
 
             case Kind.ThisType:
-            case Kind.TypeLiteral:
-            case Kind.FunctionType:
-            case Kind.ConstructorType:
             case Kind.ConditionalType:
             case Kind.InferType:
             case Kind.TemplateLiteralType:
@@ -181,6 +189,18 @@ internal partial class Checker
                 throw UnsupportedInterfaceChecking(
                     "type node '" + node.KindString() + "'");
         }
+    }
+
+    /// <summary>Ports upstream <c>checkTypeLiteral</c>.</summary>
+    private void CheckInterfaceTypeLiteral(Node node)
+    {
+        CheckInterfaceSourceElements(NodeAccessors.Members(node));
+        Type type = GetTypeFromTypeNode(node);
+        Symbol symbol = type.SymbolValue
+            ?? throw new InvalidOperationException("Type literal resolved without a symbol.");
+        CheckIndexConstraintsForInterface(type, symbol, isStaticIndex: false);
+        CheckTypeForDuplicateIndexSignatures(node);
+        CheckObjectTypeForDuplicateDeclarations(node, checkPrivateNames: false);
     }
 
     private void CheckInterfaceTypeChildren(Node node)

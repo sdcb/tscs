@@ -66,6 +66,7 @@ internal static class Program
         new("interface.literalUnion", "interface I { x: \"a\" | 1; }"),
         new("interface.unionIntersection", "interface I { a: string | number; b: string & \"x\"; }"),
         new("interface.method", "interface I { m(x: number): string; }"),
+        new("interface.functionAndLiteralMembers", "interface I { f: (x: string) => number; obj: { a: boolean; }; }"),
         new("interface.signatures", "interface I { (x: string): number; new (x: string): I; [key: string]: number; x: number; }"),
         new("interface.generic", "interface Box<T> { value: T; }"),
         new("interface.genericConstraint", "interface Box<T extends string> { value: T; }"),
@@ -91,6 +92,14 @@ internal static class Program
         new("alias.parenthesized", "type A = (string);"),
         new("alias.unionIntersection", "type A = string | number; type B = string & \"x\";"),
         new("alias.genericUnion", "type Maybe<T> = T | string;"),
+        new("alias.typeLiteralProperties", "type T = { x: string; y?: number; readonly z: boolean; };"),
+        new("alias.typeLiteralJSDoc", "type T = { /** docs */ x: string; };"),
+        new("alias.typeLiteralSignatures", "type T = { run(x: number): string; (x: string): number; new (x: boolean): { ok: boolean }; };"),
+        new("alias.typeLiteralIndex", "type T = { [key: string]: number; count: number; };"),
+        new("alias.typeLiteralIndexMismatch", "type T = { [key: string]: number; name: string; };"),
+        new("alias.functionType", "type Fn = (x: number, y?: string) => boolean;"),
+        new("alias.genericFunctionType", "type Fn<T extends string> = (x: T) => T;"),
+        new("alias.constructorType", "type Ctor = new (x: string) => { ok: boolean };"),
         new("alias.named", "interface I { x: string; } type A = I;"),
         new("alias.generic", "type Id<T> = T;"),
         new("alias.genericConstraintDefault", "type Id<T extends string = \"x\"> = T;"),
@@ -242,20 +251,24 @@ internal static class Program
             else
             {
                 Node? typeNode = NodeAccessors.Type(declaration);
-                if (typeNode is { Kind: Kind.UnionType or Kind.IntersectionType })
+                if (typeNode is
+                    {
+                        Kind: Kind.UnionType or Kind.IntersectionType or Kind.TypeLiteral or
+                            Kind.FunctionType or Kind.ConstructorType,
+                    })
                 {
                     CheckerType? nodeType = checker.TypeNodeLinks.TryGet(typeNode)?.ResolvedType;
                     lines.Add(prefix + ".aliasNodeResolvedNull\t" + (nodeType is null ? "true" : "false"));
                     if (nodeType is not null)
                     {
-                        EmitAliasTypeShape(lines, prefix + ".aliasNode", nodeType, symbol);
+                        EmitAliasTypeShape(lines, prefix + ".aliasNode", checker, nodeType, symbol);
                     }
 
                     CheckerType declared = checker.GetDeclaredTypeOfSymbol(symbol);
                     lines.Add(
                         prefix + ".aliasDeclaredSameAsNode\t" +
                         (nodeType is not null && ReferenceEquals(declared, nodeType) ? "true" : "false"));
-                    EmitAliasTypeShape(lines, prefix + ".aliasDeclared", declared, symbol);
+                    EmitAliasTypeShape(lines, prefix + ".aliasDeclared", checker, declared, symbol);
                     TypeAliasLinks aliasLinks = checker.TypeAliasLinks.Get(symbol);
                     lines.Add(
                         prefix + ".aliasLinksDeclaredSame\t" +
@@ -274,6 +287,7 @@ internal static class Program
     private static void EmitAliasTypeShape(
         List<string> lines,
         string prefix,
+        Checker checker,
         CheckerType type,
         Symbol declarationSymbol)
     {
@@ -322,6 +336,83 @@ internal static class Program
                 lines.Add(item + ".flags\t" + ((uint)constituents[index].Flags()).ToString(CultureInfo.InvariantCulture));
                 lines.Add(item + ".kind\t" + ((byte)constituents[index].Kind()).ToString(CultureInfo.InvariantCulture));
             }
+        }
+
+        if ((type.Flags() & TypeFlags.Object) != 0)
+        {
+            Symbol[] properties = checker.GetPropertiesOfObjectType(type) ?? [];
+            lines.Add(prefix + ".propertyCount\t" + properties.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < properties.Length; index++)
+            {
+                Symbol property = properties[index];
+                string item = prefix + ".property." + index.ToString(CultureInfo.InvariantCulture);
+                lines.Add(item + ".name\t" + property.Name());
+                lines.Add(item + ".flags\t" + ((uint)property.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".checkFlags\t" + ((uint)property.CheckFlags()).ToString(CultureInfo.InvariantCulture));
+                CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                lines.Add(item + ".typeFlags\t" + ((uint)propertyType.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".typeKind\t" + ((byte)propertyType.Kind()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            EmitSignatureList(lines, checker, prefix + ".call", checker.GetSignaturesOfType(type, SignatureKind.Call));
+            EmitSignatureList(lines, checker, prefix + ".construct", checker.GetSignaturesOfType(type, SignatureKind.Construct));
+
+            IndexInfo[] indexInfos = checker.GetIndexInfosOfType(type) ?? [];
+            lines.Add(prefix + ".indexCount\t" + indexInfos.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < indexInfos.Length; index++)
+            {
+                IndexInfo info = indexInfos[index];
+                string item = prefix + ".index." + index.ToString(CultureInfo.InvariantCulture);
+                lines.Add(item + ".keyFlags\t" + ((uint)info.KeyTypeData!.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".keyKind\t" + ((byte)info.KeyTypeData.Kind()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".valueFlags\t" + ((uint)info.ValueTypeData!.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".valueKind\t" + ((byte)info.ValueTypeData.Kind()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".readonly\t" + (info.IsReadonlyData ? "true" : "false"));
+            }
+        }
+    }
+
+    private static void EmitSignatureList(
+        List<string> lines,
+        Checker checker,
+        string prefix,
+        Signature[]? signatures)
+    {
+        Signature[] entries = signatures ?? [];
+        lines.Add(prefix + ".count\t" + entries.Length.ToString(CultureInfo.InvariantCulture));
+        for (int index = 0; index < entries.Length; index++)
+        {
+            Signature signature = entries[index];
+            string item = prefix + "." + index.ToString(CultureInfo.InvariantCulture);
+            lines.Add(item + ".flags\t" + ((uint)signature.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(item + ".minArgs\t" + signature.MinArgumentCount().ToString(CultureInfo.InvariantCulture));
+            CheckerType[] typeParameters = signature.TypeParameters() ?? [];
+            lines.Add(
+                item + ".typeParamCount\t" +
+                typeParameters.Length.ToString(CultureInfo.InvariantCulture));
+            for (int parameterIndex = 0; parameterIndex < typeParameters.Length; parameterIndex++)
+            {
+                string parameterItem = item + ".typeParam." + parameterIndex.ToString(CultureInfo.InvariantCulture);
+                lines.Add(parameterItem + ".flags\t" + ((uint)typeParameters[parameterIndex].Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(parameterItem + ".kind\t" + ((byte)typeParameters[parameterIndex].Kind()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            Symbol[] parameters = signature.Parameters() ?? [];
+            lines.Add(item + ".parameterCount\t" + parameters.Length.ToString(CultureInfo.InvariantCulture));
+            for (int parameterIndex = 0; parameterIndex < parameters.Length; parameterIndex++)
+            {
+                Symbol parameter = parameters[parameterIndex];
+                CheckerType parameterType = checker.GetTypeOfParameter(parameter);
+                string parameterItem = item + ".parameter." + parameterIndex.ToString(CultureInfo.InvariantCulture);
+                lines.Add(parameterItem + ".name\t" + parameter.Name());
+                lines.Add(parameterItem + ".flags\t" + ((uint)parameter.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(parameterItem + ".typeFlags\t" + ((uint)parameterType.Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(parameterItem + ".typeKind\t" + ((byte)parameterType.Kind()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            CheckerType returnType = checker.GetReturnTypeOfSignature(signature);
+            lines.Add(item + ".returnFlags\t" + ((uint)returnType.Flags()).ToString(CultureInfo.InvariantCulture));
+            lines.Add(item + ".returnKind\t" + ((byte)returnType.Kind()).ToString(CultureInfo.InvariantCulture));
         }
     }
 
@@ -437,7 +528,6 @@ internal static class Program
     {
         (string Source, string ExpectedToken)[] cases =
         [
-            ("type A = { x: string };", "TypeLiteral"),
             ("type B = string?;", "KindJSDocNullableType"),
             ("interface A { x: string; } interface B { x: number; } interface C extends A, B {}", "Class and interface type display"),
             ("interface A { x: string; } interface B extends A { x: number; }", "structured object, generic, or JSX relation diagnostics"),

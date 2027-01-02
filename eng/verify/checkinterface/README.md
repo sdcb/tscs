@@ -18,9 +18,11 @@ compatible heritage and base resolution, inherited property identity, duplicate
 properties and index signatures, index constraints, call/construct/method/property
 members, supported type nodes, circular aliases, intrinsic aliases, bound union
 and intersection alias metadata, generic union alias type arguments, cached
-type-node/declared-type identity, and no-implicit-any diagnostics. Unsupported
-dependency boundaries are asserted to throw explicit `NotSupportedException`
-instances whose messages identify the missing subsystem.
+type-node/declared-type identity, type-literal properties and index signatures,
+function and constructor types, callable and constructable alias signatures,
+resolved property/signature/parameter/return/index shapes, and no-implicit-any
+diagnostics. Unsupported dependency boundaries are asserted to throw explicit
+`NotSupportedException` instances whose messages identify the missing subsystem.
 
 Run it from the repository root:
 
