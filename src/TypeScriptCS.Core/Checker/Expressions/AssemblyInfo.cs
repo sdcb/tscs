@@ -5,3 +5,4 @@ using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("LiteralTypesVerifier")]
 [assembly: InternalsVisibleTo("CheckIdentifierVerifier")]
+[assembly: InternalsVisibleTo("CheckFactsVerifier")]

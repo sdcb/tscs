@@ -3,9 +3,10 @@
 // hasTypeFacts, and isZeroBigInt).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports primitive, object, and union type-fact evaluation
-// for TypeScriptCS. Intersection and constrained type facts resolve their shared
-// base constraints before classification; unsupported mapped and conditional type
-// constraints continue to fail explicitly.
+// for TypeScriptCS using the shared structured-member resolver and relation checker.
+// Intersection and constrained type facts resolve their shared base constraints
+// before classification; unsupported mapped and conditional type constraints
+// continue to fail explicitly.
 
 using System;
 using TypeScriptCS.JsNum;
@@ -14,7 +15,7 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    /// <summary>Returns the requested type facts for a primitive or primitive-union type.</summary>
+    /// <summary>Returns the requested type facts for a primitive, object, or union type.</summary>
     internal TypeFacts GetTypeFacts(Type type, TypeFacts mask) => GetTypeFactsWorker(type, mask) & mask;
 
     /// <summary>Returns whether any requested type fact is present.</summary>
@@ -114,8 +115,7 @@ internal partial class Checker
             }
 
             if ((type.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
-                !IsGenericMappedType(type) &&
-                IsEmptyObjectTypeForRelation(type))
+                IsEmptyObjectTypeForFacts(type))
             {
                 return StrictNullChecks
                     ? TypeFacts.EmptyObjectStrictFacts
@@ -207,6 +207,12 @@ internal partial class Checker
         return (oredFacts & TypeFacts.OrFactsMask) |
                (andedFacts & TypeFacts.AndFactsMask);
     }
+
+    /// <summary>Ports the object-type guard in upstream <c>isEmptyObjectType</c>.</summary>
+    private bool IsEmptyObjectTypeForFacts(Type type) =>
+        !IsGenericMappedType(type) &&
+        !ReferenceEquals(type, AnyFunctionType) &&
+        IsEmptyObjectTypeForRelation(type);
 
     /// <summary>Ports upstream <c>isFunctionObjectType</c> for type-fact selection.</summary>
     private bool IsFunctionObjectTypeForFacts(Type type)
