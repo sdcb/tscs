@@ -417,6 +417,35 @@ internal static class Program
             SignatureFlags.None);
         Emit("variadic.resolvedSame", ReferenceEquals(variadicResolved, variadicSignature));
         Emit("variadic.returnFlags", TypeFlagsOf(checker.GetReturnTypeOfSignature(variadicResolved)));
+
+        SourceFile receiverFile = ParseAndBind(
+            "declare function m(this: string, x: number): string; obj.m(1);");
+        Node receiverDeclaration = FindAll(receiverFile, Kind.FunctionDeclaration)[0];
+        Node receiverCall = FindAll(receiverFile, Kind.CallExpression)[0];
+        Node receiverCallee = NodeCasts.AsCallExpression(receiverCall).Expression
+            ?? throw new InvalidDataException("Receiver call has no callee expression.");
+        Node receiverObject = NodeAccessors.Expression(receiverCallee)
+            ?? throw new InvalidDataException("Receiver call has no receiver object expression.");
+        Checker receiverChecker = CreateChecker(strictNullChecks: true);
+        Signature receiverSignature = receiverChecker.GetSignatureFromDeclaration(receiverDeclaration);
+        Node[] receiverArgs = receiverChecker.GetEffectiveCallArguments(receiverCall);
+        bool receiverApplicable = receiverChecker.IsSignatureApplicable(
+            receiverCall,
+            receiverArgs,
+            receiverSignature,
+            receiverChecker.AssignableRelation,
+            CheckMode.Normal,
+            reportErrors: false,
+            diagnosticOutput: null);
+        Emit("receiver.applicable", receiverApplicable);
+        Emit(
+            "receiver.resolvedUnknown",
+            receiverChecker.UnknownSymbol is not null &&
+            ReferenceEquals(
+                receiverChecker.SymbolNodeLinks.Get(receiverObject).ResolvedSymbol,
+                receiverChecker.UnknownSymbol));
+        Type receiverType = receiverChecker.GetThisArgumentType(receiverObject);
+        Emit("receiver.thisArgumentAny", (receiverType.FlagsValue & TypeFlags.Any) != 0);
         return lines;
     }
 
@@ -582,19 +611,31 @@ internal static class Program
         Signature receiverSignature = receiverChecker.GetSignatureFromDeclaration(
             FindAll(receiverFile, Kind.FunctionDeclaration)[0]);
         Node receiverCall = FindAll(receiverFile, Kind.CallExpression)[0];
-        ExpectNotSupported(() => receiverChecker.IsSignatureApplicable(
+        Node receiverObject = NodeAccessors.Expression(NodeCasts.AsCallExpression(receiverCall).Expression!)
+            ?? throw new InvalidDataException("Receiver call has no receiver object expression.");
+        bool receiverApplicable = receiverChecker.IsSignatureApplicable(
             receiverCall,
             receiverChecker.GetEffectiveCallArguments(receiverCall),
             receiverSignature,
             receiverChecker.AssignableRelation,
             CheckMode.Normal,
             reportErrors: false,
-            diagnosticOutput: null), ref failures);
-
-        if (failures != 10)
+            diagnosticOutput: null);
+        if (!receiverApplicable ||
+            receiverChecker.UnknownSymbol is null ||
+            !ReferenceEquals(
+                receiverChecker.SymbolNodeLinks.Get(receiverObject).ResolvedSymbol,
+                receiverChecker.UnknownSymbol) ||
+            (receiverChecker.GetThisArgumentType(receiverObject).FlagsValue & TypeFlags.Any) == 0)
         {
             throw new InvalidDataException(
-                $"Expected 10 explicit unsupported call branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
+                "Unresolved receiver identifier did not resolve to the error/any type for signature applicability.");
+        }
+
+        if (failures != 9)
+        {
+            throw new InvalidDataException(
+                $"Expected 9 explicit unsupported call branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         return failures;

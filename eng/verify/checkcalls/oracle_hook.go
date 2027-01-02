@@ -187,9 +187,13 @@ func tscsCallsInitialize() *Checker {
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
 	c.globals = ast.NewSymbolTable()
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
 	c.initializeClosures()
 	c.compareTypesAssignable = c.compareTypesAssignableWorker
-	c.resolveName = c.createNameResolver().Resolve
+	resolver := c.createNameResolver()
+	resolver.OnFailedToResolveSymbol = nil
+	c.resolveName = resolver.Resolve
 	arrayTarget := tscsCallsCreateArrayTarget(c)
 	c.globalArrayType = arrayTarget
 	c.globalReadonlyArrayType = arrayTarget
@@ -497,5 +501,31 @@ func RunTSCSCallsOracle() []string {
 	)
 	emit("variadic.resolvedSame", variadicResolved == variadicSignature)
 	emit("variadic.returnFlags", uint32(c.getReturnTypeOfSignature(variadicResolved).flags))
+
+	receiverFile := tscsCallsParseAndBind("declare function m(this: string, x: number): string; obj.m(1);")
+	receiverDeclaration := tscsCallsFindAll(receiverFile.AsNode(), ast.KindFunctionDeclaration)[0]
+	receiverCall := tscsCallsFindAll(receiverFile.AsNode(), ast.KindCallExpression)[0]
+	receiverCallee := receiverCall.AsCallExpression().Expression
+	receiverObject := receiverCallee.AsPropertyAccessExpression().Expression
+	receiverChecker := tscsCallsInitialize()
+	receiverSignature := receiverChecker.getSignatureFromDeclaration(receiverDeclaration)
+	receiverArgs := receiverChecker.getEffectiveCallArguments(receiverCall)
+	receiverApplicable := receiverChecker.isSignatureApplicable(
+		receiverCall,
+		receiverArgs,
+		receiverSignature,
+		receiverChecker.assignableRelation,
+		CheckModeNormal,
+		false,
+		nil,
+	)
+	emit("receiver.applicable", receiverApplicable)
+	receiverResolved := receiverChecker.symbolNodeLinks.Get(receiverObject).resolvedSymbol
+	emit(
+		"receiver.resolvedUnknown",
+		receiverResolved != nil && receiverResolved == receiverChecker.unknownSymbol,
+	)
+	receiverType := receiverChecker.getThisArgumentType(receiverObject)
+	emit("receiver.thisArgumentAny", receiverType != nil && receiverType.flags&TypeFlagsAny != 0)
 	return lines
 }
