@@ -594,6 +594,14 @@ internal static class Program
         InitializeArrayTarget(checker, checker.GlobalArrayType);
         checker.GlobalReadonlyArrayType = checker.NewObjectType(ObjectFlags.Interface, null);
         InitializeArrayTarget(checker, checker.GlobalReadonlyArrayType);
+        CheckerType emptyObject = checker.NewObjectType(ObjectFlags.Anonymous, null);
+        checker.SetStructuredTypeMembers(emptyObject, SymbolTable.NewSymbolTable(), null, null, null);
+        checker.EmptyObjectType = emptyObject;
+        checker.GlobalStringType = emptyObject;
+        checker.GlobalNumberType = emptyObject;
+        checker.GlobalBooleanType = emptyObject;
+        checker.GlobalESSymbolType = emptyObject;
+        checker.GlobalBigIntType = emptyObject;
         return checker;
     }
 
