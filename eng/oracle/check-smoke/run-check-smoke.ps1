@@ -18,6 +18,8 @@ param(
     [string]$Go = '',
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
+    [ValidateSet('full', 'baseline', 'expanded')]
+    [string]$Suite = 'full',
     [switch]$SkipBuild,
     [string]$ReportPath = ''
 )
@@ -186,7 +188,7 @@ if (-not (Test-Path -LiteralPath $checkSmokeDll -PathType Leaf)) {
     throw "CheckSmoke assembly was not found: $checkSmokeDll. Run without -SkipBuild."
 }
 
-$runnerArguments = @($checkSmokeDll, '--go-probe', $goProbe)
+$runnerArguments = @($checkSmokeDll, '--go-probe', $goProbe, '--suite', $Suite)
 if (-not [string]::IsNullOrWhiteSpace($ReportPath)) {
     $runnerArguments += @('--report', (Resolve-UserPath $ReportPath))
 }
