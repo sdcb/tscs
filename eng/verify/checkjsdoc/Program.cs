@@ -2,8 +2,7 @@
 // Standalone differential verifier for the Checker/JSDocChecking slice.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: compares real Program-bound JSDoc checking and
-// inline-link resolution with the pinned Go checker, and verifies explicit
-// unsupported-boundary failures.
+// inline-link resolution with the pinned Go checker.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -28,11 +27,9 @@ internal sealed record OracleResponse(string Id, string Error, string[] Lines);
 
 internal sealed record DifferentialCase(
     string Id,
-    bool IsBoundary,
     string Config,
     string Source,
-    string FileName = "src/main.ts",
-    string ExpectedBoundaryToken = "");
+    string FileName = "src/main.ts");
 
 internal sealed record LinkObservation(int Host, string Key, Node? Name);
 
@@ -121,7 +118,6 @@ internal static class Program
 
                 int differentialCases = 0;
                 int observations = 0;
-                int boundaryCases = 0;
                 for (int index = 0; index < cases.Length; index++)
                 {
                     DifferentialCase item = cases[index];
@@ -137,14 +133,6 @@ internal static class Program
                     {
                         throw new InvalidDataException(
                             $"Go oracle error in case '{item.Id}': {goSnapshot.Error}");
-                    }
-
-                    if (item.IsBoundary)
-                    {
-                        VerifyGoBoundaryPrecondition(goSnapshot, item);
-                        VerifyUnsupportedBoundary(request, item);
-                        boundaryCases++;
-                        continue;
                     }
 
                     List<string> csharpSnapshot;
@@ -166,8 +154,7 @@ internal static class Program
 
                 Console.WriteLine(
                     $"PASS check jsdoc: {differentialCases.ToString(CultureInfo.InvariantCulture)} " +
-                    $"Go differential cases ({observations.ToString(CultureInfo.InvariantCulture)} observations) " +
-                    $"and {boundaryCases.ToString(CultureInfo.InvariantCulture)} explicit unsupported boundary check.");
+                    $"Go differential cases ({observations.ToString(CultureInfo.InvariantCulture)} observations).");
                 return 0;
             }
             finally
@@ -193,7 +180,6 @@ internal static class Program
     [
         new DifferentialCase(
             "ts-plain-and-non-jsdoc-comments",
-            false,
             TsConfig,
             """
             // {@link ignoredLine}
@@ -204,7 +190,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-lazy-param-tag",
-            false,
             TsConfig,
             """
             /** @param {number} input ordinary parameter */
@@ -212,7 +197,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-inline-link-eager",
-            false,
             TsConfig,
             """
             const target = 1;
@@ -221,7 +205,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-see-tag-comment-link",
-            false,
             TsConfig,
             """
             const target = 1;
@@ -234,7 +217,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "js-plain-and-link-variants",
-            false,
             JsConfig,
             """
             // {@link ignoredLine}
@@ -246,7 +228,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-tag-comments",
-            false,
             JsConfig,
             """
             const A = 1, B = 2, C = 3, D = 4;
@@ -266,7 +247,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-template-and-typedef-tags",
-            false,
             JsConfig,
             """
             const A = 1, B = 2;
@@ -279,7 +259,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-remaining-tag-kinds",
-            false,
             JsConfig,
             """
             const A = 1, B = 2, C = 3, D = 4, E = 5, F = 6, G = 7, H = 8;
@@ -301,7 +280,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "ts-import-and-custom-tags",
-            false,
             TsConfig,
             """
             const target = 1;
@@ -313,7 +291,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-qualified-namespace-link",
-            false,
             TsConfig,
             """
             namespace Outer {
@@ -325,7 +302,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-qualified-declared-interface-fallback",
-            false,
             TsConfig,
             """
             interface Holder { prop: number; }
@@ -335,7 +311,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-qualified-prototype-fallback",
-            false,
             TsConfig,
             """
             interface CtorInstance { method: number; }
@@ -346,7 +321,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "js-link-to-host-parameter",
-            false,
             JsConfig,
             """
             /**
@@ -359,7 +333,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-missing-and-existing-links",
-            false,
             JsConfig,
             """
             const existing = 1;
@@ -369,7 +342,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-unicode-byte-offsets",
-            false,
             JsConfig,
             """
             const 前缀 = 1;
@@ -379,7 +351,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "js-link-order-and-duplicates",
-            false,
             JsConfig,
             """
             const a = 1, b = 2;
@@ -389,7 +360,6 @@ internal static class Program
             FileName: "src/main.js"),
         new DifferentialCase(
             "ts-qualified-class-prototype-link",
-            false,
             TsConfig,
             """
             class C { prototype = 1; }
@@ -398,7 +368,6 @@ internal static class Program
             """),
         new DifferentialCase(
             "ts-qualified-inherited-class-member",
-            false,
             TsConfig,
             """
             class Base { field: number = 1; }
@@ -407,16 +376,14 @@ internal static class Program
             const consumer = 0;
             """),
         new DifferentialCase(
-            "boundary-interface-heritage-member",
-            true,
+            "ts-qualified-inherited-interface-member",
             TsConfig,
             """
             interface Base { field: number; }
             interface Derived extends Base { own: string; }
             /** {@link Derived.field} */
             const consumer = 0;
-            """,
-            ExpectedBoundaryToken: "Interface extends-clause resolution"),
+            """),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -556,63 +523,6 @@ internal static class Program
                 links.Add(new LinkObservation(hostIndex, key, name));
             }
         }
-    }
-
-    private static void VerifyGoBoundaryPrecondition(OracleResponse goSnapshot, DifferentialCase item)
-    {
-        string? resolved = goSnapshot.Lines.FirstOrDefault(line =>
-            line.StartsWith("file.0.link.0.resolved\t", StringComparison.Ordinal));
-        if (resolved is null || resolved.EndsWith("\tnull", StringComparison.Ordinal))
-        {
-            throw new InvalidDataException(
-                $"Go oracle did not resolve the boundary fixture link for '{item.Id}'.");
-        }
-    }
-
-    private static void VerifyUnsupportedBoundary(OracleRequest request, DifferentialCase item)
-    {
-        (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
-        SourceFile file = program.SourceFiles().Single();
-        Node? host = null;
-        void Visit(Node node)
-        {
-            if (host is null && (node.Flags & NodeFlags.HasJSDoc) != 0)
-            {
-                host = node;
-                return;
-            }
-
-            node.ForEachChild(child =>
-            {
-                Visit(child);
-                return host is not null;
-            });
-        }
-
-        Visit(file);
-        if (host is null)
-        {
-            throw new InvalidDataException($"Boundary fixture '{item.Id}' has no JSDoc host.");
-        }
-
-        VerifyBoundaryFailure(checker, host, item.ExpectedBoundaryToken);
-        VerifyBoundaryFailure(checker, host, item.ExpectedBoundaryToken);
-    }
-
-    private static void VerifyBoundaryFailure(CheckerApi checker, Node host, string expectedToken)
-    {
-        try
-        {
-            checker.CheckSourceElementJSDoc(host);
-        }
-        catch (NotSupportedException exception) when (
-            exception.Message.Contains(expectedToken, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        throw new InvalidDataException(
-            $"Expected NotSupportedException containing '{expectedToken}' for JSDoc boundary.");
     }
 
     private static (CheckerProgram Program, CheckerApi Checker) LoadProgram(OracleRequest request)
