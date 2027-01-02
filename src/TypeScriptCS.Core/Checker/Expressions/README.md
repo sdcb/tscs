@@ -5,9 +5,11 @@ Apache-2.0 modifications: this package ports expression checking from
 `tsc/internal/checker/checker.go` and related checker helpers.
 
 The package owns primitive, literal, unary, update, conditional, `typeof`,
-non-null, delete, template, binary, contextual, identifier, property-access,
-and element-access expression dispatch. `CheckExpressionWorker` delegates
-`PropertyAccessExpression` to `Checker/PropertyAccess`
+non-null, `delete`/`in`, template, binary, contextual, identifier, `this`/`super`,
+property-access, and element-access expression dispatch. `CheckExpressionWorker`
+delegates `ThisKeyword` and `SuperKeyword` to `Checker/ThisExpressions`
+`CheckThisExpression` and `CheckSuperExpression` at the upstream worker
+position, and delegates `PropertyAccessExpression` to `Checker/PropertyAccess`
 `CheckPropertyAccessExpression(node, checkMode, writeOnly: false)` and
 `ElementAccessExpression` to `CheckIndexedAccess(node, checkMode)`, matching
 Go's worker order and check-mode propagation. It uses the shared parsed AST,

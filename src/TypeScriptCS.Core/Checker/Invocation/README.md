@@ -69,8 +69,10 @@ the existing access slices.
 Deprecated-call signature display rejects tuple-rest expansion, binding-pattern
 parameters, modified type parameters, recursive types, and signatures that
 reach the default truncation budget instead of returning an approximated
-message. Super/import calls and deprecated `NewExpression` suggestions remain
-explicit boundaries.
+message. Direct `super()`/`import()` calls and deprecated `NewExpression`
+suggestions remain explicit boundaries; super property and method accesses use
+the shared `Checker/ThisExpressions` and property-access dispatch before call
+resolution.
 
 Relation elaboration chains for an invalid union-typed argument produced by a
 nested optional call remain owned by `Checker/Relations`; this slice verifies

@@ -14,8 +14,8 @@ dispatch from TypeScript v7.1.2 at commit
 `SessionDispatcher` owns the typed lifecycle (`NotInitialized`, `Initializing`,
 `Running`, `ShutdownRequested`, `Exited`), negotiates UTF-8 or UTF-16 using the
 upstream rule, and dispatches initialize, initialized, didOpen/didChange/
-didSave/didClose, pull diagnostics, documentSymbol, foldingRange, shutdown, and
-selectionRange, shutdown, and exit. After shutdown, further business requests return `InvalidRequest`;
+didSave/didClose, pull diagnostics, documentSymbol, foldingRange, selectionRange,
+shutdown, and exit. After shutdown, further business requests return `InvalidRequest`;
 exit marks the dispatcher exited and returns an `ExitResult` for the transport.
 `LanguageSession` reuses `DocumentSnapshotStore` plus the migrated syntax,
 navigation, folding, and selection-range services.

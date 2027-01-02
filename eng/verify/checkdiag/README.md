@@ -37,12 +37,13 @@ properties) use the real TypeDisplay spelling when assigned to primitive targets
 Bare anonymous allocations without a type-literal symbol or resolved members are
 rejected explicitly as unresolved objects.
 
-`Checker.GetDiagnostics` is now wired to real source checking and is compared
-against the Go oracle by `CheckSourceVerifier`; this verifier no longer carries
-the old negative assertion for that entry. `Checker.GetSuggestionDiagnostics`
-also enters real source checking and explicitly reaches its `checkUnusedIdentifiers`
-boundary on supported non-declaration files. Relation diagnostics beyond basic
-empty and basic-property anonymous objects to primitive targets remain explicit boundaries:
+`Checker.GetDiagnostics` and `Checker.GetSuggestionDiagnostics` are wired to
+real source checking and are compared through `CheckSourceVerifier`; this
+verifier no longer carries the old negative assertions for those entries. The
+wired `Checker/SourceChecking` path invokes the unused-identifier phase when
+the unused compiler options or suggestion collection activate it. Relation
+diagnostics beyond basic empty and basic-property anonymous objects to primitive
+targets remain explicit boundaries:
 primitive-to-object targets, wrapper objects, outer callable-signature
 compatibility chains, generics, mapped types, and JSX. Arrow elaboration covers
 expression-bodied arrows with unannotated parameters, source-return resolution,

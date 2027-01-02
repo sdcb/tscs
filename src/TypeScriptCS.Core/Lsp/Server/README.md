@@ -16,6 +16,9 @@ feature request is pending. The server maps initialize, initialized, didOpen,
 didChange, didSave, didClose, pull diagnostics, documentSymbol, foldingRange,
 selectionRange, shutdown, exit, cancellation, unknown methods, malformed params, and read
 protocol errors using upstream error codes and lifecycle ordering.
+`didChange` accepts both range-based incremental edits and full-text
+replacements; edits in one notification apply sequentially to the current
+overlay using the negotiated UTF-16 or UTF-8 position encoding.
 
 Params decoding and result serialization are manual `System.Text.Json` and
 `ArrayBufferWriter<byte>` code with no reflection or runtime JSON metadata;

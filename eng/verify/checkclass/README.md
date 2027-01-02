@@ -47,20 +47,23 @@ Covered behavior:
   class-aware overload signature compatibility used by method overrides and
   abstract method implementations.
 
-Explicit boundaries, checked directly in C#, are decorators, JSDoc, class-level
-generic constraints/defaults/variance, merged class declarations, mixin base type
-variables, static-block property inference, wide computed property index
-constraints, conditional constructor property flow, function/constructor type
-annotations, `this`/`super` and `new` expressions in member bodies,
-binding-pattern parameters, generator/async class members, and body statements
-other than block, empty, expression, return, if, and variable statements.
+Explicit boundary cases checked directly in C# include decorators, JSDoc,
+class-level generic constraints/defaults/variance, merged class declarations,
+mixin base type variables, static-block property inference, wide computed
+property index constraints, conditional constructor property flow,
+function/constructor type annotations, binding-pattern parameters,
+generator/async class members, and body statements other than block, empty,
+expression, return, if, and variable statements. The verifier also retains its
+constructor-`this` boundary fixture; integrated `this`/`super` expression
+checking is verified separately by `eng/verify/checkthis`, and `new`
+expressions use the shared `Checker/NewExpressions` slice.
 The standalone checker setup keeps `AutoArrayType` as a unique marker distinct
 from `any`, matching the fallback used by upstream global-type initialization.
 The verifier also checks that valid static readonly properties receive distinct
 cached unique-symbol types with canonical declaration symbols and upstream
 symbol-ID names, while invalid properties use the shared `symbol` type.
-The class entry points are ready for the later Checker/SourceChecking dispatch
-to invoke; this verifier calls them directly.
+`Checker/SourceChecking` dispatches class declarations and supported class
+members through these entry points; this verifier also calls them directly.
 
 Run from the repository root:
 

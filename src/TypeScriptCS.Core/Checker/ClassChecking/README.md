@@ -50,6 +50,10 @@ in `.reference/TypeScript/tsc/internal/checker/checker.go` and
   return-expression, unwrap, and reachability helpers with class-aware return
   type resolution.
 
+`this` and supported `super` expressions in class-member bodies use the shared
+`Checker/Expressions` dispatch into `Checker/ThisExpressions`; constructor
+super-call presence and placement checks remain in this slice.
+
 The instance/static structural checks in this slice use resolved named members,
 their instantiated property types, and explicit index signatures. Primitive,
 literal, union, intersection, and other non-class/interface relations delegate
@@ -78,9 +82,8 @@ of returning a placeholder result:
   return, if, and variable statements; conditional control flow during property
   initialization and control-flow inference for unannotated static fields in
   static blocks;
-- `this` and `super` expressions in class-member bodies (including super-call
-  placement after body traversal), calls, `new` expressions, and other
-  expression families outside the shared `Checker/Expressions` slice;
+- direct `super()` invocations, plus expression, type, or relation families
+  rejected by the shared checker slices;
 - auto-accessor property type resolution, function and constructor type
   annotations in member signatures that require outer type-parameter caching,
   and generator or async member return-type analysis;
@@ -97,5 +100,6 @@ of returning a placeholder result:
   private/protected nominal identity, and full generic variance), plus any
   relation kind already rejected by the shared Checker/Relations slice.
 
-`CheckClassDeclaration` and `CheckClassLikeDeclaration` are the intended
-dispatch targets for the later `Checker/SourceChecking` work.
+`Checker/SourceChecking` dispatches class declarations to `CheckClassDeclaration`,
+and supported class members are checked through the shared class, declaration,
+signature, expression, and statement entries described above.

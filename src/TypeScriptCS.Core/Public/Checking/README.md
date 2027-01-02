@@ -16,23 +16,29 @@ emit artifact is created.
 
 The fixed preview options are `noLib: true`, `strict: true`, target ES2022,
 module ESNext, module resolution Bundler, and no automatic type packages. The
-current production source-checking slice supports `let` and `const` variable
-statements (annotated or inferred, with supported `declare` and `export`
-modifiers), blocks, primitive-condition `if`/`else`, empty statements,
-expression statements over the migrated expression slices including object and
-array literals, ordinary function declarations supported by
-`Checker.Functions`, interfaces and type aliases supported by
-`Checker.InterfaceChecking`, import declarations and export declarations or
-assignments supported by `Checker.ModuleChecking` and
-`Checker.ExportChecking`, external-module export checking, ambient
-variable-initializer grammar, and JSDoc comment and link checking. Under the
-fixed strict options, ordinary unannotated `let` and `const` declarations with
-supported initializers use the normal Go-compatible inference path: `let`
-widens fresh literals, while `const` preserves them. The genuine
-`noImplicitAny` `AutoType` branches (uninitialized or direct-null/undefined
-non-const declarations) and `AutoArrayType` branch (empty array initializers)
-remain explicit production boundaries, as do classes, enums, loops, `var` and
-`using` declarations, and other unmigrated statement or declaration families.
+current production source-checking traversal runs in source order through the
+migrated checker slices. It accepts `let` and `const` variable statements
+(annotated or inferred, with supported `declare` and `export` modifiers and
+supported variable-binding forms), blocks, expression and empty/debugger
+statements, `if`/`else`, `do`/`while`, `for`, `for...in`, `for...of`, labeled
+`break`/`continue`, `with`, `switch`, `throw`, `try`/`catch`/`finally`, and
+`return`; ordinary function declarations, function expressions and arrows,
+interfaces, type aliases, class declarations and supported members, enums and
+enum members, and module/namespace declarations; imports, exports, export
+assignments, external-module export checking, ambient variable-initializer
+grammar, and JSDoc comment and link checking. Supported expression and type
+nodes reach the migrated declaration, inference, call, assertion, conditional,
+indexed-access, mapped-type, relation, flow/narrowing, `in`/`delete`, and
+`this`/`super` expression slices.
+
+Under the fixed strict options, ordinary unannotated `let` and `const`
+declarations with supported initializers use the normal Go-compatible inference
+path: `let` widens fresh literals, while `const` preserves them. Identifier
+references in the supported paths use the shared symbol resolver, so an
+unresolved name can report `TS2304` while resolved locals check without it.
+Support remains branch-specific: the checker is not complete, and one construct
+can succeed while another construct in the same family reaches an explicit
+boundary.
 
 `SourceCheckResult.Status` distinguishes outcomes strictly:
 
@@ -57,13 +63,26 @@ their parsed directive range.
 The preview supports `ScriptKind.TS` files (`.ts`, `.mts`, `.cts`, and unknown
 extensions interpreted as TypeScript). Known non-TypeScript script kinds return
 `Unsupported`; a file extension that selects a different script kind from the
-explicit argument is rejected. `@ts-ignore`, `@ts-expect-error`, `@ts-check`,
-`@ts-nocheck`, and triple-slash file/type/lib references are explicit
-unsupported boundaries. JSDoc comments on supported source elements are
-checked through the migrated production `Checker/JSDocChecking` slice at the
-upstream `checkSourceElementWorker` position, including inline `@link`,
-`@linkcode`, and `@linkplain` reference resolution. Unported function,
-interface, type-alias, import, and export dependencies, unsupported deferred
-node and variance checks, ambient source-file grammar diagnostics,
-`checkUnusedIdentifiers`, and other unmigrated checker branches remain
-explicit checker boundaries until their production slices are migrated.
+explicit argument is rejected. Because the preview is single-file with
+`noLib: true` and no automatic type packages, it does not load bundled library
+declarations, `@types`, `node_modules`, or other project files.
+
+Explicit unsupported boundaries include `var`, `using`, and `await using`;
+the `noImplicitAny` `AutoType` (uninitialized or direct-null/undefined non-const
+bindings) and `AutoArrayType` (empty-array initializer) branches; direct
+`super()` invocations; comment directives `@ts-ignore`,
+`@ts-expect-error`, `@ts-check`, and `@ts-nocheck`; and triple-slash
+file/type/lib references. Unmigrated modifier and ambient grammar paths,
+binding-pattern loop/catch paths, non-array/non-string iterable and async
+iteration, source-element kinds outside the dispatch, and unported function,
+interface, type-alias, import, export, class, enum, module, expression, type,
+flow, relation, deferred-node, variance, and diagnostics branches also fail
+explicitly. `Checker/SourceChecking` wires the unused-identifier phase after
+type checking when `noUnusedLocals`, `noUnusedParameters`, or the suggestion
+collection activates it; the fixed-option public check leaves those unused
+flags unset and reads the error collection, so unused locals and parameters
+are not reported by this facade. JSDoc comments on supported source elements are
+checked through `Checker/JSDocChecking` at the upstream
+`checkSourceElementWorker` position, including inline `@link`, `@linkcode`, and
+`@linkplain` reference resolution; unsupported JSDoc resolution paths remain
+explicit boundaries.

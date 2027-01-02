@@ -6,8 +6,8 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 This slice ports the common control-flow statement checker from
 `.reference/TypeScript/tsc/internal/checker/checker.go` and its statement grammar
 helpers from `.reference/TypeScript/tsc/internal/checker/grammarchecks.go`.
-It keeps a separate statement dispatch and traversal entry so the existing
-`Checker/SourceChecking` switch remains untouched. The independent wiring entry
+It keeps a dedicated statement dispatch and traversal entry that
+`Checker/SourceChecking` delegates to for statement kinds it owns. The wiring entry
 `CheckStatementsAndGetDiagnostics(SourceFile)` installs the standard
 assignability-failure bridge, walks statements in source order, produces deferred
 diagnostics, and returns the shared checker diagnostic collection. `CheckStatement`
@@ -38,12 +38,14 @@ The following dependencies remain outside this slice and throw
 - iterable protocol resolution for non-array/non-string objects and async iteration;
 - structured object facts needed by known-truthy condition and loop-variable widening
   paths, and global `Extract` alias instantiation for generic for-in keys;
-- loop-flow fixed points in the shared `Checker/Flow` slice when a condition reads a
-  flow-sensitive reference;
+- flow paths not implemented by `Checker/Flow`, including switch-clause and
+  exhaustiveness analysis, structured branch unions, typed assertion-predicate
+  narrowing, and unsupported structured/discriminant property flow;
 - binding-pattern declarations in for-in, for-of, catch clauses, and binding-element
   checking beyond the existing variable-binding slice;
 - for-of destructuring assignment expressions;
-- class, enum, module, import-equals, and namespace-export statement kinds not
-  already dispatched by `Checker/SourceChecking`.
+- source-element kinds not dispatched by `Checker/SourceChecking`, including
+  import-equals and namespace-export declarations, and unmigrated loop-variable
+  `noImplicitAny` inference branches.
 
 Unsupported branches fail explicitly; no placeholder success is returned.

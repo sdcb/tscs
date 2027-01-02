@@ -4,9 +4,12 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
 
 This slice connects the real `Checker.Program` binding context to the upstream
-`checkSourceFile` and `checkSourceElement` traversal order for `let`/`const`
-variable statements, flat and nested blocks, basic `if`/`else` statements,
-empty statements, and supported expression statements. Variable declarations
+`checkSourceFile` and `checkSourceElement` traversal order. It dispatches
+`let`/`const` variable statements, blocks, expression and empty/debugger
+statements, `if`/`else`, control-flow statements owned by `Checker.StatementChecking`,
+functions and deferred function expressions/arrows, interfaces, type aliases,
+classes, enums and enum members, module/namespace declarations, imports,
+exports, and the migrated expression/type/JSDoc slices. Variable declarations
 continue through the existing `Checker.Declarations` implementation, including
 unannotated `let`/`const` inference and constant template expressions. Initializer
 failures routed through `TypeAssignabilityFailureSink` are reported into the
@@ -42,7 +45,10 @@ enum declarations/members dispatch into the landed `Checker.ClassChecking` and
 checking order. `CheckSourceElement` routes all statement kinds owned by
 `Checker.StatementChecking` (blocks, conditionals, loops, switch/try/labels,
 throw/with, expression/variable/return statements) to its real `CheckStatement`
-dispatch, including function bodies.
+dispatch, including function bodies. `ThisKeyword` and `SuperKeyword`
+expressions dispatch through the shared `Checker.Expressions` worker into the
+landed `Checker.ThisExpressions` checks, while direct `super()` invocations
+remain an explicit `Checker.Invocation` boundary.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -50,9 +56,11 @@ production, constant-branch reachability diagnostics, and the upstream
 separation between declaration checking and unused checks. Once type checking
 completes, the unused phase invokes `Checker/UnusedChecking`-
 `CheckUnusedIdentifiers(links.IdentifierCheckNodes)` under the upstream
-`unusedChecked` per-file guard for non-declaration files. Failed checks restore
-the type-resolution stack to its entry depth so an explicit unsupported error
-does not poison a retry with synthetic circularity state.
+`unusedChecked` per-file guard for non-declaration files when
+`noUnusedLocals`, `noUnusedParameters`, or the suggestion collection activates
+it. Failed checks restore the type-resolution stack to its entry depth so an
+explicit unsupported error does not poison a retry with synthetic circularity
+state.
 `CheckSourceFileAndGetDiagnostics` is the local companion entry because
 `Checker.GetDiagnostics` remains owned by `Checker/Diagnostics`.
 
@@ -60,31 +68,32 @@ does not poison a retry with synthetic circularity state.
 
 This slice supports `let`/`const` variable statements (annotated or inferred),
 blocks, primitive-condition `if`/`else` nesting including block-scoped
-declaration grammar diagnostics, empty statements, expression statements whose
+declaration grammar diagnostics, empty/debugger and expression statements whose
 expressions are supported by the current expression slice, ordinary function
-declarations supported by `Checker.Functions`, interfaces and type aliases
-supported by `Checker.InterfaceChecking`, import declarations and
-export declarations/assignments supported by `Checker.ModuleChecking` and
-`Checker.ExportChecking`, and external-module export checking over the shared
-module symbol and export table, plus return statements and deferred function
-expressions/arrows plus class declarations and enum declarations/members
-supported by `Checker.ClassChecking` and `Checker.Enums`, and control-flow
+declarations and deferred function expressions/arrows, interfaces and type
+aliases, classes and supported members, enums and enum members,
+module/namespace declarations, import declarations, export
+declarations/assignments and external-module export checking, and control-flow
 statements supported by `Checker.StatementChecking`. It explicitly throws
 `NotSupportedException` for:
 
-- every other source-element kind, including module declarations, import-equals
-  and namespace-export declarations;
-- `var`, `using`, and `await using` declarations, plus `noImplicitAny`
-  control-flow auto typing;
+- source-element kinds outside the dispatch, including import-equals and
+  namespace-export declarations;
+- `var`, `using`, and `await using` declarations, plus unmigrated
+  `noImplicitAny` control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;
 - grammatically valid variable-statement modifiers other than `export` and
   `declare`; unsupported JSDoc resolution paths; ambient source-file grammar
   diagnostics; unsupported deferred-node kinds and interface variance marker
-  checks; unported StatementChecking dependencies (non-array iterables,
-  binding-pattern loop/catch declarations, loop-flow fixed points); unported
-  function, interface, type-alias, import, and export
-  dependencies; unported class/enum dependencies such as class JSDoc,
-  class type-parameter constraints/defaults, and unsupported class member
-  kinds; renamed binding elements; and cancellation.
+  checks;
+- unported StatementChecking/Flow dependencies, including non-array/non-string
+  iterables, async iteration, binding-pattern loop/catch declarations, unmigrated
+  loop-variable inference, switch-clause/exhaustiveness flow, structured
+  property/discriminant narrowings, and unsupported call-effect paths;
+- unported function, interface, type-alias, import, export, class, enum, module,
+  expression, type, and diagnostics dependencies (including class JSDoc,
+  class type-parameter constraints/defaults, decorators, async/generator members,
+  direct `super()` invocations, and unsupported class member kinds);
+- renamed binding elements and cancellation.
 
 Unsupported paths never silently skip checking or return partial success.
