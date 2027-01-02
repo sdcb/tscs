@@ -1,14 +1,14 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream file: .reference/TypeScript/tsc/internal/checker/checker.go
-// (checkNonNullTypeWithReporter, getTypeFactsWorker object branch, and filterType).
+// (checkNonNullTypeWithReporter, getTypeFactsWorker, getTypeWithFacts,
+// getAdjustedTypeWithFacts, getGlobalNonNullableTypeInstantiation, and filterType).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: provides the structured-object nullability facts and
-// non-null filtering required by property/element access while the shared primitive
-// facts slice still rejects object types. Ordering, diagnostics, and union identity
-// follow the upstream filter path; intersection and generic fact resolution reject.
+// Apache-2.0 modifications: reuses the shared type-fact evaluator and type filtering
+// for property/element access nullability. Intersection and instantiable facts resolve
+// through the shared base-constraint and structured-fact paths; ordering, diagnostics,
+// and union identity follow the upstream filter path.
 
 using System;
-using System.Collections.Generic;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -41,7 +41,7 @@ internal partial class Checker
             return ErrorType!;
         }
 
-        TypeFacts facts = GetUndefinedOrNullFactsForAccess(type);
+        TypeFacts facts = GetTypeFacts(type, TypeFacts.IsUndefinedOrNull);
         if (facts != TypeFacts.None)
         {
             ReportObjectPossiblyNullOrUndefinedErrorForAccess(node, facts);
@@ -118,40 +118,6 @@ internal partial class Checker
         };
     }
 
-    private TypeFacts GetUndefinedOrNullFactsForAccess(Type type)
-    {
-        TypeFlags flags = type.Flags();
-        if ((flags & (TypeFlags.Intersection | TypeFlags.InstantiableNonPrimitive)) != 0 ||
-            (flags & (TypeFlags.Index | TypeFlags.StringMapping)) != 0)
-        {
-            throw UnsupportedPropertyAccessFeature("nullability facts for intersection or instantiable types");
-        }
-
-        if ((flags & TypeFlags.Union) != 0)
-        {
-            TypeFacts facts = TypeFacts.None;
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                facts |= GetUndefinedOrNullFactsForAccess(types[index]);
-            }
-
-            return facts;
-        }
-
-        if ((flags & TypeFlags.Null) != 0)
-        {
-            return TypeFacts.IsNull;
-        }
-
-        if ((flags & TypeFlags.Undefined) != 0)
-        {
-            return TypeFacts.IsUndefined;
-        }
-
-        return TypeFacts.None;
-    }
-
     private Type GetNonNullableAccessType(Type type)
     {
         if (!StrictNullChecks)
@@ -159,45 +125,35 @@ internal partial class Checker
             return type;
         }
 
-        if ((type.Flags() & TypeFlags.Union) != 0)
+        Type source = type;
+        if (StrictNullChecks && (type.Flags() & TypeFlags.Unknown) != 0)
         {
-            UnionType union = type.AsUnionType();
-            if (union.OriginData is not null || type.AliasValue is not null)
-            {
-                throw UnsupportedPropertyAccessFeature("nullable union with origin or alias metadata");
-            }
-
-            Type[] types = union.TypesData ?? [];
-            var filtered = new List<Type>(types.Length);
-            for (int index = 0; index < types.Length; index++)
-            {
-                Type constituent = types[index];
-                if ((constituent.Flags() & TypeFlags.Nullable) == 0)
-                {
-                    if ((constituent.Flags() & (TypeFlags.Unknown | TypeFlags.Instantiable)) != 0)
-                    {
-                        throw UnsupportedPropertyAccessFeature("nullable union constituent fact filtering");
-                    }
-
-                    filtered.Add(constituent);
-                }
-            }
-
-            if (filtered.Count == types.Length)
-            {
-                return type;
-            }
-
-            if (filtered.Count == 0)
-            {
-                return NeverType!;
-            }
-
-            ObjectFlags objectFlags = union.ObjectFlags() &
-                (ObjectFlags.PrimitiveUnion | ObjectFlags.ContainsIntersections);
-            return GetUnionTypeFromSortedList(filtered.ToArray(), objectFlags, alias: null, origin: null);
+            source = GetUnionType(
+            [
+                RequireInitializedType(EmptyObjectType, nameof(EmptyObjectType)),
+                RequireInitializedType(NullType, nameof(NullType)),
+                RequireInitializedType(UndefinedType, nameof(UndefinedType)),
+            ]);
         }
 
-        return (type.Flags() & TypeFlags.Nullable) != 0 ? NeverType! : type;
+        Type reduced = GetTypeWithFacts(source, TypeFacts.NEUndefinedOrNull);
+        return MapType(reduced, constituent =>
+            HasTypeFacts(constituent, TypeFacts.EQUndefinedOrNull)
+                ? GetNonNullableAccessTypeInstantiation(constituent)
+                : constituent)
+            ?? throw new InvalidOperationException("Non-nullable access type mapping returned null.");
+    }
+
+    /// <summary>Ports upstream <c>getGlobalNonNullableTypeInstantiation</c>.</summary>
+    private Type GetNonNullableAccessTypeInstantiation(Type type)
+    {
+        Symbol? alias = GetGlobalTypeAliasSymbol("NonNullable", arity: 1, reportErrors: false);
+        if (alias is not null)
+        {
+            return GetTypeAliasInstantiation(alias, [type], alias: null);
+        }
+
+        Type emptyObject = RequireInitializedType(EmptyObjectType, nameof(EmptyObjectType));
+        return GetIntersectionTypeEx([type, emptyObject], IntersectionFlags.None, alias: null);
     }
 }

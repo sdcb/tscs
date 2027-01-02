@@ -35,6 +35,8 @@ internal static class Program
         Property,
         PropertyOptional,
         PropertyWrapper,
+        PropertyReference,
+        PropertyCall,
         Element,
         ElementOptional,
         ElementWrapper,
@@ -71,6 +73,17 @@ internal static class Program
         F("property.noUncheckedIndexedAccess", "interface Dict { [key: string]: boolean; } declare let value: Dict; value.flag;", Op.Property, Cfg(noUncheckedIndexed: true)),
         F("property.wrapperNull", "null.x;", Op.PropertyWrapper),
         F("property.wrapperOptionalNull", "null?.x;", Op.PropertyWrapper),
+        F("class.thisInstanceConstruction", "class Point { x: number; constructor(x: number) { this.x = x; } }", Op.Property),
+        F("class.privateSelfAccess", "class Vault { private token: number = 1; read(): number { return this.token; } }", Op.PropertyReference),
+        F("class.privateSelfMethodReference", "class Vault { private read(): number { return this.read(); } }", Op.PropertyCall),
+        F("class.privateOutsideAccess", "class Secret { private token: number = 1; } declare let secret: Secret; secret.token;", Op.PropertyReference),
+        F("class.privateSuggestionFiltered", "class Secret { private secretName: number = 1; } declare let secret: Secret; secret.secretNam;", Op.Property),
+        F("property.intersection", "interface A { a: number; } interface B { b: string; } declare let both: A & B; both.a;", Op.Property),
+        F("property.intersectionNullUnion", "interface A { a: number; } interface B { b: string; } declare let both: (A & B) | null; both.a;", Op.Property),
+        F("property.intersectionOptional", "interface A { a: number; } interface B { b: string; } declare let both: (A & B) | null; both?.a;", Op.PropertyOptional),
+        F("property.instantiableThis", "class Box { value: number = 1; read(): number { return this.value; } }", Op.Property),
+        F("property.instantiableOptionalThis", "class Box { value: number = 1; read(): number { return this?.value; } }", Op.PropertyOptional),
+        F("property.unknownOptionalChain", "declare let value: unknown; value?.x;", Op.PropertyOptional),
         F("element.named", "interface Bag { x: number; } declare let value: Bag; value[\"x\"];", Op.Element),
         F("element.missing", "interface Bag { x: number; } declare let value: Bag; value[\"missing\"];", Op.Element),
         F("element.stringIndex", "interface Dict { [key: string]: boolean; } declare let value: Dict; value[\"flag\"];", Op.Element),
@@ -132,16 +145,33 @@ internal static class Program
         SourceFile file = ParseAndBind(fixture.Source);
         Checker checker = NewChecker(fixture.Config, file);
         CheckerType result;
+        Node? checkedAccess = null;
 
         switch (fixture.Op)
         {
             case Op.Property:
             case Op.PropertyOptional:
             case Op.PropertyWrapper:
+            case Op.PropertyReference:
             {
                 Node access = FindNode(file, Kind.PropertyAccessExpression);
+                checkedAccess = access;
                 // Exercise the normal CheckExpressionWorker dispatch used by the checker.
                 result = checker.CheckExpression(access);
+                break;
+            }
+            case Op.PropertyCall:
+            {
+                Node call = FindNode(file, Kind.CallExpression);
+                Node access = NodeAccessors.Expression(call)
+                    ?? throw new InvalidOperationException("Method call has no expression.");
+                if (access.Kind != Kind.PropertyAccessExpression)
+                {
+                    throw new InvalidOperationException("Method call expression is not a property access.");
+                }
+
+                checkedAccess = access;
+                result = checker.CheckExpression(call);
                 break;
             }
             case Op.Element:
@@ -168,6 +198,18 @@ internal static class Program
         for (int index = 0; index < diagnostics.Length; index++)
         {
             EmitDiagnostic(lines, prefix + ".diag." + index.ToString(CultureInfo.InvariantCulture), diagnostics[index]);
+        }
+
+        if (fixture.Op is Op.PropertyReference or Op.PropertyCall)
+        {
+            Symbol? resolvedSymbol = checkedAccess is null
+                ? null
+                : checker.SymbolNodeLinks.TryGet(checkedAccess)?.ResolvedSymbol;
+            Emit(lines, prefix + ".reference.symbol", resolvedSymbol?.Name() ?? "<none>");
+            Emit(
+                lines,
+                prefix + ".reference.kinds",
+                resolvedSymbol is null ? 0u : (uint)checker.GetSymbolReferenceKinds(resolvedSymbol));
         }
     }
 

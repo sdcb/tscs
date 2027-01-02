@@ -11,7 +11,8 @@
 // Apache-2.0 modifications: ports the checked property-access slice to TypeScriptCS,
 // preserving Go operation order, optionality markers, deferred TS2339 reporting,
 // member/index lookup, readonly checks, flow narrowing, and UTF-8 diagnostic ranges.
-// Unported class-private, alias-tracking, deprecation, Promise, and DOM analysis reject.
+// Private class-member reference marking and private accessibility follow Go; alias-tracking,
+// deprecation, Promise, and DOM analysis remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -653,7 +654,7 @@ internal partial class Checker
             return !AstTools.IsOptionalChain(node) && IsNodeDescendantOf(node, propertyDeclaration.Parent);
         }
 
-        return CheckPropertyAccessibilityAtLocation(node, isSuper, isWrite, containingType, property, errorNode: node);
+        return CheckPropertyAccessibilityAtLocation(node, isSuper, isWrite, containingType, property, errorNode: null);
     }
 
     private Symbol? GetSpellingSuggestionForName(string name, Symbol[] symbols, SymbolFlags meaning)
@@ -1005,9 +1006,22 @@ internal partial class Checker
             return;
         }
 
-        if (isSelfTypeAccess)
+        if (isSelfTypeAccess && nodeForCheckWriteOnly is not null)
         {
-            throw UnsupportedPropertyAccessFeature("private class-member reference tracking");
+            // Find any FunctionLikeDeclaration because those create a new 'this' binding. But this
+            // should only matter for methods (or getters/setters).
+            Node? containingMethod = nodeForCheckWriteOnly;
+            while (containingMethod is not null &&
+                   !AstTools.IsFunctionLikeDeclarationKind(containingMethod.Kind))
+            {
+                containingMethod = containingMethod.Parent;
+            }
+
+            if (containingMethod is not null &&
+                ReferenceEquals(GetSymbolOfDeclaration(containingMethod), prop))
+            {
+                return;
+            }
         }
 
         Symbol target = prop;
@@ -1163,10 +1177,43 @@ internal partial class Checker
             return true;
         }
 
-        _ = location;
-        _ = containingType;
-        _ = errorNode;
-        throw UnsupportedPropertyAccessFeature("private or protected property accessibility");
+        // Property is known to be private or protected at this point.
+        // Private property is accessible if the property is within the declaring class.
+        if ((flags & ModifierFlags.Private) != 0)
+        {
+            Symbol? parent = GetParentOfSymbol(prop);
+            Node? declaringClassDeclaration = parent is null
+                ? null
+                : GetClassLikeDeclarationOfSymbolForNew(parent);
+            if (declaringClassDeclaration is null ||
+                !IsNodeWithinClassForNew(location, declaringClassDeclaration))
+            {
+                if (errorNode is not null)
+                {
+                    Type? declaringClass = null;
+                    Symbol? rawParent = prop.Parent();
+                    if (rawParent is not null &&
+                        (rawParent.Flags() & SymbolFlags.Class) != 0 &&
+                        parent is not null)
+                    {
+                        declaringClass = GetDeclaredTypeOfSymbol(parent);
+                    }
+
+                    Type classType = declaringClass ?? containingType;
+                    _ = Error(
+                        errorNode,
+                        DiagnosticMessages.Property0IsPrivateAndOnlyAccessibleWithinClass1,
+                        SymbolToString(prop),
+                        TypeToStringForAccess(classType));
+                }
+
+                return false;
+            }
+
+            return true;
+        }
+
+        throw UnsupportedPropertyAccessFeature("protected property accessibility");
     }
 
     private bool IsAssignmentToReadonlyEntity(Node expr, Symbol symbol, AssignmentKind assignmentKind)

@@ -80,6 +80,8 @@ const (
 	propsProperty propsOracleOp = iota
 	propsPropertyOptional
 	propsPropertyWrapper
+	propsPropertyReference
+	propsPropertyCall
 	propsElement
 	propsElementOptional
 	propsElementWrapper
@@ -113,6 +115,17 @@ var propsOracleFixtures = []propsOracleFixture{
 	{"property.noUncheckedIndexedAccess", `interface Dict { [key: string]: boolean; } declare let value: Dict; value.flag;`, propsCfg(true, true, false, true, false), propsProperty},
 	{"property.wrapperNull", `null.x;`, propsCfg(true, true, false, false, false), propsPropertyWrapper},
 	{"property.wrapperOptionalNull", `null?.x;`, propsCfg(true, true, false, false, false), propsPropertyWrapper},
+	{"class.thisInstanceConstruction", `class Point { x: number; constructor(x: number) { this.x = x; } }`, propsCfg(true, true, false, false, false), propsProperty},
+	{"class.privateSelfAccess", `class Vault { private token: number = 1; read(): number { return this.token; } }`, propsCfg(true, true, false, false, false), propsPropertyReference},
+	{"class.privateSelfMethodReference", `class Vault { private read(): number { return this.read(); } }`, propsCfg(true, true, false, false, false), propsPropertyCall},
+	{"class.privateOutsideAccess", `class Secret { private token: number = 1; } declare let secret: Secret; secret.token;`, propsCfg(true, true, false, false, false), propsPropertyReference},
+	{"class.privateSuggestionFiltered", `class Secret { private secretName: number = 1; } declare let secret: Secret; secret.secretNam;`, propsCfg(true, true, false, false, false), propsProperty},
+	{"property.intersection", `interface A { a: number; } interface B { b: string; } declare let both: A & B; both.a;`, propsCfg(true, true, false, false, false), propsProperty},
+	{"property.intersectionNullUnion", `interface A { a: number; } interface B { b: string; } declare let both: (A & B) | null; both.a;`, propsCfg(true, true, false, false, false), propsProperty},
+	{"property.intersectionOptional", `interface A { a: number; } interface B { b: string; } declare let both: (A & B) | null; both?.a;`, propsCfg(true, true, false, false, false), propsPropertyOptional},
+	{"property.instantiableThis", `class Box { value: number = 1; read(): number { return this.value; } }`, propsCfg(true, true, false, false, false), propsProperty},
+	{"property.instantiableOptionalThis", `class Box { value: number = 1; read(): number { return this?.value; } }`, propsCfg(true, true, false, false, false), propsPropertyOptional},
+	{"property.unknownOptionalChain", `declare let value: unknown; value?.x;`, propsCfg(true, true, false, false, false), propsPropertyOptional},
 	{"element.named", `interface Bag { x: number; } declare let value: Bag; value["x"];`, propsCfg(true, true, false, false, false), propsElement},
 	{"element.missing", `interface Bag { x: number; } declare let value: Bag; value["missing"];`, propsCfg(true, true, false, false, false), propsElement},
 	{"element.stringIndex", `interface Dict { [key: string]: boolean; } declare let value: Dict; value["flag"];`, propsCfg(true, true, false, false, false), propsElement},
@@ -209,10 +222,20 @@ func RunTSCSCheckPropsOracle() []string {
 		checker, _ := NewChecker(&propsOracleProgram{files: []*ast.SourceFile{file}, options: options}, nil)
 
 		var result *Type
+		var checkedAccess *ast.Node
 		switch fixture.op {
-		case propsProperty, propsPropertyOptional, propsPropertyWrapper:
+		case propsProperty, propsPropertyOptional, propsPropertyWrapper, propsPropertyReference:
 			access := findPropsNode(file.AsNode(), ast.KindPropertyAccessExpression)
+			checkedAccess = access
 			result = checker.checkExpression(access)
+		case propsPropertyCall:
+			call := findPropsNode(file.AsNode(), ast.KindCallExpression)
+			access := call.Expression()
+			if access == nil || access.Kind != ast.KindPropertyAccessExpression {
+				panic("props oracle method call expression is not a property access")
+			}
+			checkedAccess = access
+			result = checker.checkExpression(call)
 		case propsElement, propsElementOptional, propsElementWrapper:
 			access := findPropsNode(file.AsNode(), ast.KindElementAccessExpression)
 			result = checker.checkExpression(access)
@@ -228,6 +251,21 @@ func RunTSCSCheckPropsOracle() []string {
 		lines = append(lines, fmt.Sprintf("%s.diag.count\t%d", prefix, len(diagnostics)))
 		for i, diagnostic := range diagnostics {
 			emitPropsDiagnostic(&lines, fmt.Sprintf("%s.diag.%d", prefix, i), diagnostic)
+		}
+		if fixture.op == propsPropertyReference || fixture.op == propsPropertyCall {
+			symbolName := "<none>"
+			var referenceKinds uint32
+			if checkedAccess != nil {
+				if nodeLinks := checker.symbolNodeLinks.TryGet(checkedAccess); nodeLinks != nil && nodeLinks.resolvedSymbol != nil {
+					resolved := nodeLinks.resolvedSymbol
+					symbolName = resolved.Name()
+					if symbolLinks := checker.symbolReferenceLinks.TryGet(resolved); symbolLinks != nil {
+						referenceKinds = uint32(symbolLinks.referenceKinds)
+					}
+				}
+			}
+			lines = append(lines, fmt.Sprintf("%s.reference.symbol\t%s", prefix, symbolName))
+			lines = append(lines, fmt.Sprintf("%s.reference.kinds\t%d", prefix, referenceKinds))
 		}
 	}
 	return lines
