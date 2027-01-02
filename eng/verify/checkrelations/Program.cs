@@ -72,7 +72,8 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker relations: {expected.Count} differential observations cover " +
-                "strict/loose/exact-optional primitive, literal, union, intersection, object, and tuple " +
+                "strict/loose/exact-optional primitive, literal, union, intersection, object, tuple, " +
+                "and object-union " +
                 "assignability, identity, subtype, strict subtype, comparability, index signatures, " +
                 "optional/readonly property rules, recursive member checks, cache sizes, reliability flags, " +
                 "ternary wrappers, relation error elaboration, did-you-mean call/construct suggestions, " +
@@ -133,6 +134,7 @@ internal static class Program
         BuildMode(lines, "loose", strict: false);
         BuildStructuredMode(lines, "exact", strict: true, exactOptional: true);
         AppendSignatureIdentityLines(lines);
+        AppendObjectUnionRelationLines(lines);
         AppendElaborationLines(lines);
         return lines;
     }
@@ -1324,6 +1326,46 @@ internal static class Program
             FormatBool(checker.IsTypeIdenticalTo(signatureA, signatureA)));
     }
 
+    private static void AppendObjectUnionRelationLines(List<string> lines)
+    {
+        var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
+        checker.InitializePrimitiveTypes();
+        InitializeRelationApparentSentinels(checker);
+        var factory = new NodeFactory();
+        var arena = new SymbolExtraArena();
+        Type objectWithA = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedA",
+            [("a", checker.StringType!, false, false)]);
+        Type objectUnion = checker.GetUnionType([objectWithA, checker.NullType!]);
+        Type freshObject = MakeObject(
+            checker,
+            factory,
+            arena,
+            "unsupportedFresh",
+            [("a", checker.StringType!, false, false)],
+            ObjectFlags.ObjectLiteral | ObjectFlags.FreshLiteral);
+        (string Name, Func<Type, Type, bool> Check)[] relations =
+        [
+            ("assignable", checker.IsTypeAssignableToRelation),
+            ("identity", checker.IsTypeIdenticalTo),
+            ("subtype", checker.IsTypeSubtypeOf),
+            ("strictSubtype", checker.IsTypeStrictSubtypeOf),
+            ("comparable", checker.IsTypeComparableTo),
+        ];
+
+        const string prefix = "relations.objectUnion";
+        foreach ((string relationName, Func<Type, Type, bool> check) in relations)
+        {
+            lines.Add(
+                $"{prefix}.{relationName}.freshToUnion\t{FormatBool(check(freshObject, objectUnion))}");
+            lines.Add(
+                $"{prefix}.{relationName}.unionToFresh\t{FormatBool(check(objectUnion, freshObject))}");
+        }
+    }
+
     private static void VerifyUnsupportedBranches()
     {
         var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
@@ -1344,14 +1386,6 @@ internal static class Program
         Type variadicTupleTarget = checker.GetTupleTargetType(
             [new TupleElementInfo(ElementFlags.Variadic)],
             isReadonly: false);
-        Type objectUnion = checker.GetUnionType([objectWithA, checker.NullType!]);
-        Type freshObject = MakeObject(
-            checker,
-            factory,
-            arena,
-            "unsupportedFresh",
-            [("a", checker.StringType!, false, false)],
-            ObjectFlags.ObjectLiteral | ObjectFlags.FreshLiteral);
         Type protectedTarget = MakeObject(
             checker,
             factory,
@@ -1365,7 +1399,6 @@ internal static class Program
         ExpectUnsupported("object intersection", () => checker.IsTypeAssignableToRelation(objectIntersection, checker.StringType!));
         ExpectUnsupported("interface object", () => checker.IsTypeAssignableToRelation(interfaceObject, checker.StringType!));
         ExpectUnsupported("variadic tuple", () => checker.IsTypeAssignableToRelation(variadicTupleTarget, checker.NeverType!));
-        ExpectUnsupported("object union", () => checker.IsTypeAssignableToRelation(freshObject, objectUnion));
         ExpectUnsupported("type parameter", () => checker.IsTypeRelatedTo(typeParameter, checker.StringType!, checker.AssignableRelation));
         ExpectUnsupported("template literal", () => checker.IsTypeIdenticalTo(template, template));
     }

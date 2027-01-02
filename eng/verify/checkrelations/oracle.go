@@ -785,6 +785,7 @@ func RunCheckerRelationsOracle() ([]string, error) {
 	}
 	appendStructuredRelationsOracle(emit, "exact", true, true)
 	appendSignatureIdentityOracle(emit)
+	appendObjectUnionRelationOracle(emit)
 
 	return lines, nil
 }
@@ -836,4 +837,32 @@ func appendSignatureIdentityOracle(emit func(string, string)) {
 	emit(prefix+".differentObjects", relationBool(checker.isTypeIdenticalTo(signatureA, signatureB)))
 	emit(prefix+".reverse", relationBool(checker.isTypeIdenticalTo(signatureB, signatureA)))
 	emit(prefix+".self", relationBool(checker.isTypeIdenticalTo(signatureA, signatureA)))
+}
+
+func appendObjectUnionRelationOracle(emit func(string, string)) {
+	checker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeRelationsOracle(checker, false)
+	factory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	objectWithA := makeStructuredObject(checker, factory, "unsupportedA", []checkerRelationObjectProperty{
+		{name: "a", type_: checker.stringType},
+	}, ObjectFlagsNone)
+	objectUnion := checker.getUnionType([]*Type{objectWithA, checker.nullType})
+	freshObject := makeStructuredObject(checker, factory, "unsupportedFresh", []checkerRelationObjectProperty{
+		{name: "a", type_: checker.stringType},
+	}, ObjectFlagsObjectLiteral|ObjectFlagsFreshLiteral)
+	relations := []struct {
+		name  string
+		check func(*Type, *Type) bool
+	}{
+		{"assignable", checker.isTypeAssignableTo},
+		{"identity", checker.isTypeIdenticalTo},
+		{"subtype", checker.isTypeSubtypeOf},
+		{"strictSubtype", checker.isTypeStrictSubtypeOf},
+		{"comparable", checker.isTypeComparableTo},
+	}
+	const prefix = "relations.objectUnion"
+	for _, relation := range relations {
+		emit(prefix+"."+relation.name+".freshToUnion", relationBool(relation.check(freshObject, objectUnion)))
+		emit(prefix+"."+relation.name+".unionToFresh", relationBool(relation.check(objectUnion, freshObject)))
+	}
 }
