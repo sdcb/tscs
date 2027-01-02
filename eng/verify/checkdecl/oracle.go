@@ -82,6 +82,7 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"initializer.nullToObject", "let x: object = null;"},
 	{"initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"},
 	{"initializer.unresolvedCall", "let x: string = make();"},
+	{"bindingPattern", "let { x }: any = null;"},
 	{"infer.let.string", `let x = "hello";`},
 	{"infer.const.string", `const x = "hello";`},
 	{"infer.let.stringEscapes", `let x = "a\n";`},
