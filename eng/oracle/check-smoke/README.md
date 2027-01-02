@@ -33,9 +33,9 @@ pwsh eng/oracle/check-smoke/run-check-smoke.ps1 -Suite full -Upstream .reference
 ```
 
 `-Suite full` is the default. The baseline suite contains exactly the original
-69 cases and reproduces the original benchmark (`36 passed`, `24 unsupported`,
-`9 missed detections`, `0 unexpected failures`). Expanded cases add coverage to
-the original eight categories and introduce six categories:
+69 cases and keeps that benchmark independently measurable as SourceChecker
+evolves. Expanded cases add coverage to the original eight categories and
+introduce six categories:
 
 | Category | Total | Coverage |
 | --- | ---: | --- |
@@ -72,6 +72,12 @@ Top-level classifications remain mutually exclusive per case:
   reported syntax errors for a valid fixture, or disagreed with the fixture's
   expected valid/error polarity. Reports expose this as the gap kind
   `unexpected_failure`.
+- `sourceCheckerException`: SourceChecker threw an unexpected exception while
+  checking this case. Each invocation is isolated, so the exception is recorded
+  with the case name, exception type, message, and first stack frame and the
+  remaining cases still run. This result is never classified as `unsupported`
+  or `passed`, and it counts toward `sourceCheckerExceptions` and
+  `unexpectedFailures`.
 
 Console labels and report `gapKind` make the important distinctions explicit:
 
@@ -82,13 +88,14 @@ Console labels and report `gapKind` make the important distinctions explicit:
 | `diagnostic_mismatch` | C# reports semantic errors, but count, order, code, category, range, message, or related information differs from Go. A partial error set lands here. |
 | `false_error` | Go succeeds while C# reports syntax or semantic errors. |
 | `wrong_status` | A result status is unexpected for the reference outcome. |
-| `unexpected_failure` | Equivalent to top-level `goDifference`: the reference Program or fixture polarity failed unexpectedly. Runner, build, timeout, or protocol exceptions are reported separately with exit code 2. |
+| `unexpected_failure` | Top-level `goDifference` (reference Program or fixture polarity failed) or `sourceCheckerException` (SourceChecker threw unexpectedly). Both count toward `unexpectedFailures`. Runner, build, timeout, or protocol exceptions are reported separately with exit code 2. |
 
 The runner prints and records per-category statistics (`CATEGORY`), a ranking
 of gap kinds by count (`GAP_KIND_RANK`), and a category gap ranking
 (`GAP_RANK`). Categories rank by total gaps descending, then missed detections,
 unsupported cases, diagnostic mismatches, and category name. A JSON report also
-contains every complete C# and Go diagnostic snapshot.
+contains every complete C# and Go diagnostic snapshot. Unexpected cases are
+also printed as dedicated `UNEXPECTED_FAILURE` lines.
 
 ## Running and reports
 
@@ -113,7 +120,7 @@ matching its project directory. `-Suite` selects `full`, `baseline`, or
 demonstrates that the three suites are independently executable with the same
 binary.
 
-Write the schema-version 2 JSON report with:
+Write the schema-version 3 JSON report with:
 
 ```powershell
 pwsh eng/oracle/check-smoke/run-check-smoke.ps1 -Upstream .reference/TypeScript/tsc/internal -ReportPath eng/oracle/check-smoke/.scratch/report.json
@@ -121,11 +128,17 @@ pwsh eng/oracle/check-smoke/run-check-smoke.ps1 -Upstream .reference/TypeScript/
 
 The report contains suite identity, baseline and expanded counts, all legacy
 summary fields, explicit gap counts (`missedDetections`, `diagnosticMismatches`,
-`falseErrors`, `wrongStatuses`, `unexpectedFailures`), `passRate`, `categories`,
-`gapKindRanking`, `gapRanking`, and per-case diagnostics.
+`falseErrors`, `wrongStatuses`, `goDifferences`, `sourceCheckerExceptions`,
+`unexpectedFailures`), `passRate`, `categories`, `gapKindRanking`,
+`gapRanking`, `unexpectedFailureCases`, and per-case diagnostics. For a
+SourceChecker exception, `sourceException` records `name`, `type`, `message`,
+and `firstStackFrame`; the C# snapshot status is `exception` with no fabricated
+diagnostics. `unexpectedFailures` equals `goDifferences` plus
+`sourceCheckerExceptions`.
 
 The runner exits 0 only when every case passes. Any unsupported case, wrong
-result, or Go difference produces exit code 1 with per-case details and the
-`SUMMARY`, `CATEGORY`, and ranking lines. Process, build, protocol, or
-unexpected SourceChecker exceptions are printed and produce exit code 2; errors
-are never ignored.
+result, Go difference, or per-case SourceChecker exception produces exit code 1
+with per-case details and the `SUMMARY`, `CATEGORY`, ranking, and
+`UNEXPECTED_FAILURE` lines. The run continues through all cases before exiting.
+Process, build, protocol, or runner-level exceptions are printed and produce
+exit code 2; errors are never ignored.

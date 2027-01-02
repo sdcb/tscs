@@ -67,19 +67,27 @@ internal sealed record CSharpSnapshot(string Status, DiagnosticSnapshot[] Diagno
 
 internal sealed record GoSnapshot(string Status, DiagnosticSnapshot[] Diagnostics, string Error);
 
+internal sealed record SourceExceptionSnapshot(
+    string Name,
+    string Type,
+    string Message,
+    string FirstStackFrame);
+
 internal sealed record CaseResult(
     SmokeCase Case,
     string Classification,
     string? WrongKind,
     string Reason,
     CSharpSnapshot CSharp,
-    GoSnapshot Go)
+    GoSnapshot Go,
+    SourceExceptionSnapshot? SourceException = null)
 {
     public string GapKind => Classification switch
     {
         "passed" => "passed",
         "unsupported" => "unsupported",
         "goDifference" => "unexpected_failure",
+        "sourceCheckerException" => "unexpected_failure",
         "wrongResult" when WrongKind == "false_success" => "missed_detection",
         "wrongResult" when WrongKind == "diagnostic_mismatch" => "diagnostic_mismatch",
         "wrongResult" when WrongKind == "false_error" => "false_error",
@@ -97,11 +105,12 @@ internal sealed record ResultSummary(
     int FalseSuccesses,
     int DiagnosticMismatches,
     int FalseErrors,
-    int WrongStatuses)
+    int WrongStatuses,
+    int SourceCheckerExceptions)
 {
     public int MissedDetections => FalseSuccesses;
 
-    public int UnexpectedFailures => GoDifferences;
+    public int UnexpectedFailures => GoDifferences + SourceCheckerExceptions;
 
     public int Gaps => Total - Passed;
 
@@ -119,6 +128,7 @@ internal sealed record CategorySummary(
     int DiagnosticMismatches,
     int FalseErrors,
     int WrongStatuses,
+    int SourceCheckerExceptions,
     int UnexpectedFailures,
     int Gaps,
     double PassRate);
@@ -191,9 +201,22 @@ internal static class Program
                         $"expected '{item.Key}', received '{response.Id}'.");
                 }
 
-                CSharpSnapshot csharp = RunSourceChecker(item);
+                CSharpSnapshot csharp;
+                SourceExceptionSnapshot? sourceException = null;
+                try
+                {
+                    csharp = RunSourceChecker(item);
+                }
+                catch (Exception exception)
+                {
+                    sourceException = CaptureSourceException(item, exception);
+                    csharp = new CSharpSnapshot("exception", []);
+                }
+
                 GoSnapshot go = ConvertGoResponse(response);
-                results.Add(Classify(item, csharp, go));
+                results.Add(sourceException is null
+                    ? Classify(item, csharp, go)
+                    : ClassifySourceException(item, csharp, go, sourceException));
             }
 
             ResultSummary summary = Summarize(results);
@@ -217,7 +240,7 @@ internal static class Program
             bool allPassed = summary.Passed == summary.Total &&
                 summary.Unsupported == 0 &&
                 summary.WrongResults == 0 &&
-                summary.GoDifferences == 0;
+                summary.UnexpectedFailures == 0;
             return allPassed ? 0 : 1;
         }
         catch (Exception exception)
@@ -402,6 +425,54 @@ internal static class Program
         }
 
         return new CSharpSnapshot(status, diagnostics);
+    }
+
+    private static SourceExceptionSnapshot CaptureSourceException(SmokeCase item, Exception exception) =>
+        new(
+            item.Key,
+            exception.GetType().FullName ?? exception.GetType().Name,
+            exception.Message,
+            FirstStackFrame(exception));
+
+    private static string FirstStackFrame(Exception exception)
+    {
+        string? stackTrace = exception.StackTrace;
+        if (string.IsNullOrWhiteSpace(stackTrace))
+        {
+            return "<unavailable>";
+        }
+
+        string[] lines = stackTrace.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string line in lines)
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length != 0)
+            {
+                return trimmed;
+            }
+        }
+
+        return "<unavailable>";
+    }
+
+    private static CaseResult ClassifySourceException(
+        SmokeCase item,
+        CSharpSnapshot csharp,
+        GoSnapshot go,
+        SourceExceptionSnapshot sourceException)
+    {
+        string reason =
+            $"SourceChecker exception on '{item.Key}': {sourceException.Type}: " +
+            $"{OneLine(sourceException.Message)}; first stack frame: " +
+            OneLine(sourceException.FirstStackFrame);
+        return new CaseResult(
+            item,
+            "sourceCheckerException",
+            "exception",
+            reason,
+            csharp,
+            go,
+            sourceException);
     }
 
     private static GoSnapshot ConvertGoResponse(GoResponse response)
@@ -651,6 +722,7 @@ internal static class Program
         int diagnosticMismatches = results.Count(result => result.WrongKind == "diagnostic_mismatch");
         int falseErrors = results.Count(result => result.WrongKind == "false_error");
         int wrongStatuses = results.Count(result => result.WrongKind == "wrong_status");
+        int sourceCheckerExceptions = results.Count(result => result.Classification == "sourceCheckerException");
         return new ResultSummary(
             results.Count,
             passed,
@@ -660,7 +732,8 @@ internal static class Program
             falseSuccesses,
             diagnosticMismatches,
             falseErrors,
-            wrongStatuses);
+            wrongStatuses,
+            sourceCheckerExceptions);
     }
 
     private static CategorySummary[] SummarizeCategories(IReadOnlyList<CaseResult> results)
@@ -688,6 +761,7 @@ internal static class Program
                 summary.DiagnosticMismatches,
                 summary.FalseErrors,
                 summary.WrongStatuses,
+                summary.SourceCheckerExceptions,
                 summary.UnexpectedFailures,
                 summary.Gaps,
                 summary.PassRate));
@@ -734,7 +808,8 @@ internal static class Program
                 "wrongResult" when result.WrongKind == "false_error" => "FALSE-ERROR",
                 "wrongResult" when result.WrongKind == "wrong_status" => "WRONG-STATUS",
                 "wrongResult" => "WRONG",
-                "goDifference" => "UNEXPECTED",
+                "goDifference" => "UNEXPECTED-GO",
+                "sourceCheckerException" => "UNEXPECTED-EXCEPTION",
                 _ => "UNKNOWN",
             };
             Console.WriteLine(
@@ -747,14 +822,14 @@ internal static class Program
         Console.WriteLine(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"SUMMARY suite={SuiteName(suite)} total={summary.Total} passed={summary.Passed} unsupported={summary.Unsupported} wrongResults={summary.WrongResults} goDifferences={summary.GoDifferences} falseSuccesses={summary.FalseSuccesses} missedDetections={summary.MissedDetections} diagnosticMismatches={summary.DiagnosticMismatches} falseErrors={summary.FalseErrors} wrongStatuses={summary.WrongStatuses} unexpectedFailures={summary.UnexpectedFailures} gaps={summary.Gaps} passRate={FormatRate(summary.PassRate)}"));
+                $"SUMMARY suite={SuiteName(suite)} total={summary.Total} passed={summary.Passed} unsupported={summary.Unsupported} wrongResults={summary.WrongResults} goDifferences={summary.GoDifferences} sourceCheckerExceptions={summary.SourceCheckerExceptions} falseSuccesses={summary.FalseSuccesses} missedDetections={summary.MissedDetections} diagnosticMismatches={summary.DiagnosticMismatches} falseErrors={summary.FalseErrors} wrongStatuses={summary.WrongStatuses} unexpectedFailures={summary.UnexpectedFailures} gaps={summary.Gaps} passRate={FormatRate(summary.PassRate)}"));
 
         foreach (CategorySummary category in categories)
         {
             Console.WriteLine(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"CATEGORY {category.Category} total={category.Total} valid={category.ValidCases} errors={category.ErrorCases} passed={category.Passed} unsupported={category.Unsupported} missedDetections={category.MissedDetections} diagnosticMismatches={category.DiagnosticMismatches} falseErrors={category.FalseErrors} wrongStatuses={category.WrongStatuses} unexpectedFailures={category.UnexpectedFailures} gaps={category.Gaps} passRate={FormatRate(category.PassRate)}"));
+                    $"CATEGORY {category.Category} total={category.Total} valid={category.ValidCases} errors={category.ErrorCases} passed={category.Passed} unsupported={category.Unsupported} missedDetections={category.MissedDetections} diagnosticMismatches={category.DiagnosticMismatches} falseErrors={category.FalseErrors} wrongStatuses={category.WrongStatuses} sourceCheckerExceptions={category.SourceCheckerExceptions} unexpectedFailures={category.UnexpectedFailures} gaps={category.Gaps} passRate={FormatRate(category.PassRate)}"));
         }
 
         for (int index = 0; index < gapKinds.Count; index++)
@@ -771,7 +846,25 @@ internal static class Program
             Console.WriteLine(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"GAP_RANK {index + 1} {category.Category} gaps={category.Gaps} unsupported={category.Unsupported} missedDetections={category.MissedDetections} diagnosticMismatches={category.DiagnosticMismatches} falseErrors={category.FalseErrors} wrongStatuses={category.WrongStatuses} unexpectedFailures={category.UnexpectedFailures}"));
+                    $"GAP_RANK {index + 1} {category.Category} gaps={category.Gaps} unsupported={category.Unsupported} missedDetections={category.MissedDetections} diagnosticMismatches={category.DiagnosticMismatches} falseErrors={category.FalseErrors} wrongStatuses={category.WrongStatuses} sourceCheckerExceptions={category.SourceCheckerExceptions} unexpectedFailures={category.UnexpectedFailures}"));
+        }
+
+        foreach (CaseResult result in results.Where(result =>
+            result.Classification is "goDifference" or "sourceCheckerException"))
+        {
+            if (result.SourceException is { } sourceException)
+            {
+                Console.WriteLine(
+                    $"UNEXPECTED_FAILURE {sourceException.Name} kind=source_checker_exception " +
+                    $"type={sourceException.Type} message={OneLine(sourceException.Message)} " +
+                    $"firstStackFrame={OneLine(sourceException.FirstStackFrame)}");
+            }
+            else
+            {
+                Console.WriteLine(
+                    $"UNEXPECTED_FAILURE {result.Case.Key} kind=go_difference " +
+                    $"reason={OneLine(result.Reason)}");
+            }
         }
     }
 
@@ -792,7 +885,7 @@ internal static class Program
 
         var report = new
         {
-            schemaVersion = 2,
+            schemaVersion = 3,
             suite = SuiteName(suite),
             includesBaseline = suite != SmokeSuite.Expanded,
             baselineCases = results.Count(result => result.Case.Baseline),
@@ -802,6 +895,7 @@ internal static class Program
             unsupported = summary.Unsupported,
             wrongResults = summary.WrongResults,
             goDifferences = summary.GoDifferences,
+            sourceCheckerExceptions = summary.SourceCheckerExceptions,
             falseSuccesses = summary.FalseSuccesses,
             missedDetections = summary.MissedDetections,
             diagnosticMismatches = summary.DiagnosticMismatches,
@@ -813,8 +907,21 @@ internal static class Program
             categories,
             gapKindRanking = gapKinds,
             gapRanking,
+            unexpectedFailureCases = results
+                .Where(result => result.Classification is "goDifference" or "sourceCheckerException")
+                .Select(result => new
+                {
+                    name = result.Case.Key,
+                    classification = result.Classification,
+                    wrongKind = result.WrongKind,
+                    gapKind = result.GapKind,
+                    reason = result.Reason,
+                    sourceException = result.SourceException,
+                })
+                .ToArray(),
             cases = results.Select(result => new
             {
+                name = result.Case.Key,
                 category = result.Case.Category,
                 id = result.Case.Id,
                 baseline = result.Case.Baseline,
@@ -825,6 +932,7 @@ internal static class Program
                 reason = result.Reason,
                 csharp = result.CSharp,
                 go = result.Go,
+                sourceException = result.SourceException,
             }).ToArray(),
         };
 
