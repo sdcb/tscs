@@ -521,7 +521,7 @@ internal partial class Checker
              HasContextualTypeWithNoGenericTypesForFlow(reference, checkMode));
         if (substituteConstraints)
         {
-            return MapType(type, GetBaseConstraintOrType)
+            return MapType(type, GetBaseConstraintOrTypeForFlow)
                 ?? throw new InvalidOperationException("Constraint substitution returned null.");
         }
 
@@ -579,7 +579,7 @@ internal partial class Checker
         }
 
         return (type.Flags() & TypeFlags.Instantiable) != 0 &&
-            (GetBaseConstraintOrType(type).Flags() & (TypeFlags.Nullable | TypeFlags.Union)) != 0;
+            (GetBaseConstraintOrTypeForFlow(type).Flags() & (TypeFlags.Nullable | TypeFlags.Union)) != 0;
     }
 
     /// <summary>Ports upstream <c>isGenericTypeWithoutNullableConstraint</c>.</summary>
@@ -600,8 +600,14 @@ internal partial class Checker
         }
 
         return (type.Flags() & TypeFlags.Instantiable) != 0 &&
-            !MaybeTypeOfKind(GetBaseConstraintOrType(type), TypeFlags.Nullable);
+            !MaybeTypeOfKind(GetBaseConstraintOrTypeForFlow(type), TypeFlags.Nullable);
     }
+
+    /// <summary>Returns a flow constraint, reusing the indexed-access constraint path for deferred indexed access.</summary>
+    private Type GetBaseConstraintOrTypeForFlow(Type type) =>
+        (type.Flags() & TypeFlags.IndexedAccess) != 0
+            ? GetConstraintOfIndexedAccess(type) ?? type
+            : GetBaseConstraintOrType(type);
 
     /// <summary>Ports upstream <c>hasContextualTypeWithNoGenericTypes</c>.</summary>
     private bool HasContextualTypeWithNoGenericTypesForFlow(Node node, CheckMode checkMode)
