@@ -16,16 +16,17 @@ unresolved error calls with real TS2304/TS2552 diagnostics, `any`-typed untyped 
 and argument traversal, UTF-8 byte offsets, nested call return values,
 property-access callees, fixed/optional/fixed-tuple/array-rest arity and
 applicability, overload
-selection and failure chains,
+selection and failure chains, inferred generic calls, constrained type
+parameters, contextual generic return inference, explicit type arguments,
 explicit `this`, nullable/unknown callees with TS2721/TS2722/TS2723/TS18046,
-and void/union/literal return types.
+property-access calls, and void/union/literal return types.
 
 Array-rest cases cover both the no-lib non-array rest path through
 `getSpreadArgumentType` and real global `Array` references with element-type
-mismatches. Explicit boundary checks confirm that generic candidates, explicit
-type arguments, spread arguments, non-callable targets, optional calls, and
-other unported invocation branches fail explicitly rather than returning
-fabricated types or diagnostics.
+mismatches. Explicit boundary checks confirm that generic non-array rest
+inference, spread arguments, non-callable targets, optional calls, and other
+unported invocation branches fail explicitly rather than returning fabricated
+types or diagnostics.
 
 Run from the repository root:
 

@@ -4,10 +4,11 @@
 // getArgumentArityError, isPromiseResolveArityError, and
 // getErrorNodeForCallNode).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: reports ordinary non-generic call failures through
-// the shared relation and diagnostic infrastructure, including TS2345 argument
-// errors, TS2554/TS2555 arity errors, overload chains, related missing-parameter
-// information, and implementation-signature elaboration.
+// Apache-2.0 modifications: reports ordinary call failures through the shared
+// relation and diagnostic infrastructure, including TS2345 argument errors,
+// TS2554/TS2555 arity errors, TS2344/TS2558 generic type-argument errors,
+// overload chains, related missing-parameter information, and
+// implementation-signature elaboration.
 
 using System;
 using System.Collections.Generic;
@@ -29,14 +30,16 @@ internal partial class Checker
         internal Node[]? TypeArguments;
         internal bool SignatureHelpTrailingComma;
         internal List<Signature> CandidatesForArgumentError = new();
+        internal Signature? CandidateForArgumentArityError;
+        internal Signature? CandidateForTypeArgumentError;
     }
 
     private InvocationCallFailureState? GetInvocationCallFailureState(
         Node node,
-        List<Signature> candidates,
+        Signature[] candidates,
         CheckMode checkMode)
     {
-        if (candidates.Count == 0)
+        if (candidates.Length == 0)
         {
             return null;
         }
@@ -45,7 +48,7 @@ internal partial class Checker
         Node[]? typeArguments = NodeAccessors.TypeArguments(node);
         Node[] args = GetEffectiveCallArguments(node);
         bool isSingleNonGenericCandidate =
-            candidates.Count == 1 &&
+            candidates.Length == 1 &&
             (candidates[0].TypeParameters()?.Length ?? 0) == 0;
         CheckMode argCheckMode =
             !isSingleNonGenericCandidate && SomeCallArgumentsContextSensitive(args)
@@ -57,8 +60,10 @@ internal partial class Checker
             argumentList.HasTrailingComma();
 
         var candidatesForArgumentError = new List<Signature>();
+        Signature? candidateForArgumentArityError = null;
+        Signature? candidateForTypeArgumentError = null;
         bool succeeded = false;
-        for (int index = 0; index < candidates.Count; index++)
+        for (int index = 0; index < candidates.Length; index++)
         {
             Signature candidate = candidates[index];
             if (!HasCorrectTypeArgumentArity(candidate, typeArguments) ||
@@ -67,32 +72,78 @@ internal partial class Checker
                 continue;
             }
 
+            if (!TryPrepareInvocationCandidate(
+                    node,
+                    candidate,
+                    args,
+                    typeArguments,
+                    argCheckMode,
+                    InferenceFlags.None,
+                    out Signature checkCandidate,
+                    out InferenceContext? inferenceContext,
+                    out bool typeArgumentError))
+            {
+                if (typeArgumentError)
+                {
+                    candidateForTypeArgumentError = candidate;
+                }
+
+                continue;
+            }
+
+            if (GetNonArrayRestType(candidate) is not null &&
+                !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+            {
+                candidateForArgumentArityError = checkCandidate;
+                continue;
+            }
+
             if (!IsInvocationSignatureApplicable(
                     node,
                     args,
-                    candidate,
+                    checkCandidate,
                     AssignableRelation,
                     argCheckMode,
                     reportErrors: false,
                     diagnosticOutput: null))
             {
-                candidatesForArgumentError.Add(candidate);
+                candidatesForArgumentError.Add(checkCandidate);
                 continue;
             }
 
             if (argCheckMode != CheckMode.Normal)
             {
                 argCheckMode = CheckMode.Normal;
+                if (inferenceContext is not null)
+                {
+                    Type[] inferredTypeArguments = InferTypeArguments(
+                        node,
+                        candidate,
+                        args,
+                        argCheckMode,
+                        inferenceContext);
+                    checkCandidate = InstantiateInvocationCandidate(
+                        candidate,
+                        inferredTypeArguments,
+                        inferenceContext);
+                    if (GetNonArrayRestType(candidate) is not null &&
+                        !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                    {
+                        candidateForArgumentArityError = checkCandidate;
+                        continue;
+                    }
+                }
+
                 if (!IsInvocationSignatureApplicable(
                         node,
                         args,
-                        candidate,
+                        checkCandidate,
                         AssignableRelation,
                         argCheckMode,
                         reportErrors: false,
                         diagnosticOutput: null))
                 {
-                    candidatesForArgumentError.Add(candidate);
+                    candidatesForArgumentError.Add(checkCandidate);
                     continue;
                 }
             }
@@ -112,6 +163,8 @@ internal partial class Checker
             TypeArguments = typeArguments,
             SignatureHelpTrailingComma = signatureHelpTrailingComma,
             CandidatesForArgumentError = candidatesForArgumentError,
+            CandidateForArgumentArityError = candidateForArgumentArityError,
+            CandidateForTypeArgumentError = candidateForTypeArgumentError,
         };
     }
 
@@ -174,6 +227,24 @@ internal partial class Checker
             return;
         }
 
+        if (failure.CandidateForArgumentArityError is { } candidateForArgumentArityError)
+        {
+            _ = AddDiagnostic(GetArgumentArityError(
+                node,
+                [candidateForArgumentArityError],
+                args));
+            return;
+        }
+
+        if (failure.CandidateForTypeArgumentError is { } candidateForTypeArgumentError)
+        {
+            _ = CheckInvocationTypeArguments(
+                candidateForTypeArgumentError,
+                typeArguments ?? [],
+                reportErrors: true);
+            return;
+        }
+
         var signaturesWithCorrectTypeArgumentArity = new List<Signature>(signatures.Length);
         foreach (Signature signature in signatures)
         {
@@ -185,8 +256,11 @@ internal partial class Checker
 
         if (signaturesWithCorrectTypeArgumentArity.Count == 0)
         {
-            throw new NotSupportedException(
-                "Type-argument arity diagnostics are outside the non-generic Checker/Invocation slice.");
+            _ = AddDiagnostic(GetTypeArgumentArityError(
+                node,
+                signatures,
+                typeArguments ?? []));
+            return;
         }
 
         _ = AddDiagnostic(GetArgumentArityError(
@@ -400,6 +474,72 @@ internal partial class Checker
             message,
             parameterRange,
             args.Length);
+    }
+
+    /// <summary>Ports upstream <c>getTypeArgumentArityError</c> for explicit type arguments.</summary>
+    private Diagnostic GetTypeArgumentArityError(
+        Node node,
+        Signature[] signatures,
+        Node[] typeArguments)
+    {
+        int argumentCount = typeArguments.Length;
+        SourceFile sourceFile = AstTools.GetSourceFileOfNode(node)
+            ?? throw new InvalidOperationException("Call expression has no source file.");
+        NodeList typeArgumentList = NodeAccessors.TypeArgumentList(node)
+            ?? throw new InvalidOperationException("Call expression has no type-argument list.");
+        var location = new TypeScriptCS.Core.TextRange(
+            ScannerImpl.SkipTrivia(sourceFile.Text, typeArgumentList.Loc.Pos),
+            typeArgumentList.Loc.End);
+        if (signatures.Length == 1)
+        {
+            Type[]? typeParameters = signatures[0].TypeParameters();
+            int minCount = GetMinTypeArgumentCount(typeParameters);
+            int maxCount = typeParameters?.Length ?? 0;
+            string expected = minCount.ToString(CultureInfo.InvariantCulture);
+            if (minCount < maxCount)
+            {
+                expected += "-" + maxCount.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return AstTools.NewDiagnostic(
+                sourceFile,
+                location,
+                DiagnosticMessages.Expected0TypeArgumentsButGot1,
+                expected,
+                argumentCount);
+        }
+
+        int belowArgumentCount = int.MinValue;
+        int aboveArgumentCount = int.MaxValue;
+        foreach (Signature signature in signatures)
+        {
+            Type[]? typeParameters = signature.TypeParameters();
+            int minCount = GetMinTypeArgumentCount(typeParameters);
+            int maxCount = typeParameters?.Length ?? 0;
+            if (minCount > argumentCount)
+            {
+                aboveArgumentCount = Math.Min(aboveArgumentCount, minCount);
+            }
+            else if (maxCount < argumentCount)
+            {
+                belowArgumentCount = Math.Max(belowArgumentCount, maxCount);
+            }
+        }
+
+        return belowArgumentCount != int.MinValue && aboveArgumentCount != int.MaxValue
+            ? AstTools.NewDiagnostic(
+                sourceFile,
+                location,
+                DiagnosticMessages.NoOverloadExpects0TypeArgumentsButOverloadsDoExistThatExpectEither1Or2TypeArguments,
+                argumentCount,
+                belowArgumentCount,
+                aboveArgumentCount)
+            : AstTools.NewDiagnostic(
+                sourceFile,
+                location,
+                DiagnosticMessages.Expected0TypeArgumentsButGot1,
+                belowArgumentCount == int.MinValue ? aboveArgumentCount : belowArgumentCount,
+                argumentCount);
     }
 
     private bool IsPromiseResolveArityErrorForInvocation(Node node)

@@ -228,6 +228,16 @@ internal static class Program
             0,
             [18046]),
         new(
+            "propertyAccess.valid",
+            "declare const o: { f(x: number): string };\no.f(1);\n",
+            0,
+            []),
+        new(
+            "propertyAccess.mismatch",
+            "declare const o: { f(x: number): string };\no.f(\"bad\");\n",
+            0,
+            [2345]),
+        new(
             "nested.returnArgument",
             "declare function inner(x: number): string;\n" +
             "declare function outer(x: string): boolean;\nouter(inner(1));\n",
@@ -388,6 +398,131 @@ internal static class Program
             0,
             []),
         new(
+            "generic.identityNumber",
+            "declare function identity<T>(x: T): T;\nidentity(1);\n",
+            0,
+            []),
+        new(
+            "generic.identityString",
+            "declare function identity<T>(x: T): T;\nidentity(\"x\");\n",
+            0,
+            []),
+        new(
+            "generic.identityBoolean",
+            "declare function identity<T>(x: T): T;\nidentity(true);\n",
+            0,
+            []),
+        new(
+            "generic.identityVariable",
+            "declare function identity<T>(x: T): T;\ndeclare const value: number;\nidentity(value);\n",
+            0,
+            []),
+        new(
+            "generic.multiParameter",
+            "declare function second<T, U>(first: T, second: U): U;\nsecond(1, \"x\");\n",
+            0,
+            []),
+        new(
+            "generic.sharedParameter",
+            "declare function both<T>(a: T, b: T): T;\nboth(\"a\", \"b\");\n",
+            0,
+            []),
+        new(
+            "generic.constrainedValid",
+            "declare function constrained<T extends string>(x: T): T;\nconstrained(\"ok\");\n",
+            0,
+            []),
+        new(
+            "generic.constrainedMismatch",
+            "declare function constrained<T extends string>(x: T): T;\nconstrained(1);\n",
+            0,
+            [2345]),
+        new(
+            "generic.constrainedSecondArgument",
+            "declare function pairText<T extends string>(a: T, b: T): T;\npairText(\"a\", 1);\n",
+            0,
+            [2345]),
+        new(
+            "generic.inferenceFallback",
+            "declare function make<T>(): T;\nmake();\n",
+            0,
+            []),
+        new(
+            "explicit.identity",
+            "declare function identity<T>(x: T): T;\nidentity<number>(1);\n",
+            0,
+            []),
+        new(
+            "explicit.identityMismatch",
+            "declare function identity<T>(x: T): T;\nidentity<number>(\"bad\");\n",
+            0,
+            [2345]),
+        new(
+            "explicit.identityTooMany",
+            "declare function identity<T>(x: T): T;\nidentity<number, string>(1);\n",
+            0,
+            [2558]),
+        new(
+            "explicit.constrainedValid",
+            "declare function constrained<T extends string>(x: T): T;\nconstrained<string>(\"ok\");\n",
+            0,
+            []),
+        new(
+            "explicit.constrainedMismatch",
+            "declare function constrained<T extends string>(x: T): T;\nconstrained<number>(1);\n",
+            0,
+            [2344]),
+        new(
+            "explicit.nonGeneric",
+            "declare function f(x: number): number;\nf<number>(1);\n",
+            0,
+            [2558]),
+        new(
+            "explicit.dependentValid",
+            "declare function dependent<T, U extends T>(first: T, second: U): U;\n" +
+            "dependent<string, \"a\">(\"x\", \"a\");\n",
+            0,
+            []),
+        new(
+            "explicit.dependentMismatch",
+            "declare function dependent<T, U extends T>(first: T, second: U): U;\n" +
+            "dependent<string, number>(\"x\", 1);\n",
+            0,
+            [2344]),
+        new(
+            "contextual.return",
+            "declare function make<T>(): T;\nlet value: string = make();\n",
+            0,
+            []),
+        new(
+            "contextual.argument",
+            "declare function make<T>(): T;\ndeclare function take(value: string): number;\ntake(make());\n",
+            0,
+            []),
+        new(
+            "contextual.identity",
+            "declare function identity<T>(x: T): T;\nlet value: string = identity(\"x\");\n",
+            0,
+            []),
+        new(
+            "generic.overloadString",
+            "declare function pick<T extends string>(x: T): \"str\";\n" +
+            "declare function pick<T extends number>(x: T): \"num\";\npick(\"a\");\n",
+            0,
+            []),
+        new(
+            "generic.overloadNumber",
+            "declare function pick<T extends string>(x: T): \"str\";\n" +
+            "declare function pick<T extends number>(x: T): \"num\";\npick(1);\n",
+            0,
+            []),
+        new(
+            "generic.overloadMismatch",
+            "declare function pick<T extends string>(x: T): \"str\";\n" +
+            "declare function pick<T extends number>(x: T): \"num\";\npick(true);\n",
+            0,
+            [2345, 2769, 2770, 2771]),
+        new(
             "overload.success",
             "declare function pick(x: string): \"str\";\n" +
             "declare function pick(x: number): \"num\";\npick(2);\n",
@@ -519,13 +654,9 @@ internal static class Program
         (string Id, string Source, string ExpectedToken)[] cases =
         [
             (
-                "generic-candidate",
-                "declare function g<T>(x: T): T;\ng(1);\n",
-                "Generic call candidates"),
-            (
-                "explicit-type-arguments",
-                "declare function f(x: number): number;\nf<number>(1);\n",
-                "Explicit type arguments"),
+                "generic-rest-inference",
+                "declare function collect<T>(...items: T[]): T;\ncollect(1);\n",
+                "Non-array rest and tuple rest arguments"),
             (
                 "spread-argument",
                 "declare function f(...x: number[]): number;\nf(...[1]);\n",

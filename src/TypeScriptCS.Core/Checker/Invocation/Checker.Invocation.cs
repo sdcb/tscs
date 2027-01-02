@@ -3,14 +3,18 @@
 // (checkCallExpression, getResolvedSignature, resolveSignature, the ordinary-call
 // diagnostic branch of resolveCall, resolveUntypedCall, resolveErrorCall,
 // checkNonNullTypeWithReporter, reportCannotInvokePossiblyNullOrUndefinedError,
-// isSignatureApplicable, getSpreadArgumentType, and createSyntheticExpression).
+// isSignatureApplicable, getSpreadArgumentType, chooseOverload's generic
+// candidate instantiation, checkTypeArguments, getTypeArgumentArityError,
+// pickLongestCandidateSignature, getTypeArgumentsFromNodes, and
+// createSyntheticExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: connects parsed CallExpression nodes to the shared
 // symbol, signature, call-candidate, relation, and diagnostics slices, preserving
 // signature-link caching, fallback selection, any/error call resolution,
-// nullable-call reporting, non-array rest applicability, return-type identity,
-// and UTF-8 diagnostic ranges. Generic inference, spread arguments, optional
-// calls, and complete non-callable-target diagnostics remain explicit boundaries.
+// nullable-call reporting, non-array rest applicability, generic inference and
+// explicit type-argument checking, return-type identity, and UTF-8 diagnostic
+// ranges. Generic non-array rest inference, spread arguments, optional calls,
+// and complete non-callable-target diagnostics remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -99,12 +103,13 @@ internal partial class Checker
         InvocationCallFailureState? failure = null;
         if (!ReferenceEquals(result, resolvingSignature) && candidatesOutArray is null)
         {
-            failure = GetInvocationCallFailureState(node, resolvedCandidates, checkMode);
-            if (failure is not null && resolvedCandidates.Count > 1)
+            Signature[] diagnosticCandidates = ReorderCandidates(callSignatures, SignatureFlags.None);
+            failure = GetInvocationCallFailureState(node, diagnosticCandidates, checkMode);
+            if (failure is not null && diagnosticCandidates.Length > 1)
             {
-                result = GetCandidateForOverloadFailure(
+                result = GetInvocationCandidateForOverloadFailure(
                     node,
-                    resolvedCandidates.ToArray(),
+                    diagnosticCandidates,
                     failure.Args,
                     hasCandidatesOutArray: false,
                     checkMode);
@@ -154,16 +159,22 @@ internal partial class Checker
         callSignatures = (functionType.Flags() & TypeFlags.Object) != 0
             ? GetSignaturesOfType(functionType, SignatureKind.Call) ?? []
             : [];
+        bool hasTypeArguments = NodeAccessors.TypeArguments(node) is not null;
+        bool hasGenericCandidate = false;
+        bool hasNonArrayRest = false;
         for (int index = 0; index < callSignatures.Length; index++)
         {
-            if (GetNonArrayRestType(callSignatures[index]) is not null)
-            {
-                return ResolveNonArrayRestCall(
-                    node,
-                    callSignatures,
-                    candidatesOutArray,
-                    checkMode);
-            }
+            hasGenericCandidate |= callSignatures[index].TypeParameters() is { Length: > 0 };
+            hasNonArrayRest |= GetNonArrayRestType(callSignatures[index]) is not null;
+        }
+
+        if (hasTypeArguments || hasGenericCandidate || hasNonArrayRest)
+        {
+            return ResolveInvocationCall(
+                node,
+                callSignatures,
+                candidatesOutArray,
+                checkMode);
         }
 
         return ResolveCallExpressionFromFunctionType(
@@ -174,11 +185,10 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Resolves ordinary non-generic calls whose signatures take a non-array
-    /// rest parameter through the shared candidate and arity helpers while
-    /// applying <c>getSpreadArgumentType</c> semantics for the rest segment.
+    /// Resolves ordinary calls that require inference-side handling: generic
+    /// candidates, explicit type arguments, or non-array rest parameters.
     /// </summary>
-    private Signature ResolveNonArrayRestCall(
+    private Signature ResolveInvocationCall(
         Node node,
         Signature[] signatures,
         List<Signature>? candidatesOutArray,
@@ -186,20 +196,10 @@ internal partial class Checker
     {
         CallExpression call = RequireInvocationCallExpression(node);
         Node[]? typeArguments = NodeAccessors.TypeArguments(node);
-        if (typeArguments is { Length: > 0 })
-        {
-            throw new NotSupportedException(
-                "Explicit type arguments require source-element checking and generic inference outside Checker/Invocation.");
-        }
+        CheckInvocationTypeArgumentNodes(typeArguments);
 
         foreach (Signature signature in signatures)
         {
-            if (signature.TypeParameters() is { Length: > 0 })
-            {
-                throw new NotSupportedException(
-                    "Generic call candidates require inference, instantiation, and type-argument checking outside Checker/Invocation.");
-            }
-
             if ((signature.FlagsValue & SignatureFlags.Construct) != 0)
             {
                 throw new NotSupportedException(
@@ -232,42 +232,73 @@ internal partial class Checker
             call.Arguments is { } argumentList &&
             argumentList.HasTrailingComma();
 
+        bool recursiveResolution = ContainsCallResolutionNode(node);
+        InferenceFlags inferenceFlags =
+            recursiveResolution && candidates.Length == 1
+                ? InferenceFlags.NoConstraintChecks
+                : InferenceFlags.None;
         Signature? result = null;
-        if (candidates.Length > 1)
+        _callResolutionStack.Add(node);
+        try
         {
-            result = ChooseInvocationOverload(
-                node,
-                candidates,
-                args,
-                typeArguments,
-                SubtypeRelation,
-                ref argCheckMode,
-                signatureHelpTrailingComma);
-        }
+            if (candidates.Length > 1)
+            {
+                result = ChooseInvocationOverload(
+                    node,
+                    candidates,
+                    args,
+                    typeArguments,
+                    SubtypeRelation,
+                    ref argCheckMode,
+                    signatureHelpTrailingComma,
+                    inferenceFlags);
+            }
 
-        if (result is null)
+            if (result is null)
+            {
+                result = ChooseInvocationOverload(
+                    node,
+                    candidates,
+                    args,
+                    typeArguments,
+                    AssignableRelation,
+                    ref argCheckMode,
+                    signatureHelpTrailingComma,
+                    inferenceFlags);
+            }
+        }
+        finally
         {
-            result = ChooseInvocationOverload(
-                node,
-                candidates,
-                args,
-                typeArguments,
-                AssignableRelation,
-                ref argCheckMode,
-                signatureHelpTrailingComma);
+            _callResolutionStack.RemoveAt(_callResolutionStack.Count - 1);
         }
 
         if (result is not null)
         {
+            SyncInvocationCandidateOutput(candidatesOutArray, candidates);
             return result;
         }
 
-        return GetCandidateForOverloadFailure(
+        result = GetInvocationCandidateForOverloadFailure(
             node,
             candidates,
             args,
             hasCandidatesOutArray: candidatesOutArray is not null,
             checkMode);
+        SyncInvocationCandidateOutput(candidatesOutArray, candidates);
+        return result;
+    }
+
+    private static void SyncInvocationCandidateOutput(
+        List<Signature>? candidatesOutArray,
+        Signature[] candidates)
+    {
+        if (candidatesOutArray is null)
+        {
+            return;
+        }
+
+        candidatesOutArray.Clear();
+        candidatesOutArray.AddRange(candidates);
     }
 
     private Signature? ChooseInvocationOverload(
@@ -277,7 +308,8 @@ internal partial class Checker
         Node[]? typeArguments,
         Relation relation,
         ref CheckMode argCheckMode,
-        bool signatureHelpTrailingComma)
+        bool signatureHelpTrailingComma,
+        InferenceFlags inferenceFlags)
     {
         if (candidates.Length == 1 && (candidates[0].TypeParameters()?.Length ?? 0) == 0)
         {
@@ -303,14 +335,28 @@ internal partial class Checker
         for (int candidateIndex = 0; candidateIndex < candidates.Length; candidateIndex++)
         {
             Signature candidate = candidates[candidateIndex];
-            if (candidate.TypeParameters() is { Length: > 0 })
-            {
-                throw new NotSupportedException(
-                    "Generic overload candidates require inference and instantiation outside Checker/Invocation.");
-            }
-
             if (!HasCorrectTypeArgumentArity(candidate, typeArguments) ||
                 !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+            {
+                continue;
+            }
+
+            if (!TryPrepareInvocationCandidate(
+                    node,
+                    candidate,
+                    args,
+                    typeArguments,
+                    argCheckMode,
+                    inferenceFlags,
+                    out Signature checkCandidate,
+                    out InferenceContext? inferenceContext,
+                    out _))
+            {
+                continue;
+            }
+
+            if (GetNonArrayRestType(candidate) is not null &&
+                !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
             {
                 continue;
             }
@@ -318,7 +364,7 @@ internal partial class Checker
             if (!IsInvocationSignatureApplicable(
                     node,
                     args,
-                    candidate,
+                    checkCandidate,
                     relation,
                     argCheckMode,
                     reportErrors: false,
@@ -330,10 +376,29 @@ internal partial class Checker
             if (argCheckMode != CheckMode.Normal)
             {
                 argCheckMode = CheckMode.Normal;
+                if (inferenceContext is not null)
+                {
+                    Type[] inferredTypeArguments = InferTypeArguments(
+                        node,
+                        candidate,
+                        args,
+                        argCheckMode,
+                        inferenceContext);
+                    checkCandidate = InstantiateInvocationCandidate(
+                        candidate,
+                        inferredTypeArguments,
+                        inferenceContext);
+                    if (GetNonArrayRestType(candidate) is not null &&
+                        !HasCorrectArity(node, args, checkCandidate, signatureHelpTrailingComma))
+                    {
+                        continue;
+                    }
+                }
+
                 if (!IsInvocationSignatureApplicable(
                         node,
                         args,
-                        candidate,
+                        checkCandidate,
                         relation,
                         argCheckMode,
                         reportErrors: false,
@@ -343,11 +408,306 @@ internal partial class Checker
                 }
             }
 
-            candidates[candidateIndex] = candidate;
-            return candidate;
+            candidates[candidateIndex] = checkCandidate;
+            return checkCandidate;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Instantiates one generic candidate using explicit type arguments when
+    /// supplied and the shared inference helpers otherwise.
+    /// </summary>
+    private bool TryPrepareInvocationCandidate(
+        Node node,
+        Signature candidate,
+        Node[] args,
+        Node[]? typeArguments,
+        CheckMode checkMode,
+        InferenceFlags inferenceFlags,
+        out Signature checkCandidate,
+        out InferenceContext? inferenceContext,
+        out bool typeArgumentError)
+    {
+        inferenceContext = null;
+        typeArgumentError = false;
+        Type[]? typeParameters = candidate.TypeParameters();
+        if (typeParameters is not { Length: > 0 })
+        {
+            checkCandidate = candidate;
+            return true;
+        }
+
+        Type[]? typeArgumentTypes;
+        if (typeArguments is { Length: > 0 })
+        {
+            typeArgumentTypes = CheckInvocationTypeArguments(
+                candidate,
+                typeArguments,
+                reportErrors: false);
+            if (typeArgumentTypes is null)
+            {
+                typeArgumentError = true;
+                checkCandidate = candidate;
+                return false;
+            }
+        }
+        else
+        {
+            InferenceFlags effectiveFlags = inferenceFlags |
+                (AstTools.IsInJSFile(node) ? InferenceFlags.AnyDefault : InferenceFlags.None);
+            inferenceContext = NewInferenceContext(
+                typeParameters,
+                candidate,
+                effectiveFlags,
+                compareTypes: null);
+            typeArgumentTypes = InferTypeArguments(
+                node,
+                candidate,
+                args,
+                checkMode | CheckMode.SkipGenericFunctions,
+                inferenceContext);
+        }
+
+        checkCandidate = InstantiateInvocationCandidate(
+            candidate,
+            typeArgumentTypes,
+            inferenceContext);
+        return true;
+    }
+
+    private Signature InstantiateInvocationCandidate(
+        Signature candidate,
+        Type[] typeArgumentTypes,
+        InferenceContext? inferenceContext)
+    {
+        bool isJavaScript = candidate.DeclarationValue is { } declaration &&
+            AstTools.IsInJSFile(declaration);
+        return GetSignatureInstantiation(
+            candidate,
+            typeArgumentTypes,
+            isJavaScript,
+            inferenceContext?.InferredTypeParameters);
+    }
+
+    /// <summary>Checks explicit type-argument nodes at the upstream resolveCall position.</summary>
+    private void CheckInvocationTypeArgumentNodes(Node[]? typeArguments)
+    {
+        if (typeArguments is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < typeArguments.Length; index++)
+        {
+            CheckSourceElementForVariableTypeNode(typeArguments[index]);
+        }
+    }
+
+    /// <summary>
+    /// Ports upstream <c>checkTypeArguments</c>, including filled defaults and
+    /// mapped constraints for dependent type parameters.
+    /// </summary>
+    private Type[]? CheckInvocationTypeArguments(
+        Signature signature,
+        Node[] typeArgumentNodes,
+        bool reportErrors)
+    {
+        bool isJavaScript = signature.DeclarationValue is { } declaration &&
+            AstTools.IsInJSFile(declaration);
+        Type[]? typeParameters = signature.TypeParameters();
+        var argumentTypes = new Type[typeArgumentNodes.Length];
+        for (int index = 0; index < typeArgumentNodes.Length; index++)
+        {
+            argumentTypes[index] = GetTypeFromTypeNode(typeArgumentNodes[index]);
+        }
+
+        Type[] typeArgumentTypes = FillMissingInferenceTypeArguments(
+            argumentTypes,
+            typeParameters,
+            GetMinTypeArgumentCount(typeParameters),
+            isJavaScript);
+        TypeMapper? mapper = null;
+        for (int index = 0; index < typeArgumentNodes.Length; index++)
+        {
+            Type typeParameter = typeParameters![index];
+            Type? constraint = GetInvocationTypeParameterConstraint(typeParameter);
+            if (constraint is null)
+            {
+                continue;
+            }
+
+            mapper ??= NewTypeMapper(typeParameters, typeArgumentTypes);
+            Type typeArgument = typeArgumentTypes[index];
+            Type instantiatedConstraint = InstantiateType(constraint, mapper)
+                ?? throw new InvalidOperationException("Instantiated type-argument constraint is null.");
+            instantiatedConstraint = GetTypeWithThisArgument(
+                instantiatedConstraint,
+                typeArgument,
+                needApparentType: false);
+            List<Diagnostic>? diagnostics = reportErrors ? [] : null;
+            bool related = CheckTypeAssignableToEx(
+                typeArgument,
+                instantiatedConstraint,
+                reportErrors ? typeArgumentNodes[index] : null,
+                DiagnosticMessages.Type0DoesNotSatisfyTheConstraint1,
+                diagnostics);
+            if (!related)
+            {
+                if (reportErrors && diagnostics is { Count: > 0 })
+                {
+                    _ = AddDiagnostic(diagnostics[0]);
+                }
+
+                return null;
+            }
+        }
+
+        return typeArgumentTypes;
+    }
+
+    /// <summary>
+    /// Resolves a type parameter's constraint for explicit type arguments. When
+    /// the shared constraint walk treats an acyclic dependency on an unconstrained
+    /// type parameter as circular, recover the direct constraint only after proving
+    /// that the dependency chain contains no cycle.
+    /// </summary>
+    private Type? GetInvocationTypeParameterConstraint(Type typeParameter)
+    {
+        Type? constraint = GetConstraintOfTypeParameterForInference(typeParameter);
+        if (constraint is not null)
+        {
+            return constraint;
+        }
+
+        Node? constraintNode = GetInferenceConstraintDeclaration(typeParameter);
+        if (constraintNode is null)
+        {
+            return null;
+        }
+
+        Type? directConstraint = GetTypeFromTypeNode(constraintNode);
+        var seen = new HashSet<Type>(ReferenceEqualityComparer.Instance)
+        {
+            typeParameter,
+        };
+        Type? current = directConstraint;
+        while (current is not null && (current.Flags() & TypeFlags.TypeParameter) != 0)
+        {
+            if (!seen.Add(current))
+            {
+                return null;
+            }
+
+            Node? currentNode = GetInferenceConstraintDeclaration(current);
+            if (currentNode is null)
+            {
+                return directConstraint;
+            }
+
+            current = GetTypeFromTypeNode(currentNode);
+        }
+
+        return current is null ? null : directConstraint;
+    }
+
+    /// <summary>Ports upstream <c>getTypeArgumentsFromNodes</c> for overload-failure signatures.</summary>
+    private Type[] GetInvocationTypeArgumentsFromNodes(
+        Node[] typeArgumentNodes,
+        Type[] typeParameters)
+    {
+        int count = Math.Min(typeArgumentNodes.Length, typeParameters.Length);
+        var typeArguments = new List<Type>(typeParameters.Length);
+        for (int index = 0; index < count; index++)
+        {
+            typeArguments.Add(GetTypeFromTypeNode(typeArgumentNodes[index]));
+        }
+
+        while (typeArguments.Count < typeParameters.Length)
+        {
+            Type typeParameter = typeParameters[typeArguments.Count];
+            Type? type = GetDefaultFromTypeParameterForInference(typeParameter) ??
+                GetConstraintOfTypeParameterForInference(typeParameter) ??
+                RequireInitializedType(UnknownType, nameof(UnknownType));
+            typeArguments.Add(type);
+        }
+
+        return [.. typeArguments];
+    }
+
+    /// <summary>Ports upstream <c>getCandidateForOverloadFailure</c> for invocation-owned resolution.</summary>
+    private Signature GetInvocationCandidateForOverloadFailure(
+        Node node,
+        Signature[] candidates,
+        Node[] args,
+        bool hasCandidatesOutArray,
+        CheckMode checkMode)
+    {
+        CheckNodeDeferred(node);
+        bool containsGeneric = false;
+        for (int index = 0; index < candidates.Length; index++)
+        {
+            if (candidates[index].TypeParameters() is { Length: > 0 })
+            {
+                containsGeneric = true;
+                break;
+            }
+        }
+
+        if (hasCandidatesOutArray || candidates.Length == 1 || containsGeneric)
+        {
+            return PickLongestInvocationCandidateSignature(node, candidates, args, checkMode);
+        }
+
+        return CreateUnionOfSignaturesForOverloadFailure(candidates);
+    }
+
+    /// <summary>Ports upstream <c>pickLongestCandidateSignature</c> including generic instantiation.</summary>
+    private Signature PickLongestInvocationCandidateSignature(
+        Node node,
+        Signature[] candidates,
+        Node[] args,
+        CheckMode checkMode)
+    {
+        int bestIndex = GetLongestCandidateIndex(candidates, args.Length);
+        Signature candidate = candidates[bestIndex];
+        Type[]? typeParameters = candidate.TypeParameters();
+        if (typeParameters is not { Length: > 0 })
+        {
+            return candidate;
+        }
+
+        Signature instantiated;
+        Node[]? typeArgumentNodes = NodeAccessors.TypeArguments(node);
+        if (typeArgumentNodes is { Length: > 0 })
+        {
+            Type[] argumentTypes = GetInvocationTypeArgumentsFromNodes(
+                typeArgumentNodes,
+                typeParameters);
+            instantiated = CreateSignatureInstantiation(candidate, argumentTypes);
+        }
+        else
+        {
+            InferenceFlags flags = AstTools.IsInJSFile(node)
+                ? InferenceFlags.AnyDefault
+                : InferenceFlags.None;
+            InferenceContext context = NewInferenceContext(
+                typeParameters,
+                candidate,
+                flags,
+                compareTypes: null);
+            Type[] argumentTypes = InferTypeArguments(
+                node,
+                candidate,
+                args,
+                checkMode | CheckMode.SkipContextSensitive | CheckMode.SkipGenericFunctions,
+                context);
+            instantiated = CreateSignatureInstantiation(candidate, argumentTypes);
+        }
+
+        candidates[bestIndex] = instantiated;
+        return instantiated;
     }
 
     private bool IsInvocationSignatureApplicable(
