@@ -23,6 +23,7 @@ function Invoke-Cli {
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $executablePath
     $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
     $startInfo.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -36,6 +37,7 @@ function Invoke-Cli {
 
     $process = [System.Diagnostics.Process]::Start($startInfo)
     try {
+        $process.StandardInput.Close()
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(30000)) {
@@ -109,6 +111,9 @@ if ($helpResult.ExitCode -ne 0 -or
     $helpResult.StdOut -notmatch [regex]::Escape('--emit <file.mts>') -or
     $helpResult.StdOut -notmatch [regex]::Escape('--emit --verbatimModuleSyntax <file.ts|file.mts>') -or
     $helpResult.StdOut -notmatch [regex]::Escape('--check <file.ts>') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('  tscs --lsp') -or
+    $helpResult.StdOut -notmatch 'Language Server Protocol:' -or
+    $helpResult.StdOut -notmatch 'Content-Length framed JSON-RPC on stdin/stdout' -or
     $helpResult.StdOut -notmatch 'fixed to ESNext' -or
     $helpResult.StdOut -notmatch 'ESNext modules supported by SourceEmitter are emitted' -or
     $helpResult.StdOut -notmatch 'imports/exports require --verbatimModuleSyntax' -or
@@ -126,7 +131,8 @@ if ($helpResult.ExitCode -ne 0 -or
     $helpResult.StdOut -notmatch '--listFilesOnly source-loading feature is not supported' -or
     $helpResult.StdOut -notmatch [regex]::Escape('6  --emit input is outside the guarded ESNext emit slice') -or
     $helpResult.StdOut -notmatch [regex]::Escape('7  --check reported semantic diagnostics') -or
-    $helpResult.StdOut -notmatch [regex]::Escape('8  --check reached an unsupported source or checker slice')) {
+    $helpResult.StdOut -notmatch [regex]::Escape('8  --check reached an unsupported source or checker slice') -or
+    $helpResult.StdOut -notmatch [regex]::Escape('130  --lsp was cancelled by the console interrupt')) {
     throw "Unexpected --help result (exit $($helpResult.ExitCode))."
 }
 
@@ -142,6 +148,20 @@ foreach ($arguments in @(@(), @('sample.ts'), @('--version', '--help'))) {
         $result.StdErr -notmatch 'fail closed') {
         throw "Fail-closed invocation '$($arguments -join ' ')' did not emit the expected diagnostic."
     }
+}
+
+$lspEofResult = Invoke-Cli -Arguments @('--lsp')
+if ($lspEofResult.ExitCode -ne 0 -or
+    $lspEofResult.StdOut.Length -ne 0 -or
+    $lspEofResult.StdErr.Length -ne 0) {
+    throw "--lsp stdin-EOF shutdown was unexpected (exit $($lspEofResult.ExitCode)): $($lspEofResult.StdErr)"
+}
+
+$malformedLsp = Invoke-Cli -Arguments @('--lsp', '--stdio')
+if ($malformedLsp.ExitCode -ne 2 -or
+    $malformedLsp.StdOut.Length -ne 0 -or
+    $malformedLsp.StdErr -notmatch '--lsp accepts no additional arguments') {
+    throw "Malformed --lsp invocation was unexpected (exit $($malformedLsp.ExitCode))."
 }
 
 $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("tscs cli contract " + [Guid]::NewGuid().ToString('N'))
@@ -623,4 +643,4 @@ finally {
     }
 }
 
-Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, emit, check, listFilesOnly, UTF-8, no-disk, diagnostics, and fail-closed error paths."
+Write-Host "CLI contract verified for version ${Version}: version, help, scan, parse, emit, check, lsp, listFilesOnly, UTF-8, no-disk, diagnostics, and fail-closed error paths."

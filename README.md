@@ -15,8 +15,8 @@ This repository is at **M0, a preview migration foundation**. It contains a
 working lexical scanner, public read-only syntax-tree, strict single-file
 checking, guarded ESNext emit, and project source-loading facades, CLI previews
 for tokens, syntax trees, strict checking, JavaScript emit, and project file
-lists, embedded TypeScript library declarations, and partial internal compiler
-slices.
+lists, a stdio Language Server Protocol entry, embedded TypeScript library
+declarations, and partial internal compiler slices.
 Whole-file parsing now covers broad TypeScript, JavaScript, JSX/TSX, and JSON
 syntax, while the internal compiler pipeline remains incomplete.
 
@@ -37,8 +37,8 @@ The documented preview surfaces are:
   `ProgramGraph` and host OS file system.
 - `tscs --help`, `tscs --version`, `tscs --scan <file>`, `tscs --parse <file>`,
   `tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>`, `tscs --check <file.ts>`, and
-  `tscs --listFilesOnly -p <config-file>` in the `Sdcb.TypeScriptCS.Cli` .NET
-  tool package.
+  `tscs --lsp`, and `tscs --listFilesOnly -p <config-file>` in the
+  `Sdcb.TypeScriptCS.Cli` .NET tool package.
 
 `--scan` performs lexical tokenization only. `--parse` produces a syntax tree and
 parse diagnostics only. `--emit [--verbatimModuleSyntax] <file.ts|file.mts>` parses and emits one `.ts`
@@ -46,6 +46,8 @@ or `.mts` file to JavaScript on standard output through `SourceEmitter` with the
 target and module kind fixed to `ESNext`; it performs no type checking and
 writes no files. `--check <file.ts>` runs a narrow strict parse/bind/check slice
 and writes user-readable diagnostics without emitting code or writing files.
+`--lsp` hosts the migrated Language Server Protocol stream server over process
+stdin/stdout for editor clients.
 `--listFilesOnly -p <config-file>` loads one project configuration through the
 real source-loading program graph and reports its default or explicit libraries,
 dependencies, roots, and graph-stage diagnostics. Only the guarded `--emit`
@@ -82,6 +84,7 @@ Supported invocations:
 | `tscs --parse <file>` | Parses exactly one file and writes syntax-tree and diagnostic NDJSON to standard output. |
 | `tscs --emit [--verbatimModuleSyntax] <file.ts|file.mts>` | Emits one non-declaration `.ts` or `.mts` file as guarded ESNext JavaScript/modules to standard output without type checking or disk writes; the flag maps `SourceEmitOptions.VerbatimModuleSyntax`. |
 | `tscs --check <file.ts>` | Runs the strict single-file checker slice and writes user-readable diagnostics one per line; never emits code or writes files. |
+| `tscs --lsp` | Runs the Content-Length framed LSP server over stdin/stdout until shutdown/exit or EOF. |
 | `tscs --listFilesOnly -p <config-file>` | Loads one project through `ProgramGraph` and writes diagnostics followed by one file path per line. |
 
 `--help` and `--version` must be the only argument. `--scan`, `--parse`,
@@ -101,6 +104,9 @@ source-loading slice fail explicitly with exit code 5; inputs outside the
 guarded `SourceEmitter` slice fail explicitly with exit code 6; `--check` uses
 separate exit codes for syntax (`3`), semantic (`7`), and unsupported (`8`)
 outcomes.
+
+`--lsp` accepts no additional arguments and always uses stdio; it does not open
+a socket or named pipe and never writes human-readable text to stdout.
 
 ### `--scan <file>`: lexical tokens
 
@@ -452,19 +458,55 @@ This command is a source-loading preview rather than compilation:
   parsing, syntax, resolver, include/file-loading, and graph diagnostics that
   are present in `ProgramGraph` are reported.
 
+### `--lsp`: stdio Language Server Protocol entry
+
+`tscs --lsp` hosts `TypeScriptCS.Lsp.Server.LspServerHost` over standard
+input/output using Content-Length framed JSON-RPC 2.0. Stdio is implicit;
+`--lsp` takes no additional arguments. Standard output carries only framed LSP
+responses and never human-readable CLI output; diagnostics about process or
+transport failures go to standard error.
+
+The hosted server implements the migrated LSP slice from
+`.reference/TypeScript/tsc/internal/lsp/server.go`:
+
+- `initialize`/`initialized` lifecycle, capability negotiation, UTF-16/UTF-8
+  position-encoding selection, and JSON-RPC error responses for invalid
+  lifecycle transitions or malformed params;
+- `textDocument/didOpen`, incremental or full `didChange`, `didSave`, and
+  `didClose` document overlays with host-file restoration after close;
+- `textDocument/diagnostic` pull reports over the migrated syntactic diagnostics
+  slice, `textDocument/documentSymbol` hierarchical or flat symbols, and
+  `textDocument/foldingRange` ranges including region comments;
+- asynchronous feature dispatch with `$/cancelRequest` handling (including
+  integer and string request IDs), `shutdown`, and `exit`.
+
+The process exits `0` after a normal `shutdown` request followed by `exit`, an
+`exit` notification without a prior shutdown, or standard-input EOF. Transport
+framing or stdio failures write a diagnostic to standard error and exit `1`;
+malformed `--lsp` invocations exit `2`; a console interrupt cancels the server,
+closes stdin to unblock its read loop, and exits `130`. All test processes are
+terminated or allowed to exit promptly; the CLI never starts a resident daemon.
+
+This is a preview LSP slice rather than a complete editor backend. Workspace
+folders, `tsconfig`/project graphs, file watching, semantic and suggestion
+diagnostics, completion, hover, navigation, code actions, formatting, and
+content-mapper processes remain outside the current server. The server's
+capabilities advertise only the providers above.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Help, version, or `--scan` completed; `--parse` completed without a `Category.Error` diagnostic; `--emit` produced JavaScript successfully; `--check` succeeded with no diagnostics; or `--listFilesOnly` loaded the project without diagnostics. |
-| `1` | Input/output error, invalid UTF-8 for `--parse`/`--emit`/`--check`, an internal parse/emit/check failure, a missing project configuration, or `--listFilesOnly` completed with diagnostics. |
-| `2` | Malformed or unsupported invocation, unsupported `--parse` extension, unsupported `--emit` input (such as declaration or non-`.ts`/`.mts`), unsupported `--check` input (such as declaration or non-`.ts`), an unsupported compilation command, or an unreadable existing project configuration for `--listFilesOnly`. |
+| `0` | Help, version, or `--scan` completed; `--parse` completed without a `Category.Error` diagnostic; `--emit` produced JavaScript successfully; `--check` succeeded with no diagnostics; `--lsp` ended through shutdown/exit or stdin EOF; or `--listFilesOnly` loaded the project without diagnostics. |
+| `1` | Input/output error, invalid UTF-8 for `--parse`/`--emit`/`--check`, an internal parse/emit/check failure, a missing project configuration, `--lsp` stdio/framing failure, or `--listFilesOnly` completed with diagnostics. |
+| `2` | Malformed or unsupported invocation, unsupported `--parse` extension, unsupported `--emit` input (such as declaration or non-`.ts`/`.mts`), unsupported `--check` input (such as declaration or non-`.ts`), extra `--lsp` arguments, an unsupported compilation command, or an unreadable existing project configuration for `--listFilesOnly`. |
 | `3` | `--parse` completed with parser error diagnostics, `--check` found syntax diagnostics, or `--emit` failed with parser/emitter diagnostics; `--emit` writes no JavaScript. |
 | `4` | `--parse` reached an unported parser slice and reported `NotSupportedException`; no syntax tree was written. |
 | `5` | `--listFilesOnly` encountered a graph-stage feature or failure outside the supported source-loading slice; the reason was written to standard error and no file list was written. |
 | `6` | `--emit` input is outside the guarded ESNext `SourceEmitter` slice; no JavaScript was written and no fallback was attempted. |
 | `7` | `--check` reported one or more semantic diagnostics; diagnostics were written to standard output and no code was emitted. |
 | `8` | `--check` reached an unsupported source kind or checker branch; all produced diagnostics were written to standard output and no code was emitted. |
+| `130` | `--lsp` was cancelled by a console interrupt; stdin was closed to stop the server read loop. |
 
 `--parse` accepts one file with fixed parser settings and emits NDJSON on
 standard output. It does not expose compiler options, `tsconfig` discovery, type
@@ -479,7 +521,8 @@ are used. `--check` accepts one strictly UTF-8 `.ts` file and runs only the
 fixed-option strict checker slice; its diagnostics are not evidence of complete
 type checking. `--listFilesOnly` loads project sources but stops before binding,
 checking, emit, and watch/build orchestration; its file list is evidence of
-source loading, not a successfully compiled program.
+source loading, not a successfully compiled program. `--lsp` hosts only the
+documented stdio LSP session slice and exits after shutdown/exit or input EOF.
 
 ## Core `SourceScanner` example
 
@@ -619,6 +662,7 @@ pipeline is complete or that the internal APIs are stable.
 | Source checking preview | Public `SourceChecker` facade over a real in-memory Program, Binder, and migrated checker slice; strict noLib single-file type checking for top-level `let`/`const`, empty statements, and primitive/literal/union/intersection/parenthesized/unary/conditional/binary expressions, with strict and exact Go Program differentials. | Narrow strict preview only; functions, classes, modules/imports/exports, loops, ambient declarations, comment/reference directives, and other unmigrated statements or checker branches return explicit Unsupported results. See `src/TypeScriptCS.Core/Public/Checking/README.md`. |
 | Printer writer | Standalone text writers with indentation and byte/column tracking, emit text channels, trailing-semicolon deferral, pooled single-line writers, and JS/JSX string escaping. | Writer and escaping utilities plus the printer paths exercised by the guarded emitter; full printing, declaration emit, and source maps remain partial or unavailable. |
 | Emit | Public `SourceEmitter` facade over the guarded in-memory `EmitterDriver` slice for `.ts` and `.mts`, with ESNext module support, checker-backed runtime enum/namespace/parameter-property emit under `verbatimModuleSyntax`, UTF-8 byte differentials against real Go ESNext output, explicit unsupported-syntax rejection, and no-disk-write guarantees. | Fixed ESNext target/module single-file emit without type checking only. Default mode remains checker-independent; the CLI's `--verbatimModuleSyntax` maps the public option and enables the ported runtime stage plus verbatim import/export preservation. Downleveling, non-ESNext module transforms, decorators, JSX, `using`, auto-accessors, declaration/source-map emit, and program-wide emit remain unavailable and fail explicitly. See `src/TypeScriptCS.Core/Public/Emit/README.md`. |
+| LSP server | Public `LspServerHost` stream/stdio entry over Content-Length framed JSON-RPC transport, session dispatcher, document overlays, syntax pull diagnostics, document symbols, folding ranges, asynchronous feature requests, `$/cancelRequest`, and shutdown/exit lifecycle. | Minimal single-document LSP slice only. Workspace folders, `tsconfig`/project graphs, semantic diagnostics, completion, hover, navigation, code actions, formatting, file watching, and content-mapper processes are unavailable. See `src/TypeScriptCS.Core/Lsp/Server/README.md`. |
 | Project source loading | `ProjectLoader`, `ProgramGraphLoader`, default and explicit bundled libraries, triple-slash and module/type references, resolver integration, dependency postorder, package deduplication, cycle analysis, and the public `ProjectFileLister` facade. | Source loading and graph diagnostics only. Project references and `libReplacement` fail explicitly; `Program.verifyCompilerOptions` and checker/emit stages are not included. See `src/TypeScriptCS.Core/Compiler/Graph/README.md` and `src/TypeScriptCS.Core/Public/Projects/README.md`. |
 | Supporting services | Generated diagnostic messages and formatting, script/module/compiler options, command-line and `tsconfig` parsing, project file discovery and include-reason diagnostics, paths and VFS/OS VFS, `package.json`/semver, package-entry/`node_modules`/`exports`/`imports` resolution helpers, JS numeric behavior, string/identifier utilities, collections, link stores, source and span maps, and embedded standard library declarations. | Many services are partial or internal and are not yet wired into an end-to-end build pipeline. See `src/TypeScriptCS.Core/Bundled/README.md` for bundled declarations and resource validation. |
 
@@ -627,14 +671,15 @@ slices and compare them with committed snapshots or temporary offline Go oracles
 The [verification guide](eng/verify/README.md), [public parse verifier](eng/verify/publicparse/README.md),
 the [parse CLI verifier](eng/verify/parsecli/README.md), the
 [emit CLI verifier](eng/verify/emitcli/README.md), the
-[check CLI verifier](eng/verify/checkcli/README.md), and the
+[check CLI verifier](eng/verify/checkcli/README.md), the
+[LSP CLI verifier](eng/verify/lspcli/README.md), and the
 [file-list verifier](eng/verify/listfiles/README.md) document the runner,
 per-verifier requirements, and public-surface checks. With the read-only upstream
 checkout placed at `.reference/TypeScript`, the public preview checks can be run
 from the repository root:
 
 ```powershell
-pwsh eng/verify/run.ps1 -Name publicscan,publicparse,scancli,parsecli,emitcli,checkcli,listfiles -UpstreamRoot .reference/TypeScript
+pwsh eng/verify/run.ps1 -Name publicscan,publicparse,scancli,parsecli,emitcli,checkcli,lspcli,listfiles -UpstreamRoot .reference/TypeScript
 ```
 
 ## Reproducible parser corpus baseline
@@ -727,6 +772,12 @@ pwsh ./eng/oracle/lib-corpus/run-lib-corpus.ps1 `
   the migrated top-level `let`/`const` and primitive expression/type slice is
   supported; unsupported constructs fail explicitly instead of claiming a clean
   check.
+- `--lsp` hosts only the migrated stdio LSP session slice: initialize and
+  document lifecycle, syntactic pull diagnostics, document symbols, folding
+  ranges, request cancellation, and shutdown/exit. It does not provide a
+  workspace or project graph, semantic diagnostics, completion, hover,
+  navigation, code actions, formatting, file watching, or resident background
+  services; EOF or shutdown/exit terminates the process.
 - `--scan` accepts one raw-byte file with fixed default options and does not infer
   JSX or script kind from its extension. `--parse` accepts one strictly UTF-8 file
   with extension-selected `ScriptKind` and fixed parser settings; it exposes no
@@ -759,8 +810,9 @@ The package IDs are:
   internal compiler slices.
 - `Sdcb.TypeScriptCS.Cli`: framework-dependent .NET tool package that provides
   the `tscs` command with lexical `--scan`, syntax-tree `--parse`, guarded
-  ESNext `--emit [--verbatimModuleSyntax] <file.ts|file.mts>`, strict semantic `--check <file.ts>`, and
-  source-loading `--listFilesOnly -p <config-file>` previews.
+  ESNext `--emit [--verbatimModuleSyntax] <file.ts|file.mts>`, strict semantic
+  `--check <file.ts>`, stdio `--lsp`, and source-loading
+  `--listFilesOnly -p <config-file>` previews.
 
 Both packages target `net11.0`, include symbol packages (`.snupkg`), and pack the
 repository icon, README, `LICENSE`, `NOTICE.txt`, and `THIRD_PARTY_NOTICES.md`.
@@ -812,10 +864,11 @@ linker.
 
 - `src/TypeScriptCS.Core/`: compiler core assembly, `Public/Scanning/`,
   `Public/Parsing/`, `Public/Checking/`, `Public/Emit/`, and `Public/Projects/`
-  facades, and internal ported slices.
+  facades, `Lsp/` transport/session/server slices, and internal ported slices.
   Independent slice notes live in `Binder/README.md`, `Bundled/README.md`,
   `Compiler/Graph/README.md`, `Public/Checking/README.md`,
-  `Public/Emit/README.md`, and `Public/Projects/README.md`.
+  `Public/Emit/README.md`, `Public/Projects/README.md`, and
+  `Lsp/Server/README.md`.
 - `src/TypeScriptCS.Cli/`: `tscs` entry point and .NET tool package.
 - `generators/`: source and manifest generators used by Core.
 - `eng/verify/`: focused differential and contract verification programs.

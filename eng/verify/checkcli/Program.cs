@@ -151,6 +151,7 @@ internal static class Program
             "  tscs --emit <file.ts>",
             "  tscs --emit <file.mts>",
             "  tscs --check <file.ts>",
+            "  tscs --lsp",
             "ESNext modules supported by SourceEmitter are emitted",
             "Checker-dependent value",
             "Strict semantic check preview:",

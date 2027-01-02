@@ -128,6 +128,7 @@ internal static class Program
             "  tscs --emit <file.mts>",
             "  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>",
             "  tscs --check <file.ts>",
+            "  tscs --lsp",
             "kind, text, start, end",
             "diagnostics, eof",
             "kind and category use C# enum member names",

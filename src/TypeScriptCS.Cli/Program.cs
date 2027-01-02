@@ -64,13 +64,18 @@ internal static class Program
             return CheckCommand.Run(args);
         }
 
+        if (args.Length > 0 && args[0] == "--lsp")
+        {
+            return LspCommand.Run(args);
+        }
+
         if (args.Length > 0 && ListFilesCommand.IsListFilesInvocation(args))
         {
             return ListFilesCommand.Run(args);
         }
 
         Console.Error.WriteLine("tscs: this preview does not implement compiling TypeScript.");
-        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', 'tscs --emit <file.ts|file.mts>', 'tscs --check <file.ts>', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
+        Console.Error.WriteLine("Only 'tscs --help', 'tscs --version', 'tscs --scan <file>', 'tscs --parse <file>', 'tscs --emit <file.ts|file.mts>', 'tscs --check <file.ts>', 'tscs --lsp', and 'tscs --listFilesOnly [-p|--project <config-file>]' are supported; all other invocations fail closed.");
         return UnsupportedInvocationExitCode;
     }
 
@@ -356,6 +361,7 @@ internal static class Program
         Console.Out.WriteLine("  tscs --emit <file.mts>");
         Console.Out.WriteLine("  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>");
         Console.Out.WriteLine("  tscs --check <file.ts>");
+        Console.Out.WriteLine("  tscs --lsp");
         Console.Out.WriteLine("  tscs --listFilesOnly -p <config-file>");
         Console.Out.WriteLine("  tscs --listFilesOnly [--project <config-file>]");
         Console.Out.WriteLine();
@@ -407,6 +413,16 @@ internal static class Program
         Console.Out.WriteLine("                 Only the migrated top-level let/const and primitive expression/type slice is");
         Console.Out.WriteLine("                 supported. This is a strict preview, not a complete compiler or type checker.");
         Console.Out.WriteLine();
+        Console.Out.WriteLine("Language Server Protocol:");
+        Console.Out.WriteLine("  --lsp          Run the stdio LSP server over Content-Length framed JSON-RPC on stdin/stdout.");
+        Console.Out.WriteLine("                 stdio is implicit; no additional arguments or project options are accepted.");
+        Console.Out.WriteLine("                 Supports initialize/initialized, didOpen/didChange/didSave/didClose, pull");
+        Console.Out.WriteLine("                 diagnostics, documentSymbol, foldingRange, $/cancelRequest, shutdown, and exit.");
+        Console.Out.WriteLine("                 Standard output contains only LSP frames; errors go to stderr. A shutdown request");
+        Console.Out.WriteLine("                 followed by exit, an exit notification, or stdin EOF terminates the process.");
+        Console.Out.WriteLine("                 Stdio/framing errors exit with code 1; malformed invocations exit with code 2;");
+        Console.Out.WriteLine("                 console cancellation closes stdin and exits with code 130.");
+        Console.Out.WriteLine();
         Console.Out.WriteLine("Project file listing:");
         Console.Out.WriteLine("  --listFilesOnly [-p|--project <config-file>]");
         Console.Out.WriteLine("                 Load one tsconfig through the source-loading program graph and write each");
@@ -429,6 +445,7 @@ internal static class Program
         Console.Out.WriteLine("  6  --emit input is outside the guarded ESNext emit slice");
         Console.Out.WriteLine("  7  --check reported semantic diagnostics");
         Console.Out.WriteLine("  8  --check reached an unsupported source or checker slice");
+        Console.Out.WriteLine("  130  --lsp was cancelled by the console interrupt");
         Console.Out.WriteLine();
         Console.Out.WriteLine("The TypeScript compiler is not yet complete in this preview build.");
         Console.Out.WriteLine("Lexical scanning is available only through --scan <file>.");

@@ -90,6 +90,8 @@ internal static class Program
             "--help is missing the listFilesOnly usage line");
         Check(help.StandardOutput.Contains("tscs --listFilesOnly [--project <config-file>]", StringComparison.Ordinal),
             "--help is missing the optional project/cwd-search usage line");
+        Check(help.StandardOutput.Contains("  tscs --lsp", StringComparison.Ordinal),
+            "--help is missing the stdio LSP usage line");
         Check(help.StandardOutput.Contains("Project file listing:", StringComparison.Ordinal),
             "--help is missing the project file listing section");
         Check(help.StandardOutput.Contains("Without -p/--project, search the current directory and its ancestors", StringComparison.Ordinal),

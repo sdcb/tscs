@@ -115,6 +115,7 @@ internal static class Program
             "  tscs --emit <file.mts>",
             "  tscs --emit --verbatimModuleSyntax <file.ts|file.mts>",
             "  tscs --check <file.ts>",
+            "  tscs --lsp",
             "JavaScript emit preview:",
             "The target and module kind are fixed to ESNext",
             "ESNext modules supported by SourceEmitter are emitted",
