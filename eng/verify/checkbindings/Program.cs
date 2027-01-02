@@ -41,7 +41,8 @@ internal static class Program
                 $"PASS checker variable bindings: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential observations cover implied array/object pattern types, tuple and array " +
                 "destructuring, holes, defaults, nested patterns, rest elements, object properties, " +
-                "object rest types, contextual assignment, and the independent entry; " +
+                "computed identifier keys, type-literal parent annotations, object rest types, " +
+                "contextual assignment, and the independent entry; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unported paths blocked explicitly.");
             return 0;
         }
@@ -79,6 +80,9 @@ internal static class Program
         new("object.nested", "let {a: {b, c}} = value;", false),
         new("object.numeric", "let {0: zero, 2: two = 3} = value;", false),
         new("object.computedLiteral", "let {[\"a\"]: x, [\"b\"]: y = 1} = value;", false),
+        new("dynamicComputed", "let {[key]: x} = value;", false),
+        new("dynamicComputedResolved", "let {[key]: x} = value; declare const key: \"dynamic\";", false),
+        new("dynamicComputedWide", "let {[key]: x} = value; declare const key: string;", false),
         new("object.empty", "let {} = value;", false),
         new("object.include", "let {a, b = 1} = value;", true),
     ];
@@ -97,6 +101,7 @@ internal static class Program
         new("element.defaultTypedLoose", "declare let [a, b = 1]: [string, number];"),
         new("element.noUncheckedArray", "declare let [a, b]: string[];", NoUnchecked: true),
         new("element.noUncheckedTupleRest", "declare let [a, b]: [string, ...number[]];", NoUnchecked: true),
+        new("element.objectTypeLiteral", "declare let {a, b: alias = \"x\", ...rest}: {a: string; b: number; c: boolean};"),
     ];
 
     private static List<string> BuildExpected()
@@ -568,6 +573,14 @@ internal static class Program
         checker.SetStructuredTypeMembers(emptyGeneric, null, null, null, null);
         CheckerType emptyObject = checker.NewObjectType(ObjectFlags.Anonymous, null);
         checker.SetStructuredTypeMembers(emptyObject, null, null, null, null);
+        Symbol emptyTypeLiteralSymbol = checker.NewSymbolEx(
+            SymbolFlags.TypeLiteral,
+            TypeScriptCS.Ast.Ast.InternalSymbolNameType,
+            CheckFlags.None);
+        CheckerType emptyTypeLiteral = checker.NewObjectType(
+            ObjectFlags.Anonymous,
+            emptyTypeLiteralSymbol);
+        checker.SetStructuredTypeMembers(emptyTypeLiteral, null, null, null, null);
         CheckerType globalArray = CreateArrayTarget(checker);
         CheckerType globalReadonlyArray = CreateArrayTarget(checker);
         CheckerType iterableTarget = checker.NewObjectType(ObjectFlags.Interface, null);
@@ -575,6 +588,7 @@ internal static class Program
 
         checker.EmptyGenericType = emptyGeneric;
         checker.EmptyObjectType = emptyObject;
+        checker.EmptyTypeLiteralType = emptyTypeLiteral;
         checker.GlobalObjectType = emptyObject;
         checker.GlobalArrayType = globalArray;
         checker.GlobalReadonlyArrayType = globalReadonlyArray;
@@ -660,15 +674,6 @@ internal static class Program
                     checker.CheckBindingElement(binding!);
                 }),
             (
-                "dynamicComputed",
-                "let {[key]: x} = value;",
-                "Identifier",
-                (checker, file) =>
-                {
-                    VariableDeclaration declaration = FindFirstVariableDeclaration(file);
-                    checker.GetTypeFromBindingPattern(NodeAccessors.Name(declaration)!, false, false);
-                }),
-            (
                 "nestedDefault",
                 "let [[a] = [1]] = value;",
                 "contextual checking of nested binding-pattern",
@@ -687,11 +692,6 @@ internal static class Program
                     Node rest = (NodeAccessors.Elements(NodeAccessors.Name(declaration)!) ?? [])[0];
                     checker.GetBindingElementTypeFromParentType(rest, checker.StringType!, false);
                 }),
-            (
-                "typeLiteralObject",
-                "declare let {a}: {a: string};",
-                "TypeLiteral",
-                (checker, file) => checker.CheckVariableBinding(FindFirstVariableDeclaration(file))),
             (
                 "reportErrors",
                 "let {a} = value;",

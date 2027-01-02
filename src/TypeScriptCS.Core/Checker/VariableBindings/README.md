@@ -23,7 +23,8 @@ index or member lookup, preserving upstream allocation order for destructuring.
 Supported paths cover array and tuple patterns (holes, defaults, nested patterns,
 rest elements, out-of-bounds access, and empty/rest-only patterns), object patterns
 (shorthand and renamed properties, literal and numeric keys, defaults, computed
-literal keys, nested patterns, and non-generic object rest), and contextual binding
+literal and identifier keys, nested patterns, simple property type-literal
+annotations, and non-generic object rest), and contextual binding
 types for defaulted destructuring parameters at the helper level.
 
 The slice intentionally fails with `NotSupportedException` for unported behavior:

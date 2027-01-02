@@ -996,9 +996,9 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Traverses type-node children in upstream checking order before resolving a
-    /// parent type. This preserves union-before-tuple allocation order for tuple
-    /// annotations containing union elements.
+    /// Traverses type-node children and simple type-literal members in upstream
+    /// checking order before resolving a parent type. This preserves
+    /// union-before-tuple allocation order for annotations containing union elements.
     /// </summary>
     private void CheckSourceElementForBindingTypeNode(Node node)
     {
@@ -1081,6 +1081,35 @@ internal partial class Checker
                 });
                 _ = GetTypeFromTypeNode(node);
                 return;
+
+            case Kind.TypeLiteral:
+            {
+                Node[] members = NodeAccessors.Members(node) ?? [];
+                var propertyNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (Node member in members)
+                {
+                    if (member.Kind != Kind.PropertySignature)
+                    {
+                        throw UnsupportedBindingFeature(
+                            "non-property members in destructuring type-literal annotations");
+                    }
+
+                    Node name = NodeAccessors.Name(member)
+                        ?? throw new InvalidOperationException(
+                            "PropertySignatureDeclaration has no name.");
+                    string propertyName = AstApi.GetPropertyNameForPropertyNameNode(name);
+                    if (propertyName == AstApi.InternalSymbolNameMissing ||
+                        !propertyNames.Add(propertyName))
+                    {
+                        throw UnsupportedBindingFeature(
+                            "computed or duplicate property diagnostics in destructuring type-literal annotations");
+                    }
+                }
+
+                CheckInterfaceSourceElements(members);
+                _ = GetTypeFromTypeNode(node);
+                return;
+            }
 
             case Kind.ParenthesizedType:
             case Kind.OptionalType:

@@ -49,6 +49,9 @@ var bindingOraclePatternDefs = []bindingOraclePatternDef{
 	{"object.nested", "let {a: {b, c}} = value;", false},
 	{"object.numeric", "let {0: zero, 2: two = 3} = value;", false},
 	{"object.computedLiteral", `let {["a"]: x, ["b"]: y = 1} = value;`, false},
+	{"dynamicComputed", "let {[key]: x} = value;", false},
+	{"dynamicComputedResolved", `let {[key]: x} = value; declare const key: "dynamic";`, false},
+	{"dynamicComputedWide", "let {[key]: x} = value; declare const key: string;", false},
 	{"object.empty", "let {} = value;", false},
 	{"object.include", "let {a, b = 1} = value;", true},
 }
@@ -66,6 +69,7 @@ var bindingOracleElementDefs = []bindingOracleElementDef{
 	{"element.defaultTypedLoose", "declare let [a, b = 1]: [string, number];", false},
 	{"element.noUncheckedArray", "declare let [a, b]: string[];", true},
 	{"element.noUncheckedTupleRest", "declare let [a, b]: [string, ...number[]];", true},
+	{"element.objectTypeLiteral", `declare let {a, b: alias = "x", ...rest}: {a: string; b: number; c: boolean};`, false},
 }
 
 type bindingOracleProperty struct {
@@ -186,6 +190,8 @@ func initializeBindingOracleChecker(strictNullChecks bool, noUnchecked ...bool) 
 
 	c.emptyGenericType = c.newAnonymousType(nil, nil, nil, nil, nil)
 	c.emptyObjectType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	emptyTypeLiteralSymbol := c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType)
+	c.emptyTypeLiteralType = c.newAnonymousType(emptyTypeLiteralSymbol, nil, nil, nil, nil)
 	c.globalObjectType = c.emptyObjectType
 	c.globalArrayType = c.newObjectType(ObjectFlagsInterface, nil)
 	initializeBindingArrayTarget(c, c.globalArrayType)
@@ -199,6 +205,8 @@ func initializeBindingOracleChecker(strictNullChecks bool, noUnchecked ...bool) 
 	c.getGlobalIterableType = func() *Type { return c.emptyGenericType }
 	c.getGlobalIterableTypeChecked = func() *Type { return iterableTarget }
 	c.initializeClosures()
+	c.resolveName = c.createNameResolver().Resolve
+	c.resolveNameForSymbolSuggestion = c.createNameResolverForSuggestion().Resolve
 	return c
 }
 

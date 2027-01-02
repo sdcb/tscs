@@ -17,6 +17,7 @@ checker package, and compares type IDs, flags, object flags, tuple layout, membe
 index signatures, symbol links, and allocation counts. Covered observations include
 array and tuple patterns, holes, defaults, nested patterns, rest elements, empty and
 rest-only patterns, object shorthand and renamed properties, literal and numeric
-keys, object rest types, `noUncheckedIndexedAccess`, `AssignBindingElementTypes`, and
-the `CheckVariableBinding` integration entry. A final set of checks requires explicit
+keys, dynamic computed identifier keys, type-literal object annotations, object rest
+types, `noUncheckedIndexedAccess`, `AssignBindingElementTypes`, and the
+`CheckVariableBinding` integration entry. A final set of checks requires explicit
 `NotSupportedException` failures for boundaries owned by later slices.
