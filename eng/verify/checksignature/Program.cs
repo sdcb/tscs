@@ -206,6 +206,10 @@ internal static class Program
                 "interface I { new (this: {}, x: string): I; }"))),
             new("sig.restNonArray", BaseConfig, Files(BaseConfig, Source(
                 "type F = (...args: null) => void;"))),
+            new("sig.restReadonlyArrayRelation", BaseConfig, Files(BaseConfig, Source(
+                "interface Array<T> {}",
+                "interface ReadonlyArray<T> {}",
+                "type F = (...args: string[]) => void;"))),
             new("sig.parameterInitializerSignature", BaseConfig, Files(BaseConfig, Source(
                 "type F = (x: number = 1) => void;"))),
             new("sig.parameterInitializerMismatch", BaseConfig, Files(BaseConfig, Source(
@@ -436,7 +440,6 @@ internal static class Program
             ("jsdocParameters", "interface I {\n/** @param x nope */\nm(x: number): void;\n}", "checkUnmatchedJSDocParameters", null),
             ("asyncReturn", "async function f(): number {}", "checkAsyncFunctionReturnType", null),
             ("generatorReturn", "function* g(): number {}", "checkGeneratorInstantiationAssignabilityToReturnType", null),
-            ("restArrayRelation", "interface Array<T> {}\ninterface ReadonlyArray<T> {}\ntype F = (...args: string[]) => void;", "class, interface, mapped, or generic object", null),
             ("arrowParameter", "const f = (this: {}) => 1;", "isContextSensitive expression analysis", null),
         ];
 
@@ -692,6 +695,7 @@ internal static class Program
             "sig.nestedFunctionType",
             "sig.typeLiteralReturn",
             "sig.parameterPropertyConstructor",
+            "sig.restReadonlyArrayRelation",
         ];
         foreach (string id in cleanCases)
         {

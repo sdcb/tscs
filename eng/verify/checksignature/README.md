@@ -15,13 +15,13 @@ The differential corpus covers function, method, call, construct, index,
 function-type, and constructor-type signatures; type-parameter constraints,
 defaults, forward references, duplicate and reserved names;
 `this` parameter placement and constructor restrictions; rest-parameter type diagnostics;
+array-to-`ReadonlyArray` rest assignability;
 parameter initializers and parameter properties; no-implicit-any signature
 diagnostics; generic type-reference constraints; accessors; and nested
 function types. C#-only boundary checks assert explicit `NotSupportedException`
 failures for binding patterns, untyped parameters, parameter decorators, JSDoc,
 async return types, non-void generator return types, arrow parameter resolution
-through the context-sensitive symbol path, and array-to-`ReadonlyArray` rest
-assignability through the unported object relation branch.
+through the context-sensitive symbol path.
 
 Run from the repository root:
 
