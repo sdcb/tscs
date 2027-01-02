@@ -498,6 +498,11 @@ internal static class Program
             MainFile(
                 "function withThis(this: object, value: number): number { return value; }\n" +
                 "function invalid(public value: number): number { return 1; }\n")),
+        new DifferentialCase(
+            "array-literal-return",
+            StrictConfig,
+            MainFile(
+                "function f(): number { return [1]; }\n")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -698,12 +703,6 @@ internal static class Program
                 "conditional-return-type",
                 "function f(): string extends string ? string : number { return \"x\"; }",
                 "KindConditionalType",
-                null
-            ),
-            (
-                "array-literal-expression",
-                "function f(): number { return [1]; }",
-                "did-you-mean-to-call/construct signature elaboration",
                 null
             ),
             (

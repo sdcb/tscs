@@ -40,6 +40,7 @@ internal static class Program
         new(
             "did-you-mean-construct",
             "declare const C: new () => number;\nlet result: number = C;"),
+        new("object-literal-to-primitive", "let value: string = { nested: 1 };\n"),
         new("excess-object-property", "let point: { x: number } = { x: 1, y: 2 };"),
         new("excess-object-property-typo", "let point: { value: number } = { vlaue: 1 };"),
         new("missing-object-property", "let point: { x: number } = {};"),
@@ -315,10 +316,9 @@ internal static class Program
         var diagnostics = new List<Diagnostic>();
         if (!assignable)
         {
-            _ = checker.CheckTypeRelatedToAndOptionallyElaborateForRelation(
+            _ = checker.CheckTypeAssignableToAndOptionallyElaborate(
                 source,
                 target,
-                checker.AssignableRelation,
                 declaration,
                 initializer,
                 headMessage: null,
@@ -417,6 +417,10 @@ internal static class Program
         Type freshBigIntOne = checker.GetFreshTypeOfLiteralType(bigintOne);
         Type uniqueSymbolA = checker.NewUniqueESSymbolType(null, "symbolA");
         Type uniqueSymbolB = checker.NewUniqueESSymbolType(null, "symbolB");
+        Type enumStringLiteral = checker.NewLiteralType(
+            TypeFlags.StringLiteral | TypeFlags.EnumLiteral,
+            "enum",
+            null);
 
         Type unionStringNumber = checker.GetUnionType([checker.StringType!, checker.NumberType!]);
         Type unionStringLiteralNumber = checker.GetUnionType([stringHello, numberOne]);
@@ -513,6 +517,7 @@ internal static class Program
             ("regularFalse", checker.RegularFalseType!),
             ("uniqueSymbolA", uniqueSymbolA),
             ("uniqueSymbolB", uniqueSymbolB),
+            ("enumStringLiteral", enumStringLiteral),
             ("unionStringNumber", unionStringNumber),
             ("unionStringLiteralNumber", unionStringLiteralNumber),
             ("unionLiteralAOrB", unionLiteralAOrB),
@@ -1311,10 +1316,6 @@ internal static class Program
             [secondSignature],
             null,
             null);
-        Type enumLiteral = checker.NewLiteralType(
-            TypeFlags.StringLiteral | TypeFlags.EnumLiteral,
-            "enum",
-            null);
         Type typeParameter = checker.NewTypeParameter(null);
         Type template = checker.NewTemplateLiteralType([string.Empty, string.Empty], [checker.StringType!]);
         Type objectIntersection = checker.NewIntersectionType(ObjectFlags.None, [checker.StringType!, objectWithA]);
@@ -1345,7 +1346,6 @@ internal static class Program
         ExpectUnsupported("variadic tuple", () => checker.IsTypeAssignableToRelation(variadicTupleTarget, checker.NeverType!));
         ExpectUnsupported("signature identity", () => checker.IsTypeIdenticalTo(objectWithASignature, objectWithBSignature));
         ExpectUnsupported("object union", () => checker.IsTypeAssignableToRelation(freshObject, objectUnion));
-        ExpectUnsupported("enum identity", () => checker.IsTypeRelatedTo(enumLiteral, enumLiteral, checker.IdentityRelation));
         ExpectUnsupported("type parameter", () => checker.IsTypeRelatedTo(typeParameter, checker.StringType!, checker.AssignableRelation));
         ExpectUnsupported("template literal", () => checker.IsTypeIdenticalTo(template, template));
     }

@@ -44,5 +44,6 @@ primitive-to-object targets, structured members, wrapper objects, signatures,
 generics, mapped types, and JSX. Type aliases and symbol printing, enum
 formatting, context-sensitive symbol display, and instantiable-type formatting
 constraints are also outside this slice. Nested relation elaboration is reported
-at the outer relation boundary until `Checker/Relations` exposes its reporting
-state.
+through the production delegation to `Checker/Relations`; object, array/tuple,
+did-you-mean, excess/missing property, and related-diagnostic behavior is
+compared against the real Go Program by `CheckRelationsVerifier`.

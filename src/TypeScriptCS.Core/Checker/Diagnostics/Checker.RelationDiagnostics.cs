@@ -236,118 +236,31 @@ internal partial class Checker
         Node? errorNode,
         Node? expr,
         Message? headMessage,
-        List<Diagnostic>? diagnosticOutput)
-    {
-        if (IsTypeRelatedTo(source, target, relation))
-        {
-            return true;
-        }
+        List<Diagnostic>? diagnosticOutput) =>
+        CheckTypeRelatedToAndOptionallyElaborateForRelation(
+            source,
+            target,
+            relation,
+            errorNode,
+            expr,
+            headMessage,
+            diagnosticOutput);
 
-        if (errorNode is not null &&
-            !ElaborateError(expr, source, target, relation, headMessage, diagnosticOutput))
-        {
-            return CheckTypeRelatedToEx(
-                source,
-                target,
-                relation,
-                errorNode,
-                headMessage,
-                diagnosticOutput);
-        }
-
-        return false;
-    }
-
-    /// <summary>Ports the supported expression elaboration branches; structured elaborators remain explicit gaps.</summary>
+    /// <summary>Delegates to the relation-owned upstream expression elaboration pipeline.</summary>
     internal bool ElaborateError(
         Node? node,
         Type source,
         Type target,
         Relation relation,
         Message? headMessage,
-        List<Diagnostic>? diagnosticOutput)
-    {
-        if (node is null || IsOrHasGenericConditional(target))
-        {
-            return false;
-        }
-
-        if (CompilerOptions?.NoCheck == Tristate.TSTrue)
-        {
-            return false;
-        }
-
-        if ((source.Flags() & (TypeFlags.Object | TypeFlags.Instantiable)) != 0)
-        {
-            throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic(
-                "did-you-mean-to-call/construct signature elaboration");
-        }
-
-        switch (node.Kind)
-        {
-            case Kind.AsExpression:
-                if (!IsConstAssertion(node))
-                {
-                    return false;
-                }
-
-                return ElaborateError(
-                    NodeAccessors.Expression(node),
-                    source,
-                    target,
-                    relation,
-                    headMessage,
-                    diagnosticOutput);
-
-            case Kind.JsxExpression:
-            case Kind.ParenthesizedExpression:
-                return ElaborateError(
-                    NodeAccessors.Expression(node),
-                    source,
-                    target,
-                    relation,
-                    headMessage,
-                    diagnosticOutput);
-
-            case Kind.BinaryExpression:
-            {
-                BinaryExpression binary = NodeCasts.AsBinaryExpression(node);
-                Kind @operator = binary.OperatorToken?.Kind ?? Kind.Unknown;
-                if (@operator is Kind.EqualsToken or Kind.CommaToken)
-                {
-                    return ElaborateError(
-                        binary.Right,
-                        source,
-                        target,
-                        relation,
-                        headMessage,
-                        diagnosticOutput);
-                }
-
-                return false;
-            }
-
-            case Kind.ObjectLiteralExpression:
-                if ((target.Flags() & (TypeFlags.Primitive | TypeFlags.Never)) != 0)
-                {
-                    return false;
-                }
-
-                throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("object literal elaboration");
-
-            case Kind.ArrayLiteralExpression:
-                throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("array literal elaboration");
-
-            case Kind.ArrowFunction:
-                throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("arrow function elaboration");
-
-            case Kind.JsxAttributes:
-                throw RelationDiagnosticReporter.UnsupportedRelationDiagnostic("JSX attribute elaboration");
-
-            default:
-                return false;
-        }
-    }
+        List<Diagnostic>? diagnosticOutput) =>
+        ElaborateErrorForRelation(
+            node,
+            source,
+            target,
+            relation,
+            headMessage,
+            diagnosticOutput);
 
     /// <summary>Returns whether a type itself is, or contains, a generic conditional type.</summary>
     internal bool IsOrHasGenericConditional(Type type)

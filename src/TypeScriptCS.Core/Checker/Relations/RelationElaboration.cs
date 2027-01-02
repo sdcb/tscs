@@ -181,6 +181,17 @@ internal partial class Checker
         Message? headMessage,
         List<Diagnostic>? diagnosticOutput)
     {
+        // Primitive apparent types cannot contribute call/construct signatures in the
+        // no-lib slice, and resolving them would require initialized wrapper globals.
+        if ((source.Flags() &
+             (TypeFlags.Object |
+              TypeFlags.Union |
+              TypeFlags.Intersection |
+              TypeFlags.Instantiable)) == 0)
+        {
+            return false;
+        }
+
         Signature[] signatures = GetSignaturesOfType(source, kind) ?? [];
         bool suggested = false;
         for (int index = 0; index < signatures.Length; index++)
@@ -834,6 +845,7 @@ internal partial class Checker
         Diagnostic? diagnostic;
         if (CanDisplayRelationErrorTypes(source, target))
         {
+            ReportPrimitiveWrapperErrorIfNeededForElaboration(reporter, source, target);
             reporter.ReportRelationError(headMessage, source, target);
             diagnostic = CreateDiagnosticChainFromErrorChain(
                 reporter.ErrorChain,
@@ -846,15 +858,38 @@ internal partial class Checker
                 (ReferenceEquals(relation, ComparableRelation)
                     ? DiagnosticMessages.Type0IsNotComparableToType1
                     : DiagnosticMessages.Type0IsNotAssignableToType1);
-            diagnostic = CreateDiagnosticForNode(
-                errorNode,
+            ReportPrimitiveWrapperErrorIfNeededForElaboration(reporter, source, target);
+
+            reporter.ReportError(
                 message,
                 GetTypeNameForElaborationError(source),
                 GetTypeNameForElaborationError(target));
+            diagnostic = CreateDiagnosticChainFromErrorChain(
+                reporter.ErrorChain,
+                reporter.ErrorNode,
+                reporter.RelatedInfo?.ToArray());
         }
 
         ReportDiagnostic(diagnostic, diagnosticOutput);
         return false;
+    }
+
+    /// <summary>Ports the wrapper-object guidance performed by upstream reportErrorResults before its outer message.</summary>
+    private void ReportPrimitiveWrapperErrorIfNeededForElaboration(
+        RelationDiagnosticReporter reporter,
+        Type source,
+        Type target)
+    {
+        if ((ReferenceEquals(source, GlobalStringType) && ReferenceEquals(target, StringType)) ||
+            (ReferenceEquals(source, GlobalNumberType) && ReferenceEquals(target, NumberType)) ||
+            (ReferenceEquals(source, GlobalBooleanType) && ReferenceEquals(target, BooleanType)) ||
+            (ReferenceEquals(source, GlobalESSymbolType) && ReferenceEquals(target, ESSymbolType)))
+        {
+            reporter.ReportError(
+                DiagnosticMessages.X0IsAPrimitiveBut1IsAWrapperObjectPreferUsing0WhenPossible,
+                GetTypeNameForElaborationError(target),
+                GetTypeNameForElaborationError(source));
+        }
     }
 
     /// <summary>
@@ -1117,7 +1152,80 @@ internal partial class Checker
                 return text;
             }
 
+            if (TryFormatObjectLiteralTypeForElaboration(type, depth: 0, out text))
+            {
+                return text;
+            }
+
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Formats the basic property members of an object-literal type for relation
+    /// errors when the shared type display cannot represent property-assignment
+    /// declarations. Complex members and index signatures remain explicit gaps.
+    /// </summary>
+    private bool TryFormatObjectLiteralTypeForElaboration(Type type, int depth, out string text)
+    {
+        text = string.Empty;
+        if (depth > 16 ||
+            (type.Flags() & TypeFlags.Object) == 0 ||
+            (type.ObjectFlags() & ObjectFlags.ObjectLiteral) == 0)
+        {
+            return false;
+        }
+
+        Symbol[] properties = GetPropertiesOfType(type) ?? [];
+        if (properties.Length == 0)
+        {
+            text = "{}";
+            return true;
+        }
+
+        var members = new List<string>(properties.Length);
+        for (int index = 0; index < properties.Length; index++)
+        {
+            Symbol property = properties[index];
+            if ((property.Flags() & SymbolFlags.Property) == 0 ||
+                !TryFormatTypeForElaboration(
+                    GetTypeOfSymbol(property),
+                    depth + 1,
+                    out string propertyType))
+            {
+                return false;
+            }
+
+            string readonlyPrefix = IsReadonlySymbolForRelation(property)
+                ? "readonly "
+                : string.Empty;
+            string optional = (property.Flags() & SymbolFlags.Optional) != 0
+                ? "?"
+                : string.Empty;
+            members.Add(
+                readonlyPrefix +
+                SymbolToString(property) +
+                optional +
+                ": " +
+                propertyType +
+                ";");
+        }
+
+        text = "{ " + string.Join(" ", members) + " }";
+        return true;
+    }
+
+    private bool TryFormatTypeForElaboration(Type type, int depth, out string text)
+    {
+        try
+        {
+            text = TypeToString(type);
+            return true;
+        }
+        catch (NotSupportedException)
+        {
+            return TryFormatObjectLiteralTypeForElaboration(type, depth, out text) ||
+                   TryFormatSimpleSignatureTypeForElaboration(type, out text);
         }
     }
 

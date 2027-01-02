@@ -14,6 +14,10 @@ Generic function declarations, constraints, rest parameters, untyped-parameter
 TS7006/TS7019 diagnostics, default-parameter inference, and body-inferred
 return types are also compared with Go.
 
+An array literal returned from a numeric function is compared with the real Go
+Program diagnostic, including its wrapper-object message chain, rather than
+remaining an unsupported boundary.
+
 The original array-return sample runs as a positive Go differential case, and
 a second fixture binds a minimal global `Array<T>` declaration before resolving
 a declared `string[]` return annotation. That fixture verifies that

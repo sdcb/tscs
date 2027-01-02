@@ -31,7 +31,7 @@ Unsupported branches fail explicitly with `NotSupportedException`, including
 signature comparison when both sides declare matching signature kinds,
 class/interface/mapped/reverse-mapped objects, variadic generic tuples, computed
 property key literals, object unions in excess-property selection, object
-intersections, enums, and instantiable types.
+intersections, and instantiable types.
 
 The same verifier also checks relation-error elaboration against diagnostics from
 a real in-memory Go `compiler.Program` over identical strict, no-lib TypeScript
@@ -43,9 +43,10 @@ information, and fallback tuple/missing-property diagnostics. The production
 entry points live in `Checker/Relations/RelationElaboration.cs` as
 `ElaborateErrorForRelation` and
 `CheckTypeRelatedToAndOptionallyElaborateForRelation`; the verifier invokes that
-combined relation slice directly while the older
-`Checker/Diagnostics/Checker.RelationDiagnostics.cs` facade remains the final
-wiring boundary.
+combined relation slice through the production
+`Checker/Diagnostics/Checker.RelationDiagnostics.cs` facade and compares every
+result with the Go Program. The relation matrix also covers simple enum-literal
+relations after the enum relation implementation became available.
 
 The minimal C# and Go checkers have no lib object types, so both configure a
 property-free sentinel for absent global wrapper/object types and treat tuple

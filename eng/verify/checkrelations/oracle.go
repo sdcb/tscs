@@ -104,6 +104,7 @@ func checkerRelationsScene(c *Checker) []checkerRelationSceneEntry {
 	freshBigIntOne := c.getFreshTypeOfLiteralType(bigintOne)
 	uniqueSymbolA := c.newUniqueESSymbolType(nil, "symbolA")
 	uniqueSymbolB := c.newUniqueESSymbolType(nil, "symbolB")
+	enumStringLiteral := c.newLiteralType(TypeFlagsStringLiteral|TypeFlagsEnumLiteral, "enum", nil)
 
 	unionStringNumber := c.getUnionType([]*Type{c.stringType, c.numberType})
 	unionStringLiteralNumber := c.getUnionType([]*Type{stringHello, numberOne})
@@ -175,6 +176,7 @@ func checkerRelationsScene(c *Checker) []checkerRelationSceneEntry {
 		{"regularFalse", c.regularFalseType},
 		{"uniqueSymbolA", uniqueSymbolA},
 		{"uniqueSymbolB", uniqueSymbolB},
+		{"enumStringLiteral", enumStringLiteral},
 		{"unionStringNumber", unionStringNumber},
 		{"unionStringLiteralNumber", unionStringLiteralNumber},
 		{"unionLiteralAOrB", unionLiteralAOrB},
