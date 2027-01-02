@@ -5,8 +5,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported structural object and tuple property relations
 // for TypeScriptCS, including optionality, readonly strict-subtype ordering,
-// recursive property types, and index-signature relations. Signature comparison
-// branches fail explicitly.
+// recursive property types, and index-signature relations. Signature comparison lives in
+// Relater.Signatures.cs.
 
 using System;
 using System.Collections.Generic;
@@ -433,52 +433,6 @@ internal sealed partial class Relater
         }
 
         return result;
-    }
-
-    private Ternary SignaturesRelatedTo(
-        Type source,
-        Type target,
-        SignatureKind kind,
-        bool reportErrors,
-        IntersectionState intersectionState)
-    {
-        _ = reportErrors;
-        _ = intersectionState;
-        Checker.PrepareTupleMembersForRelation(source);
-        Checker.PrepareTupleMembersForRelation(target);
-        Signature[] sourceSignatures = Checker.GetSignaturesOfType(source, kind) ?? [];
-        Signature[] targetSignatures = Checker.GetSignaturesOfType(target, kind) ?? [];
-        if (ReferenceEquals(Relation, Checker.IdentityRelation))
-        {
-            if (sourceSignatures.Length != targetSignatures.Length)
-            {
-                return Ternary.False;
-            }
-
-            if (sourceSignatures.Length == 0)
-            {
-                return Ternary.True;
-            }
-
-            throw Unsupported(source, target, "identical signature comparison");
-        }
-
-        if (sourceSignatures.Length == 0 && targetSignatures.Length == 0)
-        {
-            return Ternary.True;
-        }
-
-        if (targetSignatures.Length == 0)
-        {
-            return Ternary.True;
-        }
-
-        if (sourceSignatures.Length == 0)
-        {
-            return Ternary.False;
-        }
-
-        throw Unsupported(source, target, "related signature comparison");
     }
 
     private Ternary IndexSignaturesRelatedTo(
