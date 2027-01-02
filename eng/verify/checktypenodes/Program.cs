@@ -29,6 +29,7 @@ internal static class Program
         FunctionParameter,
         NestedFunctionReturn,
         ContainerMemberType,
+        VariableType,
     }
 
     private readonly record struct Fixture(
@@ -53,7 +54,8 @@ internal static class Program
                 $"PASS checker type nodes: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover real ParseSourceFile spans, primitives, literals, " +
                 "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
-                "tuple targets/references, and locally bound type parameters; " +
+                "tuple targets/references, type literals, call/construct signatures, index signatures, " +
+                "bound aliases, and locally bound type parameters; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
                 $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed.");
             return 0;
@@ -158,6 +160,23 @@ internal static class Program
         new("typeparam.interfaceProperty", "interface I<T> { x: T; }", NodeSelector.ContainerMemberType, Bind: true),
         new("typeparam.classMethodReturn", "class C<T> { m(): T { return null as any; } }", NodeSelector.ContainerMemberType, Bind: true),
         new("typeparam.variadicTuple", "function f<T>(x: T): [...T] { return [x]; }", NodeSelector.FunctionReturn, Bind: true),
+        new("typeliteral.empty", "let x: {};", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.properties", "let x: { a: string; b?: number };", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.readonly", "let x: { readonly a: string; readonly b?: number };", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.callable", "let x: { (a: string, b?: number): boolean; new (n: number): object; [key: string]: string | number; a: string; b?: number };", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.multiCall", "let x: { (a: string): number; (a: number): string };", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.indexes", "let x: { readonly [key: string]: number; [index: number]: string };", NodeSelector.VariableType, Bind: true),
+        new("typeliteral.nested", "let x: { nested: { value: string } };", NodeSelector.VariableType, Bind: true),
+        new("functiontype.simple", "let f: (a: string, b?: number) => boolean;", NodeSelector.VariableType, Bind: true),
+        new("functiontype.generic", "let f: <T>(a: T) => T;", NodeSelector.VariableType, Bind: true),
+        new("functiontype.outerTypeParameter", "function f<T>(x: (a: T) => T): void {}", NodeSelector.FunctionParameter, Bind: true),
+        new("functiontype.thisParameter", "let f: (this: { x: string }, a: number) => void;", NodeSelector.VariableType, Bind: true),
+        new("constructortype.simple", "let C: new (a: string, b?: number) => object;", NodeSelector.VariableType, Bind: true),
+        new("constructortype.abstract", "let C: abstract new () => object;", NodeSelector.VariableType, Bind: true),
+        new("alias.typeliteral", "type T = { a: string; b?: number };", NodeSelector.Root, Bind: true),
+        new("alias.emptyTypeliteral", "type T = {};", NodeSelector.Root, Bind: true),
+        new("alias.functiontype", "type F = (a: string) => number;", NodeSelector.Root, Bind: true),
+        new("alias.genericTypeliteral", "type Box<T> = { value: T; readonly tag?: string };", NodeSelector.Root, Bind: true),
     ];
 
     private static readonly (string Key, string Source, NodeSelector Selector)[] DeclaredTypeParameterFixtures =
@@ -247,6 +266,9 @@ internal static class Program
                     EmitTuple(prefix, tuple);
                     break;
                 }
+                case TypeKind.Object:
+                    EmitObject(prefix, type, checker);
+                    break;
             }
         }
 
@@ -255,11 +277,14 @@ internal static class Program
             Emit(prefix + ".null", symbol is null);
             if (symbol is not null)
             {
-                Emit(prefix + ".name", symbol.Name());
+                Emit(prefix + ".name", NormalizeSymbolName(symbol));
                 Emit(prefix + ".flags", (uint)symbol.Flags());
                 Emit(prefix + ".checkFlags", (uint)symbol.CheckFlags());
             }
         }
+
+        string NormalizeSymbolName(Symbol symbol) =>
+            symbol.Name().Replace(AstApi.InternalSymbolNamePrefix, "<internal>", StringComparison.Ordinal);
 
         void EmitReference(string prefix, TypeReference reference)
         {
@@ -349,6 +374,236 @@ internal static class Program
             }
         }
 
+        void EmitTypeSummary(string prefix, CheckerType type)
+        {
+            Emit(prefix + ".id", (uint)type.Id());
+            Emit(prefix + ".flags", (uint)type.Flags());
+            Emit(prefix + ".objectFlags", (uint)type.ObjectFlags());
+            Emit(prefix + ".kind", (byte)type.Kind());
+            switch (type.Kind())
+            {
+                case TypeKind.Intrinsic:
+                    Emit(prefix + ".name", type.AsIntrinsicType().IntrinsicName());
+                    break;
+                case TypeKind.Literal:
+                    Emit(prefix + ".value", type.AsLiteralType().ToString());
+                    break;
+                case TypeKind.Union:
+                case TypeKind.Intersection:
+                {
+                    Emit(prefix + ".aliasNull", type.Alias() is null);
+                    CheckerType[] constituents = type.Types() ?? [];
+                    Emit(prefix + ".length", constituents.Length);
+                    for (int index = 0; index < constituents.Length; index++)
+                    {
+                        Emit(prefix + $".{index}.id", (uint)constituents[index].Id());
+                        Emit(prefix + $".{index}.flags", (uint)constituents[index].Flags());
+                    }
+
+                    break;
+                }
+                case TypeKind.TypeParameter:
+                    EmitSymbol(prefix + ".symbol", type.Symbol());
+                    Emit(prefix + ".thisType", type.AsTypeParameter().IsThisTypeData);
+                    break;
+                case TypeKind.TypeReference:
+                {
+                    TypeReference reference = type.AsTypeReference()!;
+                    Emit(prefix + ".target.null", reference.TargetData is null);
+                    if (reference.TargetData is not null)
+                    {
+                        Emit(prefix + ".target.id", (uint)reference.TargetData.Id());
+                        Emit(prefix + ".target.kind", (byte)reference.TargetData.Kind());
+                    }
+
+                    CheckerType[] arguments = reference.ResolvedTypeArguments ?? [];
+                    Emit(prefix + ".typeArguments.length", arguments.Length);
+                    for (int index = 0; index < arguments.Length; index++)
+                    {
+                        Emit(prefix + $".typeArguments.{index}.id", (uint)arguments[index].Id());
+                        Emit(prefix + $".typeArguments.{index}.flags", (uint)arguments[index].Flags());
+                    }
+
+                    break;
+                }
+                case TypeKind.Tuple:
+                {
+                    TupleType tuple = type.AsTupleType();
+                    Emit(prefix + ".tuple.minLength", tuple.MinLength);
+                    Emit(prefix + ".tuple.fixedLength", tuple.FixedLength());
+                    Emit(prefix + ".tuple.combinedFlags", (uint)tuple.CombinedFlags);
+                    Emit(prefix + ".tuple.readonly", tuple.IsReadonly());
+                    break;
+                }
+                case TypeKind.Object:
+                {
+                    ObjectType objectType = type.AsObjectType()!;
+                    EmitSymbol(prefix + ".object.symbol", objectType.SymbolValue);
+                    Emit(prefix + ".object.alias.null", objectType.AliasValue is null);
+                    break;
+                }
+            }
+        }
+
+        void EmitSignature(string prefix, Signature signature, Checker checker)
+        {
+            Emit(prefix + ".id", (uint)signature.Id());
+            Emit(prefix + ".flags", (uint)signature.Flags());
+            Emit(prefix + ".hasRestParameter", signature.HasRestParameter());
+            Emit(prefix + ".minArgumentCount", signature.MinArgumentCount());
+            Node? declaration = signature.Declaration();
+            Emit(prefix + ".declaration.null", declaration is null);
+            if (declaration is not null)
+            {
+                Emit(prefix + ".declaration.kind", (short)declaration.Kind);
+                Emit(prefix + ".declaration.pos", declaration.Pos());
+                Emit(prefix + ".declaration.end", declaration.End());
+            }
+
+            CheckerType[] typeParameters = signature.TypeParameters() ?? [];
+            Emit(prefix + ".typeParameters.length", typeParameters.Length);
+            for (int index = 0; index < typeParameters.Length; index++)
+            {
+                string parameterPrefix = prefix + $".typeParameters.{index}";
+                Emit(parameterPrefix + ".id", (uint)typeParameters[index].Id());
+                Emit(parameterPrefix + ".flags", (uint)typeParameters[index].Flags());
+                EmitSymbol(parameterPrefix + ".symbol", typeParameters[index].SymbolValue);
+            }
+
+            Symbol? thisParameter = signature.ThisParameter();
+            EmitSymbol(prefix + ".thisParameter", thisParameter);
+            if (thisParameter is not null)
+            {
+                EmitTypeSummary(prefix + ".thisParameter.type", checker.GetTypeOfSymbol(thisParameter));
+            }
+
+            Symbol[] parameters = signature.Parameters() ?? [];
+            Emit(prefix + ".parameters.length", parameters.Length);
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                string parameterPrefix = prefix + $".parameters.{index}";
+                Symbol parameter = parameters[index];
+                EmitSymbol(parameterPrefix, parameter);
+                EmitTypeSummary(parameterPrefix + ".type", checker.GetTypeOfSymbol(parameter));
+            }
+
+            Emit(prefix + ".resolvedReturnType.null", signature.ResolvedReturnType is null);
+            if (signature.ResolvedReturnType is not null)
+            {
+                EmitTypeSummary(prefix + ".resolvedReturnType", signature.ResolvedReturnType);
+            }
+
+            Node? returnTypeNode = declaration is not null ? NodeAccessors.Type(declaration) : null;
+            Emit(prefix + ".returnTypeNode.null", returnTypeNode is null);
+            if (returnTypeNode is not null)
+            {
+                EmitTypeSummary(
+                    prefix + ".returnTypeNode.type",
+                    checker.GetTypeFromTypeNode(returnTypeNode));
+            }
+        }
+
+        void EmitIndexInfo(string prefix, IndexInfo indexInfo, Checker checker)
+        {
+            _ = checker;
+            Emit(prefix + ".keyType.null", indexInfo.KeyTypeData is null);
+            if (indexInfo.KeyTypeData is not null)
+            {
+                EmitTypeSummary(prefix + ".keyType", indexInfo.KeyTypeData);
+            }
+
+            Emit(prefix + ".valueType.null", indexInfo.ValueTypeData is null);
+            if (indexInfo.ValueTypeData is not null)
+            {
+                EmitTypeSummary(prefix + ".valueType", indexInfo.ValueTypeData);
+            }
+
+            Emit(prefix + ".readonly", indexInfo.IsReadonlyData);
+            Node? declaration = indexInfo.DeclarationData;
+            Emit(prefix + ".declaration.null", declaration is null);
+            if (declaration is not null)
+            {
+                Emit(prefix + ".declaration.kind", (short)declaration.Kind);
+                Emit(prefix + ".declaration.pos", declaration.Pos());
+                Emit(prefix + ".declaration.end", declaration.End());
+            }
+        }
+
+        void EmitObject(string prefix, CheckerType type, Checker checker)
+        {
+            ObjectType data = type.AsObjectType()!;
+            Emit(prefix + ".object.symbol.null", data.SymbolValue is null);
+            if (data.SymbolValue is not null)
+            {
+                Emit(prefix + ".object.symbol.name", NormalizeSymbolName(data.SymbolValue));
+                Emit(prefix + ".object.symbol.flags", (uint)data.SymbolValue.Flags());
+                Emit(prefix + ".object.symbol.checkFlags", (uint)data.SymbolValue.CheckFlags());
+            }
+
+            TypeAlias? alias = data.AliasValue;
+            Emit(prefix + ".object.alias.null", alias is null);
+            if (alias is not null)
+            {
+                Symbol? aliasSymbol = alias.Symbol();
+                EmitSymbol(prefix + ".object.alias.symbol", aliasSymbol);
+                CheckerType[] aliasArguments = alias.TypeArguments() ?? [];
+                Emit(prefix + ".object.alias.typeArguments.length", aliasArguments.Length);
+                for (int index = 0; index < aliasArguments.Length; index++)
+                {
+                    Emit(prefix + $".object.alias.typeArguments.{index}.id", (uint)aliasArguments[index].Id());
+                    Emit(prefix + $".object.alias.typeArguments.{index}.flags", (uint)aliasArguments[index].Flags());
+                }
+            }
+
+            Emit(prefix + ".object.resolvedBefore", (type.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+            uint typeCountBefore = checker.TypeCount;
+            uint signatureCountBefore = checker.SignatureCount;
+            Symbol[] properties = checker.GetPropertiesOfType(type) ?? [];
+            Signature[] callSignatures = checker.GetSignaturesOfType(type, SignatureKind.Call) ?? [];
+            Signature[] constructSignatures = checker.GetSignaturesOfType(type, SignatureKind.Construct) ?? [];
+            IndexInfo[] indexInfos = checker.GetIndexInfosOfType(type) ?? [];
+            Emit(prefix + ".object.resolvedAfter", (type.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+            Emit(prefix + ".object.typeCountDelta", checker.TypeCount - typeCountBefore);
+            Emit(prefix + ".object.signatureCountDelta", checker.SignatureCount - signatureCountBefore);
+
+            Emit(prefix + ".object.properties.length", properties.Length);
+            for (int index = 0; index < properties.Length; index++)
+            {
+                string propertyPrefix = prefix + $".object.properties.{index}";
+                Symbol property = properties[index];
+                EmitSymbol(propertyPrefix, property);
+                Node? declaration = property.ValueDeclaration();
+                Emit(propertyPrefix + ".declaration.null", declaration is null);
+                if (declaration is not null)
+                {
+                    Emit(propertyPrefix + ".declaration.kind", (short)declaration.Kind);
+                    Emit(propertyPrefix + ".declaration.pos", declaration.Pos());
+                    Emit(propertyPrefix + ".declaration.end", declaration.End());
+                    Emit(propertyPrefix + ".declaration.optional", NodeAccessors.QuestionToken(declaration) is not null);
+                }
+
+                EmitTypeSummary(propertyPrefix + ".type", checker.GetTypeOfSymbol(property));
+            }
+
+            Emit(prefix + ".object.callSignatures.length", callSignatures.Length);
+            for (int index = 0; index < callSignatures.Length; index++)
+            {
+                EmitSignature(prefix + $".object.callSignatures.{index}", callSignatures[index], checker);
+            }
+
+            Emit(prefix + ".object.constructSignatures.length", constructSignatures.Length);
+            for (int index = 0; index < constructSignatures.Length; index++)
+            {
+                EmitSignature(prefix + $".object.constructSignatures.{index}", constructSignatures[index], checker);
+            }
+
+            Emit(prefix + ".object.indexInfos.length", indexInfos.Length);
+            for (int index = 0; index < indexInfos.Length; index++)
+            {
+                EmitIndexInfo(prefix + $".object.indexInfos.{index}", indexInfos[index], checker);
+            }
+        }
+
         foreach (Fixture fixture in Fixtures())
         {
             SourceFile file = fixture.Bind ? ParseAndBindSource(fixture.Source) : ParseSource(fixture.Source);
@@ -366,6 +621,7 @@ internal static class Program
                     ExactOptionalPropertyTypes = false,
                 };
                 checker.InitializePrimitiveTypes();
+                checker.EnsureEmptyTypeLiteralType();
                 Emit(prefix + ".baseCount", checker.TypeCount);
 
                 CheckerType first = checker.GetTypeFromTypeNode(typeNode);
@@ -394,6 +650,7 @@ internal static class Program
                     ExactOptionalPropertyTypes = false,
                 };
                 checker.InitializePrimitiveTypes();
+                checker.EnsureEmptyTypeLiteralType();
                 Emit(prefix + ".baseCount", checker.TypeCount);
                 CheckerType first = checker.GetDeclaredTypeOfTypeParameter(symbol);
                 Emit(prefix + ".count", checker.TypeCount);
@@ -421,6 +678,7 @@ internal static class Program
                     ExactOptionalPropertyTypes = false,
                 };
                 checker.InitializePrimitiveTypes();
+                checker.EnsureEmptyTypeLiteralType();
                 CheckerType first = checker.GetTypeFromTypeNode(firstNode);
                 int firstCount = (int)checker.TypeCount;
                 CheckerType second = checker.GetTypeFromTypeNode(secondNode);
@@ -502,6 +760,9 @@ internal static class Program
                     : NodeCasts.AsClassDeclaration(statement).Members)?.Nodes?[0]
                 ?? throw new InvalidOperationException("Container fixture has no first member."))
                 ?? throw new InvalidOperationException("Container member has no type."),
+            NodeSelector.VariableType => NodeAccessors.Type(
+                FindFirstNode(file, Kind.VariableDeclaration))
+                ?? throw new InvalidOperationException("Variable fixture has no type annotation."),
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
     }
@@ -512,7 +773,6 @@ internal static class Program
         [
             ("type T = string[];", "ArrayType"),
             ("type T = [...string[]];", "ArrayType"),
-            ("type T = { x: string };", "TypeLiteral"),
             ("type T = `a${string}`;", "TemplateLiteralType"),
             ("type T = keyof string;", "KeyOfKeyword"),
         ];
@@ -539,7 +799,7 @@ internal static class Program
 
         (string Source, NodeSelector Selector, string ExpectedToken)[] boundCases =
         [
-            ("type T = [string];", NodeSelector.Root, "type-alias"),
+            ("type T = [string];", NodeSelector.Root, "Deferred tuple/array TypeReference"),
         ];
         foreach ((string source, NodeSelector selector, string expectedToken) in boundCases)
         {

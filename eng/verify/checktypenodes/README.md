@@ -25,6 +25,17 @@ strict and loose null checking retain literal value and allocation-order checks.
 Tuple construction and normalization are reused from the production
 `Checker/Types/TupleTypes.cs` slice, including variadic tuple elements.
 
+Object and signature coverage includes empty, property, readonly, callable,
+multi-call, indexed, nested, and alias-hosted type literals; generic, nested,
+`this`-parameter, concrete, and abstract function/constructor type nodes; and
+type aliases whose RHS carries alias metadata. Bound observations include
+object symbols and aliases, member-resolution deltas, ordered properties with
+optionality and resolved types, call and construct signatures with parameters,
+type parameters, spans, and return annotations, and index signatures with key,
+value, readonly state, and UTF-8 spans. Member, signature, and index-signature
+resolution reuses the production `Checker/ObjectTypes` and `Checker/Signatures`
+implementations.
+
 The bound fixtures now exercise the same shared `GetTypeFromTypeNode` ->
 `GetTypeFromTypeReference` path used by `Checker/Symbols`. Additional local
 checks cover a missing named reference and its deduplicated `2304` diagnostic,
@@ -32,19 +43,20 @@ a non-generic type-parameter reference and its `2315` diagnostic, and an
 interface reference resolved through initialized global symbols with cached
 type identity.
 
-The Go oracle initializes the real name resolver from the standalone checker
-state for bound type-parameter fixtures. Tuple fixtures remain parse-only so
-the C# and Go checkers execute the same eager path; the standalone oracle has no
+The Go oracle initializes the real name resolver and symbol comparator from the
+standalone checker state for bound fixtures and shares the empty type-literal
+singleton setup with the C# verifier. Tuple fixtures remain parse-only so the
+C# and Go checkers execute the same eager path; the standalone oracle has no
 program globals or standard library. No replacement standard-library `Array` or
 `ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
 explicitly until the real global array targets are initialized by the checker
-program slice. Deferred bound-alias metadata, qualified names, type literals,
-template literal types, and `keyof` also fail explicitly with
-`NotSupportedException`. Nested named references in
-composite nodes such as unions now reach the same shared TypeReference path.
-Structured
-variadic normalization cases owned by `TupleTypes` retain that slice's explicit
-failures.
+program slice. Deferred bound-alias `TypeReference` creation, template literal
+types, and `keyof` also fail explicitly with `NotSupportedException`. Nested
+named references in composite nodes such as unions now reach the same shared
+TypeReference path. Structured variadic normalization cases owned by
+`TupleTypes` retain that slice's explicit failures. Lazy signature return-type
+resolution and function-valued property symbol types remain owned by the
+`Signatures` and `Symbols` slices.
 
 Build and run from the repository root:
 

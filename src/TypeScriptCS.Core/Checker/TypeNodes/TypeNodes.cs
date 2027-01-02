@@ -9,6 +9,7 @@
 // supported types. Expression checking and unsupported type-node families fail
 // explicitly instead of fabricating types; arrays, tuples, named type references,
 // and type queries use the shared Checker/TypeNodes and Checker/Symbols paths.
+// Type literals and function/constructor types are defined in ObjectSignatureTypeNodes.
 
 using System;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ internal partial class Checker
     /// Resolves a real parsed type node to its checker type for the supported
     /// primitive, literal, union, intersection, parenthesized, operator,
     /// optional, nullable, predicate, array/tuple, and local type-parameter
-    /// reference families.
+    /// reference, type-literal, function-type, and constructor-type families.
     /// </summary>
     internal Type GetTypeFromTypeNode(Node node)
     {
@@ -99,6 +100,10 @@ internal partial class Checker
                 return GetTypeFromTypeReference(node);
             case Kind.TypeQuery:
                 return GetTypeFromTypeQueryNode(node);
+            case Kind.FunctionType:
+            case Kind.ConstructorType:
+            case Kind.TypeLiteral:
+                return GetTypeFromTypeLiteralOrFunctionOrConstructorTypeNode(node);
             case Kind.ArrayType:
             case Kind.TupleType:
                 return GetTypeFromArrayOrTupleTypeNode(node);
@@ -344,8 +349,17 @@ internal partial class Checker
         ]);
     }
 
-    /// <summary>Returns the upstream type alias metadata for parser-only type aliases.</summary>
+    /// <summary>Returns the upstream type alias metadata for a directly aliased type node.</summary>
     private TypeAlias? GetAliasForTypeNode(Node node)
+    {
+        Symbol? symbol = GetAliasSymbolForTypeNode(node);
+        return symbol is null
+            ? null
+            : new TypeAlias(symbol, GetTypeArgumentsForAliasSymbol(symbol));
+    }
+
+    /// <summary>Finds the declaration symbol when the node is directly hosted by a type alias.</summary>
+    private static Symbol? GetAliasSymbolForTypeNode(Node node)
     {
         Node? host = node.Parent;
         while (host is not null &&
@@ -356,18 +370,14 @@ internal partial class Checker
             host = host.Parent;
         }
 
-        if (host?.Kind is Kind.TypeAliasDeclaration or Kind.JSTypeAliasDeclaration)
-        {
-            Symbol? symbol = NodeCasts.AsTypeAliasDeclaration(host).Symbol;
-            if (symbol is not null)
-            {
-                throw new NotSupportedException(
-                    "Bound type-alias metadata and deferred TypeReference creation are outside the Checker/TypeNodes slice.");
-            }
-        }
-
-        return null;
+        return host?.Kind is Kind.TypeAliasDeclaration or Kind.JSTypeAliasDeclaration
+            ? GetSymbolOfDeclaration(host)
+            : null;
     }
+
+    /// <summary>Returns alias type arguments from the declaration's local type parameters.</summary>
+    private Type[]? GetTypeArgumentsForAliasSymbol(Symbol? symbol) =>
+        symbol is not null ? GetLocalTypeParametersOfClassOrInterfaceOrTypeAlias(symbol) : null;
 
     /// <summary>Applies the conditional-type flow constraints upstream adds to true branches.</summary>
     private Type GetConditionalFlowTypeOfType(Type type, Node? node)
