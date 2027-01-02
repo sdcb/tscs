@@ -116,15 +116,16 @@ files are still attempted; the independent
 
 | Branch | Method | Source line | Vue | Hono | Total | Share of all 281 files |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 105 | 53 | 158 | 56.2% |
-| `checkJSDocComments is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:195` | 6 | 95 | 101 | 35.9% |
-| `checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.` | `CheckGrammarModifiersForSlice` | `Checker.SourceChecking.cs:398` | 2 | 4 | 6 | 2.1% |
-| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 4 | 0 | 4 | 1.4% |
-| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 3 | 1 | 4 | 1.4% |
-| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 2 | 0 | 2 | 0.7% |
-| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 1 | 1 | 2 | 0.7% |
-| `noImplicitAny control-flow auto typing is outside the Checker/Declarations slice.` | `GetTypeForUnannotatedVariableDeclaration` | `Checker.Declarations.cs:387` | 1 | 1 | 2 | 0.7% |
-| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:232` | 0 | 1 | 1 | 0.4% |
+| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 105 | 53 | 158 | 56.2% |
+| `checkJSDocComments is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:196` | 6 | 95 | 101 | 35.9% |
+| `checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.` | `CheckGrammarModifiersForSlice` | `Checker.SourceChecking.cs:399` | 2 | 4 | 6 | 2.1% |
+| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 4 | 0 | 4 | 1.4% |
+| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 3 | 1 | 4 | 1.4% |
+| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 2 | 0 | 2 | 0.7% |
+| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 1 | 1 | 2 | 0.7% |
+| `Expression kind 'RegularExpressionLiteral' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:177` | 1 | 0 | 1 | 0.4% |
+| `Expression kind 'ArrowFunction' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:177` | 0 | 1 | 1 | 0.4% |
+| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 0 | 1 | 1 | 0.4% |
 | `type node 'KindTypeReference' is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:283` | 0 | 1 | 1 | 0.4% |
 
 The first files demonstrate the corpus-specific ordering: Vue starts with
@@ -132,14 +133,21 @@ The first files demonstrate the corpus-specific ordering: Vue starts with
 `KindFunctionDeclaration`; Hono starts with
 `<ROOT>/src/utils/http-status.ts` and reaches `checkJSDocComments`.
 
+The two files that previously stopped at `noImplicitAny` declaration inference
+now pass ordinary initialized-local checking: Vue's
+`packages/shared/src/escapeHtml.ts` reaches the regular-expression literal
+expression boundary, and Hono's `src/middleware/etag/digest.ts` reaches the
+arrow-function expression boundary.
+
 The highest-impact next blockers by masked file count are:
 
 1. `KindImportDeclaration` source checking (158 files, 56.2%);
 2. JSDoc comment checking (101 files, 35.9%);
 3. variable-statement modifier grammar (6 files, 2.1%);
 4. enum declarations and export declarations (4 files each);
-5. type aliases, function declarations, unannotated control-flow typing,
-   interface declarations, and type-reference annotations.
+5. function declarations and type aliases (2 files each), followed by
+   regular-expression literals, arrow functions, interface declarations, and
+   type-reference annotations (1 file each).
 
 Import and JSDoc branches alone mask 259 of 281 non-declaration files (92.2%),
 so removing them will expose the next layer of blockers in most files rather

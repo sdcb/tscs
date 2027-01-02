@@ -18,7 +18,8 @@ and TS1156 diagnostics, including the integrated Go
 declarations used directly as `if` statement bodies. Observations include
 message identity, arguments, UTF-8 byte positions,
 ordering, repeated checks, and multiple files. Unannotated declarations also
-compare inferred type display, flags, object flags, and kind. C#-only checks
+compare inferred type display, flags, object flags, and kind, including strict
+`noImplicitAny` ordinary initialized locals. C#-only checks
 cover explicit failure boundaries, repeated failure consistency, and the
 failure-sink-to-diagnostics bridge. `Checker.GetSuggestionDiagnostics` enters
 the same source-checking path with upstream unused-check behavior; its current

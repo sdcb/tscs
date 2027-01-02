@@ -95,6 +95,20 @@ internal static class Program
         }
         """;
 
+    private const string NoImplicitAnyConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": true,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -357,6 +371,19 @@ internal static class Program
                     "if (true) let x: number = 1;\n" +
                     "if (false) const y: string = \"ok\";\n",
             }),
+        new DifferentialCase(
+            "no-implicit-any-inference",
+            NoImplicitAnyConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let inferred = 1;\n" +
+                    "let text = \"hello\";\n" +
+                    "const fixed = \"a\";\n" +
+                    "let flag = true;\n" +
+                    "const template = `v${1}`;\n" +
+                    "let conditional = true ? \"a\" : \"b\";\n",
+            }),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -400,23 +427,6 @@ internal static class Program
                     "noLib": true,
                     "noUnusedLocals": true,
                     "strict": true,
-                    "target": "es2022"
-                  },
-                  "files": ["src/main.ts"]
-                }
-                """,
-                false
-            ),
-            (
-                "no-implicit-any-inference",
-                "let inferred = 1;",
-                "noImplicitAny control-flow auto typing",
-                """
-                {
-                  "compilerOptions": {
-                    "noLib": true,
-                    "strict": true,
-                    "noImplicitAny": true,
                     "target": "es2022"
                   },
                   "files": ["src/main.ts"]

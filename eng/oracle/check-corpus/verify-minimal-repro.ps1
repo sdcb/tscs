@@ -77,7 +77,7 @@ if ([int]$report.schemaVersion -ne 1 -or
     $corpus.failure.stage -cne 'sourceDiagnosticEntry' -or
     $corpus.failure.classification -cne 'unsupported_source_check' -or
     $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice' -or
-    [int]$corpus.failure.line -ne 398 -or
+    [int]$corpus.failure.line -ne 399 -or
     $corpus.failure.branch -cne 'checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.') {
     throw 'Minimal reproduction did not produce the expected classified failure.'
 }
