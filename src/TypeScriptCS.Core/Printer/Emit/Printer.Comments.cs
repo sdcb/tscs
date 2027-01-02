@@ -850,6 +850,34 @@ internal sealed partial class Printer
         return !_commentsDisabled && node.Kind != Kind.SourceFile;
     }
 
+    private bool HasCommentsAtPosition(int pos)
+    {
+        if (_currentSourceFile is null)
+        {
+            return false;
+        }
+
+        foreach (CommentRange comment in ScannerClass.GetTrailingCommentRanges(
+                     _emitContext.Factory,
+                     _currentSourceFile.Text,
+                     pos + 1))
+        {
+            _ = comment;
+            return true;
+        }
+
+        foreach (CommentRange comment in ScannerClass.GetLeadingCommentRanges(
+                     _emitContext.Factory,
+                     _currentSourceFile.Text,
+                     pos + 1))
+        {
+            _ = comment;
+            return true;
+        }
+
+        return false;
+    }
+
     private bool ShouldWriteComment(CommentRange comment)
     {
         return !Options.OnlyPrintJSDocStyle ||

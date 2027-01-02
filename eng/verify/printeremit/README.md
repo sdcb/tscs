@@ -40,13 +40,20 @@ originals. `PrintHandlers.MapSourcePosition` is verified for same-source
 shifts, generated-only mappings (`ok=false`), mapped original sources, and
 alternating original/mapped source registration.
 
+JSX coverage includes elements, self-closing elements, fragments, generic tag
+names, property and namespaced tag names, string/expression/element attribute
+values, spread attributes, raw JSX text and entities, comments inside empty or
+multiline expressions, preserved source newlines, CRLF/Unicode output, direct
+JSX node dispatch, and JSX source maps. Attribute values and raw text are
+compared byte for byte with the Go printer.
+
 This is direct syntax printing. The printer preserves TypeScript syntax from
 the supplied AST; it does not perform type erasure, downlevel transforms, or
 other emit-stage lowering.
 
 Unsupported nodes fail explicitly rather than falling back to approximate
-output. Remaining gaps are JSX, JSDoc comment AST emission, generated
-name/helper substitution, and transformation-only nodes. Printer source-map
+output. Remaining gaps are JSDoc comment AST emission, generated name/helper
+substitution, and transformation-only nodes. Printer source-map
 name emission remains TODO upstream. JSDoc type wrappers are printed when
 reached as type nodes. The fixtures use `ScriptKind.TS` because the current
 TypeScriptCS parser slice rejects the `ScriptKind.JS` CommonJS

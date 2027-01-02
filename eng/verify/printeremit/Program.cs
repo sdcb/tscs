@@ -126,6 +126,29 @@ internal static class Program
                 commands.Add($"direct {(int)kind} {ordinal.ToString(CultureInfo.InvariantCulture)} {WireHex(source)}");
             }
 
+            (Kind Kind, int Ordinal, string Source)[] directJsxScenarios =
+            [
+                (Kind.JsxElement, 0, "<a>hello {name}</a>"),
+                (Kind.JsxSelfClosingElement, 0, "<Component a={1} {...props} />"),
+                (Kind.JsxFragment, 0, "<>hello {name}</>"),
+                (Kind.JsxOpeningElement, 0, "<a b={c}>x</a>"),
+                (Kind.JsxClosingElement, 0, "<a>x</a>"),
+                (Kind.JsxOpeningFragment, 0, "<>x</>"),
+                (Kind.JsxClosingFragment, 0, "<>x</>"),
+                (Kind.JsxText, 0, "<a>hello world</a>"),
+                (Kind.JsxAttributes, 0, "<a b={c} {...d} />"),
+                (Kind.JsxAttribute, 0, "<a b={c} />"),
+                (Kind.JsxSpreadAttribute, 0, "<a {...props} />"),
+                (Kind.JsxExpression, 0, "<a>{value}</a>"),
+                (Kind.JsxNamespacedName, 0, "<svg:path xml:lang=\"en\" />"),
+            ];
+            List<string> expectedDirectJsxHex = new(directJsxScenarios.Length);
+            foreach ((Kind kind, int ordinal, string source) in directJsxScenarios)
+            {
+                expectedDirectJsxHex.Add(OutputHex(EmitDirectJsxNodeWithTypeScriptCS(kind, ordinal, source)));
+                commands.Add($"directjsx {(int)kind} {ordinal.ToString(CultureInfo.InvariantCulture)} {WireHex(source)}");
+            }
+
             List<(Kind Kind, bool Leading, bool Trailing, string Text, string Keyword)> noAsiScenarios =
             [
                 (Kind.MultiLineCommentTrivia, false, false, " comment ", "return"),
@@ -288,6 +311,18 @@ internal static class Program
                 "/*! license */\n\nvar x = 1; // tail\n",
                 RemoveComments: true,
                 InlineSources: true));
+            sourceMapCases.Add(new SourceMapCase(
+                "<div>\n  {/* comment */}\n  {value}\n</div>\n",
+                ScriptKind: ScriptKind.TSX,
+                RemoveComments: false,
+                InlineSources: true));
+            sourceMapCases.Add(new SourceMapCase(
+                "<Component a={x} {...props} />",
+                ScriptKind: ScriptKind.TSX,
+                RemoveComments: false));
+            sourceMapCases.Add(new SourceMapCase(
+                "<div>text &amp; more</div>",
+                ScriptKind: ScriptKind.TSX));
             List<string> expectedSourceMaps = new(sourceMapCases.Count);
             foreach (SourceMapCase sourceMapCase in sourceMapCases)
             {
@@ -317,7 +352,8 @@ internal static class Program
 
             string[] oracleHex = RunOracle(repositoryRoot, temporaryDirectory, commands);
             int totalComparisons = expectedHex.Count + handlerSources.Length + contextScenarios.Length +
-                                   directScenarios.Length + noAsiScenarios.Count + 2 + tripleSlashCases.Length +
+                                   directScenarios.Length + directJsxScenarios.Length + noAsiScenarios.Count +
+                                   2 + tripleSlashCases.Length +
                                    noAsiChainSources.Length + 1 + uniqueNames.Length + sourceMapCases.Count +
                                    sourceMapContextCases.Length;
             if (oracleHex.Length != totalComparisons)
@@ -389,7 +425,22 @@ internal static class Program
                 }
             }
 
-            int auxiliaryIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length + directScenarios.Length;
+            int directJsxIndex = expectedHex.Count + handlerSources.Length + contextScenarios.Length + directScenarios.Length;
+            for (int index = 0; index < expectedDirectJsxHex.Count; index++)
+            {
+                string actual = oracleHex[directJsxIndex + index].Trim().ToLowerInvariant();
+                if (!string.Equals(expectedDirectJsxHex[index], actual, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Direct JSX node mismatch for {directJsxScenarios[index].Kind}:\n" +
+                        $"  C# bytes: {expectedDirectJsxHex[index]}\n" +
+                        $"  Go bytes: {actual}\n" +
+                        $"  C# text:  {EscapeForDisplay(EmitDirectJsxNodeWithTypeScriptCS(directJsxScenarios[index].Kind, directJsxScenarios[index].Ordinal, directJsxScenarios[index].Source))}\n" +
+                        $"  Go text:  {EscapeForDisplay(DecodeOracleHex(actual))}");
+                }
+            }
+
+            int auxiliaryIndex = directJsxIndex + directJsxScenarios.Length;
             for (int index = 0; index < expectedNoAsiHex.Count; index++)
             {
                 string actual = oracleHex[auxiliaryIndex + index].Trim().ToLowerInvariant();
@@ -495,7 +546,7 @@ internal static class Program
                 $"({expectedHex.Sum(hex => hex.Length / 2)} emitted bytes) and " +
                 $"{handlerSources.Length} PrintHandlers lifecycle differentials and " +
                 $"{contextScenarios.Length + uniqueNames.Length} EmitContext differentials, " +
-                $"{directScenarios.Length} direct-node differentials, " +
+                $"{directScenarios.Length} direct-node differentials, {directJsxScenarios.Length} direct-JSX differentials, " +
                 $"{noAsiScenarios.Count} synthetic-comment differentials, " +
                 $"{noAsiChainSources.Length} synthetic-comment chain differentials, " +
                 $"{tripleSlashCases.Length} triple-slash differentials, 2 comment-range differentials, " +
@@ -919,6 +970,23 @@ internal static class Program
         return printer.Emit(nodes[ordinal], sourceFile);
     }
 
+    private static string EmitDirectJsxNodeWithTypeScriptCS(Kind kind, int ordinal, string source)
+    {
+        SourceFile sourceFile = ParseSource(source, ScriptKind.TSX, "/main.tsx");
+        List<Node> nodes = [];
+        CollectNodes(sourceFile, kind, nodes);
+        if (ordinal < 0 || ordinal >= nodes.Count)
+        {
+            throw new InvalidOperationException($"Direct JSX node ordinal {ordinal} is out of range for {kind}.");
+        }
+
+        Printer printer = new(
+            new PrinterOptions { NewLine = NewLineKind.LF },
+            new PrintHandlers(),
+            emitContext: null);
+        return printer.Emit(nodes[ordinal], sourceFile);
+    }
+
     private static string EmitNoAsiWithTypeScriptCS(
         Kind kind,
         bool hasLeadingNewLine,
@@ -1101,7 +1169,84 @@ internal static class Program
         AddModuleCases(cases);
         AddTypeCases(cases);
         AddDeclarationCases(cases);
+        AddJsxCases(cases);
         return cases;
+    }
+
+    private static void AddJsxCases(List<EmitCase> cases)
+    {
+        string[] sources =
+        [
+            "<a></a>",
+            "<this></this>",
+            "<a:b></a:b>",
+            "<a.b></a.b>",
+            "<a<b>></a>",
+            "<a b></a>",
+            "<a>b</a>",
+            "<a>{b}</a>",
+            "<a><b></b></a>",
+            "<a><b /></a>",
+            "<a><></></a>",
+            "<a>\n    {/* missing */}\n    {\n        // foo\n    }\n</a>",
+            "<a />",
+            "<this />",
+            "<a:b />",
+            "<a.b />",
+            "<a<b> />",
+            "<a b/>",
+            "<></>",
+            "<>b</>",
+            "<>{b}</>",
+            "<><b></b></>",
+            "<><b /></>",
+            "<><></></>",
+            "<a b/>",
+            "<a b:c/>",
+            "<a b=\"c\"/>",
+            "<a b='c'/>",
+            "<a b={c}/>",
+            "<a b=<c></c>/>",
+            "<a b=<c />/>",
+            "<a b=<></>/>",
+            "<a {...b}/>",
+            "const view = (\n    <div\n        id=\"root\"\n        className={'box'}\n        data-x={`value-${name}`}\n        {...props}\n    >\n        text &amp; more\n        {/* comment */}\n        {items.map(item => <Item key={item.id} {...item} />)}\n    </div>\n);\n",
+            "<div>\n  line one\n\n  line two\n</div>",
+            "<a title=\"a &amp; &quot; b\" single='c' unicode=\"café 😀\" />",
+            "<a>{/* comment */}</a>",
+            "<a>{ // line comment\n}</a>",
+            "<a>{/* multi\nline */}</a>",
+            "<a>{}</a>",
+            "<a>{...children}</a>",
+            "<svg:path xml:lang=\"en\" />",
+            "<Component<string> value={x} />",
+            "<a.b.c<T> />",
+            "<a>   </a>",
+            "<a>\n</a>",
+            "<>hello {name}!</>",
+            "<Comp value={x as string satisfies Foo} />",
+            "<div>\n    {/* one */}\n\n    {/* two */}\n    text\n</div>",
+            "<a title=\"line1\nline2\" data=\"a { b } c\" slash=\"\\n\\t\" />",
+            "<a title=\"&lt;&gt;&amp;&quot;&apos;\" />",
+            "<Component prop={/* lead */ value /* trail */} other={`x${y}`} />",
+            "<Component {...before} a={1} {...after} />",
+            "<a>\r\n  café 😀 &nbsp;\r\n</a>",
+            "<a b={<Comp {...props}>text</Comp>} />",
+            "<a>{/*! pinned */}</a>",
+        ];
+        foreach (string source in sources)
+        {
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, NewLine: NewLineKind.CRLF));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, RemoveComments: false));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, RemoveComments: false, NewLine: NewLineKind.CRLF));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, RemoveComments: false, PreserveSourceNewlines: true));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, RemoveComments: false, OnlyPrintJSDocStyle: true));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, OmitTrailingSemicolon: true));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, Target: ScriptTarget.ES2021));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, NeverAsciiEscape: true));
+            cases.Add(new EmitCase(source, ScriptKind: ScriptKind.TSX, PreserveSourceNewlines: true));
+        }
     }
 
     private static void AddModuleCases(List<EmitCase> cases)

@@ -523,6 +523,36 @@ internal sealed partial class Printer
             case Kind.NotEmittedTypeElement:
                 EmitNotEmittedTypeElement((NotEmittedTypeElement)node);
                 break;
+            case Kind.JsxText:
+                EmitJsxText((JsxText)node);
+                break;
+            case Kind.JsxOpeningElement:
+                EmitJsxOpeningElement((JsxOpeningElement)node);
+                break;
+            case Kind.JsxOpeningFragment:
+                EmitJsxOpeningFragment((JsxOpeningFragment)node);
+                break;
+            case Kind.JsxClosingElement:
+                EmitJsxClosingElement((JsxClosingElement)node);
+                break;
+            case Kind.JsxClosingFragment:
+                EmitJsxClosingFragment((JsxClosingFragment)node);
+                break;
+            case Kind.JsxAttribute:
+                EmitJsxAttribute((JsxAttribute)node);
+                break;
+            case Kind.JsxAttributes:
+                EmitJsxAttributes((JsxAttributes)node);
+                break;
+            case Kind.JsxSpreadAttribute:
+                EmitJsxSpreadAttribute((JsxSpreadAttribute)node);
+                break;
+            case Kind.JsxExpression:
+                EmitJsxExpression((JsxExpression)node);
+                break;
+            case Kind.JsxNamespacedName:
+                EmitJsxNamespacedName((JsxNamespacedName)node);
+                break;
             case Kind.SourceFile:
                 EmitSourceFileNode((SourceFile)node);
                 break;

@@ -945,9 +945,14 @@ internal sealed partial class Printer
                 EmitNonNullExpression((NonNullExpression)node);
                 break;
             case Kind.JsxElement:
+                EmitJsxElement((JsxElement)node);
+                break;
             case Kind.JsxSelfClosingElement:
+                EmitJsxSelfClosingElement((JsxSelfClosingElement)node);
+                break;
             case Kind.JsxFragment:
-                throw UnsupportedNode("expression kind", node);
+                EmitJsxFragment((JsxFragment)node);
+                break;
             case Kind.SyntheticExpression:
                 throw new InvalidOperationException("SyntheticExpression should never be printed.");
             case Kind.SyntaxList:

@@ -340,6 +340,22 @@ func main() {
 			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
 			emitted := printer.Emit(nodes[ordinal].AsNode(), sourceFile)
 			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
+		case "directjsx":
+			sourceBytes, err := hex.DecodeString(fields[3])
+			if err != nil {
+				panic(err)
+			}
+			sourceFile := parseSourceNamed(string(sourceBytes), int(core.ScriptKindTSX), "/main.tsx")
+			var nodes []*ast.Node
+			collectKind(sourceFile.AsNode(), ast.Kind(parseInt(fields[1])), &nodes)
+			ordinal := parseInt(fields[2])
+			if ordinal < 0 || ordinal >= len(nodes) {
+				panic("directjsx node ordinal out of range")
+			}
+			options := upprinter.PrinterOptions{NewLine: core.NewLineKindLF}
+			printer := upprinter.NewPrinter(options, upprinter.PrintHandlers{}, nil)
+			emitted := printer.Emit(nodes[ordinal].AsNode(), sourceFile)
+			fmt.Fprintln(out, hex.EncodeToString([]byte(emitted)))
 		case "noasi":
 			emitContext := upprinter.NewEmitContext()
 			operand := emitContext.Factory.NewIdentifier("x")
