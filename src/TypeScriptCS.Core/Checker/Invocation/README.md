@@ -14,3 +14,8 @@ TS2554 fixed-arity errors, TS2555 rest-arity errors, overload failure chains,
 and related missing-argument information. Generic inference, explicit type
 arguments, spread arguments, optional calls, and complete non-callable-target
 diagnostics remain explicit unsupported boundaries.
+
+Untyped and error call targets follow the upstream `resolveUntypedCall` and
+`resolveErrorCall` paths: arguments are checked in order, unresolved identifiers
+retain their real TS2304 diagnostics, and repeated calls reuse the shared any or
+unknown signature identity.

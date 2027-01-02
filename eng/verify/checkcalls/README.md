@@ -7,7 +7,7 @@ with parsed and bound TypeScript declarations and call expressions.
 
 The Go oracle is overlaid only into a temporary build of the read-only upstream
 checker package from `.reference/TypeScript/tsc/internal`. The transcript
-compares 259 observations covering signature collection from a callable object
+compares 273 observations covering signature collection from a callable object
 type, candidate ordering across symbols and literal-specialized signatures,
 type-argument-free overload selection, optional/rest/void/trailing-comma and
 incomplete-call arity, subtype and assignable applicability, fixed-tuple rest
@@ -16,11 +16,13 @@ overload-failure signatures, call-chain signature caching, and unknown
 signature results. Receiver applicability also covers an unresolved receiver
 identifier resolving through `CheckIdentifier` to the unknown/error `any` type
 and matching the Go upstream applicability result.
+Untyped and error call targets are tested positively through resolve-call entry
+points, including real TS2304 diagnostics, argument traversal, cached any and
+unknown signature identity, and candidate output counts.
 
-Nine unsupported paths are also checked to fail explicitly: spread arguments,
-generic candidates, explicit type arguments, optional calls, unresolved callee
-identifiers, untyped call targets, failed diagnostic-reporting resolution,
-construct signatures, and `new` expressions.
+Seven unsupported paths are also checked to fail explicitly: spread arguments,
+generic candidates, explicit type arguments, optional calls, failed
+diagnostic-reporting resolution, construct signatures, and `new` expressions.
 
 Run from the repository root:
 

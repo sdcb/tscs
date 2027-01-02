@@ -6,18 +6,21 @@
 // getCandidateForOverloadFailure, pickLongestCandidateSignature,
 // getLongestCandidateIndex, createUnionOfSignaturesForOverloadFailure,
 // createCombinedSymbolFromTypes, createCombinedSymbolForOverloadFailure,
-// createSymbolWithType, checkNodeDeferred, and resolveCallExpression).
+// createSymbolWithType, checkNodeDeferred, resolveCallExpression, and the
+// untyped/error call target boundary).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports ordinary non-generic call candidate collection,
 // candidate ordering, arity filtering, subtype/assignable overload selection,
-// failure-candidate selection, and deferred-node recording to C#. Generic inference,
-// explicit type arguments, spread expansion, diagnostics, and non-call call-like forms
-// fail explicitly until their owning slices are available.
+// failure-candidate selection, deferred-node recording, and error/any target
+// delegation to C#. Generic inference, explicit type arguments, spread expansion,
+// non-call call-like forms, and complete non-callable target diagnostics fail
+// explicitly until their owning slices are available.
 
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Collections;
+using TypeScriptCS.Diagnostics;
 using AstTools = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
@@ -92,10 +95,19 @@ internal partial class Checker
         CheckMode checkMode)
     {
         _ = RequireOrdinaryCallNode(node);
+        if (IsErrorType(functionType))
+        {
+            return ResolveErrorCall(node);
+        }
+
         if ((functionType.Flags() & TypeFlags.Any) != 0)
         {
-            throw new NotSupportedException(
-                "Untyped and error call targets require resolveUntypedCall, resolveErrorCall, and diagnostics outside Checker/Calls.");
+            if (NodeAccessors.TypeArguments(node) is not null)
+            {
+                _ = Error(node, DiagnosticMessages.UntypedFunctionCallsMayNotAcceptTypeArguments);
+            }
+
+            return ResolveUntypedCall(node);
         }
 
         if ((functionType.Flags() & TypeFlags.Object) == 0)

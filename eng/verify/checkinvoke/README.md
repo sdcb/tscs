@@ -12,13 +12,14 @@ check a selected call expression twice, resolve and read back its cached
 signature, populate the signature-help candidate list, and emit the resulting
 type, signature fields, and full diagnostic chain. Cases cover fixed declarations and callable variable symbols, matching
 and mismatching primitive, literal, union, `any`, and `unknown` arguments,
-UTF-8 byte offsets, nested call return values, fixed/optional/fixed-tuple-rest
-arity, overload selection and failure chains, explicit `this`, and
-void/union/literal return types.
+unresolved error calls with real TS2304 diagnostics, `any`-typed untyped calls
+and argument traversal, UTF-8 byte offsets, nested call return values,
+fixed/optional/fixed-tuple-rest arity, overload selection and failure chains,
+explicit `this`, and void/union/literal return types.
 
 Explicit boundary checks confirm that generic candidates, explicit type
 arguments, spread arguments, non-callable targets, nullable callees, optional
-calls, unresolved callees, and array-rest dependencies that require an
+calls, and array-rest dependencies that require an
 uninitialized global `Array` target, plus property-access callees outside the
 expression slice, fail explicitly rather than returning fabricated types or
 diagnostics.

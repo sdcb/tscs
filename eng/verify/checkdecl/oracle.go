@@ -81,6 +81,7 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"initializer.nullToSymbol", "let x: symbol = null;"},
 	{"initializer.nullToObject", "let x: object = null;"},
 	{"initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"},
+	{"initializer.unresolvedCall", "let x: string = make();"},
 	{"infer.let.string", `let x = "hello";`},
 	{"infer.const.string", `const x = "hello";`},
 	{"infer.let.stringEscapes", `let x = "a\n";`},
@@ -311,6 +312,16 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.assignableRelation = &Relation{}
 	c.comparableRelation = &Relation{}
 	c.identityRelation = &Relation{}
+	c.noTypePredicate = &TypePredicate{
+		kind:           TypePredicateKindIdentifier,
+		parameterIndex: 0,
+		parameterName:  "<<unresolved>>",
+		t:              c.anyType,
+	}
+	c.anySignature = c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.anyType, nil, 0)
+	c.unknownSignature = c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.errorType, nil, 0)
+	c.resolvingSignature = c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.anyType, nil, 0)
+	c.silentNeverSignature = c.newSignature(SignatureFlagsNone, nil, nil, nil, nil, c.silentNeverType, nil, 0)
 }
 
 func initializeArrayTargetOracle(c *Checker, target *Type) {

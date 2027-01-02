@@ -124,6 +124,7 @@ internal static class Program
         new("initializer.nullToSymbol", "let x: symbol = null;"),
         new("initializer.nullToObject", "let x: object = null;"),
         new("initializer.unicodeMismatch", "/*中文😀*/ let x: number = \"é\";"),
+        new("initializer.unresolvedCall", "let x: string = make();"),
         new("infer.let.string", "let x = \"hello\";"),
         new("infer.const.string", "const x = \"hello\";"),
         new("infer.let.stringEscapes", "let x = \"a\\n\";"),
@@ -537,7 +538,6 @@ internal static class Program
             ("genericInterfaceArity", "interface Box<T> { value: T; } let x: Box;", "generic interface type-argument diagnostics"),
             ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
             ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),
-            ("callInitializer", "let x: string = make();", "CallExpression"),
             ("varShadow", "var x: number = 1;", "var-declared name shadow checking"),
             ("exportEsModuleMarker", "export let __esModule: number = 1;", "__esModule exported binding-name"),
             ("collisionObject", "let Object: string = \"x\";", "code-generation collision check for 'Object'"),
@@ -867,10 +867,9 @@ internal static class Program
                 tempDirectory,
                 new Dictionary<string, string>
                 {
-                    ["GOTOOLCHAIN"] = "go1.27.4",
+                    ["GOTOOLCHAIN"] = Path.IsPathRooted(goExecutable) ? "local" : "go1.27.4",
                     ["GOWORK"] = "off",
                     ["GOPROXY"] = "off",
-                    ["GOSUMDB"] = "off",
                 });
             return output.Replace("\r\n", "\n", StringComparison.Ordinal)
                 .TrimEnd('\n')

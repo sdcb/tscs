@@ -5,7 +5,9 @@ checker slice against the pinned Go `checkVariableDeclaration` path. It parses
 and binds real source files, checks explicit primitive, literal, union, and
 intersection annotations plus unannotated `let`/`const` inference, literal and
 union widening, template initializers, and strict `noImplicitAny` ordinary
-initializers. Declaration type annotations exercise real interface/alias/local
+initializers. An unresolved call initializer (`make()`) is checked through the
+shared invocation path and compared with the real TS2304 Go diagnostic.
+Declaration type annotations exercise real interface/alias/local
 type-parameter resolution, eager generics and constraints, arrays, tuples,
 simple object and function/constructor types, and `typeof` queries. It compares
 symbol types, symbol/type/expression links, assignability cache state,

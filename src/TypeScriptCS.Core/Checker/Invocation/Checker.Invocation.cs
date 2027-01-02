@@ -1,13 +1,14 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
-// (checkCallExpression, getResolvedSignature, resolveSignature, and the
-// ordinary-call diagnostic branch of resolveCall).
+// (checkCallExpression, getResolvedSignature, resolveSignature, the ordinary-call
+// diagnostic branch of resolveCall, resolveUntypedCall, and resolveErrorCall).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: connects parsed CallExpression nodes to the shared
 // symbol, signature, call-candidate, relation, and diagnostics slices, preserving
-// signature-link caching, fallback selection, return-type identity, and UTF-8
-// diagnostic ranges. Generic inference, spread arguments, optional calls, and
-// complete non-callable-target diagnostics remain explicit boundaries.
+// signature-link caching, fallback selection, any/error call resolution,
+// return-type identity, and UTF-8 diagnostic ranges. Generic inference, spread
+// arguments, optional calls, and complete non-callable-target diagnostics remain
+// explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -19,6 +20,7 @@ namespace TypeScriptCS.Checker;
 internal partial class Checker
 {
     private Signature? _resolvingSignature;
+    private Signature? _anyCallSignature;
 
     /// <summary>Ports upstream <c>checkCallExpression</c> for ordinary calls.</summary>
     internal Type CheckCallExpression(Node node, CheckMode checkMode)
@@ -150,6 +152,49 @@ internal partial class Checker
     private Signature GetResolvingSignature()
     {
         return _resolvingSignature ??= NewSignature(
+            SignatureFlags.None,
+            null,
+            null,
+            null,
+            null,
+            RequireInitializedType(AnyType, nameof(AnyType)),
+            null,
+            0);
+    }
+
+    /// <summary>
+    /// Ports upstream <c>resolveUntypedCall</c> for ordinary calls. Type arguments
+    /// are checked first, followed by every argument in source order, and the
+    /// cached checker-wide any signature is returned.
+    /// </summary>
+    internal Signature ResolveUntypedCall(Node node)
+    {
+        CallExpression call = RequireInvocationCallExpression(node);
+        Node[]? typeArguments = NodeAccessors.TypeArguments(call);
+        if (typeArguments is not null)
+        {
+            CheckSourceElements(typeArguments);
+        }
+
+        Node[] arguments = NodeAccessors.Arguments(call) ?? [];
+        for (int index = 0; index < arguments.Length; index++)
+        {
+            _ = CheckExpression(arguments[index]);
+        }
+
+        return GetAnyCallSignature();
+    }
+
+    /// <summary>Ports upstream <c>resolveErrorCall</c> and returns the cached unknown signature.</summary>
+    internal Signature ResolveErrorCall(Node node)
+    {
+        _ = ResolveUntypedCall(node);
+        return GetUnknownCallSignature();
+    }
+
+    private Signature GetAnyCallSignature()
+    {
+        return _anyCallSignature ??= NewSignature(
             SignatureFlags.None,
             null,
             null,

@@ -100,7 +100,7 @@ internal static class Program
                 "differential observations cover candidate collection, literal-specialization ordering, " +
                 "arity including optional/rest/void/trailing-comma/incomplete calls, subtype and assignable " +
                 "applicability, overload priority, fallback selection, combined overload-failure signatures, " +
-                "receiver checks, and call-chain signature cloning; " +
+                "receiver checks, untyped/error call resolution, and call-chain signature cloning; " +
                 $"{unsupportedBranches.ToString(CultureInfo.InvariantCulture)} unsupported branches failed explicitly.");
             return 0;
         }
@@ -446,6 +446,52 @@ internal static class Program
                 receiverChecker.UnknownSymbol));
         Type receiverType = receiverChecker.GetThisArgumentType(receiverObject);
         Emit("receiver.thisArgumentAny", (receiverType.FlagsValue & TypeFlags.Any) != 0);
+
+        SourceFile untypedFile = ParseAndBind(
+            "declare function f(x: number): string; f(1);");
+        Node untypedCall = FindAll(untypedFile, Kind.CallExpression)[0];
+        Checker untypedChecker = CreateChecker(strictNullChecks: true);
+        var untypedOutput = new List<Signature>();
+        Signature errorResolved = untypedChecker.ResolveCallExpression(
+            untypedCall,
+            untypedOutput,
+            CheckMode.Normal);
+        Emit("untyped.error.flags", (uint)errorResolved.FlagsValue);
+        Emit("untyped.error.returnFlags", TypeFlagsOf(untypedChecker.GetReturnTypeOfSignature(errorResolved)));
+        Emit("untyped.error.outCount", untypedOutput.Count);
+        Diagnostic[] untypedDiagnostics = untypedChecker.Diagnostics.GetDiagnosticsForFile(untypedFile) ?? [];
+        Emit("untyped.error.diagnosticCount", untypedDiagnostics.Length);
+        if (untypedDiagnostics.Length != 0)
+        {
+            Diagnostic diagnostic = untypedDiagnostics[0];
+            Emit("untyped.error.diagnosticCode", diagnostic.Code());
+            Emit("untyped.error.diagnosticPos", diagnostic.Pos());
+            Emit("untyped.error.diagnosticEnd", diagnostic.End());
+            Emit("untyped.error.diagnosticText", diagnostic.ToString());
+        }
+
+        var anyOutput = new List<Signature>();
+        Signature anyResolved = untypedChecker.ResolveCallExpressionFromFunctionType(
+            untypedCall,
+            untypedChecker.AnyType!,
+            anyOutput,
+            CheckMode.Normal);
+        Signature anyResolvedAgain = untypedChecker.ResolveCallExpressionFromFunctionType(
+            untypedCall,
+            untypedChecker.AnyType!,
+            anyOutput,
+            CheckMode.Normal);
+        Emit("untyped.any.flags", (uint)anyResolved.FlagsValue);
+        Emit("untyped.any.returnFlags", TypeFlagsOf(untypedChecker.GetReturnTypeOfSignature(anyResolved)));
+        Emit("untyped.any.outCount", anyOutput.Count);
+        Emit("untyped.any.sameOnRepeat", ReferenceEquals(anyResolved, anyResolvedAgain));
+        Emit("untyped.any.distinctFromError", !ReferenceEquals(anyResolved, errorResolved));
+        Signature explicitError = untypedChecker.ResolveCallExpressionFromFunctionType(
+            untypedCall,
+            untypedChecker.ErrorType!,
+            new List<Signature>(),
+            CheckMode.Normal);
+        Emit("untyped.errorFromType.sameUnknown", ReferenceEquals(explicitError, errorResolved));
         return lines;
     }
 
@@ -547,15 +593,6 @@ internal static class Program
         Signature simpleSignature = simpleChecker.GetSignatureFromDeclaration(
             FindAll(simpleFile, Kind.FunctionDeclaration)[0]);
         Node simpleCall = FindAll(simpleFile, Kind.CallExpression)[0];
-        ExpectNotSupported(() => simpleChecker.ResolveCallExpression(
-            simpleCall,
-            new List<Signature>(),
-            CheckMode.Normal), ref failures);
-        ExpectNotSupported(() => simpleChecker.ResolveCallExpressionFromFunctionType(
-            simpleCall,
-            simpleChecker.AnyType!,
-            new List<Signature>(),
-            CheckMode.Normal), ref failures);
         Signature successfulWithoutOutput = simpleChecker.ResolveCall(
             simpleCall,
             [simpleSignature],
@@ -632,10 +669,10 @@ internal static class Program
                 "Unresolved receiver identifier did not resolve to the error/any type for signature applicability.");
         }
 
-        if (failures != 9)
+        if (failures != 7)
         {
             throw new InvalidDataException(
-                $"Expected 9 explicit unsupported call branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
+                $"Expected 7 explicit unsupported call branches, got {failures.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         return failures;

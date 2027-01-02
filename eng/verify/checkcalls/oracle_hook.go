@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 	"github.com/microsoft/TypeScript/tsc/internal/evaluator"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
@@ -192,7 +193,14 @@ func tscsCallsInitialize() *Checker {
 	c.initializeClosures()
 	c.compareTypesAssignable = c.compareTypesAssignableWorker
 	resolver := c.createNameResolver()
-	resolver.OnFailedToResolveSymbol = nil
+	resolver.OnFailedToResolveSymbol = func(
+		location *ast.Node,
+		name string,
+		_ ast.SymbolFlags,
+		message *diagnostics.Message,
+	) {
+		c.error(location, message, name)
+	}
 	c.resolveName = resolver.Resolve
 	arrayTarget := tscsCallsCreateArrayTarget(c)
 	c.globalArrayType = arrayTarget
@@ -527,5 +535,34 @@ func RunTSCSCallsOracle() []string {
 	)
 	receiverType := receiverChecker.getThisArgumentType(receiverObject)
 	emit("receiver.thisArgumentAny", receiverType != nil && receiverType.flags&TypeFlagsAny != 0)
+
+	untypedFile := tscsCallsParseAndBind("declare function f(x: number): string; f(1);")
+	untypedCall := tscsCallsFindAll(untypedFile.AsNode(), ast.KindCallExpression)[0]
+	untypedChecker := tscsCallsInitialize()
+	var untypedOutput []*Signature
+	errorResolved := untypedChecker.resolveCallExpression(untypedCall, &untypedOutput, CheckModeNormal)
+	emit("untyped.error.flags", uint32(errorResolved.flags))
+	emit("untyped.error.returnFlags", uint32(untypedChecker.getReturnTypeOfSignature(errorResolved).flags))
+	emit("untyped.error.outCount", len(untypedOutput))
+	untypedDiagnostics := untypedChecker.diagnostics.GetDiagnosticsForFile(untypedFile)
+	emit("untyped.error.diagnosticCount", len(untypedDiagnostics))
+	if len(untypedDiagnostics) != 0 {
+		diagnostic := untypedDiagnostics[0]
+		emit("untyped.error.diagnosticCode", int(diagnostic.Code()))
+		emit("untyped.error.diagnosticPos", diagnostic.Pos())
+		emit("untyped.error.diagnosticEnd", diagnostic.End())
+		emit("untyped.error.diagnosticText", diagnostic.String())
+	}
+
+	var anyOutput []*Signature
+	anyResolved := untypedChecker.resolveUntypedCall(untypedCall)
+	anyResolvedAgain := untypedChecker.resolveUntypedCall(untypedCall)
+	emit("untyped.any.flags", uint32(anyResolved.flags))
+	emit("untyped.any.returnFlags", uint32(untypedChecker.getReturnTypeOfSignature(anyResolved).flags))
+	emit("untyped.any.outCount", len(anyOutput))
+	emit("untyped.any.sameOnRepeat", anyResolved == anyResolvedAgain)
+	emit("untyped.any.distinctFromError", anyResolved != errorResolved)
+	explicitError := untypedChecker.resolveErrorCall(untypedCall)
+	emit("untyped.errorFromType.sameUnknown", explicitError == errorResolved)
 	return lines
 }
