@@ -13,6 +13,7 @@ using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using TypeScriptCS.TsPath;
+using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
@@ -37,7 +38,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker type display: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover primitives, literals, unions, intersections, " +
-                "type parameters, arrays, tuples, basic anonymous objects, flags, and UTF-8 truncation; " +
+                "type aliases, named and generic references, type parameters, arrays, tuples, " +
+                "basic anonymous objects, flags, expansion, and UTF-8 truncation; " +
                 $"real parser nodes and synthesized node structure verified; {explicitFailures.ToString(CultureInfo.InvariantCulture)} " +
                 "unsupported families failed explicitly.");
             return 0;
@@ -371,6 +373,291 @@ internal static class Program
         CheckerType parsedUnion = c.GetTypeFromTypeNode(typeNode);
         Emit("parse.union", c.TypeToString(parsedUnion));
 
+        // Type-alias reference display and alias controls.
+        Symbol identifierSymbol = Symbol.NewSymbol();
+        identifierSymbol.SetName("Identifier");
+        identifierSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType identifierUnion = c.GetUnionTypeEx(
+            [c.StringType!, c.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(identifierSymbol),
+            null);
+        Plain("alias.union", identifierUnion);
+        Emit("alias.inTypeAlias", c.TypeToStringEx(
+            identifierUnion,
+            null,
+            baseFlags | TypeFormatFlags.InTypeAlias,
+            null));
+        Emit("alias.withoutOutsideScopeFlag", c.TypeToStringEx(
+            identifierUnion,
+            null,
+            TypeFormatFlags.AllowUniqueESSymbolType,
+            null));
+
+        Symbol intersectionSymbol = Symbol.NewSymbol();
+        intersectionSymbol.SetName("Both");
+        intersectionSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType aliasedIntersection = c.NewIntersectionType(
+            ObjectFlags.None,
+            [c.StringType!, c.NumberType!]);
+        aliasedIntersection.AliasValue = new TypeAlias(intersectionSymbol);
+        Emit("alias.intersection", c.TypeToStringEx(
+            aliasedIntersection,
+            null,
+            baseFlags | TypeFormatFlags.NoTypeReduction,
+            null));
+
+        Symbol pairAliasSymbol = Symbol.NewSymbol();
+        pairAliasSymbol.SetName("Pair");
+        pairAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType pairAliasedUnion = c.GetUnionTypeEx(
+            [c.StringType!, c.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(pairAliasSymbol, [c.StringType!, c.NumberType!]),
+            null);
+        Plain("alias.typeArguments", pairAliasedUnion);
+
+        Symbol flagSymbol = Symbol.NewSymbol();
+        flagSymbol.SetName("Flag");
+        flagSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType flagType = c.NewIntrinsicType(TypeFlags.Boolean, "boolean");
+        flagType.AliasValue = new TypeAlias(flagSymbol);
+        Plain("alias.boolean", flagType);
+
+        Symbol aliasAnySymbol = Symbol.NewSymbol();
+        aliasAnySymbol.SetName("AliasAny");
+        aliasAnySymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType aliasAny = c.NewIntrinsicType(TypeFlags.Any, "any");
+        aliasAny.AliasValue = new TypeAlias(
+            aliasAnySymbol,
+            [c.StringType!, c.NumberType!]);
+        Plain("alias.any", aliasAny);
+
+        Symbol aliasParent = Symbol.NewSymbol();
+        aliasParent.SetName("AliasNamespace");
+        Symbol qualifiedAliasSymbol = Symbol.NewSymbol();
+        qualifiedAliasSymbol.SetName("QualifiedAny");
+        qualifiedAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        qualifiedAliasSymbol.SetParent(aliasParent);
+        CheckerType qualifiedAny = c.NewIntrinsicType(TypeFlags.Any, "any");
+        qualifiedAny.AliasValue = new TypeAlias(qualifiedAliasSymbol);
+        Plain("alias.anyQualifiedParent", qualifiedAny);
+
+        Symbol reservedAliasSymbol = Symbol.NewSymbol();
+        reservedAliasSymbol.SetName(AstApi.InternalSymbolNamePrefix + "type");
+        reservedAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType reservedAlias = c.GetUnionTypeEx(
+            [c.StringType!, c.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(reservedAliasSymbol, [c.StringType!]),
+            null);
+        Plain("alias.reservedName", reservedAlias);
+
+        CheckerType qualifiedAliasMember = c.GetUnionTypeEx(
+            [c.StringType!, c.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(qualifiedAliasSymbol, [c.StringType!]),
+            null);
+        Emit("alias.fullyQualified", c.TypeToStringEx(
+            qualifiedAliasMember,
+            null,
+            baseFlags | TypeFormatFlags.UseFullyQualifiedType,
+            null));
+
+        var verbosityZero = new VerbosityContext();
+        Emit("alias.verbosityLevel0", c.TypeToStringEx(
+            identifierUnion,
+            null,
+            baseFlags,
+            verbosityZero));
+        Emit("alias.verbosityCanIncrease", verbosityZero.CanIncreaseVerbosity);
+        var verbosityOne = new VerbosityContext { Level = 1 };
+        Emit("alias.verbosityLevel1", c.TypeToStringEx(
+            identifierUnion,
+            null,
+            baseFlags,
+            verbosityOne));
+
+        Symbol arrayAliasSymbol = Symbol.NewSymbol();
+        arrayAliasSymbol.SetName("Array");
+        arrayAliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        c.GlobalArrayType!.SymbolValue = arrayAliasSymbol;
+        CheckerType arrayAliasedUnion = c.GetUnionTypeEx(
+            [c.NumberType!, c.StringType!],
+            UnionReduction.Literal,
+            new TypeAlias(arrayAliasSymbol, [c.StringType!]),
+            null);
+        Plain("alias.arraySpecial", arrayAliasedUnion);
+        Emit("alias.arraySpecialGenericFlag", c.TypeToStringEx(
+            arrayAliasedUnion,
+            null,
+            baseFlags | TypeFormatFlags.WriteArrayAsGenericType,
+            null));
+
+        // Named and generic type references.
+        Symbol rectangleSymbol = Symbol.NewSymbol();
+        rectangleSymbol.SetName("Rectangle");
+        rectangleSymbol.SetFlags(SymbolFlags.Interface);
+        CheckerType rectangleTarget = MakeInterfaceTarget(c, rectangleSymbol);
+        Plain("reference.declaredInterface", rectangleTarget);
+        Plain("reference.named", c.CreateTypeReference(rectangleTarget, null));
+
+        Symbol apiSymbol = Symbol.NewSymbol();
+        apiSymbol.SetName("Api");
+        Symbol boxSymbol = Symbol.NewSymbol();
+        boxSymbol.SetName("Box");
+        boxSymbol.SetFlags(SymbolFlags.Interface);
+        boxSymbol.SetParent(apiSymbol);
+        CheckerType boxTarget = MakeInterfaceTarget(c, boxSymbol, "T");
+        Plain("reference.declaredGenericInterface", boxTarget);
+        CheckerType boxString = c.CreateTypeReference(boxTarget, [c.StringType!]);
+        Plain("reference.generic", boxString);
+        Emit("reference.fullyQualified", c.TypeToStringEx(
+            boxString,
+            null,
+            baseFlags | TypeFormatFlags.UseFullyQualifiedType,
+            null));
+        CheckerType boxNumber = c.CreateTypeReference(boxTarget, [c.NumberType!]);
+        Plain("reference.nested", c.CreateTypeReference(boxTarget, [boxNumber]));
+        Plain("reference.unionArgument", c.CreateTypeReference(
+            boxTarget,
+            [c.GetUnionType([c.StringType!, c.NumberType!])]));
+
+        Symbol mapSymbol = Symbol.NewSymbol();
+        mapSymbol.SetName("MapLike");
+        mapSymbol.SetFlags(SymbolFlags.Interface);
+        CheckerType mapTarget = MakeInterfaceTarget(c, mapSymbol, "K", "V");
+        CheckerType mapReference = c.CreateTypeReference(
+            mapTarget,
+            [c.StringType!, arrayString]);
+        Plain("reference.multipleArguments", mapReference);
+
+        CheckerType aliasedGenericArgument = c.GetUnionTypeEx(
+            [c.StringType!, c.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(pairAliasSymbol, [c.StringType!, boxString]),
+            null);
+        Plain("alias.genericArgument", aliasedGenericArgument);
+
+        Symbol northParent = Symbol.NewSymbol();
+        northParent.SetName("North");
+        Symbol northBoxSymbol = Symbol.NewSymbol();
+        northBoxSymbol.SetName("Box");
+        northBoxSymbol.SetFlags(SymbolFlags.Interface);
+        northBoxSymbol.SetParent(northParent);
+        CheckerType northBox = c.CreateTypeReference(
+            MakeInterfaceTarget(c, northBoxSymbol, "T"),
+            [c.StringType!]);
+        Symbol southParent = Symbol.NewSymbol();
+        southParent.SetName("South");
+        Symbol southBoxSymbol = Symbol.NewSymbol();
+        southBoxSymbol.SetName("Box");
+        southBoxSymbol.SetFlags(SymbolFlags.Interface);
+        southBoxSymbol.SetParent(southParent);
+        CheckerType southBox = c.CreateTypeReference(
+            MakeInterfaceTarget(c, southBoxSymbol, "T"),
+            [c.NumberType!]);
+        Symbol collisionContainerSymbol = Symbol.NewSymbol();
+        collisionContainerSymbol.SetName("Container");
+        collisionContainerSymbol.SetFlags(SymbolFlags.Interface);
+        CheckerType collisionContainer = c.CreateTypeReference(
+            MakeInterfaceTarget(c, collisionContainerSymbol, "K", "V"),
+            [northBox, southBox]);
+        Plain("reference.nameCollisionArguments", collisionContainer);
+
+        Symbol escapedSymbol = Symbol.NewSymbol();
+        escapedSymbol.SetName(AstApi.InternalSymbolNamePrefix + "class");
+        escapedSymbol.SetFlags(SymbolFlags.Interface);
+        CheckerType escapedReference = c.CreateTypeReference(
+            MakeInterfaceTarget(c, escapedSymbol, "T"),
+            [c.StringType!]);
+        Plain("reference.internalName", escapedReference);
+
+        Symbol unicodeSymbol = Symbol.NewSymbol();
+        unicodeSymbol.SetName("Café");
+        unicodeSymbol.SetFlags(SymbolFlags.Interface);
+        CheckerType unicodeReference = c.CreateTypeReference(
+            MakeInterfaceTarget(c, unicodeSymbol, "T"),
+            [c.StringType!]);
+        Plain("reference.unicodeName", unicodeReference);
+
+        var outerFactory = new NodeFactory();
+        Node outerTypeParameterDeclaration = outerFactory.NewTypeParameterDeclaration(
+            null,
+            outerFactory.NewIdentifier("U"),
+            null,
+            null,
+            null);
+        Node innerTypeParameterDeclaration = outerFactory.NewTypeParameterDeclaration(
+            null,
+            outerFactory.NewIdentifier("V"),
+            null,
+            null,
+            null);
+        Node outerDeclaration = outerFactory.NewInterfaceDeclaration(
+            null,
+            outerFactory.NewIdentifier("Outer"),
+            outerFactory.NewNodeList([outerTypeParameterDeclaration]),
+            null,
+            null);
+        Node innerDeclaration = outerFactory.NewInterfaceDeclaration(
+            null,
+            outerFactory.NewIdentifier("Inner"),
+            outerFactory.NewNodeList([innerTypeParameterDeclaration]),
+            null,
+            null);
+        outerTypeParameterDeclaration.Parent = outerDeclaration;
+        innerTypeParameterDeclaration.Parent = innerDeclaration;
+        Symbol outerDeclarationSymbol = Symbol.NewSymbol();
+        outerDeclarationSymbol.SetName("Outer");
+        outerDeclarationSymbol.SetFlags(SymbolFlags.Interface);
+        outerDeclarationSymbol.SetDeclarations([outerDeclaration]);
+        NodeAccessors.DeclarationData(outerDeclaration)!.Symbol = outerDeclarationSymbol;
+        Symbol innerDeclarationSymbol = Symbol.NewSymbol();
+        innerDeclarationSymbol.SetName("Inner");
+        innerDeclarationSymbol.SetFlags(SymbolFlags.Interface);
+        innerDeclarationSymbol.SetParent(outerDeclarationSymbol);
+        innerDeclarationSymbol.SetDeclarations([innerDeclaration]);
+        NodeAccessors.DeclarationData(innerDeclaration)!.Symbol = innerDeclarationSymbol;
+        Symbol outerTypeParameterSymbol = Symbol.NewSymbol();
+        outerTypeParameterSymbol.SetName("U");
+        outerTypeParameterSymbol.SetFlags(SymbolFlags.TypeParameter);
+        outerTypeParameterSymbol.SetDeclarations([outerTypeParameterDeclaration]);
+        NodeAccessors.DeclarationData(outerTypeParameterDeclaration)!.Symbol = outerTypeParameterSymbol;
+        Symbol innerTypeParameterSymbol = Symbol.NewSymbol();
+        innerTypeParameterSymbol.SetName("V");
+        innerTypeParameterSymbol.SetFlags(SymbolFlags.TypeParameter);
+        innerTypeParameterSymbol.SetDeclarations([innerTypeParameterDeclaration]);
+        NodeAccessors.DeclarationData(innerTypeParameterDeclaration)!.Symbol = innerTypeParameterSymbol;
+        CheckerType outerTypeParameter = c.NewTypeParameter(outerTypeParameterSymbol);
+        CheckerType innerTypeParameter = c.NewTypeParameter(innerTypeParameterSymbol);
+        CheckerType innerTarget = c.NewObjectType(ObjectFlags.Interface, innerDeclarationSymbol);
+        InterfaceType innerTargetData = innerTarget.AsInterfaceType()!;
+        CheckerType innerThisType = c.NewTypeParameter(null);
+        innerThisType.AsTypeParameter().IsThisTypeData = true;
+        innerThisType.AsTypeParameter().Constraint = innerTarget;
+        innerTargetData.AllTypeParameters =
+        [
+            outerTypeParameter,
+            innerTypeParameter,
+            innerThisType,
+        ];
+        innerTargetData.OuterTypeParameterCount = 1;
+        innerTargetData.ThisTypeData = innerThisType;
+        innerTargetData.Instantiations = new Dictionary<CacheHashKey, CheckerType>();
+        innerTargetData.DeclaredMembersResolved = true;
+        innerTargetData.DeclaredMembers = SymbolTable.NewSymbolTable();
+        innerTargetData.BaseTypesResolved = true;
+        CheckerType innerReference = c.CreateTypeReference(
+            innerTarget,
+            [c.StringType!, c.NumberType!]);
+        Plain("reference.outerTypeArguments", innerReference);
+        Emit("reference.outerTypeArgumentsInstantiation", c.TypeToStringEx(
+            innerReference,
+            null,
+            baseFlags | TypeFormatFlags.UseInstantiationExpressions,
+            null));
+
         return lines;
     }
 
@@ -447,6 +734,39 @@ internal static class Program
         data.DeclaredMembers = SymbolTable.NewSymbolTable();
         data.DeclaredIndexInfos = [IndexInfo.NewIndexInfo(checker.NumberType!, arrayParameter, false, null)];
         data.BaseTypesResolved = true;
+    }
+
+    private static CheckerType MakeInterfaceTarget(
+        Checker checker,
+        Symbol symbol,
+        params string[] typeParameterNames)
+    {
+        CheckerType target = checker.NewObjectType(ObjectFlags.Interface, symbol);
+        InterfaceType data = target.AsInterfaceType()!;
+        data.Instantiations = new Dictionary<CacheHashKey, CheckerType>();
+        data.DeclaredMembersResolved = true;
+        data.DeclaredMembers = SymbolTable.NewSymbolTable();
+        data.BaseTypesResolved = true;
+        if (typeParameterNames.Length > 0)
+        {
+            var parameters = new List<CheckerType>(typeParameterNames.Length + 1);
+            for (int index = 0; index < typeParameterNames.Length; index++)
+            {
+                Symbol parameterSymbol = Symbol.NewSymbol();
+                parameterSymbol.SetName(typeParameterNames[index]);
+                parameterSymbol.SetFlags(SymbolFlags.TypeParameter);
+                parameters.Add(checker.NewTypeParameter(parameterSymbol));
+            }
+
+            CheckerType thisType = checker.NewTypeParameter(null);
+            thisType.AsTypeParameter().IsThisTypeData = true;
+            thisType.AsTypeParameter().Constraint = target;
+            parameters.Add(thisType);
+            data.AllTypeParameters = parameters.ToArray();
+            data.ThisTypeData = thisType;
+        }
+
+        return target;
     }
 
     private static SourceFile ParseSource(string source)
@@ -566,6 +886,57 @@ internal static class Program
         {
             throw new InvalidDataException("Object display node lost ordered or optional property structure.");
         }
+
+        Symbol aliasSymbol = Symbol.NewSymbol();
+        aliasSymbol.SetName("Identifier");
+        aliasSymbol.SetFlags(SymbolFlags.TypeAlias);
+        CheckerType aliasedUnion = checker.GetUnionTypeEx(
+            [checker.StringType!, checker.NumberType!],
+            UnionReduction.Literal,
+            new TypeAlias(aliasSymbol),
+            null);
+        Node aliasNode = checker.TypeToTypeNode(
+            aliasedUnion,
+            null,
+            NodeBuilderFlags.IgnoreErrors)
+            ?? throw new InvalidOperationException("Alias display produced no type node.");
+        if (aliasNode.Kind != Kind.TypeReference ||
+            NodeCasts.AsTypeReferenceNode(aliasNode).TypeName is not Identifier aliasIdentifier ||
+            !string.Equals(NodeAccessors.Text(aliasIdentifier), "Identifier", StringComparison.Ordinal) ||
+            NodeCasts.AsTypeReferenceNode(aliasNode).TypeArguments is not null ||
+            aliasNode.Pos() != -1 ||
+            aliasNode.End() != -1)
+        {
+            throw new InvalidDataException("Alias display node lost its identifier or synthesized span.");
+        }
+
+        Symbol apiSymbol = Symbol.NewSymbol();
+        apiSymbol.SetName("Api");
+        Symbol boxSymbol = Symbol.NewSymbol();
+        boxSymbol.SetName("Box");
+        boxSymbol.SetFlags(SymbolFlags.Interface);
+        boxSymbol.SetParent(apiSymbol);
+        CheckerType boxTarget = MakeInterfaceTarget(checker, boxSymbol, "T");
+        CheckerType boxString = checker.CreateTypeReference(boxTarget, [checker.StringType!]);
+        Node referenceNode = checker.TypeToTypeNode(
+            boxString,
+            null,
+            NodeBuilderFlags.IgnoreErrors | NodeBuilderFlags.UseFullyQualifiedType)
+            ?? throw new InvalidOperationException("Generic reference display produced no type node.");
+        if (referenceNode.Kind != Kind.TypeReference ||
+            NodeCasts.AsTypeReferenceNode(referenceNode).TypeName is not QualifiedName qualifiedName ||
+            qualifiedName.Left is not Identifier apiIdentifier ||
+            !string.Equals(NodeAccessors.Text(apiIdentifier), "Api", StringComparison.Ordinal) ||
+            qualifiedName.Right is not Identifier boxIdentifier ||
+            !string.Equals(NodeAccessors.Text(boxIdentifier), "Box", StringComparison.Ordinal) ||
+            NodeCasts.AsTypeReferenceNode(referenceNode).TypeArguments?.Nodes is not { Length: 1 } typeArguments ||
+            typeArguments[0].Kind != Kind.StringKeyword ||
+            referenceNode.Pos() != -1 ||
+            referenceNode.End() != -1)
+        {
+            throw new InvalidDataException(
+                "Generic reference node lost its qualified entity name, type argument, or synthesized span.");
+        }
     }
 
     private static int VerifyUnsupportedFailures()
@@ -575,22 +946,18 @@ internal static class Program
             TypeFlags.EnumLiteral | TypeFlags.StringLiteral,
             "x",
             null);
-        CheckerType interfaceType = checker.NewObjectType(ObjectFlags.Interface, Symbol.NewSymbol());
-        CheckerType namedReference = checker.CreateTypeReference(interfaceType, null);
-        CheckerType aliasedUnion = checker.GetUnionTypeEx(
-            [checker.StringType!, checker.NumberType!],
-            UnionReduction.Literal,
-            new TypeAlias(),
-            null);
+        CheckerType interfaceType = checker.NewObjectType(ObjectFlags.Interface, null);
         CheckerType unique = checker.NewUniqueESSymbolType(Symbol.NewSymbol(), "u");
         CheckerType unresolvedAnonymous = checker.NewObjectType(ObjectFlags.Anonymous, null);
 
         (string Key, Action Work, string ExpectedToken)[] cases =
         [
             ("enum", () => _ = checker.TypeToString(enumLiteral), "Enum"),
-            ("interface", () => _ = checker.TypeToString(interfaceType), "Class and interface"),
-            ("typeReference", () => _ = checker.TypeToString(namedReference), "TypeReference"),
-            ("alias", () => _ = checker.TypeToString(aliasedUnion), "Type-alias"),
+            (
+                "unnamedInterface",
+                () => _ = checker.TypeToString(interfaceType),
+                "Unnamed class and interface"
+            ),
             (
                 "uniqueAccessibility",
                 () => _ = checker.TypeToStringEx(unique, null, TypeFormatFlags.None, null),

@@ -7,27 +7,37 @@
 // getPropertyNameNodeForSymbolFromNameType,
 // createPropertyNameNodeForIdentifierOrLiteral, classifyPropertyName,
 // isStringNamed, isSingleQuotedStringNamed, serializeTypeForDeclaration),
-// internal/checker/checker.go
-// (getNonDistributedTypeParameter), and internal/checker/printer.go
-// (formatUnionTypes).
+// internal/checker/nodebuilderimpl.go (typeToTypeNode, symbolToTypeNode,
+// typeReferenceToTypeNode, createAccessFromSymbolChain,
+// createEntityNameFromSymbolChain, getNameOfSymbolAsWritten,
+// getNameOfSymbolFromNameType, appendReferenceToType, shouldExpandType,
+// isExpandableType, isTypeOnStack), internal/checker/symbolaccessibility.go
+// (accessible symbol chains, containers, qualification, and accessibility),
+// internal/checker/checker.go (getNonDistributedTypeParameter,
+// getAliasForTypeNode, getSymbolIfSameReference, isReferenceToType), and
+// internal/checker/printer.go (formatUnionTypes).
 // Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports the basic type-node construction path for
-// primitive, literal, union, intersection, array, tuple, simple type parameter,
-// empty anonymous object, and basic-property anonymous object display. Node
-// order, UTF-8 approximate lengths, truncation elisions, property-name
-// classification, optional/readonly markers, tuple label handling, reference
-// identity checks, and emit flags are preserved. Unported symbol, alias, enum,
-// signature, index-signature, mapped, and complex object branches throw.
+// Apache-2.0 modifications: ports type-node construction for primitive,
+// literal, union, intersection, type alias, named and generic type reference,
+// array, tuple, type parameter, empty anonymous object, and basic-property
+// anonymous object display. Node order, UTF-8 approximate lengths, truncation
+// elisions, alias expansion, symbol spelling and escaping, qualified-name
+// collision recovery, property-name classification, optional/readonly markers,
+// tuple label handling, reference identity checks, and emit flags are
+// preserved. Import types, enum, signatures, index signatures, mapped types,
+// late-bound symbol forms, and complex objects remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
 using System.Text;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Binder;
 using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using TypeScriptCS.Printer.Emit;
 using AstApi = TypeScriptCS.Ast.Ast;
+using BinderApi = TypeScriptCS.Binder.Binder;
 using JsNumber = TypeScriptCS.JsNum.Number;
 using ScannerUtilities = TypeScriptCS.Scanner.Scanner;
 
@@ -43,12 +53,18 @@ internal sealed class TypeDisplayNodeBuilder
     private readonly EmitContext _emitter;
     private readonly NodeFactory _factory;
     private readonly HashSet<Type> _anonymousTypeStack = new();
+    private readonly List<Type> _typeStack = new();
 
     private NodeBuilderFlags _flags;
+    private Node? _enclosingDeclaration;
     private int _approximateLength;
     private int _maxTruncationLength;
+    private int _maxExpansionDepth = -1;
+    private int _depth;
     private bool _truncating;
     private bool _encounteredError;
+    private bool _canIncreaseExpansionDepth;
+    private bool _expansionTruncated;
 
     internal TypeDisplayNodeBuilder(Checker checker, EmitContext emitter)
     {
@@ -66,16 +82,53 @@ internal sealed class TypeDisplayNodeBuilder
         VerbosityContext? verbosity)
     {
         _flags = flags;
+        _enclosingDeclaration = enclosingDeclaration;
         _approximateLength = 0;
         _maxTruncationLength = verbosity?.MaxTruncationLength ?? 0;
+        _maxExpansionDepth = verbosity?.Level ?? -1;
+        _depth = 0;
+        _typeStack.Clear();
         _truncating = false;
         _encounteredError = false;
+        _canIncreaseExpansionDepth = false;
+        _expansionTruncated = false;
 
         Node? result = TypeToTypeNodeCore(type);
+        if (verbosity is not null)
+        {
+            if (_canIncreaseExpansionDepth)
+            {
+                verbosity.CanIncreaseVerbosity = true;
+            }
+
+            if (_expansionTruncated)
+            {
+                verbosity.Truncated = true;
+            }
+        }
+
         return _encounteredError ? null : result;
     }
 
     private Node? TypeToTypeNodeCore(Type? type)
+    {
+        if (_maxExpansionDepth >= 0 && type is not null)
+        {
+            _typeStack.Add(type);
+            try
+            {
+                return TypeToTypeNodeCoreWorker(type);
+            }
+            finally
+            {
+                _typeStack.RemoveAt(_typeStack.Count - 1);
+            }
+        }
+
+        return TypeToTypeNodeCoreWorker(type, skipAlias: false);
+    }
+
+    private Node? TypeToTypeNodeCoreWorker(Type? type, bool skipAlias = false)
     {
         NodeBuilderFlags inTypeAlias = _flags & NodeBuilderFlags.InTypeAlias;
         _flags &= ~NodeBuilderFlags.InTypeAlias;
@@ -106,7 +159,7 @@ internal sealed class TypeDisplayNodeBuilder
         {
             if (type.AliasValue is not null)
             {
-                throw UnsupportedAlias();
+                return CreateTypeReferenceNodeForAlias(type.AliasValue);
             }
 
             if (ReferenceEquals(type, _checker.UnresolvedType))
@@ -259,9 +312,50 @@ internal sealed class TypeDisplayNodeBuilder
             return _factory.NewThisTypeNode();
         }
 
-        if ((inTypeAlias & NodeBuilderFlags.InTypeAlias) == 0 && type.AliasValue is not null)
+        if (!skipAlias &&
+            inTypeAlias == NodeBuilderFlags.None &&
+            type.AliasValue is not null &&
+            ((_flags & NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope) != 0 ||
+             IsTypeSymbolAccessibleForDisplay(type.AliasValue.Symbol())))
         {
-            throw UnsupportedAlias();
+            // If we should expand this type alias, skip the alias and fall through
+            // to expand the underlying type. Hover expansion is the only caller
+            // that enables expansion via a positive verbosity level.
+            if (!ShouldExpandTypeForDisplay(type, isAlias: true))
+            {
+                Symbol symbol = type.AliasValue.Symbol()
+                    ?? throw new InvalidOperationException("Type alias has no symbol.");
+                NodeList? typeArgumentNodes = MapToTypeNodes(
+                    type.AliasValue.TypeArguments(),
+                    isBareList: false);
+                if (IsReservedMemberName(symbol.Name()) &&
+                    (symbol.Flags() & SymbolFlags.Class) == 0)
+                {
+                    return _factory.NewTypeReferenceNode(
+                        _factory.NewIdentifier(string.Empty),
+                        typeArgumentNodes);
+                }
+
+                if (typeArgumentNodes?.Nodes is { Length: 1 } &&
+                    ReferenceEquals(symbol, _checker.GlobalArrayType?.SymbolValue))
+                {
+                    return _factory.NewArrayTypeNode(typeArgumentNodes.Nodes[0]);
+                }
+
+                return SymbolToTypeNodeForDisplay(symbol, SymbolFlags.Type, typeArgumentNodes);
+            }
+
+            _depth++;
+            try
+            {
+                // Expand to the underlying type while the expansion depth is
+                // increased, matching Go's fall-through with a deferred decrement.
+                return TypeToTypeNodeCoreWorker(type, skipAlias: true);
+            }
+            finally
+            {
+                _depth--;
+            }
         }
 
         ObjectFlags objectFlags = type.ObjectFlags();
@@ -278,8 +372,20 @@ internal sealed class TypeDisplayNodeBuilder
                 return ArrayOrTupleTypeToNode(type);
             }
 
-            throw new NotSupportedException(
-                "Named or generic TypeReference display requires symbol-chain and accessibility services outside Checker/TypeDisplay.");
+            if (ShouldExpandTypeForDisplay(type, isAlias: false))
+            {
+                _depth++;
+                try
+                {
+                    return CreateAnonymousTypeNode(type);
+                }
+                finally
+                {
+                    _depth--;
+                }
+            }
+
+            return TypeReferenceToNode(type);
         }
 
         if ((flags & TypeFlags.TypeParameter) != 0 ||
@@ -287,8 +393,29 @@ internal sealed class TypeDisplayNodeBuilder
         {
             if ((objectFlags & ObjectFlags.ClassOrInterface) != 0)
             {
+                if (ShouldExpandTypeForDisplay(type, isAlias: false))
+                {
+                    _depth++;
+                    try
+                    {
+                        return CreateAnonymousTypeNode(type);
+                    }
+                    finally
+                    {
+                        _depth--;
+                    }
+                }
+
+                if (type.SymbolValue is not null)
+                {
+                    return SymbolToTypeNodeForDisplay(
+                        type.SymbolValue,
+                        SymbolFlags.Type,
+                        typeArguments: null);
+                }
+
                 throw new NotSupportedException(
-                    "Class and interface type display requires structural member serialization outside Checker/TypeDisplay.");
+                    "Unnamed class and interface display requires marker-type services outside Checker/TypeDisplay.");
             }
 
             return TypeParameterReferenceToNode(type);
@@ -386,12 +513,1081 @@ internal sealed class TypeDisplayNodeBuilder
                 "Synthetic type-parameter display requires marker-symbol tracking outside Checker/TypeDisplay.");
         }
 
-        string name = AstApi.SymbolName(symbol);
-        Node identifier = _factory.NewIdentifier(name);
-        _emitter.AddEmitFlags(identifier, EmitFlags.NoAsciiEscaping);
-        _approximateLength += 2 * (Encoding.UTF8.GetByteCount(name) + 1);
-        return _factory.NewTypeReferenceNode(identifier, null);
+        return SymbolToTypeNodeForDisplay(symbol, SymbolFlags.Type, typeArguments: null)
+            ?? throw new InvalidOperationException("Type-parameter display produced no type node.");
     }
+
+    private Node CreateTypeReferenceNodeForAlias(TypeAlias alias)
+    {
+        Symbol symbol = alias.Symbol()
+            ?? throw new InvalidOperationException("Type alias has no symbol.");
+        return _factory.NewTypeReferenceNode(
+            CreateEntityNameFromSymbolParentChain(symbol),
+            MapToTypeNodes(alias.TypeArguments(), isBareList: false));
+    }
+
+    private Node CreateEntityNameFromSymbolParentChain(Symbol symbol)
+    {
+        Node identifier = _factory.NewIdentifier(symbol.Name());
+        Symbol? parent = symbol.Parent();
+        return parent is null
+            ? identifier
+            : _factory.NewQualifiedName(CreateEntityNameFromSymbolParentChain(parent), identifier);
+    }
+
+    private Node? TypeReferenceToNode(Type type)
+    {
+        Type[]? typeArguments = _checker.GetTypeArguments(type);
+        Type target = type.Target()
+            ?? throw new InvalidOperationException("Type reference has no target.");
+        InterfaceType targetInterface = target.AsInterfaceType()
+            ?? throw new InvalidCastException("Type reference target is not an interface type.");
+
+        Type[]? outerTypeParameters = targetInterface.OuterTypeParameters();
+        int index = 0;
+        Node? resultType = null;
+        if (outerTypeParameters is not null)
+        {
+            if (typeArguments is null || typeArguments.Length < outerTypeParameters.Length)
+            {
+                throw new InvalidOperationException(
+                    "Type reference has fewer arguments than its outer type parameters.");
+            }
+
+            int length = outerTypeParameters.Length;
+            while (index < length)
+            {
+                int start = index;
+                Symbol? parent = GetParentSymbolOfTypeParameterForDisplay(outerTypeParameters[index]);
+                do
+                {
+                    index++;
+                }
+                while (index < length &&
+                       ReferenceEquals(
+                           GetParentSymbolOfTypeParameterForDisplay(outerTypeParameters[index]),
+                           parent));
+
+                if (!TypeArraysEqualByIdentity(
+                        outerTypeParameters.AsSpan(start, index - start),
+                        typeArguments.AsSpan(start, index - start)))
+                {
+                    NodeList? typeArgumentSlice = MapToTypeNodes(
+                        typeArguments[start..index],
+                        isBareList: false);
+                    NodeBuilderFlags restoreFlags = _flags;
+                    _flags |= NodeBuilderFlags.ForbidIndexedAccessSymbolReferences;
+                    Node? reference;
+                    try
+                    {
+                        if (parent is null)
+                        {
+                            throw new NotSupportedException(
+                                "Outer type-parameter symbol references require declaration-bound type parameters.");
+                        }
+
+                        reference = SymbolToTypeNodeForDisplay(parent, SymbolFlags.Type, typeArgumentSlice);
+                    }
+                    finally
+                    {
+                        _flags = restoreFlags;
+                    }
+
+                    if (reference is null)
+                    {
+                        throw new InvalidOperationException(
+                            "Outer type reference produced no type node.");
+                    }
+
+                    resultType = resultType is null
+                        ? reference
+                        : AppendReferenceToTypeForDisplay(resultType, reference);
+                }
+            }
+        }
+
+        NodeList? typeArgumentNodes = null;
+        if (typeArguments is { Length: > 0 })
+        {
+            int typeParameterCount = 0;
+            Type[]? typeParams = targetInterface.TypeParameters();
+            if (typeParams is not null)
+            {
+                typeParameterCount = Math.Min(typeParams.Length, typeArguments.Length);
+                if (_checker.GlobalIterableType is not null &&
+                    ReferenceEquals(target, _checker.GlobalIterableType))
+                {
+                    TypeReference reference = type.AsTypeReference()
+                        ?? throw new InvalidCastException("Expected a type reference.");
+                    Node[]? existingArguments = reference.Node is TypeReferenceNode existingReference
+                        ? existingReference.TypeArguments?.Nodes
+                        : null;
+                    if (existingArguments is null || existingArguments.Length < typeParameterCount)
+                    {
+                        while (typeParameterCount > 0)
+                        {
+                            Type typeArgument = typeArguments[typeParameterCount - 1];
+                            Type typeParameter = typeParams[typeParameterCount - 1];
+                            Type? defaultType = _checker.GetDefaultFromTypeParameterForDisplay(typeParameter);
+                            if (defaultType is null ||
+                                !_checker.IsTypeIdenticalTo(typeArgument, defaultType))
+                            {
+                                break;
+                            }
+
+                            typeParameterCount--;
+                        }
+                    }
+                }
+            }
+
+            if (typeParameterCount > index)
+            {
+                typeArgumentNodes = MapToTypeNodes(
+                    typeArguments[index..typeParameterCount],
+                    isBareList: false);
+            }
+        }
+
+        NodeBuilderFlags restore = _flags;
+        _flags |= NodeBuilderFlags.ForbidIndexedAccessSymbolReferences;
+        Node? finalReference;
+        try
+        {
+            Symbol symbol = type.SymbolValue
+                ?? throw new InvalidOperationException("Type reference has no symbol.");
+            finalReference = SymbolToTypeNodeForDisplay(symbol, SymbolFlags.Type, typeArgumentNodes);
+        }
+        finally
+        {
+            _flags = restore;
+        }
+
+        if (finalReference is null)
+        {
+            throw new InvalidOperationException("Type reference display produced no type node.");
+        }
+
+        return resultType is null
+            ? finalReference
+            : AppendReferenceToTypeForDisplay(resultType, finalReference);
+    }
+
+    private Symbol? GetParentSymbolOfTypeParameterForDisplay(Type type)
+    {
+        TypeParameter parameter = type.AsTypeParameter();
+        Symbol? symbol = parameter.SymbolValue;
+        if (symbol is null)
+        {
+            throw new InvalidOperationException("Type parameter has no symbol.");
+        }
+
+        Node? declaration = AstApi.GetDeclarationOfKind(symbol, Kind.TypeParameter);
+        Node? host = declaration?.Parent;
+        if (host is null)
+        {
+            return null;
+        }
+
+        return _checker.GetMergedSymbolForDisplay(
+            _checker.GetSymbolOfDeclarationForDisplay(host));
+    }
+
+    private static bool TypeArraysEqualByIdentity(ReadOnlySpan<Type> left, ReadOnlySpan<Type> right)
+    {
+        if (left.Length != right.Length)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < left.Length; index++)
+        {
+            if (!ReferenceEquals(left[index], right[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Node AppendReferenceToTypeForDisplay(Node root, Node reference)
+    {
+        if (root.Kind != Kind.TypeReference || reference.Kind != Kind.TypeReference)
+        {
+            throw new NotSupportedException(
+                "Import-type reference composition requires module-specifier serialization outside Checker/TypeDisplay.");
+        }
+
+        TypeReferenceNode rootReference = (TypeReferenceNode)root;
+        TypeReferenceNode appendedReference = (TypeReferenceNode)reference;
+        Node? typeName = rootReference.TypeName;
+        if (typeName is null || appendedReference.TypeName is null)
+        {
+            throw new InvalidOperationException("Type reference has no type name.");
+        }
+
+        if ((_flags & NodeBuilderFlags.UseInstantiationExpressions) != 0 &&
+            rootReference.TypeArguments?.Nodes is { Length: > 0 })
+        {
+            _emitter.SetDisplayTypeArguments(
+                GetLastIdentifierForDisplay(typeName),
+                rootReference.TypeArguments);
+        }
+
+        Node[] access = GetAccessStackForDisplay(appendedReference.TypeName);
+        for (int index = 0; index < access.Length; index++)
+        {
+            typeName = _factory.NewQualifiedName(typeName, access[index]);
+        }
+
+        return _factory.UpdateTypeReferenceNode(
+            rootReference,
+            typeName,
+            appendedReference.TypeArguments);
+    }
+
+    private static Node GetLastIdentifierForDisplay(Node name) =>
+        name.Kind == Kind.QualifiedName
+            ? ((QualifiedName)name).Right
+                ?? throw new InvalidOperationException("Qualified name is missing its right operand.")
+            : name;
+
+    private static Node[] GetAccessStackForDisplay(Node? reference)
+    {
+        Node state = reference
+            ?? throw new InvalidOperationException("Type reference is missing its entity name.");
+        var stack = new List<Node>();
+        while (state.Kind != Kind.Identifier)
+        {
+            QualifiedName qualified = (QualifiedName)state;
+            Node right = qualified.Right
+                ?? throw new InvalidOperationException("Qualified name is missing its right operand.");
+            stack.Add(right);
+            state = qualified.Left
+                ?? throw new InvalidOperationException("Qualified name is missing its left operand.");
+        }
+
+        stack.Add(state);
+        stack.Reverse();
+        return stack.ToArray();
+    }
+
+    private Node? SymbolToTypeNodeForDisplay(
+        Symbol symbol,
+        SymbolFlags meaning,
+        NodeList? typeArguments)
+    {
+        Symbol[] chain = LookupSymbolChainForDisplay(
+            symbol,
+            meaning,
+            yieldModuleSymbol: (_flags & NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope) == 0);
+        if (chain.Length == 0)
+        {
+            return null;
+        }
+
+        if (HasNonGlobalAugmentationExternalModuleSymbol(chain[0]))
+        {
+            throw new NotSupportedException(
+                "Import-type reference display requires module-specifier services outside Checker/TypeDisplay.");
+        }
+
+        if (meaning == SymbolFlags.Value)
+        {
+            throw new NotSupportedException(
+                "Value-symbol query-reference display requires expression serialization outside Checker/TypeDisplay.");
+        }
+
+        Node entityName = CreateAccessFromSymbolChainForDisplay(
+            chain,
+            chain.Length - 1,
+            stopper: 0,
+            overrideTypeArguments: typeArguments);
+        if (entityName.Kind == Kind.IndexedAccessType)
+        {
+            return entityName;
+        }
+
+        return _factory.NewTypeReferenceNode(entityName, typeArguments);
+    }
+
+    private Symbol[] LookupSymbolChainForDisplay(
+        Symbol symbol,
+        SymbolFlags meaning,
+        bool yieldModuleSymbol)
+    {
+        bool isTypeParameter = (symbol.Flags() & SymbolFlags.TypeParameter) != 0;
+        if (!isTypeParameter &&
+            (_enclosingDeclaration is not null ||
+             (_flags & NodeBuilderFlags.UseFullyQualifiedType) != 0))
+        {
+            return GetSymbolChainForDisplay(
+                symbol,
+                meaning,
+                endOfChain: true,
+                yieldModuleSymbol,
+                new HashSet<Symbol>(ReferenceEqualityComparer.Instance));
+        }
+
+        return [symbol];
+    }
+
+    private Symbol[] GetSymbolChainForDisplay(
+        Symbol symbol,
+        SymbolFlags meaning,
+        bool endOfChain,
+        bool yieldModuleSymbol,
+        HashSet<Symbol> visiting)
+    {
+        if (!visiting.Add(symbol))
+        {
+            return [];
+        }
+
+        try
+        {
+            Symbol[] accessibleSymbolChain = GetAccessibleSymbolChainForDisplay(
+                symbol,
+                meaning,
+                useOnlyExternalAliasing:
+                    (_flags & NodeBuilderFlags.UseOnlyExternalAliasing) != 0);
+            SymbolFlags qualifierMeaning = accessibleSymbolChain.Length > 1
+                ? GetQualifiedLeftMeaningForDisplay(meaning)
+                : meaning;
+            if (accessibleSymbolChain.Length == 0 ||
+                NeedsQualificationForDisplay(accessibleSymbolChain[0], qualifierMeaning))
+            {
+                Symbol root = accessibleSymbolChain.Length > 0
+                    ? accessibleSymbolChain[0]
+                    : symbol;
+                Symbol[] parents = GetContainersOfSymbolForDisplay(root, meaning);
+                if (parents.Length > 0)
+                {
+                    for (int index = 0; index < parents.Length; index++)
+                    {
+                        if (HasNonGlobalAugmentationExternalModuleSymbol(parents[index]))
+                        {
+                            throw new NotSupportedException(
+                                "Module-qualified symbol chains require module-specifier serialization outside Checker/TypeDisplay.");
+                        }
+                    }
+
+                    if (parents.Length > 1)
+                    {
+                        Array.Sort(
+                            parents,
+                            (left, right) => _checker.CompareSymbolsForDisplay(left, right));
+                    }
+
+                    for (int index = 0; index < parents.Length; index++)
+                    {
+                        Symbol parent = parents[index];
+                        Symbol[] parentChain = GetSymbolChainForDisplay(
+                            parent,
+                            GetQualifiedLeftMeaningForDisplay(meaning),
+                            endOfChain: false,
+                            yieldModuleSymbol,
+                            visiting);
+                        if (parentChain.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        Symbol? exportEquals = parent.Exports()?.Get(AstApi.InternalSymbolNameExportEquals);
+                        if (exportEquals is not null &&
+                            SymbolsReferToSameTarget(exportEquals, symbol))
+                        {
+                            accessibleSymbolChain = parentChain;
+                            break;
+                        }
+
+                        Symbol[] nextSymbols = accessibleSymbolChain;
+                        if (nextSymbols.Length == 0)
+                        {
+                            Symbol? fallback = GetAliasForSymbolInContainerForDisplay(parent, symbol)
+                                ?? symbol;
+                            nextSymbols = [fallback];
+                        }
+
+                        var combined = new Symbol[parentChain.Length + nextSymbols.Length];
+                        Array.Copy(parentChain, combined, parentChain.Length);
+                        Array.Copy(nextSymbols, 0, combined, parentChain.Length, nextSymbols.Length);
+                        accessibleSymbolChain = combined;
+                        break;
+                    }
+                }
+            }
+
+            if (accessibleSymbolChain.Length > 0)
+            {
+                return accessibleSymbolChain;
+            }
+
+            if (endOfChain ||
+                (symbol.Flags() & (SymbolFlags.TypeLiteral | SymbolFlags.ObjectLiteral)) == 0)
+            {
+                if (!endOfChain &&
+                    !yieldModuleSymbol &&
+                    HasNonGlobalAugmentationExternalModuleSymbol(symbol))
+                {
+                    return [];
+                }
+
+                return [symbol];
+            }
+
+            return [];
+        }
+        finally
+        {
+            visiting.Remove(symbol);
+        }
+    }
+
+    private Node CreateAccessFromSymbolChainForDisplay(
+        Symbol[] chain,
+        int index,
+        int stopper,
+        NodeList? overrideTypeArguments)
+    {
+        NodeList? typeParameterNodes = overrideTypeArguments;
+        if (index != chain.Length - 1 &&
+            (_flags & NodeBuilderFlags.WriteTypeParametersInQualifiedName) != 0)
+        {
+            throw new NotSupportedException(
+                "Type parameters in qualified names require signature-scope serialization outside Checker/TypeDisplay.");
+        }
+
+        Symbol symbol = chain[index];
+        Symbol? parent = index > 0 ? chain[index - 1] : null;
+        string symbolName;
+        if (index == 0)
+        {
+            _flags |= NodeBuilderFlags.InInitialEntityName;
+            symbolName = GetNameOfSymbolAsWrittenForDisplay(symbol);
+            _approximateLength += Encoding.UTF8.GetByteCount(symbolName) + 1;
+            _flags ^= NodeBuilderFlags.InInitialEntityName;
+        }
+        else
+        {
+            symbolName = string.Empty;
+            if (parent is not null)
+            {
+                SymbolTable? exports = _checker.GetExportsOfSymbolForDisplay(parent);
+                if (exports is not null)
+                {
+                    if (exports.Get(symbol.Name()) is { } direct &&
+                        symbol.Name() != AstApi.InternalSymbolNameExportEquals &&
+                        !Checker.IsLateBoundName(symbol.Name()) &&
+                        SymbolsReferToSameTarget(direct, symbol))
+                    {
+                        symbolName = symbol.Name();
+                    }
+                    else
+                    {
+                        var candidateSymbols = new List<Symbol>();
+                        var candidateNames = new Dictionary<Symbol, string>(ReferenceEqualityComparer.Instance);
+                        foreach ((string name, Symbol? exported) in exports.All())
+                        {
+                            if (exported is { } exportedSymbol &&
+                                !Checker.IsLateBoundName(name) &&
+                                name != AstApi.InternalSymbolNameExportEquals &&
+                                SymbolsReferToSameTarget(exportedSymbol, symbol))
+                            {
+                                candidateNames[exportedSymbol] = name;
+                                candidateSymbols.Add(exportedSymbol);
+                            }
+                        }
+
+                        if (candidateSymbols.Count > 0)
+                        {
+                            candidateSymbols.Sort(
+                                (left, right) => _checker.CompareSymbolsForDisplay(left, right));
+                            symbolName = candidateNames[candidateSymbols[0]];
+                        }
+                    }
+                }
+            }
+        }
+
+        string exportName = symbolName;
+        if (symbolName.Length == 0)
+        {
+            Node? declarationName = null;
+            Node[]? declarations = symbol.Declarations();
+            if (declarations is not null)
+            {
+                for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+                {
+                    declarationName = AstApi.GetNameOfDeclaration(declarations[declarationIndex]);
+                    if (declarationName is not null)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (declarationName?.Kind == Kind.ComputedPropertyName)
+            {
+                throw new NotSupportedException(
+                    "Computed symbol reference display requires expression serialization outside Checker/TypeDisplay.");
+            }
+
+            symbolName = GetNameOfSymbolAsWrittenForDisplay(symbol);
+            exportName = symbol.Name();
+        }
+
+        _approximateLength += Encoding.UTF8.GetByteCount(symbolName) + 1;
+
+        if ((_flags & NodeBuilderFlags.ForbidIndexedAccessSymbolReferences) == 0 &&
+            parent is not null &&
+            _checker.GetMembersOfSymbol(parent) is { } parentMembers &&
+            parentMembers.Get(symbol.Name()) is { } parentMember &&
+            SymbolsReferToSameTarget(parentMember, symbol))
+        {
+            throw new NotSupportedException(
+                "Indexed-access symbol references require type-query serialization outside Checker/TypeDisplay.");
+        }
+
+        if (index > stopper && !IsIdentifierTextForDisplay(exportName))
+        {
+            throw new NotSupportedException(
+                "Element-access symbol references require type-query serialization outside Checker/TypeDisplay.");
+        }
+
+        Node identifier = _factory.NewIdentifier(symbolName);
+        _emitter.AddEmitFlags(identifier, EmitFlags.NoAsciiEscaping);
+        if (index > stopper)
+        {
+            Node left = CreateAccessFromSymbolChainForDisplay(
+                chain,
+                index - 1,
+                stopper,
+                overrideTypeArguments);
+            if (left.Kind == Kind.IndexedAccessType)
+            {
+                throw new NotSupportedException(
+                    "Element-access symbol references require literal type-node serialization outside Checker/TypeDisplay.");
+            }
+
+            if ((_flags & NodeBuilderFlags.UseInstantiationExpressions) != 0 &&
+                index < chain.Length - 1 &&
+                typeParameterNodes?.Nodes is { Length: > 0 })
+            {
+                _emitter.SetDisplayTypeArguments(identifier, typeParameterNodes);
+            }
+
+            return _factory.NewQualifiedName(left, identifier);
+        }
+
+        return identifier;
+    }
+
+    private string GetNameOfSymbolAsWrittenForDisplay(Symbol symbol)
+    {
+        if (symbol.Name() == AstApi.InternalSymbolNameDefault &&
+            (_flags & NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope) == 0 &&
+            ((_flags & NodeBuilderFlags.InInitialEntityName) == 0 ||
+             symbol.Declarations() is not { Length: > 0 } ||
+             (_enclosingDeclaration is not null &&
+              !ReferenceEquals(
+                  FindDefaultBindingContextForDisplay(symbol.Declarations()![0]),
+                  FindDefaultBindingContextForDisplay(_enclosingDeclaration)))))
+        {
+            return "default";
+        }
+
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is { Length: > 0 })
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                Node? name = AstApi.GetNameOfDeclaration(declarations[index]);
+                if (name is null)
+                {
+                    continue;
+                }
+
+                if (name.Kind == Kind.ComputedPropertyName &&
+                    (symbol.CheckFlags() & CheckFlags.Late) == 0 &&
+                    _checker.ValueSymbolLinks.TryGet(symbol)?.GetNameType() is { } nameType &&
+                    (nameType.Flags() & TypeFlags.StringOrNumberLiteral) != 0)
+                {
+                    string result = GetNameOfSymbolFromNameTypeForDisplay(symbol);
+                    if (result.Length > 0)
+                    {
+                        return result;
+                    }
+                }
+
+                return BinderApi.DeclarationNameToString(name);
+            }
+
+            Node declaration = declarations[0];
+            if (declaration.Parent?.Kind == Kind.VariableDeclaration)
+            {
+                return BinderApi.DeclarationNameToString(
+                    NodeAccessors.Name(declaration.Parent));
+            }
+
+            if (declaration.Kind is Kind.ClassExpression or Kind.FunctionExpression or Kind.ArrowFunction)
+            {
+                if ((_flags & NodeBuilderFlags.AllowAnonymousIdentifier) == 0)
+                {
+                    _encounteredError = true;
+                }
+
+                return declaration.Kind == Kind.ClassExpression
+                    ? "(Anonymous class)"
+                    : "(Anonymous function)";
+            }
+        }
+
+        string nameTypeName = GetNameOfSymbolFromNameTypeForDisplay(symbol);
+        if (nameTypeName.Length > 0)
+        {
+            return nameTypeName;
+        }
+
+        return AstApi.EscapeInternalSymbolName(symbol.Name());
+    }
+
+    private string GetNameOfSymbolFromNameTypeForDisplay(Symbol symbol)
+    {
+        Type? nameType = _checker.ValueSymbolLinks.TryGet(symbol)?.GetNameType();
+        if (nameType is null)
+        {
+            return string.Empty;
+        }
+
+        if ((nameType.Flags() & TypeFlags.StringOrNumberLiteral) != 0)
+        {
+            bool isString = (nameType.Flags() & TypeFlags.StringLiteral) != 0;
+            object value = isString
+                ? Checker.GetStringLiteralValue(nameType)
+                : Checker.GetNumberLiteralValue(nameType);
+            string name = isString
+                ? (string)value
+                : Checker.ValueToString(value);
+            if (!IsIdentifierTextForDisplay(name) && !JsNumber.IsNumericLiteralName(name))
+            {
+                return Checker.ValueToString(value);
+            }
+
+            if (JsNumber.IsNumericLiteralName(name) && name.StartsWith('-', StringComparison.Ordinal))
+            {
+                return "[" + name + "]";
+            }
+
+            return name;
+        }
+
+        if ((nameType.Flags() & TypeFlags.UniqueESSymbol) != 0)
+        {
+            Symbol? uniqueSymbol = nameType.SymbolValue
+                ?? throw new InvalidOperationException("Unique symbol type has no symbol.");
+            return "[" + GetNameOfSymbolAsWrittenForDisplay(uniqueSymbol) + "]";
+        }
+
+        return string.Empty;
+    }
+
+    private static Node? FindDefaultBindingContextForDisplay(Node? node)
+    {
+        while (node is not null &&
+               node.Kind != Kind.SourceFile &&
+               !AstApi.IsAmbientModule(node))
+        {
+            node = node.Parent;
+        }
+
+        return node;
+    }
+
+    private Symbol[] GetAccessibleSymbolChainForDisplay(
+        Symbol symbol,
+        SymbolFlags meaning,
+        bool useOnlyExternalAliasing)
+    {
+        if (_enclosingDeclaration is null || IsPropertyOrMethodDeclarationSymbol(symbol))
+        {
+            return [];
+        }
+
+        Symbol? resolved = _checker.ResolveNameForDisplay(
+            _enclosingDeclaration,
+            symbol.Name(),
+            meaning);
+        if (resolved is null || !SymbolsReferToSameTarget(resolved, symbol))
+        {
+            return [];
+        }
+
+        if ((resolved.Flags() & SymbolFlags.Alias) != 0)
+        {
+            if (useOnlyExternalAliasing && !HasExternalModuleImportEqualsDeclaration(resolved))
+            {
+                return [];
+            }
+
+            return CanQualifySymbolForDisplay(resolved, meaning)
+                ? [resolved]
+                : [];
+        }
+
+        return CanQualifySymbolForDisplay(symbol, meaning)
+            ? [symbol]
+            : [];
+    }
+
+    private bool NeedsQualificationForDisplay(Symbol symbol, SymbolFlags meaning)
+    {
+        if (_enclosingDeclaration is null)
+        {
+            return false;
+        }
+
+        Symbol? resolved = _checker.ResolveNameForDisplay(
+            _enclosingDeclaration,
+            symbol.Name(),
+            meaning);
+        if (resolved is null)
+        {
+            return false;
+        }
+
+        Symbol? merged = _checker.GetMergedSymbolForDisplay(resolved) ?? resolved;
+        if (ReferenceEquals(merged, _checker.GetMergedSymbolForDisplay(symbol) ?? symbol))
+        {
+            return false;
+        }
+
+        Symbol? resolvedAlias = (merged.Flags() & SymbolFlags.Alias) != 0
+            ? _checker.GetResolvedSymbolForDisplay(merged)
+            : null;
+        Symbol symbolForFlags = resolvedAlias is not null
+            ? _checker.GetMergedSymbolForDisplay(resolvedAlias) ?? resolvedAlias
+            : merged;
+        return (symbolForFlags.Flags() & meaning) != 0;
+    }
+
+    private bool CanQualifySymbolForDisplay(Symbol symbol, SymbolFlags meaning)
+    {
+        if (!NeedsQualificationForDisplay(symbol, meaning))
+        {
+            return true;
+        }
+
+        Symbol? parent = _checker.GetParentOfSymbolForDisplay(symbol);
+        return parent is not null &&
+               GetAccessibleSymbolChainForDisplay(
+                   parent,
+                   GetQualifiedLeftMeaningForDisplay(meaning),
+                   useOnlyExternalAliasing:
+                       (_flags & NodeBuilderFlags.UseOnlyExternalAliasing) != 0).Length > 0;
+    }
+
+    private Symbol[] GetContainersOfSymbolForDisplay(Symbol symbol, SymbolFlags meaning)
+    {
+        Symbol? container = _checker.GetParentOfSymbolForDisplay(symbol);
+        if (container is not null && (symbol.Flags() & SymbolFlags.TypeParameter) == 0)
+        {
+            return GetWithAlternativeContainersForDisplay(container, symbol, meaning);
+        }
+
+        var candidates = new List<Symbol>();
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not null)
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                Node declaration = declarations[index];
+                Node? parent = declaration.Parent;
+                if (parent is null || AstApi.IsAmbientModule(declaration))
+                {
+                    continue;
+                }
+
+                if (HasNonGlobalAugmentationExternalModuleSymbol(parent))
+                {
+                    Symbol? candidate = _checker.GetMergedSymbolForDisplay(
+                        _checker.GetSymbolOfDeclarationForDisplay(parent));
+                    if (candidate is not null && !candidates.Contains(candidate))
+                    {
+                        candidates.Add(candidate);
+                    }
+                }
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        return candidates.ToArray();
+    }
+
+    private Symbol[] GetWithAlternativeContainersForDisplay(
+        Symbol container,
+        Symbol symbol,
+        SymbolFlags meaning)
+    {
+        _ = symbol;
+        _ = meaning;
+        return [container];
+    }
+
+    private Symbol? GetAliasForSymbolInContainerForDisplay(Symbol container, Symbol symbol)
+    {
+        if (ReferenceEquals(container, _checker.GetParentOfSymbolForDisplay(symbol)))
+        {
+            return symbol;
+        }
+
+        if (container.Exports()?.Get(AstApi.InternalSymbolNameExportEquals) is { } exportEquals &&
+            SymbolsReferToSameTarget(exportEquals, symbol))
+        {
+            return container;
+        }
+
+        SymbolTable? exports = _checker.GetExportsOfSymbolForDisplay(container);
+        if (exports is null)
+        {
+            return null;
+        }
+
+        Symbol? quick = exports.Get(symbol.Name());
+        if (quick is not null &&
+            IsIdentifierTextForDisplay(quick.Name()) &&
+            SymbolsReferToSameTarget(quick, symbol))
+        {
+            return quick;
+        }
+
+        var candidates = new List<Symbol>();
+        foreach ((string name, Symbol? exported) in exports.All())
+        {
+            if (exported is not null &&
+                IsIdentifierTextForDisplay(name) &&
+                SymbolsReferToSameTarget(exported, symbol))
+            {
+                candidates.Add(exported);
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        candidates.Sort((left, right) => _checker.CompareSymbolsForDisplay(left, right));
+        return candidates[0];
+    }
+
+    private bool SymbolsReferToSameTarget(Symbol left, Symbol right)
+    {
+        Symbol? leftResolved = _checker.GetResolvedSymbolForDisplay(
+            _checker.GetMergedSymbolForDisplay(left) ?? left);
+        Symbol? rightResolved = _checker.GetResolvedSymbolForDisplay(
+            _checker.GetMergedSymbolForDisplay(right) ?? right);
+        leftResolved = _checker.GetMergedSymbolForDisplay(leftResolved) ?? leftResolved;
+        rightResolved = _checker.GetMergedSymbolForDisplay(rightResolved) ?? rightResolved;
+        return ReferenceEquals(leftResolved, rightResolved);
+    }
+
+    private bool IsTypeSymbolAccessibleForDisplay(Symbol? symbol)
+    {
+        if (symbol is null || _enclosingDeclaration is null)
+        {
+            return true;
+        }
+
+        return IsAnySymbolAccessibleForDisplay(symbol, symbol, SymbolFlags.Type);
+    }
+
+    private bool IsAnySymbolAccessibleForDisplay(
+        Symbol symbol,
+        Symbol initialSymbol,
+        SymbolFlags meaning)
+    {
+        if (GetAccessibleSymbolChainForDisplay(
+                symbol,
+                meaning,
+                useOnlyExternalAliasing: false).Length > 0)
+        {
+            return true;
+        }
+
+        Symbol[] containers = GetContainersOfSymbolForDisplay(symbol, meaning);
+        if (containers.Length == 0)
+        {
+            return false;
+        }
+
+        SymbolFlags nextMeaning = ReferenceEquals(initialSymbol, symbol)
+            ? GetQualifiedLeftMeaningForDisplay(meaning)
+            : meaning;
+        for (int index = 0; index < containers.Length; index++)
+        {
+            if (IsAnySymbolAccessibleForDisplay(containers[index], initialSymbol, nextMeaning))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static SymbolFlags GetQualifiedLeftMeaningForDisplay(SymbolFlags rightMeaning) =>
+        rightMeaning == SymbolFlags.Value ? SymbolFlags.Value : SymbolFlags.Namespace;
+
+    private static bool IsPropertyOrMethodDeclarationSymbol(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            if (declarations[index].Kind is not (
+                    Kind.PropertyDeclaration or
+                    Kind.MethodDeclaration or
+                    Kind.GetAccessor or
+                    Kind.SetAccessor))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasExternalModuleImportEqualsDeclaration(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            if (declarations[index].Kind == Kind.ImportEqualsDeclaration &&
+                NodeCasts.AsImportEqualsDeclaration(declarations[index]).ModuleReference?.Kind ==
+                    Kind.ExternalModuleReference)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasNonGlobalAugmentationExternalModuleSymbol(Symbol symbol)
+    {
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node declaration = declarations[index];
+            if (AstApi.IsModuleWithStringLiteralName(declaration) ||
+                (declaration.Kind == Kind.SourceFile &&
+                 AstApi.IsExternalOrCommonJSModule((SourceFile)declaration)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasNonGlobalAugmentationExternalModuleSymbol(Node declaration)
+    {
+        return AstApi.IsModuleWithStringLiteralName(declaration) ||
+               (declaration.Kind == Kind.SourceFile &&
+                AstApi.IsExternalOrCommonJSModule((SourceFile)declaration));
+    }
+
+    private bool ShouldExpandTypeForDisplay(Type type, bool isAlias)
+    {
+        if (_maxExpansionDepth < 0 ||
+            !IsExpandableTypeForDisplay(type, isAlias) ||
+            IsTypeOnStackForDisplay(type))
+        {
+            return false;
+        }
+
+        if (_depth < _maxExpansionDepth)
+        {
+            return true;
+        }
+
+        _canIncreaseExpansionDepth = true;
+        return false;
+    }
+
+    private bool IsExpandableTypeForDisplay(Type type, bool isAlias)
+    {
+        if (isAlias)
+        {
+            return !_checker.IsLibSymbolForHoverVerbosityForDisplay(type.AliasValue?.Symbol());
+        }
+
+        Symbol? symbol = (type.ObjectFlags() & ObjectFlags.Reference) != 0
+            ? type.Target()?.SymbolValue
+            : type.SymbolValue;
+        if (_checker.IsLibSymbolForHoverVerbosityForDisplay(symbol) ||
+            _checker.IsTupleTypeForDisplay(type))
+        {
+            return false;
+        }
+
+        ObjectFlags objectFlags = type.ObjectFlags();
+        if ((type.Flags() & TypeFlags.EnumLike) != 0 ||
+            (objectFlags & (ObjectFlags.Reference | ObjectFlags.ClassOrInterface)) != 0)
+        {
+            return true;
+        }
+
+        return (objectFlags & ObjectFlags.Anonymous) != 0 &&
+               type.SymbolValue is not null &&
+               (type.SymbolValue.Flags() &
+                (SymbolFlags.Class |
+                 SymbolFlags.Enum |
+                 SymbolFlags.ValueModule |
+                 SymbolFlags.Function |
+                 SymbolFlags.Method)) != 0;
+    }
+
+    private bool IsTypeOnStackForDisplay(Type type)
+    {
+        for (int index = 0; index < _typeStack.Count - 1; index++)
+        {
+            if (ReferenceEquals(_typeStack[index], type))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsIdentifierTextForDisplay(string text) =>
+        ScannerUtilities.IsIdentifierText(text, LanguageVariant.Standard);
+
+    private static bool IsReservedMemberName(string name) =>
+        name.Length >= 2 &&
+        name[0] == AstApi.InternalSymbolNamePrefix[0] &&
+        name[1] != '@' &&
+        name[1] != '#';
 
     private Node? ArrayOrTupleTypeToNode(Type type)
     {
@@ -988,8 +2184,22 @@ internal sealed class TypeDisplayNodeBuilder
                     entries,
                     static (left, right) => TypesAreSameReference(left.Type, right.Type)))
                 {
-                    throw new NotSupportedException(
-                        "Type display of distinct colliding identifier references requires fully qualified symbol-chain construction outside Checker/TypeDisplay.");
+                    NodeBuilderFlags restoreFlags = _flags;
+                    _flags |= NodeBuilderFlags.UseFullyQualifiedType;
+                    try
+                    {
+                        for (int index = 0; index < entries.Count; index++)
+                        {
+                            (Type collisionType, int resultIndex) = entries[index];
+                            result[resultIndex] = TypeToTypeNodeCore(collisionType)
+                                ?? throw new InvalidOperationException(
+                                    "Fully qualified collision recovery produced no type node.");
+                        }
+                    }
+                    finally
+                    {
+                        _flags = restoreFlags;
+                    }
                 }
             }
         }
@@ -1066,6 +2276,4 @@ internal sealed class TypeDisplayNodeBuilder
             (a.AliasValue is not null && ReferenceEquals(a.AliasValue, b.AliasValue));
     }
 
-    private static NotSupportedException UnsupportedAlias() =>
-        new("Type-alias reference display requires symbol and type-reference construction outside Checker/TypeDisplay.");
 }

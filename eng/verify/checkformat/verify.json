@@ -17,6 +17,8 @@
     "checker/nodebuilderimpl.go",
     "checker/printer.go",
     "checker/relater.go",
+    "checker/services.go",
+    "checker/symbolaccessibility.go",
     "checker/types.go",
     "checker/utilities.go",
     "core/compileroptions.go",

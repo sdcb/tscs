@@ -13,7 +13,10 @@ adds `oracle_hook.go` to the upstream `checker` package only in the Go build's
 virtual filesystem, so the hook calls the real constructors, `TypeToString`,
 and `TypeToStringEx` without modifying the read-only upstream tree. The
 verifier constructs matching checker types with the real C# factories and
-compares every output line byte-for-byte.
+compares every output line byte-for-byte. The standalone fixture supplies an
+empty global table and nil global-library type resolvers to both manual
+checkers so qualified fallback and generic-reference serialization execute
+without Program initialization.
 
 Coverage includes primitives, `any`, unknown, `never`, nullable types,
 unresolved `any`, escapes and Unicode string literals, signed numeric and
@@ -24,10 +27,17 @@ empty/required/optional/rest/variadic/labeled/nested/readonly tuples, single
 quote flags, node-builder and outer UTF-8 truncation, `NoTruncation`, and
 verbosity truncation, resolved `{}` objects, basic property objects, optional
 and readonly properties, special property names, nested empty objects, and
-multiline object literals. It also parses a real source file to resolve a union,
-checks synthesized node kinds/flags/UTF-8 spans, and verifies explicit failures
-for enum, interface, named reference, alias, unique-symbol accessibility, and
-bare unresolved anonymous objects.
+multiline object literals. The 126 differential observations also cover union,
+intersection, boolean, and `any` aliases; alias type arguments; reserved and
+internal alias names; the global `Array` alias special case; `InTypeAlias`;
+fully qualified parent chains; level-zero expansion signaling and level-one
+alias expansion; declared and generic references; nested, multiple, and union type
+arguments; outer type-argument composition; instantiation-expression display;
+parent-qualified names; colliding-name recovery; and Unicode symbol
+names. It also parses a real source file to resolve a union, checks synthesized
+node kinds/flags/UTF-8 spans for aliases and generic references, and verifies
+explicit failures for enum, unnamed interface marker, unique-symbol
+accessibility, and bare unresolved anonymous objects.
 
 Run from the repository root:
 
@@ -49,11 +59,14 @@ directory and removed after each run.
 
 ## Deferred dependencies
 
-- Named/generic type references, aliases, enums, classes/interfaces, and
-  mapped/template/conditional/indexed types need the future shared symbol-chain,
-  accessibility, member, signature, and specialized node-builder slices. Object
-  signatures, index signatures, accessors, methods, computed names, and complex
-  anonymous members throw explicit `NotSupportedException`s here.
+- `ImportTypeNode`, module-specifier generation, and external-module/re-export
+  alias selection remain explicit boundaries. Late-bound, computed, and
+  indexed-access symbol references and unnamed class/interface markers also
+  throw explicit `NotSupportedException`s.
+- Enums, declared-enum expansion, mapped/template/conditional/indexed types,
+  and object signatures, index signatures, accessors, methods, computed names,
+  and complex anonymous members need their specialized node-builder slices and
+  throw explicit `NotSupportedException`s here.
 - `TypeToStringEx` consumes the shared checker-wide `CompilerOptions` binding;
   a standalone test checker with no attached options behaves as `TSUnknown`.
   Both `CompilerOptions.NoErrorTruncation` and `TypeFormatFlags.NoTruncation`

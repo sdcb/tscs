@@ -294,6 +294,295 @@ func RunTSCCheckFormatOracle() []string {
 		c.regularTrueType,
 	})))
 
+	// Type-alias reference display and alias controls.
+	identifierSymbol := ast.NewSymbol()
+	identifierSymbol.SetName("Identifier")
+	identifierSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	identifierUnion := c.getUnionTypeEx(
+		[]*Type{c.stringType, c.numberType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: identifierSymbol},
+		nil,
+	)
+	plain("alias.union", identifierUnion)
+	emit("alias.inTypeAlias", c.TypeToStringEx(
+		identifierUnion,
+		nil,
+		baseFlags|TypeFormatFlagsInTypeAlias,
+		nil,
+	))
+	emit("alias.withoutOutsideScopeFlag", c.TypeToStringEx(
+		identifierUnion,
+		nil,
+		TypeFormatFlagsAllowUniqueESSymbolType,
+		nil,
+	))
+
+	intersectionSymbol := ast.NewSymbol()
+	intersectionSymbol.SetName("Both")
+	intersectionSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	aliasedIntersection := c.newIntersectionType(ObjectFlagsNone, []*Type{c.stringType, c.numberType})
+	aliasedIntersection.alias = &TypeAlias{symbol: intersectionSymbol}
+	emit("alias.intersection", c.TypeToStringEx(
+		aliasedIntersection,
+		nil,
+		baseFlags|TypeFormatFlagsNoTypeReduction,
+		nil,
+	))
+
+	pairAliasSymbol := ast.NewSymbol()
+	pairAliasSymbol.SetName("Pair")
+	pairAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	pairAliasedUnion := c.getUnionTypeEx(
+		[]*Type{c.stringType, c.numberType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: pairAliasSymbol, typeArguments: []*Type{c.stringType, c.numberType}},
+		nil,
+	)
+	plain("alias.typeArguments", pairAliasedUnion)
+
+	flagSymbol := ast.NewSymbol()
+	flagSymbol.SetName("Flag")
+	flagSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	flagType := c.newIntrinsicType(TypeFlagsBoolean, "boolean")
+	flagType.alias = &TypeAlias{symbol: flagSymbol}
+	plain("alias.boolean", flagType)
+
+	aliasAnySymbol := ast.NewSymbol()
+	aliasAnySymbol.SetName("AliasAny")
+	aliasAnySymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	aliasAny := c.newIntrinsicType(TypeFlagsAny, "any")
+	aliasAny.alias = &TypeAlias{
+		symbol:        aliasAnySymbol,
+		typeArguments: []*Type{c.stringType, c.numberType},
+	}
+	plain("alias.any", aliasAny)
+
+	aliasParent := ast.NewSymbol()
+	aliasParent.SetName("AliasNamespace")
+	qualifiedAliasSymbol := ast.NewSymbol()
+	qualifiedAliasSymbol.SetName("QualifiedAny")
+	qualifiedAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	qualifiedAliasSymbol.SetParent(aliasParent)
+	qualifiedAny := c.newIntrinsicType(TypeFlagsAny, "any")
+	qualifiedAny.alias = &TypeAlias{symbol: qualifiedAliasSymbol}
+	plain("alias.anyQualifiedParent", qualifiedAny)
+
+	reservedAliasSymbol := ast.NewSymbol()
+	reservedAliasSymbol.SetName(ast.InternalSymbolNamePrefix + "type")
+	reservedAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	reservedAlias := c.getUnionTypeEx(
+		[]*Type{c.stringType, c.numberType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: reservedAliasSymbol, typeArguments: []*Type{c.stringType}},
+		nil,
+	)
+	plain("alias.reservedName", reservedAlias)
+
+	qualifiedAliasMember := c.getUnionTypeEx(
+		[]*Type{c.stringType, c.numberType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: qualifiedAliasSymbol, typeArguments: []*Type{c.stringType}},
+		nil,
+	)
+	emit("alias.fullyQualified", c.TypeToStringEx(
+		qualifiedAliasMember,
+		nil,
+		baseFlags|TypeFormatFlagsUseFullyQualifiedType,
+		nil,
+	))
+
+	verbosityZero := &VerbosityContext{}
+	emit("alias.verbosityLevel0", c.TypeToStringEx(identifierUnion, nil, baseFlags, verbosityZero))
+	emit("alias.verbosityCanIncrease", verbosityZero.CanIncreaseVerbosity)
+	verbosityOne := &VerbosityContext{Level: 1}
+	emit("alias.verbosityLevel1", c.TypeToStringEx(identifierUnion, nil, baseFlags, verbosityOne))
+
+	arrayAliasSymbol := ast.NewSymbol()
+	arrayAliasSymbol.SetName("Array")
+	arrayAliasSymbol.SetFlags(ast.SymbolFlagsTypeAlias)
+	c.globalArrayType.symbol = arrayAliasSymbol
+	arrayAliasedUnion := c.getUnionTypeEx(
+		[]*Type{c.numberType, c.stringType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: arrayAliasSymbol, typeArguments: []*Type{c.stringType}},
+		nil,
+	)
+	plain("alias.arraySpecial", arrayAliasedUnion)
+	emit("alias.arraySpecialGenericFlag", c.TypeToStringEx(
+		arrayAliasedUnion,
+		nil,
+		baseFlags|TypeFormatFlagsWriteArrayAsGenericType,
+		nil,
+	))
+
+	// Named and generic type references.
+	rectangleSymbol := ast.NewSymbol()
+	rectangleSymbol.SetName("Rectangle")
+	rectangleSymbol.SetFlags(ast.SymbolFlagsInterface)
+	rectangleTarget := newCheckFormatInterfaceTarget(c, rectangleSymbol)
+	plain("reference.declaredInterface", rectangleTarget)
+	plain("reference.named", c.createTypeReference(rectangleTarget, nil))
+
+	apiSymbol := ast.NewSymbol()
+	apiSymbol.SetName("Api")
+	boxSymbol := ast.NewSymbol()
+	boxSymbol.SetName("Box")
+	boxSymbol.SetFlags(ast.SymbolFlagsInterface)
+	boxSymbol.SetParent(apiSymbol)
+	boxTarget := newCheckFormatInterfaceTarget(c, boxSymbol, "T")
+	plain("reference.declaredGenericInterface", boxTarget)
+	boxString := c.createTypeReference(boxTarget, []*Type{c.stringType})
+	plain("reference.generic", boxString)
+	emit("reference.fullyQualified", c.TypeToStringEx(
+		boxString,
+		nil,
+		baseFlags|TypeFormatFlagsUseFullyQualifiedType,
+		nil,
+	))
+	boxNumber := c.createTypeReference(boxTarget, []*Type{c.numberType})
+	plain("reference.nested", c.createTypeReference(boxTarget, []*Type{boxNumber}))
+	plain("reference.unionArgument", c.createTypeReference(boxTarget, []*Type{
+		c.getUnionType([]*Type{c.stringType, c.numberType}),
+	}))
+
+	mapSymbol := ast.NewSymbol()
+	mapSymbol.SetName("MapLike")
+	mapSymbol.SetFlags(ast.SymbolFlagsInterface)
+	mapTarget := newCheckFormatInterfaceTarget(c, mapSymbol, "K", "V")
+	mapReference := c.createTypeReference(mapTarget, []*Type{c.stringType, arrayString})
+	plain("reference.multipleArguments", mapReference)
+
+	aliasedGenericArgument := c.getUnionTypeEx(
+		[]*Type{c.stringType, c.numberType},
+		UnionReductionLiteral,
+		&TypeAlias{symbol: pairAliasSymbol, typeArguments: []*Type{c.stringType, boxString}},
+		nil,
+	)
+	plain("alias.genericArgument", aliasedGenericArgument)
+
+	northParent := ast.NewSymbol()
+	northParent.SetName("North")
+	northBoxSymbol := ast.NewSymbol()
+	northBoxSymbol.SetName("Box")
+	northBoxSymbol.SetFlags(ast.SymbolFlagsInterface)
+	northBoxSymbol.SetParent(northParent)
+	northBox := c.createTypeReference(
+		newCheckFormatInterfaceTarget(c, northBoxSymbol, "T"),
+		[]*Type{c.stringType},
+	)
+	southParent := ast.NewSymbol()
+	southParent.SetName("South")
+	southBoxSymbol := ast.NewSymbol()
+	southBoxSymbol.SetName("Box")
+	southBoxSymbol.SetFlags(ast.SymbolFlagsInterface)
+	southBoxSymbol.SetParent(southParent)
+	southBox := c.createTypeReference(
+		newCheckFormatInterfaceTarget(c, southBoxSymbol, "T"),
+		[]*Type{c.numberType},
+	)
+	collisionContainerSymbol := ast.NewSymbol()
+	collisionContainerSymbol.SetName("Container")
+	collisionContainerSymbol.SetFlags(ast.SymbolFlagsInterface)
+	collisionContainer := c.createTypeReference(
+		newCheckFormatInterfaceTarget(c, collisionContainerSymbol, "K", "V"),
+		[]*Type{northBox, southBox},
+	)
+	plain("reference.nameCollisionArguments", collisionContainer)
+
+	escapedSymbol := ast.NewSymbol()
+	escapedSymbol.SetName(ast.InternalSymbolNamePrefix + "class")
+	escapedSymbol.SetFlags(ast.SymbolFlagsInterface)
+	escapedReference := c.createTypeReference(
+		newCheckFormatInterfaceTarget(c, escapedSymbol, "T"),
+		[]*Type{c.stringType},
+	)
+	plain("reference.internalName", escapedReference)
+
+	unicodeSymbol := ast.NewSymbol()
+	unicodeSymbol.SetName("Caf\u00e9")
+	unicodeSymbol.SetFlags(ast.SymbolFlagsInterface)
+	unicodeReference := c.createTypeReference(
+		newCheckFormatInterfaceTarget(c, unicodeSymbol, "T"),
+		[]*Type{c.stringType},
+	)
+	plain("reference.unicodeName", unicodeReference)
+
+	outerFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	outerTypeParameterDeclaration := outerFactory.NewTypeParameterDeclaration(
+		nil,
+		outerFactory.NewIdentifier("U"),
+		nil,
+		nil,
+		nil,
+	)
+	innerTypeParameterDeclaration := outerFactory.NewTypeParameterDeclaration(
+		nil,
+		outerFactory.NewIdentifier("V"),
+		nil,
+		nil,
+		nil,
+	)
+	outerDeclaration := outerFactory.NewInterfaceDeclaration(
+		nil,
+		outerFactory.NewIdentifier("Outer"),
+		outerFactory.NewNodeList([]*ast.Node{outerTypeParameterDeclaration}),
+		nil,
+		nil,
+	)
+	innerDeclaration := outerFactory.NewInterfaceDeclaration(
+		nil,
+		outerFactory.NewIdentifier("Inner"),
+		outerFactory.NewNodeList([]*ast.Node{innerTypeParameterDeclaration}),
+		nil,
+		nil,
+	)
+	outerTypeParameterDeclaration.Parent = outerDeclaration
+	innerTypeParameterDeclaration.Parent = innerDeclaration
+	outerDeclarationSymbol := ast.NewSymbol()
+	outerDeclarationSymbol.SetName("Outer")
+	outerDeclarationSymbol.SetFlags(ast.SymbolFlagsInterface)
+	outerDeclarationSymbol.SetDeclarations([]*ast.Node{outerDeclaration})
+	outerDeclaration.DeclarationData().Symbol = outerDeclarationSymbol
+	innerDeclarationSymbol := ast.NewSymbol()
+	innerDeclarationSymbol.SetName("Inner")
+	innerDeclarationSymbol.SetFlags(ast.SymbolFlagsInterface)
+	innerDeclarationSymbol.SetParent(outerDeclarationSymbol)
+	innerDeclarationSymbol.SetDeclarations([]*ast.Node{innerDeclaration})
+	innerDeclaration.DeclarationData().Symbol = innerDeclarationSymbol
+	outerTypeParameterSymbol := ast.NewSymbol()
+	outerTypeParameterSymbol.SetName("U")
+	outerTypeParameterSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	outerTypeParameterSymbol.SetDeclarations([]*ast.Node{outerTypeParameterDeclaration})
+	outerTypeParameterDeclaration.DeclarationData().Symbol = outerTypeParameterSymbol
+	innerTypeParameterSymbol := ast.NewSymbol()
+	innerTypeParameterSymbol.SetName("V")
+	innerTypeParameterSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+	innerTypeParameterSymbol.SetDeclarations([]*ast.Node{innerTypeParameterDeclaration})
+	innerTypeParameterDeclaration.DeclarationData().Symbol = innerTypeParameterSymbol
+	outerTypeParameter := c.newTypeParameter(outerTypeParameterSymbol)
+	innerTypeParameter := c.newTypeParameter(innerTypeParameterSymbol)
+	innerTarget := c.newObjectType(ObjectFlagsInterface, innerDeclarationSymbol)
+	innerTargetData := innerTarget.AsInterfaceType()
+	innerThisType := c.newTypeParameter(nil)
+	innerThisType.AsTypeParameter().isThisType = true
+	innerThisType.AsTypeParameter().constraint = innerTarget
+	innerTargetData.allTypeParameters = []*Type{outerTypeParameter, innerTypeParameter, innerThisType}
+	innerTargetData.outerTypeParameterCount = 1
+	innerTargetData.thisType = innerThisType
+	innerTargetData.instantiations = make(map[CacheHashKey]*Type)
+	innerTargetData.declaredMembersResolved = true
+	innerTargetData.declaredMembers = ast.NewSymbolTable()
+	innerTargetData.baseTypesResolved = true
+	innerReference := c.createTypeReference(innerTarget, []*Type{c.stringType, c.numberType})
+	plain("reference.outerTypeArguments", innerReference)
+	emit("reference.outerTypeArgumentsInstantiation", c.TypeToStringEx(
+		innerReference,
+		nil,
+		baseFlags|TypeFormatFlagsUseInstantiationExpressions,
+		nil,
+	))
+
 	return lines
 }
 
@@ -302,7 +591,13 @@ func newCheckFormatChecker() *Checker {
 		strictNullChecks:          true,
 		exactOptionalPropertyTypes: false,
 		compilerOptions:           &core.CompilerOptions{},
+		globals:                   ast.NewSymbolTable(),
+		globalThisSymbol:          ast.NewSymbol(),
 	}
+	c.getGlobalIterableType = func() *Type { return nil }
+	c.getGlobalIterableIteratorType = func() *Type { return nil }
+	c.getGlobalAsyncIterableType = func() *Type { return nil }
+	c.getGlobalAsyncIterableIteratorType = func() *Type { return nil }
 	initializeCheckFormatPrimitiveTypes(c)
 	c.compareSymbols = c.compareSymbolsWorker
 	c.subtypeRelation = &Relation{}
@@ -358,6 +653,31 @@ func initializeCheckFormatArrayTarget(c *Checker, target *Type) {
 	data.declaredMembers = ast.NewSymbolTable()
 	data.declaredIndexInfos = []*IndexInfo{NewIndexInfo(c.numberType, arrayParameter, false, nil)}
 	data.baseTypesResolved = true
+}
+
+func newCheckFormatInterfaceTarget(c *Checker, symbol *ast.Symbol, typeParameterNames ...string) *Type {
+	target := c.newObjectType(ObjectFlagsInterface, symbol)
+	data := target.AsInterfaceType()
+	data.instantiations = make(map[CacheHashKey]*Type)
+	data.declaredMembersResolved = true
+	data.declaredMembers = ast.NewSymbolTable()
+	data.baseTypesResolved = true
+	if len(typeParameterNames) > 0 {
+		parameters := make([]*Type, 0, len(typeParameterNames)+1)
+		for _, name := range typeParameterNames {
+			parameterSymbol := ast.NewSymbol()
+			parameterSymbol.SetName(name)
+			parameterSymbol.SetFlags(ast.SymbolFlagsTypeParameter)
+			parameters = append(parameters, c.newTypeParameter(parameterSymbol))
+		}
+		thisType := c.newTypeParameter(nil)
+		thisType.AsTypeParameter().isThisType = true
+		thisType.AsTypeParameter().constraint = target
+		parameters = append(parameters, thisType)
+		data.allTypeParameters = parameters
+		data.thisType = thisType
+	}
+	return target
 }
 
 func initializeCheckFormatPrimitiveTypes(c *Checker) {

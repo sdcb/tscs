@@ -1,19 +1,24 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: internal/checker/printer.go (TypeToString, typeToString,
-// toNodeBuilderFlags, TypeToStringEx, typeToStringEx), internal/checker/printer.go
-// (formatUnionTypes), and internal/checker/nodebuilderimpl.go
-// (defaultMaximumTruncationLength, noTruncationMaximumTruncationLength,
-// createAnonymousTypeNode, createAnonymousTypeNodeEx).
+// toNodeBuilderFlags, TypeToStringEx, typeToStringEx, formatUnionTypes),
+// internal/checker/nodebuilderimpl.go (typeToTypeNode, symbolToTypeNode,
+// typeReferenceToTypeNode, createAccessFromSymbolChain,
+// getNameOfSymbolAsWritten, appendReferenceToType,
+// defaultMaximumTruncationLength, noTruncationMaximumTruncationLength,
+// createAnonymousTypeNode, createAnonymousTypeNodeEx),
+// internal/checker/symbolaccessibility.go (accessible symbol chains and
+// qualification), and internal/checker/checker.go (symbol and alias lookup).
 // Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports the basic typeToString pipeline for
-// primitive, literal, union, intersection, array, tuple, and basic anonymous
-// object types. It retains upstream serialization-depth protection, UTF-8 byte
-// limits, flag mapping,
-// writer configuration, and printer comment policy. SerializationLevel is
-// shared with Checker/Diagnostics and CompilerOptions with Checker/Program.
-// Structurally resolved anonymous objects with basic properties are supported;
-// named symbols, signatures, index signatures, mapped types, and other alias
-// serialization dependencies outside this slice fail explicitly.
+// Apache-2.0 modifications: ports the typeToString pipeline for primitive,
+// literal, union, intersection, alias, named/generic reference, array, tuple,
+// and basic anonymous object types. It retains upstream serialization-depth
+// protection, UTF-8 byte limits, flag mapping, writer configuration, printer
+// comment policy, alias expansion controls, and qualified-name collision
+// recovery. SerializationLevel is shared with Checker/Diagnostics,
+// CompilerOptions with Checker/Program, and checker links with the mainline
+// symbol, type, and object slices. Import-type module specifier generation,
+// late-bound symbol forms, signatures, mapped types, and other serialization
+// dependencies outside this slice fail explicitly.
 
 using System;
 using System.Text;
@@ -288,6 +293,74 @@ internal partial class Checker
         }
 
         return true;
+    }
+
+    internal Symbol? GetMergedSymbolForDisplay(Symbol? symbol) => GetMergedSymbol(symbol);
+
+    internal Symbol? GetResolvedSymbolForDisplay(Symbol? symbol) => ResolveSymbolEx(symbol, dontResolveAlias: false);
+
+    internal Symbol? GetParentOfSymbolForDisplay(Symbol symbol)
+    {
+        Symbol? parent = symbol.Parent();
+        return parent is null
+            ? null
+            : GetMergedSymbol(GetLateBoundSymbol(parent));
+    }
+
+    internal Symbol? GetSymbolOfDeclarationForDisplay(Node declaration) =>
+        GetSymbolOfDeclaration(declaration);
+
+    internal SymbolTable? GetExportsOfSymbolForDisplay(Symbol symbol) =>
+        GetExportsOfSymbolInternal(symbol);
+
+    internal Symbol? ResolveNameForDisplay(Node location, string name, SymbolFlags meaning) =>
+        ResolveName(
+            location,
+            name,
+            meaning,
+            nameNotFoundMessage: null,
+            isUse: false,
+            excludeGlobals: false);
+
+    internal Type? GetDefaultFromTypeParameterForDisplay(Type typeParameter) =>
+        GetDefaultFromTypeParameter(typeParameter);
+
+    internal bool IsTupleTypeForDisplay(Type type) => IsTupleType(type);
+
+    internal int CompareSymbolsForDisplay(Symbol? left, Symbol? right) =>
+        CompareSymbols(left, right);
+
+    internal bool IsLibSymbolForHoverVerbosityForDisplay(Symbol? symbol)
+    {
+        if (symbol is null || Program is null)
+        {
+            return false;
+        }
+
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            SourceFile? sourceFile = AstApi.GetSourceFileOfNode(declarations[index]);
+            if (sourceFile is null)
+            {
+                continue;
+            }
+
+            foreach (TypeScriptCS.Compiler.Graph.ProgramGraphNode node in Program.Graph.Files)
+            {
+                if (ReferenceEquals(node.SourceFile, sourceFile) && node.IsDefaultLib)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static string TruncateUtf8(string value, int byteCount)
