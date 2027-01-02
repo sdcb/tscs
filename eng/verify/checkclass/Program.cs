@@ -153,7 +153,10 @@ internal static class Program
             new("extends.instanceMismatch", "class A { x: string; } class B extends A { x: number; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.genericMismatch", "class A<T> { x: T; } class B extends A<string> { x: number; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.staticMismatch", "class A { static x: string; } class B extends A { static x: number; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("extends.recursiveCallableParameter", "interface R { m(x: R): R; } class A implements R { m(x: R): R { return x; } } class B extends A { m(x: R): R { return x; } }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("extends.recursiveAbstractCallable", "abstract class A { abstract m(x: A): A; } abstract class B extends A { abstract m(x: B): B; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.privateConstructor", "class A { private constructor() {} } class B extends A {}", "classLike", K(Kind.ClassDeclaration), NodeIndex: 1),
+            new("extends.privateNominalMismatch", "class A { private x: string; } class B extends A { private x: string; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.propertyOverMethod", "class A { m(): string { return \"\"; } } class B extends A { m: string; }", "classLike", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.propertyOverMethodWithParams", "class A { m(x: string): number { return 1; } } class B extends A { m: string; }", "classLike", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("extends.methodOverProperty", "class A { m: string; } class B extends A { m(): string { return \"\"; } }", "classLike", K(Kind.ClassDeclaration), NodeIndex: 1),
@@ -163,6 +166,8 @@ internal static class Program
             new("implements.sixMissingProperties", "interface I { a: string; b: string; c: string; d: string; e: string; f: string; } class C implements I {}", "class", K(Kind.ClassDeclaration)),
             new("implements.class", "class A {} class C implements A {}", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("implements.indexMissing", "interface I { [k: string]: number; } class C implements I {}", "class", K(Kind.ClassDeclaration)),
+            new("implements.callableInterface", "interface I { (): void; } class C implements I {}", "class", K(Kind.ClassDeclaration)),
+            new("implements.recursiveCallable", "interface I { m(x: I): I; } class C implements I { m(x: I): I { return x; } }", "class", K(Kind.ClassDeclaration)),
 
             new("override.noBase", "class C { override x: string; }", "class", K(Kind.ClassDeclaration)),
             new("override.missingBaseMember", "class A {} class B extends A { override x: string; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
@@ -569,10 +574,6 @@ internal static class Program
         ExpectUnsupported("constructor branch flow", "class C { x: string; constructor(b: boolean) { if (b) { this.x = \"ok\"; } } }", (checker, _, node) => checker.CheckClassLikeDeclaration(node), strictNullChecks: true, strictPropertyInitialization: true);
         count++;
         ExpectUnsupported("constructor parameter binding pattern", "class C { constructor(public {x}: {x: number}) {} }", (checker, _, node) => checker.CheckClassDeclaration(node));
-        count++;
-        ExpectUnsupported("callable interface relation", "interface I { (): void; } class C implements I {}", (checker, _, node) => checker.CheckClassDeclaration(node));
-        count++;
-        ExpectUnsupported("private override nominal identity", "class A { private x: string; } class B extends A { private x: string; }", (checker, file, _) => checker.CheckClassDeclaration(FindNode(file, Kind.ClassDeclaration, 1)));
         count++;
         ExpectUnsupported("class variance annotation", "class C<in out T> {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;

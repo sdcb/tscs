@@ -1282,7 +1282,7 @@ internal partial class Checker
         }
     }
 
-    /// <summary>Ports upstream <c>isImplementationCompatibleWithOverload</c> with class-aware relations.</summary>
+    /// <summary>Ports upstream <c>isImplementationCompatibleWithOverload</c> through shared signature relations.</summary>
     private bool IsImplementationCompatibleWithOverloadForClassChecking(
         Signature implementation,
         Signature overload)
@@ -1295,17 +1295,7 @@ internal partial class Checker
             IsTypeAssignableToForClassChecking(targetReturnType, sourceReturnType) ||
             IsTypeAssignableToForClassChecking(sourceReturnType, targetReturnType))
         {
-            return CompareSignaturesRelated(
-                erasedSource,
-                erasedTarget,
-                SignatureCheckMode.IgnoreReturnTypes,
-                reportErrors: false,
-                errorReporter: null,
-                compareTypes: (source, target, _) =>
-                    IsTypeAssignableToForClassChecking(source, target)
-                        ? Ternary.True
-                        : Ternary.False,
-                reportUnreliableMarkers: null) != Ternary.False;
+            return IsSignatureAssignableTo(erasedSource, erasedTarget, ignoreReturnTypes: true);
         }
 
         return false;

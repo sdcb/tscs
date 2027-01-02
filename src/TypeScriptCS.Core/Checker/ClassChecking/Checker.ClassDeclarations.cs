@@ -194,7 +194,7 @@ internal partial class Checker
             else
             {
                 Type staticBaseWithoutSignatures = GetTypeWithoutSignatures(staticBaseType);
-                if (!IsStructuredTypeAssignableForClassChecking(staticType, staticBaseWithoutSignatures))
+                if (!IsTypeAssignableTo(staticType, staticBaseWithoutSignatures))
                 {
                     ReportStaticSideAssignabilityError(
                         staticType,
@@ -1026,48 +1026,6 @@ internal partial class Checker
             broadDiagnostic,
             sourceText,
             targetText));
-    }
-
-    private bool IsStructuredTypeAssignableForClassChecking(Type source, Type target)
-    {
-        if (ReferenceEquals(source, target))
-        {
-            return true;
-        }
-
-        if ((source.Flags() & TypeFlags.Object) == 0 ||
-            (target.Flags() & TypeFlags.Object) == 0)
-        {
-            return IsTypeAssignableToForClassChecking(source, target);
-        }
-
-        EnsureStructuredTypeReadyForRelation(source);
-        EnsureStructuredTypeReadyForRelation(target);
-        Symbol[] targetProperties = GetPropertiesOfType(target) ?? [];
-        for (int index = 0; index < targetProperties.Length; index++)
-        {
-            Symbol targetProperty = targetProperties[index];
-            Symbol? sourceProperty = GetPropertyOfObjectType(source, targetProperty.Name())
-                ?? GetPropertyOfType(source, targetProperty.Name());
-            if (sourceProperty is null)
-            {
-                if ((targetProperty.Flags() & SymbolFlags.Optional) != 0)
-                {
-                    continue;
-                }
-
-                return false;
-            }
-
-            if (!IsTypeAssignableToForClassChecking(
-                    GetTypeOfSymbolForClassChecking(sourceProperty),
-                    GetTypeOfSymbolForClassChecking(targetProperty)))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private void ReportStaticSideAssignabilityError(Type source, Type target, Node errorNode)

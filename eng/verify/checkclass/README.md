@@ -46,6 +46,9 @@ Covered behavior:
 - class-member assignability through anonymous function/method types and
   class-aware overload signature compatibility used by method overrides and
   abstract method implementations.
+- recursive callable relations through the shared assignability cache,
+  including callable interface implementations and private nominal member
+  identity diagnostics.
 
 Explicit boundary cases checked directly in C# include decorators, JSDoc,
 class-level generic constraints/defaults/variance, merged class declarations,
