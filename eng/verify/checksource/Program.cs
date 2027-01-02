@@ -1085,22 +1085,6 @@ internal static class Program
                 false
             ),
             (
-                "interface-variance-marker",
-                "interface Box<out T> { value: T; }",
-                "type-parameter variance marker checking",
-                null,
-                false
-            ),
-            (
-                "jsdoc-interface-heritage-boundary",
-                "/** {@link Derived.field} */\n" +
-                "interface Base { field: number; }\n" +
-                "interface Derived extends Base { own: string; }",
-                "Interface extends-clause resolution",
-                null,
-                false
-            ),
-            (
                 "valid-generic-wrapper-type-dispatch",
                 "class Wrapper<T> {\n" +
                 "  constructor(public value: T) {}\n" +
@@ -1126,6 +1110,22 @@ internal static class Program
                 "type Entry = string;\n" +
                 "const box = new Box<Entry>();",
                 "Generic construct and call candidates",
+                null,
+                false
+            ),
+            (
+                "interface-variance-marker",
+                "interface Box<out T> { value: T; }",
+                "type-parameter variance marker checking",
+                null,
+                false
+            ),
+            (
+                "jsdoc-interface-heritage-boundary",
+                "/** {@link Derived.field} */\n" +
+                "interface Base { field: number; }\n" +
+                "interface Derived extends Base { own: string; }",
+                "Interface extends-clause resolution",
                 null,
                 false
             ),
