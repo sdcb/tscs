@@ -81,10 +81,12 @@ internal partial class Checker
                     : RequireInitializedType(VoidType, nameof(VoidType));
             }
 
-            // The shared primitive reducer preserves upstream reference deduplication,
-            // void-over-undefined reduction, and canonical union order for this slice's
-            // return types; structured subtype reduction remains in the relation slice.
-            returnType = GetSubtypeReducedPrimitiveUnion(types);
+            // Upstream getUnionTypeEx returns a single type unchanged before subtype
+            // reduction; the shared primitive reducer handles the remaining primitive
+            // unions while structured subtype reduction remains in the relation slice.
+            returnType = types.Length == 1
+                ? types[0]
+                : GetSubtypeReducedPrimitiveUnion(types);
         }
 
         if (returnType is not null)

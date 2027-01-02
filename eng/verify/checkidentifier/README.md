@@ -23,6 +23,16 @@ diagnostics (`TS2588`), parenthesized and `typeof` identifiers, literal and
 union flow reduction, shadowed bindings, assignment and branching flow,
 `typeof` condition narrowing, and the identity of repeated identifier type
 results through the shared `Checker/Flow` implementation.
+Cross-container cases cover closed-over constants, parameters, mutable locals
+before and after their last assignment, uninitialized locals, nested arrows,
+namespace blocks, object and class-expression methods, loop fixed points, array
+mutation, normal void/dotted calls, never-returning calls, assertion calls, and
+source-order identifier resolution inside conditions. The real upstream Vue
+`makeMap.ts` source is included as a differential expression case; both
+harnesses skip direct checking of its for-of target declaration because that
+declaration type belongs to the statement/declaration slice, while the
+identifier reference is still evaluated through the real outer loop and
+array-mutation flow graph.
 
 The Go oracle uses the real `compiler.NewProgram` and cached checker. It runs
 source checking through `GetDiagnostics` and runs expression cases through the
@@ -31,6 +41,6 @@ resolve expression-position symbols first so Flow reference matching consumes
 real `SymbolNodeLinks`. Both sides emit the same diagnostic fields and stable
 type descriptions without absolute paths.
 
-Explicit boundary checks confirm that loop-label identifier flow and automatic
-uninitialized-variable typing fail with `NotSupportedException` rather than
-returning a fabricated `any` type.
+Explicit boundary checks confirm that automatic uninitialized-variable typing
+fails with `NotSupportedException` rather than returning a fabricated `any`
+type, and that direct readonly assignment checking emits `TS2588`.

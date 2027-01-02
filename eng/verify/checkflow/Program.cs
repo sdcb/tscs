@@ -150,6 +150,18 @@ internal static class Program
             "declare let cond: { flag: boolean }; let x; if (cond.flag) { x = \"a\"; } else { x = 1; } x;", NoImplicitAny: true),
         new("auto_array_empty_final", true,
             "let x = []; x;", NoImplicitAny: true),
+        new("array_mutation_declared_non_auto", true,
+            "let x: string | number; x[0] = \"a\"; x;"),
+        new("auto_array_push_string", true,
+            "let x = []; x.push(\"a\"); x;", NoImplicitAny: true),
+        new("auto_array_push_union", true,
+            "let x = []; x.push(\"a\"); x.push(1); x;", NoImplicitAny: true),
+        new("auto_array_unshift_number", true,
+            "let x = []; x.unshift(1); x;", NoImplicitAny: true),
+        new("auto_array_numeric_element_assignment", true,
+            "let x = []; x[0] = 1; x;", NoImplicitAny: true),
+        new("auto_array_non_numeric_element_assignment", true,
+            "let x = []; x[\"k\"] = 1; x;", NoImplicitAny: true),
         new("symbol.auto_uninitialized", true,
             "let x;", NoImplicitAny: true, Mode: "symbol"),
         new("symbol.auto_null", true,
@@ -189,7 +201,7 @@ internal static class Program
                 $"PASS checkflow: {expected.Count.ToString(CultureInfo.InvariantCulture)} differential observations " +
                 "cover simple assignment/declaration narrowing, typeof/null/truthiness branches, logical conditions, " +
                 "compound assignment, if/else branch merging, loop-label fixed-point convergence, loop cache " +
-                "reuse/keying, noImplicitAny auto typing, and circular inference diagnostics over real Binder " +
+                "reuse/keying, array-mutation evolution, noImplicitAny auto typing, and circular inference diagnostics over real Binder " +
                 "flow nodes; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported branches failed explicitly.");
             return 0;
@@ -621,7 +633,6 @@ internal static class Program
             ("switch clause", "let x: string | number; switch (x) { case \"a\": x; }"),
             ("call condition", "let x: string | number; if (f(x)) { x; }"),
             ("property condition", "let x: string | number; if (x.flag) { x; }"),
-            ("array mutation", "let x: string | number; x[0] = \"a\"; x;"),
         ];
 
         int failures = 0;

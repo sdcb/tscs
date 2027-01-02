@@ -394,6 +394,18 @@ internal static class Program
             [2304],
             null),
         new(
+            "source.closureConditionFlow",
+            "source",
+            "function outer(flag: boolean) {\n" +
+            "  let value: string | number = 1;\n" +
+            "  if (flag && flag) { value = \"ready\"; }\n" +
+            "  return () => value;\n" +
+            "}\n",
+            -1,
+            StrictConfig,
+            [],
+            null),
+        new(
             "expr.numberBinding",
             "expression",
             "let a: number = 1;\nconst b: number = a;\n",
@@ -515,6 +527,275 @@ internal static class Program
             4,
             StrictConfig,
             [2454],
+            "shape=union:["),
+        new(
+            "expr.closureConst",
+            "expression",
+            "const value: string = \"x\";\n" +
+            "const read = () => {\n" +
+            "    const copy: string = value;\n" +
+            "};\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureParameter",
+            "expression",
+            "function outer(param: string) {\n" +
+            "  return () => {\n" +
+            "    const copy: string = param;\n" +
+            "  };\n" +
+            "}\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureAssignedLet",
+            "expression",
+            "let value: string | number = 1;\n" +
+            "value = \"ready\";\n" +
+            "const read = () => value;\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureParameterAssigned",
+            "expression",
+            "function outer(param: string | number) {\n" +
+            "  param = \"ready\";\n" +
+            "  return () => param;\n" +
+            "}\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureBeforeLastAssignment",
+            "expression",
+            "let value: string | number = 1;\n" +
+            "const read = () => value;\n" +
+            "value = \"ready\";\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=union:["),
+        new(
+            "expr.closureUninitialized",
+            "expression",
+            "function outer() {\n" +
+            "  let value: number;\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            3,
+            StrictConfig,
+            [2454],
+            "shape=intrinsic:number"),
+        new(
+            "expr.globalClosureUninitialized",
+            "expression",
+            "let value: number;\n" +
+            "const read = () => value;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.closureUninitializedAssigned",
+            "expression",
+            "let value: number;\n" +
+            "value = 1;\n" +
+            "const read = () => value;\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.closureNestedFunctionAssignment",
+            "expression",
+            "let value: number;\n" +
+            "function init() { value = 1; }\n" +
+            "const read = () => value;\n",
+            4,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.closureCompoundPosition",
+            "expression",
+            "let value: string | number = 1;\n" +
+            "if (true) {\n" +
+            "  value = \"ready\";\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=union:["),
+        new(
+            "expr.closureExportPosition",
+            "expression",
+            "let value: string | number = 1;\n" +
+            "value = \"ready\";\n" +
+            "export { value };\n" +
+            "const read = () => value;\n",
+            4,
+            StrictConfig,
+            [],
+            "shape=union:["),
+        new(
+            "expr.nestedClosureConst",
+            "expression",
+            "const value: string = \"x\";\n" +
+            "const read = () => () => value;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.moduleClosureConst",
+            "expression",
+            "namespace N {\n" +
+            "  const value: string = \"x\";\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            3,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.objectMethodClosure",
+            "expression",
+            "const value: string = \"x\";\n" +
+            "({ \n" +
+            "  [\"read\"]() { return value; }\n" +
+            "});\n",
+            1,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.classExpressionMethodClosure",
+            "expression",
+            "const value: string = \"x\";\n" +
+            "(class {\n" +
+            "  [\"read\"]() { return value; }\n" +
+            "});\n",
+            1,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "corpus.vueMakeMap",
+            "expression",
+            "/**\n" +
+            " * Make a map and return a function for checking if a key\n" +
+            " * is in that map.\n" +
+            " * IMPORTANT: all calls of this function must be prefixed with\n" +
+            " * \\/\\*#\\_\\_PURE\\_\\_\\*\\/\n" +
+            " * So that rollup can tree-shake them if necessary.\n" +
+            " */\n" +
+            "\n" +
+            "/*@__NO_SIDE_EFFECTS__*/\n" +
+            "export function makeMap(str: string): (key: string) => boolean {\n" +
+            "  const map = Object.create(null)\n" +
+            "  for (const key of str.split(',')) map[key] = 1\n" +
+            "  return val => val in map\n" +
+            "}\n",
+            13,
+            StrictConfig,
+            [2304, 2304, 2304],
+            null),
+        new(
+            "expr.loopFlow",
+            "expression",
+            "let value: string | number = 1;\n" +
+            "while (true) { value = \"ready\"; }\n" +
+            "value;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=union:["),
+        new(
+            "expr.closureAcrossVoidCall",
+            "expression",
+            "declare function touch(): void;\n" +
+            "let value: string | number = 1;\n" +
+            "value = \"ready\";\n" +
+            "touch();\n" +
+            "const read = () => value;\n",
+            5,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureAcrossDottedCall",
+            "expression",
+            "function outer(gate: { touch(): void }) {\n" +
+            "  let value: string | number = 1;\n" +
+            "  value = \"ready\";\n" +
+            "  gate.touch();\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            8,
+            StrictConfig,
+            [2304, 2304],
+            "shape=intrinsic:string"),
+        new(
+            "expr.closureAcrossNeverCall",
+            "expression",
+            "declare function fail(): never;\n" +
+            "function outer() {\n" +
+            "  let value: number;\n" +
+            "  fail();\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            5,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.closureAcrossAssertionCall",
+            "expression",
+            "declare function assert(value: unknown): asserts value;\n" +
+            "function outer() {\n" +
+            "  let value: string | undefined;\n" +
+            "  assert(value);\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            8,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.reachableAfterVoidCall",
+            "expression",
+            "declare function touch(): void;\n" +
+            "function outer() {\n" +
+            "  let value: string | number = 1;\n" +
+            "  touch();\n" +
+            "  value = \"ready\";\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            6,
+            StrictConfig,
+            [],
+            "shape=intrinsic:string"),
+        new(
+            "expr.unreachableAfterFalseAssertion",
+            "expression",
+            "declare function assert(value: unknown): asserts value;\n" +
+            "function outer() {\n" +
+            "  let value: string | number = 1;\n" +
+            "  assert(false);\n" +
+            "  value = \"ready\";\n" +
+            "  const read = () => value;\n" +
+            "}\n",
+            8,
+            StrictConfig,
+            [],
             "shape=union:["),
         new(
             "expr.constAssignTarget",
@@ -677,6 +958,14 @@ internal static class Program
 
         foreach (Node declaration in declarations)
         {
+            // The identifier slice verifies references against the Binder flow graph.
+            // Checking a for-of loop target declaration itself belongs to statement and
+            // declaration slices, so leave its type to the corpus statement verifier.
+            if (declaration.Parent?.Parent?.Kind == Kind.ForOfStatement)
+            {
+                continue;
+            }
+
             checker.CheckVariableDeclaration(declaration);
         }
 
@@ -816,13 +1105,6 @@ internal static class Program
     {
         (string Id, string Source, int Occurrence, string Config, string ExpectedToken)[] cases =
         [
-            (
-                "loop-flow",
-                "let flag: boolean = true;\nlet x: number | string = 1;\n" +
-                "while (flag) { x = \"s\"; }\nx;\n",
-                4,
-                StrictConfig,
-                "Loop-label"),
             (
                 "automatic-without-initializer",
                 "let x;\nx;\n",

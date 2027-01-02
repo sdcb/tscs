@@ -24,12 +24,13 @@ loose null checks, truthiness, logical conditions, compound assignment, if/else
 merging, while/do-while/for loop-label fixed-point convergence, nested loops, repeated
 queries that reuse the loop cache, dotted and element-access cache-key paths (including
 constant entity-name keys, stable mutable keys, and the assigned-key non-dotted
-fallback), `NoImplicitAny` auto typing, empty evolving arrays, variable initializer
-inference, and circular-inference diagnostics. Diagnostic code, category, UTF-8 byte
-range, message text, order, and count are compared for the symbol cases. It also asserts
-explicit
-`NotSupportedException` failures for switch-clause, call-condition, property-condition,
-and array-mutation flow paths.
+fallback), `NoImplicitAny` auto typing, empty evolving arrays, array-mutation flow for
+declared unions and evolving arrays (`push`, `unshift`, and numeric element assignments,
+while non-numeric element assignments leave the evolving type unchanged), variable
+initializer inference, and circular-inference diagnostics. Diagnostic code, category,
+UTF-8 byte range, message text, order, and count are compared for the symbol cases. It
+also asserts explicit `NotSupportedException` failures for switch-clause,
+call-condition, and property-condition flow paths.
 
 Run directly against the sibling read-only upstream checkout with:
 

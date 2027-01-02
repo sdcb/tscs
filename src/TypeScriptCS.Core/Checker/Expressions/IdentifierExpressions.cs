@@ -10,7 +10,8 @@
 // Apache-2.0 modifications: ports source identifier checking over the shared
 // NameResolution, Symbols, Program, Diagnostics, AliasResolution, and Flow state,
 // including real alias type lookup, referenced-alias tracking, and JSDoc deprecation
-// suggestions. Unsupported flow nodes and unported automatic typing fail explicitly.
+// suggestions, closure flow-container extension, and assignment-position scanning.
+// Unported automatic typing and remaining flow boundaries fail explicitly.
 
 using System;
 using TypeScriptCS.Ast;
@@ -159,24 +160,45 @@ internal partial class Checker
         Node? declarationContainer = GetControlFlowContainer(declaration);
         Node? flowContainer = GetControlFlowContainer(node);
         bool isOuterVariable = !ReferenceEquals(flowContainer, declarationContainer);
-        if (isOuterVariable)
-        {
-            throw UnsupportedIdentifierFeature("control flow across a function or module boundary");
-        }
-
         bool isSpreadDestructuringAssignmentTarget =
             node.Parent is not null &&
             node.Parent.Parent is not null &&
             AstHelpers.IsSpreadAssignment(node.Parent) &&
             IsDestructuringAssignmentTargetForFlow(node.Parent.Parent);
         bool isModuleExports = (symbol.Flags() & SymbolFlags.ModuleExports) != 0;
-        Type? autoType = AutoType;
-        bool typeIsAutomatic = ReferenceEquals(t, autoType);
+        bool typeIsAutomatic = ReferenceEquals(t, AutoType) || ReferenceEquals(t, AutoArrayType);
         bool isAutomaticTypeInNonNull = typeIsAutomatic && node.Parent?.Kind == Kind.NonNullExpression;
+
+        // When the control flow originates in a function expression, arrow function, method, or accessor,
+        // extend the origin to the enclosing container when the closed-over value is immutable or is read
+        // after its last assignment in the declaring container.
+        while (flowContainer is not null &&
+               !ReferenceEquals(flowContainer, declarationContainer) &&
+               (AstHelpers.IsFunctionExpression(flowContainer) ||
+                AstHelpers.IsArrowFunction(flowContainer) ||
+                AstHelpers.IsObjectLiteralOrClassExpressionMethodOrAccessor(flowContainer)) &&
+               ((IsConstantVariable(localOrExportSymbol) && !ReferenceEquals(t, AutoArrayType)) ||
+                (IsParameterOrMutableLocalVariable(localOrExportSymbol) &&
+                 IsPastLastAssignment(localOrExportSymbol, node))))
+        {
+            flowContainer = GetControlFlowContainer(flowContainer);
+        }
+
+        // Uninitialized variables can only be diagnosed when the flow graph from the declaration
+        // is fully covered by the analyzed container.
+        bool isNeverInitialized =
+            immediateDeclaration is not null &&
+            immediateDeclaration.Kind == Kind.VariableDeclaration &&
+            immediateDeclaration.Parent?.Parent is not null &&
+            immediateDeclaration.Parent.Parent.Kind is not (Kind.ForInStatement or Kind.ForOfStatement) &&
+            NodeAccessors.Initializer(immediateDeclaration) is null &&
+            ((VariableDeclaration)immediateDeclaration).ExclamationToken is null &&
+            IsMutableLocalVariableDeclaration(immediateDeclaration) &&
+            !IsSymbolAssignedDefinitely(symbol);
 
         bool assumeInitialized = isParameter ||
             isAlias ||
-            (isOuterVariable && immediateDeclaration is not null) ||
+            (isOuterVariable && !isNeverInitialized) ||
             isSpreadDestructuringAssignmentTarget ||
             isModuleExports ||
             IsSameScopedBindingElement(node, declaration) ||

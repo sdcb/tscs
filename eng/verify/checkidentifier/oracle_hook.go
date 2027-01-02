@@ -242,6 +242,11 @@ func RunTSCSCheckIdentifierExpressionOracle(program Program, c *Checker, occurre
 	}
 	checkIdentifierOraclePrepareLinks(c, identifiers)
 	for _, declaration := range declarations {
+		// Checking a for-of loop target declaration itself belongs to statement and
+		// declaration slices; this expression harness evaluates identifier flow only.
+		if declaration.Parent != nil && declaration.Parent.Parent != nil && declaration.Parent.Parent.Kind == ast.KindForOfStatement {
+			continue
+		}
 		c.checkVariableDeclaration(declaration)
 	}
 	target := identifiers[occurrence]

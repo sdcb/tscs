@@ -57,6 +57,7 @@ func initializeCheckFlowOracle(c *Checker, strict bool, noImplicitAny bool) {
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
+	c.contextFreeTypes = make(map[*ast.Node]*Type)
 	c.assignmentReducedTypes = make(map[AssignmentReducedKey]*Type)
 	c.narrowedTypes = make(map[NarrowedTypeKey]*Type)
 	c.flowLoopCache = make(map[FlowLoopKey]*Type)
