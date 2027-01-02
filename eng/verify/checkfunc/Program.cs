@@ -97,6 +97,20 @@ internal static class Program
         }
         """;
 
+    private const string StrictNoImplicitAnyConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": true,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
     private static async Task<int> Main(string[] args)
     {
         string? temporaryDirectory = null;
@@ -427,6 +441,63 @@ internal static class Program
             StrictConfig,
             MainFile(
                 "/** docs */\nfunction documented(): number { return 1; }\n")),
+        new DifferentialCase(
+            "generic-function-declarations",
+            StrictConfig,
+            MainFile(
+                "function identity<T>(value: T): T { return value; }\n" +
+                "function constrained<T extends string>(value: T): T { return value; }\n" +
+                "function choose<T, U>(left: T, right: U): T | U { return left; }\n" +
+                "function mismatch<T>(value: T): T { return 1; }\n")),
+        new DifferentialCase(
+            "rest-parameters",
+            StrictConfig,
+            MainFile(
+                "function collect(prefix: string, ...values: number[]): number { return 0; }\n" +
+                "function genericRest<T>(...values: T[]): number { return 0; }\n" +
+                "function badRest(...values: number): number { return 0; }\n")),
+        new DifferentialCase(
+            "untyped-parameter-diagnostics",
+            StrictNoImplicitAnyConfig,
+            MainFile(
+                "function twice(value) {\n" +
+                "  return value * 2;\n" +
+                "}\n" +
+                "function restOnly(...values) {\n" +
+                "  return 0;\n" +
+                "}\n" +
+                "function initialized(start = 0): number {\n" +
+                "  return start;\n" +
+                "}\n" +
+                "function explicit(value): any {\n" +
+                "  return value;\n" +
+                "}\n")),
+        new DifferentialCase(
+            "untyped-parameter-loose",
+            StrictConfig,
+            MainFile(
+                "function loose(value): any { return value; }\n")),
+        new DifferentialCase(
+            "return-type-inference",
+            StrictNoImplicitAnyConfig,
+            MainFile(
+                "function word() { return \"hello\"; }\n" +
+                "function numberWord() { return 1; }\n" +
+                "function empty() {}\n")),
+        new DifferentialCase(
+            "untyped-no-implicit-returns",
+            NoImplicitReturnsConfig,
+            MainFile(
+                "function maybe(flag: boolean) {\n" +
+                "  if (flag) { return 1; }\n" +
+                "}\n" +
+                "function complete() { return 1; }\n")),
+        new DifferentialCase(
+            "this-and-parameter-property",
+            StrictConfig,
+            MainFile(
+                "function withThis(this: object, value: number): number { return value; }\n" +
+                "function invalid(public value: number): number { return 1; }\n")),
     ];
 
     private static Dictionary<string, string> MainFile(string source) =>
@@ -588,24 +659,6 @@ internal static class Program
         (string Id, string Source, string ExpectedToken, string? Config)[] cases =
         [
             (
-                "unannotated-return",
-                "function f(a: number) { return 1; }",
-                "explicit return type annotations",
-                null
-            ),
-            (
-                "exported-unannotated-default-parameter",
-                "export function f(source: string, start = 0): string { return source; }",
-                "parameters without explicit type annotations",
-                null
-            ),
-            (
-                "unannotated-parameter",
-                "function f(a): number { return 1; }",
-                "parameters without explicit type annotations",
-                null
-            ),
-            (
                 "async-function",
                 "async function f(): number { return 1; }",
                 "async functions",
@@ -618,30 +671,6 @@ internal static class Program
                 null
             ),
             (
-                "generic-function",
-                "function f<T>(): number { return 1; }",
-                "generic function declarations",
-                null
-            ),
-            (
-                "rest-parameter",
-                "function f(...a: number): number { return 1; }",
-                "rest parameters",
-                null
-            ),
-            (
-                "unannotated-default-parameter",
-                "function f(a = 1): number { return 1; }",
-                "parameters without explicit type annotations",
-                null
-            ),
-            (
-                "unannotated-optional-parameter",
-                "function f(a?): number { return 1; }",
-                "parameters without explicit type annotations",
-                null
-            ),
-            (
                 "ambient-implementation",
                 "declare function f(): number { return 1; }",
                 "ambient function bodies",
@@ -651,18 +680,6 @@ internal static class Program
                 "binding-parameter",
                 "function f({a}: {a: number}): number { return 1; }",
                 "binding-pattern parameters",
-                null
-            ),
-            (
-                "this-parameter",
-                "function f(this: number): number { return 1; }",
-                "this and new parameters",
-                null
-            ),
-            (
-                "parameter-modifier",
-                "function f(public a: number): number { return 1; }",
-                "parameter modifiers",
                 null
             ),
             (
@@ -748,6 +765,12 @@ internal static class Program
             "export function branch(flag: boolean): number {\n" +
             "  if (flag) { return 1; }\n" +
             "  return 2;\n" +
+            "}\n" +
+            "export function identity<T>(value: T): T { return value; }\n" +
+            "export function constrained<T extends string>(value: T): T { return value; }\n" +
+            "export function collect(prefix: string, ...values: number[]): number { return 0; }\n" +
+            "export function word() {\n" +
+            "  return \"hello\";\n" +
             "}\n";
         string projectRoot = CreateFixture(
             Path.Combine(fixtureContainer, "source-checking-integration"),
@@ -769,6 +792,30 @@ internal static class Program
             string firstText = first is null ? "<none>" : string.Join("; ", first.Select(static item => item.ToString()));
             throw new InvalidDataException(
                 "SourceChecking integration produced unexpected diagnostics: " + firstText);
+        }
+
+        string untypedRoot = CreateFixture(
+            Path.Combine(fixtureContainer, "source-checking-untyped-integration"),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["tsconfig.json"] = StrictNoImplicitAnyConfig,
+                ["src/main.ts"] =
+                    "export function twice(value) { return value * 2; }\n" +
+                    "export function restOnly(...values) { return 0; }\n",
+            });
+        var untypedRequest = new OracleRequest(
+            "source-checking-untyped-integration",
+            "tsconfig.json",
+            untypedRoot.Replace('\\', '/'));
+        (program, checker) = LoadProgram(untypedRequest);
+        file = program.SourceFiles().Single();
+        Diagnostic[]? untypedFirst = checker.CheckSourceFileAndGetDiagnostics(file);
+        if (untypedFirst is not { Length: 2 } ||
+            untypedFirst[0].Code() != 7006 ||
+            untypedFirst[1].Code() != 7019)
+        {
+            throw new InvalidDataException(
+                "SourceChecking integration did not report TS7006 and TS7019 for untyped parameters.");
         }
     }
 

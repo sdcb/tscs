@@ -23,6 +23,7 @@
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Collections;
 using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using AstTools = TypeScriptCS.Ast.Ast;
@@ -222,6 +223,11 @@ internal partial class Checker
         }
 
         Type? annotationReturnType = GetReturnTypeFromAnnotation(declaration);
+        if (annotationReturnType is null && body is not null)
+        {
+            EnsureFunctionReturnTypeFromBody(declaration);
+        }
+
         CheckAllCodePathsInNonVoidFunctionReturnOrThrow(declaration, annotationReturnType);
 
         if (declaration.FullSignature is not null)
@@ -229,13 +235,17 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("JSDoc full-signature checking");
         }
 
-        if (declaration.Type is null)
+        if (declaration.Type is null && body is null)
         {
-            throw UnsupportedFunctionFeature("function declarations without explicit return type annotations");
+            throw UnsupportedFunctionFeature("ambient or overload signatures without explicit return type annotations");
         }
     }
 
-    /// <summary>Ports the supported non-diagnostic prefix of <c>checkSignatureDeclaration</c>.</summary>
+    /// <summary>
+    /// Ports <c>checkSignatureDeclaration</c> by delegating fully annotated ordinary
+    /// signatures to Checker/SignatureChecking and sharing its type-parameter,
+    /// parameter, and type-node routines for JSDoc and untyped-parameter branches.
+    /// </summary>
     internal void CheckSignatureDeclaration(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -243,7 +253,6 @@ internal partial class Checker
             ?? throw UnsupportedFunctionFeature(
                 "signature checking for " + node.KindString());
 
-        _ = CheckGrammarFunctionLikeDeclaration(declaration);
         FunctionFlags functionFlags = GetFunctionFlags(declaration);
         if ((functionFlags & FunctionFlags.Generator) != 0)
         {
@@ -255,55 +264,116 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("async functions");
         }
 
-        if (declaration.TypeParameters is not null)
-        {
-            throw UnsupportedFunctionFeature("generic function declarations");
-        }
-
         if (declaration.FullSignature is not null)
         {
             throw UnsupportedFunctionFeature("JSDoc full-signature checking");
         }
+
+        if ((declaration.Flags & NodeFlags.HasJSDoc) == 0 &&
+            !HasUntypedParameters(declaration))
+        {
+            CheckSignatureDeclarationForSignatureChecking(declaration);
+            RemoveFunctionTypeParameterDeferredNodes(declaration);
+            return;
+        }
+
+        CheckFunctionSignatureDeclarationExtended(declaration);
+    }
+
+    private static bool HasUntypedParameters(FunctionDeclaration declaration)
+    {
+        Node[]? parameters = declaration.Parameters?.Nodes;
+        if (parameters is null)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < parameters.Length; index++)
+        {
+            if (NodeAccessors.Type(parameters[index]) is null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Runs the shared SignatureChecking phases for signatures that include JSDoc
+    /// or an untyped parameter, which the signature verifier rejects explicitly.
+    /// </summary>
+    private void CheckFunctionSignatureDeclarationExtended(FunctionDeclaration declaration)
+    {
+        _ = CheckGrammarFunctionLikeDeclaration(declaration);
+        CheckTypeParameters(NodeAccessors.TypeParameters(declaration));
+        RemoveFunctionTypeParameterDeferredNodes(declaration);
 
         Node[]? parameters = declaration.Parameters?.Nodes;
         if (parameters is not null)
         {
             for (int index = 0; index < parameters.Length; index++)
             {
-                CheckParameter(parameters[index]);
+                Node parameter = parameters[index];
+                CheckSourceElementJSDoc(parameter);
+                if (NodeAccessors.Type(parameter) is not null)
+                {
+                    CheckSignatureParameterForSignatureChecking(parameter);
+                }
+                else
+                {
+                    CheckUntypedFunctionParameter(NodeCasts.AsParameterDeclaration(parameter));
+                }
             }
         }
 
         Node? returnTypeNode = declaration.Type;
-        if (returnTypeNode is null)
+        if (returnTypeNode is not null)
         {
-            throw UnsupportedFunctionFeature("function declarations without explicit return type annotations");
+            CheckSourceElementJSDoc(returnTypeNode);
+            CheckSignatureTypeNode(returnTypeNode);
         }
 
-        CheckSourceElementJSDoc(returnTypeNode);
-        CheckSourceElementForVariableTypeNode(returnTypeNode);
+        RegisterForUnusedIdentifiersCheck(declaration);
     }
 
     /// <summary>
-    /// Ports <c>checkParameter</c> for explicitly annotated identifier parameters,
-    /// including optional and default-initialized parameters.
+    /// Removes function type parameters from the deferred set because upstream
+    /// <c>checkTypeParameterDeferred</c> performs no work for function declarations.
     /// </summary>
-    internal void CheckParameter(Node node)
+    private void RemoveFunctionTypeParameterDeferredNodes(Node declaration)
     {
-        ArgumentNullException.ThrowIfNull(node);
-        ParameterDeclaration parameter = node as ParameterDeclaration
-            ?? throw new ArgumentException("Expected a ParameterDeclaration node.", nameof(node));
+        Node[]? typeParameters = NodeAccessors.TypeParameters(declaration);
+        SourceFile? sourceFile = AstTools.GetSourceFileOfNode(declaration);
+        if (typeParameters is null || sourceFile is null)
+        {
+            return;
+        }
 
-        CheckSourceElementJSDoc(parameter);
+        SourceFileLinks links = GetSourceFileLinks(sourceFile);
+        OrderedSet<Node>? deferredNodes = links.DeferredNodes;
+        if (deferredNodes is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            deferredNodes.Delete(typeParameters[index]);
+        }
+    }
+
+    /// <summary>
+    /// Ports the unannotated identifier-parameter branches of
+    /// <c>checkVariableLikeDeclaration</c>, <c>getTypeForVariableLikeDeclaration</c>,
+    /// <c>widenTypeForVariableLikeDeclaration</c>, and <c>reportImplicitAny</c>.
+    /// </summary>
+    private void CheckUntypedFunctionParameter(ParameterDeclaration parameter)
+    {
         _ = CheckGrammarModifiers(parameter);
         if (parameter.Modifiers?.Nodes is { Length: > 0 })
         {
-            throw UnsupportedFunctionFeature("parameter modifiers");
-        }
-
-        if (parameter.DotDotDotToken is not null)
-        {
-            throw UnsupportedFunctionFeature("rest parameters");
+            throw UnsupportedFunctionFeature("untyped parameter modifiers");
         }
 
         Node name = parameter.Name
@@ -324,15 +394,6 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("this and new parameters");
         }
 
-        Node? typeNode = parameter.Type;
-        if (typeNode is null)
-        {
-            throw UnsupportedFunctionFeature("parameters without explicit type annotations");
-        }
-
-        CheckSourceElementJSDoc(typeNode);
-        CheckSourceElementForVariableTypeNode(typeNode);
-
         Node? initializer = parameter.Initializer;
         if (initializer is not null &&
             parameter.Parent is { } containingFunction &&
@@ -351,12 +412,48 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("alias parameter symbols");
         }
 
-        Type type = ConvertAutoToAny(GetTypeOfSymbol(symbol));
         if (!ReferenceEquals(parameter, symbol.ValueDeclaration()))
         {
             throw UnsupportedFunctionFeature("secondary parameter declaration checking");
         }
 
+        ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
+        if (!PushTypeResolution(symbol, TypeSystemPropertyName.Type))
+        {
+            links.ResolvedType = ReportCircularityError(symbol);
+            return;
+        }
+
+        Type type;
+        try
+        {
+            if (initializer is not null)
+            {
+                Type initializerType = CheckExpressionCached(initializer);
+                type = AddOptionalityEx(
+                    WidenTypeInferredFromInitializer(parameter, initializerType),
+                    isProperty: false,
+                    isOptional: IsOptionalDeclaration(parameter));
+            }
+            else
+            {
+                type = IsRestParameter(parameter)
+                    ? RequireInitializedType(AnyArrayType, nameof(AnyArrayType))
+                    : RequireInitializedType(AnyType, nameof(AnyType));
+            }
+
+            if (!PopTypeResolution())
+            {
+                type = ReportCircularityError(symbol);
+            }
+        }
+        catch
+        {
+            PopTypeResolutionAfterFailure(symbol, TypeSystemPropertyName.Type);
+            throw;
+        }
+
+        links.ResolvedType ??= type;
         if (initializer is not null)
         {
             Type initializerType = CheckExpressionCached(initializer);
@@ -367,6 +464,10 @@ internal partial class Checker
                 initializer,
                 headMessage: null,
                 diagnosticOutput: null);
+        }
+        else
+        {
+            ReportImplicitAnyForUntypedParameter(parameter, parameterName, type);
         }
 
         Node[]? declarations = symbol.Declarations();
@@ -380,7 +481,72 @@ internal partial class Checker
             throw UnsupportedFunctionFeature("exported parameter symbol checking");
         }
 
+        CheckExportsOnMergedDeclarations(parameter);
         CheckCollisionsForDeclarationName(parameter, name);
+        CheckUntypedRestParameterArrayConstraint(parameter, symbol);
+    }
+
+    private void ReportImplicitAnyForUntypedParameter(
+        ParameterDeclaration parameter,
+        string parameterName,
+        Type type)
+    {
+        bool isRest = IsRestParameter(parameter);
+        string typeText = TypeToString(GetWidenedType(type));
+        if (NoImplicitAny)
+        {
+            if (isRest)
+            {
+                ErrorOrSuggestion(
+                    true,
+                    parameter,
+                    DiagnosticMessages.RestParameter0ImplicitlyHasAnAnyType,
+                    parameterName,
+                    typeText);
+            }
+            else
+            {
+                ErrorOrSuggestion(
+                    true,
+                    parameter,
+                    DiagnosticMessages.Parameter0ImplicitlyHasAn1Type,
+                    parameterName,
+                    typeText);
+            }
+        }
+        else if (isRest)
+        {
+            ErrorOrSuggestion(
+                false,
+                parameter,
+                DiagnosticMessages.RestParameter0ImplicitlyHasAnAnyTypeButABetterTypeMayBeInferredFromUsage,
+                parameterName,
+                typeText);
+        }
+        else
+        {
+            ErrorOrSuggestion(
+                false,
+                parameter,
+                DiagnosticMessages.Parameter0ImplicitlyHasAn1TypeButABetterTypeMayBeInferredFromUsage,
+                parameterName,
+                typeText);
+        }
+    }
+
+    private void CheckUntypedRestParameterArrayConstraint(ParameterDeclaration parameter, Symbol symbol)
+    {
+        if (!IsRestParameter(parameter))
+        {
+            return;
+        }
+
+        Type parameterType = GetReducedType(GetTypeOfSymbol(symbol));
+        Type readonlyArrayType = RequireInitializedType(AnyReadonlyArrayType, nameof(AnyReadonlyArrayType));
+        if (!IsTypeAssignableTo(parameterType, readonlyArrayType))
+        {
+            _ = Error(parameter, DiagnosticMessages.ARestParameterMustBeOfAnArrayType);
+        }
     }
 
     /// <summary>Ports <c>unwrapReturnType</c> for ordinary functions.</summary>
@@ -411,7 +577,7 @@ internal partial class Checker
         Type expressionType = RequireInitializedType(UndefinedType, nameof(UndefinedType));
         if (expression is not null)
         {
-            expressionType = CheckExpressionCached(expression);
+            expressionType = CheckFunctionReturnExpression(expression);
         }
 
         _ = CheckGrammarStatementInAmbientContextForSlice(statement);
@@ -434,6 +600,11 @@ internal partial class Checker
         }
 
         Signature signature = GetSignatureFromDeclaration(container);
+        if (GetReturnTypeFromAnnotation(container) is null)
+        {
+            EnsureFunctionReturnTypeFromBody(container);
+        }
+
         Type returnType = GetReturnTypeOfSignature(signature);
         FunctionFlags functionFlags = GetFunctionFlags(container);
         if (StrictNullChecks || expression is not null || (returnType.Flags() & TypeFlags.Never) != 0)
@@ -454,6 +625,19 @@ internal partial class Checker
                  !IsUnwrappedReturnTypeUndefinedVoidOrAny(container, returnType))
         {
             _ = Error(statement, DiagnosticMessages.NotAllCodePathsReturnAValue);
+        }
+    }
+
+    /// <summary>
+    /// Supplies the body-inferred return type expected by the shared signature
+    /// return-type path when a function declaration has no explicit annotation.
+    /// </summary>
+    private void EnsureFunctionReturnTypeFromBody(Node declaration)
+    {
+        Signature signature = GetSignatureFromDeclaration(declaration);
+        if (signature.ResolvedReturnType is null)
+        {
+            signature.ResolvedReturnType = GetReturnTypeFromBody(declaration, CheckMode.Normal);
         }
     }
 
@@ -491,14 +675,14 @@ internal partial class Checker
                     unwrappedReturnType,
                     node,
                     whenTrue,
-                    CheckExpression(whenTrue),
+                    CheckFunctionReturnExpression(whenTrue),
                     inConditionalExpression: true);
                 CheckReturnExpression(
                     container,
                     unwrappedReturnType,
                     node,
                     whenFalse,
-                    CheckExpression(whenFalse),
+                    CheckFunctionReturnExpression(whenFalse),
                     inConditionalExpression: true);
                 return;
             }
@@ -509,6 +693,14 @@ internal partial class Checker
         Node? errorNode = inReturnStatement && !inConditionalExpression
             ? node
             : effectiveExpression;
+        if (TryCheckTypeParameterReturnRelation(
+                expressionType,
+                unwrappedReturnType,
+                errorNode))
+        {
+            return;
+        }
+
         _ = CheckTypeAssignableToAndOptionallyElaborate(
             expressionType,
             unwrappedReturnType,
@@ -516,6 +708,107 @@ internal partial class Checker
             effectiveExpression,
             headMessage: null,
             diagnosticOutput: null);
+    }
+
+    /// <summary>
+    /// Handles exact type-parameter identity and simple non-assignability to a
+    /// type-parameter return annotation while the shared relation slice cannot
+    /// enter its instantiable branches.
+    /// </summary>
+    private bool TryCheckTypeParameterReturnRelation(Type source, Type target, Node? errorNode)
+    {
+        if ((target.Flags() & TypeFlags.TypeParameter) == 0 &&
+            ((target.Flags() & TypeFlags.Union) == 0 ||
+             (source.Flags() & TypeFlags.TypeParameter) == 0))
+        {
+            return false;
+        }
+
+        if ((target.Flags() & TypeFlags.Union) != 0)
+        {
+            _ = IsUnknownLikeUnionType(target);
+            Type[] constituents = target.Types() ?? [];
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                if (ReferenceEquals(constituents[index], source))
+                {
+                    return true;
+                }
+            }
+
+            if ((source.Flags() & (TypeFlags.Any | TypeFlags.Never)) != 0)
+            {
+                return true;
+            }
+
+            throw UnsupportedFunctionFeature("type-parameter union return relation");
+        }
+
+        if (ReferenceEquals(source, target) ||
+            (source.Flags() & (TypeFlags.Any | TypeFlags.Never)) != 0)
+        {
+            return true;
+        }
+
+        if ((source.Flags() & TypeFlags.TypeParameter) != 0)
+        {
+            throw UnsupportedFunctionFeature("distinct type-parameter return relation");
+        }
+
+        if (GetConstraintOfTypeParameter(target) is not null)
+        {
+            throw UnsupportedFunctionFeature("constrained type-parameter return relation");
+        }
+
+        if (errorNode is null)
+        {
+            return false;
+        }
+
+        string sourceType = GetTypeNameForErrorDisplay(source);
+        if (IsLiteralType(source))
+        {
+            sourceType = GetTypeNameForErrorDisplay(GetBaseTypeOfLiteralTypeForDiagnostic(source));
+        }
+
+        Diagnostic diagnostic = Error(
+            errorNode,
+            DiagnosticMessages.Type0IsNotAssignableToType1,
+            sourceType,
+            GetTypeNameForErrorDisplay(target));
+        diagnostic.AddMessageChain(NewDiagnosticForNode(
+            errorNode,
+            DiagnosticMessages.X0CouldBeInstantiatedWithAnArbitraryTypeWhichCouldBeUnrelatedTo1,
+            GetTypeNameForErrorDisplay(target),
+            sourceType));
+        return true;
+    }
+
+    /// <summary>
+    /// Checks a return expression while preserving un-narrowed type-parameter
+    /// identifiers when the shared flow slice cannot yet construct generic
+    /// constraint-substitution state.
+    /// </summary>
+    private Type CheckFunctionReturnExpression(Node expression)
+    {
+        if (expression.Kind == Kind.Identifier)
+        {
+            Symbol symbol = GetResolvedSymbol(expression);
+            if (!ReferenceEquals(symbol, UnknownSymbol) &&
+                (symbol.Flags() & SymbolFlags.Alias) == 0)
+            {
+                Symbol localOrExportSymbol = GetExportSymbolOfValueSymbolIfExported(symbol) ?? symbol;
+                Type symbolType = GetTypeOfSymbol(localOrExportSymbol);
+                if ((symbolType.Flags() & TypeFlags.TypeParameter) != 0)
+                {
+                    TypeNodeLinks links = TypeNodeLinks.Get(expression);
+                    links.ResolvedType ??= symbolType;
+                    return links.ResolvedType;
+                }
+            }
+        }
+
+        return CheckExpressionCached(expression);
     }
 
     /// <summary>Ports <c>checkAllCodePathsInNonVoidFunctionReturnOrThrow</c> for block functions.</summary>
@@ -570,7 +863,16 @@ internal partial class Checker
         {
             if (type is null)
             {
-                throw UnsupportedFunctionFeature("noImplicitReturns inferred return-type checking");
+                if (!hasExplicitReturn)
+                {
+                    return;
+                }
+
+                Type inferredReturnType = GetReturnTypeOfSignature(GetSignatureFromDeclaration(fn));
+                if (IsUnwrappedReturnTypeUndefinedVoidOrAny(fn, inferredReturnType))
+                {
+                    return;
+                }
             }
 
             _ = Error(errorNode, DiagnosticMessages.NotAllCodePathsReturnAValue);

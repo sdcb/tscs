@@ -14,15 +14,23 @@ defining local return-type or generator-grammar duplicates, and uses the
 shared `Calls.GetEffectiveCheckNode` implementation for return-expression
 unwrapping. A
 supported declaration has an identifier name, or no name for `export default`,
-no type parameters, simple identifier parameters with explicit annotations, and
-an explicit return annotation. Parameter and return annotations use the
-existing supported primitive, literal, type-reference, union, intersection,
+optional generic type parameters, identifier parameters, and an explicit or
+body-inferred return type. Parameter and return annotations use the existing
+supported primitive, literal, type-reference, union, intersection,
 object-literal, function-type, array/tuple, parenthesized, optional, and
-nullable type-node families. Explicit `export`, `default`, and `declare`
-function modifiers follow the shared grammar checker and external-module export
-path. Optional parameters and default-initialized parameters with explicit type
-annotations are checked through their parameter symbols and initializer
-assignability.
+nullable type-node families. Fully typed signatures delegate directly to
+`SignatureChecking.CheckSignatureDeclarationForSignatureChecking`; JSDoc and
+untyped-parameter signatures reuse its `CheckTypeParameters`,
+`CheckSignatureParameterForSignatureChecking`, and `CheckSignatureTypeNode`
+routines. Explicit `export`, `default`, and `declare` function modifiers follow
+the shared grammar checker and external-module export path.
+
+Optional, default-initialized, rest, `this`/`new`, and parameter-property
+identifier parameters are checked through the shared signature slice. Untyped
+identifier parameters infer a type from a default initializer, or use `any` /
+`any[]` with TS7006/TS7019 or suggestion diagnostics according to
+`noImplicitAny`. Missing return annotations use the shared
+`GetReturnTypeFromBody` inference path.
 
 Function bodies delegate directly to the shared `SourceChecking.CheckSourceElement`
 traversal and therefore support `let`/`const` variable statements, nested blocks,
@@ -41,11 +49,12 @@ optional-token agreement, and implementation compatibility with each overload
 are checked in Go order.
 
 Unsupported paths throw `NotSupportedException`: parse diagnostics, JavaScript
-files, unused checking, generators, async functions, generics, merged
-non-function symbols, typed-inference paths, rest/destructured/`this`
-parameters, unannotated parameters or returns, ambient implementations,
-unsupported type nodes, unsupported expressions, and body statements other
-than the shared `SourceChecking` dispatch set, such as `var`, loops, and throws.
+files, unused checking, generators, async functions, merged non-function
+symbols, binding-pattern and decorated parameters, ambient or overload
+signatures without return annotations, unannotated generic return inference,
+unsupported type nodes such as `keyof`/indexed-access constraints, unsupported
+expressions, and body statements other than the shared `SourceChecking`
+dispatch set, such as `var`, loops, and throws.
 The verifier in `eng/verify/checkfunc` compares diagnostics, signature state,
 parameter/return types, and cached return-expression types against the pinned
 Go checker and checks these boundaries directly in C#.
