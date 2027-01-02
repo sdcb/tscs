@@ -416,6 +416,16 @@ internal static class Program
             "declare function f(x: string): void;\ndeclare function f(x: number): void;\nfunction f(x: any): void {}\nnew f(true);\n",
             0,
             [2345, 2769, 2770, 2771, 2793, 7009]),
+        new(
+            "valid.classDeclaration",
+            "class C {}\nnew C();\n",
+            0,
+            []),
+        new(
+            "valid.contextualFunctionArgument",
+            "declare const Ctor: new (make: (x: number) => string) => boolean;\nnew Ctor(x => \"ok\");\n",
+            0,
+            []),
     ];
 
     private static string[] RunCSharp(OracleRequest request)
@@ -513,11 +523,6 @@ internal static class Program
         (string Id, string Source, string ExpectedToken, bool Strict)[] cases =
         [
             (
-                "class-declaration",
-                "class C {}\nnew C();\n",
-                "class",
-                true),
-            (
                 "generic-constructor",
                 "declare const Ctor: new <T>(x: T) => T;\nnew Ctor(1);\n",
                 "Generic construct",
@@ -541,11 +546,6 @@ internal static class Program
                 "mixed-union-signatures",
                 "declare const x: (new (x: number) => string) | number;\nnew x(1);\n",
                 "union signature merging",
-                true),
-            (
-                "contextual-function-argument",
-                "declare const Ctor: new (make: (x: number) => string) => boolean;\nnew Ctor(x => \"ok\");\n",
-                "related signature comparison",
                 true),
         ];
 
