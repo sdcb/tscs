@@ -183,61 +183,61 @@
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 105,
+            "line": 236,
+            "count": 107,
             "sampleFile": "\u003CROOT\u003E/packages/shared/src/general.ts"
-          },
-          {
-            "branch": "checkJSDocComments is outside the Checker/SourceChecking slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
-            "sourceFile": "Checker.SourceChecking.cs",
-            "line": 196,
-            "count": 6,
-            "sampleFile": "\u003CROOT\u003E/packages/shared/src/cssVars.ts"
           },
           {
             "branch": "checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 4,
-            "sampleFile": "\u003CROOT\u003E/packages/shared/src/shapeFlags.ts"
-          },
-          {
-            "branch": "checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
-            "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 3,
-            "sampleFile": "\u003CROOT\u003E/packages/reactivity/src/index.ts"
-          },
-          {
-            "branch": "checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice",
-            "sourceFile": "Checker.SourceChecking.cs",
-            "line": 399,
-            "count": 2,
-            "sampleFile": "\u003CROOT\u003E/packages/runtime-core/src/index.ts"
+            "line": 236,
+            "count": 5,
+            "sampleFile": "\u003CROOT\u003E/packages/shared/src/patchFlags.ts"
           },
           {
             "branch": "checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 2,
+            "line": 236,
+            "count": 4,
             "sampleFile": "\u003CROOT\u003E/packages/shared/src/codeframe.ts"
+          },
+          {
+            "branch": "checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 236,
+            "count": 3,
+            "sampleFile": "\u003CROOT\u003E/packages/reactivity/src/index.ts"
+          },
+          {
+            "branch": "semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckVariableStatement",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 360,
+            "count": 2,
+            "sampleFile": "\u003CROOT\u003E/packages/runtime-core/src/index.ts"
+          },
+          {
+            "branch": "Expression kind \u0027ObjectLiteralExpression\u0027 is outside Checker/Expressions primitive slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+            "sourceFile": "LiteralExpressions.cs",
+            "line": 179,
+            "count": 1,
+            "sampleFile": "\u003CROOT\u003E/packages/runtime-core/src/internalObject.ts"
           },
           {
             "branch": "Expression kind \u0027RegularExpressionLiteral\u0027 is outside Checker/Expressions primitive slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
             "sourceFile": "LiteralExpressions.cs",
-            "line": 177,
+            "line": 179,
             "count": 1,
             "sampleFile": "\u003CROOT\u003E/packages/shared/src/escapeHtml.ts"
           },
@@ -246,7 +246,7 @@
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
+            "line": 236,
             "count": 1,
             "sampleFile": "\u003CROOT\u003E/packages/shared/src/typeUtils.ts"
           }
@@ -258,34 +258,34 @@
         "exceptionType": "System.NotSupportedException",
         "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
         "sourceFile": "Checker.SourceChecking.cs",
-        "line": 233,
+        "line": 236,
         "branch": "checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.",
         "message": "checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.",
         "frames": [
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "file": "Checker.SourceChecking.cs",
-            "line": 233
+            "line": 236
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElement",
             "file": "Checker.SourceChecking.cs",
-            "line": 168
+            "line": 174
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElements",
             "file": "Checker.SourceChecking.cs",
-            "line": 148
+            "line": 154
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceFile",
             "file": "Checker.SourceChecking.cs",
-            "line": 98
+            "line": 104
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceFileAndGetDiagnostics",
             "file": "Checker.SourceChecking.cs",
-            "line": 64
+            "line": 70
           },
           {
             "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",
@@ -349,7 +349,7 @@
         {
           "name": "sourceDiagnosticEntry",
           "status": "unsupported",
-          "detail": "checkJSDocComments is outside the Checker/SourceChecking slice."
+          "detail": "checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice."
         },
         {
           "name": "sourceCheckSweep",
@@ -453,67 +453,94 @@
         "diagnosticCodeCounts": [],
         "firstUnsupportedBranches": [
           {
-            "branch": "checkJSDocComments is outside the Checker/SourceChecking slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
-            "sourceFile": "Checker.SourceChecking.cs",
-            "line": 196,
-            "count": 95,
-            "sampleFile": "\u003CROOT\u003E/src/utils/http-status.ts"
-          },
-          {
             "branch": "checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 53,
-            "sampleFile": "\u003CROOT\u003E/src/request.ts"
-          },
-          {
-            "branch": "checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice",
-            "sourceFile": "Checker.SourceChecking.cs",
-            "line": 399,
-            "count": 4,
-            "sampleFile": "\u003CROOT\u003E/src/request/constants.ts"
-          },
-          {
-            "branch": "Expression kind \u0027ArrowFunction\u0027 is outside Checker/Expressions primitive slice.",
-            "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
-            "sourceFile": "LiteralExpressions.cs",
-            "line": 177,
-            "count": 1,
-            "sampleFile": "\u003CROOT\u003E/src/middleware/etag/digest.ts"
+            "line": 236,
+            "count": 115,
+            "sampleFile": "\u003CROOT\u003E/src/http-exception.ts"
           },
           {
             "branch": "checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 1,
-            "sampleFile": "\u003CROOT\u003E/src/middleware/secure-headers/index.ts"
+            "line": 236,
+            "count": 15,
+            "sampleFile": "\u003CROOT\u003E/src/router/reg-exp-router/index.ts"
           },
           {
-            "branch": "checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.",
+            "branch": "semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
-            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "method": "TypeScriptCS.Checker.Checker.CheckVariableStatement",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
-            "count": 1,
-            "sampleFile": "\u003CROOT\u003E/src/utils/accept.ts"
+            "line": 360,
+            "count": 12,
+            "sampleFile": "\u003CROOT\u003E/src/request/constants.ts"
           },
           {
             "branch": "checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.",
             "classification": "unsupported_source_check",
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "sourceFile": "Checker.SourceChecking.cs",
-            "line": 233,
+            "line": 236,
+            "count": 6,
+            "sampleFile": "\u003CROOT\u003E/src/utils/http-status.ts"
+          },
+          {
+            "branch": "checkSourceElement for KindClassDeclaration is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 236,
+            "count": 2,
+            "sampleFile": "\u003CROOT\u003E/src/utils/stream.ts"
+          },
+          {
+            "branch": "checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 236,
+            "count": 2,
+            "sampleFile": "\u003CROOT\u003E/src/utils/accept.ts"
+          },
+          {
+            "branch": "Expression kind \u0027ArrowFunction\u0027 is outside Checker/Expressions primitive slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+            "sourceFile": "LiteralExpressions.cs",
+            "line": 179,
             "count": 1,
-            "sampleFile": "\u003CROOT\u003E/src/middleware/secure-headers/permissions-policy.ts"
+            "sampleFile": "\u003CROOT\u003E/src/middleware/etag/digest.ts"
+          },
+          {
+            "branch": "Expression kind \u0027NewExpression\u0027 is outside Checker/Expressions primitive slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckExpressionWorker",
+            "sourceFile": "LiteralExpressions.cs",
+            "line": 179,
+            "count": 1,
+            "sampleFile": "\u003CROOT\u003E/src/client/fetch-result-please.ts"
+          },
+          {
+            "branch": "checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 236,
+            "count": 1,
+            "sampleFile": "\u003CROOT\u003E/src/utils/jwt/jwa.ts"
+          },
+          {
+            "branch": "checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.",
+            "classification": "unsupported_source_check",
+            "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
+            "sourceFile": "Checker.SourceChecking.cs",
+            "line": 236,
+            "count": 1,
+            "sampleFile": "\u003CROOT\u003E/src/utils/color.ts"
           },
           {
             "branch": "type node \u0027KindTypeReference\u0027 is outside the Checker/Declarations slice.",
@@ -532,34 +559,34 @@
         "exceptionType": "System.NotSupportedException",
         "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
         "sourceFile": "Checker.SourceChecking.cs",
-        "line": 196,
-        "branch": "checkJSDocComments is outside the Checker/SourceChecking slice.",
-        "message": "checkJSDocComments is outside the Checker/SourceChecking slice.",
+        "line": 236,
+        "branch": "checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.",
+        "message": "checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.",
         "frames": [
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElementWorker",
             "file": "Checker.SourceChecking.cs",
-            "line": 196
+            "line": 236
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElement",
             "file": "Checker.SourceChecking.cs",
-            "line": 168
+            "line": 174
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceElements",
             "file": "Checker.SourceChecking.cs",
-            "line": 148
+            "line": 154
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceFile",
             "file": "Checker.SourceChecking.cs",
-            "line": 98
+            "line": 104
           },
           {
             "method": "TypeScriptCS.Checker.Checker.CheckSourceFileAndGetDiagnostics",
             "file": "Checker.SourceChecking.cs",
-            "line": 64
+            "line": 70
           },
           {
             "method": "TypeScriptCS.Checker.Checker.GetDiagnostics",

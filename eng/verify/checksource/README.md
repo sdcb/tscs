@@ -19,9 +19,15 @@ declarations used directly as `if` statement bodies. Observations include
 message identity, arguments, UTF-8 byte positions,
 ordering, repeated checks, and multiple files. Unannotated declarations also
 compare inferred type display, flags, object flags, and kind, including strict
-`noImplicitAny` ordinary initialized locals. C#-only checks
-cover explicit failure boundaries, repeated failure consistency, and the
-failure-sink-to-diagnostics bridge. `Checker.GetSuggestionDiagnostics` enters
+`noImplicitAny` ordinary initialized locals. Source expression cases cover
+resolved and unresolved identifier expressions with UTF-8 byte offsets. JSDoc
+cases validate comment and inline-link checking at the upstream
+`checkSourceElementWorker` position, and modifier cases compare illegal
+variable-statement modifier diagnostics plus their following declaration
+diagnostics against Go. C#-only checks cover explicit failure boundaries,
+including grammatically valid modifiers whose semantics are not ported,
+repeated failure consistency, and the failure-sink-to-diagnostics bridge.
+`Checker.GetSuggestionDiagnostics` enters
 the same source-checking path with upstream unused-check behavior; its current
 explicit `checkUnusedIdentifiers` boundary is checked separately. Failure
 isolation checks prove that an unsupported file does not alter diagnostics or

@@ -26,7 +26,11 @@ internal sealed record OracleRequest(string Id, string Config, string Root);
 
 internal sealed record OracleResponse(string Id, string Error, string[] Lines);
 
-internal sealed record DifferentialCase(string Id, string Config, Dictionary<string, string> Files);
+internal sealed record DifferentialCase(
+    string Id,
+    string Config,
+    Dictionary<string, string> Files,
+    int[]? ExpectedDiagnosticCodes = null);
 
 internal static class Program
 {
@@ -162,6 +166,7 @@ internal static class Program
                     temporaryDirectory,
                     requests);
                 CompareSnapshots(csharpSnapshots, goSnapshots);
+                VerifyExpectedGoDiagnostics(goSnapshots, cases);
 
                 int boundaryChecks = VerifyExplicitBoundaries(fixtureContainer);
                 int bridgeChecks = VerifyFailureSinkBridge(fixtureContainer);
@@ -384,6 +389,63 @@ internal static class Program
                     "const template = `v${1}`;\n" +
                     "let conditional = true ? \"a\" : \"b\";\n",
             }),
+        new DifferentialCase(
+            "identifier-expression",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "missingName;\nlet x: number = 1;\n",
+            },
+            [2304]),
+        new DifferentialCase(
+            "identifier-expression-utf8",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "// 中文😀\n" +
+                    "missingName;\n" +
+                    "let 值: number = 1;\n" +
+                    "const text: string = 值;\n",
+            },
+            [2304, 2322]),
+        new DifferentialCase(
+            "jsdoc-comment",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "/** docs */\nlet x: number = 1;\n",
+            },
+            []),
+        new DifferentialCase(
+            "jsdoc-inline-link",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "const target = 1;\n" +
+                    "/** See {@link target} for details. */\n" +
+                    "const consumer = target;\n",
+            },
+            []),
+        new DifferentialCase(
+            "grammar-illegal-modifiers",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "public let bad: number = \"wrong\";\n" +
+                    "readonly let other: string = 1;\n",
+            },
+            [1044, 2322, 1024, 2322]),
+        new DifferentialCase(
+            "grammar-illegal-async-modifier",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "async let x: number = 1;\n",
+            },
+            [1042]),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)
@@ -412,11 +474,29 @@ internal static class Program
         (string Id, string Source, string ExpectedToken, string? Config, bool Suggestion)[] cases =
         [
             ("function-statement", "function f() {}\nlet x: number = 1;", "FunctionDeclaration", null, false),
-            ("identifier-expression", "missingName;\nlet x: number = 1;", "Expression kind 'Identifier'", null, false),
             ("while-statement", "while (0) {}\nlet x: number = 1;", "WhileStatement", null, false),
             ("var-declaration", "var x: number = \"bad\";", "var variable declarations", null, false),
-            ("export-modifier", "export let x: number = 1;", "checkGrammarModifiers", null, false),
-            ("jsdoc-comment", "/** docs */\nlet x: number = 1;", "checkJSDocComments", null, false),
+            (
+                "export-modifier",
+                "export let x: number = 1;",
+                "semantic checking for variable statement modifiers",
+                null,
+                false
+            ),
+            (
+                "declare-modifier",
+                "declare let x: number = 1;",
+                "semantic checking for variable statement modifiers",
+                null,
+                false
+            ),
+            (
+                "jsdoc-before-kind-dispatch",
+                "/** {@link C.prototype} */\nclass C { prototype = 1; }",
+                "getTypeOfFuncClassEnumModule",
+                null,
+                false
+            ),
             (
                 "unused-check",
                 "let x: number = 1;",
@@ -1032,6 +1112,53 @@ internal static class Program
                         $"Go oracle mismatch in case '{expected.Id}' at line {(index + 1).ToString(CultureInfo.InvariantCulture)}.\n" +
                         $"C#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
                 }
+            }
+        }
+    }
+
+    private static void VerifyExpectedGoDiagnostics(
+        IReadOnlyList<OracleResponse> goSnapshots,
+        IReadOnlyList<DifferentialCase> cases)
+    {
+        const string prefix = "file.0.first.";
+        const string codeMarker = ".code\t";
+        for (int caseIndex = 0; caseIndex < cases.Count; caseIndex++)
+        {
+            if (cases[caseIndex].ExpectedDiagnosticCodes is not { } expected)
+            {
+                continue;
+            }
+
+            var indexedCodes = new List<(int Index, int Code)>();
+            foreach (string line in goSnapshots[caseIndex].Lines)
+            {
+                if (!line.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                int marker = line.IndexOf(codeMarker, StringComparison.Ordinal);
+                if (marker < 0)
+                {
+                    continue;
+                }
+
+                string indexText = line[prefix.Length..marker];
+                if (!int.TryParse(indexText, NumberStyles.None, CultureInfo.InvariantCulture, out int diagnosticIndex) ||
+                    !int.TryParse(line[(marker + codeMarker.Length)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int code))
+                {
+                    continue;
+                }
+
+                indexedCodes.Add((diagnosticIndex, code));
+            }
+
+            int[] actual = [.. indexedCodes.OrderBy(static item => item.Index).Select(static item => item.Code)];
+            if (!actual.AsSpan().SequenceEqual(expected))
+            {
+                throw new InvalidDataException(
+                    $"Go diagnostic code mismatch in case '{cases[caseIndex].Id}': " +
+                    $"expected [{string.Join(", ", expected)}], actual [{string.Join(", ", actual)}].");
             }
         }
     }

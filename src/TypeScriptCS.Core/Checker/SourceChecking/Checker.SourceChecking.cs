@@ -5,7 +5,8 @@
 // checkBlock, checkIfStatement, checkExpressionStatement,
 // checkTestingKnownTruthyCallableOrAwaitableOrEnumMemberType,
 // checkVariableStatement, checkVariableDeclarationList) and
-// internal/checker/grammarchecks.go (checkGrammarForDisallowedBlockScopedVariableStatement).
+// internal/checker/grammarchecks.go (checkGrammarModifiers,
+// checkGrammarForDisallowedBlockScopedVariableStatement).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: wires the real Program-bound Checker through the
 // upstream source-file and source-element traversal into the existing variable
@@ -13,9 +14,14 @@
 // TypeAssignabilityFailureSink are reported into the single shared Diagnostics
 // collection through the real relation diagnostic path. Disallowed block-scoped
 // variable statements use the shared Checker/Grammar Go implementation and report
-// their complete diagnostic through the same collection. Unported statements,
-// modifiers, JSDoc, ambient grammar, external-module export checking, deferred
-// nodes, unused checking, and reachability analysis fail explicitly.
+// their complete diagnostic through the same collection. JSDoc comments are
+// checked at the start of checkSourceElementWorker through Checker/JSDocChecking,
+// and variable-statement modifiers run through the shared Checker/Grammar
+// checkGrammarModifiers at their upstream call position. Grammar errors retain
+// their diagnostics while declaration checking continues; grammatically valid
+// modifiers whose semantics are not ported are rejected explicitly. Unported
+// statements, ambient grammar, external-module export checking, deferred nodes,
+// unused checking, and reachability analysis fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -191,10 +197,7 @@ internal partial class Checker
     /// <summary>Ports the supported dispatch of <c>checkSourceElementWorker</c>.</summary>
     private void CheckSourceElementWorker(Node node)
     {
-        if ((node.Flags & NodeFlags.HasJSDoc) != 0)
-        {
-            throw UnsupportedSourceChecking("checkJSDocComments");
-        }
+        CheckSourceElementJSDoc(node);
 
         CompilerOptions options = RequireSourceCheckingOptions();
         if (!_withinUnreachableCode && options.AllowUnreachableCode != Tristate.TSTrue &&
@@ -354,7 +357,12 @@ internal partial class Checker
             throw new ArgumentException("Expected a VariableStatement node.", nameof(node));
         }
 
-        bool hasModifierError = CheckGrammarModifiersForSlice(statement);
+        bool hasModifierError = CheckGrammarModifiers(statement);
+        if (!hasModifierError && statement.Modifiers?.Nodes is { Length: > 0 })
+        {
+            throw UnsupportedSourceChecking("semantic checking for variable statement modifiers");
+        }
+
         bool hasDeclarationListError = !hasModifierError &&
             CheckGrammarVariableDeclarationListForSlice(statement.DeclarationList);
         if (!hasModifierError && !hasDeclarationListError)
@@ -389,17 +397,6 @@ internal partial class Checker
         }
 
         CheckSourceElements(declarationList.Declarations?.Nodes);
-    }
-
-    /// <summary>Accepts unmodified variable statements; modifier grammar diagnostics remain an explicit boundary.</summary>
-    private static bool CheckGrammarModifiersForSlice(VariableStatement statement)
-    {
-        if (statement.Modifiers?.Nodes is { Length: > 0 })
-        {
-            throw UnsupportedSourceChecking("checkGrammarModifiers for variable statements");
-        }
-
-        return false;
     }
 
     /// <summary>

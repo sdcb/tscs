@@ -76,9 +76,9 @@ if ([int]$report.schemaVersion -ne 1 -or
     $corpus.sourceCheckSweep.completed -ne $false -or
     $corpus.failure.stage -cne 'sourceDiagnosticEntry' -or
     $corpus.failure.classification -cne 'unsupported_source_check' -or
-    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice' -or
-    [int]$corpus.failure.line -ne 399 -or
-    $corpus.failure.branch -cne 'checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.') {
+    $corpus.failure.method -cne 'TypeScriptCS.Checker.Checker.CheckVariableStatement' -or
+    [int]$corpus.failure.line -ne 360 -or
+    $corpus.failure.branch -cne 'semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.') {
     throw 'Minimal reproduction did not produce the expected classified failure.'
 }
 
@@ -94,4 +94,4 @@ if ($stages['checkerCreate'] -cne 'passed' -or
     throw 'Minimal reproduction stages did not reach the expected diagnostic boundary.'
 }
 
-Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice'
+Write-Output 'CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckVariableStatement'

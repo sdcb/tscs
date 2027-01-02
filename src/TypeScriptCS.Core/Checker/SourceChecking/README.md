@@ -14,7 +14,15 @@ shared `Checker.Diagnostics` collection through the real assignability
 diagnostics path. The shared `Checker.Grammar` implementation of
 `checkGrammarForDisallowedBlockScopedVariableStatement` is used directly for
 lexical declarations in disallowed single-statement positions and reports the
-upstream TS1156 diagnostic through the same diagnostics collection.
+upstream TS1156 diagnostic through the same diagnostics collection. JSDoc
+comments are checked at the start of `CheckSourceElementWorker` through the
+shared `Checker.JSDocChecking` implementation, preserving the upstream position
+before unreachable-code analysis and statement dispatch. Variable-statement
+modifiers are validated at the upstream `checkVariableStatement` position by
+the shared `Checker.Grammar.CheckGrammarModifiers` implementation: grammar
+diagnostics remain in the shared collection and declaration checking continues,
+while grammatically valid modifiers whose semantic checking is not ported fail
+explicitly instead of being ignored.
 
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
@@ -27,20 +35,20 @@ does not poison a retry with synthetic circularity state.
 
 ## Explicit dependency boundaries
 
-This slice supports `let`/`const` variable statements (annotated or inferred)
-with unmodified statement modifiers, blocks, primitive-condition `if`/`else`
-nesting including block-scoped declaration grammar diagnostics, empty statements,
-and expression statements whose expressions are supported by the current
-expression slice. It explicitly throws `NotSupportedException` for:
+This slice supports `let`/`const` variable statements (annotated or inferred),
+blocks, primitive-condition `if`/`else` nesting including block-scoped
+declaration grammar diagnostics, empty statements, and expression statements
+whose expressions are supported by the current expression slice. It explicitly
+throws `NotSupportedException` for:
 
 - every other source-element kind, including functions, classes, interfaces,
   imports, exports, loops, returns, throws, and other control flow;
-- identifier/name resolution in expression statements;
 - `var`, `using`, and `await using` declarations, plus `noImplicitAny`
   control-flow auto typing;
 - callable, Promise, object, and enum truthiness analysis for conditions;
-- statement modifiers, JSDoc checking, ambient source grammar diagnostics,
-  deferred node checking, external-module export checking, renamed binding
-  elements, `checkUnusedIdentifiers`, and cancellation.
+- grammatically valid variable-statement modifiers whose semantic checks are
+  not ported; unsupported JSDoc resolution paths; ambient source grammar
+  diagnostics; deferred node checking; external-module export checking;
+  renamed binding elements; `checkUnusedIdentifiers`; and cancellation.
 
 Unsupported paths never silently skip checking or return partial success.

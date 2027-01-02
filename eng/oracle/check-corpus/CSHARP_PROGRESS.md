@@ -112,26 +112,39 @@ checker and deferred-diagnostic state is restored on every failure so later
 files are still attempted; the independent
 `CheckSourceVerifier` also checks this isolation on a two-file fixture.
 
+The source-checking entry now runs JSDoc comment and tag checking through the
+shared `Checker.JSDocChecking` implementation at the upstream position before
+unreachable-code analysis and statement dispatch. Variable-statement modifiers
+run through the shared `Checker.Grammar.CheckGrammarModifiers` implementation
+at the upstream `checkVariableStatement` position; illegal modifier diagnostics
+are preserved while declaration checking continues, and grammatically valid
+modifiers whose semantics are not yet ported fail explicitly at
+`CheckVariableStatement`. JSDoc checking is no longer a first-blocker category
+in either corpus.
+
 ### First unsupported branch per file
 
 | Branch | Method | Source line | Vue | Hono | Total | Share of all 281 files |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 105 | 53 | 158 | 56.2% |
-| `checkJSDocComments is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:196` | 6 | 95 | 101 | 35.9% |
-| `checkGrammarModifiers for variable statements is outside the Checker/SourceChecking slice.` | `CheckGrammarModifiersForSlice` | `Checker.SourceChecking.cs:399` | 2 | 4 | 6 | 2.1% |
-| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 4 | 0 | 4 | 1.4% |
-| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 3 | 1 | 4 | 1.4% |
-| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 2 | 0 | 2 | 0.7% |
-| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 1 | 1 | 2 | 0.7% |
-| `Expression kind 'RegularExpressionLiteral' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:177` | 1 | 0 | 1 | 0.4% |
-| `Expression kind 'ArrowFunction' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:177` | 0 | 1 | 1 | 0.4% |
-| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:233` | 0 | 1 | 1 | 0.4% |
+| `checkSourceElement for KindImportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 107 | 115 | 222 | 79.0% |
+| `checkSourceElement for KindExportDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 3 | 15 | 18 | 6.4% |
+| `semantic checking for variable statement modifiers is outside the Checker/SourceChecking slice.` | `CheckVariableStatement` | `Checker.SourceChecking.cs:360` | 2 | 12 | 14 | 5.0% |
+| `checkSourceElement for KindTypeAliasDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 1 | 6 | 7 | 2.5% |
+| `checkSourceElement for KindEnumDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 5 | 1 | 6 | 2.1% |
+| `checkSourceElement for KindFunctionDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 4 | 1 | 5 | 1.8% |
+| `checkSourceElement for KindClassDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 0 | 2 | 2 | 0.7% |
+| `checkSourceElement for KindInterfaceDeclaration is outside the Checker/SourceChecking slice.` | `CheckSourceElementWorker` | `Checker.SourceChecking.cs:236` | 0 | 2 | 2 | 0.7% |
+| `Expression kind 'ObjectLiteralExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 1 | 0 | 1 | 0.4% |
+| `Expression kind 'RegularExpressionLiteral' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 1 | 0 | 1 | 0.4% |
+| `Expression kind 'ArrowFunction' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 0 | 1 | 1 | 0.4% |
+| `Expression kind 'NewExpression' is outside Checker/Expressions primitive slice.` | `CheckExpressionWorker` | `LiteralExpressions.cs:179` | 0 | 1 | 1 | 0.4% |
 | `type node 'KindTypeReference' is outside the Checker/Declarations slice.` | `CheckSourceElementForVariableTypeNode` | `Checker.Declarations.cs:283` | 0 | 1 | 1 | 0.4% |
 
 The first files demonstrate the corpus-specific ordering: Vue starts with
 `<ROOT>/packages/shared/src/codeframe.ts` and reaches
 `KindFunctionDeclaration`; Hono starts with
-`<ROOT>/src/utils/http-status.ts` and reaches `checkJSDocComments`.
+`<ROOT>/src/utils/http-status.ts` and reaches `KindTypeAliasDeclaration` after
+passing JSDoc checking.
 
 The two files that previously stopped at `noImplicitAny` declaration inference
 now pass ordinary initialized-local checking: Vue's
@@ -141,17 +154,18 @@ arrow-function expression boundary.
 
 The highest-impact next blockers by masked file count are:
 
-1. `KindImportDeclaration` source checking (158 files, 56.2%);
-2. JSDoc comment checking (101 files, 35.9%);
-3. variable-statement modifier grammar (6 files, 2.1%);
-4. enum declarations and export declarations (4 files each);
-5. function declarations and type aliases (2 files each), followed by
-   regular-expression literals, arrow functions, interface declarations, and
-   type-reference annotations (1 file each).
+1. `KindImportDeclaration` source checking (222 files, 79.0%);
+2. `KindExportDeclaration` source checking (18 files, 6.4%);
+3. variable-statement modifier semantics (14 files, 5.0%);
+4. type-alias declarations (7 files, 2.5%);
+5. enum declarations (6 files, 2.1%) and function declarations (5 files, 1.8%);
+6. class and interface declarations (2 files each), followed by object-literal,
+   regular-expression, arrow-function, new-expression, and type-reference
+   branches (1 file each).
 
-Import and JSDoc branches alone mask 259 of 281 non-declaration files (92.2%),
-so removing them will expose the next layer of blockers in most files rather
-than completing source checking.
+Import declarations alone mask 222 of 281 non-declaration files (79.0%), so
+removing that branch will expose the next layer of blockers in most files
+rather than completing source checking.
 
 ## Minimal reproduction
 
@@ -184,7 +198,7 @@ pwsh eng/oracle/check-corpus/verify-minimal-repro.ps1 -SkipBuild
 Expected result:
 
 ~~~text
-CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckGrammarModifiersForSlice
+CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=true stage=sourceDiagnosticEntry classification=unsupported_source_check method=TypeScriptCS.Checker.Checker.CheckVariableStatement
 ~~~
 
 ## Artifacts and next boundary
@@ -197,8 +211,9 @@ CHECK_CORPUS_CSHARP_MINIMAL_REPRO_OK label=minimal-repro files=1 checkerCreated=
   own exact `InternalsVisibleTo` declaration in `Checker.ModuleAugmentation.cs`.
 
 The diagnostic entry itself is no longer blocked. The next production work is
-the branch distribution above, led by import declarations and JSDoc source
-checking. After each production slice, rerun the full per-file sweep and keep
+the branch distribution above, led by import declarations, export declarations,
+and variable-statement modifier semantics. After each production slice, rerun
+the full per-file sweep and keep
 `checked`, `unsupported`, and `unexpected_error` counts separate; semantic parity
 with Go still requires a separate full-program C# observation and differential
 comparison.
