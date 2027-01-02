@@ -5,7 +5,9 @@
 // getTypeFromTypeAliasReference, getTypeAliasInstantiation,
 // getDeclaredTypeOfSymbol, getDeclaredTypeOfClassOrInterface,
 // getDeclaredTypeOfTypeAlias, getDeclaredTypeOfTypeParameter, and
-// getTypeFromTypeQueryNode).
+// getTypeFromTypeQueryNode), delegating enum and enum-member declared types to
+// .reference/TypeScript/tsc/internal/checker/checker.go (getDeclaredTypeOfEnum,
+// getDeclaredTypeOfEnumMember).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports explicit type-alias and interface declared
 // types, named type-reference resolution, generic eager instantiation, and
@@ -362,9 +364,19 @@ internal partial class Checker
             return GetDeclaredTypeOfTypeAlias(symbol);
         }
 
-        if ((symbol.Flags() & (SymbolFlags.Enum | SymbolFlags.EnumMember | SymbolFlags.Alias)) != 0)
+        if ((symbol.Flags() & SymbolFlags.Enum) != 0)
         {
-            throw UnsupportedSymbolFeature("enum or alias declared-type resolution");
+            return GetDeclaredTypeOfEnum(symbol);
+        }
+
+        if ((symbol.Flags() & SymbolFlags.EnumMember) != 0)
+        {
+            return GetDeclaredTypeOfEnumMember(symbol);
+        }
+
+        if ((symbol.Flags() & SymbolFlags.Alias) != 0)
+        {
+            throw UnsupportedSymbolFeature("alias declared-type resolution");
         }
 
         return null;

@@ -1,8 +1,9 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/exports.go,
 // checker.go (GetTypeOfSymbol, getTypeOfSymbol, getTypeOfInstantiatedSymbol,
-// getTypeOfFuncClassEnumModule, resolveAnonymousTypeMembers function/method
-// branch, getTypeOfVariableOrParameterOrProperty,
+// getTypeOfFuncClassEnumModule, getTypeOfEnumMember, resolveAnonymousTypeMembers
+// function/method/enum/module branch, module export resolution, numeric enum
+// index info, getTypeOfVariableOrParameterOrProperty,
 // getTypeForVariableLikeDeclaration, widenTypeForVariableLikeDeclaration,
 // addOptionality, removeMissingType, type-resolution stack, and
 // context-sensitive parameter helpers), and types.go.
@@ -11,7 +12,7 @@
 // preserving dispatch order, check-flag precedence, value/type-node link reuse,
 // optional-type allocation order, and circular-resolution tracking. Named
 // declarations, name resolution, and diagnostics live in sibling files; unported
-// inference, accessor, import-alias, mapped, and diagnostic paths fail explicitly.
+// inference, accessor, import-alias, mapped, class, and diagnostic paths fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -154,27 +155,30 @@ internal partial class Checker
         }
 
         SymbolFlags flags = symbol.Flags();
-        if ((flags & SymbolFlags.Module) != 0)
-        {
-            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(module)");
-        }
-
         if ((flags & SymbolFlags.Class) != 0)
         {
             throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(class)");
         }
 
-        if ((flags & SymbolFlags.Enum) != 0)
+        if ((flags & SymbolFlags.Module) != 0 && IsShorthandAmbientModuleSymbol(symbol))
         {
-            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(enum)");
+            links.ResolvedType = RequireInitializedType(AnyType, nameof(AnyType));
+            return links.ResolvedType;
         }
 
-        if ((flags & SymbolFlags.ValueModule) != 0)
+        if ((flags & SymbolFlags.ValueModule) != 0 &&
+            symbol.ValueDeclaration() is SourceFile sourceFile &&
+            sourceFile.CommonJSModuleIndicator is not null)
         {
-            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(valueModule)");
+            Symbol? resolvedModule = ResolveExternalModuleSymbol(symbol, dontResolveAlias: false);
+            if (resolvedModule is not null && !ReferenceEquals(resolvedModule, symbol))
+            {
+                links.ResolvedType = GetTypeOfSymbol(resolvedModule);
+                return links.ResolvedType;
+            }
         }
 
-        if ((flags & (SymbolFlags.Function | SymbolFlags.Method)) == 0)
+        if ((flags & (SymbolFlags.Function | SymbolFlags.Method | SymbolFlags.Enum | SymbolFlags.ValueModule)) == 0)
         {
             throw new InvalidOperationException(
                 "Unhandled symbol flags in getTypeOfFuncClassEnumModuleWorker: " + flags);
@@ -191,7 +195,7 @@ internal partial class Checker
         links.ResolvedType = result;
         try
         {
-            ResolveFunctionOrMethodObjectType(type, symbol);
+            ResolveAnonymousObjectTypeMembers(type, symbol);
         }
         catch
         {
@@ -203,16 +207,23 @@ internal partial class Checker
             throw;
         }
 
-        return result;
+        return links.ResolvedType ?? result;
     }
 
     /// <summary>
-    /// Installs exports, index signatures, and call signatures for a function or
-    /// method anonymous object type in upstream resolveAnonymousTypeMembers order.
+    /// Installs exports, index signatures, and call signatures for an anonymous
+    /// object type backed by a function, method, enum, or module symbol in upstream
+    /// resolveAnonymousTypeMembers order.
     /// </summary>
-    private void ResolveFunctionOrMethodObjectType(Type type, Symbol symbol)
+    private void ResolveAnonymousObjectTypeMembers(Type type, Symbol originalSymbol)
     {
-        SymbolTable? members = GetExportsOfFunctionOrMethodSymbol(symbol);
+        Symbol symbol = GetMergedSymbol(type.SymbolValue ?? originalSymbol) ?? originalSymbol;
+        if ((symbol.Flags() & SymbolFlags.Class) != 0)
+        {
+            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(class)");
+        }
+
+        SymbolTable? members = GetExportsOfAnonymousObjectSymbol(symbol);
         SetStructuredTypeMembers(type, members, null, null, null);
 
         IndexInfo[]? indexInfos = null;
@@ -230,6 +241,35 @@ internal partial class Checker
 
             indexInfos = GetIndexInfosOfIndexSymbol(indexSymbol, siblings.ToArray());
         }
+        else if ((symbol.Flags() & SymbolFlags.Enum) != 0)
+        {
+            bool hasEnumNumberIndex;
+            if ((GetDeclaredTypeOfSymbol(symbol).Flags() & TypeFlags.Enum) != 0)
+            {
+                hasEnumNumberIndex = true;
+            }
+            else
+            {
+                hasEnumNumberIndex = false;
+                Symbol[]? properties = type.AsStructuredType()?.GetProperties();
+                if (properties is not null)
+                {
+                    for (int index = 0; index < properties.Length; index++)
+                    {
+                        if ((GetTypeOfSymbol(properties[index]).Flags() & TypeFlags.NumberLike) != 0)
+                        {
+                            hasEnumNumberIndex = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (hasEnumNumberIndex)
+            {
+                indexInfos = [GetEnumNumberIndexInfo()];
+            }
+        }
 
         StructuredType data = type.AsStructuredType()
             ?? throw new InvalidCastException("Expected a structured type.");
@@ -238,41 +278,114 @@ internal partial class Checker
             data.EnsureExtra().IndexInfosData = indexInfos;
         }
 
-        Signature[]? signatures = GetSignaturesOfSymbol(symbol);
-        if (signatures is { Length: > 0 })
+        if ((symbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) != 0)
         {
-            StructuredTypeExtra extra = data.EnsureExtra();
-            extra.SignaturesData = signatures;
-            extra.CallSignatureCount = signatures.Length;
+            Signature[]? signatures = GetSignaturesOfSymbol(symbol);
+            if (signatures is { Length: > 0 })
+            {
+                StructuredTypeExtra extra = data.EnsureExtra();
+                extra.SignaturesData = signatures;
+                extra.CallSignatureCount = signatures.Length;
+            }
         }
     }
 
     /// <summary>
-    /// Returns the early export table for a function or method symbol. Upstream
-    /// resolves late-bound container exports here; function and method
-    /// declarations contribute no member list, so only assignment-declaration
-    /// late binding remains outside the Checker/Symbols slice.
+    /// Returns the export table used to resolve anonymous object members for a
+    /// function, method, enum, or module symbol.
     /// </summary>
-    private SymbolTable? GetExportsOfFunctionOrMethodSymbol(Symbol symbol)
+    private SymbolTable? GetExportsOfAnonymousObjectSymbol(Symbol symbol)
     {
-        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) == 0)
+        if ((symbol.Flags() & SymbolFlags.LateBindingContainer) != 0)
         {
-            return GetExportsOfSymbolInternal(symbol);
+            return GetLateBoundExportsOfSymbol(symbol);
         }
 
-        SymbolTable? exports = symbol.Exports();
-        Symbol? assignmentSymbol = exports?.Get(AstApi.InternalSymbolNameAssignmentDeclaration);
+        return GetExportsOfSymbolInternal(symbol);
+    }
+
+    /// <summary>
+    /// Resolves exports for a late-binding container. Supported function, enum,
+    /// interface, and namespace declarations contribute no late-bound names, so
+    /// computed or assignment-declared names fail explicitly instead of being
+    /// skipped; module export tables still come from the shared resolver.
+    /// </summary>
+    private SymbolTable? GetLateBoundExportsOfSymbol(Symbol symbol)
+    {
+        MembersAndExportsLinks links = MembersAndExportsLinks.Get(symbol);
+        SymbolTable? resolved = links[MembersOrExportsResolutionKind.ResolvedExports];
+        if (resolved is not null)
+        {
+            return resolved;
+        }
+
+        SymbolTable? earlySymbols = symbol.Exports();
+        if ((symbol.Flags() & SymbolFlags.Module) != 0)
+        {
+            var (exports, _) = GetExportsOfModuleWorker(symbol);
+            earlySymbols = exports;
+        }
+
+        Symbol? assignmentSymbol = symbol.Exports()?.Get(AstApi.InternalSymbolNameAssignmentDeclaration);
         if (assignmentSymbol?.Declarations() is { Length: > 0 })
         {
             throw UnsupportedSymbolFeature("late-bound function export tables");
         }
 
-        return exports;
+        Node[]? declarations = symbol.Declarations();
+        if (declarations is not null)
+        {
+            for (int declarationIndex = 0; declarationIndex < declarations.Length; declarationIndex++)
+            {
+                Node declaration = declarations[declarationIndex];
+                Node[]? members = declaration.Kind switch
+                {
+                    Kind.InterfaceDeclaration or Kind.ClassDeclaration or Kind.ClassExpression or
+                        Kind.TypeLiteral => NodeAccessors.Members(declaration),
+                    Kind.ObjectLiteralExpression => NodeAccessors.Properties(declaration),
+                    _ => null,
+                };
+                if (members is null)
+                {
+                    continue;
+                }
+
+                for (int memberIndex = 0; memberIndex < members.Length; memberIndex++)
+                {
+                    Node? name = NodeAccessors.Name(members[memberIndex]);
+                    if (name is { Kind: Kind.ComputedPropertyName })
+                    {
+                        throw UnsupportedSymbolFeature("late-bound export tables");
+                    }
+                }
+            }
+        }
+
+        // combineSymbolTables(earlySymbols, nil): an empty first table yields nil.
+        SymbolTable? combined = earlySymbols is not null && earlySymbols.Len() > 0 ? earlySymbols : null;
+        links[MembersOrExportsResolutionKind.ResolvedExports] = combined;
+        return combined;
+    }
+
+    /// <summary>Returns the shared numeric enum index info allocated on first use.</summary>
+    private IndexInfo GetEnumNumberIndexInfo()
+    {
+        return EnumNumberIndexInfo ??= IndexInfo.NewIndexInfo(
+            RequireInitializedType(NumberType, nameof(NumberType)),
+            RequireInitializedType(StringType, nameof(StringType)),
+            isReadonly: true,
+            declaration: null);
     }
 
     private Type GetTypeOfEnumMember(Symbol symbol)
     {
-        throw UnsupportedSymbolFeature("getTypeOfEnumMember");
+        ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
+        if (links.ResolvedType is null)
+        {
+            links.ResolvedType = GetDeclaredTypeOfEnumMember(symbol);
+        }
+
+        return links.ResolvedType;
     }
 
     private Type GetTypeOfAlias(Symbol symbol)

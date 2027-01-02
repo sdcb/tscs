@@ -15,8 +15,10 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
+	"github.com/microsoft/TypeScript/tsc/internal/evaluator"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 type symbolOracleFixture struct {
@@ -124,6 +126,52 @@ var symbolOracleShapeFixtures = []symbolOracleShapeFixture{
 	{"shape.interface.callable", "interface C { (x: string): number; }", "interface", "interface"},
 	{"shape.interface.overloadedMethod", "interface O { m(x: string): number; m(x: number): string; }", "interface", "interface"},
 	{"shape.interface.memberTypeReference", "interface A { x: string; } interface B { a: A; }", "lastInterface", "interface"},
+	{"shape.enum.numeric", "enum E { A, B = 5, C }", "enum", "enum"},
+	{"shape.enum.string", `enum S { A = "a", B = "b" }`, "enum", "enum"},
+	{"shape.enum.mixed", `enum X { A = 1, B = "b" }`, "enum", "enum"},
+	{"shape.enum.mergedNamespace", "enum M { A } namespace M { export const z: string; }", "enum", "enum"},
+	{"shape.module.namespace", "namespace N { export const v: number; export enum E { A, B = 2 } export function f(x: string): number { return 1; } export namespace Inner { export const z: string; } }", "module", "module"},
+	{"shape.module.ambient", `declare module "ambient" { export const x: number; export enum E { A } }`, "module", "ambientModule"},
+	{"shape.module.shorthand", `declare module "shorthand"`, "module", "shorthandModule"},
+	{"shape.function.namespaceMerge", "function f(x: string): number { return 1; } namespace f { export const z: string; }", "function", "module"},
+}
+
+type symbolOracleMultiFileFixture struct {
+	key     string
+	sources []string
+	globals []symbolOracleGlobalExpectation
+}
+
+type symbolOracleGlobalExpectation struct {
+	name        string
+	exports     []string
+	resolveType bool
+}
+
+var symbolOracleMultiFileFixtures = []symbolOracleMultiFileFixture{
+	{
+		"multifile.merge",
+		[]string{
+			"enum E { A = 1 } namespace N { export const x: string; } enum M { A }",
+			"enum E { B = 2 } namespace N { export const y: number; } namespace M { export const z: string; }",
+		},
+		[]symbolOracleGlobalExpectation{
+			{"E", []string{"A", "B"}, false},
+			{"N", []string{"x", "y"}, false},
+			{"M", []string{"A", "z"}, false},
+		},
+	},
+	{
+		"multifile.singleMemberMerge",
+		[]string{
+			"namespace S { export const x: string; } enum T { A = 1 }",
+			"namespace S {} enum T {}",
+		},
+		[]symbolOracleGlobalExpectation{
+			{"S", []string{"x"}, true},
+			{"T", []string{"A"}, true},
+		},
+	},
 }
 
 func initializeSymbolPrimitiveOracle(c *Checker) {
@@ -194,6 +242,15 @@ func newSymbolOracleChecker(config symbolOracleConfig, file *ast.SourceFile) *Ch
 	c.unresolvedSymbols = make(map[string]*ast.Symbol)
 	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
 	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
+	c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)
+	c.enumNumberIndexInfo = &IndexInfo{keyType: c.numberType, valueType: c.stringType, isReadonly: true}
+	c.anyBaseTypeIndexInfo = &IndexInfo{keyType: c.stringType, valueType: c.anyType, isReadonly: false}
+	c.compareSymbols = c.compareSymbolsWorker
+	c.compareSymbolChains = c.compareSymbolChainsWorker
+	if file != nil {
+		c.files = []*ast.SourceFile{file}
+		c.fileIndexMap = map[*ast.SourceFile]int{file: 0}
+	}
 	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
 	c.markNodeAssignments = c.markNodeAssignmentsWorker
 	resolver := c.createNameResolver()
@@ -214,9 +271,14 @@ func newSymbolOracleChecker(config symbolOracleConfig, file *ast.SourceFile) *Ch
 }
 
 func parseAndBindSymbolOracleSource(source string) *ast.SourceFile {
+	return parseAndBindSymbolOracleNamedSource("check-symbols", source)
+}
+
+func parseAndBindSymbolOracleNamedSource(name string, source string) *ast.SourceFile {
+	path := "/oracle/" + name + ".ts"
 	file := parser.ParseSourceFile(ast.SourceFileParseOptions{
-		FileName: "/oracle/check-symbols.ts",
-		PathKey:  "/oracle/check-symbols.ts",
+		FileName: tspath.RootedFilePath(path),
+		PathKey:  tspath.PathKey(path),
 	}, source, core.ScriptKindTS)
 	binder.BindSourceFile(file)
 	return file
@@ -273,6 +335,10 @@ func selectSymbolOracleFixture(file *ast.SourceFile, selector string) *ast.Node 
 		return findLastSymbolOracleNode(file.AsNode(), ast.KindInterfaceDeclaration)
 	case "function":
 		return findSymbolOracleNode(file.AsNode(), ast.KindFunctionDeclaration)
+	case "enum":
+		return findSymbolOracleNode(file.AsNode(), ast.KindEnumDeclaration)
+	case "module":
+		return findSymbolOracleNode(file.AsNode(), ast.KindModuleDeclaration)
 	default:
 		panic("unknown symbol oracle selector: " + selector)
 	}
@@ -359,6 +425,77 @@ func RunTSCSCheckSymbolsOracle() []string {
 			emitType(parameterPrefix+".type", c.getTypeOfParameter(parameter))
 		}
 		emitType(prefix+".return", c.GetReturnTypeOfSignature(sig))
+	}
+	emitValueObjectShape := func(prefix string, c *Checker, symbol *ast.Symbol, includeDeclaredEnum bool, files []*ast.SourceFile) {
+		if includeDeclaredEnum {
+			declared := c.GetDeclaredTypeOfSymbol(symbol)
+			emitType(prefix+".declaredType", declared)
+			emit(prefix+".declaredTypeCount", c.TypeCount)
+		}
+		valueType := c.GetTypeOfSymbol(symbol)
+		emit(prefix+".getType.typeCount", c.TypeCount)
+		properties := c.GetPropertiesOfType(valueType)
+		emitType(prefix+".type", valueType)
+		emit(prefix+".propertiesNull", properties == nil)
+		emit(prefix+".propertyCount", len(properties))
+		for index, property := range properties {
+			propertyPrefix := fmt.Sprintf("%s.property.%d", prefix, index)
+			emit(propertyPrefix+".name", property.Name())
+			emit(propertyPrefix+".flags", uint32(property.Flags()))
+			emit(propertyPrefix+".checkFlags", uint32(property.CheckFlags()))
+			propertyType := c.GetTypeOfSymbol(property)
+			if property.Flags()&(ast.SymbolFlagsEnum|ast.SymbolFlagsValueModule) != 0 {
+				_ = c.GetPropertiesOfType(propertyType)
+			}
+			isFunctionLike := property.Flags()&(ast.SymbolFlagsFunction|ast.SymbolFlagsMethod) != 0
+			if isFunctionLike {
+				memberSignatures := c.GetSignaturesOfType(propertyType, SignatureKindCall)
+				emitType(propertyPrefix+".type", propertyType)
+				emit(propertyPrefix+".signaturesNull", memberSignatures == nil)
+				emit(propertyPrefix+".signatureCount", len(memberSignatures))
+				for signatureIndex, signature := range memberSignatures {
+					emitSignature(fmt.Sprintf("%s.signature.%d", propertyPrefix, signatureIndex), c, signature)
+				}
+			} else {
+				emitType(propertyPrefix+".type", propertyType)
+			}
+			if property.Flags()&ast.SymbolFlagsEnumMember != 0 {
+				emitType(propertyPrefix+".declaredType", c.GetDeclaredTypeOfSymbol(property))
+			}
+		}
+		indexInfos := c.GetIndexInfosOfType(valueType)
+		emit(prefix+".indexInfosNull", indexInfos == nil)
+		emit(prefix+".indexInfoCount", len(indexInfos))
+		for index, info := range indexInfos {
+			infoPrefix := fmt.Sprintf("%s.indexInfo.%d", prefix, index)
+			emit(infoPrefix+".keyTypeId", uint32(info.keyType.id))
+			emit(infoPrefix+".keyTypeFlags", uint32(info.keyType.flags))
+			emit(infoPrefix+".valueTypeId", uint32(info.valueType.id))
+			emit(infoPrefix+".valueTypeFlags", uint32(info.valueType.flags))
+			emit(infoPrefix+".isReadonly", info.isReadonly)
+			emit(infoPrefix+".declarationNull", info.declaration == nil)
+		}
+		if symbol.Flags()&(ast.SymbolFlagsFunction|ast.SymbolFlagsMethod) != 0 {
+			ownSignatures := c.GetSignaturesOfType(valueType, SignatureKindCall)
+			emit(prefix+".ownSignaturesNull", ownSignatures == nil)
+			emit(prefix+".ownSignatureCount", len(ownSignatures))
+			for index, signature := range ownSignatures {
+				emitSignature(fmt.Sprintf("%s.ownSignature.%d", prefix, index), c, signature)
+			}
+		}
+		second := c.GetTypeOfSymbol(symbol)
+		emit(prefix+".repeat.identity", second == valueType)
+		if len(properties) != 0 {
+			byName := c.GetPropertyOfType(valueType, properties[0].Name())
+			emit(prefix+".repeat.propertyIdentity", byName == properties[0])
+		} else {
+			emit(prefix+".repeat.propertyIdentity", false)
+		}
+		emit(prefix+".typeCount", c.TypeCount)
+		emit(prefix+".signatureCountTotal", c.SignatureCount)
+		for fileIndex, sourceFile := range files {
+			emitDiagnostics(fmt.Sprintf("%s.diag.file.%d", prefix, fileIndex), c, sourceFile)
+		}
 	}
 
 	for _, fixture := range symbolOracleFixtures {
@@ -449,7 +586,11 @@ func RunTSCSCheckSymbolsOracle() []string {
 
 		for _, config := range symbolOracleConfigs {
 			prefix := shape.key + "." + config.suffix
-			c := newSymbolOracleChecker(config, file)
+			var seedFile *ast.SourceFile = file
+			if shape.kind == "ambientModule" || shape.kind == "shorthandModule" {
+				seedFile = nil
+			}
+			c := newSymbolOracleChecker(config, seedFile)
 			emit(prefix+".baseTypeCount", c.TypeCount)
 			switch shape.kind {
 			case "function":
@@ -519,8 +660,75 @@ func RunTSCSCheckSymbolsOracle() []string {
 				emit(prefix+".typeCount", c.TypeCount)
 				emit(prefix+".signatureCountTotal", c.SignatureCount)
 				emitDiagnostics(prefix+".diag", c, file)
+			case "enum":
+				emitValueObjectShape(prefix, c, symbol, true, []*ast.SourceFile{file})
+			case "module", "ambientModule":
+				emitValueObjectShape(prefix, c, symbol, false, []*ast.SourceFile{file})
+			case "shorthandModule":
+				first := c.GetTypeOfSymbol(symbol)
+				emitType(prefix+".type", first)
+				emit(prefix+".isAny", first == c.anyType)
+				emit(prefix+".typeCount", c.TypeCount)
+				second := c.GetTypeOfSymbol(symbol)
+				emit(prefix+".repeat.identity", second == first)
+				links := c.valueSymbolLinks.Get(symbol)
+				emit(prefix+".link.identity", links.resolvedType == first)
+				emitDiagnostics(prefix+".diag.file.0", c, file)
 			default:
 				panic("unknown symbol oracle shape kind: " + shape.kind)
+			}
+		}
+	}
+
+	for _, multi := range symbolOracleMultiFileFixtures {
+		files := make([]*ast.SourceFile, len(multi.sources))
+		for index, source := range multi.sources {
+			files[index] = parseAndBindSymbolOracleNamedSource(fmt.Sprintf("%s-%d", multi.key, index), source)
+		}
+		for _, config := range symbolOracleConfigs {
+			prefix := multi.key + "." + config.suffix
+			c := newSymbolOracleChecker(config, nil)
+			c.files = files
+			c.fileIndexMap = make(map[*ast.SourceFile]int, len(files))
+			for index, file := range files {
+				c.fileIndexMap[file] = index
+			}
+			for _, file := range files {
+				if !ast.IsExternalOrCommonJSModule(file) && file.Locals != nil {
+					for _, symbol := range file.Locals.All() {
+						c.mergeGlobalSymbol(symbol)
+					}
+				}
+			}
+			emit(prefix+".baseTypeCount", c.TypeCount)
+			for _, expectation := range multi.globals {
+				name := expectation.name
+				global := c.globals.Get(name)
+				if global == nil {
+					panic("symbol oracle merged global not found: " + name)
+				}
+				globalPrefix := prefix + "." + name
+				emit(globalPrefix+".flags", uint32(global.Flags()))
+				emit(globalPrefix+".declarationCount", len(global.Declarations()))
+				exports := global.Exports()
+				emit(globalPrefix+".exportsNull", exports == nil)
+				emit(globalPrefix+".exportCount", exports.Len())
+				for exportIndex, exportName := range expectation.exports {
+					exportPrefix := fmt.Sprintf("%s.export.%d", globalPrefix, exportIndex)
+					var exportSymbol *ast.Symbol
+					if exports != nil {
+						exportSymbol = exports.Get(exportName)
+					}
+					emit(exportPrefix+".present", exportSymbol != nil)
+					if exportSymbol != nil {
+						emit(exportPrefix+".name", exportSymbol.Name())
+						emit(exportPrefix+".flags", uint32(exportSymbol.Flags()))
+						emit(exportPrefix+".checkFlags", uint32(exportSymbol.CheckFlags()))
+					}
+				}
+				if expectation.resolveType {
+					emitValueObjectShape(globalPrefix, c, global, global.Flags()&ast.SymbolFlagsEnum != 0, files)
+				}
 			}
 		}
 	}

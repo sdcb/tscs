@@ -34,12 +34,18 @@ internal static class Program
         Class,
         LastVariable,
         LastInterface,
+        Enum,
+        Module,
     }
 
     private enum ShapeKind
     {
         Function,
         Interface,
+        Enum,
+        Module,
+        AmbientModule,
+        ShorthandModule,
     }
 
     private readonly record struct Fixture(string Key, string Source, NodeSelector Selector);
@@ -49,6 +55,16 @@ internal static class Program
         string Source,
         NodeSelector Selector,
         ShapeKind Kind);
+
+    private readonly record struct GlobalExpectation(
+        string Name,
+        string[] Exports,
+        bool ResolveType);
+
+    private readonly record struct MultiFileShapeFixture(
+        string Key,
+        string[] Sources,
+        GlobalExpectation[] Globals);
 
     private readonly record struct CheckerConfig(
         string Suffix,
@@ -69,6 +85,7 @@ internal static class Program
             int linkChecks = VerifyNonMissingType();
             int namedTypeChecks = VerifyNamedTypeResolution();
             int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
+            int moduleEnumChecks = VerifyModuleAndEnumResolution();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -77,7 +94,8 @@ internal static class Program
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly; " +
                 $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks and " +
                 $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks and " +
-                $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks passed.");
+                $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks and " +
+                $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -217,6 +235,71 @@ internal static class Program
             "interface A { x: string; } interface B { a: A; }",
             NodeSelector.LastInterface,
             ShapeKind.Interface),
+        new(
+            "shape.enum.numeric",
+            "enum E { A, B = 5, C }",
+            NodeSelector.Enum,
+            ShapeKind.Enum),
+        new(
+            "shape.enum.string",
+            "enum S { A = \"a\", B = \"b\" }",
+            NodeSelector.Enum,
+            ShapeKind.Enum),
+        new(
+            "shape.enum.mixed",
+            "enum X { A = 1, B = \"b\" }",
+            NodeSelector.Enum,
+            ShapeKind.Enum),
+        new(
+            "shape.enum.mergedNamespace",
+            "enum M { A } namespace M { export const z: string; }",
+            NodeSelector.Enum,
+            ShapeKind.Enum),
+        new(
+            "shape.module.namespace",
+            "namespace N { export const v: number; export enum E { A, B = 2 } export function f(x: string): number { return 1; } export namespace Inner { export const z: string; } }",
+            NodeSelector.Module,
+            ShapeKind.Module),
+        new(
+            "shape.module.ambient",
+            "declare module \"ambient\" { export const x: number; export enum E { A } }",
+            NodeSelector.Module,
+            ShapeKind.AmbientModule),
+        new(
+            "shape.module.shorthand",
+            "declare module \"shorthand\"",
+            NodeSelector.Module,
+            ShapeKind.ShorthandModule),
+        new(
+            "shape.function.namespaceMerge",
+            "function f(x: string): number { return 1; } namespace f { export const z: string; }",
+            NodeSelector.Function,
+            ShapeKind.Module),
+    ];
+
+    private static List<MultiFileShapeFixture> MultiFileShapeFixtures() =>
+    [
+        new(
+            "multifile.merge",
+            [
+                "enum E { A = 1 } namespace N { export const x: string; } enum M { A }",
+                "enum E { B = 2 } namespace N { export const y: number; } namespace M { export const z: string; }",
+            ],
+            [
+                new("E", ["A", "B"], ResolveType: false),
+                new("N", ["x", "y"], ResolveType: false),
+                new("M", ["A", "z"], ResolveType: false),
+            ]),
+        new(
+            "multifile.singleMemberMerge",
+            [
+                "namespace S { export const x: string; } enum T { A = 1 }",
+                "namespace S {} enum T {}",
+            ],
+            [
+                new("S", ["x"], ResolveType: true),
+                new("T", ["A"], ResolveType: true),
+            ]),
     ];
 
     private static List<string> BuildExpected()
@@ -338,6 +421,130 @@ internal static class Program
             }
         }
 
+        void EmitValueObjectShape(
+            string prefix,
+            Checker checker,
+            Symbol symbol,
+            bool includeDeclaredEnum,
+            SourceFile[] files)
+        {
+            if (includeDeclaredEnum)
+            {
+                CheckerType declared = checker.GetDeclaredTypeOfSymbol(symbol);
+                EmitType(prefix + ".declaredType", declared);
+                Emit(prefix + ".declaredTypeCount", checker.TypeCount);
+            }
+
+            CheckerType valueType = checker.GetTypeOfSymbol(symbol);
+            Emit(prefix + ".getType.typeCount", checker.TypeCount);
+            Symbol[]? properties = checker.GetPropertiesOfType(valueType);
+            EmitType(prefix + ".type", valueType);
+            Emit(prefix + ".propertiesNull", properties is null);
+            Emit(prefix + ".propertyCount", properties?.Length ?? 0);
+            if (properties is not null)
+            {
+                for (int index = 0; index < properties.Length; index++)
+                {
+                    Symbol property = properties[index];
+                    string propertyPrefix =
+                        prefix + ".property." + index.ToString(CultureInfo.InvariantCulture);
+                    Emit(propertyPrefix + ".name", property.Name());
+                    Emit(propertyPrefix + ".flags", (uint)property.Flags());
+                    Emit(propertyPrefix + ".checkFlags", (uint)property.CheckFlags());
+                    CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                    if ((property.Flags() & (SymbolFlags.Enum | SymbolFlags.ValueModule)) != 0)
+                    {
+                        _ = checker.GetPropertiesOfType(propertyType);
+                    }
+                    if ((property.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) != 0)
+                    {
+                        Signature[]? memberSignatures =
+                            checker.GetSignaturesOfType(propertyType, SignatureKind.Call);
+                        EmitType(propertyPrefix + ".type", propertyType);
+                        Emit(propertyPrefix + ".signaturesNull", memberSignatures is null);
+                        Emit(propertyPrefix + ".signatureCount", memberSignatures?.Length ?? 0);
+                        if (memberSignatures is not null)
+                        {
+                            for (int signatureIndex = 0; signatureIndex < memberSignatures.Length; signatureIndex++)
+                            {
+                                EmitSignature(
+                                    propertyPrefix + ".signature." +
+                                        signatureIndex.ToString(CultureInfo.InvariantCulture),
+                                    checker,
+                                    memberSignatures[signatureIndex]);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        EmitType(propertyPrefix + ".type", propertyType);
+                    }
+
+                    if ((property.Flags() & SymbolFlags.EnumMember) != 0)
+                    {
+                        EmitType(propertyPrefix + ".declaredType", checker.GetDeclaredTypeOfSymbol(property));
+                    }
+                }
+            }
+
+            IndexInfo[]? indexInfos = checker.GetIndexInfosOfType(valueType);
+            Emit(prefix + ".indexInfosNull", indexInfos is null);
+            Emit(prefix + ".indexInfoCount", indexInfos?.Length ?? 0);
+            if (indexInfos is not null)
+            {
+                for (int index = 0; index < indexInfos.Length; index++)
+                {
+                    IndexInfo info = indexInfos[index];
+                    string infoPrefix = prefix + ".indexInfo." + index.ToString(CultureInfo.InvariantCulture);
+                    Emit(infoPrefix + ".keyTypeId", (uint)info.KeyTypeData!.Id());
+                    Emit(infoPrefix + ".keyTypeFlags", (uint)info.KeyTypeData.Flags());
+                    Emit(infoPrefix + ".valueTypeId", (uint)info.ValueTypeData!.Id());
+                    Emit(infoPrefix + ".valueTypeFlags", (uint)info.ValueTypeData.Flags());
+                    Emit(infoPrefix + ".isReadonly", info.IsReadonlyData);
+                    Emit(infoPrefix + ".declarationNull", info.DeclarationData is null);
+                }
+            }
+
+            if ((symbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) != 0)
+            {
+                Signature[]? ownSignatures = checker.GetSignaturesOfType(valueType, SignatureKind.Call);
+                Emit(prefix + ".ownSignaturesNull", ownSignatures is null);
+                Emit(prefix + ".ownSignatureCount", ownSignatures?.Length ?? 0);
+                if (ownSignatures is not null)
+                {
+                    for (int index = 0; index < ownSignatures.Length; index++)
+                    {
+                        EmitSignature(
+                            prefix + ".ownSignature." + index.ToString(CultureInfo.InvariantCulture),
+                            checker,
+                            ownSignatures[index]);
+                    }
+                }
+            }
+
+            CheckerType second = checker.GetTypeOfSymbol(symbol);
+            Emit(prefix + ".repeat.identity", ReferenceEquals(second, valueType));
+            if (properties is { Length: > 0 })
+            {
+                Symbol? byName = checker.GetPropertyOfType(valueType, properties[0].Name());
+                Emit(prefix + ".repeat.propertyIdentity", ReferenceEquals(byName, properties[0]));
+            }
+            else
+            {
+                Emit(prefix + ".repeat.propertyIdentity", false);
+            }
+
+            Emit(prefix + ".typeCount", checker.TypeCount);
+            Emit(prefix + ".signatureCountTotal", checker.SignatureCount);
+            for (int fileIndex = 0; fileIndex < files.Length; fileIndex++)
+            {
+                EmitDiagnostics(
+                    prefix + ".diag.file." + fileIndex.ToString(CultureInfo.InvariantCulture),
+                    checker,
+                    files[fileIndex]);
+            }
+        }
+
         foreach (Fixture fixture in Fixtures())
         {
             SourceFile file = ParseAndBind(fixture.Source);
@@ -434,7 +641,9 @@ internal static class Program
             foreach (CheckerConfig config in Configs())
             {
                 string prefix = shape.Key + "." + config.Suffix;
-                Checker checker = NewChecker(config, file);
+                Checker checker = shape.Kind is ShapeKind.AmbientModule or ShapeKind.ShorthandModule
+                    ? NewChecker(config)
+                    : NewChecker(config, file);
                 Emit(prefix + ".baseTypeCount", checker.TypeCount);
                 switch (shape.Kind)
                 {
@@ -557,8 +766,95 @@ internal static class Program
                         break;
                     }
 
+                    case ShapeKind.Enum:
+                    {
+                        EmitValueObjectShape(prefix, checker, symbol, includeDeclaredEnum: true, [file]);
+                        break;
+                    }
+
+                    case ShapeKind.Module:
+                    case ShapeKind.AmbientModule:
+                    {
+                        EmitValueObjectShape(prefix, checker, symbol, includeDeclaredEnum: false, [file]);
+                        break;
+                    }
+
+                    case ShapeKind.ShorthandModule:
+                    {
+                        CheckerType first = checker.GetTypeOfSymbol(symbol);
+                        EmitType(prefix + ".type", first);
+                        Emit(prefix + ".isAny", ReferenceEquals(first, checker.AnyType));
+                        Emit(prefix + ".typeCount", checker.TypeCount);
+                        CheckerType second = checker.GetTypeOfSymbol(symbol);
+                        Emit(prefix + ".repeat.identity", ReferenceEquals(second, first));
+                        ValueSymbolLinks? links = checker.ValueSymbolLinks.TryGet(symbol);
+                        Emit(prefix + ".link.identity", links is not null && ReferenceEquals(links.ResolvedType, first));
+                        EmitDiagnostics(prefix + ".diag.file.0", checker, file);
+                        break;
+                    }
+
                     default:
                         throw new InvalidOperationException("Unknown shape kind.");
+                }
+            }
+        }
+
+        foreach (MultiFileShapeFixture multi in MultiFileShapeFixtures())
+        {
+            var files = new SourceFile[multi.Sources.Length];
+            for (int index = 0; index < files.Length; index++)
+            {
+                files[index] = ParseAndBindNamed(
+                    multi.Key + "-" + index.ToString(CultureInfo.InvariantCulture),
+                    multi.Sources[index]);
+            }
+
+            foreach (CheckerConfig config in Configs())
+            {
+                string prefix = multi.Key + "." + config.Suffix;
+                Checker checker = NewChecker(config);
+                for (int index = 0; index < files.Length; index++)
+                {
+                    SeedGlobalSymbols(checker, files[index]);
+                }
+
+                Emit(prefix + ".baseTypeCount", checker.TypeCount);
+                for (int globalIndex = 0; globalIndex < multi.Globals.Length; globalIndex++)
+                {
+                    GlobalExpectation expectation = multi.Globals[globalIndex];
+                    string name = expectation.Name;
+                    Symbol global = checker.Globals.Get(name)
+                        ?? throw new InvalidDataException($"Merged global symbol '{name}' was not found.");
+                    string globalPrefix =
+                        prefix + "." + name;
+                    Emit(globalPrefix + ".flags", (uint)global.Flags());
+                    Emit(globalPrefix + ".declarationCount", global.Declarations()?.Length ?? 0);
+                    SymbolTable? exports = global.Exports();
+                    Emit(globalPrefix + ".exportsNull", exports is null);
+                    Emit(globalPrefix + ".exportCount", exports?.Len() ?? 0);
+                    for (int exportIndex = 0; exportIndex < expectation.Exports.Length; exportIndex++)
+                    {
+                        string exportPrefix =
+                            globalPrefix + ".export." + exportIndex.ToString(CultureInfo.InvariantCulture);
+                        Symbol? exportSymbol = exports?.Get(expectation.Exports[exportIndex]);
+                        Emit(exportPrefix + ".present", exportSymbol is not null);
+                        if (exportSymbol is not null)
+                        {
+                            Emit(exportPrefix + ".name", exportSymbol.Name());
+                            Emit(exportPrefix + ".flags", (uint)exportSymbol.Flags());
+                            Emit(exportPrefix + ".checkFlags", (uint)exportSymbol.CheckFlags());
+                        }
+                    }
+
+                    if (expectation.ResolveType)
+                    {
+                        EmitValueObjectShape(
+                            globalPrefix,
+                            checker,
+                            global,
+                            includeDeclaredEnum: (global.Flags() & SymbolFlags.Enum) != 0,
+                            files);
+                    }
                 }
             }
         }
@@ -611,14 +907,19 @@ internal static class Program
 
     private static SourceFile ParseAndBind(string source)
     {
-        SourceFile file = ParseSource(source);
+        return ParseAndBindNamed("check-symbols", source);
+    }
+
+    private static SourceFile ParseAndBindNamed(string name, string source)
+    {
+        SourceFile file = ParseSource(name, source);
         Binder.BindSourceFile(file);
         return file;
     }
 
-    private static SourceFile ParseSource(string source)
+    private static SourceFile ParseSource(string name, string source)
     {
-        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/check-symbols.ts");
+        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/" + name + ".ts");
         var options = new SourceFileParseOptions
         {
             FileName = filePath,
@@ -640,6 +941,8 @@ internal static class Program
             NodeSelector.Class => Kind.ClassDeclaration,
             NodeSelector.LastVariable => Kind.VariableDeclaration,
             NodeSelector.LastInterface => Kind.InterfaceDeclaration,
+            NodeSelector.Enum => Kind.EnumDeclaration,
+            NodeSelector.Module => Kind.ModuleDeclaration,
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
 
@@ -716,8 +1019,6 @@ internal static class Program
             (SymbolFlags.Property, CheckFlags.ReverseMapped, "getTypeOfReverseMappedSymbol"),
             (SymbolFlags.Property | SymbolFlags.Accessor, CheckFlags.None, "getTypeOfAccessors"),
             (SymbolFlags.Class, CheckFlags.None, "getTypeOfFuncClassEnumModule(class)"),
-            (SymbolFlags.Enum, CheckFlags.None, "getTypeOfFuncClassEnumModule(enum)"),
-            (SymbolFlags.ValueModule, CheckFlags.None, "getTypeOfFuncClassEnumModule(module)"),
             (SymbolFlags.Alias, CheckFlags.None, "getTypeOfAlias"),
         ];
 
@@ -1214,6 +1515,216 @@ internal static class Program
         }
 
         return 7;
+    }
+
+    private static int VerifyModuleAndEnumResolution()
+    {
+        // Numeric enum: declared union, anonymous value type, members, and numeric index info.
+        SourceFile enumFile = ParseAndBind("enum E { A, B = 5, C }");
+        Node enumDeclaration = SelectDeclaration(enumFile, NodeSelector.Enum);
+        Symbol enumSymbol = RequireSymbol(enumDeclaration, "E");
+        Checker enumChecker = NewChecker(Configs()[0], enumFile);
+        CheckerType enumDeclared = enumChecker.GetDeclaredTypeOfSymbol(enumSymbol);
+        CheckerType enumValue = enumChecker.GetTypeOfSymbol(enumSymbol);
+        Symbol[]? enumMembers = enumChecker.GetPropertiesOfType(enumValue);
+        IndexInfo[]? enumIndexInfos = enumChecker.GetIndexInfosOfType(enumValue);
+        if (enumValue.Kind() != TypeKind.Object ||
+            (enumValue.ObjectFlags() & (ObjectFlags.Anonymous | ObjectFlags.MembersResolved)) !=
+                (ObjectFlags.Anonymous | ObjectFlags.MembersResolved) ||
+            (enumDeclared.Flags() & TypeFlags.EnumLiteral) == 0 ||
+            enumDeclared.Alias() is null ||
+            enumMembers is not { Length: 3 } ||
+            enumMembers[0].Name() != "A" ||
+            enumMembers[1].Name() != "B" ||
+            enumMembers[2].Name() != "C" ||
+            enumIndexInfos is not { Length: 1 } ||
+            !ReferenceEquals(enumIndexInfos[0].KeyTypeData, enumChecker.NumberType) ||
+            !ReferenceEquals(enumIndexInfos[0].ValueTypeData, enumChecker.StringType) ||
+            !enumIndexInfos[0].IsReadonlyData ||
+            enumIndexInfos[0].DeclarationData is not null ||
+            (enumChecker.GetDiagnosticsForFile(enumFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Numeric enum did not resolve declared type, exports, and readonly number index info.");
+        }
+
+        foreach (Symbol member in enumMembers)
+        {
+            CheckerType memberType = enumChecker.GetTypeOfSymbol(member);
+            CheckerType memberDeclared = enumChecker.GetDeclaredTypeOfSymbol(member);
+            if ((member.Flags() & SymbolFlags.EnumMember) == 0 ||
+                (memberType.Flags() & TypeFlags.EnumLiteral) == 0 ||
+                !ReferenceEquals(memberType, memberDeclared) ||
+                memberType.Alias() is not null)
+            {
+                throw new InvalidDataException(
+                    "Numeric enum member type did not reuse its fresh literal declared type cache.");
+            }
+        }
+
+        // String enum: declared type and members remain cached while numeric index info is absent.
+        SourceFile stringEnumFile = ParseAndBind("enum S { A = \"a\", B = \"b\" }");
+        Node stringEnumDeclaration = SelectDeclaration(stringEnumFile, NodeSelector.Enum);
+        Symbol stringEnumSymbol = RequireSymbol(stringEnumDeclaration, "S");
+        Checker stringEnumChecker = NewChecker(Configs()[0], stringEnumFile);
+        CheckerType stringEnumDeclared = stringEnumChecker.GetDeclaredTypeOfSymbol(stringEnumSymbol);
+        CheckerType stringEnumValue = stringEnumChecker.GetTypeOfSymbol(stringEnumSymbol);
+        Symbol[]? stringEnumMembers = stringEnumChecker.GetPropertiesOfType(stringEnumValue);
+        IndexInfo[]? stringEnumIndexInfos = stringEnumChecker.GetIndexInfosOfType(stringEnumValue);
+        if ((stringEnumDeclared.Flags() & TypeFlags.EnumLiteral) == 0 ||
+            stringEnumMembers is not { Length: 2 } ||
+            stringEnumMembers[0].Name() != "A" ||
+            stringEnumMembers[1].Name() != "B" ||
+            (stringEnumIndexInfos is not null && stringEnumIndexInfos.Length != 0) ||
+            (stringEnumChecker.GetTypeOfSymbol(stringEnumMembers[0]).Flags() & TypeFlags.EnumLiteral) == 0 ||
+            !ReferenceEquals(
+                stringEnumChecker.GetTypeOfSymbol(stringEnumMembers[0]),
+                stringEnumChecker.GetDeclaredTypeOfSymbol(stringEnumMembers[0])) ||
+            !ReferenceEquals(stringEnumChecker.GetTypeOfSymbol(stringEnumSymbol), stringEnumValue) ||
+            (stringEnumChecker.GetDiagnosticsForFile(stringEnumFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "String enum did not preserve declared/member identity or omit numeric index info.");
+        }
+
+        // Namespace module: exports include variables, functions, enums, and nested modules.
+        SourceFile moduleFile = ParseAndBind(
+            "namespace N { export const v: number; export enum E { A, B = 2 } " +
+            "export function f(x: string): number { return 1; } " +
+            "export namespace Inner { export const z: string; } }");
+        Node moduleDeclaration = SelectDeclaration(moduleFile, NodeSelector.Module);
+        Symbol moduleSymbol = RequireSymbol(moduleDeclaration, "N");
+        Checker moduleChecker = NewChecker(Configs()[0], moduleFile);
+        CheckerType moduleType = moduleChecker.GetTypeOfSymbol(moduleSymbol);
+        Symbol[]? moduleProperties = moduleChecker.GetPropertiesOfType(moduleType);
+        if (moduleType.Kind() != TypeKind.Object ||
+            moduleProperties is not { Length: 4 } ||
+            moduleProperties[0].Name() != "v" ||
+            moduleProperties[1].Name() != "E" ||
+            moduleProperties[2].Name() != "f" ||
+            moduleProperties[3].Name() != "Inner" ||
+            !ReferenceEquals(moduleChecker.GetPropertyOfType(moduleType, "f"), moduleProperties[2]) ||
+            !ReferenceEquals(moduleChecker.GetTypeOfSymbol(moduleSymbol), moduleType) ||
+            !ReferenceEquals(moduleChecker.GetTypeOfSymbol(moduleProperties[0]), moduleChecker.NumberType))
+        {
+            throw new InvalidDataException(
+                "Namespace module exports did not resolve to ordered structured members.");
+        }
+
+        CheckerType exportedFunctionType = moduleChecker.GetTypeOfSymbol(moduleProperties[2]);
+        Signature[]? exportedFunctionSignatures = moduleChecker.GetSignaturesOfType(
+            exportedFunctionType,
+            SignatureKind.Call);
+        CheckerType exportedEnumType = moduleChecker.GetTypeOfSymbol(moduleProperties[1]);
+        Symbol[]? exportedEnumMembers = moduleChecker.GetPropertiesOfType(exportedEnumType);
+        CheckerType exportedInnerType = moduleChecker.GetTypeOfSymbol(moduleProperties[3]);
+        Symbol[]? exportedInnerProperties = moduleChecker.GetPropertiesOfType(exportedInnerType);
+        if (exportedFunctionSignatures is not { Length: 1 } ||
+            exportedFunctionSignatures[0].Parameters() is not { Length: 1 } exportedParameters ||
+            !ReferenceEquals(
+                moduleChecker.GetTypeOfParameter(exportedParameters[0]),
+                moduleChecker.StringType) ||
+            !ReferenceEquals(
+                moduleChecker.GetReturnTypeOfSignature(exportedFunctionSignatures[0]),
+                moduleChecker.NumberType) ||
+            exportedEnumMembers is not { Length: 2 } ||
+            exportedEnumMembers[0].Name() != "A" ||
+            exportedEnumMembers[1].Name() != "B" ||
+            exportedInnerProperties is not { Length: 1 } ||
+            exportedInnerProperties[0].Name() != "z" ||
+            !ReferenceEquals(
+                moduleChecker.GetTypeOfSymbol(exportedInnerProperties[0]),
+                moduleChecker.StringType) ||
+            (moduleChecker.GetDiagnosticsForFile(moduleFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Namespace module nested enum, function, or module member type diverged.");
+        }
+
+        // Shorthand ambient modules return any; body-bearing ambient modules expose exports.
+        SourceFile shorthandFile = ParseAndBind("declare module \"shorthand\"");
+        Node shorthandDeclaration = SelectDeclaration(shorthandFile, NodeSelector.Module);
+        Symbol shorthandSymbol = RequireSymbol(shorthandDeclaration, "shorthand");
+        Checker shorthandChecker = NewChecker(Configs()[0]);
+        CheckerType shorthandType = shorthandChecker.GetTypeOfSymbol(shorthandSymbol);
+        ValueSymbolLinks? shorthandLinks = shorthandChecker.ValueSymbolLinks.TryGet(shorthandSymbol);
+        if (!ReferenceEquals(shorthandType, shorthandChecker.AnyType) ||
+            shorthandLinks is null ||
+            !ReferenceEquals(shorthandLinks.ResolvedType, shorthandChecker.AnyType) ||
+            !ReferenceEquals(shorthandChecker.GetTypeOfSymbol(shorthandSymbol), shorthandType))
+        {
+            throw new InvalidDataException("Shorthand ambient module did not cache the any type.");
+        }
+
+        SourceFile ambientFile = ParseAndBind(
+            "declare module \"ambient\" { export const x: number; export enum E { A } }");
+        Node ambientDeclaration = SelectDeclaration(ambientFile, NodeSelector.Module);
+        Symbol ambientSymbol = RequireSymbol(ambientDeclaration, "ambient");
+        Checker ambientChecker = NewChecker(Configs()[0]);
+        CheckerType ambientType = ambientChecker.GetTypeOfSymbol(ambientSymbol);
+        Symbol[]? ambientProperties = ambientChecker.GetPropertiesOfType(ambientType);
+        if (ambientProperties is not { Length: 2 } ||
+            ambientProperties[0].Name() != "x" ||
+            ambientProperties[1].Name() != "E" ||
+            !ReferenceEquals(ambientChecker.GetTypeOfSymbol(ambientProperties[0]), ambientChecker.NumberType) ||
+            (ambientChecker.GetPropertiesOfType(ambientChecker.GetTypeOfSymbol(ambientProperties[1]))?.Length ?? 0) != 1 ||
+            (ambientChecker.GetDiagnosticsForFile(ambientFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Body-bearing ambient module did not resolve its exported members.");
+        }
+
+        // Same-file enum/namespace and function/namespace merges expose combined exports.
+        SourceFile mergedEnumFile = ParseAndBind(
+            "enum M { A } namespace M { export const z: string; }");
+        Node mergedEnumDeclaration = SelectDeclaration(mergedEnumFile, NodeSelector.Enum);
+        Symbol mergedEnumRaw = RequireSymbol(mergedEnumDeclaration, "M");
+        Checker mergedEnumChecker = NewChecker(Configs()[0], mergedEnumFile);
+        Symbol mergedEnumSymbol = mergedEnumChecker.GetMergedSymbol(mergedEnumRaw) ?? mergedEnumRaw;
+        CheckerType mergedEnumType = mergedEnumChecker.GetTypeOfSymbol(mergedEnumSymbol);
+        Symbol[]? mergedEnumProperties = mergedEnumChecker.GetPropertiesOfType(mergedEnumType);
+        if ((mergedEnumSymbol.Flags() & (SymbolFlags.Enum | SymbolFlags.ValueModule)) !=
+                (SymbolFlags.RegularEnum | SymbolFlags.ValueModule) ||
+            mergedEnumSymbol.Declarations() is not { Length: 2 } ||
+            mergedEnumProperties is not { Length: 2 } ||
+            mergedEnumProperties[0].Name() != "A" ||
+            mergedEnumProperties[1].Name() != "z" ||
+            !ReferenceEquals(
+                mergedEnumChecker.GetTypeOfSymbol(mergedEnumProperties[1]),
+                mergedEnumChecker.StringType) ||
+            (mergedEnumChecker.GetDiagnosticsForFile(mergedEnumFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Merged enum and namespace symbol did not expose combined exports.");
+        }
+
+        SourceFile mergedFunctionFile = ParseAndBind(
+            "function f(x: string): number { return 1; } namespace f { export const z: string; }");
+        Node mergedFunctionDeclaration = SelectDeclaration(mergedFunctionFile, NodeSelector.Function);
+        Symbol mergedFunctionRaw = RequireSymbol(mergedFunctionDeclaration, "f");
+        Checker mergedFunctionChecker = NewChecker(Configs()[0], mergedFunctionFile);
+        Symbol mergedFunctionSymbol = mergedFunctionChecker.GetMergedSymbol(mergedFunctionRaw) ?? mergedFunctionRaw;
+        CheckerType mergedFunctionType = mergedFunctionChecker.GetTypeOfSymbol(mergedFunctionSymbol);
+        Symbol[]? mergedFunctionProperties = mergedFunctionChecker.GetPropertiesOfType(mergedFunctionType);
+        Signature[]? mergedFunctionSignatures = mergedFunctionChecker.GetSignaturesOfType(
+            mergedFunctionType,
+            SignatureKind.Call);
+        if ((mergedFunctionSymbol.Flags() & (SymbolFlags.Function | SymbolFlags.ValueModule)) !=
+                (SymbolFlags.Function | SymbolFlags.ValueModule) ||
+            mergedFunctionSymbol.Declarations() is not { Length: 2 } ||
+            mergedFunctionProperties is not { Length: 1 } ||
+            mergedFunctionProperties[0].Name() != "z" ||
+            !ReferenceEquals(
+                mergedFunctionChecker.GetTypeOfSymbol(mergedFunctionProperties[0]),
+                mergedFunctionChecker.StringType) ||
+            mergedFunctionSignatures is not { Length: 1 } ||
+            (mergedFunctionChecker.GetDiagnosticsForFile(mergedFunctionFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Merged function and namespace symbol lost exports or call signatures.");
+        }
+
+        return 6;
     }
 
     private static string ResolveUpstreamInternal(string[] args)

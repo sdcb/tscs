@@ -24,15 +24,21 @@ checkers receive the canonical `Globals` table from `Checker.NewChecker` and
 `InitializeGlobals`; standalone verifiers seed that same table through the
 shared `MergeGlobalSymbol` path rather than a separate initializer.
 
-Function and method symbols follow `getTypeOfFuncClassEnumModule`: value links
-cache an anonymous object type, exported members are installed through the
-shared structured-type members, and call signatures come from
-`GetSignaturesOfSymbol` and `GetSignatureFromDeclaration`. Because anonymous
-member resolution is owned by `Checker/ObjectTypes`, function and method types
-install their structured members and signatures during creation while
-publishing the value link first, preserving upstream recursive `typeof`
-identity. Classes, enums, modules, shorthand ambient modules, and late-bound
-function export tables fail explicitly.
+Function, method, enum, and module symbols follow
+`getTypeOfFuncClassEnumModule`: value links cache an anonymous object type,
+exported members are installed through the shared structured-type members, and
+call signatures come from `GetSignaturesOfSymbol` and
+`GetSignatureFromDeclaration`. Because anonymous member resolution is owned by
+`Checker/ObjectTypes`, these types install their structured members during
+creation while publishing the value link first, preserving upstream recursive
+`typeof` identity. Enum values reuse `Checker/Enums` declared types and member
+links plus the shared readonly numeric index info; modules reuse
+`Checker/AliasResolution` module export tables, merged symbols from
+`Checker/Program`, and ambient-module selection. Module export tables in merged
+function/interface/namespace symbols use the same member/export link cache.
+Numeric and string enum members return their fresh literal declared types, and
+enum `typeof` indexing uses the upstream number-to-string index rule. Classes
+and late-bound computed/assignment export names fail explicitly.
 
 Interfaces are inspected through the existing ObjectTypes member resolver and
 signature declaration path. Declared interface types expose ordered properties,

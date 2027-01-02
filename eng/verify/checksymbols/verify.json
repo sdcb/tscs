@@ -17,6 +17,7 @@
     "checker/utilities.go",
     "checker/inference.go",
     "checker/grammarchecks.go",
+    "evaluator/evaluator.go",
     "diagnostics/diagnostics.go",
     "parser/parser.go",
     "parser/utilities.go"
