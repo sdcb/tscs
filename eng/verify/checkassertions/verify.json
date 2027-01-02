@@ -1,0 +1,28 @@
+{
+  "assemblyName": "CheckAssertionsVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/parseoptions.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/flow.go",
+    "checker/grammarchecks.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "compiler/checkerpool.go",
+    "compiler/program.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

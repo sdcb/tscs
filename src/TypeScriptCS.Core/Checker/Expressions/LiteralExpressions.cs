@@ -8,15 +8,16 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported the type-only literal-expression slice over the
 // existing checker types and literal caches for TypeScriptCS, and connected object,
-// array, omitted, and const-assertion expressions through the normal worker dispatch,
+// array, omitted, type-assertion, and satisfies expressions through normal dispatch,
 // wired the worker's FunctionExpression/ArrowFunction cases to
 // Checker/FunctionExpressions, and dispatched PropertyAccessExpression and
 // ElementAccessExpression through the shared Checker/PropertyAccess entries with
 // the same worker order, check mode, and write-only flag as Go. Also dispatches
 // NewExpression through Checker/NewExpressions with the same worker order and
-// check mode as Go.
-// Tracing, generic-call instantiation, non-const assertions, and diagnostics outside the
-// expression slice remain in their owning slices and fail explicitly when reached.
+// check mode as Go, and delegates AsExpression, TypeAssertionExpression, and
+// SatisfiesExpression to Checker/Assertions with Go's worker order.
+// Tracing, generic-call instantiation, and diagnostics outside the expression and
+// assertion slices remain in their owning slices and fail explicitly when reached.
 
 using System;
 using TypeScriptCS.Ast;
@@ -202,39 +203,15 @@ internal partial class Checker
                 return CheckIndexedAccess(node, checkMode);
             case Kind.AsExpression:
             case Kind.TypeAssertionExpression:
-                return CheckAssertionExpression(node, checkMode);
+                return CheckAssertion(node, checkMode);
+            case Kind.SatisfiesExpression:
+                return CheckSatisfiesExpression(node);
             case Kind.OmittedExpression:
                 return RequireInitializedType(UndefinedWideningType, nameof(UndefinedWideningType));
             default:
                 throw new NotSupportedException(
                     $"Expression kind '{node.Kind}' is not supported by the implemented checker slices.");
         }
-    }
-
-    /// <summary>
-    /// Ports the supported const-assertion branch of upstream <c>checkAssertion</c>.
-    /// General type assertions belong to the assertion checker slice and are rejected.
-    /// </summary>
-    private Type CheckAssertionExpression(Node node, CheckMode checkMode)
-    {
-        if (!IsConstAssertion(node))
-        {
-            throw new NotSupportedException(
-                "Non-const type assertions require the Checker/Assertions slice.");
-        }
-
-        Node expression = NodeAccessors.Expression(node)
-            ?? throw new InvalidOperationException("Assertion expression has no inner expression.");
-        Type expressionType = CheckExpressionEx(expression, checkMode);
-        if (!IsValidConstAssertionArgument(expression))
-        {
-            _ = Error(
-                expression,
-                DiagnosticMessages.AConstAssertionCanOnlyBeAppliedToReferencesToEnumMembersOrStringNumberBooleanArrayOrObjectLiterals);
-        }
-
-        return GetRegularTypeOfLiteralType(expressionType)
-            ?? throw new InvalidOperationException("Regular literal type resolution returned null.");
     }
 
     /// <summary>Ports upstream <c>isValidConstAssertionArgument</c> for the supported node kinds.</summary>
