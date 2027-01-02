@@ -1,7 +1,7 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkAssertion, checkAssertionDeferred, checkSatisfiesExpression,
-// shouldCheckErasableSyntax, and the assertion branch of checkDeferredNode).
+// and the assertion branch of checkDeferredNode).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports assertion, satisfies, and deferred assertion checking
 // to C# over the shared AST, checker links, type nodes, relations, and diagnostics.
@@ -157,10 +157,6 @@ internal partial class Checker
                 DiagnosticMessages.ConversionOfType0ToType1MayBeAMistakeBecauseNeitherTypeSufficientlyOverlapsWithTheOtherIfThisWasIntentionalConvertTheExpressionToUnknownFirst);
         }
     }
-
-    /// <summary>Ports upstream <c>shouldCheckErasableSyntax</c> for assertion syntax.</summary>
-    private bool ShouldCheckErasableSyntax(Node node) =>
-        CompilerOptions?.ErasableSyntaxOnly.IsTrue() == true && !AstTools.IsInJSFile(node);
 
     /// <summary>
     /// Ports upstream <c>getBaseTypeOfLiteralType</c>, including enum-member base

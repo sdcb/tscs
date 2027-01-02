@@ -201,6 +201,7 @@ internal static class Program
         new("as.targetMissing", StrictConfig, "\"x\" as Missing;\n", 1, [2304]),
         new("as.alias", StrictConfig, "type N = number;\n\"x\" as N;\n", 1, [2352]),
         new("as.typeArgumentConstraint", StrictConfig, "type Constrained<T extends string> = T;\n\"x\" as Constrained<number>;\n", 1, [2344, 2352]),
+        new("as.interfaceTypeArgumentConstraint", StrictConfig, "interface Box<T extends string> {}\n(0 as any) as Box<number>;\n", 2, [2344]),
         new("as.inVariable", StrictConfig, "const x = \"x\" as number;\n", 1, [2352]),
         new("as.enum", StrictConfig, "enum E { A = 1 }\n1 as E;\nE.A as number;\n", 2, []),
         new("angle.valid", StrictConfig, "<string>\"ok\";\n", 1, []),

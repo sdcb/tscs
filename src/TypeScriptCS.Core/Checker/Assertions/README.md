@@ -3,8 +3,9 @@
 Apache-2.0 modifications: this package ports the assertion-expression slice from
 `microsoft/TypeScript` v7.1.2 commit `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`,
 `.reference/TypeScript/tsc/internal/checker/checker.go` (`checkAssertion`,
-`checkAssertionDeferred`, `checkSatisfiesExpression`, `shouldCheckErasableSyntax`,
-and the assertion branch of `checkDeferredNode`).
+`checkAssertionDeferred`, `checkSatisfiesExpression`, and the assertion branch
+of `checkDeferredNode`). Assertion syntax reuses the shared
+`Checker/ModuleDeclarations` `ShouldCheckErasableSyntax` method.
 
 `CheckAssertion` preserves the upstream ordering: `<T>x` syntax diagnostics run
 first, the operand is checked with the caller's `CheckMode`, the assertion type
