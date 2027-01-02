@@ -1,0 +1,20 @@
+{
+  "assemblyName": "LSPTransportVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "json/json.go",
+    "jsonrpc/baseproto.go",
+    "jsonrpc/jsonrpc.go",
+    "lsp/lsproto/baseproto.go",
+    "lsp/lsproto/baseproto_test.go",
+    "lsp/lsproto/jsonrpc.go",
+    "lsp/lsproto/lsp.go",
+    "lsp/lsproto/lsp_generated.go",
+    "lsp/server.go"
+  ],
+  "needsGo": true,
+  "supportsAot": true
+}
