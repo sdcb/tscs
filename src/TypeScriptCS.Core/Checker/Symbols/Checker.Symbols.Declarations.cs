@@ -129,16 +129,12 @@ internal partial class Checker
                 throw UnsupportedSymbolFeature("generic interface type-argument diagnostics");
             }
 
-            if (AstApi.IsInJSFile(node))
-            {
-                throw UnsupportedSymbolFeature("JavaScript interface type-reference argument filling");
-            }
-
+            bool isJs = AstApi.IsInJSFile(node);
             Type[] localTypeArguments = FillMissingTypeArguments(
                 GetTypeArgumentsFromNode(node),
                 typeParameters,
                 minTypeArgumentCount,
-                isJavaScript: false);
+                isJavaScriptImplicitAny: isJs);
             Type[]? outerTypeParameters = interfaceType.OuterTypeParameters();
             Type[] typeArguments;
             if (outerTypeParameters is { Length: > 0 })
@@ -296,7 +292,7 @@ internal partial class Checker
                 typeArguments,
                 typeParameters,
                 minTypeArgumentCount,
-                isJavaScript: symbol.ValueDeclaration() is not null &&
+                isJavaScriptImplicitAny: symbol.ValueDeclaration() is not null &&
                     AstApi.IsInJSFile(symbol.ValueDeclaration()!));
             TypeMapper mapper = NewTypeMapper(typeParameters, filledTypeArguments);
             instantiation = InstantiateTypeWithAlias(declaredType, mapper, alias)
@@ -313,29 +309,6 @@ internal partial class Checker
         builder.WriteTypes(typeArguments);
         builder.WriteAlias(alias);
         return builder.Hash();
-    }
-
-    private static Type[] FillMissingTypeArguments(
-        Type[]? typeArguments,
-        Type[]? typeParameters,
-        int minTypeArgumentCount,
-        bool isJavaScript)
-    {
-        if (typeParameters is null || typeParameters.Length == 0)
-        {
-            return typeArguments ?? [];
-        }
-
-        Type[] arguments = typeArguments ?? [];
-        if (arguments.Length == typeParameters.Length)
-        {
-            return arguments;
-        }
-
-        _ = minTypeArgumentCount;
-        _ = isJavaScript;
-        throw new NotSupportedException(
-            "Default or omitted generic type-argument filling is outside the Checker/Symbols slice.");
     }
 
     /// <summary>Returns the declared type of a symbol with the upstream fallback to the error type.</summary>
