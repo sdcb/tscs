@@ -190,6 +190,7 @@ try {
     $checkSemanticPath = Join-Path $projectDirectory 'check semantic.ts'
     $checkSyntaxPath = Join-Path $projectDirectory 'check syntax.ts'
     $checkPartialPath = Join-Path $projectDirectory 'check partial.ts'
+    $checkUnsupportedBranchPath = Join-Path $projectDirectory 'check unsupported branch.ts'
     $checkUnsupportedPath = Join-Path $projectDirectory 'check unsupported.tsx'
     $checkInvalidUtf8Path = Join-Path $projectDirectory 'check invalid utf8.ts'
     $checkUndeclaredPath = Join-Path $projectDirectory 'check undeclared.ts'
@@ -217,6 +218,7 @@ try {
     Write-FixtureFile -Path $checkSemanticPath -Content "let first: string = 42;`nlet second: number = `"wrong`";`n"
     Write-FixtureFile -Path $checkSyntaxPath -Content "let value: number = ;`n"
     Write-FixtureFile -Path $checkPartialPath -Content "let bad: number = `"x`";`nfunction f(): void {}`n"
+    Write-FixtureFile -Path $checkUnsupportedBranchPath -Content "let bad: number = `"x`";`nlet uninitialized;`n"
     Write-FixtureFile -Path $checkUnsupportedPath -Content "const view = <div />;`n"
     Write-FixtureFile -Path $checkUndeclaredPath -Content "let value: number = missing;`n"
     Write-FixtureFile -Path $checkDeclaredPath -Content "let declared: number = 1;`nlet value: number = declared;`n"
@@ -478,12 +480,20 @@ try {
     }
 
     $checkPartialResult = Invoke-Cli -Arguments @('--check', 'check partial.ts') -WorkingDirectory $projectDirectory
-    if ($checkPartialResult.ExitCode -ne 8 -or
+    $expectedCheckPartial = "check partial.ts(1,5): error TS2322: Type 'string' is not assignable to type 'number'.`n"
+    if ($checkPartialResult.ExitCode -ne 7 -or
         $checkPartialResult.StdErr.Length -ne 0 -or
-        $checkPartialResult.StdOut -notmatch 'error TS2322:' -or
-        $checkPartialResult.StdOut -notmatch '(?m): unsupported: ' -or
-        $checkPartialResult.StdOut -notmatch 'FunctionDeclaration') {
-        throw "--check partial unsupported path was unexpected (exit $($checkPartialResult.ExitCode)): $($checkPartialResult.StdOut) $($checkPartialResult.StdErr)"
+        $checkPartialResult.StdOut -cne $expectedCheckPartial) {
+        throw "--check partial semantic path was unexpected (exit $($checkPartialResult.ExitCode)): $($checkPartialResult.StdOut) $($checkPartialResult.StdErr)"
+    }
+
+    $checkUnsupportedBranchResult = Invoke-Cli -Arguments @('--check', 'check unsupported branch.ts') -WorkingDirectory $projectDirectory
+    $expectedCheckUnsupportedBranch = ('check unsupported branch.ts(1,5): error TS2322: Type ''string'' is not assignable to type ''number''.' + "`n" +
+        'check unsupported branch.ts(1,1): unsupported: noImplicitAny AutoType control-flow inference is outside the Checker/Declarations slice.' + "`n")
+    if ($checkUnsupportedBranchResult.ExitCode -ne 8 -or
+        $checkUnsupportedBranchResult.StdErr.Length -ne 0 -or
+        $checkUnsupportedBranchResult.StdOut -cne $expectedCheckUnsupportedBranch) {
+        throw "--check unsupported branch was unexpected (exit $($checkUnsupportedBranchResult.ExitCode)): $($checkUnsupportedBranchResult.StdOut) $($checkUnsupportedBranchResult.StdErr)"
     }
 
     $checkUndeclaredResult = Invoke-Cli -Arguments @('--check', 'check undeclared.ts') -WorkingDirectory $projectDirectory

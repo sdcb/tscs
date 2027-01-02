@@ -16,17 +16,23 @@ emit artifact is created.
 
 The fixed preview options are `noLib: true`, `strict: true`, target ES2022,
 module ESNext, module resolution Bundler, and no automatic type packages. The
-current production source-checking slice supports unmodified top-level `let`
-and `const` variable statements, empty statements, and the primitive, literal,
-union, intersection, parenthesized, unary, conditional, and binary expression
-forms implemented by the migrated checker slices. Under the fixed strict
-options, ordinary unannotated `let` and `const` declarations with supported
-initializers use the normal Go-compatible inference path: `let` widens fresh
-literals, while `const` preserves them. The genuine `noImplicitAny`
-`AutoType` branches (uninitialized or direct-null/undefined non-const
-declarations) and `AutoArrayType` branch (empty array initializers) remain
-explicit production boundaries, as do every other statement or declaration
-family.
+current production source-checking slice supports `let` and `const` variable
+statements (annotated or inferred, with supported `declare` and `export`
+modifiers), blocks, primitive-condition `if`/`else`, empty statements,
+expression statements over the migrated expression slices including object and
+array literals, ordinary function declarations supported by
+`Checker.Functions`, interfaces and type aliases supported by
+`Checker.InterfaceChecking`, import declarations and export declarations or
+assignments supported by `Checker.ModuleChecking` and
+`Checker.ExportChecking`, external-module export checking, ambient
+variable-initializer grammar, and JSDoc comment and link checking. Under the
+fixed strict options, ordinary unannotated `let` and `const` declarations with
+supported initializers use the normal Go-compatible inference path: `let`
+widens fresh literals, while `const` preserves them. The genuine
+`noImplicitAny` `AutoType` branches (uninitialized or direct-null/undefined
+non-const declarations) and `AutoArrayType` branch (empty array initializers)
+remain explicit production boundaries, as do classes, enums, loops, `var` and
+`using` declarations, and other unmigrated statement or declaration families.
 
 `SourceCheckResult.Status` distinguishes outcomes strictly:
 
@@ -56,6 +62,8 @@ explicit argument is rejected. `@ts-ignore`, `@ts-expect-error`, `@ts-check`,
 unsupported boundaries. JSDoc comments on supported source elements are
 checked through the migrated production `Checker/JSDocChecking` slice at the
 upstream `checkSourceElementWorker` position, including inline `@link`,
-`@linkcode`, and `@linkplain` reference resolution. Module imports, exports,
-ambient declarations, unreachable-code diagnostics, and unused checking remain
+`@linkcode`, and `@linkplain` reference resolution. Unported function,
+interface, type-alias, import, and export dependencies, unsupported deferred
+node and variance checks, ambient source-file grammar diagnostics,
+`checkUnusedIdentifiers`, and other unmigrated checker branches remain
 explicit checker boundaries until their production slices are migrated.

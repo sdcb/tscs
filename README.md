@@ -336,16 +336,21 @@ and no automatic type packages. The CLI reads no `tsconfig.json`, exposes no
 compiler options, performs no emit, and writes no files. This is a narrow
 strict preview, not a complete TypeScript compiler or type checker.
 
-The supported semantic slice currently covers unmodified top-level `let` and
-`const` variable statements, empty statements, and the migrated primitive,
-literal, union, intersection, parenthesized, unary, conditional, and binary
-type/expression forms. Unmodified initialized `let`/`const` declarations use
-the production inference path. Identifier references in this slice use the
-shared symbol resolver: an unresolved name reports `TS2304` at the identifier,
-while declared locals and their references check without that diagnostic.
-Functions, classes, imports/exports, loops, ambient declarations, comment
-directives such as `@ts-ignore`, triple-slash references, and other unmigrated
-branches are explicit unsupported boundaries.
+The supported semantic slice currently covers `let`/`const` variable statements
+(annotated or inferred, including supported `declare`/`export` modifiers),
+blocks, primitive-condition `if`/`else`, empty statements, expression
+statements over the migrated expressions including supported object and array
+literal forms, ordinary function declarations, supported interfaces and type
+aliases, import declarations, export declarations/assignments, external-module
+export checks, ambient variable-initializer grammar, and JSDoc comment/link
+checking. Unmodified initialized `let`/`const` declarations use the production
+inference path. Identifier references in this slice use the shared symbol
+resolver: an unresolved name reports `TS2304` at the identifier, while declared
+locals and their references check without that diagnostic. The strict
+`noImplicitAny` `AutoType`/`AutoArrayType` branches, `var`/`using`
+declarations, classes, enums, loops, unsupported modifier or ambient grammar
+paths, comment directives such as `@ts-ignore`, triple-slash references, and
+other unmigrated branches remain explicit unsupported boundaries.
 
 Diagnostics are written to standard output, one per line, as:
 
@@ -659,7 +664,7 @@ pipeline is complete or that the internal APIs are stable.
 | Parser | Public `SourceParser` facade and whole-file `ParseSourceFile` entry over integrated slices for expressions, assignments, patterns and lists, statements and loops, classes, functions and members, object literals, templates, JSX, modules/imports/exports, type syntax/declarations, JSON, and production parse diagnostics and recovery. | The facade covers whole-file parsing only. Some syntax branches still throw `NotSupportedException`, and mutable AST, checker, and emitter APIs are not exposed through it. |
 | Binder | Container flags, scopes and symbol tables, declarations, aliases and symbol publication, flow graphs, branch/loop/return/throw/`try`/`catch`/`finally`/`switch`/fallthrough control flow, optional-chain/logical/IIFE flow, class members and static blocks, object-literal functions and arrows, type-node binding, modules/namespaces, and destructuring assignment flow. | JavaScript/CommonJS, deferred expando and this-property assignment binding, some unsupported node dispatch, JSX attributes, and JSDoc type-alias deferral remain unported. See `src/TypeScriptCS.Core/Binder/README.md`. |
 | Checker | Checker flag inventories, type/signature IDs and contracts, link stores and caches, type allocation, and primitive, literal, structured, and union type construction. | No complete semantic checker, assignability/relation engine, control-flow analysis, checker diagnostics, or emitter exists end to end. |
-| Source checking preview | Public `SourceChecker` facade over a real in-memory Program, Binder, and migrated checker slice; strict noLib single-file type checking for top-level `let`/`const`, empty statements, and primitive/literal/union/intersection/parenthesized/unary/conditional/binary expressions, with strict and exact Go Program differentials. | Narrow strict preview only; functions, classes, modules/imports/exports, loops, ambient declarations, comment/reference directives, and other unmigrated statements or checker branches return explicit Unsupported results. See `src/TypeScriptCS.Core/Public/Checking/README.md`. |
+| Source checking preview | Public `SourceChecker` facade over a real in-memory Program, Binder, and migrated checker slice; strict noLib single-file type checking for supported variables and blocks, functions, interfaces and type aliases, imports/exports, object/array literal expressions, ambient variable-initializer grammar, and JSDoc comments/links, with strict and exact Go Program differentials. | Narrow strict preview only; classes, enums, loops, `var`/`using` declarations, strict noImplicitAny auto typing, comment/reference directives, and other unmigrated statements, declarations, or checker branches return explicit Unsupported results. See `src/TypeScriptCS.Core/Public/Checking/README.md`. |
 | Printer writer | Standalone text writers with indentation and byte/column tracking, emit text channels, trailing-semicolon deferral, pooled single-line writers, and JS/JSX string escaping. | Writer and escaping utilities plus the printer paths exercised by the guarded emitter; full printing, declaration emit, and source maps remain partial or unavailable. |
 | Emit | Public `SourceEmitter` facade over the guarded in-memory `EmitterDriver` slice for `.ts` and `.mts`, with ESNext module support, checker-backed runtime enum/namespace/parameter-property emit under `verbatimModuleSyntax`, UTF-8 byte differentials against real Go ESNext output, explicit unsupported-syntax rejection, and no-disk-write guarantees. | Fixed ESNext target/module single-file emit without type checking only. Default mode remains checker-independent; the CLI's `--verbatimModuleSyntax` maps the public option and enables the ported runtime stage plus verbatim import/export preservation. Downleveling, non-ESNext module transforms, decorators, JSX, `using`, auto-accessors, declaration/source-map emit, and program-wide emit remain unavailable and fail explicitly. See `src/TypeScriptCS.Core/Public/Emit/README.md`. |
 | LSP server | Public `LspServerHost` stream/stdio entry over Content-Length framed JSON-RPC transport, session dispatcher, document overlays, syntax pull diagnostics, document symbols, folding ranges, asynchronous feature requests, `$/cancelRequest`, and shutdown/exit lifecycle. | Minimal single-document LSP slice only. Workspace folders, `tsconfig`/project graphs, semantic diagnostics, completion, hover, navigation, code actions, formatting, file watching, and content-mapper processes are unavailable. See `src/TypeScriptCS.Core/Lsp/Server/README.md`. |
@@ -769,7 +774,8 @@ pwsh ./eng/oracle/lib-corpus/run-lib-corpus.ps1 `
   `SourceChecker`, not a complete type checker. It uses fixed noLib/strict ES2022
   ESNext options, ignores `tsconfig.json`, never emits code, and reports syntax,
   semantic, and unsupported outcomes with distinct exit codes 3, 7, and 8. Only
-  the migrated top-level `let`/`const` and primitive expression/type slice is
+  the migrated variable, block, function, interface/type-alias, import/export,
+  object/array literal, ambient initializer, and JSDoc checking slices are
   supported; unsupported constructs fail explicitly instead of claiming a clean
   check.
 - `--lsp` hosts only the migrated stdio LSP session slice: initialize and

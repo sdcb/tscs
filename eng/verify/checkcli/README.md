@@ -25,11 +25,14 @@ Coverage includes:
 
 - clean strict checks, primitive and literal assignability `TS2322`
   diagnostics, supported expressions, binder redeclaration diagnostics,
-  related-diagnostic formatting when supplied by the API, and strict inferred
-  `let`/`const` locals;
+  related-diagnostic formatting when supplied by the API, strict inferred
+  `let`/`const` locals, function declarations, `export`-modified variables,
+  semantic diagnostics before function declarations, interface and type-alias
+  declarations, object-literal initializers, and ambient-initializer grammar;
 - syntax diagnostics with exit code 3, pure semantic diagnostics with exit code
-  7, and unsupported checker boundaries with exit code 8, including partial
-  semantic diagnostics emitted before an unsupported branch;
+  7, and genuine unsupported checker boundaries with exit code 8, including
+  partial semantic diagnostics emitted before an unsupported `noImplicitAny`
+  `AutoType` branch;
 - UTF-8 BOM input, Unicode identifiers and supplementary-plane characters,
   CRLF line endings, UTF-16 display columns, and LF-terminated stdout;
 - mandatory ignore of a conflicting `tsconfig.json`, no disk writes, invalid

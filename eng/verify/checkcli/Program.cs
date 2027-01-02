@@ -423,6 +423,36 @@ internal static class Program
                 StrictUtf8.GetBytes("// 注释😀\r\nlet first: string = \"🦀\";\r\nlet 值: number = \"错误\";\r\n"),
                 7,
                 "error TS2322:"),
+            new(
+                "function-declaration",
+                StrictUtf8.GetBytes("function f(): void {}\nlet x: number = 1;\n"),
+                0,
+                null),
+            new(
+                "export-modifier",
+                StrictUtf8.GetBytes("export let x: number = 1;\n"),
+                0,
+                null),
+            new(
+                "semantic-before-unsupported",
+                StrictUtf8.GetBytes("let bad: number = \"x\";\nfunction f(): void {}\n"),
+                7,
+                "error TS2322:"),
+            new(
+                "interface-and-type-alias",
+                StrictUtf8.GetBytes("interface Named { value: number; }\ntype Alias = number;\nlet n: Alias = 1;\n"),
+                0,
+                null),
+            new(
+                "object-literal",
+                StrictUtf8.GetBytes("let o: { nested: number } = { nested: 1 };\n"),
+                0,
+                null),
+            new(
+                "ambient-initializer",
+                StrictUtf8.GetBytes("declare const n: number = 1;\n"),
+                7,
+                "TS1039:"),
         };
 
         var requests = new List<OracleRequest>(cases.Count);
@@ -492,40 +522,33 @@ internal static class Program
         string root)
     {
         Directory.CreateDirectory(root);
-        (string Name, string Source, string ExpectedGoStatus, string MustContain)[] cases =
+        (string Name, string Source, string ExpectedGoStatus, string MustContain, bool PreservesPriorSemantic)[] cases =
         [
             (
-                "function-declaration",
-                "function f(): void {}\nlet x: number = 1;\n",
-                "success",
-                "FunctionDeclaration"),
-            (
-                "semantic-before-unsupported",
-                "let bad: number = \"x\";\nfunction f(): void {}\n",
+                "semantic-before-auto-type",
+                "let bad: number = \"x\";\nlet candidate;\n",
                 "semantic",
-                "error TS2322:"),
+                "error TS2322:",
+                true),
             (
                 "ts-ignore-directive",
                 "// @ts-ignore\nlet x: number = \"bad\";\n",
                 "success",
-                "@ts-ignore"),
-            (
-                "export-modifier",
-                "export let x: number = 1;\n",
-                "success",
-                "unsupported:"),
+                "@ts-ignore",
+                false),
             (
                 "noimplicitany-auto-type",
                 "let x;\n",
                 "success",
-                "unsupported:"),
+                "AutoType",
+                false),
         ];
 
         var requests = new List<OracleRequest>(cases.Length);
         var directories = new List<(string Local, string[] Before)>(cases.Length);
         for (int index = 0; index < cases.Length; index++)
         {
-            (string name, string source, _, _) = cases[index];
+            (string name, string source, _, _, _) = cases[index];
             string caseRoot = Path.Combine(root, $"{index:D2} {name}");
             string goDirectory = Path.Combine(caseRoot, "go");
             string localDirectory = Path.Combine(caseRoot, "local");
@@ -544,7 +567,7 @@ internal static class Program
         IReadOnlyList<OracleResponse> responses = await RunOracleAsync(oraclePath, requests);
         for (int index = 0; index < cases.Length; index++)
         {
-            (string name, _, string expectedGoStatus, string mustContain) = cases[index];
+            (string name, _, string expectedGoStatus, string mustContain, bool preservesPriorSemantic) = cases[index];
             OracleResponse response = responses[index];
             Check(response.Error.Length == 0, $"Go oracle error in boundary '{name}': {response.Error}");
             Check(response.Status == expectedGoStatus,
@@ -564,7 +587,7 @@ internal static class Program
             string lastLine = output.TrimEnd('\n').Split('\n')[^1];
             Check(lastLine.Contains(": unsupported: ", StringComparison.Ordinal),
                 $"boundary '{name}' did not end with an unsupported diagnostic: {Quote(lastLine)}");
-            if (name == "semantic-before-unsupported")
+            if (preservesPriorSemantic)
             {
                 string firstLine = output.Split('\n')[0];
                 Check(firstLine.Contains("error TS2322:", StringComparison.Ordinal),

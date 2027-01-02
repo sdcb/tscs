@@ -17,11 +17,13 @@ formatted message, and related information.
 Additional checks cover:
 
 - explicit `Unsupported` classification for unsupported script kinds,
-  statements, declaration forms, directives, and object literals, with Go
+  `var` declarations, `noImplicitAny` `AutoType`/`AutoArrayType` branches,
+  directives, and other unmigrated source or checker branches, with Go
   statuses recorded to show that these cases are preview boundaries;
-- Go-positive JSDoc comment, tag, and inline-link cases confirming that the
-  migrated production `Checker/JSDocChecking` path is no longer a preview
-  boundary and matches real Go Programs exactly;
+- Go-positive exact differential cases for function declarations, `export`
+  modifiers, object-literal diagnostics, JSDoc comments, tags, and inline
+  links, and semantic diagnostics before formerly unsupported function
+  declarations;
 - strict `noImplicitAny` success checks for ordinary unannotated `let`/`const`
   initializers with inferred type and symbol-cache assertions, plus explicit
   `AutoType` and `AutoArrayType` boundary assertions against real Go Programs;

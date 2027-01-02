@@ -242,9 +242,9 @@ internal static class Program
         new(
             "boundary-function-declaration",
             "function f(): void {}\nlet x: number = 1;\n",
-            SourceCheckStatus.Unsupported,
-            CompareExactly: false,
-            ExpectedGoStatus: "success"),
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
         new(
             "boundary-var-declaration",
             "var x: number = \"bad\";\n",
@@ -254,9 +254,9 @@ internal static class Program
         new(
             "boundary-export-modifier",
             "export let x: number = 1;\n",
-            SourceCheckStatus.Unsupported,
-            CompareExactly: false,
-            ExpectedGoStatus: "success"),
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
         new(
             "boundary-ts-ignore-directive",
             "// @ts-ignore\nlet x: number = \"bad\";\n",
@@ -307,15 +307,15 @@ internal static class Program
         new(
             "boundary-semantic-before-unsupported",
             "let bad: number = \"x\";\nfunction f(): void {}\n",
-            SourceCheckStatus.Unsupported,
-            CompareExactly: false,
-            ExpectedGoStatus: "semantic"),
+            SourceCheckStatus.SemanticErrors,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
         new(
             "boundary-object-literal-expression",
             "let value: string = { nested: 1 };\n",
-            SourceCheckStatus.Unsupported,
-            CompareExactly: false,
-            ExpectedGoStatus: "semantic"),
+            SourceCheckStatus.SemanticErrors,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
     ];
 
     private static string CreateFixture(string projectRoot, string source)
@@ -562,8 +562,9 @@ internal static class Program
             syntax.ProductionChecker is null,
             "Syntax result must stop before Binder and checker creation.");
 
+        const string partialSource = "let bad: number = \"x\";\nlet candidate;\n";
         SourceCheckResult partial = SourceChecker.CheckSourceFile(
-            "let bad: number = \"x\";\nfunction f(): void {}\n",
+            partialSource,
             "/__publiccheck__/partial.ts",
             ScriptKind.TS);
         BoundaryCheck(partial.Status == SourceCheckStatus.Unsupported, "Partial result must be Unsupported.");
@@ -574,9 +575,9 @@ internal static class Program
         SourceCheckDiagnostic last = partial.Diagnostics[^1];
         BoundaryCheck(last.Kind == SourceCheckDiagnosticKind.Unsupported && last.Code is null, "Unsupported entry must be last.");
         BoundaryCheck(
-            last.Range == new TextRange(0, Encoding.UTF8.GetByteCount("let bad: number = \"x\";\nfunction f(): void {}\n")),
+            last.Range == new TextRange(0, Encoding.UTF8.GetByteCount(partialSource)),
             "Checker-side unsupported range must cover the full source.");
-        BoundaryCheck(last.Message.Contains("FunctionDeclaration", StringComparison.Ordinal), "Unsupported message must identify branch.");
+        BoundaryCheck(last.Message.Contains("AutoType", StringComparison.Ordinal), "Unsupported message must identify branch.");
 
         const string ignoreSource = "// @ts-ignore\nlet x: number = \"bad\";\n";
         SourceCheckResult ignore = SourceChecker.CheckSourceFile(
