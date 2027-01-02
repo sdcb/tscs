@@ -5,13 +5,15 @@
 // checkBaseTypeAccessibility, issueMemberSpecificError, getTypeWithoutSignatures,
 // checkKindsOfPropertyMemberOverrides, checkMembersForOverrideModifier,
 // checkIndexConstraints, checkClassOrInterfaceForDuplicateIndexSignatures,
-// checkPropertyInitialization, checkPropertyDeclaration) and
+// checkPropertyInitialization, checkPropertyDeclaration, checkTypeOperator) and
 // .reference/TypeScript/tsc/internal/checker/grammarchecks.go (shared grammar calls).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the flat class/property checking slice over
 // real Grammar, Symbols, Signatures, Expressions, Flow, Relations, and TypeNodes
-// implementations. Constructor/body/member source traversal beyond properties
-// remains an explicit boundary for the later SourceChecking integration.
+// implementations. Property type-operator source checks preserve the upstream
+// grammar-before-resolution order for unique-symbol and readonly diagnostics.
+// Constructor/body/member source traversal beyond properties remains an explicit
+// boundary for the later SourceChecking integration.
 
 using System;
 using System.Collections.Generic;
@@ -730,6 +732,11 @@ internal partial class Checker
             throw UnsupportedClassCheckingFeature("JSDoc property checks");
         }
 
+        if (NodeAccessors.Type(node) is { } propertyTypeNode)
+        {
+            CheckClassPropertyTypeForClassChecking(propertyTypeNode);
+        }
+
         Type propertyType = GetClassPropertyType(node);
         Node? name = NodeAccessors.Name(node);
         Node? initializer = NodeAccessors.Initializer(node);
@@ -829,6 +836,31 @@ internal partial class Checker
                 DiagnosticMessages.Property0CannotHaveAnInitializerBecauseItIsMarkedAbstract,
                 BinderApi.DeclarationNameToString(name));
         }
+    }
+
+    /// <summary>
+    /// Ports upstream <c>checkTypeOperator</c> as reached from
+    /// <c>checkVariableLikeDeclaration</c> for property declarations: check
+    /// grammar on each type operator, then recurse into its operand. Other
+    /// annotation families retain the existing class-slice resolution path.
+    /// </summary>
+    private void CheckClassPropertyTypeForClassChecking(Node node)
+    {
+        if (node.Kind == Kind.TypeOperator)
+        {
+            TypeOperatorNode typeOperator = NodeCasts.AsTypeOperatorNode(node);
+            _ = CheckGrammarTypeOperatorNode(typeOperator);
+            Node operandType = typeOperator.Type
+                ?? throw new InvalidOperationException("TypeOperatorNode has no argument type.");
+            CheckClassPropertyTypeForClassChecking(operandType);
+            return;
+        }
+
+        _ = node.ForEachChild(child =>
+        {
+            CheckClassPropertyTypeForClassChecking(child);
+            return false;
+        });
     }
 
     private static bool AreDeclarationFlagsIdenticalForClassChecking(Node left, Node right)

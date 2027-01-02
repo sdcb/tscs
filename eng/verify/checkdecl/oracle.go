@@ -142,6 +142,11 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"typeQuery.value", "const value = 1; let x: typeof value;"},
 	{"typeQuery.missing", "let x: typeof missing;"},
 	{"typeOperator.readonlyInvalid", "let x: readonly string;"},
+	{"typeOperator.uniqueLet", "let x: unique symbol;"},
+	{"typeOperator.uniqueDeclareConst", "declare const x: unique symbol;"},
+	{"typeOperator.uniqueParenthesized", "declare const x: (unique symbol);"},
+	{"typeOperator.uniqueMultiple", "declare const a: unique symbol; declare const b: unique symbol;"},
+	{"typeOperator.uniqueInvalidOperand", "declare const x: unique string;"},
 }
 
 var checkDeclOracleNoImplicitAnyFixtures = []checkDeclOracleFixture{
@@ -197,6 +202,7 @@ func initializeCheckDeclOracle(c *Checker, strictNullChecks bool, noImplicitAny 
 	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
 	c.enumLiteralTypes = make(map[EnumLiteralKey]*Type)
 	c.enumNaNLiteralTypes = make(map[*ast.Symbol]*Type)
+	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
@@ -400,6 +406,25 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 			emit(prefix+".name", t.AsIntrinsicType().IntrinsicName())
 		case typeKindLiteral:
 			emit(prefix+".value", t.AsLiteralType().String())
+		case typeKindUniqueESSymbol:
+			symbol := t.Symbol()
+			emitBool(prefix+".symbol.present", symbol != nil)
+			symbolName := ""
+			if symbol != nil {
+				symbolName = symbol.Name()
+			}
+			emit(prefix+".symbol.name", symbolName)
+			nameValid := false
+			if symbol != nil {
+				expectedName := fmt.Sprintf(
+					"%s@%s@%d",
+					ast.InternalSymbolNamePrefix,
+					symbol.Name(),
+					uint64(ast.GetSymbolId(symbol)),
+				)
+				nameValid = t.AsUniqueESSymbolType().Name() == expectedName
+			}
+			emitBool(prefix+".name.valid", nameValid)
 		case typeKindUnion, typeKindIntersection:
 			emitBool(prefix+".aliasNull", t.alias == nil)
 			constituents := t.Types()

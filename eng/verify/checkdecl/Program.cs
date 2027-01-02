@@ -15,6 +15,7 @@ using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
+using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
@@ -185,6 +186,11 @@ internal static class Program
         new("typeQuery.value", "const value = 1; let x: typeof value;"),
         new("typeQuery.missing", "let x: typeof missing;"),
         new("typeOperator.readonlyInvalid", "let x: readonly string;"),
+        new("typeOperator.uniqueLet", "let x: unique symbol;"),
+        new("typeOperator.uniqueDeclareConst", "declare const x: unique symbol;"),
+        new("typeOperator.uniqueParenthesized", "declare const x: (unique symbol);"),
+        new("typeOperator.uniqueMultiple", "declare const a: unique symbol; declare const b: unique symbol;"),
+        new("typeOperator.uniqueInvalidOperand", "declare const x: unique string;"),
     ];
 
     private static List<Fixture> NoImplicitAnyFixtures() =>
@@ -262,6 +268,24 @@ internal static class Program
                 case TypeKind.Literal:
                     Emit(prefix + ".value", type.AsLiteralType().ToString());
                     break;
+                case TypeKind.UniqueESSymbol:
+                {
+                    Symbol? symbol = type.Symbol();
+                    Emit(prefix + ".symbol.present", symbol is not null);
+                    Emit(prefix + ".symbol.name", symbol?.Name() ?? string.Empty);
+                    string expectedName = symbol is null
+                        ? string.Empty
+                        : AstApi.InternalSymbolNamePrefix + "@" + symbol.Name() + "@" +
+                          ((ulong)AstApi.GetSymbolId(symbol)).ToString(CultureInfo.InvariantCulture);
+                    Emit(
+                        prefix + ".name.valid",
+                        symbol is not null &&
+                        string.Equals(
+                            type.AsUniqueESSymbolType().Name(),
+                            expectedName,
+                            StringComparison.Ordinal));
+                    break;
+                }
                 case TypeKind.Union:
                 case TypeKind.Intersection:
                 {
@@ -534,7 +558,6 @@ internal static class Program
             ("conditionalType", "let x: string extends number ? true : false;", "ConditionalType"),
             ("indexedAccessType", "interface Box { value: string; } let x: Box[\"value\"];", "IndexedAccessType"),
             ("mappedType", "let x: { [K in \"a\"]: string };", "MappedType"),
-            ("uniqueSymbolType", "let x: unique symbol;", "Type operator"),
             ("genericInterfaceArity", "interface Box<T> { value: T; } let x: Box;", "generic interface type-argument diagnostics"),
             ("typeLiteralMethod", "let x: { f(): void };", "type literal member KindMethodSignature"),
             ("functionUntypedParameter", "let x: (value) => number;", "function type parameter implicit-any"),

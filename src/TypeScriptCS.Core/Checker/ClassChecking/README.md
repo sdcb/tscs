@@ -29,8 +29,13 @@ in `.reference/TypeScript/tsc/internal/checker/checker.go` and
   any checks for single constructors, definite-assignment and ambient grammar,
   property initializer checks, and property duplicate type/modifier checks.
 - `CheckPropertyDeclaration` resolves annotated or inferred property types,
-  checks duplicate property declarations, abstract initializers, and supported
-  primitive initializer assignability.
+  runs the upstream type-operator grammar checks reached from
+  `checkVariableLikeDeclaration` (including `unique symbol` and `readonly`
+  placement), checks duplicate property declarations, abstract initializers,
+  and supported primitive initializer assignability. Valid static readonly
+  `unique symbol` properties use the cached unique-symbol type owned by their
+  declaring symbol; invalid placements resolve to the shared `symbol` type
+  after emitting the Go grammar diagnostic.
 
 The instance/static structural checks in this slice use resolved named members,
 their instantiated property types, and explicit index signatures. Primitive,
@@ -69,8 +74,6 @@ of returning a placeholder result:
   heritage entity-name expressions;
 - function and constructor type annotations whose anonymous object types
   require outer type-parameter caching not yet populated by the TypeNodes
-  slice;
-- `unique symbol` type-operator annotations not yet resolved by the TypeNodes
   slice;
 - outer contextual type parameters of untyped function-like ancestors;
 - class/interface relation details beyond resolved named properties and

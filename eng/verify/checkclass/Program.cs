@@ -56,11 +56,13 @@ internal static class Program
             Compare(expected, actual);
             int unsupportedChecks = VerifyUnsupportedBoundaries();
             int identityChecks = VerifyClassTypeAndMemberIdentity();
+            int uniqueSymbolChecks = VerifyUniqueSymbolRegistration();
             Console.WriteLine(
                 $"PASS checker class: {cases.Count.ToString(CultureInfo.InvariantCulture)} " +
                 $"differential source cases matched {expected.Count.ToString(CultureInfo.InvariantCulture)} observations; " +
                 $"{unsupportedChecks.ToString(CultureInfo.InvariantCulture)} unsupported boundaries failed explicitly; " +
-                $"{identityChecks.ToString(CultureInfo.InvariantCulture)} class identity/member checks passed.");
+                $"{identityChecks.ToString(CultureInfo.InvariantCulture)} class identity/member checks passed; " +
+                $"{uniqueSymbolChecks.ToString(CultureInfo.InvariantCulture)} unique-symbol registry checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -101,9 +103,17 @@ internal static class Program
             new("type.explicitConstructor", "class C { constructor(x: string) {} }", "observeClass", K(Kind.ClassDeclaration)),
             new("type.derivedConstructor", "class A<T> { constructor(x: T) {} } class B extends A<string> {}", "observeClass", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("type.outerFunctionGeneric", "function f<T>() { class C { x: T; } }", "observeClass", K(Kind.ClassDeclaration)),
+            new("type.uniqueSymbolStatic", "class C { static readonly x: unique symbol; }", "observeClass", K(Kind.ClassDeclaration)),
+            new("type.uniqueSymbolPair", "class C { static readonly first: unique symbol; static readonly second: unique symbol; }", "observeClass", K(Kind.ClassDeclaration)),
 
             new("decl.validEmpty", "class C {}", "class", K(Kind.ClassDeclaration)),
             new("decl.propertyTypes", "class C { x: string; y?: number; static z: boolean; }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolValid", "class C { static readonly x: unique symbol; }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolInstance", "class C { readonly x: unique symbol; }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolMutable", "class C { static x: unique symbol; }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolParenthesized", "class C { static readonly x: (unique symbol); }", "class", K(Kind.ClassDeclaration)),
+            new("decl.uniqueSymbolInvalidOperand", "class C { static readonly x: unique string; }", "class", K(Kind.ClassDeclaration)),
+            new("decl.typeOperatorReadonlyInvalid", "class C { static readonly x: readonly string; }", "class", K(Kind.ClassDeclaration)),
             new("decl.propertyInitializer", "class C { x: string = \"ok\"; y = 1; }", "class", K(Kind.ClassDeclaration)),
             new("decl.initializerMismatchPrimitive", "class C { x: string = 1; }", "class", K(Kind.ClassDeclaration)),
             new("decl.initializerMismatchClass", "class A {} class C { x: A = \"bad\"; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
@@ -495,8 +505,6 @@ internal static class Program
         count++;
         ExpectUnsupported("function-typed property annotation", "class C { f: (x: string) => number; }", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
-        ExpectUnsupported("unique symbol property annotation", "class C { static readonly x: unique symbol; }", (checker, _, node) => checker.CheckClassDeclaration(node));
-        count++;
         ExpectUnsupported("class JSDoc", "/** @deprecated */ class C {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;
         ExpectUnsupported("property JSDoc", "class C { /** doc */ x: string; }", (checker, _, node) => checker.CheckClassDeclaration(node));
@@ -599,6 +607,67 @@ internal static class Program
         }
 
         return 7;
+    }
+
+    private static int VerifyUniqueSymbolRegistration()
+    {
+        const string source = "class C { static readonly first: unique symbol; static readonly second: unique symbol; readonly invalid: unique symbol; }";
+        SourceFile file = ParseAndBind(source);
+        Case config = new("unique-identity", source, "class", (short)Kind.ClassDeclaration);
+        Checker checker = CreateChecker(config, file);
+        Node classNode = FindNode(file, Kind.ClassDeclaration, 0);
+        checker.CheckClassDeclaration(classNode);
+
+        Node[] members = NodeAccessors.Members(classNode) ?? [];
+        if (members.Length != 3)
+        {
+            throw new InvalidDataException("Unique-symbol class fixture must contain three properties.");
+        }
+
+        Symbol firstSymbol = RequireSymbol(members[0], "first");
+        Symbol secondSymbol = RequireSymbol(members[1], "second");
+        Symbol invalidSymbol = RequireSymbol(members[2], "invalid");
+        CheckerType first = checker.GetTypeOfSymbolForClassChecking(firstSymbol);
+        uint countAfterFirst = checker.TypeCount;
+        CheckerType repeated = checker.GetTypeOfSymbolForClassChecking(firstSymbol);
+        CheckerType second = checker.GetTypeOfSymbolForClassChecking(secondSymbol);
+        CheckerType invalid = checker.GetTypeOfSymbolForClassChecking(invalidSymbol);
+
+        static bool HasUniqueSymbolEncoding(CheckerType type, Symbol symbol)
+        {
+            if ((type.Flags() & TypeFlags.UniqueESSymbol) == 0 ||
+                !ReferenceEquals(type.Symbol(), symbol))
+            {
+                return false;
+            }
+
+            string expectedName = AstApi.InternalSymbolNamePrefix + "@" + symbol.Name() + "@" +
+                ((ulong)AstApi.GetSymbolId(symbol)).ToString(CultureInfo.InvariantCulture);
+            return string.Equals(
+                type.AsUniqueESSymbolType().Name(),
+                expectedName,
+                StringComparison.Ordinal);
+        }
+
+        if (!ReferenceEquals(first, repeated) ||
+            checker.TypeCount != countAfterFirst ||
+            ReferenceEquals(first, second) ||
+            !ReferenceEquals(second, checker.GetTypeOfSymbolForClassChecking(secondSymbol)) ||
+            !HasUniqueSymbolEncoding(first, firstSymbol) ||
+            !HasUniqueSymbolEncoding(second, secondSymbol))
+        {
+            throw new InvalidDataException(
+                "Valid static readonly unique-symbol properties did not preserve cache or symbol identity.");
+        }
+
+        if (!ReferenceEquals(invalid, checker.ESSymbolType) ||
+            (invalid.Flags() & TypeFlags.UniqueESSymbol) != 0)
+        {
+            throw new InvalidDataException(
+                "Invalid unique-symbol property did not use the shared symbol type.");
+        }
+
+        return 5;
     }
 
     private static SourceFile FindBoundFile(string source) => ParseAndBind(source);

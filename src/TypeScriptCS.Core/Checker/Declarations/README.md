@@ -10,13 +10,19 @@ and post-relation declaration checks.
 Supported declarations use identifier names in a `VariableDeclarationList` with
 an explicit type annotation, or with an omitted annotation and a supported
 initializer. Supported annotations include primitives/literals, parenthesized,
-union, intersection and readonly forms, local interfaces, type aliases and type
-parameters, valid eager generic interface/alias references with simple
-constraints, arrays, named/optional/rest tuples, simple property-signature type
-literals, fully annotated simple function/constructor types, and `typeof`
-queries. The real NameResolution, TypeNodes, Symbols, Grammar, ObjectTypes and
-Signatures implementations own resolution, caching and diagnostics, including
-TS2304, TS2315, TS2344 and tuple grammar errors. Unannotated `let` initializers
+union, intersection, `readonly`, and `unique symbol` type-operator forms, local
+interfaces, type aliases and type parameters, valid eager generic interface/alias
+references with simple constraints, arrays, named/optional/rest tuples, simple
+property-signature type literals, fully annotated simple function/constructor
+types, and `typeof` queries. A `unique symbol` annotation on an identifier in a
+`const` variable statement registers one cached unique-symbol type per canonical
+declaration symbol using the upstream internal name and 64-bit symbol ID.
+Parenthesized forms preserve that registration, while non-const or otherwise
+invalid type-operator placements emit the upstream grammar diagnostic and
+resolve to the shared `symbol` type. The real NameResolution, TypeNodes, Symbols,
+Grammar, ObjectTypes and Signatures implementations own resolution, caching and
+diagnostics, including TS2304, TS2315, TS2344 and tuple grammar errors.
+Unannotated `let` initializers
 widen fresh literal types to their primitive base types (including literal
 unions), while `const` preserves the inferred fresh literal type. Initializer
 checking reuses the expression slice. Inferred types are stored in
@@ -40,7 +46,7 @@ declarations without `NoImplicitAny`, the `NoImplicitAny` `AutoType` and
 literal widening, binding patterns/elements, `var` shadow checking, exported
 merged declarations, code-generation collision identifiers, type references and
 operators that need unported resolution (qualified names, classes, generic
-arity diagnostics, `unique symbol`/`keyof`), conditional/indexed/mapped/import/
+arity diagnostics, `keyof`), conditional/indexed/mapped/import/
 template/predicate/this type nodes, complex type-literal members and duplicate
 members, function-type constraints/defaults and untyped/rest parameters,
 structural variadic-tuple array-like checks, unsupported expressions, `using`

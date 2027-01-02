@@ -22,7 +22,8 @@ Covered behavior:
 - property declarations: annotations, literal initializers, optionality,
   duplicate properties, accessor/property collisions, static `prototype` and
   built-in Function-name conflicts, abstract initializers, and definite
-  assignment grammar;
+  assignment grammar, including static readonly `unique symbol` properties,
+  parenthesized forms, and invalid placement or operand diagnostics;
 - inheritance declaration checks: non-constructor bases, recursive bases,
   generic base arity, instance/static assignability, implements checks,
   override modifier diagnostics, noImplicitOverride, and property/member kind
@@ -36,8 +37,11 @@ generic constraints/defaults/variance, merged class declarations, mixin base typ
 variables, constructor overload/implementation matching, constructor
 parameter properties, static-block property inference, computed property/member
 declarations, constructor bodies with statements, conditional constructor
-property flow, function/constructor type annotations, `unique symbol` type
-operator annotations, and non-property member source checking.
+property flow, function/constructor type annotations, and non-property member
+source checking. The verifier also checks that valid static readonly properties
+receive distinct cached unique-symbol types with canonical declaration symbols
+and upstream symbol-ID names, while invalid properties use the shared `symbol`
+type.
 The class entry points are ready for the later Checker/SourceChecking dispatch
 to invoke; this verifier calls them directly.
 
