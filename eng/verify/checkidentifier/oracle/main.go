@@ -26,6 +26,7 @@ type oracleRequest struct {
 	Root       string `json:"root"`
 	Mode       string `json:"mode"`
 	Occurrence int    `json:"occurrence"`
+	TargetFile string `json:"targetFile"`
 }
 
 type oracleResponse struct {
@@ -94,6 +95,7 @@ func run(request oracleRequest) (result oracleResponse) {
 		program,
 		request.Mode,
 		request.Occurrence,
+		request.TargetFile,
 		rootText,
 	)
 	return result

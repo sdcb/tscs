@@ -28,7 +28,8 @@ internal sealed record OracleRequest(
     string Config,
     string Root,
     string Mode,
-    int Occurrence);
+    int Occurrence,
+    string TargetFile = "src/main.ts");
 
 internal sealed record OracleResponse(string Id, string Error, string[] Lines);
 
@@ -39,7 +40,11 @@ internal sealed record DifferentialCase(
     int Occurrence,
     string Config,
     int[] ExpectedCodes,
-    string? ExpectedTypeContains);
+    string? ExpectedTypeContains,
+    IReadOnlyDictionary<string, string>? ExtraFiles = null,
+    string TargetFile = "src/main.ts",
+    int[]? ExpectedSuggestionCodes = null,
+    bool? ExpectedAliasReferenced = null);
 
 internal static class Program
 {
@@ -94,6 +99,50 @@ internal static class Program
     private const string ShadowSource =
         "let x: string = \"outer\"; { let x: number = 1; const inner: number = x; } const outer: string = x;\n";
 
+    private const string AliasConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "include": ["src/**/*.ts"]
+        }
+        """;
+
+    private const string AliasVerbatimConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "strict": true,
+            "noImplicitAny": false,
+            "verbatimModuleSyntax": true,
+            "target": "es2022",
+            "module": "esnext",
+            "moduleResolution": "bundler"
+          },
+          "include": ["src/**/*.ts"]
+        }
+        """;
+
+    private static Dictionary<string, string> AliasExtraFiles() => new(StringComparer.Ordinal)
+    {
+        ["src/lib.ts"] = """
+            /** @deprecated legacy value */
+            export const oldValue: number = 1;
+            export const freshValue: number = 2;
+            """,
+        ["src/lib-values.ts"] = """
+            export const originalValue: number = 3;
+            """,
+        ["src/bridge.ts"] = """
+            export { originalValue as midValue } from "./lib-values";
+            """,
+    };
+
     private static async Task<int> Main(string[] args)
     {
         try
@@ -116,19 +165,29 @@ internal static class Program
                 var requests = new List<OracleRequest>(cases.Length);
                 foreach (DifferentialCase item in cases)
                 {
+                    var files = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["tsconfig.json"] = item.Config,
+                        [item.TargetFile] = item.Source,
+                    };
+                    if (item.ExtraFiles is not null)
+                    {
+                        foreach ((string path, string source) in item.ExtraFiles)
+                        {
+                            files[path] = source;
+                        }
+                    }
+
                     string projectRoot = CreateFixture(
                         Path.Combine(fixtureContainer, item.Id),
-                        new Dictionary<string, string>(StringComparer.Ordinal)
-                        {
-                            ["tsconfig.json"] = item.Config,
-                            ["src/main.ts"] = item.Source,
-                        });
+                        files);
                     var request = new OracleRequest(
                         item.Id,
                         "tsconfig.json",
                         projectRoot.Replace('\\', '/'),
                         item.Mode,
-                        item.Occurrence);
+                        item.Occurrence,
+                        item.TargetFile);
                     string[] lines = RunCSharp(request);
                     VerifyExpectations(item, lines);
                     csharpSnapshots.Add(new OracleResponse(item.Id, string.Empty, lines));
@@ -497,19 +556,112 @@ internal static class Program
             StrictConfig,
             [2304],
             "shape=intrinsic:error"),
+        new(
+            "expr.deprecatedFunctionReference",
+            "source",
+            "/** @deprecated use fresh */\nfunction oldFunction(): number { return 1; }\nconst handler = oldFunction;\n",
+            -1,
+            StrictNoImplicitAnyConfig,
+            [],
+            null,
+            ExpectedSuggestionCodes: [6385]),
+        new(
+            "expr.deprecatedVariableReference",
+            "expression",
+            "/** @deprecated old */ const oldValue: number = 1;\nconst copy: number = oldValue;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number",
+            ExpectedSuggestionCodes: [6385]),
+        new(
+            "expr.nonDeprecatedJsdoc",
+            "expression",
+            "/** ordinary docs */ const value: number = 1;\nconst copy: number = value;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.falseDeprecatedComment",
+            "expression",
+            "// @deprecated not jsdoc\nconst value: number = 1;\nconst copy: number = value;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number"),
+        new(
+            "expr.deprecatedUtf8Reference",
+            "expression",
+            "// 中文😀\n/** @deprecated 旧值 */\nconst 旧值: number = 1;\nconst 副本: number = 旧值;\n",
+            2,
+            StrictConfig,
+            [],
+            "shape=intrinsic:number",
+            ExpectedSuggestionCodes: [6385]),
+        new(
+            "alias.importedValue",
+            "expression",
+            """
+            import { oldValue as renamedOld, freshValue } from "./lib";
+            const a: number = renamedOld;
+            const b: number = freshValue;
+            """,
+            4,
+            AliasConfig,
+            [],
+            "shape=intrinsic:number",
+            ExtraFiles: AliasExtraFiles(),
+            ExpectedSuggestionCodes: [6385],
+            ExpectedAliasReferenced: true),
+        new(
+            "alias.reexportedValue",
+            "expression",
+            """
+            import { midValue as renamedValue } from "./bridge";
+            renamedValue;
+            """,
+            2,
+            AliasConfig,
+            [],
+            "shape=intrinsic:number",
+            ExtraFiles: AliasExtraFiles(),
+            ExpectedAliasReferenced: true),
+        new(
+            "alias.referencedDisabled",
+            "expression",
+            """
+            import { oldValue as renamedOld, freshValue } from "./lib";
+            const a: number = renamedOld;
+            const b: number = freshValue;
+            """,
+            4,
+            AliasVerbatimConfig,
+            [],
+            "shape=intrinsic:number",
+            ExtraFiles: AliasExtraFiles(),
+            ExpectedSuggestionCodes: [6385],
+            ExpectedAliasReferenced: false),
     ];
 
     private static string[] RunCSharp(OracleRequest request)
     {
         var lines = new List<string>();
         (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
-        SourceFile file = program.SourceFiles().Single();
+        SourceFile file = program.SourceFiles().Single(source =>
+            Normalize(source.FileName.AsString(), request.Root)
+                .EndsWith("/" + request.TargetFile, StringComparison.Ordinal));
         if (request.Mode == "source")
         {
             Diagnostic[]? first = checker.CheckSourceFileAndGetDiagnostics(file);
             EmitDiagnostics(lines, "file.0.first", first, request.Root);
             Diagnostic[]? second = checker.CheckSourceFileAndGetDiagnostics(file);
             EmitDiagnostics(lines, "file.0.second", second, request.Root);
+            EmitDiagnostics(
+                lines,
+                "file.0.suggestions",
+                checker.SuggestionDiagnostics.GetDiagnosticsForFile(file),
+                request.Root);
             return [.. lines];
         }
 
@@ -535,7 +687,21 @@ internal static class Program
         EmitBool(lines, "sameOnRepeat", ReferenceEquals(firstType, secondType));
         EmitInt(lines, "identifier.pos", target.Pos());
         EmitInt(lines, "identifier.end", target.End());
+        Symbol resolvedSymbol = checker.GetResolvedSymbol(target);
+        bool isAlias = (resolvedSymbol.Flags() & SymbolFlags.Alias) != 0;
+        Emit(
+            lines,
+            "alias.referenced",
+            isAlias
+                ? ((checker.AliasSymbolLinks.TryGet(resolvedSymbol)?.Referenced ?? false) ? "true" : "false")
+                : "none");
+        Emit(lines, "alias.name", isAlias ? resolvedSymbol.Name() : "none");
         EmitDiagnostics(lines, "diagnostics", checker.Diagnostics.GetDiagnosticsForFile(file), request.Root);
+        EmitDiagnostics(
+            lines,
+            "suggestions",
+            checker.SuggestionDiagnostics.GetDiagnosticsForFile(file),
+            request.Root);
         return [.. lines];
     }
 
@@ -548,8 +714,10 @@ internal static class Program
         {
             Node? parent = identifier.Parent;
             if (parent is not null &&
-                parent.Kind == Kind.VariableDeclaration &&
-                ReferenceEquals(NodeAccessors.Name(parent), identifier))
+                ((parent.Kind == Kind.VariableDeclaration &&
+                  ReferenceEquals(NodeAccessors.Name(parent), identifier)) ||
+                 parent.Kind is Kind.ImportSpecifier or Kind.ImportClause or
+                     Kind.NamespaceImport or Kind.ImportEqualsDeclaration))
             {
                 continue;
             }
@@ -594,6 +762,34 @@ internal static class Program
             throw new InvalidDataException(
                 $"Case '{item.Id}' produced diagnostic codes [{string.Join(',', actualCodes)}], " +
                 $"expected [{string.Join(',', expectedCodes)}].");
+        }
+
+        string suggestionPrefix = item.Mode == "source" ? "file.0.suggestions" : "suggestions";
+        int suggestionCodeSegmentCount = suggestionPrefix.Split('.').Length + 2;
+        int[] actualSuggestionCodes = lines
+            .Select(static line => line.Split('\t', 2))
+            .Where(parts => parts[0].StartsWith(suggestionPrefix + ".", StringComparison.Ordinal))
+            .Where(parts => IsTopLevelDiagnosticCodeKey(parts[0], suggestionCodeSegmentCount))
+            .Select(static parts => int.Parse(parts[1], CultureInfo.InvariantCulture))
+            .OrderBy(static code => code)
+            .ToArray();
+        int[] expectedSuggestionCodes = [.. (item.ExpectedSuggestionCodes ?? []).OrderBy(static code => code)];
+        if (!actualSuggestionCodes.SequenceEqual(expectedSuggestionCodes))
+        {
+            throw new InvalidDataException(
+                $"Case '{item.Id}' produced suggestion codes [{string.Join(',', actualSuggestionCodes)}], " +
+                $"expected [{string.Join(',', expectedSuggestionCodes)}].");
+        }
+
+        if (item.ExpectedAliasReferenced is { } expectedAliasReferenced)
+        {
+            string? aliasLine = lines.FirstOrDefault(static line => line.StartsWith("alias.referenced\t", StringComparison.Ordinal));
+            string expectedAliasText = expectedAliasReferenced ? "true" : "false";
+            if (aliasLine != "alias.referenced\t" + expectedAliasText)
+            {
+                throw new InvalidDataException(
+                    $"Case '{item.Id}' alias reference state was '{aliasLine}', expected '{expectedAliasText}'.");
+            }
         }
 
         if (item.ExpectedTypeContains is not null)
@@ -947,9 +1143,18 @@ internal static class Program
                 string? actualLine = index < actual.Lines.Length ? actual.Lines[index] : null;
                 if (!string.Equals(expectedLine, actualLine, StringComparison.Ordinal))
                 {
-                    throw new InvalidDataException(
-                        $"Go oracle mismatch in case '{expected.Id}' at line {(index + 1).ToString(CultureInfo.InvariantCulture)}.\n" +
-                        $"C#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+                    var detail = new StringBuilder();
+                    detail.Append($"Go oracle mismatch in case '{expected.Id}' at line {(index + 1).ToString(CultureInfo.InvariantCulture)}.\n");
+                    detail.Append($"C#: {expectedLine ?? "<missing>"}\nGo: {actualLine ?? "<missing>"}");
+                    int last = Math.Min(count, index + 9);
+                    for (int follow = index + 1; follow < last; follow++)
+                    {
+                        string? csharpFollow = follow < expected.Lines.Length ? expected.Lines[follow] : "<missing>";
+                        string? goFollow = follow < actual.Lines.Length ? actual.Lines[follow] : "<missing>";
+                        detail.Append($"\n[{follow + 1}] C#: {csharpFollow}\n[{follow + 1}] Go: {goFollow}");
+                    }
+
+                    throw new InvalidDataException(detail.ToString());
                 }
             }
         }

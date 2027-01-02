@@ -14,12 +14,12 @@ import (
 
 // RunTSCSCheckIdentifierOracle acquires the real checker for the Program and
 // delegates to the checker-package overlay hook for the selected verification mode.
-func RunTSCSCheckIdentifierOracle(program *Program, mode string, occurrence int, normalizeRoot string) []string {
+func RunTSCSCheckIdentifierOracle(program *Program, mode string, occurrence int, targetFile string, normalizeRoot string) []string {
 	ctx := context.Background()
 	c, release := program.GetTypeChecker(ctx)
 	defer release()
 	if mode == "expression" {
-		return checker.RunTSCSCheckIdentifierExpressionOracle(program, c, occurrence, normalizeRoot)
+		return checker.RunTSCSCheckIdentifierExpressionOracle(program, c, occurrence, targetFile, normalizeRoot)
 	}
 	return checker.RunTSCSCheckIdentifierSourceOracle(program, c, normalizeRoot)
 }

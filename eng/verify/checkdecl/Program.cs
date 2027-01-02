@@ -167,6 +167,11 @@ internal static class Program
         new("typeReference.nestedMissing", "interface Box<T> { value: T; } let x: Box<Missing>;"),
         new("typeReference.class", "class Box {} let x: Box;"),
         new("typeReference.qualified", "namespace N { export interface Box {} } let x: N.Box;"),
+        new("typeReference.deprecatedInterface", "/** @deprecated 旧接口 */ interface Old { value: string; } let x: Old;"),
+        new("typeReference.deprecatedAlias", "/** @deprecated */ type Old = string; let x: Old;"),
+        new("typeReference.deprecatedQualified", "namespace N { /** @deprecated */ export interface Old { value: string; } } let x: N.Old;"),
+        new("typeReference.deprecatedWithArgs", "/** @deprecated */ interface Old<T> { value: T; } let x: Old<string>;"),
+        new("typeReference.nonDeprecatedJsdoc", "/** docs */ interface Plain { value: string; } let x: Plain;"),
         new("array.string", "let x: string[];"),
         new("array.missing", "let x: Missing[];"),
         new("tuple.mixed", "let x: [string, number];"),
@@ -356,6 +361,32 @@ internal static class Program
                 Diagnostic item = related[relatedIndex];
                 string relatedPrefix = diagnosticPrefix +
                     $".related.{relatedIndex.ToString(CultureInfo.InvariantCulture)}";
+                Emit(relatedPrefix + ".code", item.Code());
+                Emit(relatedPrefix + ".category", (int)item.Category());
+                Emit(relatedPrefix + ".pos", item.Pos());
+                Emit(relatedPrefix + ".end", item.End());
+                Emit(relatedPrefix + ".message", item.ToString());
+            }
+        }
+
+        Diagnostic[] suggestions = checker.SuggestionDiagnostics.GetDiagnostics();
+        Emit(prefix + ".suggestions", suggestions.Length);
+        for (int index = 0; index < suggestions.Length; index++)
+        {
+            Diagnostic suggestion = suggestions[index];
+            string suggestionPrefix = prefix + ".suggestion." + index.ToString(CultureInfo.InvariantCulture);
+            Emit(suggestionPrefix + ".code", suggestion.Code());
+            Emit(suggestionPrefix + ".category", (int)suggestion.Category());
+            Emit(suggestionPrefix + ".pos", suggestion.Pos());
+            Emit(suggestionPrefix + ".end", suggestion.End());
+            Emit(suggestionPrefix + ".message", suggestion.ToString());
+            Diagnostic[] related = suggestion.RelatedInformation() ?? [];
+            Emit(suggestionPrefix + ".related.count", related.Length);
+            for (int relatedIndex = 0; relatedIndex < related.Length; relatedIndex++)
+            {
+                Diagnostic item = related[relatedIndex];
+                string relatedPrefix = suggestionPrefix +
+                    ".related." + relatedIndex.ToString(CultureInfo.InvariantCulture);
                 Emit(relatedPrefix + ".code", item.Code());
                 Emit(relatedPrefix + ".category", (int)item.Category());
                 Emit(relatedPrefix + ".pos", item.Pos());
@@ -775,6 +806,22 @@ internal static class Program
         (Checker returnMissingChecker, _) = Run("let x: (value: string) => Missing;");
         Check(HasDiagnostic(returnMissingChecker, 2304),
             "Missing function return type must report TS2304.");
+
+        (Checker qualifiedChecker, VariableDeclaration qualifiedDeclaration) = Run(
+            "namespace N { export interface Box { value: string; } } let x: N.Box;");
+        CheckerType qualifiedType = ReadType(qualifiedChecker, qualifiedDeclaration);
+        Check(!HasAnyDiagnostic(qualifiedChecker) &&
+              (qualifiedType.ObjectFlags() & ObjectFlags.Interface) != 0,
+            "Qualified namespace type reference must resolve to its declared interface type.");
+
+        (Checker deprecatedChecker, _) = Run(
+            "/** @deprecated */ interface Old { value: string; } let x: Old;");
+        Diagnostic[] deprecatedSuggestions = deprecatedChecker.SuggestionDiagnostics.GetDiagnostics();
+        Check(deprecatedSuggestions.Length == 1 &&
+              deprecatedSuggestions[0].Code() == 6385 &&
+              deprecatedSuggestions[0].RelatedInformation()?.Length == 1 &&
+              deprecatedSuggestions[0].RelatedInformation()![0].Code() == 2798,
+            "Deprecated type reference must add the upstream suggestion and JSDoc related info.");
 
         return checks;
     }

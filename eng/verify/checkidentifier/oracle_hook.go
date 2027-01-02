@@ -211,6 +211,7 @@ func RunTSCSCheckIdentifierSourceOracle(program Program, c *Checker, normalizeRo
 		checkIdentifierOracleEmitDiagnostics(&lines, prefix+".first", first, normalizeRoot)
 		second := c.GetDiagnostics(ctx, file)
 		checkIdentifierOracleEmitDiagnostics(&lines, prefix+".second", second, normalizeRoot)
+		checkIdentifierOracleEmitDiagnostics(&lines, prefix+".suggestions", c.suggestionDiagnostics.GetDiagnosticsForFile(file), normalizeRoot)
 	}
 	return lines
 }
@@ -218,13 +219,23 @@ func RunTSCSCheckIdentifierSourceOracle(program Program, c *Checker, normalizeRo
 // RunTSCSCheckIdentifierExpressionOracle resolves expression-position symbols,
 // checks all variable declarations in source order, then evaluates the selected
 // identifier twice and reports its type and accumulated checker diagnostics.
-func RunTSCSCheckIdentifierExpressionOracle(program Program, c *Checker, occurrence int, normalizeRoot string) []string {
+func RunTSCSCheckIdentifierExpressionOracle(program Program, c *Checker, occurrence int, targetFile string, normalizeRoot string) []string {
 	var lines []string
 	files := program.SourceFiles()
 	if len(files) == 0 {
 		return lines
 	}
-	file := files[0]
+	var file *ast.SourceFile
+	for _, candidate := range files {
+		normalized := strings.ReplaceAll(candidate.FileName().AsString(), "\\", "/")
+		if strings.HasSuffix(normalized, "/"+targetFile) {
+			file = candidate
+			break
+		}
+	}
+	if file == nil {
+		panic("target source file not found: " + targetFile)
+	}
 	declarations, identifiers := checkIdentifierOracleCollect(file)
 	if occurrence < 0 || occurrence >= len(identifiers) {
 		panic(fmt.Sprintf("identifier occurrence %d out of range for %d identifiers", occurrence, len(identifiers)))
@@ -240,15 +251,29 @@ func RunTSCSCheckIdentifierExpressionOracle(program Program, c *Checker, occurre
 	checkIdentifierOracleEmitBool(&lines, "sameOnRepeat", first == second)
 	checkIdentifierOracleEmitInt(&lines, "identifier.pos", target.Pos())
 	checkIdentifierOracleEmitInt(&lines, "identifier.end", target.End())
+	resolvedSymbol := c.getResolvedSymbol(target)
+	if resolvedSymbol.Flags()&ast.SymbolFlagsAlias != 0 {
+		checkIdentifierOracleEmit(&lines, "alias.referenced", checkIdentifierOracleEmitBoolString(c.aliasSymbolLinks.Get(resolvedSymbol).referenced))
+		checkIdentifierOracleEmit(&lines, "alias.name", resolvedSymbol.Name())
+	} else {
+		checkIdentifierOracleEmit(&lines, "alias.referenced", "none")
+		checkIdentifierOracleEmit(&lines, "alias.name", "none")
+	}
 	checkIdentifierOracleEmitDiagnostics(&lines, "diagnostics", c.diagnostics.GetDiagnosticsForFile(file), normalizeRoot)
+	checkIdentifierOracleEmitDiagnostics(&lines, "suggestions", c.suggestionDiagnostics.GetDiagnosticsForFile(file), normalizeRoot)
 	return lines
 }
 
 func checkIdentifierOraclePrepareLinks(c *Checker, identifiers []*ast.Node) {
 	for _, identifier := range identifiers {
 		parent := identifier.Parent
-		if parent != nil && parent.Kind == ast.KindVariableDeclaration && parent.Name() == identifier {
-			continue
+		if parent != nil {
+			if parent.Kind == ast.KindVariableDeclaration && parent.Name() == identifier {
+				continue
+			}
+			if parent.Kind == ast.KindImportSpecifier || parent.Kind == ast.KindImportClause || parent.Kind == ast.KindNamespaceImport || parent.Kind == ast.KindImportEqualsDeclaration {
+				continue
+			}
 		}
 		c.getResolvedSymbol(identifier)
 	}

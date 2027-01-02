@@ -123,6 +123,11 @@ var checkDeclOracleFixtures = []checkDeclOracleFixture{
 	{"typeReference.nestedMissing", "interface Box<T> { value: T; } let x: Box<Missing>;"},
 	{"typeReference.class", "class Box {} let x: Box;"},
 	{"typeReference.qualified", "namespace N { export interface Box {} } let x: N.Box;"},
+	{"typeReference.deprecatedInterface", "/** @deprecated 旧接口 */ interface Old { value: string; } let x: Old;"},
+	{"typeReference.deprecatedAlias", "/** @deprecated */ type Old = string; let x: Old;"},
+	{"typeReference.deprecatedQualified", "namespace N { /** @deprecated */ export interface Old { value: string; } } let x: N.Old;"},
+	{"typeReference.deprecatedWithArgs", "/** @deprecated */ interface Old<T> { value: T; } let x: Old<string>;"},
+	{"typeReference.nonDeprecatedJsdoc", "/** docs */ interface Plain { value: string; } let x: Plain;"},
 	{"array.string", "let x: string[];"},
 	{"array.missing", "let x: Missing[];"},
 	{"tuple.mixed", "let x: [string, number];"},
@@ -474,6 +479,27 @@ func RunTSCSCheckDeclOracle() ([]string, error) {
 			emit(diagnosticPrefix+".related.count", len(related))
 			for relatedIndex, item := range related {
 				relatedPrefix := fmt.Sprintf("%s.related.%d", diagnosticPrefix, relatedIndex)
+				emit(relatedPrefix+".code", int(item.Code()))
+				emit(relatedPrefix+".category", int(item.Category()))
+				emit(relatedPrefix+".pos", item.Pos())
+				emit(relatedPrefix+".end", item.End())
+				emit(relatedPrefix+".message", item.String())
+			}
+		}
+
+		suggestions := c.suggestionDiagnostics.GetDiagnostics()
+		emit(prefix+".suggestions", len(suggestions))
+		for index, suggestion := range suggestions {
+			suggestionPrefix := fmt.Sprintf("%s.suggestion.%d", prefix, index)
+			emit(suggestionPrefix+".code", int(suggestion.Code()))
+			emit(suggestionPrefix+".category", int(suggestion.Category()))
+			emit(suggestionPrefix+".pos", suggestion.Pos())
+			emit(suggestionPrefix+".end", suggestion.End())
+			emit(suggestionPrefix+".message", suggestion.String())
+			related := suggestion.RelatedInformation()
+			emit(suggestionPrefix+".related.count", len(related))
+			for relatedIndex, item := range related {
+				relatedPrefix := fmt.Sprintf("%s.related.%d", suggestionPrefix, relatedIndex)
 				emit(relatedPrefix+".code", int(item.Code()))
 				emit(relatedPrefix+".category", int(item.Category()))
 				emit(relatedPrefix+".pos", item.Pos())

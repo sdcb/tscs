@@ -8,7 +8,9 @@
 // checkSourceElementWorker, checkTypeReferenceNode, checkTypeArgumentConstraints,
 // checkTypeQuery, checkTypeLiteral, checkArrayType, checkTupleType,
 // checkNamedTupleMember, checkTypeOperator, and the supported signature/parameter/
-// type-parameter checks), and
+// type-parameter checks; IsDeprecatedDeclaration, getJSDocDeprecatedTag,
+// getDeprecatedSuggestionNode, addDeprecatedSuggestion, addDeprecatedSuggestionWorker,
+// isDeprecatedSymbol, getParentOfSymbol, resolveAliasWithDeprecationCheck), and
 // .reference/TypeScript/tsc/internal/checker/grammarchecks.go
 // (checkGrammarVariableDeclaration and its supported helper branches).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
@@ -16,9 +18,9 @@
 // to C#. Type annotations use the existing TypeNodes/Symbols/NameResolution/Grammar/
 // ObjectTypes/Signatures/Expressions/Relations implementations in upstream order.
 // Initializer assignment failures are surfaced through a sink for the later checker
-// diagnostics slice; no diagnostic text is produced here. Unported declaration families,
-// merged declarations, code-generation collisions, and grammar-error diagnostics fail
-// explicitly instead of fabricating results.
+// diagnostics slice; deprecation suggestions use the shared suggestion collection.
+// Unported declaration families, merged declarations, code-generation collisions, and
+// grammar-error diagnostics fail explicitly instead of fabricating results.
 
 using System;
 using System.Collections.Generic;
@@ -355,19 +357,25 @@ internal partial class Checker
         }
 
         Type type = GetTypeFromTypeNode(node);
-        if (!IsErrorType(type) && typeArguments is { Length: > 0 })
+        if (!IsErrorType(type))
         {
-            Type[]? typeParameters = GetTypeParametersForTypeReferenceOrImportForVariable(node, type);
-            if (typeParameters is { Length: > 0 })
+            if (typeArguments is { Length: > 0 })
             {
-                _ = CheckTypeArgumentConstraintsForVariable(node, typeParameters);
+                Type[]? typeParameters = GetTypeParametersForTypeReferenceOrImportForVariable(node, type);
+                if (typeParameters is { Length: > 0 })
+                {
+                    _ = CheckTypeArgumentConstraintsForVariable(node, typeParameters);
+                }
             }
-        }
 
-        Symbol? symbol = GetResolvedSymbolOrNil(node);
-        if (symbol is not null && HasJSDocTypeDeclaration(symbol))
-        {
-            throw UnsupportedDeclarationFeature("type-reference deprecation suggestion checking");
+            Symbol? symbol = GetResolvedSymbolOrNil(node);
+            if (symbol is not null && IsDeprecatedTypeReferenceSymbol(symbol))
+            {
+                _ = AddDeprecatedSuggestion(
+                    GetDeprecatedSuggestionNode(node),
+                    symbol.Declarations()!,
+                    symbol.Name());
+            }
         }
     }
 
@@ -506,7 +514,7 @@ internal partial class Checker
         return constraint;
     }
 
-    private static bool HasJSDocTypeDeclaration(Symbol symbol)
+    private bool IsDeprecatedTypeReferenceSymbol(Symbol symbol)
     {
         Node[]? declarations = symbol.Declarations();
         if (declarations is null)
@@ -517,10 +525,7 @@ internal partial class Checker
         for (int index = 0; index < declarations.Length; index++)
         {
             Node declaration = declarations[index];
-            if ((declaration.Kind is Kind.InterfaceDeclaration or Kind.ClassDeclaration or
-                 Kind.ClassExpression or Kind.TypeAliasDeclaration or Kind.JSTypeAliasDeclaration or
-                 Kind.EnumDeclaration) &&
-                (declaration.Flags & NodeFlags.HasJSDoc) != 0)
+            if (IsTypeDeclaration(declaration) && IsDeprecatedDeclaration(declaration))
             {
                 return true;
             }
@@ -1177,6 +1182,261 @@ internal partial class Checker
             throw UnsupportedDeclarationFeature(
                 "code-generation collision check for '" + text + "'");
         }
+    }
+
+    /// <summary>Returns the first upstream <c>@deprecated</c> JSDoc tag attached to a node.</summary>
+    private static Node? GetJSDocDeprecatedTag(Node node)
+    {
+        if ((node.Flags & NodeFlags.HasJSDoc) == 0)
+        {
+            return null;
+        }
+
+        SourceFile? sourceFile = AstApi.GetSourceFileOfNode(node);
+        if (sourceFile is null)
+        {
+            return null;
+        }
+
+        Node[]? jsdocs = sourceFile.HasLazyJSDoc()
+            ? sourceFile.ResolveJSDoc(node)
+            : sourceFile.EagerJSDoc(node);
+        if (jsdocs is null)
+        {
+            return null;
+        }
+
+        for (int index = 0; index < jsdocs.Length; index++)
+        {
+            if (jsdocs[index] is not JSDoc jsdoc || jsdoc.Tags?.Nodes is not { } tags)
+            {
+                continue;
+            }
+
+            for (int tagIndex = 0; tagIndex < tags.Length; tagIndex++)
+            {
+                Node tag = tags[tagIndex];
+                if (tag is not null && AstApi.IsJSDocDeprecatedTag(tag))
+                {
+                    return tag;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Ports upstream <c>IsDeprecatedDeclaration</c> using cached combined node flags.</summary>
+    private bool IsDeprecatedDeclaration(Node declaration) =>
+        IsDeprecatedDeclarationWithCachedFlags(
+            declaration,
+            GetCombinedNodeFlagsCached(declaration));
+
+    /// <summary>Ports upstream <c>isDeprecatedDeclarationWithCachedFlags</c>.</summary>
+    private static bool IsDeprecatedDeclarationWithCachedFlags(
+        Node declaration,
+        NodeFlags combinedFlags)
+    {
+        if ((combinedFlags & NodeFlags.PossiblyContainsDeprecatedTag) == 0)
+        {
+            return false;
+        }
+
+        for (Node? current = declaration; current is not null; current = current.Parent)
+        {
+            if ((current.Flags & NodeFlags.PossiblyContainsDeprecatedTag) != 0)
+            {
+                return GetJSDocDeprecatedTag(current) is not null;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports the upstream suggestion location reduction for deprecation diagnostics.</summary>
+    private static Node GetDeprecatedSuggestionNode(Node node)
+    {
+        node = AstApi.SkipParentheses(node);
+        switch (node.Kind)
+        {
+            case Kind.CallExpression:
+            case Kind.Decorator:
+            case Kind.NewExpression:
+                return GetDeprecatedSuggestionNode(
+                    NodeAccessors.Expression(node)
+                    ?? throw new InvalidOperationException("Deprecated call-like node has no expression."));
+            case Kind.TaggedTemplateExpression:
+                return GetDeprecatedSuggestionNode(
+                    ((TaggedTemplateExpression)node).Tag
+                    ?? throw new InvalidOperationException("Tagged template expression has no tag."));
+            case Kind.JsxOpeningElement:
+            case Kind.JsxSelfClosingElement:
+                return GetDeprecatedSuggestionNode(
+                    NodeAccessors.TagName(node)
+                    ?? throw new InvalidOperationException("JSX opening-like element has no tag name."));
+            case Kind.ElementAccessExpression:
+                return ((ElementAccessExpression)node).ArgumentExpression
+                    ?? throw new InvalidOperationException("Element access expression has no argument expression.");
+            case Kind.PropertyAccessExpression:
+                return NodeAccessors.Name(node)
+                    ?? throw new InvalidOperationException("Property access expression has no name.");
+            case Kind.TypeReference:
+            {
+                Node? typeName = ((TypeReferenceNode)node).TypeName;
+                if (typeName is { Kind: Kind.QualifiedName })
+                {
+                    return ((QualifiedName)typeName).Right
+                        ?? throw new InvalidOperationException("Qualified name has no right side.");
+                }
+
+                break;
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>Ports upstream <c>addDeprecatedSuggestion</c>.</summary>
+    private Diagnostic AddDeprecatedSuggestion(
+        Node location,
+        Node[] declarations,
+        string deprecatedEntity)
+    {
+        Diagnostic diagnostic = NewDiagnosticForNode(
+            location,
+            DiagnosticMessages.X0IsDeprecated,
+            deprecatedEntity);
+        return AddDeprecatedSuggestionWorker(declarations, diagnostic);
+    }
+
+    /// <summary>Adds the first declaration's JSDoc tag as related information and records a suggestion.</summary>
+    private Diagnostic AddDeprecatedSuggestionWorker(Node[] declarations, Diagnostic diagnostic)
+    {
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            Node? deprecatedTag = GetJSDocDeprecatedTag(declarations[index]);
+            if (deprecatedTag is not null)
+            {
+                _ = diagnostic.AddRelatedInfo(NewDiagnosticForNode(
+                    deprecatedTag,
+                    DiagnosticMessages.TheDeclarationWasMarkedAsDeprecatedHere));
+                break;
+            }
+        }
+
+        return AddSuggestionDiagnostic(diagnostic);
+    }
+
+    /// <summary>Ports upstream <c>isDeprecatedSymbol</c>.</summary>
+    private bool IsDeprecatedSymbol(Symbol symbol)
+    {
+        Symbol? parentSymbol = GetParentOfSymbol(symbol);
+        Node[]? declarations = symbol.Declarations();
+        if (parentSymbol is not null && declarations is { Length: > 1 })
+        {
+            if ((parentSymbol.Flags() & SymbolFlags.Interface) != 0)
+            {
+                for (int index = 0; index < declarations.Length; index++)
+                {
+                    if (IsDeprecatedDeclaration(declarations[index]))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                if (!IsDeprecatedDeclaration(declarations[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (symbol.ValueDeclaration() is { } valueDeclaration &&
+            IsDeprecatedDeclaration(valueDeclaration))
+        {
+            return true;
+        }
+
+        if (declarations is { Length: > 0 })
+        {
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                if (!IsDeprecatedDeclaration(declarations[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>getParentOfSymbol</c> for deprecation checks.</summary>
+    private Symbol? GetParentOfSymbol(Symbol symbol)
+    {
+        Symbol? parent = symbol.Parent();
+        return parent is null ? null : GetMergedSymbol(GetLateBoundSymbol(parent));
+    }
+
+    /// <summary>Ports <c>resolveAliasWithDeprecationCheck</c> for identifier references.</summary>
+    private Symbol ResolveAliasWithDeprecationCheckForIdentifier(Symbol symbol, Node location)
+    {
+        if ((symbol.Flags() & SymbolFlags.Alias) == 0 ||
+            IsDeprecatedSymbol(symbol) ||
+            GetDeclarationOfAliasSymbol(symbol) is null)
+        {
+            return symbol;
+        }
+
+        (Symbol? resolved, bool ok) = ResolveAlias(symbol);
+        Symbol targetSymbol = ok && resolved is not null ? resolved : GetUnknownSymbol();
+        if (ReferenceEquals(targetSymbol, GetUnknownSymbol()))
+        {
+            return targetSymbol;
+        }
+
+        Symbol current = symbol;
+        while ((current.Flags() & SymbolFlags.Alias) != 0)
+        {
+            Symbol? target = GetImmediateAliasedSymbol(current);
+            if (target is null)
+            {
+                break;
+            }
+
+            if (ReferenceEquals(target, targetSymbol))
+            {
+                break;
+            }
+
+            Node[]? declarations = target.Declarations();
+            if (declarations is { Length: > 0 })
+            {
+                if (IsDeprecatedSymbol(target))
+                {
+                    _ = AddDeprecatedSuggestion(location, declarations, target.Name());
+                    break;
+                }
+
+                if (ReferenceEquals(current, targetSymbol))
+                {
+                    break;
+                }
+
+                current = target;
+            }
+        }
+
+        return targetSymbol;
     }
 
     private static NotSupportedException UnsupportedDeclarationFeature(string feature) =>

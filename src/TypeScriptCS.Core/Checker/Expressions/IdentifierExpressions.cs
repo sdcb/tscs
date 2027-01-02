@@ -1,15 +1,20 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream files: internal/checker/checker.go (checkIdentifier, isReadonlySymbol,
+// Upstream files: internal/checker/checker.go (checkIdentifier, getTypeOfAlias,
+// shouldMarkIdentifierAliasReferenced, markLinkedReferences identifier path,
+// markIdentifierAliasReferenced, markAliasReferenced, markAliasSymbolAsReferenced,
+// isUncalledFunctionReference, hasMatchingArgument, isReadonlySymbol,
 // getControlFlowContainer, isInAmbientOrTypeNode, containsUndefinedType) and
 // internal/checker/utilities.go (isInTypeQuery). Assignment, assignment-target,
 // narrowing, and control-flow helpers are consumed from the shared Checker/Flow slice.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports source identifier checking over the shared
-// NameResolution, Symbols, Program, Diagnostics, and Flow state. Aliases, JSDoc
-// deprecation, unsupported flow nodes, and unported automatic typing fail explicitly.
+// NameResolution, Symbols, Program, Diagnostics, AliasResolution, and Flow state,
+// including real alias type lookup, referenced-alias tracking, and JSDoc deprecation
+// suggestions. Unsupported flow nodes and unported automatic typing fail explicitly.
 
 using System;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Core;
 using TypeScriptCS.Diagnostics;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using BinderHelpers = TypeScriptCS.Binder.Binder;
@@ -41,20 +46,19 @@ internal partial class Checker
             throw UnsupportedIdentifierFeature("the implicit arguments symbol type");
         }
 
-        if ((symbol.Flags() & SymbolFlags.Alias) != 0)
+        if (ShouldMarkIdentifierAliasReferenced(node))
         {
-            throw UnsupportedIdentifierFeature("alias resolution and deprecation checks");
+            MarkLinkedReferencesForIdentifier(node);
         }
-
-        // Upstream calls markLinkedReferences here. For a non-alias symbol that
-        // call reaches markAliasReferenced, whose IsNonLocalAlias guard is false;
-        // alias symbols were rejected above before that tracking could be omitted.
 
         Symbol localOrExportSymbol = GetExportSymbolOfValueSymbolIfExported(symbol)
             ?? throw new InvalidOperationException("Resolved identifier symbol has no export symbol.");
-        if ((localOrExportSymbol.Flags() & SymbolFlags.Alias) != 0)
+        Symbol targetSymbol = ResolveAliasWithDeprecationCheckForIdentifier(localOrExportSymbol, node);
+        if (targetSymbol.Declarations() is { Length: > 0 } targetDeclarations &&
+            IsDeprecatedSymbol(targetSymbol) &&
+            IsUncalledFunctionReferenceForIdentifier(node, targetSymbol))
         {
-            throw UnsupportedIdentifierFeature("alias resolution and deprecation checks");
+            _ = AddDeprecatedSuggestion(node, targetDeclarations, NodeAccessors.Text(node));
         }
 
         Node? declaration = localOrExportSymbol.ValueDeclaration();
@@ -62,11 +66,6 @@ internal partial class Checker
         if (declaration is not null && declaration.Kind == Kind.BindingElement)
         {
             throw UnsupportedIdentifierFeature("binding-element identifier checking");
-        }
-
-        if (declaration is not null && HasUnsupportedDeprecationMetadata(declaration))
-        {
-            throw UnsupportedIdentifierFeature("JSDoc deprecation suggestions");
         }
 
         Type t = GetNarrowedTypeOfSymbol(localOrExportSymbol, node);
@@ -132,7 +131,7 @@ internal partial class Checker
         }
         else if (isAlias)
         {
-            throw UnsupportedIdentifierFeature("alias declaration lookup");
+            declaration = GetDeclarationOfAliasSymbol(symbol);
         }
         else
         {
@@ -249,16 +248,286 @@ internal partial class Checker
     private Type GetNarrowedTypeOfSymbol(Symbol symbol, Node location)
     {
         _ = location;
-        return GetTypeOfSymbol(symbol);
+        return (symbol.Flags() & SymbolFlags.Alias) != 0
+            ? GetTypeOfAliasForIdentifier(symbol)
+            : GetTypeOfSymbol(symbol);
     }
-
-    private static bool HasUnsupportedDeprecationMetadata(Node declaration) =>
-        (declaration.Flags & (NodeFlags.HasJSDoc | NodeFlags.PossiblyContainsDeprecatedTag)) != 0;
 
     private static bool IsSameScopedBindingElement(Node node, Node declaration)
     {
         _ = node;
         _ = declaration;
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>getTypeOfAlias</c> for identifier type resolution.</summary>
+    private Type GetTypeOfAliasForIdentifier(Symbol symbol)
+    {
+        ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
+        if (links.ResolvedType is null)
+        {
+            if (!PushTypeResolution(symbol, TypeSystemPropertyName.Type))
+            {
+                return RequireInitializedType(ErrorType, nameof(ErrorType));
+            }
+
+            Symbol? exportSymbol;
+            try
+            {
+                (Symbol? resolved, bool ok) = ResolveAlias(symbol);
+                Symbol targetSymbol = ok && resolved is not null ? resolved : GetUnknownSymbol();
+                exportSymbol = GetDeclarationOfAliasSymbol(symbol) is { } declaration
+                    ? GetTargetOfAliasDeclaration(declaration, dontRecursivelyResolve: false)
+                    : null;
+                if (links.ResolvedType is null)
+                {
+                    links.ResolvedType =
+                        (GetSymbolFlagsForAliasResolution(targetSymbol) & SymbolFlags.Value) != 0
+                            ? GetTypeOfSymbol(targetSymbol)
+                            : RequireInitializedType(ErrorType, nameof(ErrorType));
+                }
+            }
+            catch
+            {
+                PopTypeResolutionAfterFailure(symbol, TypeSystemPropertyName.Type);
+                throw;
+            }
+
+            if (!PopTypeResolution())
+            {
+                _ = ReportCircularityError(exportSymbol ?? symbol);
+                if (links.ResolvedType is null)
+                {
+                    links.ResolvedType = RequireInitializedType(ErrorType, nameof(ErrorType));
+                }
+
+                return links.ResolvedType;
+            }
+        }
+
+        return links.ResolvedType;
+    }
+
+    private static bool ShouldMarkIdentifierAliasReferenced(Node node)
+    {
+        Node? parent = node.Parent;
+        if (parent is not null)
+        {
+            if (parent is PropertyAccessExpression access && ReferenceEquals(access.Expression, node))
+            {
+                return false;
+            }
+
+            if (parent is ExportSpecifier specifier && specifier.IsTypeOnly)
+            {
+                return false;
+            }
+
+            if (parent.Parent?.Parent is ExportDeclaration declaration && declaration.IsTypeOnly)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void MarkLinkedReferencesForIdentifier(Node location)
+    {
+        if (!CanCollectSymbolAliasAccessibilityData)
+        {
+            return;
+        }
+
+        if ((location.Flags & NodeFlags.Ambient) != 0 &&
+            !AstHelpers.IsPropertySignatureDeclaration(location) &&
+            !AstHelpers.IsPropertyDeclaration(location))
+        {
+            return;
+        }
+
+        MarkIdentifierAliasReferenced(location);
+    }
+
+    private void MarkIdentifierAliasReferenced(Node location)
+    {
+        if (IsThisInTypeQuery(location))
+        {
+            return;
+        }
+
+        Symbol symbol = GetResolvedSymbol(location);
+        if (!ReferenceEquals(symbol, ArgumentsSymbol) &&
+            !ReferenceEquals(symbol, UnknownSymbol))
+        {
+            MarkAliasReferenced(symbol, location);
+        }
+    }
+
+    private void MarkAliasReferenced(Symbol symbol, Node location)
+    {
+        if (!CanCollectSymbolAliasAccessibilityData)
+        {
+            return;
+        }
+
+        if (AstHelpers.IsNonLocalAlias(symbol, SymbolFlags.Value) &&
+            !IsInTypeQuery(location))
+        {
+            (Symbol? resolved, bool ok) = ResolveAlias(symbol);
+            Symbol target = ok && resolved is not null ? resolved : GetUnknownSymbol();
+            if ((GetSymbolFlagsForAliasResolutionEx(
+                    symbol,
+                    excludeTypeOnlyMeanings: true,
+                    excludeLocalMeanings: false) &
+                 (SymbolFlags.Value | SymbolFlags.ExportValue)) != 0)
+            {
+                CompilerOptions options = CompilerOptions ??= new CompilerOptions();
+                Symbol exportedTarget = GetExportSymbolOfValueSymbolIfExported(target) ?? target;
+                if (options.GetIsolatedModules() ||
+                    options.ShouldPreserveConstEnums() && IsExportOrExportExpression(location) ||
+                    !IsConstEnumOrConstEnumOnlyModule(exportedTarget))
+                {
+                    MarkAliasSymbolAsReferenced(symbol);
+                }
+            }
+        }
+    }
+
+    private void MarkAliasSymbolAsReferenced(Symbol symbol)
+    {
+        AliasSymbolLinks links = AliasSymbolLinks.Get(symbol);
+        if (links.Referenced)
+        {
+            return;
+        }
+
+        links.Referenced = true;
+        Node node = GetDeclarationOfAliasSymbol(symbol)
+            ?? throw new InvalidOperationException("Unexpected nil in markAliasSymbolAsReferenced");
+        if (AstHelpers.IsInternalModuleImportEqualsDeclaration(node))
+        {
+            (Symbol? resolved, bool ok) = ResolveAlias(symbol);
+            Symbol resolvedSymbol = ok && resolved is not null ? resolved : GetUnknownSymbol();
+            if ((GetSymbolFlagsForAliasResolution(resolvedSymbol) & SymbolFlags.Value) != 0)
+            {
+                Node moduleReference = ((ImportEqualsDeclaration)node).ModuleReference
+                    ?? throw new InvalidOperationException("ImportEqualsDeclaration has no module reference.");
+                Node left = GetFirstIdentifierForEntityName(moduleReference);
+                MarkIdentifierAliasReferenced(left);
+            }
+        }
+    }
+
+    private static bool IsConstEnumOrConstEnumOnlyModule(Symbol symbol) =>
+        (symbol.Flags() & (SymbolFlags.ConstEnum | SymbolFlags.ConstEnumOnlyModule)) != 0;
+
+    private bool IsUncalledFunctionReferenceForIdentifier(Node node, Symbol symbol)
+    {
+        if ((symbol.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) != 0)
+        {
+            Node? parent = node.Parent;
+            while (parent is not null && AstHelpers.IsAccessExpression(parent))
+            {
+                parent = parent.Parent;
+            }
+
+            parent ??= node.Parent;
+            if (parent is not null && IsCallLikeExpressionForIdentifier(parent))
+            {
+                return IsCallOrNewExpressionForIdentifier(parent) &&
+                    node.Kind == Kind.Identifier &&
+                    HasMatchingArgumentForIdentifier(parent, node);
+            }
+
+            Node[]? declarations = symbol.Declarations();
+            if (declarations is null)
+            {
+                return true;
+            }
+
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                Node declaration = declarations[index];
+                if (AstHelpers.IsFunctionLikeKind(declaration.Kind) &&
+                    !IsDeprecatedDeclaration(declaration))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return true;
+    }
+
+    private static bool IsCallLikeExpressionForIdentifier(Node node)
+    {
+        switch (node.Kind)
+        {
+            case Kind.JsxOpeningElement:
+            case Kind.JsxSelfClosingElement:
+            case Kind.JsxOpeningFragment:
+            case Kind.CallExpression:
+            case Kind.NewExpression:
+            case Kind.TaggedTemplateExpression:
+            case Kind.Decorator:
+                return true;
+            case Kind.BinaryExpression:
+                return ((BinaryExpression)node).OperatorToken?.Kind == Kind.InstanceOfKeyword;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsCallOrNewExpressionForIdentifier(Node node) =>
+        node.Kind is Kind.CallExpression or Kind.NewExpression;
+
+    private bool HasMatchingArgumentForIdentifier(Node expression, Node reference)
+    {
+        Node[]? arguments = NodeAccessors.Arguments(expression);
+        if (arguments is not null)
+        {
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                Node argument = arguments[index];
+                if (IsOrContainsMatchingReferenceForIdentifier(reference, argument) ||
+                    OptionalChainContainsReference(argument, reference))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (NodeAccessors.Expression(expression) is PropertyAccessExpression
+            {
+                Expression: { } receiver,
+            } &&
+            IsOrContainsMatchingReferenceForIdentifier(reference, receiver))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool IsOrContainsMatchingReferenceForIdentifier(Node source, Node target) =>
+        IsMatchingFlowReference(source, target) ||
+        ContainsMatchingReferenceForIdentifier(source, target);
+
+    private bool ContainsMatchingReferenceForIdentifier(Node source, Node target)
+    {
+        while (AstHelpers.IsAccessExpression(source))
+        {
+            source = NodeAccessors.Expression(source)
+                ?? throw new InvalidOperationException("Access expression has no base expression.");
+            if (IsMatchingFlowReference(source, target))
+            {
+                return true;
+            }
+        }
+
         return false;
     }
 
