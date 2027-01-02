@@ -3,7 +3,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: standalone differential verifier for NewExpression
 // checking, cached signature resolution, return-type identity, construct-signature
-// overloads, and constructor argument diagnostics through the real Program and Go checker.
+// overloads, generic candidate inference/instantiation, and constructor argument
+// diagnostics through the real Program and Go checker.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -426,6 +427,102 @@ internal static class Program
             "declare const Ctor: new (make: (x: number) => string) => boolean;\nnew Ctor(x => \"ok\");\n",
             0,
             []),
+        new(
+            "valid.genericWrapperExplicit",
+            "class Wrapper<T> {\n  constructor(public value: T) {}\n}\nconst wrapped: Wrapper<number> = new Wrapper<number>(1);\n",
+            0,
+            []),
+        new(
+            "valid.genericWrapperInferred",
+            "class Wrapper<T> {\n  constructor(public value: T) {}\n}\nnew Wrapper(1);\n",
+            0,
+            []),
+        new(
+            "invalid.genericWrapperExplicit",
+            "class Wrapper<T> {\n  constructor(public value: T) {}\n}\nnew Wrapper<number>(\"bad\");\n",
+            0,
+            [2345]),
+        new(
+            "mismatch.genericWrapperArgument",
+            "class Wrapper<T> {\n  constructor(public value: T) {}\n}\nnew Wrapper<string>(1);\n",
+            0,
+            [2345]),
+        new(
+            "valid.genericInferred",
+            "declare const Ctor: new <T>(x: T) => T;\nnew Ctor(1);\n",
+            0,
+            []),
+        new(
+            "valid.genericExplicit",
+            "declare const Ctor: new <T>(x: T) => T;\nnew Ctor<number>(1);\n",
+            0,
+            []),
+        new(
+            "mismatch.genericExplicitArgument",
+            "declare const Ctor: new <T>(x: T) => T;\nnew Ctor<string>(1);\n",
+            0,
+            [2345]),
+        new(
+            "constraint.genericExplicitFailure",
+            "declare const Ctor: new <T extends string>(x: T) => T;\nnew Ctor<number>(1);\n",
+            0,
+            [2344]),
+        new(
+            "constraint.genericExplicitSuccess",
+            "declare const Ctor: new <T extends string>(x: T) => T;\nnew Ctor<\"a\">(\"a\");\n",
+            0,
+            []),
+        new(
+            "arity.genericExplicitTooFew",
+            "declare const Ctor: new <T, U>(x: T, y: U) => T;\nnew Ctor<number>(1, \"x\");\n",
+            0,
+            [2558]),
+        new(
+            "valid.genericDefaultTypeArgument",
+            "declare const Ctor: new <T = string>(x?: T) => T;\nnew Ctor();\n",
+            0,
+            []),
+        new(
+            "valid.genericContextualReturn",
+            "declare const Ctor: new <T>() => T;\nconst value: string = new Ctor();\n",
+            0,
+            []),
+        new(
+            "valid.genericOverloadFirst",
+            "declare const Ctor: { new <T>(x: T): T; new <T>(x: T, y: T): string };\nnew Ctor(1);\n",
+            0,
+            []),
+        new(
+            "valid.genericOverloadSecond",
+            "declare const Ctor: { new <T>(x: T): T; new <T>(x: T, y: T): string };\nnew Ctor(1, 2);\n",
+            0,
+            []),
+        new(
+            "constraint.genericOverloadFailure",
+            "declare const Ctor: { new <T extends string>(x: T): T; new <T extends number>(x: T): T };\nnew Ctor<boolean>(true);\n",
+            0,
+            [2344]),
+        new(
+            "arity.genericOverloadFailureInference",
+            "declare const Ctor: { new <T>(x: T): T; new <T>(x: T, y: T): T };\nnew Ctor(1, \"x\", true);\n",
+            0,
+            [2554]),
+        new(
+            "genericCallTarget.strict",
+            "declare function f<T>(x: T): T;\nnew f(1);\n",
+            0,
+            [7009]),
+        new(
+            "genericCallTarget.loose",
+            "declare function f<T>(x: T): T;\nnew f(1);\n",
+            0,
+            [2350],
+            Strict: false),
+        new(
+            "untyped.typeArguments",
+            "declare const Ctor: any;\nnew Ctor<number>();\n",
+            0,
+            [2347]),
     ];
 
     private static string[] RunCSharp(OracleRequest request)
@@ -522,16 +619,6 @@ internal static class Program
     {
         (string Id, string Source, string ExpectedToken, bool Strict)[] cases =
         [
-            (
-                "generic-constructor",
-                "declare const Ctor: new <T>(x: T) => T;\nnew Ctor(1);\n",
-                "Generic construct",
-                true),
-            (
-                "explicit-type-arguments",
-                "declare const Ctor: any;\nnew Ctor<number>();\n",
-                "checkSourceElement",
-                true),
             (
                 "spread-argument",
                 "declare const Ctor: new (x: number) => number;\nnew Ctor(...[1]);\n",

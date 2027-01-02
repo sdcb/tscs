@@ -30,10 +30,15 @@ Cases cover:
   TS2350, TS2679, and TS7009;
 - constructing a locally declared class through its real constructor signature;
 - contextually typed function arguments checked through real signature comparison;
+- generic wrapper constructors with explicit and inferred type arguments,
+  including mismatched positional arguments;
+- generic construct and call candidates with explicit or inferred type
+  arguments, defaults, constraints, type-argument arity errors, contextual
+  return inference, and generic overload selection/failure;
+- untyped targets with explicit type arguments under TS2347;
 - UTF-8 diagnostic offsets with non-ASCII identifiers and arguments.
 
-Explicit boundary checks confirm unsupported generic constructors, explicit
-type arguments, spread arguments, non-array rest
+Explicit boundary checks confirm unsupported spread arguments, non-array rest
 applicability, and mixed union signature merging fail explicitly.
 
 Run from the repository root:

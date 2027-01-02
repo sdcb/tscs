@@ -120,6 +120,7 @@ internal partial class Checker
         NewExpression newExpression = RequireNewExpressionForNewSlice(node);
         Node callee = newExpression.Expression
             ?? throw new InvalidOperationException("New expression has no callee.");
+        PrepareNewClassConstructSignaturesForCallee(callee);
         Type expressionType = CheckNonNullExpression(callee);
         if (ReferenceEquals(expressionType, SilentNeverType))
         {
@@ -142,6 +143,7 @@ internal partial class Checker
             return ResolveUntypedNewCall(node);
         }
 
+        PrepareNewClassConstructSignatures(expressionType);
         Signature[] constructSignatures = GetSignaturesOfType(expressionType, SignatureKind.Construct) ?? [];
         if (constructSignatures.Length != 0)
         {
@@ -221,6 +223,55 @@ internal partial class Checker
 
         InvocationErrorForNew(callee, expressionType, SignatureKind.Construct);
         return ResolveErrorNewCall(node);
+    }
+
+    /// <summary>
+    /// Prepares property-flavored constructor parameters before a class construct
+    /// signature is materialized directly from a new expression.
+    /// </summary>
+    private void PrepareNewClassConstructSignatures(Type type)
+    {
+        PrepareNewClassConstructSignatures(type.SymbolValue);
+    }
+
+    /// <summary>
+    /// Prepares property-flavored constructor parameters before checking an
+    /// identifier that directly names a class used as a new-expression target.
+    /// </summary>
+    private void PrepareNewClassConstructSignaturesForCallee(Node callee)
+    {
+        Node target = AstTools.SkipOuterExpressions(callee, OuterExpressionKinds.All);
+        if (target.Kind != Kind.Identifier)
+        {
+            return;
+        }
+
+        Symbol resolved = GetResolvedSymbol(target);
+        Symbol exported = GetExportSymbolOfValueSymbolIfExported(resolved) ?? resolved;
+        PrepareNewClassConstructSignatures(GetMergedSymbol(exported) ?? exported);
+    }
+
+    private void PrepareNewClassConstructSignatures(Symbol? symbol)
+    {
+        if (symbol is null || (symbol.Flags() & SymbolFlags.Class) == 0)
+        {
+            return;
+        }
+
+        Symbol? constructorSymbol = symbol.Members()?.Get(AstTools.InternalSymbolNameConstructor);
+        Node[]? declarations = constructorSymbol?.Declarations();
+        if (declarations is null)
+        {
+            return;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            if (AstTools.IsConstructorDeclaration(declarations[index]))
+            {
+                EnsureClassSignatureForClassChecking(declarations[index]);
+            }
+        }
     }
 
     /// <summary>Returns the cached silent-never signature used for deferred generic calls.</summary>

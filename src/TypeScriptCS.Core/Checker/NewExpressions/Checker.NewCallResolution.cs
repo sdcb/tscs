@@ -6,10 +6,11 @@
 // getTypeArgumentArityError).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: applies the shared signature ordering, overload
-// selection, contextual argument checking, relation tests, failure fallback, and
-// diagnostic infrastructure to NewExpression nodes whose shared ordinary-call
-// entry points intentionally reject non-CallExpression nodes. Generic construct
-// candidates and spread argument expansion fail explicitly for this slice.
+// selection, generic type-argument checking, inference and signature
+// instantiation, contextual argument checking, relation tests, failure fallback,
+// and diagnostic infrastructure to NewExpression nodes whose shared ordinary-call
+// entry points intentionally reject non-CallExpression nodes. Spread argument
+// expansion and non-array rest applicability remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
@@ -26,9 +27,9 @@ namespace TypeScriptCS.Checker;
 internal partial class Checker
 {
     /// <summary>
-    /// Ports upstream <c>resolveCall</c> for a NewExpression over non-generic
-    /// construct or call candidates, including diagnostic reporting on a null
-    /// candidate-output list and fallback selection on failure.
+    /// Ports upstream <c>resolveCall</c> for a NewExpression over construct or
+    /// call candidates, including generic candidate instantiation, diagnostic
+    /// reporting on a null candidate-output list, and fallback selection on failure.
     /// </summary>
     private Signature ResolveNewCall(
         Node node,
@@ -42,15 +43,6 @@ internal partial class Checker
         if (typeArguments is not null && newExpression.Expression?.Kind != Kind.SuperKeyword)
         {
             CheckSourceElements(typeArguments);
-        }
-
-        foreach (Signature signature in signatures)
-        {
-            if (signature.TypeParameters() is { Length: > 0 })
-            {
-                throw new NotSupportedException(
-                    "Generic construct and call candidates require inference, instantiation, and type-argument checking outside Checker/NewExpressions.");
-            }
         }
 
         bool reportErrors = candidatesOutArray is null;
@@ -74,7 +66,9 @@ internal partial class Checker
         }
 
         state.Args = GetEffectiveNewCallArguments(node);
-        state.IsSingleNonGenericCandidate = state.Candidates.Length == 1;
+        state.IsSingleNonGenericCandidate =
+            state.Candidates.Length == 1 &&
+            (state.Candidates[0].TypeParameters()?.Length ?? 0) == 0;
         state.ArgCheckMode =
             !state.IsSingleNonGenericCandidate && SomeCallArgumentsContextSensitive(state.Args)
                 ? CheckMode.SkipContextSensitive
@@ -102,15 +96,17 @@ internal partial class Checker
 
         if (result is not null)
         {
+            SyncNewCandidateOutput(candidatesOutArray, state.Candidates);
             return result;
         }
 
-        result = GetCandidateForOverloadFailure(
+        result = GetNewCandidateForOverloadFailure(
             node,
             state.Candidates,
             state.Args,
             hasCandidatesOutArray: candidatesOutArray is not null,
             checkMode);
+        SyncNewCandidateOutput(candidatesOutArray, state.Candidates);
         SignatureLinks.Get(node).ResolvedSignature = result;
 
         if (reportErrors)
@@ -121,7 +117,20 @@ internal partial class Checker
         return result;
     }
 
-    /// <summary>Ports upstream <c>chooseOverload</c> for non-generic NewExpression candidates.</summary>
+    private static void SyncNewCandidateOutput(
+        List<Signature>? candidatesOutArray,
+        Signature[] candidates)
+    {
+        if (candidatesOutArray is null)
+        {
+            return;
+        }
+
+        candidatesOutArray.Clear();
+        candidatesOutArray.AddRange(candidates);
+    }
+
+    /// <summary>Ports upstream <c>chooseOverload</c> for NewExpression candidates.</summary>
     private Signature? ChooseOverloadForNew(CallState state, Relation relation)
     {
         state.CandidatesForArgumentError.Clear();
@@ -163,41 +172,249 @@ internal partial class Checker
                 continue;
             }
 
+            Signature checkCandidate;
+            InferenceContext? inferenceContext = null;
+            if (candidate.TypeParameters() is { Length: > 0 } typeParameters)
+            {
+                Type[]? typeArgumentTypes;
+                if (state.TypeArguments is { Length: > 0 } typeArguments)
+                {
+                    typeArgumentTypes = CheckInvocationTypeArguments(
+                        candidate,
+                        typeArguments,
+                        reportErrors: false);
+                    if (typeArgumentTypes is null)
+                    {
+                        state.CandidateForTypeArgumentError = candidate;
+                        continue;
+                    }
+                }
+                else
+                {
+                    InferenceFlags inferenceFlags =
+                        (state.RecursiveResolution && state.Candidates.Length == 1
+                            ? InferenceFlags.NoConstraintChecks
+                            : InferenceFlags.None) |
+                        (AstTools.IsInJSFile(node) ? InferenceFlags.AnyDefault : InferenceFlags.None);
+                    inferenceContext = NewInferenceContext(
+                        typeParameters,
+                        candidate,
+                        inferenceFlags,
+                        compareTypes: null);
+                    typeArgumentTypes = InferNewTypeArguments(
+                        node,
+                        candidate,
+                        args,
+                        state.ArgCheckMode | CheckMode.SkipGenericFunctions,
+                        inferenceContext);
+                    if ((inferenceContext.Flags & InferenceFlags.SkippedGenericFunction) != 0)
+                    {
+                        state.ArgCheckMode |= CheckMode.SkipGenericFunctions;
+                    }
+                }
+
+                checkCandidate = GetSignatureInstantiation(
+                    candidate,
+                    typeArgumentTypes,
+                    candidate.DeclarationValue is { } declaration && AstTools.IsInJSFile(declaration),
+                    inferenceContext?.InferredTypeParameters);
+                if (GetNonArrayRestType(candidate) is not null &&
+                    !HasCorrectArityForNew(node, args, checkCandidate, state.SignatureHelpTrailingComma))
+                {
+                    state.CandidateForArgumentArityError = checkCandidate;
+                    continue;
+                }
+            }
+            else
+            {
+                checkCandidate = candidate;
+            }
+
             if (!IsNewSignatureApplicable(
                     node,
                     args,
-                    candidate,
+                    checkCandidate,
                     relation,
                     state.ArgCheckMode,
                     reportErrors: false,
                     diagnosticOutput: null))
             {
-                state.CandidatesForArgumentError.Add(candidate);
+                state.CandidatesForArgumentError.Add(checkCandidate);
                 continue;
             }
 
             if (state.ArgCheckMode != CheckMode.Normal)
             {
                 state.ArgCheckMode = CheckMode.Normal;
+                if (inferenceContext is not null)
+                {
+                    Type[] inferredTypeArguments = InferNewTypeArguments(
+                        node,
+                        candidate,
+                        args,
+                        state.ArgCheckMode,
+                        inferenceContext);
+                    checkCandidate = GetSignatureInstantiation(
+                        candidate,
+                        inferredTypeArguments,
+                        candidate.DeclarationValue is { } declaration && AstTools.IsInJSFile(declaration),
+                        inferenceContext.InferredTypeParameters);
+                    if (GetNonArrayRestType(candidate) is not null &&
+                        !HasCorrectArityForNew(node, args, checkCandidate, state.SignatureHelpTrailingComma))
+                    {
+                        state.CandidateForArgumentArityError = checkCandidate;
+                        continue;
+                    }
+                }
+
                 if (!IsNewSignatureApplicable(
                         node,
                         args,
-                        candidate,
+                        checkCandidate,
                         relation,
                         state.ArgCheckMode,
                         reportErrors: false,
                         diagnosticOutput: null))
                 {
-                    state.CandidatesForArgumentError.Add(candidate);
+                    state.CandidatesForArgumentError.Add(checkCandidate);
                     continue;
                 }
             }
 
-            state.Candidates[candidateIndex] = candidate;
-            return candidate;
+            state.Candidates[candidateIndex] = checkCandidate;
+            return checkCandidate;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Ports upstream <c>inferTypeArguments</c> for NewExpression candidates,
+    /// reusing the shared contextual-return and argument inference helpers.
+    /// </summary>
+    private Type[] InferNewTypeArguments(
+        Node node,
+        Signature signature,
+        Node[] args,
+        CheckMode checkMode,
+        InferenceContext context)
+    {
+        _ = RequireNewExpressionForNewSlice(node);
+        ArgumentNullException.ThrowIfNull(signature);
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(context);
+
+        InferFromContextualReturnType(node, signature, context);
+        if (GetNonArrayRestType(signature) is not null)
+        {
+            throw new NotSupportedException(
+                "Non-array rest and tuple rest arguments require getSpreadArgumentType and iterable/tuple synthesis outside Checker/NewExpressions.");
+        }
+
+        Type? thisType = GetThisTypeOfSignature(signature);
+        if (thisType is not null && CouldContainTypeVariables(thisType))
+        {
+            Node? thisArgumentNode = GetThisArgumentOfCall(node);
+            InferTypes(
+                context.Inferences,
+                GetThisArgumentType(thisArgumentNode),
+                thisType,
+                InferencePriority.None,
+                contravariant: false);
+        }
+
+        for (int index = 0; index < args.Length; index++)
+        {
+            Node argument = args[index];
+            if (AstTools.IsOmittedExpression(argument))
+            {
+                continue;
+            }
+
+            Type parameterType = GetTypeAtPosition(signature, index);
+            if (!CouldContainTypeVariables(parameterType))
+            {
+                continue;
+            }
+
+            Type argumentType = CheckExpressionWithContextualTypeForInference(
+                argument,
+                parameterType,
+                context,
+                checkMode);
+            InferTypes(
+                context.Inferences,
+                argumentType,
+                parameterType,
+                InferencePriority.None,
+                contravariant: false);
+        }
+
+        return GetInferredTypes(context);
+    }
+
+    /// <summary>Ports upstream <c>getCandidateForOverloadFailure</c> for NewExpression.</summary>
+    private Signature GetNewCandidateForOverloadFailure(
+        Node node,
+        Signature[] candidates,
+        Node[] args,
+        bool hasCandidatesOutArray,
+        CheckMode checkMode)
+    {
+        CheckNodeDeferred(node);
+        if (hasCandidatesOutArray || candidates.Length == 1 || ContainsGenericCandidate(candidates))
+        {
+            return PickLongestNewCandidateSignature(node, candidates, args, checkMode);
+        }
+
+        return CreateUnionOfSignaturesForOverloadFailure(candidates);
+    }
+
+    /// <summary>Ports upstream <c>pickLongestCandidateSignature</c>, including generic instantiation.</summary>
+    private Signature PickLongestNewCandidateSignature(
+        Node node,
+        Signature[] candidates,
+        Node[] args,
+        CheckMode checkMode)
+    {
+        int bestIndex = GetLongestCandidateIndex(candidates, args.Length);
+        Signature candidate = candidates[bestIndex];
+        Type[]? typeParameters = candidate.TypeParameters();
+        if (typeParameters is not { Length: > 0 })
+        {
+            return candidate;
+        }
+
+        Signature instantiated;
+        Node[]? typeArgumentNodes = NodeAccessors.TypeArguments(node);
+        if (typeArgumentNodes is { Length: > 0 })
+        {
+            Type[] argumentTypes = GetInvocationTypeArgumentsFromNodes(
+                typeArgumentNodes,
+                typeParameters);
+            instantiated = CreateSignatureInstantiation(candidate, argumentTypes);
+        }
+        else
+        {
+            InferenceFlags flags = AstTools.IsInJSFile(node)
+                ? InferenceFlags.AnyDefault
+                : InferenceFlags.None;
+            InferenceContext context = NewInferenceContext(
+                typeParameters,
+                candidate,
+                flags,
+                compareTypes: null);
+            Type[] argumentTypes = InferNewTypeArguments(
+                node,
+                candidate,
+                args,
+                checkMode | CheckMode.SkipContextSensitive | CheckMode.SkipGenericFunctions,
+                context);
+            instantiated = CreateSignatureInstantiation(candidate, argumentTypes);
+        }
+
+        candidates[bestIndex] = instantiated;
+        return instantiated;
     }
 
     /// <summary>
@@ -371,6 +588,24 @@ internal partial class Checker
             return;
         }
 
+        if (state.CandidateForArgumentArityError is { } candidateForArgumentArityError)
+        {
+            _ = AddDiagnostic(GetArgumentArityError(
+                node,
+                [candidateForArgumentArityError],
+                state.Args ?? []));
+            return;
+        }
+
+        if (state.CandidateForTypeArgumentError is { } candidateForTypeArgumentError)
+        {
+            _ = CheckInvocationTypeArguments(
+                candidateForTypeArgumentError,
+                state.TypeArguments ?? [],
+                reportErrors: true);
+            return;
+        }
+
         var signaturesWithCorrectTypeArgumentArity = new List<Signature>(signatures.Length);
         for (int index = 0; index < signatures.Length; index++)
         {
@@ -443,8 +678,7 @@ internal partial class Checker
             SignatureHelpTrailingComma = state.SignatureHelpTrailingComma,
             RecursiveResolution = state.RecursiveResolution,
         };
-        if ((candidate.TypeParameters()?.Length ?? 0) == 0 &&
-            ChooseOverloadForNew(localState, AssignableRelation) is not null)
+        if (ChooseOverloadForNew(localState, AssignableRelation) is not null)
         {
             diagnostic.AddRelatedInfo(NewDiagnosticForNode(
                 implementation,

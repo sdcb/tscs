@@ -21,27 +21,33 @@ slice mirrors those branches in this order:
   target checking, apparent type, any/error target handling, construct
   signatures, constructor accessibility, abstract checks, call-signature
   fallback with TS2350/TS2679, and the non-constructable target diagnostic chain.
+  Direct class targets prepare property-flavored constructor signatures before
+  checking, matching the upstream signature shape for parameter properties.
 - `ResolveNewCall`, `ChooseOverloadForNew`, `HasCorrectArityForNew`, and
   `IsNewSignatureApplicable` apply the NewExpression branches of the shared
-  calls logic. They reuse real `Signature`, `SignatureLinks`, `ReorderCandidates`,
-  `GetCandidateForOverloadFailure`, `GetArgumentArityError`, contextual
-  expression checking, relations, and overload-fallback helpers. The
-  NewExpression-specific wrappers exist because the current shared ordinary-call
-  entry points reject non-`CallExpression` nodes.
+  calls logic. Generic candidates follow upstream `chooseOverload`: explicit
+  type arguments are checked through the Invocation slice, inferred arguments
+  use the shared Inference context and contextual-expression helpers, the
+  Signature slice instantiates the candidate, and contextual arguments are
+  re-inferred with the second applicability pass. Overload failure selects the
+  longest instantiated signature through the NewExpression fallback path and
+  keeps the candidate-output list synchronized with instantiated identities.
+  The NewExpression-specific wrappers exist because the current shared
+  ordinary-call entry points reject non-`CallExpression` nodes.
 
-The supported domain covers ordinary non-generic constructor calls, including
-primitive, literal, union, `any`, and `unknown` parameters; required, optional,
-and fixed-tuple rest parameters; construct-signature overloads and overload
-failure chains; `new C` without parentheses; parenthesized and property-access
-targets; nullable targets; `any` and unresolved targets; abstract constructor
-types; and call-signature targets under strict and non-strict `NoImplicitAny`.
+The supported domain covers non-generic and generic constructor and call
+candidates, including explicit and inferred type arguments, constraints and
+defaults, primitive, literal, union, `any`, and `unknown` parameters; required,
+optional, and fixed-tuple rest parameters; construct-signature overloads and
+overload failure chains; `new C` without parentheses; parenthesized and
+property-access targets; nullable targets; `any` and unresolved targets;
+abstract constructor types; and call-signature targets under strict and
+non-strict `NoImplicitAny`.
 
 Explicit boundaries throw `NotSupportedException` instead of fabricating a
 result. These include class-declaration type construction and unresolved class
-base types owned by later checker slices, generic construct candidates, explicit
-type arguments through the incomplete `SourceChecking` type-node path, spread
-arguments, non-array rest applicability, mixed union signature merging, JS
-require/await hints, contextual function-argument signature comparison,
+base types owned by later checker slices, spread arguments, non-array rest
+applicability, mixed union signature merging, JS require/await hints,
 import-origin recovery, and deprecated-call suggestions.
 
 `Checker/Expressions` routes `Kind.NewExpression` to the production entry in
