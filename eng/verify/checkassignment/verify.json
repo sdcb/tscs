@@ -1,0 +1,30 @@
+{
+  "assemblyName": "CheckAssignmentVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/parseoptions.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/flow.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "compiler/checkerpool.go",
+    "compiler/program.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "parser/parser.go",
+    "tsoptions/tsconfigparsing.go",
+    "vfs/vfs.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
