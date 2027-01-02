@@ -33,7 +33,7 @@ internal static class Program
             Console.WriteLine(
                 $"PASS checker types: {expected.Count} differential observations cover IDs, casts, " +
                 "primitive singletons, literal interning, fresh/regular, widening, unions, intersections, " +
-                "type references, type parameters, mappers, lazy outer-parameter discovery, " +
+                "cross-file and mapper ordering, type references, type parameters, lazy outer-parameter discovery, " +
                 "index/template/conditional instantiation, substitutions, guards, and links.");
             return 0;
         }
@@ -1292,6 +1292,211 @@ internal static class Program
             arraySingleReference));
         Emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls);
         Emit("compare.mapper.lazyFunctionCalls", functionMapperCalls);
+        var comparisonFactory = new NodeFactory();
+        SourceFile comparisonFileA = comparisonFactory.NewSourceFile(
+            default,
+            string.Empty,
+            null,
+            null).AsSourceFile();
+        SourceFile comparisonFileB = comparisonFactory.NewSourceFile(
+            default,
+            string.Empty,
+            null,
+            null).AsSourceFile();
+        Node comparisonDeclarationA = comparisonFactory.NewIdentifier("crossFileA");
+        comparisonDeclarationA.Parent = comparisonFileA;
+        comparisonDeclarationA.Loc = new TextRange(100, 106);
+        Node comparisonDeclarationB = comparisonFactory.NewIdentifier("crossFileB");
+        comparisonDeclarationB.Parent = comparisonFileB;
+        comparisonDeclarationB.Loc = new TextRange(5, 11);
+        Symbol comparisonSymbolA = literals.NewSymbol(SymbolFlags.Interface, "CrossA");
+        comparisonSymbolA.SetDeclarations([comparisonDeclarationA]);
+        Symbol comparisonSymbolB = literals.NewSymbol(SymbolFlags.Interface, "CrossB");
+        comparisonSymbolB.SetDeclarations([comparisonDeclarationB]);
+        Type comparisonTypeA = literals.NewObjectType(ObjectFlags.Interface, comparisonSymbolA);
+        Type comparisonTypeB = literals.NewObjectType(ObjectFlags.Interface, comparisonSymbolB);
+        literals.FileIndexMap = new Dictionary<SourceFile, int>(ReferenceEqualityComparer.Instance)
+        {
+            [comparisonFileA] = 0,
+            [comparisonFileB] = 1,
+        };
+        Emit("compare.crossFile.forward", Sign(literals.CompareTypes(comparisonTypeA, comparisonTypeB)));
+        Emit("compare.crossFile.reverse", Sign(literals.CompareTypes(comparisonTypeB, comparisonTypeA)));
+        literals.FileIndexMap[comparisonFileA] = 1;
+        literals.FileIndexMap[comparisonFileB] = 0;
+        Emit("compare.crossFile.swappedForward", Sign(literals.CompareTypes(comparisonTypeA, comparisonTypeB)));
+        Emit("compare.crossFile.swappedReverse", Sign(literals.CompareTypes(comparisonTypeB, comparisonTypeA)));
+        literals.FileIndexMap.Clear();
+        Emit("compare.crossFile.missingIndexByName", Sign(literals.CompareTypes(comparisonTypeA, comparisonTypeB)));
+        Emit("compare.crossFile.missingIndexReverse", Sign(literals.CompareTypes(comparisonTypeB, comparisonTypeA)));
+
+        Node comparisonSiblingA = comparisonFactory.NewIdentifier("siblingA");
+        comparisonSiblingA.Parent = comparisonFileB;
+        comparisonSiblingA.Loc = new TextRange(40, 47);
+        Node comparisonSiblingB = comparisonFactory.NewIdentifier("siblingB");
+        comparisonSiblingB.Parent = comparisonFileB;
+        comparisonSiblingB.Loc = new TextRange(5, 12);
+        Symbol comparisonSiblingSymbolA = literals.NewSymbol(SymbolFlags.Interface, "SiblingA");
+        comparisonSiblingSymbolA.SetDeclarations([comparisonSiblingA]);
+        Symbol comparisonSiblingSymbolB = literals.NewSymbol(SymbolFlags.Interface, "SiblingB");
+        comparisonSiblingSymbolB.SetDeclarations([comparisonSiblingB]);
+        Type comparisonSiblingTypeA = literals.NewObjectType(ObjectFlags.Interface, comparisonSiblingSymbolA);
+        Type comparisonSiblingTypeB = literals.NewObjectType(ObjectFlags.Interface, comparisonSiblingSymbolB);
+        Emit("compare.sameParent.position", Sign(literals.CompareTypes(comparisonSiblingTypeA, comparisonSiblingTypeB)));
+        Emit("compare.sameParent.positionReverse", Sign(literals.CompareTypes(comparisonSiblingTypeB, comparisonSiblingTypeA)));
+
+        literals.FileIndexMap[comparisonFileA] = 0;
+        literals.FileIndexMap[comparisonFileB] = 1;
+        Node deferredNodeA = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("Deferred"),
+            null);
+        deferredNodeA.Parent = comparisonFileA;
+        deferredNodeA.Loc = new TextRange(20, 29);
+        Node deferredNodeB = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("Deferred"),
+            null);
+        deferredNodeB.Parent = comparisonFileB;
+        deferredNodeB.Loc = new TextRange(10, 19);
+        Symbol deferredTargetSymbol = literals.NewSymbol(SymbolFlags.Interface, "DeferredTarget");
+        Type comparisonDeferredTarget = literals.NewObjectType(
+            ObjectFlags.Interface,
+            deferredTargetSymbol);
+        Type deferredReferenceA = literals.NewObjectType(ObjectFlags.Reference, deferredTargetSymbol);
+        TypeReference deferredReferenceDataA = deferredReferenceA.AsTypeReference()!;
+        deferredReferenceDataA.TargetData = comparisonDeferredTarget;
+        deferredReferenceDataA.Node = deferredNodeA;
+        Type deferredReferenceB = literals.NewObjectType(ObjectFlags.Reference, deferredTargetSymbol);
+        TypeReference deferredReferenceDataB = deferredReferenceB.AsTypeReference()!;
+        deferredReferenceDataB.TargetData = comparisonDeferredTarget;
+        deferredReferenceDataB.Node = deferredNodeB;
+        Emit("compare.deferred.nodeForward", Sign(literals.CompareTypes(deferredReferenceA, deferredReferenceB)));
+        Emit("compare.deferred.nodeReverse", Sign(literals.CompareTypes(deferredReferenceB, deferredReferenceA)));
+
+        Type deferredMappedA = literals.NewObjectType(ObjectFlags.Reference, deferredTargetSymbol);
+        TypeReference deferredMappedDataA = deferredMappedA.AsTypeReference()!;
+        deferredMappedDataA.TargetData = comparisonDeferredTarget;
+        deferredMappedDataA.Node = deferredNodeA;
+        deferredMappedDataA.Mapper = Checker.NewSimpleTypeMapper(literals.StringType!, literals.NumberType!);
+        Type deferredMappedB = literals.NewObjectType(ObjectFlags.Reference, deferredTargetSymbol);
+        TypeReference deferredMappedDataB = deferredMappedB.AsTypeReference()!;
+        deferredMappedDataB.TargetData = comparisonDeferredTarget;
+        deferredMappedDataB.Node = deferredNodeA;
+        deferredMappedDataB.Mapper = Checker.NewSimpleTypeMapper(literals.StringType!, literals.StringType!);
+        Type deferredUnmapped = literals.NewObjectType(ObjectFlags.Reference, deferredTargetSymbol);
+        TypeReference deferredUnmappedData = deferredUnmapped.AsTypeReference()!;
+        deferredUnmappedData.TargetData = comparisonDeferredTarget;
+        deferredUnmappedData.Node = deferredNodeA;
+        Emit("compare.deferred.mapperForward", Sign(literals.CompareTypes(deferredMappedA, deferredMappedB)));
+        Emit("compare.deferred.mapperReverse", Sign(literals.CompareTypes(deferredMappedB, deferredMappedA)));
+        Emit("compare.deferred.mapperNilForward", Sign(literals.CompareTypes(deferredUnmapped, deferredMappedA)));
+        Emit("compare.deferred.mapperNilReverse", Sign(literals.CompareTypes(deferredMappedA, deferredUnmapped)));
+
+        Node conditionalCompareCheck = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("T"),
+            null);
+        Node conditionalCompareExtends = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("U"),
+            null);
+        Node conditionalCompareTrue = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("X"),
+            null);
+        Node conditionalCompareFalse = comparisonFactory.NewTypeReferenceNode(
+            comparisonFactory.NewIdentifier("Y"),
+            null);
+        ConditionalTypeNode conditionalCompareNodeA = NodeCasts.AsConditionalTypeNode(
+            comparisonFactory.NewConditionalTypeNode(
+                conditionalCompareCheck,
+                conditionalCompareExtends,
+                conditionalCompareTrue,
+                conditionalCompareFalse));
+        conditionalCompareNodeA.Parent = comparisonFileA;
+        conditionalCompareNodeA.Loc = new TextRange(30, 40);
+        ConditionalTypeNode conditionalCompareNodeB = NodeCasts.AsConditionalTypeNode(
+            comparisonFactory.NewConditionalTypeNode(
+                conditionalCompareCheck,
+                conditionalCompareExtends,
+                conditionalCompareTrue,
+                conditionalCompareFalse));
+        conditionalCompareNodeB.Parent = comparisonFileB;
+        conditionalCompareNodeB.Loc = new TextRange(2, 12);
+        var conditionalCompareRootA = new ConditionalRoot
+        {
+            NodeData = conditionalCompareNodeA,
+            CheckTypeData = literals.StringType!,
+            ExtendsTypeData = literals.NumberType!,
+        };
+        var conditionalCompareRootB = new ConditionalRoot
+        {
+            NodeData = conditionalCompareNodeB,
+            CheckTypeData = literals.StringType!,
+            ExtendsTypeData = literals.NumberType!,
+        };
+        Type conditionalCompareA = literals.NewConditionalType(
+            conditionalCompareRootA,
+            mapper: null,
+            combinedMapper: null);
+        Type conditionalCompareB = literals.NewConditionalType(
+            conditionalCompareRootB,
+            mapper: null,
+            combinedMapper: null);
+        Emit("compare.conditional.rootForward", Sign(literals.CompareTypes(conditionalCompareA, conditionalCompareB)));
+        Emit("compare.conditional.rootReverse", Sign(literals.CompareTypes(conditionalCompareB, conditionalCompareA)));
+        Type conditionalMappedA = literals.NewConditionalType(
+            conditionalCompareRootA,
+            Checker.NewSimpleTypeMapper(literals.StringType!, literals.NumberType!),
+            combinedMapper: null);
+        Type conditionalMappedB = literals.NewConditionalType(
+            conditionalCompareRootA,
+            Checker.NewSimpleTypeMapper(literals.StringType!, literals.StringType!),
+            combinedMapper: null);
+        Emit("compare.conditional.mapperForward", Sign(literals.CompareTypes(conditionalMappedA, conditionalMappedB)));
+        Emit("compare.conditional.mapperReverse", Sign(literals.CompareTypes(conditionalMappedB, conditionalMappedA)));
+
+        Node expressionDeclaration = comparisonFactory.NewIdentifier("expressionDeclaration");
+        expressionDeclaration.Parent = comparisonFileA;
+        expressionDeclaration.Loc = new TextRange(60, 69);
+        Node expressionNodeA = comparisonFactory.NewIdentifier("expressionA");
+        expressionNodeA.Parent = comparisonFileA;
+        expressionNodeA.Loc = new TextRange(70, 75);
+        Node expressionNodeB = comparisonFactory.NewIdentifier("expressionB");
+        expressionNodeB.Parent = comparisonFileB;
+        expressionNodeB.Loc = new TextRange(2, 7);
+        Symbol expressionSymbolA = literals.NewSymbol(SymbolFlags.TypeLiteral, "ExpressionA");
+        expressionSymbolA.SetDeclarations([expressionDeclaration]);
+        Symbol expressionSymbolB = literals.NewSymbol(SymbolFlags.TypeLiteral, "ExpressionB");
+        expressionSymbolB.SetDeclarations([expressionDeclaration]);
+        Type expressionTypeA = literals.NewObjectType(ObjectFlags.InstantiationExpressionType, expressionSymbolA);
+        expressionTypeA.AsInstantiationExpressionType().Node = expressionNodeA;
+        Type expressionTypeB = literals.NewObjectType(ObjectFlags.InstantiationExpressionType, expressionSymbolB);
+        expressionTypeB.AsInstantiationExpressionType().Node = expressionNodeB;
+        Emit("compare.instantiationExpression.nodeForward", Sign(literals.CompareTypes(expressionTypeA, expressionTypeB)));
+        Emit("compare.instantiationExpression.nodeReverse", Sign(literals.CompareTypes(expressionTypeB, expressionTypeA)));
+
+        Type reverseMappedA = literals.NewObjectType(ObjectFlags.ReverseMapped, null);
+        ReverseMappedType reverseMappedDataA = reverseMappedA.AsReverseMappedType();
+        reverseMappedDataA.Source = literals.StringType;
+        reverseMappedDataA.MappedType = literals.NumberType;
+        reverseMappedDataA.ConstraintType = literals.StringType;
+        Type reverseMappedB = literals.NewObjectType(ObjectFlags.ReverseMapped, null);
+        ReverseMappedType reverseMappedDataB = reverseMappedB.AsReverseMappedType();
+        reverseMappedDataB.Source = literals.StringType;
+        reverseMappedDataB.MappedType = literals.StringType;
+        reverseMappedDataB.ConstraintType = literals.NumberType;
+        Emit("compare.reverseMapped.forward", Sign(literals.CompareTypes(reverseMappedA, reverseMappedB)));
+        Emit("compare.reverseMapped.reverse", Sign(literals.CompareTypes(reverseMappedB, reverseMappedA)));
+
+        Type mappedCompareA = literals.NewObjectType(ObjectFlags.Mapped, null);
+        mappedCompareA.AsObjectType()!.Mapper = Checker.NewCompositeTypeMapper(
+            literals,
+            null,
+            Checker.NewSimpleTypeMapper(literals.StringType!, literals.NumberType!));
+        Type mappedCompareB = literals.NewObjectType(ObjectFlags.Mapped, null);
+        mappedCompareB.AsObjectType()!.Mapper = Checker.NewCompositeTypeMapper(
+            literals,
+            null,
+            Checker.NewSimpleTypeMapper(literals.StringType!, literals.StringType!));
+        Emit("compare.mapped.effectiveMapperForward", Sign(literals.CompareTypes(mappedCompareA, mappedCompareB)));
+        Emit("compare.mapped.effectiveMapperReverse", Sign(literals.CompareTypes(mappedCompareB, mappedCompareA)));
 
         var looseChecker = new Checker { StrictNullChecks = false, ExactOptionalPropertyTypes = false };
         looseChecker.InitializePrimitiveTypes();
@@ -1579,10 +1784,8 @@ internal static class Program
 
         Type anonymous1 = literals.NewObjectType(ObjectFlags.Anonymous, null);
         Type anonymous2 = literals.NewObjectType(ObjectFlags.Anonymous, null);
-        if (!DidPanic(() => _ = literals.CompareTypes(anonymous1, anonymous2)))
-        {
-            throw new InvalidDataException("Object type ordering must fail explicitly until symbol/mapper comparison exists.");
-        }
+        Emit("compare.anonymousObject.forward", Sign(literals.CompareTypes(anonymous1, anonymous2)));
+        Emit("compare.anonymousObject.reverse", Sign(literals.CompareTypes(anonymous2, anonymous1)));
 
         if (!DidPanic(() => _ = literals.CompareTypes(unionSA, looseChecker.StringType)))
         {

@@ -25,11 +25,13 @@ This verifier exercises the checker type contract against the real
   redundant literal removal, `any`/`unknown`/wildcard/error absorption, strict
   versus loose null handling, boolean union registration, and both union cache
   layers with repeated-identity checks.
-- Deferred type-reference ordering in `CompareTypes` by node parent and source
-  position, checker file-index ordering across files with missing-index fallback,
-  structural `Simple`/`Array`/`Merged` mapper comparison and nil ordering,
-  non-comparable mapper kind collapse, type-ID tie-breaking, lazy mapper
-  evaluation, and reverse-input union identity and member-order stability.
+- Full `CompareTypes` ordering for instantiation expressions, eager and deferred
+  references by node parent/source position and mapper, anonymous/reverse-mapped/
+  mapped object types, conditional types, and `Simple`/`Array`/`Merged` mapper
+  structure with non-comparable kind collapse and nil ordering, including
+  cross-file node ordering by checker `FileIndexMap` with missing-index fallback,
+  same-parent/same-file byte-position ordering, type-ID tie-breaking, lazy
+  mapper evaluation, and reverse-input union identity/member-order stability.
 - Intersection construction and caching with insertion-order preservation,
   nested intersection flattening, duplicate removal, literal regularization,
   disjoint-domain and unit-conflict `never` reduction, `unknown` filtering,
@@ -135,12 +137,14 @@ extension points on the partial classes:
 - Remaining widening and comparison base-type union branches await mapper and
   declared-enum slices. Enum-like base resolution awaits declared enum symbol
   links.
-- `CompareTypes` ordering supports eager and deferred type references,
-  synthesized tuple targets, cross-file node ordering through `FileIndexMap`,
-  and structural mapper ordering, while anonymous/instantiation-expression
-  object ordering, conditional node/mapper ordering, template-literal union
-  matching, constrained type-variable reduction, and subtype reduction fail
-  explicitly until their dependency slices are available.
+- `CompareTypes` ordering covers primitive/literal types, eager and deferred
+  references, synthesized tuple targets, instantiation expressions,
+  anonymous/reverse-mapped/mapped objects, conditionals, and structural mapper
+  ordering with non-comparable kind collapse, including cross-file nodes ordered
+  by Program file index with missing-index fallback, type-ID tie-breaking, lazy
+  mapper evaluation, and reverse-input union identity/member-order stability.
+  Template literal union matching, constrained type-variable reduction, and
+  subtype reduction fail explicitly until their dependency slices are available.
 - Intersection normalization for object types, empty anonymous objects,
   template literal matching, relation-based type-variable constraints, and
   cross-product sizes at the diagnostic limit fails explicitly until those

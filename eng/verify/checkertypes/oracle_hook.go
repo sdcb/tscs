@@ -747,6 +747,7 @@ func runUnionTypeOracle() []string {
 
 	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
 	initializePrimitiveOracle(c)
+	c.compareSymbols = c.compareSymbolsWorker
 	emit("union.init.cacheSize", len(c.unionTypes))
 	emit("union.boolean.cacheIdentity", c.getUnionType([]*Type{c.regularFalseType, c.regularTrueType}) == c.booleanType)
 	emit("union.boolean.reversedIdentity", c.getUnionType([]*Type{c.regularTrueType, c.regularFalseType}) == c.booleanType)
@@ -1379,6 +1380,176 @@ func runUnionTypeOracle() []string {
 		emit("compare.mapper.lazyDeferredCalls", deferredMapperCalls)
 		emit("compare.mapper.lazyFunctionCalls", functionMapperCalls)
 	}
+	comparisonFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	comparisonFileA := comparisonFactory.NewSourceFile(ast.SourceFileParseOptions{}, "", nil, nil)
+	comparisonFileB := comparisonFactory.NewSourceFile(ast.SourceFileParseOptions{}, "", nil, nil)
+	comparisonDeclarationA := comparisonFactory.NewIdentifier("crossFileA")
+	comparisonDeclarationA.Parent = comparisonFileA
+	comparisonDeclarationA.Loc = core.NewTextRange(100, 106)
+	comparisonDeclarationB := comparisonFactory.NewIdentifier("crossFileB")
+	comparisonDeclarationB.Parent = comparisonFileB
+	comparisonDeclarationB.Loc = core.NewTextRange(5, 11)
+	comparisonSymbolA := c.newSymbol(ast.SymbolFlagsInterface, "CrossA")
+	comparisonSymbolA.SetDeclarations([]*ast.Node{comparisonDeclarationA})
+	comparisonSymbolB := c.newSymbol(ast.SymbolFlagsInterface, "CrossB")
+	comparisonSymbolB.SetDeclarations([]*ast.Node{comparisonDeclarationB})
+	comparisonTypeA := c.newObjectType(ObjectFlagsInterface, comparisonSymbolA)
+	comparisonTypeB := c.newObjectType(ObjectFlagsInterface, comparisonSymbolB)
+	c.fileIndexMap = map[*ast.SourceFile]int{
+		comparisonFileA.AsSourceFile(): 0,
+		comparisonFileB.AsSourceFile(): 1,
+	}
+	emit("compare.crossFile.forward", oracleSign(CompareTypes(comparisonTypeA, comparisonTypeB)))
+	emit("compare.crossFile.reverse", oracleSign(CompareTypes(comparisonTypeB, comparisonTypeA)))
+	c.fileIndexMap[comparisonFileA.AsSourceFile()] = 1
+	c.fileIndexMap[comparisonFileB.AsSourceFile()] = 0
+	emit("compare.crossFile.swappedForward", oracleSign(CompareTypes(comparisonTypeA, comparisonTypeB)))
+	emit("compare.crossFile.swappedReverse", oracleSign(CompareTypes(comparisonTypeB, comparisonTypeA)))
+	c.fileIndexMap = map[*ast.SourceFile]int{}
+	emit("compare.crossFile.missingIndexByName", oracleSign(CompareTypes(comparisonTypeA, comparisonTypeB)))
+	emit("compare.crossFile.missingIndexReverse", oracleSign(CompareTypes(comparisonTypeB, comparisonTypeA)))
+
+	comparisonSiblingA := comparisonFactory.NewIdentifier("siblingA")
+	comparisonSiblingA.Parent = comparisonFileB
+	comparisonSiblingA.Loc = core.NewTextRange(40, 47)
+	comparisonSiblingB := comparisonFactory.NewIdentifier("siblingB")
+	comparisonSiblingB.Parent = comparisonFileB
+	comparisonSiblingB.Loc = core.NewTextRange(5, 12)
+	comparisonSiblingSymbolA := c.newSymbol(ast.SymbolFlagsInterface, "SiblingA")
+	comparisonSiblingSymbolA.SetDeclarations([]*ast.Node{comparisonSiblingA})
+	comparisonSiblingSymbolB := c.newSymbol(ast.SymbolFlagsInterface, "SiblingB")
+	comparisonSiblingSymbolB.SetDeclarations([]*ast.Node{comparisonSiblingB})
+	comparisonSiblingTypeA := c.newObjectType(ObjectFlagsInterface, comparisonSiblingSymbolA)
+	comparisonSiblingTypeB := c.newObjectType(ObjectFlagsInterface, comparisonSiblingSymbolB)
+	emit("compare.sameParent.position", oracleSign(CompareTypes(comparisonSiblingTypeA, comparisonSiblingTypeB)))
+	emit("compare.sameParent.positionReverse", oracleSign(CompareTypes(comparisonSiblingTypeB, comparisonSiblingTypeA)))
+
+	c.fileIndexMap[comparisonFileA.AsSourceFile()] = 0
+	c.fileIndexMap[comparisonFileB.AsSourceFile()] = 1
+	deferredNodeA := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("Deferred"), nil)
+	deferredNodeA.Parent = comparisonFileA
+	deferredNodeA.Loc = core.NewTextRange(20, 29)
+	deferredNodeB := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("Deferred"), nil)
+	deferredNodeB.Parent = comparisonFileB
+	deferredNodeB.Loc = core.NewTextRange(10, 19)
+	deferredTargetSymbol := c.newSymbol(ast.SymbolFlagsInterface, "DeferredTarget")
+	deferredTarget := c.newObjectType(ObjectFlagsInterface, deferredTargetSymbol)
+	deferredReferenceA := c.newObjectType(ObjectFlagsReference, deferredTargetSymbol)
+	deferredReferenceDataA := deferredReferenceA.AsTypeReference()
+	deferredReferenceDataA.target = deferredTarget
+	deferredReferenceDataA.node = deferredNodeA
+	deferredReferenceB := c.newObjectType(ObjectFlagsReference, deferredTargetSymbol)
+	deferredReferenceDataB := deferredReferenceB.AsTypeReference()
+	deferredReferenceDataB.target = deferredTarget
+	deferredReferenceDataB.node = deferredNodeB
+	emit("compare.deferred.nodeForward", oracleSign(CompareTypes(deferredReferenceA, deferredReferenceB)))
+	emit("compare.deferred.nodeReverse", oracleSign(CompareTypes(deferredReferenceB, deferredReferenceA)))
+
+	deferredMappedA := c.newObjectType(ObjectFlagsReference, deferredTargetSymbol)
+	deferredMappedDataA := deferredMappedA.AsTypeReference()
+	deferredMappedDataA.target = deferredTarget
+	deferredMappedDataA.node = deferredNodeA
+	deferredMappedA.AsObjectType().mapper = newSimpleTypeMapper(c.stringType, c.numberType)
+	deferredMappedB := c.newObjectType(ObjectFlagsReference, deferredTargetSymbol)
+	deferredMappedDataB := deferredMappedB.AsTypeReference()
+	deferredMappedDataB.target = deferredTarget
+	deferredMappedDataB.node = deferredNodeA
+	deferredMappedB.AsObjectType().mapper = newSimpleTypeMapper(c.stringType, c.stringType)
+	deferredUnmapped := c.newObjectType(ObjectFlagsReference, deferredTargetSymbol)
+	deferredUnmappedData := deferredUnmapped.AsTypeReference()
+	deferredUnmappedData.target = deferredTarget
+	deferredUnmappedData.node = deferredNodeA
+	emit("compare.deferred.mapperForward", oracleSign(CompareTypes(deferredMappedA, deferredMappedB)))
+	emit("compare.deferred.mapperReverse", oracleSign(CompareTypes(deferredMappedB, deferredMappedA)))
+	emit("compare.deferred.mapperNilForward", oracleSign(CompareTypes(deferredUnmapped, deferredMappedA)))
+	emit("compare.deferred.mapperNilReverse", oracleSign(CompareTypes(deferredMappedA, deferredUnmapped)))
+
+	conditionalCompareCheck := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("T"), nil)
+	conditionalCompareExtends := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("U"), nil)
+	conditionalCompareTrue := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("X"), nil)
+	conditionalCompareFalse := comparisonFactory.NewTypeReferenceNode(comparisonFactory.NewIdentifier("Y"), nil)
+	conditionalCompareNodeA := comparisonFactory.NewConditionalTypeNode(
+		conditionalCompareCheck,
+		conditionalCompareExtends,
+		conditionalCompareTrue,
+		conditionalCompareFalse,
+	).AsConditionalTypeNode()
+	conditionalCompareNodeA.Parent = comparisonFileA
+	conditionalCompareNodeA.Loc = core.NewTextRange(30, 40)
+	conditionalCompareNodeB := comparisonFactory.NewConditionalTypeNode(
+		conditionalCompareCheck,
+		conditionalCompareExtends,
+		conditionalCompareTrue,
+		conditionalCompareFalse,
+	).AsConditionalTypeNode()
+	conditionalCompareNodeB.Parent = comparisonFileB
+	conditionalCompareNodeB.Loc = core.NewTextRange(2, 12)
+	conditionalCompareRootA := &ConditionalRoot{
+		node:        conditionalCompareNodeA,
+		checkType:   c.stringType,
+		extendsType: c.numberType,
+	}
+	conditionalCompareRootB := &ConditionalRoot{
+		node:        conditionalCompareNodeB,
+		checkType:   c.stringType,
+		extendsType: c.numberType,
+	}
+	conditionalCompareA := c.newConditionalType(conditionalCompareRootA, nil, nil)
+	conditionalCompareB := c.newConditionalType(conditionalCompareRootB, nil, nil)
+	emit("compare.conditional.rootForward", oracleSign(CompareTypes(conditionalCompareA, conditionalCompareB)))
+	emit("compare.conditional.rootReverse", oracleSign(CompareTypes(conditionalCompareB, conditionalCompareA)))
+	conditionalMappedA := c.newConditionalType(
+		conditionalCompareRootA,
+		newSimpleTypeMapper(c.stringType, c.numberType),
+		nil,
+	)
+	conditionalMappedB := c.newConditionalType(
+		conditionalCompareRootA,
+		newSimpleTypeMapper(c.stringType, c.stringType),
+		nil,
+	)
+	emit("compare.conditional.mapperForward", oracleSign(CompareTypes(conditionalMappedA, conditionalMappedB)))
+	emit("compare.conditional.mapperReverse", oracleSign(CompareTypes(conditionalMappedB, conditionalMappedA)))
+
+	expressionDeclaration := comparisonFactory.NewIdentifier("expressionDeclaration")
+	expressionDeclaration.Parent = comparisonFileA
+	expressionDeclaration.Loc = core.NewTextRange(60, 69)
+	expressionNodeA := comparisonFactory.NewIdentifier("expressionA")
+	expressionNodeA.Parent = comparisonFileA
+	expressionNodeA.Loc = core.NewTextRange(70, 75)
+	expressionNodeB := comparisonFactory.NewIdentifier("expressionB")
+	expressionNodeB.Parent = comparisonFileB
+	expressionNodeB.Loc = core.NewTextRange(2, 7)
+	expressionSymbolA := c.newSymbol(ast.SymbolFlagsTypeLiteral, "ExpressionA")
+	expressionSymbolA.SetDeclarations([]*ast.Node{expressionDeclaration})
+	expressionSymbolB := c.newSymbol(ast.SymbolFlagsTypeLiteral, "ExpressionB")
+	expressionSymbolB.SetDeclarations([]*ast.Node{expressionDeclaration})
+	expressionTypeA := c.newObjectType(ObjectFlagsInstantiationExpressionType, expressionSymbolA)
+	expressionTypeA.AsInstantiationExpressionType().node = expressionNodeA
+	expressionTypeB := c.newObjectType(ObjectFlagsInstantiationExpressionType, expressionSymbolB)
+	expressionTypeB.AsInstantiationExpressionType().node = expressionNodeB
+	emit("compare.instantiationExpression.nodeForward", oracleSign(CompareTypes(expressionTypeA, expressionTypeB)))
+	emit("compare.instantiationExpression.nodeReverse", oracleSign(CompareTypes(expressionTypeB, expressionTypeA)))
+
+	reverseMappedA := c.newObjectType(ObjectFlagsReverseMapped, nil)
+	reverseMappedDataA := reverseMappedA.AsReverseMappedType()
+	reverseMappedDataA.source = c.stringType
+	reverseMappedDataA.mappedType = c.numberType
+	reverseMappedDataA.constraintType = c.stringType
+	reverseMappedB := c.newObjectType(ObjectFlagsReverseMapped, nil)
+	reverseMappedDataB := reverseMappedB.AsReverseMappedType()
+	reverseMappedDataB.source = c.stringType
+	reverseMappedDataB.mappedType = c.stringType
+	reverseMappedDataB.constraintType = c.numberType
+	emit("compare.reverseMapped.forward", oracleSign(CompareTypes(reverseMappedA, reverseMappedB)))
+	emit("compare.reverseMapped.reverse", oracleSign(CompareTypes(reverseMappedB, reverseMappedA)))
+
+	mappedCompareA := c.newObjectType(ObjectFlagsMapped, nil)
+	mappedCompareA.AsObjectType().mapper = newCompositeTypeMapper(c, nil, newSimpleTypeMapper(c.stringType, c.numberType))
+	mappedCompareB := c.newObjectType(ObjectFlagsMapped, nil)
+	mappedCompareB.AsObjectType().mapper = newCompositeTypeMapper(c, nil, newSimpleTypeMapper(c.stringType, c.stringType))
+	emit("compare.mapped.effectiveMapperForward", oracleSign(CompareTypes(mappedCompareA, mappedCompareB)))
+	emit("compare.mapped.effectiveMapperReverse", oracleSign(CompareTypes(mappedCompareB, mappedCompareA)))
 
 	loose := &Checker{strictNullChecks: false, exactOptionalPropertyTypes: false}
 	initializePrimitiveOracle(loose)
@@ -1401,6 +1572,7 @@ func runIntersectionTypeOracle() []string {
 
 	c := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
 	initializePrimitiveOracle(c)
+	c.compareSymbols = c.compareSymbolsWorker
 	c.subtypeRelation = &Relation{}
 	c.strictSubtypeRelation = &Relation{}
 	c.assignableRelation = &Relation{}
@@ -1599,6 +1771,11 @@ func runIntersectionTypeOracle() []string {
 	emptyObjectConstrainedParameter := c.newTypeParameter(ast.NewSymbol())
 	emptyObjectConstrainedParameter.AsTypeParameter().constraint = emptyObjectForIntersection
 	emit("inter.typeVar.emptyObjectConstraint", c.getIntersectionType([]*Type{emptyObjectConstrainedParameter, emptyObjectForIntersection}) == emptyObjectConstrainedParameter)
+
+	anonymous1 := c.newObjectType(ObjectFlagsAnonymous, nil)
+	anonymous2 := c.newObjectType(ObjectFlagsAnonymous, nil)
+	emit("compare.anonymousObject.forward", oracleSign(CompareTypes(anonymous1, anonymous2)))
+	emit("compare.anonymousObject.reverse", oracleSign(CompareTypes(anonymous2, anonymous1)))
 
 	return lines
 }

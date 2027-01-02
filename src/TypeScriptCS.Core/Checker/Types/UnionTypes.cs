@@ -4,7 +4,8 @@
 // Apache-2.0 modifications: ported the primitive and literal union pipeline.
 // Cache keys reuse the shared Checker.Links CacheHashKey storage and hash the
 // upstream serialized byte stream with deterministic 128-bit FNV-1a until the
-// external xxh3 digest is available. Unported object/template/subtype branches fail explicitly.
+// external xxh3 digest is available. Type ordering follows upstream CompareTypes;
+// unported template-reduction and subtype-reduction branches fail explicitly.
 
 using System;
 using System.Buffers.Binary;
@@ -815,19 +816,52 @@ internal partial class Checker
         }
         else if ((t1.Flags() & TypeFlags.Object) != 0)
         {
-            if ((t1.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0 ||
+            // Order instantiation expression types without relying on lazy symbol IDs.
+            // Order other unnamed or identically named object types by symbol.
+            if ((t1.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0 &&
                 (t2.ObjectFlags() & ObjectFlags.InstantiationExpressionType) != 0)
             {
-                throw new InvalidOperationException(
-                    "Ordering instantiation-expression types requires node comparison support.");
-            }
+                Node? declaration1 = null;
+                Node? declaration2 = null;
+                Node[]? declarations1 = t1.SymbolValue?.Declarations();
+                Node[]? declarations2 = t2.SymbolValue?.Declarations();
+                if (declarations1 is { Length: > 0 })
+                {
+                    declaration1 = declarations1[0];
+                }
 
-            int symbolComparison = CompareSymbols(t1.SymbolValue, t2.SymbolValue);
-            if (symbolComparison != 0)
+                if (declarations2 is { Length: > 0 })
+                {
+                    declaration2 = declarations2[0];
+                }
+
+                // A single instantiation expression can produce multiple types for union constituents,
+                // so compare their source declarations before comparing the shared expression node.
+                int comparison = CompareNodes(declaration1, declaration2);
+                if (comparison != 0)
+                {
+                    return comparison;
+                }
+
+                comparison = CompareNodes(
+                    t1.AsInstantiationExpressionType().Node,
+                    t2.AsInstantiationExpressionType().Node);
+                if (comparison != 0)
+                {
+                    return comparison;
+                }
+            }
+            else
             {
-                return symbolComparison;
+                int symbolComparison = CompareSymbols(t1.SymbolValue, t2.SymbolValue);
+                if (symbolComparison != 0)
+                {
+                    return symbolComparison;
+                }
             }
 
+            // When object types have the same or no symbol, order by kind.
+            // Type references are ordered before other kinds.
             bool reference1 = (t1.ObjectFlags() & ObjectFlags.Reference) != 0;
             bool reference2 = (t2.ObjectFlags() & ObjectFlags.Reference) != 0;
             if (reference1 && reference2)
@@ -858,20 +892,20 @@ internal partial class Checker
                 }
                 else
                 {
-                    // Deferred references to the same target are ordered by source location first.
-                    int nodeComparison = CompareNodes(r1.Node, r2.Node);
-                    if (nodeComparison != 0)
+                    // Deferred type references with the same target are ordered by the source
+                    // location of the reference, then by their associated type mappers.
+                    int comparison = CompareNodes(r1.Node, r2.Node);
+                    if (comparison != 0)
                     {
-                        return nodeComparison;
+                        return comparison;
                     }
 
-                    // Instantiations of the same deferred reference are then ordered by mapper.
-                    int mapperComparison = CompareTypeMappers(
-                        r1.Mapper,
-                        r2.Mapper);
-                    if (mapperComparison != 0)
+                    comparison = CompareTypeMappers(
+                        t1.AsObjectType()!.Mapper,
+                        t2.AsObjectType()!.Mapper);
+                    if (comparison != 0)
                     {
-                        return mapperComparison;
+                        return comparison;
                     }
                 }
             }
@@ -885,8 +919,59 @@ internal partial class Checker
             }
             else
             {
-                throw new InvalidOperationException(
-                    "Ordering anonymous object types requires symbol and mapper comparison support.");
+                // Order unnamed non-reference object types by kind and instantiation data.
+                int comparison = (int)(t1.ObjectFlags() & ObjectFlags.ObjectTypeKindMask) -
+                    (int)(t2.ObjectFlags() & ObjectFlags.ObjectTypeKindMask);
+                if (comparison != 0)
+                {
+                    return comparison;
+                }
+
+                if ((t1.ObjectFlags() & ObjectFlags.ReverseMapped) != 0)
+                {
+                    ReverseMappedType r1 = t1.AsReverseMappedType();
+                    ReverseMappedType r2 = t2.AsReverseMappedType();
+                    comparison = CompareTypes(r1.Source, r2.Source);
+                    if (comparison != 0)
+                    {
+                        return comparison;
+                    }
+
+                    comparison = CompareTypes(r1.MappedType, r2.MappedType);
+                    if (comparison != 0)
+                    {
+                        return comparison;
+                    }
+
+                    comparison = CompareTypes(r1.ConstraintType, r2.ConstraintType);
+                    if (comparison != 0)
+                    {
+                        return comparison;
+                    }
+                }
+
+                TypeMapper? m1 = t1.AsObjectType()!.Mapper;
+                TypeMapper? m2 = t2.AsObjectType()!.Mapper;
+                if ((t1.ObjectFlags() & ObjectFlags.Mapped) != 0)
+                {
+                    // instantiateAnonymousType prepends a fresh type parameter mapping.
+                    // Compare the effective instantiation, not the identity of that fresh parameter.
+                    if (m1 is not null)
+                    {
+                        m1 = ((CompositeTypeMapper)m1).M2;
+                    }
+
+                    if (m2 is not null)
+                    {
+                        m2 = ((CompositeTypeMapper)m2).M2;
+                    }
+                }
+
+                comparison = CompareTypeMappers(m1, m2);
+                if (comparison != 0)
+                {
+                    return comparison;
+                }
             }
         }
         else if ((t1.Flags() & TypeFlags.Union) != 0)
@@ -1011,8 +1096,21 @@ internal partial class Checker
         }
         else if ((t1.Flags() & TypeFlags.Conditional) != 0)
         {
-            throw new InvalidOperationException(
-                "Ordering conditional types requires node and mapper comparison support.");
+            ConditionalType conditional1 = t1.AsConditionalType();
+            ConditionalType conditional2 = t2.AsConditionalType();
+            int comparison = CompareNodes(
+                conditional1.Root()!.Node(),
+                conditional2.Root()!.Node());
+            if (comparison != 0)
+            {
+                return comparison;
+            }
+
+            comparison = CompareTypeMappers(conditional1.Mapper, conditional2.Mapper);
+            if (comparison != 0)
+            {
+                return comparison;
+            }
         }
         else if ((t1.Flags() & TypeFlags.Substitution) != 0)
         {
@@ -1196,9 +1294,11 @@ internal partial class Checker
             int fileIndex2 = file2 is not null && FileIndexMap.TryGetValue(file2, out int index2)
                 ? index2
                 : 0;
+            // Order by index of file in the containing program.
             return fileIndex1 - fileIndex2;
         }
 
+        // In the same file, order by source position.
         return n1.Pos() - n2.Pos();
     }
 
@@ -1232,52 +1332,34 @@ internal partial class Checker
             {
                 SimpleTypeMapper simple1 = (SimpleTypeMapper)m1;
                 SimpleTypeMapper simple2 = (SimpleTypeMapper)m2;
-                int sourceComparison = CompareTypes(simple1.Source, simple2.Source);
-                if (sourceComparison != 0)
-                {
-                    return sourceComparison;
-                }
-
-                return CompareTypes(simple1.Target, simple2.Target);
+                int comparison = CompareTypes(simple1.Source, simple2.Source);
+                return comparison != 0 ? comparison : CompareTypes(simple1.Target, simple2.Target);
             }
             case TypeMapperKind.Array:
             {
                 ArrayTypeMapper array1 = (ArrayTypeMapper)m1;
                 ArrayTypeMapper array2 = (ArrayTypeMapper)m2;
-                int sourcesComparison = CompareTypeLists(array1.Sources, array2.Sources);
-                if (sourcesComparison != 0)
-                {
-                    return sourcesComparison;
-                }
-
-                return CompareTypeLists(array1.Targets, array2.Targets);
+                int comparison = CompareTypeLists(array1.Sources, array2.Sources);
+                return comparison != 0 ? comparison : CompareTypeLists(array1.Targets, array2.Targets);
             }
             case TypeMapperKind.Merged:
             {
                 MergedTypeMapper merged1 = (MergedTypeMapper)m1;
                 MergedTypeMapper merged2 = (MergedTypeMapper)m2;
-                int firstComparison = CompareTypeMappers(merged1.M1, merged2.M1);
-                if (firstComparison != 0)
-                {
-                    return firstComparison;
-                }
-
-                return CompareTypeMappers(merged1.M2, merged2.M2);
+                int comparison = CompareTypeMappers(merged1.M1, merged2.M1);
+                return comparison != 0 ? comparison : CompareTypeMappers(merged1.M2, merged2.M2);
             }
+            default:
+                return 0;
         }
-
-        return 0;
     }
 
-    // Only simple, array, and merged mappers have structural ordering; other kinds compare equal.
-    private static TypeMapperKind ComparableMapperKind(TypeMapperKind kind)
-    {
-        return kind switch
-        {
-            TypeMapperKind.Simple or TypeMapperKind.Array or TypeMapperKind.Merged => kind,
-            _ => TypeMapperKind.Unknown,
-        };
-    }
+    // Only simple, array, and merged mappers have a structural ordering; all other
+    // kinds compare as equal.
+    private static TypeMapperKind ComparableMapperKind(TypeMapperKind kind) =>
+        kind is TypeMapperKind.Simple or TypeMapperKind.Array or TypeMapperKind.Merged
+            ? kind
+            : TypeMapperKind.Unknown;
 
     private int CompareTypeLists(Type[]? s1, Type[]? s2)
     {
