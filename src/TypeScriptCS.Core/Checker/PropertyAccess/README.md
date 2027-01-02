@@ -1,0 +1,52 @@
+# Checker/PropertyAccess
+
+Apache-2.0 modifications: this directory ports the property-access and basic
+element-access paths from `.reference/TypeScript/tsc/internal/checker/checker.go`
+`utilities.go`, and `core/core.go`. It reuses the shared Checker object-type
+member queries, name resolution, symbol-to-type links, relations, flow graph,
+type display, and diagnostic collection rather than introducing alternate type
+or symbol models.
+
+The slice provides these entry points for the later expression-dispatch wiring:
+
+- `CheckPropertyAccessExpression`, `CheckPropertyAccessChain`, and
+  `CheckPropertyAccessExpressionOrQualifiedName`
+- `CheckNonNullExpression`, `CheckNonNullAccessType`, `GetOptionalExpressionType`, and
+  `PropagateOptionalTypeMarker`
+- `CheckIndexedAccess`, `CheckElementAccessChain`, and
+  `CheckElementAccessExpression`
+- `GetIndexedAccessType` and `GetIndexedAccessTypeEx`, which delegate to the
+  shared `Checker/ArrayLiterals` `GetIndexedAccessTypeOrUndefined`
+
+The supported property path resolves existing and missing named interface and
+resolved object members, optional properties, readonly writes, index-signature
+fallback, `noUncheckedIndexedAccess`, `noPropertyAccessFromIndexSignature`,
+deferred TS2339 reporting with deduplication and Go-order spelling suggestions,
+and strict-null and optional-chain type propagation. The basic element path
+resolves literal string and number keys (reusing `Checker/ObjectLiterals`'
+`GetPropertyNameFromType`), named members, string/number index
+signatures, readonly index writes, boolean/invalid keys, missing-property
+TS2339/TS7053 chains, and optional-chain propagation.
+
+`Checker.AccessNullability.cs` supplies the object nullability facts and
+non-null union filtering needed by this slice while the shared primitive-facts
+module still rejects object types. `Checker.AccessTypeDisplay.cs` preserves
+named interface display in diagnostic arguments while the shared TypeDisplay
+slice still rejects structural class/interface serialization. Both adapters
+delegate to the shared type system and retain Go order and identity rules.
+
+Identifier expression checking is reused from `Checker/Expressions`
+(`CheckIdentifier`), and property flow container resolution reuses the shared
+`GetControlFlowContainer` implementation in that same slice. The full entry
+points `CheckPropertyAccessExpression` and `CheckIndexedAccess` therefore run
+over parsed identifiers through the shared expression path. Callers that
+already computed a receiver type may still use
+`CheckPropertyAccessExpressionOrQualifiedName`, `CheckElementAccessExpression`,
+`CheckNonNullAccessType`, and the type-level optional-chain helpers directly.
+
+Private identifiers, class accessibility analysis, deprecated-member
+suggestions, alias-accessibility tracking, Promise unwrapping diagnostics, DOM
+empty-element suggestions, tuple/generic/mapped deferred indexed-access types,
+JS literal property paths, generic fact filtering, base-class property flow,
+and TypeLiteral annotations in the shared TypeNodes slice fail explicitly with
+`NotSupportedException` instead of returning fabricated results.

@@ -1,0 +1,31 @@
+{
+  "assemblyName": "CheckPropsCheckArrayVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/diagnostic.go",
+    "ast/nodeflags.go",
+    "ast/parseoptions.go",
+    "ast/symbol.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "checker/checker.go",
+    "checker/grammarchecks.go",
+    "checker/inference.go",
+    "checker/relater.go",
+    "checker/types.go",
+    "checker/utilities.go",
+    "evaluator/evaluator.go",
+    "jsnum/jsnum.go",
+    "jsnum/pseudobigint.go",
+    "jsnum/string.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

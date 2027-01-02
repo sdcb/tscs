@@ -1,0 +1,20 @@
+# CheckPropsCheckArrayVerifier
+
+Apache-2.0 modifications: this verifier checks the single shared
+`GetIndexedAccessTypeOrUndefined` implementation used by both
+`Checker/ArrayLiterals` and `Checker/PropertyAccess`.
+
+It parses and binds real tuple, union-index, optional-chain, and interface
+index-signature sources, runs both `CheckIndexedAccess` and the no-access-node
+indexed-query entry against the pinned Go checker, and compares type flags,
+display text, diagnostics, message chains, related information, and UTF-8 byte
+ranges. Go runs through a temporary overlay of the read-only upstream tree.
+
+Run from the repository root:
+
+```powershell
+pwsh eng/verify/run.ps1 -Name checkprops/checkarray -Upstream .reference/TypeScript/tsc/internal
+```
+
+The project references the real Core project and uses the unique assembly name
+`CheckPropsCheckArrayVerifier`.

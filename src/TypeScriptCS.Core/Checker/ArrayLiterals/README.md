@@ -33,12 +33,18 @@ omitted expressions, and const assertions. Const-context propagation walks the
 same parent chain as Go, including spreads, parentheses, property assignments,
 and object literals inside arrays.
 
+`GetIndexedAccessTypeOrUndefined` is the single shared Go-faithful indexed-access
+query for both array-literal spread typing and `Checker/PropertyAccess` element
+access. It preserves string-index optimization, nullable-read flags, deferred
+generic rejection, union index distribution, tuple numeric handling, property
+and index-signature selection, and access-side diagnostics.
+
 The following neighboring checker slices are not duplicated here and fail with
 an explicit `NotSupportedException` when a tested path reaches them: async/general
 iteration protocol resolution, inference
 contexts for intra-expression inference sites, mapped-type instantiation, and
-the full structured indexed-access diagnostic path. Array-literal checking is
-exposed through `Checker.CheckArrayLiteral` and connected to normal expression
+generic deferred indexed-access construction. Array-literal checking
+is exposed through `Checker.CheckArrayLiteral` and connected to normal expression
 dispatch by `Checker/Expressions/LiteralExpressions.cs`.
 
 Run the independent differential verifier with:

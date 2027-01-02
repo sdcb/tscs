@@ -4,3 +4,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("CheckArrayVerifier")]
+[assembly: InternalsVisibleTo("CheckPropsCheckArrayVerifier")]

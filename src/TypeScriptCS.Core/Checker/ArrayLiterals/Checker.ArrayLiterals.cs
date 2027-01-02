@@ -10,13 +10,15 @@
 // internal/checker/utilities.go (isTypeAssertion).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports array literal checking, spread and tuple inference,
-// array-literal type caching, and focused indexed access/context helpers to
-// TypeScriptCS. Elements and spreads use normal CheckExpressionEx dispatch rather than
-// a local recursive array/assertion dispatcher, and reuse the shared contextual-type
-// stack, mutable-location checker, array constructors, and ObjectLiterals helpers.
+// const-assertion context propagation, array-literal type caching, and focused indexed
+// access/context helpers to TypeScriptCS. Owns the single shared
+// getIndexedAccessTypeOrUndefined implementation reused by ElementAccess, and reuses
+// the shared contextual-type stack, mutable-location checker, array constructors,
+// and ObjectLiterals helpers. Elements and spreads use normal CheckExpressionEx
+// dispatch rather than a local recursive array/assertion dispatcher.
 // Global Array and ReadonlyArray targets are resolved from real bound library
 // declarations; unsupported iterable, mapped-type, inference-context, and
-// structured indexed-access paths fail explicitly.
+// generic deferred indexed-access paths fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -870,8 +872,9 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Ports upstream <c>getIndexedAccessTypeOrUndefined</c> for arrays, tuples, unions,
-    /// and concrete string/number literal properties used by array literal spread typing.
+    /// Ports the shared upstream <c>getIndexedAccessTypeOrUndefined</c> path used by
+    /// array literal spread typing and element access checking. Preserves Go ordering,
+    /// access flags, alias propagation, deferred-generic rejection, and diagnostics.
     /// </summary>
     internal Type? GetIndexedAccessTypeOrUndefined(
         Type objectType,
@@ -886,108 +889,93 @@ internal partial class Checker
         }
 
         objectType = GetReducedType(objectType);
+        if (IsStringIndexSignatureOnlyType(objectType) &&
+            (indexType.Flags() & TypeFlags.Nullable) == 0 &&
+            IsTypeAssignableToKind(indexType, TypeFlags.String | TypeFlags.Number))
+        {
+            indexType = RequireInitializedType(StringType, nameof(StringType));
+        }
+
         if (CompilerOptions?.NoUncheckedIndexedAccess == Tristate.TSTrue &&
             (accessFlags & AccessFlags.ExpressionPosition) != 0)
         {
             accessFlags |= AccessFlags.IncludeUndefined;
         }
 
-        if ((objectType.Flags() & TypeFlags.AnyOrUnknown) != 0)
+        if (ShouldDeferIndexedAccessType(objectType, indexType, accessNode))
         {
-            if ((objectType.Flags() & TypeFlags.Union) != 0)
+            if ((objectType.Flags() & TypeFlags.AnyOrUnknown) != 0)
             {
-                return MapTypeEx(
-                    objectType,
-                    current => GetIndexedAccessTypeOrUndefined(
-                        current,
-                        indexType,
-                        accessFlags,
-                        accessNode,
-                        alias),
-                    noReductions: false);
+                return objectType;
             }
 
-            return objectType;
+            throw UnsupportedElementAccessFeature("deferred indexed-access type construction");
         }
 
-        if ((objectType.Flags() & TypeFlags.Union) != 0)
-        {
-            return MapTypeEx(
-                objectType,
-                current => GetIndexedAccessTypeOrUndefined(
-                    current,
-                    indexType,
-                    accessFlags,
-                    accessNode,
-                    alias),
-                noReductions: false);
-        }
-
-        if (IsArrayType(objectType) || IsTupleType(objectType))
+        if (accessNode is null && (IsArrayType(objectType) || IsTupleType(objectType)))
         {
             return GetArrayLiteralElementTypeForIndex(objectType, indexType, accessFlags, accessNode);
         }
 
-        if ((indexType.Flags() & (TypeFlags.Instantiable | TypeFlags.Index)) != 0)
+        if (IsTupleType(objectType))
         {
-            throw new NotSupportedException(
-                "Generic indexed-access type construction requires Checker/IndexedAccess.");
+            Type? tupleResult = GetArrayLiteralElementTypeForIndex(objectType, indexType, accessFlags, accessNode);
+            if (tupleResult is not null)
+            {
+                return tupleResult;
+            }
         }
 
-        if ((indexType.Flags() & TypeFlags.Union) != 0)
+        Type apparentObjectType = GetReducedApparentType(objectType);
+        if ((indexType.Flags() & TypeFlags.Union) != 0 &&
+            (indexType.Flags() & TypeFlags.Boolean) == 0)
         {
-            var propertyTypes = new List<Type>();
-            Type[] indexTypes = indexType.Types() ?? [];
-            for (int index = 0; index < indexTypes.Length; index++)
+            var propTypes = new List<Type>();
+            bool wasMissingProp = false;
+            Type[] constituents = indexType.Types() ?? [];
+            for (int index = 0; index < constituents.Length; index++)
             {
-                Type? propertyType = GetIndexedAccessTypeOrUndefined(
+                Type? propType = GetPropertyTypeForIndexType(
                     objectType,
-                    indexTypes[index],
-                    accessFlags,
+                    apparentObjectType,
+                    constituents[index],
+                    indexType,
                     accessNode,
-                    alias);
-                if (propertyType is null)
+                    accessFlags | (wasMissingProp ? AccessFlags.SuppressNoImplicitAnyError : AccessFlags.None));
+                if (propType is not null)
+                {
+                    propTypes.Add(propType);
+                }
+                else if (accessNode is null)
                 {
                     return null;
                 }
-
-                propertyTypes.Add(propertyType);
+                else
+                {
+                    wasMissingProp = true;
+                }
             }
 
-            return GetUnionTypeEx(
-                propertyTypes.ToArray(),
-                UnionReduction.Literal,
-                alias,
-                origin: null);
-        }
-
-        string? propertyName = GetArrayLiteralIndexPropertyName(indexType);
-        if (propertyName is not null)
-        {
-            Symbol? property = GetPropertyOfType(objectType, propertyName);
-            if (property is not null)
+            if (wasMissingProp)
             {
-                Type propertyType = GetTypeOfSymbol(property);
-                return IncludeUndefinedInIndexedAccess(propertyType, accessFlags);
+                return null;
             }
-        }
 
-        if ((indexType.Flags() & TypeFlags.Nullable) == 0 &&
-            IsTypeAssignableToKind(
-                indexType,
-                TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.ESSymbolLike))
-        {
-            IndexInfo? indexInfo = GetApplicableIndexInfo(objectType, indexType);
-            indexInfo ??= GetIndexInfoOfType(
-                objectType,
-                RequireInitializedType(StringType, nameof(StringType)));
-            if (indexInfo is not null)
+            if ((accessFlags & AccessFlags.Writing) != 0)
             {
-                return IncludeUndefinedInIndexedAccess(indexInfo.ValueTypeData!, accessFlags);
+                return GetIntersectionTypeEx(propTypes.ToArray(), IntersectionFlags.None, alias);
             }
+
+            return GetUnionTypeEx(propTypes.ToArray(), UnionReduction.Literal, alias, origin: null);
         }
 
-        return null;
+        return GetPropertyTypeForIndexType(
+            objectType,
+            apparentObjectType,
+            indexType,
+            indexType,
+            accessNode,
+            accessFlags | AccessFlags.CacheSymbol | AccessFlags.ReportDeprecated);
     }
 
     private Type? GetArrayLiteralElementTypeForIndex(
@@ -1021,6 +1009,7 @@ internal partial class Checker
 
         if (IsTupleType(objectType))
         {
+            TupleType tuple = objectType.TargetTupleType()!;
             if (TryGetArrayLiteralIndexValue(indexType, out JsNumber? numericIndex))
             {
                 if (numericIndex is null)
@@ -1033,7 +1022,44 @@ internal partial class Checker
                 Type[] typeArguments = GetTypeArguments(objectType) ?? [];
                 if (value == tupleIndex && tupleIndex >= 0 && tupleIndex < typeArguments.Length)
                 {
-                    return IncludeUndefinedInIndexedAccess(typeArguments[tupleIndex], accessFlags);
+                    if (accessNode is not null &&
+                        tuple.Readonly &&
+                        (AstHelpers.IsAssignmentTarget(accessNode) || IsDeleteTarget(accessNode)))
+                    {
+                        Node argument = NodeCasts.AsElementAccessExpression(accessNode).ArgumentExpression
+                            ?? throw new InvalidOperationException("Element access expression has no argument.");
+                        _ = Error(
+                            argument,
+                            DiagnosticMessages.CannotAssignTo0BecauseItIsAReadOnlyProperty,
+                            GetArrayLiteralIndexPropertyName(indexType) ?? numericIndex.ToString());
+                        return ErrorType!;
+                    }
+
+                    return typeArguments[tupleIndex];
+                }
+
+                bool isFixedTuple = (tuple.CombinedFlags & ElementFlags.Variable) == 0;
+                if (value < 0)
+                {
+                    if (accessNode is not null && isFixedTuple && (accessFlags & AccessFlags.AllowMissing) == 0)
+                    {
+                        Node indexNode = GetIndexNodeForAccessExpression(accessNode);
+                        _ = Error(indexNode, DiagnosticMessages.ATupleTypeCannotBeIndexedWithANegativeValue);
+                        return UndefinedType;
+                    }
+
+                    return null;
+                }
+
+                if (accessNode is not null && isFixedTuple && (accessFlags & AccessFlags.AllowMissing) == 0)
+                {
+                    Node indexNode = GetIndexNodeForAccessExpression(accessNode);
+                    _ = Error(
+                        indexNode,
+                        DiagnosticMessages.TupleType0OfLength1HasNoElementAtIndex2,
+                        TypeToStringForAccess(objectType),
+                        GetTypeReferenceArity(objectType),
+                        GetArrayLiteralIndexPropertyName(indexType) ?? numericIndex.ToString());
                 }
 
                 if (value == tupleIndex && tupleIndex >= 0)
@@ -1044,18 +1070,37 @@ internal partial class Checker
                         (accessFlags & AccessFlags.IncludeUndefined) != 0
                             ? RequireInitializedType(MissingType, nameof(MissingType))
                             : null);
-                    return restType is null
-                        ? null
-                        : IncludeUndefinedInIndexedAccess(restType, accessFlags);
+                    return restType;
                 }
 
                 return null;
+            }
+
+            string? indexPropertyName = GetArrayLiteralIndexPropertyName(indexType);
+            if (indexPropertyName == "length")
+            {
+                Symbol? lengthSymbol = tuple.DeclaredMembers?.Get("length");
+                if (lengthSymbol is not null)
+                {
+                    return GetTypeOfSymbol(lengthSymbol);
+                }
             }
 
             if (ReferenceEquals(indexType, NumberType) ||
                 ((indexType.Flags() & TypeFlags.NumberLike) != 0 &&
                  (indexType.Flags() & TypeFlags.NumberLiteral) == 0))
             {
+                if (accessNode is not null &&
+                    tuple.Readonly &&
+                    (AstHelpers.IsAssignmentTarget(accessNode) || IsDeleteTarget(accessNode)))
+                {
+                    _ = Error(
+                        accessNode,
+                        DiagnosticMessages.IndexSignatureInType0OnlyPermitsReading,
+                        TypeToStringForAccess(objectType));
+                    return ErrorType!;
+                }
+
                 Type? elementType = GetElementTypeOfSliceOfTupleType(
                     objectType,
                     index: 0,
@@ -1066,6 +1111,7 @@ internal partial class Checker
                     ? null
                     : IncludeUndefinedInIndexedAccess(elementType, accessFlags);
             }
+
         }
         else if (IsArrayType(objectType))
         {
@@ -1091,6 +1137,11 @@ internal partial class Checker
             {
                 return IncludeUndefinedInIndexedAccess(GetTypeOfSymbol(property), accessFlags);
             }
+        }
+
+        if (IsTupleType(objectType))
+        {
+            return null;
         }
 
         IndexInfo? indexInfo = GetApplicableIndexInfo(objectType, indexType);
