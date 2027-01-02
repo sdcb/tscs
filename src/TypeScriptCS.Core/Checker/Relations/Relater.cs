@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using AstApi = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
 
@@ -87,6 +88,9 @@ internal sealed partial class Relater
             return Ternary.True;
         }
 
+        Checker.PrepareStructuredTypeForRelation(source);
+        Checker.PrepareStructuredTypeForRelation(target);
+
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
             if (source.Flags() != target.Flags())
@@ -107,10 +111,11 @@ internal sealed partial class Relater
                 recursionFlags);
         }
 
-        // Comparing a type parameter to its exact constraint requires constraints.
-        if ((source.Flags() & TypeFlags.TypeParameter) != 0)
+        // Fast-path comparing a type parameter to exactly its constraint.
+        if ((source.Flags() & TypeFlags.TypeParameter) != 0 &&
+            ReferenceEquals(Checker.GetConstraintOfTypeForRelation(source), target))
         {
-            throw Unsupported(source, target, "type parameter constraint shortcut");
+            return Ternary.True;
         }
 
         // Relate a definitely non-nullable type directly to a union's sole non-nullable candidate.
@@ -648,7 +653,7 @@ internal sealed partial class Relater
         MaybeKeys.RemoveRange(maybeStart, MaybeKeys.Count - maybeStart);
     }
 
-    /// <summary>Adds the supported primitive intersection post-checks around the worker.</summary>
+    /// <summary>Adds the upstream intersection post-checks around the structured worker.</summary>
     private Ternary StructuredTypeRelatedTo(
         Type source,
         Type target,
@@ -658,54 +663,129 @@ internal sealed partial class Relater
         Ternary result = StructuredTypeRelatedToWorker(source, target, reportErrors, intersectionState);
         if (!ReferenceEquals(Relation, Checker.IdentityRelation))
         {
-            if (result == Ternary.False && (source.Flags() & TypeFlags.Intersection) != 0)
+            if (result == Ternary.False &&
+                ((source.Flags() & TypeFlags.Intersection) != 0 ||
+                 (source.Flags() & TypeFlags.TypeParameter) != 0 &&
+                 (target.Flags() & TypeFlags.Union) != 0))
             {
-                Type[] sourceTypes = source.Types() ?? [];
-                for (int index = 0; index < sourceTypes.Length; index++)
+                Type[] sourceTypes = (source.Flags() & TypeFlags.Intersection) != 0
+                    ? source.Types() ?? []
+                    : [source];
+                Type? constraint = Checker.GetEffectiveConstraintOfIntersectionForRelation(
+                    sourceTypes,
+                    targetIsUnion: (target.Flags() & TypeFlags.Union) != 0);
+                if (constraint is not null)
                 {
-                    if ((sourceTypes[index].Flags() & TypeFlags.Instantiable) != 0)
+                    Type[] constraintTypes = (constraint.Flags() & TypeFlags.UnionOrIntersection) != 0
+                        ? constraint.Types() ?? []
+                        : [constraint];
+                    bool excludesSource = true;
+                    for (int index = 0; index < constraintTypes.Length; index++)
                     {
-                        throw Unsupported(source, target, "combined intersection constraint");
+                        if (ReferenceEquals(constraintTypes[index], source))
+                        {
+                            excludesSource = false;
+                            break;
+                        }
+                    }
+
+                    if (excludesSource)
+                    {
+                        result = IsRelatedToEx(
+                            constraint,
+                            target,
+                            RecursionFlags.Source,
+                            reportErrors: false,
+                            intersectionState);
                     }
                 }
             }
 
-            // Preserve the upstream evaluation order and IsGenericTypeComputed bit set by
-            // isGenericObjectType(target) before checking the source-side property rule.
             if (result != Ternary.False &&
                 (intersectionState & IntersectionState.Target) == 0 &&
                 (target.Flags() & TypeFlags.Intersection) != 0 &&
                 !Checker.IsGenericObjectType(target) &&
                 (source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0)
             {
-                if ((source.Flags() & TypeFlags.Object) != 0)
+                result &= PropertiesRelatedTo(
+                    source,
+                    target,
+                    reportErrors,
+                    EmptyExcludedProperties,
+                    optionalsOnly: false,
+                    IntersectionState.None);
+                if (result != Ternary.False &&
+                    Checker.IsObjectLiteralTypeForRelation(source) &&
+                    (source.ObjectFlags() & ObjectFlags.FreshLiteral) != 0)
                 {
-                    throw Unsupported(source, target, "intersection property extra checks");
+                    result &= IndexSignaturesRelatedTo(
+                        source,
+                        target,
+                        sourceIsPrimitive: false,
+                        reportErrors,
+                        IntersectionState.None);
                 }
-
-                // A validated primitive-only intersection has no properties, so the
-                // propertiesRelatedTo result below is true and leaves result unchanged.
             }
-
-            // The optional-property intersection check requires target.flags&Object and is
-            // outside this primitive, literal, union, and intersection slice.
+            else if (result != Ternary.False &&
+                     Checker.IsNonGenericObjectTypeForRelation(target) &&
+                     !Checker.IsArrayOrTupleType(target) &&
+                     IsSourceIntersectionNeedingExtraCheck(source, target))
+            {
+                result &= PropertiesRelatedTo(
+                    source,
+                    target,
+                    reportErrors,
+                    EmptyExcludedProperties,
+                    optionalsOnly: true,
+                    intersectionState);
+            }
         }
 
         return result;
     }
 
-    /// <summary>Ports the identity and union/intersection cases of structured relation checking.</summary>
+    private bool IsSourceIntersectionNeedingExtraCheck(Type source, Type target)
+    {
+        // The caller's apparent-type conversion is performed here before scanning constituents.
+        if ((source.Flags() & TypeFlags.Intersection) == 0)
+        {
+            return false;
+        }
+
+        if ((Checker.GetApparentType(source).Flags() & TypeFlags.StructuredType) == 0)
+        {
+            return false;
+        }
+
+        Type[] sourceTypes = source.Types() ?? [];
+        for (int index = 0; index < sourceTypes.Length; index++)
+        {
+            Type constituent = sourceTypes[index];
+            if (ReferenceEquals(constituent, target) ||
+                (constituent.ObjectFlags() & ObjectFlags.NonInferrableType) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Ports the Go structured relation worker for objects, references, and type variables.</summary>
     private Ternary StructuredTypeRelatedToWorker(
         Type source,
         Type target,
         bool reportErrors,
         IntersectionState intersectionState)
     {
+        Ternary result;
+        bool varianceCheckFailed = false;
+
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
             if ((source.Flags() & TypeFlags.UnionOrIntersection) != 0)
             {
-                Ternary result = EachTypeRelatedToSomeType(source, target);
+                result = EachTypeRelatedToSomeType(source, target);
                 if (result != Ternary.False)
                 {
                     result &= EachTypeRelatedToSomeType(target, source);
@@ -728,13 +808,10 @@ internal sealed partial class Relater
             {
                 return Ternary.False;
             }
-
-            return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
         }
-
-        if (((source.Flags() | target.Flags()) & TypeFlags.UnionOrIntersection) != 0)
+        else if (((source.Flags() | target.Flags()) & TypeFlags.UnionOrIntersection) != 0)
         {
-            Ternary result = UnionOrIntersectionRelatedTo(
+            result = UnionOrIntersectionRelatedTo(
                 source,
                 target,
                 reportErrors,
@@ -752,71 +829,496 @@ internal sealed partial class Relater
             {
                 return Ternary.False;
             }
+        }
 
-            // A validated primitive-only source intersection has no object properties.
-            // Its apparent-type structural and discriminated-union fallbacks therefore
-            // both reduce to false after the constituent decomposition above failed.
-            if ((source.Flags() & TypeFlags.Intersection) != 0 &&
-                (target.Flags() & TypeFlags.Union) != 0)
+        // We limit alias variance probing to object and conditional types. Conditional
+        // aliases remain owned by their checker slice and are explicitly rejected below.
+        if ((source.Flags() & TypeFlags.Object) != 0 &&
+            source.Alias() is { } sourceAlias &&
+            sourceAlias.TypeArguments() is { Length: > 0 } &&
+            target.Alias() is { } targetAlias &&
+            ReferenceEquals(sourceAlias.Symbol(), targetAlias.Symbol()) &&
+            !Checker.IsRelationMarkerType(source) &&
+            !Checker.IsRelationMarkerType(target))
+        {
+            Symbol aliasSymbol = sourceAlias.Symbol()
+                ?? throw new InvalidOperationException("Aliased type has no symbol.");
+            VarianceFlags[] aliasVariances = Checker.GetAliasVariances(aliasSymbol);
+            if (aliasVariances.Length == 0)
             {
-                return Ternary.False;
+                return Ternary.Unknown;
             }
 
-            if ((source.Flags() & TypeFlags.Object) != 0 &&
-                (target.Flags() & TypeFlags.Union) != 0)
+            Type[]? aliasParameters = Checker.TypeAliasLinks.Get(aliasSymbol).TypeParameters;
+            int minTypeArgumentCount = Checker.GetMinTypeArgumentCount(aliasParameters);
+            bool nodeIsInJsFile = sourceAlias.Symbol()!.ValueDeclaration() is { } declaration &&
+                AstApi.IsInJSFile(declaration);
+            Type[] sourceAliasTypes = Checker.FillMissingTypeArguments(
+                sourceAlias.TypeArguments(),
+                aliasParameters,
+                minTypeArgumentCount,
+                nodeIsInJsFile);
+            Type[] targetAliasTypes = Checker.FillMissingTypeArguments(
+                targetAlias.TypeArguments(),
+                aliasParameters,
+                minTypeArgumentCount,
+                nodeIsInJsFile);
+            (Ternary aliasResult, bool aliasFinal) = RelateVariances(
+                sourceAliasTypes,
+                targetAliasTypes,
+                aliasVariances,
+                reportErrors,
+                intersectionState,
+                out varianceCheckFailed);
+            if (aliasFinal)
             {
-                Type[] targetTypes = target.Types() ?? [];
-                for (int index = 0; index < targetTypes.Length; index++)
+                return aliasResult;
+            }
+        }
+
+        if (Checker.IsSingleElementGenericTupleType(source) &&
+            !source.TargetTupleType()!.Readonly)
+        {
+            result = IsRelatedTo(
+                Checker.GetTypeArguments(source)![0],
+                target,
+                RecursionFlags.Source,
+                reportErrors: false);
+            if (result != Ternary.False)
+            {
+                return result;
+            }
+        }
+
+        if (Checker.IsSingleElementGenericTupleType(target) &&
+            (target.TargetTupleType()!.Readonly ||
+             Checker.IsMutableArrayOrTuple(Checker.GetBaseConstraintOrType(source))))
+        {
+            result = IsRelatedTo(
+                source,
+                Checker.GetTypeArguments(target)![0],
+                RecursionFlags.Target,
+                reportErrors: false);
+            if (result != Ternary.False)
+            {
+                return result;
+            }
+        }
+
+        if ((target.Flags() & TypeFlags.TypeParameter) != 0)
+        {
+            if ((source.ObjectFlags() & ObjectFlags.Mapped) != 0)
+            {
+                throw Unsupported(source, target, "mapped type to type parameter");
+            }
+
+            if (ReferenceEquals(Relation, Checker.ComparableRelation) &&
+                (source.Flags() & TypeFlags.TypeParameter) != 0)
+            {
+                Type? constraint = Checker.GetConstraintOfTypeParameterForRelation(source);
+                if (constraint is not null)
                 {
-                    if ((targetTypes[index].Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0)
+                    Type[] constraintTypes = (constraint.Flags() & TypeFlags.UnionOrIntersection) != 0
+                        ? constraint.Types() ?? []
+                        : [constraint];
+                    for (int index = 0; index < constraintTypes.Length; index++)
                     {
-                        throw Unsupported(source, target, "object discriminated-union fallback");
+                        if ((constraintTypes[index].Flags() & TypeFlags.TypeParameter) != 0)
+                        {
+                            return IsRelatedTo(constraint, target, RecursionFlags.Source, reportErrors: false);
+                        }
                     }
                 }
 
                 return Ternary.False;
             }
         }
-
-        if ((source.Flags() & TypeFlags.Object) != 0 &&
-            (target.Flags() & TypeFlags.Object) != 0)
+        else if ((target.Flags() & (TypeFlags.Index |
+                                    TypeFlags.IndexedAccess |
+                                    TypeFlags.Conditional |
+                                    TypeFlags.TemplateLiteral |
+                                    TypeFlags.StringMapping |
+                                    TypeFlags.Substitution)) != 0)
         {
-            return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
+            throw Unsupported(source, target, "target instantiable relation");
         }
 
-        if ((target.Flags() & TypeFlags.Object) != 0 &&
-            (source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) == 0)
+        if ((source.Flags() & TypeFlags.TypeVariable) != 0)
         {
-            bool hasWrapper =
-                (source.Flags() & (TypeFlags.StringLike |
-                                   TypeFlags.NumberLike |
-                                   TypeFlags.BigIntLike |
-                                   TypeFlags.BooleanLike |
-                                   TypeFlags.ESSymbolLike)) != 0;
-            if (hasWrapper && Checker.IsWeakTypeForRelation(target))
+            if ((source.Flags() & TypeFlags.TypeParameter) != 0)
+            {
+                // Indexed-access targets throw above, so the type-variable constraint
+                // path applies to non-indexed-access comparisons exactly as upstream.
+                Type constraint = Checker.GetConstraintOfTypeParameterForRelation(source)
+                    ?? Checker.UnknownType
+                    ?? throw new InvalidOperationException("UnknownType is not initialized.");
+                result = IsRelatedToEx(
+                    constraint,
+                    target,
+                    RecursionFlags.Source,
+                    reportErrors: false,
+                    intersectionState);
+                if (result != Ternary.False)
+                {
+                    return result;
+                }
+
+                Type constraintWithThis = Checker.GetTypeWithThisArgument(
+                    constraint,
+                    source,
+                    needApparentType: false);
+                bool reportConstraintErrors = reportErrors &&
+                    !ReferenceEquals(constraint, Checker.UnknownType) &&
+                    (target.Flags() & source.Flags() & TypeFlags.TypeParameter) == 0;
+                result = IsRelatedToEx(
+                    constraintWithThis,
+                    target,
+                    RecursionFlags.Source,
+                    reportConstraintErrors,
+                    intersectionState);
+                if (result != Ternary.False)
+                {
+                    return result;
+                }
+            }
+            else
+            {
+                throw Unsupported(source, target, "indexed-access type-variable relation");
+            }
+        }
+        else if ((source.Flags() & (TypeFlags.Index |
+                                    TypeFlags.Conditional |
+                                    TypeFlags.TemplateLiteral |
+                                    TypeFlags.StringMapping |
+                                    TypeFlags.Substitution)) != 0)
+        {
+            throw Unsupported(source, target, "source instantiable relation");
+        }
+        else
+        {
+            if ((source.ObjectFlags() & (ObjectFlags.Mapped | ObjectFlags.ReverseMapped)) != 0 ||
+                (target.ObjectFlags() & (ObjectFlags.Mapped | ObjectFlags.ReverseMapped)) != 0)
+            {
+                throw Unsupported(source, target, "mapped object relation");
+            }
+
+            bool sourceIsPrimitive = (source.Flags() & TypeFlags.Primitive) != 0;
+            if (!ReferenceEquals(Relation, Checker.IdentityRelation))
+            {
+                source = Checker.GetApparentType(source);
+            }
+
+            if ((source.ObjectFlags() & ObjectFlags.Reference) != 0 &&
+                (target.ObjectFlags() & ObjectFlags.Reference) != 0 &&
+                ReferenceEquals(source.Target(), target.Target()) &&
+                !Checker.IsTupleType(source) &&
+                !Checker.IsRelationMarkerType(source) &&
+                !Checker.IsRelationMarkerType(target))
+            {
+                if (Checker.IsEmptyArrayLiteralTypeForRelation(source))
+                {
+                    return Ternary.True;
+                }
+
+                VarianceFlags[] variances = Checker.GetVariances(source.Target()!);
+                if (variances.Length == 0)
+                {
+                    return Ternary.Unknown;
+                }
+
+                Type[] sourceTypeArguments = Checker.GetTypeArguments(source) ?? [];
+                Type[] targetTypeArguments = Checker.GetTypeArguments(target) ?? [];
+                (Ternary varianceResult, bool varianceFinal) = RelateVariances(
+                    sourceTypeArguments,
+                    targetTypeArguments,
+                    variances,
+                    reportErrors,
+                    intersectionState,
+                    out varianceCheckFailed);
+                if (varianceFinal)
+                {
+                    return varianceResult;
+                }
+            }
+            else if (Checker.IsArrayType(target) &&
+                     ((Checker.IsReadonlyArrayType(target) &&
+                       EveryTypeForRelation(source, Checker.IsArrayOrTupleType)) ||
+                      EveryTypeForRelation(source, Checker.IsMutableTupleType)))
+            {
+                if (!ReferenceEquals(Relation, Checker.IdentityRelation))
+                {
+                    return IsRelatedTo(
+                        Checker.GetIndexTypeOfTypeEx(source, Checker.NumberType!, Checker.AnyType!),
+                        Checker.GetIndexTypeOfTypeEx(target, Checker.NumberType!, Checker.AnyType!),
+                        RecursionFlags.Both,
+                        reportErrors);
+                }
+
+                return Ternary.False;
+            }
+            else if (Checker.IsGenericTupleType(source) &&
+                     Checker.IsTupleType(target) &&
+                     !Checker.IsGenericTupleType(target))
+            {
+                Type constraint = Checker.GetBaseConstraintOrType(source);
+                if (!ReferenceEquals(constraint, source))
+                {
+                    return IsRelatedTo(constraint, target, RecursionFlags.Source, reportErrors);
+                }
+            }
+            else if ((ReferenceEquals(Relation, Checker.SubtypeRelation) ||
+                      ReferenceEquals(Relation, Checker.StrictSubtypeRelation)) &&
+                     Checker.IsEmptyObjectTypeForRelation(target) &&
+                     (target.ObjectFlags() & ObjectFlags.FreshLiteral) != 0 &&
+                     !Checker.IsEmptyObjectTypeForRelation(source))
             {
                 return Ternary.False;
             }
 
-            if (hasWrapper || (source.Flags() & TypeFlags.NonPrimitive) != 0)
+            if ((source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
+                (target.Flags() & TypeFlags.Object) != 0)
             {
-                return StructuredObjectRelatedTo(source, target, reportErrors, intersectionState);
+                bool reportStructuralErrors = reportErrors && !sourceIsPrimitive;
+                result = PropertiesRelatedTo(
+                    source,
+                    target,
+                    reportStructuralErrors,
+                    EmptyExcludedProperties,
+                    optionalsOnly: false,
+                    intersectionState);
+                if (result != Ternary.False)
+                {
+                    result &= SignaturesRelatedTo(
+                        source,
+                        target,
+                        SignatureKind.Call,
+                        reportStructuralErrors,
+                        intersectionState);
+                    if (result != Ternary.False)
+                    {
+                        result &= SignaturesRelatedTo(
+                            source,
+                            target,
+                            SignatureKind.Construct,
+                            reportStructuralErrors,
+                            intersectionState);
+                        if (result != Ternary.False)
+                        {
+                            result &= IndexSignaturesRelatedTo(
+                                source,
+                                target,
+                                sourceIsPrimitive,
+                                reportStructuralErrors,
+                                intersectionState);
+                        }
+                    }
+                }
+
+                if (result != Ternary.False && !varianceCheckFailed)
+                {
+                    return result;
+                }
             }
 
-            if ((source.Flags() & (TypeFlags.AnyOrUnknown |
-                                   TypeFlags.Nullable |
-                                   TypeFlags.Void)) != 0)
+            if ((source.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
+                (target.Flags() & TypeFlags.Union) != 0)
             {
-                return Ternary.False;
+                Type objectOnlyTarget = Checker.ExtractTypesOfKind(
+                    target,
+                    TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Substitution);
+                if ((objectOnlyTarget.Flags() & TypeFlags.Union) != 0)
+                {
+                    throw Unsupported(source, target, "object discriminated-union fallback");
+                }
             }
         }
 
-        if ((source.Flags() & TypeFlags.Object) != 0)
+        return Ternary.False;
+    }
+
+    private (Ternary Result, bool Final) RelateVariances(
+        Type[] sourceTypeArguments,
+        Type[] targetTypeArguments,
+        VarianceFlags[] variances,
+        bool reportErrors,
+        IntersectionState intersectionState,
+        out bool varianceCheckFailed)
+    {
+        Ternary result = TypeArgumentsRelatedTo(
+            sourceTypeArguments,
+            targetTypeArguments,
+            variances,
+            reportErrors,
+            intersectionState);
+        if (result != Ternary.False)
+        {
+            varianceCheckFailed = false;
+            return (result, true);
+        }
+
+        for (int index = 0; index < variances.Length; index++)
+        {
+            if ((variances[index] & VarianceFlags.AllowsStructuralFallback) != 0)
+            {
+                varianceCheckFailed = false;
+                return (Ternary.False, false);
+            }
+        }
+
+        bool allowStructuralFallback = Checker.HasCovariantVoidArgument(
+            targetTypeArguments,
+            variances);
+        varianceCheckFailed = !allowStructuralFallback;
+        if (variances.Length != 0 && !allowStructuralFallback)
+        {
+            if (varianceCheckFailed && !(reportErrors && HasInvariantVariance(variances)))
+            {
+                return (Ternary.False, true);
+            }
+        }
+
+        return (Ternary.False, false);
+    }
+
+    private static bool HasInvariantVariance(VarianceFlags[] variances)
+    {
+        for (int index = 0; index < variances.Length; index++)
+        {
+            if ((variances[index] & VarianceFlags.VarianceMask) == VarianceFlags.Invariant)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private Ternary TypeArgumentsRelatedTo(
+        Type[] sources,
+        Type[] targets,
+        VarianceFlags[] variances,
+        bool reportErrors,
+        IntersectionState intersectionState)
+    {
+        if (sources.Length != targets.Length &&
+            ReferenceEquals(Relation, Checker.IdentityRelation))
         {
             return Ternary.False;
         }
 
-        throw Unsupported(source, target, "structured relation fallback");
+        int length = Math.Min(sources.Length, targets.Length);
+        Ternary result = Ternary.True;
+        for (int index = 0; index < length; index++)
+        {
+            VarianceFlags varianceFlags = index < variances.Length
+                ? variances[index]
+                : VarianceFlags.Covariant;
+            VarianceFlags variance = varianceFlags & VarianceFlags.VarianceMask;
+            if (variance == VarianceFlags.Independent)
+            {
+                continue;
+            }
+
+            Type source = sources[index];
+            Type target = targets[index];
+            Ternary related;
+            if ((varianceFlags & VarianceFlags.Unmeasurable) != 0)
+            {
+                related = ReferenceEquals(Relation, Checker.IdentityRelation)
+                    ? IsRelatedTo(source, target, RecursionFlags.Both, reportErrors: false)
+                    : Checker.CompareTypesIdentical(source, target);
+            }
+            else
+            {
+                if (Checker.IsRelationVarianceInProgress &&
+                    (varianceFlags & VarianceFlags.Unreliable) != 0)
+                {
+                    _ = Checker.InstantiateType(source, Checker.ReportUnreliableMapper);
+                }
+
+                if (variance == VarianceFlags.Covariant)
+                {
+                    related = IsRelatedToEx(
+                        source,
+                        target,
+                        RecursionFlags.Both,
+                        reportErrors,
+                        intersectionState);
+                }
+                else if (variance == VarianceFlags.Contravariant)
+                {
+                    related = IsRelatedToEx(
+                        target,
+                        source,
+                        RecursionFlags.Both,
+                        reportErrors,
+                        intersectionState);
+                }
+                else if (variance == VarianceFlags.Bivariant)
+                {
+                    related = IsRelatedTo(
+                        target,
+                        source,
+                        RecursionFlags.Both,
+                        reportErrors: false);
+                    if (related == Ternary.False)
+                    {
+                        related = IsRelatedToEx(
+                            source,
+                            target,
+                            RecursionFlags.Both,
+                            reportErrors,
+                            intersectionState);
+                    }
+                }
+                else
+                {
+                    related = IsRelatedToEx(
+                        source,
+                        target,
+                        RecursionFlags.Both,
+                        reportErrors,
+                        intersectionState);
+                    if (related != Ternary.False)
+                    {
+                        related &= IsRelatedToEx(
+                            target,
+                            source,
+                            RecursionFlags.Both,
+                            reportErrors,
+                            intersectionState);
+                    }
+                }
+            }
+
+            if (related == Ternary.False)
+            {
+                return Ternary.False;
+            }
+
+            result &= related;
+        }
+
+        return result;
+    }
+
+    private static bool EveryTypeForRelation(Type type, Func<Type, bool> predicate)
+    {
+        if ((type.Flags() & TypeFlags.Union) == 0)
+        {
+            return predicate(type);
+        }
+
+        Type[] types = type.Types() ?? [];
+        for (int index = 0; index < types.Length; index++)
+        {
+            if (!predicate(types[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool ContainsReference(Type[] types, Type target)
@@ -892,7 +1394,7 @@ internal partial class Checker
         return result != Ternary.False;
     }
 
-    /// <summary>Builds the upstream relation cache key for supported simple and reference types.</summary>
+    /// <summary>Builds the upstream relation cache key for simple and generic reference types.</summary>
     internal (CacheHashKey Key, bool Constrained) GetRelationKey(
         Type source,
         Type target,
@@ -900,19 +1402,78 @@ internal partial class Checker
         bool isIdentity,
         bool ignoreConstraints)
     {
-        _ = ignoreConstraints;
         if (isIdentity && source.Id() > target.Id())
         {
             (source, target) = (target, source);
         }
 
+        var builder = new KeyBuilder();
         if (IsTypeReferenceWithGenericArguments(source) &&
             IsTypeReferenceWithGenericArguments(target))
         {
-            throw UnsupportedRelation(source, target, "generic type-reference relation key");
+            builder.WriteByte((byte)'g');
+            bool constrained = false;
+            var typeParameters = new List<Type>(8);
+
+            void WriteTypeReference(Type reference, int depth)
+            {
+                builder.WriteType(reference.Target()!);
+                Type[]? typeArguments = reference.AsTypeReference()!.ResolvedTypeArguments;
+                if (typeArguments is null)
+                {
+                    return;
+                }
+
+                for (int index = 0; index < typeArguments.Length; index++)
+                {
+                    Type argument = typeArguments[index];
+                    if ((argument.Flags() & TypeFlags.TypeParameter) != 0)
+                    {
+                        if (ignoreConstraints || GetConstraintOfTypeParameterForRelation(argument) is null)
+                        {
+                            int parameterIndex = -1;
+                            for (int candidate = 0; candidate < typeParameters.Count; candidate++)
+                            {
+                                if (ReferenceEquals(typeParameters[candidate], argument))
+                                {
+                                    parameterIndex = candidate;
+                                    break;
+                                }
+                            }
+
+                            if (parameterIndex < 0)
+                            {
+                                parameterIndex = typeParameters.Count;
+                                typeParameters.Add(argument);
+                            }
+
+                            builder.WriteByte((byte)'=');
+                            builder.WriteInt(parameterIndex);
+                            continue;
+                        }
+
+                        constrained = true;
+                    }
+                    else if (depth < 4 && IsTypeReferenceWithGenericArguments(argument))
+                    {
+                        builder.WriteByte((byte)'<');
+                        WriteTypeReference(argument, depth + 1);
+                        builder.WriteByte((byte)'>');
+                        continue;
+                    }
+
+                    builder.WriteByte((byte)'-');
+                    builder.WriteType(argument);
+                }
+            }
+
+            WriteTypeReference(source, 0);
+            builder.WriteByte((byte)',');
+            WriteTypeReference(target, 0);
+            builder.WriteUInt32((uint)intersectionState);
+            return (builder.Hash(), constrained);
         }
 
-        var builder = new KeyBuilder();
         builder.WriteByte((byte)'s');
         builder.WriteType(source);
         builder.WriteType(target);

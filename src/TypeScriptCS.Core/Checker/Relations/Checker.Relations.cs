@@ -5,11 +5,12 @@
 // extractTypesOfKind, getKeyPropertyName).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported primitive, literal, enum/enum-literal, union,
-// intersection, basic object, and tuple relation foundations for TypeScriptCS.
+// intersection, class, interface, generic object, basic object, and tuple relation
+// foundations for TypeScriptCS.
 // Enum-to-enum relation caching and simple numeric/string enum literal bridges
 // follow relater.go; diagnostic elaboration remains owned by the diagnostics slice.
-// Unported structured/instantiable branches fail explicitly. Reuses the mainline
-// IsUnknownLikeUnionType and GetGenericObjectFlags implementations.
+// Unported mapped, conditional, indexed-access, and diagnostic branches fail explicitly.
+// Reuses the mainline IsUnknownLikeUnionType and GetGenericObjectFlags implementations.
 
 using System;
 using System.Collections.Generic;
@@ -40,7 +41,8 @@ internal partial class Checker
 
     private Relater? FreeRelater;
 
-    private const TypeFlags UnsupportedRelationFlags = TypeFlags.Instantiable;
+    private const TypeFlags UnsupportedRelationFlags =
+        TypeFlags.Instantiable & ~TypeFlags.TypeParameter;
 
     private readonly record struct EnumRelationKey(SymbolId SourceId, SymbolId TargetId);
 
@@ -501,6 +503,13 @@ internal partial class Checker
                 "the supported primitive, object, and tuple relation slice.");
         }
 
+        if ((type.Flags() & TypeFlags.TypeParameter) != 0 &&
+            type.SymbolValue is null &&
+            !IsRelationVarianceInProgress)
+        {
+            throw UnsupportedRelation(type, type, "unowned synthetic type parameter");
+        }
+
         if ((type.Flags() & TypeFlags.Object) != 0)
         {
             RequireSupportedObjectRelationType(type);
@@ -561,7 +570,7 @@ internal partial class Checker
                 throw UnsupportedRelation(type, type, "variadic tuple");
             }
 
-            Type[]? typeArguments = GetTypeArguments(type);
+            Type[]? typeArguments = GetTypeArgumentsForRelation(type);
             if (typeArguments is not null)
             {
                 for (int index = 0; index < typeArguments.Length; index++)
@@ -571,6 +580,42 @@ internal partial class Checker
             }
 
             PrepareTupleMembersForRelation(type);
+            return;
+        }
+
+        const ObjectFlags unsupportedClassOrReferenceFlags =
+            ObjectFlags.Mapped |
+            ObjectFlags.ReverseMapped |
+            ObjectFlags.EvolvingArray |
+            ObjectFlags.InstantiationExpressionType |
+            ObjectFlags.SingleSignatureType |
+            ObjectFlags.JsxAttributes |
+            ObjectFlags.JSLiteral |
+            ObjectFlags.ObjectLiteralPatternWithComputedProperties |
+            ObjectFlags.ObjectRestType |
+            ObjectFlags.IsClassInstanceClone;
+
+        if ((objectFlags & unsupportedClassOrReferenceFlags) == 0 &&
+            (objectFlags & (ObjectFlags.ClassOrInterface | ObjectFlags.Reference)) != 0 &&
+            type.SymbolValue is not null)
+        {
+            Type target = (objectFlags & ObjectFlags.Reference) != 0 ? type.Target()! : type;
+            ObjectFlags targetFlags = target.ObjectFlags();
+            if ((targetFlags & ObjectFlags.ClassOrInterface) == 0 ||
+                (targetFlags & unsupportedClassOrReferenceFlags) != 0)
+            {
+                throw UnsupportedRelation(type, type, "non-class reference target");
+            }
+
+            Type[]? typeArguments = GetTypeArgumentsForRelation(type);
+            if (typeArguments is not null)
+            {
+                for (int index = 0; index < typeArguments.Length; index++)
+                {
+                    RequireSupportedRelationType(typeArguments[index]);
+                }
+            }
+
             return;
         }
 
@@ -597,12 +642,16 @@ internal partial class Checker
             }
             else if ((type.ObjectFlags() & ObjectFlags.Reference) != 0)
             {
-                if (type.AsTypeReference()!.Node is not null || !IsTupleType(type))
+                if (type.AsTypeReference()!.Node is not null)
                 {
-                    throw UnsupportedRelation(type, type, "deferred or non-tuple reference normalization");
+                    normalized = CreateTypeReference(
+                        type.Target()!,
+                        GetTypeArgumentsForRelation(type));
                 }
-
-                normalized = type;
+                else
+                {
+                    normalized = GetSingleBaseForNonAugmentingSubtypeForRelation(type) ?? type;
+                }
             }
             else if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
             {
@@ -732,6 +781,80 @@ internal partial class Checker
 
         return GetRegularTypeOfObjectLiteralCore(type);
     }
+
+    /// <summary>
+    /// Ports upstream <c>getEffectiveConstraintOfIntersection</c> for type
+    /// parameters and intersections whose combined constraint can satisfy a
+    /// union or disjoint-domain relation.
+    /// </summary>
+    internal Type? GetEffectiveConstraintOfIntersectionForRelation(Type[] types, bool targetIsUnion)
+    {
+        var constraints = new List<Type>();
+        bool hasDisjointDomainType = false;
+        for (int index = 0; index < types.Length; index++)
+        {
+            Type constituent = types[index];
+            if ((constituent.Flags() & TypeFlags.Instantiable) != 0)
+            {
+                Type? constraint = GetConstraintOfTypeForRelation(constituent);
+                while (constraint is not null &&
+                       (constraint.Flags() &
+                        (TypeFlags.TypeParameter | TypeFlags.Index | TypeFlags.Conditional)) != 0)
+                {
+                    constraint = GetConstraintOfTypeForRelation(constraint);
+                }
+
+                if (constraint is not null)
+                {
+                    constraints.Add(constraint);
+                    if (targetIsUnion)
+                    {
+                        constraints.Add(constituent);
+                    }
+                }
+            }
+            else if ((constituent.Flags() & TypeFlags.DisjointDomains) != 0 ||
+                     IsEmptyAnonymousObjectTypeForRelation(constituent))
+            {
+                hasDisjointDomainType = true;
+            }
+        }
+
+        if (constraints.Count != 0 && (targetIsUnion || hasDisjointDomainType))
+        {
+            if (hasDisjointDomainType)
+            {
+                for (int index = 0; index < types.Length; index++)
+                {
+                    Type constituent = types[index];
+                    if ((constituent.Flags() & TypeFlags.DisjointDomains) != 0 ||
+                        IsEmptyAnonymousObjectTypeForRelation(constituent))
+                    {
+                        constraints.Add(constituent);
+                    }
+                }
+            }
+
+            return GetNormalizedType(
+                GetIntersectionTypeEx(
+                    constraints.ToArray(),
+                    IntersectionFlags.NoConstraintReduction,
+                    null),
+                writing: false);
+        }
+
+        return null;
+    }
+
+    /// <summary>Resolves a type-parameter constraint with declaration-backed support.</summary>
+    internal Type? GetConstraintOfTypeParameterForRelation(Type type) =>
+        GetConstraintOfTypeParameterForTypeArguments(type);
+
+    /// <summary>Resolves a relation constraint for type parameters and other constrained types.</summary>
+    internal Type? GetConstraintOfTypeForRelation(Type type) =>
+        (type.Flags() & TypeFlags.TypeParameter) != 0
+            ? GetConstraintOfTypeParameterForRelation(type)
+            : GetConstraintOfType(type);
 
     /// <summary>Filters a union (or singleton type) by the supplied type flags.</summary>
     internal Type ExtractTypesOfKind(Type type, TypeFlags kind)

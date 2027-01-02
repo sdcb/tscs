@@ -20,55 +20,6 @@ internal sealed partial class Relater
 {
     private static readonly HashSet<string> EmptyExcludedProperties = [];
 
-    private Ternary StructuredObjectRelatedTo(
-        Type source,
-        Type target,
-        bool reportErrors,
-        IntersectionState intersectionState)
-    {
-        if ((target.Flags() & TypeFlags.Object) == 0)
-        {
-            throw Unsupported(source, target, "structural object target");
-        }
-
-        Ternary result = PropertiesRelatedTo(
-            source,
-            target,
-            reportErrors,
-            EmptyExcludedProperties,
-            optionalsOnly: false,
-            intersectionState);
-        if (result != Ternary.False)
-        {
-            result &= SignaturesRelatedTo(
-                source,
-                target,
-                SignatureKind.Call,
-                reportErrors,
-                intersectionState);
-            if (result != Ternary.False)
-            {
-                result &= SignaturesRelatedTo(
-                    source,
-                    target,
-                    SignatureKind.Construct,
-                    reportErrors,
-                    intersectionState);
-                if (result != Ternary.False)
-                {
-                    result &= IndexSignaturesRelatedTo(
-                        source,
-                        target,
-                        sourceIsPrimitive: false,
-                        reportErrors,
-                        intersectionState);
-                }
-            }
-        }
-
-        return result;
-    }
-
     private Ternary PropertiesRelatedTo(
         Type source,
         Type target,

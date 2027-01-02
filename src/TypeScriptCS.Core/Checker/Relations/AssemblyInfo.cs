@@ -5,3 +5,4 @@ using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("CheckerRelationsVerifier")]
 [assembly: InternalsVisibleTo("CheckSignRelVerifier")]
+[assembly: InternalsVisibleTo("CheckStructRelVerifier")]

@@ -30,6 +30,45 @@ internal partial class Checker
         name[1] != '#';
 
     /// <summary>
+    /// Resolves class or interface base types through their owning checker slices
+    /// before shared object-member resolution runs for a relation.
+    /// </summary>
+    internal void PrepareStructuredTypeForRelation(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Object) == 0 ||
+            (type.ObjectFlags() & ObjectFlags.Mapped) != 0)
+        {
+            return;
+        }
+
+        Type target = GetTargetType(type);
+        if ((target.ObjectFlags() & ObjectFlags.ClassOrInterface) == 0 ||
+            target.AsInterfaceType()!.BaseTypesResolved)
+        {
+            return;
+        }
+
+        Symbol? symbol = target.SymbolValue;
+        if (symbol is null)
+        {
+            return;
+        }
+
+        if ((symbol.Flags() & SymbolFlags.Class) != 0)
+        {
+            _ = GetBaseTypesForClassChecking(target);
+        }
+        else if ((symbol.Flags() & SymbolFlags.Interface) != 0)
+        {
+            _ = GetBaseTypesForInterfaceChecking(target);
+        }
+    }
+
+    /// <summary>Tests upstream <c>isNonGenericObjectType</c> for relation post-checks.</summary>
+    internal static bool IsNonGenericObjectTypeForRelation(Type type) =>
+        (type.Flags() & TypeFlags.Object) != 0 && !IsGenericMappedType(type);
+
+    /// <summary>
     /// Prepares declared members of a tuple reference without inherited lib Array members.
     /// Mainline ObjectTypes owns anonymous/union/intersection resolution; tuple base-type
     /// resolution is not yet available there.
