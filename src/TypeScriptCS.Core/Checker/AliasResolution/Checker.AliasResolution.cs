@@ -45,19 +45,6 @@ internal partial class Checker
         internal List<Node> ExportsWithDuplicate = new();
     }
 
-    private struct AliasResolutionFrame
-    {
-        internal AliasResolutionFrame(Symbol target, bool result)
-        {
-            Target = target;
-            Result = result;
-        }
-
-        internal Symbol Target { get; }
-        internal bool Result { get; set; }
-    }
-
-    private List<AliasResolutionFrame>? _aliasResolutionFrames;
     private Dictionary<(SourceFile File, TextRange Range), ProgramGraphEdge>? _aliasImportEdges;
     private ProgramGraph? _aliasProgramGraph;
 
@@ -1908,56 +1895,17 @@ internal partial class Checker
 
     private bool PushAliasResolution(Symbol symbol)
     {
-        int cycleStart = FindAliasResolutionCycleStartIndex(symbol);
-        if (cycleStart >= 0)
-        {
-            List<AliasResolutionFrame> frames = _aliasResolutionFrames!;
-            for (int index = cycleStart; index < frames.Count; index++)
-            {
-                AliasResolutionFrame frame = frames[index];
-                frame.Result = false;
-                frames[index] = frame;
-            }
-
-            return false;
-        }
-
-        (_aliasResolutionFrames ??= new List<AliasResolutionFrame>())
-            .Add(new AliasResolutionFrame(symbol, result: true));
-        return true;
+        return PushTypeResolution(symbol, TypeSystemPropertyName.AliasTarget);
     }
 
     private bool PopAliasResolution()
     {
-        List<AliasResolutionFrame> frames = _aliasResolutionFrames!;
-        int lastIndex = frames.Count - 1;
-        bool result = frames[lastIndex].Result;
-        frames.RemoveAt(lastIndex);
-        return result;
+        return PopTypeResolution();
     }
 
     private int FindAliasResolutionCycleStartIndex(Symbol symbol)
     {
-        if (_aliasResolutionFrames is null)
-        {
-            return -1;
-        }
-
-        for (int index = _aliasResolutionFrames.Count - 1; index >= 0; index--)
-        {
-            Symbol target = _aliasResolutionFrames[index].Target;
-            if (AliasSymbolLinks.TryGet(target)?.AliasTarget is not null)
-            {
-                return -1;
-            }
-
-            if (ReferenceEquals(target, symbol))
-            {
-                return index;
-            }
-        }
-
-        return -1;
+        return FindResolutionCycleStartIndex(symbol, TypeSystemPropertyName.AliasTarget);
     }
 
     private bool IsNode16ThroughNodeNext()

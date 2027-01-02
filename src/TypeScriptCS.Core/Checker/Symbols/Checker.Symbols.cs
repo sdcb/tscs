@@ -1126,6 +1126,14 @@ internal partial class Checker
                 }
 
                 return signature.ResolvedReturnType is not null;
+            case TypeSystemPropertyName.AliasTarget:
+                if (resolution.Target is not Symbol aliasTargetSymbol)
+                {
+                    throw new InvalidOperationException(
+                        "Type-resolution target for the AliasTarget property must be a symbol.");
+                }
+
+                return AliasSymbolLinks.Get(aliasTargetSymbol).AliasTarget is not null;
             default:
                 throw UnsupportedSymbolFeature(
                     "typeResolutionHasProperty(" + resolution.PropertyName + ")");

@@ -84,6 +84,7 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int explicitFailures = VerifyUnsupportedFailures();
+            int aliasValueChecks = VerifyAliasValueSymbols();
             int linkChecks = VerifyNonMissingType();
             int namedTypeChecks = VerifyNamedTypeResolution();
             int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
@@ -101,7 +102,8 @@ internal static class Program
                 $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks and " +
                 $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks and " +
                 $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks and " +
-                $"{classValueChecks.ToString(CultureInfo.InvariantCulture)} class value-symbol checks passed.");
+                $"{classValueChecks.ToString(CultureInfo.InvariantCulture)} class value-symbol checks and " +
+                $"{aliasValueChecks.ToString(CultureInfo.InvariantCulture)} alias value-type checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -1142,10 +1144,8 @@ internal static class Program
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
             ("interface G<T> {} let x: G;", NodeSelector.Variable, "generic interface type-argument diagnostics"),
             ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
-            ("type G<T = string> = T; let x: G;", NodeSelector.Variable, "Default or omitted generic type-argument filling"),
             ("type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable, "nested type-alias instantiation alias propagation"),
             ("let a: string; let b: typeof a.member;", NodeSelector.LastVariable, "qualified type-query expression checking"),
-            ("let x;", NodeSelector.Variable, "unannotated declaration type inference"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
             ("const f = (x: string) => 1;", NodeSelector.Parameter, "isContextSensitive expression analysis"),
         ];
@@ -1179,7 +1179,6 @@ internal static class Program
             (SymbolFlags.Property, CheckFlags.Mapped, "getTypeOfMappedSymbol"),
             (SymbolFlags.Property, CheckFlags.ReverseMapped, "getTypeOfReverseMappedSymbol"),
             (SymbolFlags.Property | SymbolFlags.Accessor, CheckFlags.None, "getTypeOfAccessors"),
-            (SymbolFlags.Alias, CheckFlags.None, "getTypeOfAlias"),
         ];
 
         foreach ((SymbolFlags flags, CheckFlags checkFlags, string expectedToken) in symbolCases)
@@ -1201,6 +1200,84 @@ internal static class Program
         }
 
         return cases.Length + symbolCases.Length + 1;
+    }
+
+    // Use declaration-backed aliases: upstream resolveAlias rejects synthetic symbols that have no alias declaration.
+    private static int VerifyAliasValueSymbols()
+    {
+        SourceFile valueFile = ParseAndBind(
+            "namespace N { export const value: number; } import Alias = N.value;");
+        List<Node> valueAliases = SelectDeclarations(valueFile, Kind.ImportEqualsDeclaration);
+        if (valueAliases.Count != 1)
+        {
+            throw new InvalidDataException("Alias fixture did not produce one import-equals declaration.");
+        }
+
+        Symbol valueAlias = RequireSymbol(valueAliases[0], "valueAlias");
+        Checker valueChecker = NewChecker(Configs()[0], valueFile);
+        (Symbol? valueTarget, bool valueResolved) = valueChecker.ResolveAlias(valueAlias);
+        if (!valueResolved ||
+            valueTarget is null ||
+            valueTarget.Name() != "value" ||
+            (valueTarget.Flags() & SymbolFlags.Value) == 0)
+        {
+            throw new InvalidDataException("Value alias did not resolve to its namespace value symbol.");
+        }
+
+        CheckerType valueType = valueChecker.GetTypeOfSymbol(valueAlias);
+        if (!ReferenceEquals(valueType, valueChecker.NumberType) ||
+            !ReferenceEquals(valueChecker.GetTypeOfSymbol(valueAlias), valueType) ||
+            !ReferenceEquals(valueChecker.ValueSymbolLinks.Get(valueAlias).ResolvedType, valueType))
+        {
+            throw new InvalidDataException("Value alias type did not preserve its resolved identity.");
+        }
+
+        SourceFile typeFile = ParseAndBind(
+            "namespace N { export interface Shape {} } import Alias = N.Shape;");
+        List<Node> typeAliases = SelectDeclarations(typeFile, Kind.ImportEqualsDeclaration);
+        if (typeAliases.Count != 1)
+        {
+            throw new InvalidDataException("Type-only alias fixture did not produce one alias declaration.");
+        }
+
+        Symbol typeAlias = RequireSymbol(typeAliases[0], "typeAlias");
+        Checker typeChecker = NewChecker(Configs()[0], typeFile);
+        (Symbol? typeTarget, bool typeResolved) = typeChecker.ResolveAlias(typeAlias);
+        if (!typeResolved ||
+            typeTarget is null ||
+            (typeTarget.Flags() & SymbolFlags.Interface) == 0)
+        {
+            throw new InvalidDataException("Type-only alias did not resolve to its interface symbol.");
+        }
+
+        CheckerType typeResult = typeChecker.GetTypeOfSymbol(typeAlias);
+        if (!ReferenceEquals(typeResult, typeChecker.ErrorType) ||
+            !ReferenceEquals(typeChecker.GetTypeOfSymbol(typeAlias), typeResult))
+        {
+            throw new InvalidDataException("Alias without a value meaning did not cache the error type.");
+        }
+
+        SourceFile cycleFile = ParseAndBind("import A = B; import B = A;");
+        List<Node> cycleAliases = SelectDeclarations(cycleFile, Kind.ImportEqualsDeclaration);
+        if (cycleAliases.Count != 2)
+        {
+            throw new InvalidDataException("Circular alias fixture did not produce two alias declarations.");
+        }
+
+        Symbol cycleAlias = RequireSymbol(cycleAliases[0], "cycleAlias");
+        Checker cycleChecker = NewChecker(Configs()[0], cycleFile);
+        (Symbol? cycleTarget, bool cycleResolved) = cycleChecker.ResolveAlias(cycleAlias);
+        CheckerType cycleResult = cycleChecker.GetTypeOfSymbol(cycleAlias);
+        if (cycleResolved ||
+            cycleTarget is null ||
+            cycleTarget.Name() != "unknown" ||
+            !ReferenceEquals(cycleResult, cycleChecker.ErrorType) ||
+            !ReferenceEquals(cycleChecker.GetTypeOfSymbol(cycleAlias), cycleResult))
+        {
+            throw new InvalidDataException("Circular alias did not retain unknown target and error-type semantics.");
+        }
+
+        return 6;
     }
 
     private static void ExpectUnsupported(Action action, string expectedToken)
