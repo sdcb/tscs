@@ -11,13 +11,13 @@ internal packages. Snapshots include full diagnostic identity, category, UTF-8
 byte positions, message key, arguments, related diagnostics, repeated-check
 stability, and inferred unannotated variable types.
 
-The differential cases cover `if`/`else` and literal truthiness, blocks,
+The differential cases cover `if`/`else` and literal and object-literal truthiness, blocks,
 `while`, `do`, `for`, `for...in`, array/tuple/string `for...of`, throw,
 break/continue and duplicate labels, `switch` duplicate defaults and case
 comparability, `with`, `try`/`catch`/`finally` and catch declaration grammar,
 plus non-ASCII UTF-8 offsets. Separate C# checks assert explicit failures for
-out-of-slice object truthiness, iterator protocol resolution, binding patterns,
-for-of destructuring assignments, and unported statement dispatch.
+for-in binding-pattern declarations, for-of destructuring assignments, and
+unported statement dispatch.
 
 Run from the repository root:
 

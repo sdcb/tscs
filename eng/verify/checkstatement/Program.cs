@@ -197,6 +197,14 @@ internal static class Program
             },
             [2872, 2872, 2873, 2873, 1313]),
         new(
+            "object-truthy",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "if ({}) {}\n",
+            },
+            [2872]),
+        new(
             "if-variable-truthiness",
             StrictConfig,
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -472,7 +480,6 @@ internal static class Program
     {
         (string Id, string Source, string ExpectedToken, string Config)[] cases =
         [
-            ("object-truthy", "if ({}) {}\n", "Object type facts", StrictConfig),
             ("for-in-binding-pattern", "declare const source: any;\nfor (const { x } in source) {}\n", "for-in binding-pattern variable declaration", StrictConfig),
             ("for-of-destructuring", ArrayShape + "let x: number = 0;\nfor ([x] of [[1]]) {}\n", "for-of destructuring assignment", StrictConfig),
             ("class-dispatch", "class C {}\n", "statement dispatch for KindClassDeclaration", StrictConfig),
