@@ -920,7 +920,7 @@ internal partial class Checker
                     typeArguments,
                     baseTypeParameters,
                     minTypeArgumentCount,
-                    isJavaScript: false);
+                    isJavaScriptImplicitAny: false);
                 signature = CreateSignatureInstantiation(baseSignature, filled);
             }
             else
@@ -990,7 +990,7 @@ internal partial class Checker
                     typeArguments,
                     signature.TypeParameters(),
                     GetMinTypeArgumentCount(signature.TypeParameters()),
-                    isJavaScript: false);
+                    isJavaScriptImplicitAny: false);
                 result[index] = CreateSignatureInstantiation(signature, filled);
             }
             else
@@ -1258,7 +1258,7 @@ internal partial class Checker
                 typeArgumentNodes is null ? null : MapTypeArgumentsForClassChecking(typeArgumentNodes),
                 typeParameters,
                 minTypeArgumentCount,
-                isJavaScript: false);
+                isJavaScriptImplicitAny: false);
             Type[]? outerTypeParameters = data.OuterTypeParameters();
             Type[] typeArguments;
             if (outerTypeParameters is { Length: > 0 })
