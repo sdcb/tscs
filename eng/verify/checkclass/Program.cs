@@ -170,6 +170,7 @@ internal static class Program
             new("override.valid", "class A { x: string; } class B extends A { override x: string; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("override.noImplicit", "class A { x: string; } class B extends A { x: string; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1, NoImplicitOverride: true),
             new("override.fieldOverwrite", "class A { x: string; } class B extends A { x: string; }", "classLike", K(Kind.ClassDeclaration), NodeIndex: 1, Target: (int)ScriptTarget.ES2022),
+            new("computed.classMember", "class C { override [foo()]: string; }", "classLike", K(Kind.ClassDeclaration)),
             new("abstract.inheritedMissing", "abstract class A { abstract x: string; } class B extends A {}", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("abstract.inheritedImplemented", "abstract class A { abstract x: string; } class B extends A { x: string; }", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
             new("abstract.twoMissing", "abstract class A { abstract a: string; abstract b: number; } class B extends A {}", "class", K(Kind.ClassDeclaration), NodeIndex: 1),
@@ -374,7 +375,9 @@ internal static class Program
         checker.AnyFunctionType = any;
         checker.EmptyObjectType = any;
         checker.AnyArrayType = any;
-        checker.AutoArrayType = any;
+        // Keep the automatic-array marker distinct from any, matching the unique
+        // fallback used by InitializeGlobalTypes when no global Array type exists.
+        checker.AutoArrayType = checker.NewAnonymousType(null, null, null, null, null);
         checker.AnyReadonlyArrayType = any;
         checker.GlobalESSymbolConstructorTypeSymbol = null;
         checker.AnyBaseTypeIndexInfo = IndexInfo.NewIndexInfo(
@@ -566,8 +569,6 @@ internal static class Program
         ExpectUnsupported("constructor branch flow", "class C { x: string; constructor(b: boolean) { if (b) { this.x = \"ok\"; } } }", (checker, _, node) => checker.CheckClassLikeDeclaration(node), strictNullChecks: true, strictPropertyInitialization: true);
         count++;
         ExpectUnsupported("constructor parameter binding pattern", "class C { constructor(public {x}: {x: number}) {} }", (checker, _, node) => checker.CheckClassDeclaration(node));
-        count++;
-        ExpectUnsupported("computed class member", "class C { override [foo()]: string; }", (checker, _, node) => checker.CheckClassLikeDeclaration(node));
         count++;
         ExpectUnsupported("callable interface relation", "interface I { (): void; } class C implements I {}", (checker, _, node) => checker.CheckClassDeclaration(node));
         count++;

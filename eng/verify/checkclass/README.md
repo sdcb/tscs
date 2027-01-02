@@ -29,6 +29,8 @@ Covered behavior:
   override modifier diagnostics, noImplicitOverride, and property/member kind
   override conflicts, including missing interface index signatures and
   single/multiple missing-property diagnostic chains;
+- late-bound computed class member names and diagnostics for non-literal
+  computed expressions, compared with the Go oracle;
 - strict property initialization and simple constructor data-flow assignments,
   index-signature constraints, and duplicate index signatures.
 - method declarations: signatures, parameters, returns, abstract methods,
@@ -47,11 +49,13 @@ Covered behavior:
 
 Explicit boundaries, checked directly in C#, are decorators, JSDoc, class-level
 generic constraints/defaults/variance, merged class declarations, mixin base type
-variables, static-block property inference, computed property declarations,
-conditional constructor property flow, function/constructor type annotations,
-`this`/`super` and `new` expressions in member bodies, binding-pattern
-parameters, generator/async class members, and body statements other than block,
-empty, expression, return, if, and variable statements.
+variables, static-block property inference, wide computed property index
+constraints, conditional constructor property flow, function/constructor type
+annotations, `this`/`super` and `new` expressions in member bodies,
+binding-pattern parameters, generator/async class members, and body statements
+other than block, empty, expression, return, if, and variable statements.
+The standalone checker setup keeps `AutoArrayType` as a unique marker distinct
+from `any`, matching the fallback used by upstream global-type initialization.
 The verifier also checks that valid static readonly properties receive distinct
 cached unique-symbol types with canonical declaration symbols and upstream
 symbol-ID names, while invalid properties use the shared `symbol` type.
