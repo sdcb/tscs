@@ -57,6 +57,8 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.primitives", "type A = string; type B = number; type C = boolean;", false},
 	{"alias.literal", `type A = "x"; type B = 42; type C = true;`, false},
 	{"alias.parenthesized", "type A = (string);", false},
+	{"alias.unionIntersection", `type A = string | number; type B = string & "x";`, false},
+	{"alias.genericUnion", "type Maybe<T> = T | string;", false},
 	{"alias.named", "interface I { x: string; } type A = I;", false},
 	{"alias.generic", "type Id<T> = T;", false},
 	{"alias.genericConstraintDefault", `type Id<T extends string = "x"> = T;`, false},
@@ -241,6 +243,45 @@ func parseAndBindInterfaceOracleSource(source string) *ast.SourceFile {
 	return file
 }
 
+func emitInterfaceOracleTypeShape(
+	emit func(string, any),
+	prefix string,
+	t *Type,
+	declarationSymbol *ast.Symbol,
+) {
+	emit(prefix+".flags", uint32(t.flags))
+	emit(prefix+".objectFlags", uint32(t.objectFlags))
+	emit(prefix+".kind", uint8(t.kind))
+	alias := t.Alias()
+	emit(prefix+".aliasNull", alias == nil)
+	if alias != nil {
+		aliasSymbol := alias.Symbol()
+		emit(prefix+".aliasSymbolNull", aliasSymbol == nil)
+		if aliasSymbol != nil {
+			emit(prefix+".aliasSymbolSameDeclaration", aliasSymbol == declarationSymbol)
+			emit(prefix+".aliasSymbolName", aliasSymbol.Name())
+			emit(prefix+".aliasSymbolFlags", uint32(aliasSymbol.Flags()))
+		}
+		typeArguments := alias.TypeArguments()
+		emit(prefix+".aliasTypeArgsNull", typeArguments == nil)
+		emit(prefix+".aliasTypeArgCount", len(typeArguments))
+		for index, argument := range typeArguments {
+			item := fmt.Sprintf("%s.aliasTypeArg.%d", prefix, index)
+			emit(item+".flags", uint32(argument.flags))
+			emit(item+".kind", uint8(argument.kind))
+		}
+	}
+	if t.flags&(TypeFlagsUnion|TypeFlagsIntersection) != 0 {
+		constituents := t.Types()
+		emit(prefix+".constituentCount", len(constituents))
+		for index, constituent := range constituents {
+			item := fmt.Sprintf("%s.constituent.%d", prefix, index)
+			emit(item+".flags", uint32(constituent.flags))
+			emit(item+".kind", uint8(constituent.kind))
+		}
+	}
+}
+
 // RunTSCSCheckInterfaceOracle emits deterministic observations for comparison
 // with the C# Checker/InterfaceChecking slice.
 func RunTSCSCheckInterfaceOracle() []string {
@@ -320,6 +361,25 @@ func RunTSCSCheckInterfaceOracle() []string {
 					emit(prefix+".baseCount", len(interfaceType.resolvedBaseTypes))
 					emit(prefix+".localTypeParamCount", len(interfaceType.LocalTypeParameters()))
 					emit(prefix+".thisNull", interfaceType.thisType == nil)
+				}
+			} else {
+				typeNode := declaration.Type()
+				if typeNode != nil && (typeNode.Kind == ast.KindUnionType || typeNode.Kind == ast.KindIntersectionType) {
+					var nodeType *Type
+					if links := c.typeNodeLinks.TryGet(typeNode); links != nil {
+						nodeType = links.resolvedType
+					}
+					emit(prefix+".aliasNodeResolvedNull", nodeType == nil)
+					if nodeType != nil {
+						emitInterfaceOracleTypeShape(emit, prefix+".aliasNode", nodeType, symbol)
+					}
+					declared := c.GetDeclaredTypeOfSymbol(symbol)
+					emit(prefix+".aliasDeclaredSameAsNode", nodeType != nil && declared == nodeType)
+					emitInterfaceOracleTypeShape(emit, prefix+".aliasDeclared", declared, symbol)
+					aliasLinks := c.typeAliasLinks.Get(symbol)
+					emit(prefix+".aliasLinksDeclaredSame", aliasLinks.declaredType == declared)
+					emit(prefix+".aliasTypeParamCount", len(aliasLinks.typeParameters))
+					emit(prefix+".aliasInstCount", len(aliasLinks.instantiations))
 				}
 			}
 		}

@@ -25,13 +25,15 @@ signatures, call/construct/index signatures, generic parameters with supported
 constraints and defaults, compatible single/multiple inheritance, merged
 interfaces, duplicate declaration checks, exported/local merge diagnostics,
 reserved names, no-implicit-any signature diagnostics, and type aliases whose RHS
-uses supported primitive, literal, reference, array-shell, parenthesized, or local
-type-parameter forms. String, numeric, union, intersection, and generic interface
-references use the existing type-node and symbol resolution paths.
+uses supported primitive, literal, reference, array-shell, parenthesized, union,
+intersection, or local type-parameter forms. Bound union and intersection aliases
+use the shared real `TypeAlias` metadata, type-argument identity, and type-node
+cache so declared-type resolution returns the same cached type. String, numeric,
+union, intersection, and generic interface references use the existing type-node
+and symbol resolution paths.
 
 The checker explicitly throws `NotSupportedException` when a branch depends on an
 unported subsystem: type displays for named/generic interfaces, structured relation
 diagnostics, type literals, function/constructor/mapped/conditional/infer/template
-or indexed-access types, bound type-alias metadata for union/intersection RHS
-nodes, interface accessors, and late-bound computed names. No placeholder type or
-empty diagnostic result is returned for those branches.
+or indexed-access types, interface accessors, and late-bound computed names. No
+placeholder type or empty diagnostic result is returned for those branches.

@@ -89,6 +89,8 @@ internal static class Program
         new("alias.primitives", "type A = string; type B = number; type C = boolean;"),
         new("alias.literal", "type A = \"x\"; type B = 42; type C = true;"),
         new("alias.parenthesized", "type A = (string);"),
+        new("alias.unionIntersection", "type A = string | number; type B = string & \"x\";"),
+        new("alias.genericUnion", "type Maybe<T> = T | string;"),
         new("alias.named", "interface I { x: string; } type A = I;"),
         new("alias.generic", "type Id<T> = T;"),
         new("alias.genericConstraintDefault", "type Id<T extends string = \"x\"> = T;"),
@@ -237,6 +239,89 @@ internal static class Program
                     lines.Add(prefix + ".thisNull\t" + (interfaceType.ThisTypeData is null ? "true" : "false"));
                 }
             }
+            else
+            {
+                Node? typeNode = NodeAccessors.Type(declaration);
+                if (typeNode is { Kind: Kind.UnionType or Kind.IntersectionType })
+                {
+                    CheckerType? nodeType = checker.TypeNodeLinks.TryGet(typeNode)?.ResolvedType;
+                    lines.Add(prefix + ".aliasNodeResolvedNull\t" + (nodeType is null ? "true" : "false"));
+                    if (nodeType is not null)
+                    {
+                        EmitAliasTypeShape(lines, prefix + ".aliasNode", nodeType, symbol);
+                    }
+
+                    CheckerType declared = checker.GetDeclaredTypeOfSymbol(symbol);
+                    lines.Add(
+                        prefix + ".aliasDeclaredSameAsNode\t" +
+                        (nodeType is not null && ReferenceEquals(declared, nodeType) ? "true" : "false"));
+                    EmitAliasTypeShape(lines, prefix + ".aliasDeclared", declared, symbol);
+                    TypeAliasLinks aliasLinks = checker.TypeAliasLinks.Get(symbol);
+                    lines.Add(
+                        prefix + ".aliasLinksDeclaredSame\t" +
+                        (ReferenceEquals(aliasLinks.DeclaredType, declared) ? "true" : "false"));
+                    lines.Add(
+                        prefix + ".aliasTypeParamCount\t" +
+                        (aliasLinks.TypeParameters?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
+                    lines.Add(
+                        prefix + ".aliasInstCount\t" +
+                        (aliasLinks.Instantiations?.Count ?? 0).ToString(CultureInfo.InvariantCulture));
+                }
+            }
+        }
+    }
+
+    private static void EmitAliasTypeShape(
+        List<string> lines,
+        string prefix,
+        CheckerType type,
+        Symbol declarationSymbol)
+    {
+        lines.Add(prefix + ".flags\t" + ((uint)type.Flags()).ToString(CultureInfo.InvariantCulture));
+        lines.Add(prefix + ".objectFlags\t" + ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture));
+        lines.Add(prefix + ".kind\t" + ((byte)type.Kind()).ToString(CultureInfo.InvariantCulture));
+        TypeAlias? alias = type.Alias();
+        lines.Add(prefix + ".aliasNull\t" + (alias is null ? "true" : "false"));
+        if (alias is not null)
+        {
+            Symbol? aliasSymbol = alias.Symbol();
+            lines.Add(prefix + ".aliasSymbolNull\t" + (aliasSymbol is null ? "true" : "false"));
+            if (aliasSymbol is not null)
+            {
+                lines.Add(
+                    prefix + ".aliasSymbolSameDeclaration\t" +
+                    (ReferenceEquals(aliasSymbol, declarationSymbol) ? "true" : "false"));
+                lines.Add(prefix + ".aliasSymbolName\t" + aliasSymbol.Name());
+                lines.Add(
+                    prefix + ".aliasSymbolFlags\t" +
+                    ((uint)aliasSymbol.Flags()).ToString(CultureInfo.InvariantCulture));
+            }
+
+            CheckerType[] typeArguments = alias.TypeArguments() ?? [];
+            lines.Add(prefix + ".aliasTypeArgsNull\t" + (alias.TypeArguments() is null ? "true" : "false"));
+            lines.Add(
+                prefix + ".aliasTypeArgCount\t" +
+                typeArguments.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < typeArguments.Length; index++)
+            {
+                string item = prefix + ".aliasTypeArg." + index.ToString(CultureInfo.InvariantCulture);
+                lines.Add(item + ".flags\t" + ((uint)typeArguments[index].Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".kind\t" + ((byte)typeArguments[index].Kind()).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        if ((type.Flags() & (TypeFlags.Union | TypeFlags.Intersection)) != 0)
+        {
+            CheckerType[] constituents = type.Types() ?? [];
+            lines.Add(
+                prefix + ".constituentCount\t" +
+                constituents.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                string item = prefix + ".constituent." + index.ToString(CultureInfo.InvariantCulture);
+                lines.Add(item + ".flags\t" + ((uint)constituents[index].Flags()).ToString(CultureInfo.InvariantCulture));
+                lines.Add(item + ".kind\t" + ((byte)constituents[index].Kind()).ToString(CultureInfo.InvariantCulture));
+            }
         }
     }
 
@@ -353,7 +438,6 @@ internal static class Program
         (string Source, string ExpectedToken)[] cases =
         [
             ("type A = { x: string };", "TypeLiteral"),
-            ("type A = string | number; type B = string & \"x\";", "Bound type-alias metadata"),
             ("type B = string?;", "KindJSDocNullableType"),
             ("interface A { x: string; } interface B { x: number; } interface C extends A, B {}", "Class and interface type display"),
             ("interface A { x: string; } interface B extends A { x: number; }", "structured object, generic, or JSX relation diagnostics"),
