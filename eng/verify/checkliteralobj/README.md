@@ -11,8 +11,8 @@ the real `TypeScriptCS.Core` project, and is the sole target of the exact
 `src/TypeScriptCS.Core/Checker/ObjectLiterals/AssemblyInfo.cs`. It uses no
 reflection or dynamic code.
 
-Twenty-two real parser/binder fixtures run in strict and loose null modes. The Go
-oracle emits 1,338 observations compared line-for-line with the C# transcript,
+Thirty-four real parser/binder fixtures run in strict and loose null modes. The Go
+oracle emits 2,046 observations compared line-for-line with the C# transcript,
 including type IDs and allocation counts relative to a shared deterministic
 checker initialization. Coverage includes:
 
@@ -37,6 +37,17 @@ checker initialization. Coverage includes:
 - duplicate-name grammar diagnostics (TS1117) checked at exact UTF-8 byte ranges;
 - fresh excess-property detection, matching assignment, regular-clone assignment
   bypassing excess checks, string-index acceptance, and empty-object acceptance.
+- object-literal methods with explicit signatures, inferred returns, contextual
+  untyped parameters, computed literal names, deferred body checking, signature
+  ids, minimum argument counts, parameter types, return types, `if` return
+  traversal, and widened object-literal return types;
+- getter and setter declarations, inferred getter return types, merged accessor
+  symbols, `void` for a getter missing a return, TS2378/TS2322 diagnostics, and
+  exact accessor flags/check flags, including a getter returning an object
+  literal that widens through the anonymous-object path;
+- real `SourceChecker` Program scenes for valid and invalid object-method calls,
+  inferred method returns, getter declarations, getter return errors, accessor
+  pairs, and the remaining property-read boundary.
 
 Regularization observations call the production
 `GetRegularTypeOfObjectLiteral` relation entry point and assert that it returns
@@ -48,12 +59,12 @@ that one sentinel to its upstream byte so identity comparisons remain meaningful
 without changing either production representation.
 
 Direct C# assertions separately require the critical flag, type, property,
-index, diagnostic, and relation outcomes. Five unsupported paths are checked for
-explicit `NotSupportedException` failures: object-literal methods, accessors,
-discriminated union contextual types, and dynamic computed-property contextual
-lookup, plus non-const type assertions. The former shorthand identifier and
-dynamic computed-name negative assertions were promoted to real Go differential
-fixtures.
+signature, parameter, return, index, diagnostic, and relation outcomes. Five
+unsupported paths are checked for explicit `NotSupportedException` failures:
+discriminated union contextual types, dynamic computed-property contextual
+lookup, non-const type assertions, and return statements nested in non-block/if
+control flow inside object-literal member bodies, plus generic type-parameter
+return narrowing owned by the Flow constraint slice.
 
 The Go oracle runs offline with `GOTOOLCHAIN=go1.27.4`, `GOWORK=off`, and
 `GOPROXY=off`. `oracle_hook.go` is added to a temporary module through Go's
@@ -69,9 +80,18 @@ dotnet exec eng/verify/checkliteralobj/bin/Release/net11.0/CheckLiteralObjVerifi
 
 Current explicit boundaries: rich TS2353/TS2561 relation diagnostics are not yet
 reported by the relation slice, so the excess-property matrix verifies detection
-and assignability outcomes; object-literal methods/accessors, inference contexts,
-dynamic computed contextual lookup, destructuring assignments, and
-union-discriminant contextual selection remain upstream gaps until their owning
+and assignability outcomes. General property reads of object-literal accessors
+still reach the `Checker/Symbols.getTypeOfAccessors` stub; accessor checking and
+all object-literal-internal queries resolve through the dedicated accessor entry.
+Return-bearing member bodies outside block/`if` traversal, dynamic computed
+contextual lookup, destructuring assignments, inferential method inference, and
+union-discriminant contextual selection remain explicit gaps until their owning
 checker slices land. `Checker/Relations.GetRegularTypeOfObjectLiteral` delegates
 to `GetRegularTypeOfObjectLiteralCore`; the existing `checkrelations` verifier
 is also run as a regression check for this wiring.
+
+The Go oracle embeds a minimal `Program` adapter implementing only the emission
+format query reached by method/accessor parameter collision checks; it replaces
+no binder, checker, relation, or type algorithm. Deferred checks run through the
+real upstream `checkDeferredNodes` queue only for fixtures marked deferred, so
+the original 22 fixture transcripts remain unchanged.

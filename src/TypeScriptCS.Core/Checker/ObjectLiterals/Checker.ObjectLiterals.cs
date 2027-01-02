@@ -6,11 +6,11 @@
 // instantiateContextualType) and grammarchecks.go
 // (checkGrammarObjectLiteralExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ported object-literal type construction, property and
-// shorthand initialization checking, contextual property typing, freshness flags,
-// spread composition, and literal grammar checks. Object and nested expressions use
-// the normal CheckExpressionEx worker dispatch. Unported method/accessor,
-// inference-site, and union-discriminant branches fail explicitly.
+// Apache-2.0 modifications: ported object-literal type construction, property,
+// shorthand, method, and accessor member checking, contextual property typing,
+// freshness flags, spread composition, and literal grammar checks. Object and
+// nested expressions use the normal CheckExpressionEx worker dispatch. Unported
+// union-discriminant and dynamic computed-property branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -238,10 +238,16 @@ internal partial class Checker
                         (checkMode & CheckMode.Inferential) != 0 &&
                         (checkMode & CheckMode.SkipContextSensitive) == 0 &&
                         (memberDeclaration.Kind is Kind.PropertyAssignment or Kind.MethodDeclaration) &&
-                        IsContextSensitive(memberDeclaration))
+                        IsContextSensitiveObjectLiteralMember(memberDeclaration))
                     {
-                        throw new NotSupportedException(
-                            "Object-literal inference sites require the checker inference-context slice.");
+                        InferenceContext inferenceContext = GetInferenceContext(node)
+                            ?? throw new NotSupportedException(
+                                "Object-literal inference sites without an active inference context are outside Checker/ObjectLiterals.");
+                        Node inferenceNode = memberDeclaration.Kind == Kind.PropertyAssignment
+                            ? NodeAccessors.Initializer(memberDeclaration)
+                                ?? throw new InvalidOperationException("Property assignment has no initializer.")
+                            : memberDeclaration;
+                        AddIntraExpressionInferenceSite(inferenceContext, inferenceNode, memberType);
                     }
 
                     if (computedNameType is not null &&
@@ -340,14 +346,51 @@ internal partial class Checker
                     continue;
                 }
 
-                if (memberDeclaration.Kind is Kind.GetAccessor or Kind.SetAccessor)
+                if (memberDeclaration.Kind is not (Kind.GetAccessor or Kind.SetAccessor))
                 {
-                    throw new NotSupportedException(
-                        "Object-literal accessor checking requires the deferred accessor checker slice.");
+                    throw new InvalidOperationException(
+                        "Unexpected object-literal element kind '" + memberDeclaration.KindString() + "'.");
                 }
 
-                throw new InvalidOperationException(
-                    "Unexpected object-literal element kind '" + memberDeclaration.KindString() + "'.");
+                Symbol accessorSymbol = declarationSymbol
+                    ?? throw new InvalidOperationException(
+                        "Object-literal accessor has no bound declaration symbol.");
+                ScheduleObjectLiteralMemberCheck(memberDeclaration);
+                if (computedNameType is not null &&
+                    (computedNameType.Flags() & TypeFlags.StringOrNumberLiteralOrUnique) == 0)
+                {
+                    Type stringNumberSymbolType = GetStringNumberSymbolTypeForObjectLiteral();
+                    if (IsTypeAssignableTo(computedNameType, stringNumberSymbolType))
+                    {
+                        if (IsTypeAssignableTo(
+                                computedNameType,
+                                RequireInitializedType(NumberType, nameof(NumberType))))
+                        {
+                            hasComputedNumberProperty = true;
+                        }
+                        else if (IsTypeAssignableTo(
+                                     computedNameType,
+                                     RequireInitializedType(ESSymbolType, nameof(ESSymbolType))))
+                        {
+                            hasComputedSymbolProperty = true;
+                        }
+                        else
+                        {
+                            hasComputedStringProperty = true;
+                        }
+
+                        if (inDestructuringPattern)
+                        {
+                            patternWithComputedProperties = true;
+                        }
+                    }
+                }
+                else
+                {
+                    propertiesTable.Set(accessorSymbol.Name(), accessorSymbol);
+                }
+
+                propertiesArray.Add(accessorSymbol);
             }
 
             PopContextualType();
@@ -374,12 +417,13 @@ internal partial class Checker
                     hasComputedNumberProperty = false;
                 }
 
-                return MapType(spread, type =>
+                Type mapped = MapType(spread, type =>
                         ReferenceEquals(type, EmptyObjectType) ? CreateObjectLiteralType() : type)
                     ?? throw new InvalidOperationException("Object-literal spread mapping returned null.");
+                return PrepareObjectLiteralWideningForVariableInitializer(node, mapped);
             }
 
-            return CreateObjectLiteralType();
+            return PrepareObjectLiteralWideningForVariableInitializer(node, CreateObjectLiteralType());
         }
         finally
         {
@@ -445,18 +489,19 @@ internal partial class Checker
         return expressionType;
     }
 
-    /// <summary>Ports the supported prefix of <c>checkObjectLiteralMethod</c> and rejects function checking.</summary>
+    /// <summary>Ports upstream <c>checkObjectLiteralMethod</c>.</summary>
     internal Type CheckObjectLiteralMethod(Node node, CheckMode checkMode)
     {
-        _ = checkMode;
         _ = CheckGrammarMethod(node);
         if (NodeAccessors.Name(node) is { Kind: Kind.ComputedPropertyName } name)
         {
             _ = CheckComputedPropertyName(name);
         }
 
-        throw new NotSupportedException(
-            "Object-literal method checking requires the function-expression checker slice.");
+        Type uninstantiatedType = CheckObjectLiteralMethodWorker(node, checkMode);
+        return InstantiateTypeWithSingleGenericCallSignatureForObjectLiteral(
+            uninstantiatedType,
+            checkMode);
     }
 
     /// <summary>Ports upstream <c>checkExpressionForMutableLocation</c> for supported expressions.</summary>
@@ -533,14 +578,9 @@ internal partial class Checker
     /// <summary>Returns the apparent contextual type for object-literal element checking.</summary>
     internal Type? GetApparentTypeOfContextualType(Node node, ContextFlags contextFlags)
     {
-        Type? contextualType;
-        if (AstApi.IsObjectLiteralMethod(node))
-        {
-            throw new NotSupportedException(
-                "Object-literal method contextual typing requires the function checker slice.");
-        }
-
-        contextualType = GetContextualTypeForLiteralExpression(node, contextFlags);
+        Type? contextualType = AstApi.IsObjectLiteralMethod(node)
+            ? GetContextualTypeForObjectLiteralMethod(node, contextFlags)
+            : GetContextualTypeForLiteralExpression(node, contextFlags);
         Type? instantiatedType = InstantiateContextualTypeForObjectLiteral(
             contextualType,
             node,
@@ -567,6 +607,17 @@ internal partial class Checker
         }
 
         return apparentType;
+    }
+
+    /// <summary>Ports upstream <c>getContextualTypeForObjectLiteralMethod</c>.</summary>
+    private Type? GetContextualTypeForObjectLiteralMethod(Node node, ContextFlags contextFlags)
+    {
+        if ((node.Flags & NodeFlags.InWithStatement) != 0)
+        {
+            return null;
+        }
+
+        return GetContextualTypeForObjectLiteralElement(node, contextFlags);
     }
 
     private Type? InstantiateContextualTypeForObjectLiteral(

@@ -100,7 +100,7 @@ internal partial class Checker
         for (int index = 0; index < properties.Length; index++)
         {
             Symbol property = properties[index];
-            Type original = GetTypeOfSymbol(property);
+            Type original = GetTypeOfSymbolForObjectLiteral(property);
             Type updated = transform(original);
             if (!ReferenceEquals(updated, original))
             {
@@ -129,7 +129,7 @@ internal partial class Checker
                 (ReferenceEquals(keyType, NumberType) && IsSymbolWithNumericName(prop)) ||
                 (ReferenceEquals(keyType, ESSymbolType) && IsSymbolWithSymbolName(prop)))
             {
-                propTypes.Add(GetTypeOfSymbol(prop));
+                propTypes.Add(GetTypeOfSymbolForObjectLiteral(prop));
                 if (IsSymbolWithComputedName(prop))
                 {
                     Node[]? declarations = prop.Declarations();

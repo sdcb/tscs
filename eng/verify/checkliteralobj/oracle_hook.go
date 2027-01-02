@@ -25,6 +25,27 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
+// objectLiteralOracleProgram supplies only the Program services reached by the
+// manual checker fixture initialization. The embedded interface preserves the
+// complete upstream Program contract without replacing any checker algorithms.
+type objectLiteralOracleProgram struct {
+	Program
+	file    *ast.SourceFile
+	options *core.CompilerOptions
+}
+
+func (p objectLiteralOracleProgram) Options() *core.CompilerOptions {
+	return p.options
+}
+
+func (p objectLiteralOracleProgram) SourceFiles() []*ast.SourceFile {
+	return []*ast.SourceFile{p.file}
+}
+
+func (p objectLiteralOracleProgram) GetEmitModuleFormatOfFile(ast.HasFileName) core.ModuleKind {
+	return core.ModuleKindESNext
+}
+
 func initializeObjectLiteralOracle(c *Checker, file *ast.SourceFile, strictNullChecks bool) {
 	c.strictNullChecks = strictNullChecks
 	c.exactOptionalPropertyTypes = false
@@ -32,6 +53,7 @@ func initializeObjectLiteralOracle(c *Checker, file *ast.SourceFile, strictNullC
 	c.useUnknownInCatchVariables = false
 	c.languageVersion = core.ScriptTargetESNext
 	c.compilerOptions = &core.CompilerOptions{}
+	c.program = objectLiteralOracleProgram{file: file, options: c.compilerOptions}
 
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
@@ -309,6 +331,7 @@ func RunTSCObjectLiteralFixtureOracle(
 	objectIndex int,
 	strictNullChecks bool,
 	relation string,
+	deferred bool,
 ) []string {
 	lines := make([]string, 0, 96)
 	emit := func(key string, value any) {
@@ -320,6 +343,10 @@ func RunTSCObjectLiteralFixtureOracle(
 	initializeObjectLiteralOracle(c, file, strictNullChecks)
 	node := findObjectLiteralOracleNode(file.AsNode(), objectIndex)
 	result := c.checkExpression(node)
+	if deferred {
+		c.checkDeferredNodes(file)
+		c.produceDeferredDiagnostics()
+	}
 	emit("type", objectLiteralOracleType(result))
 	emit("typeCount", c.TypeCount)
 	emit("emptyIdentity", objectLiteralOracleBool(c.emptyObjectType != nil))
@@ -335,6 +362,20 @@ func RunTSCObjectLiteralFixtureOracle(
 		propertyType := c.GetTypeOfSymbol(property)
 		emit(item+".type", objectLiteralOracleType(propertyType))
 		emit(item+".fresh", objectLiteralOracleBool(isFreshLiteralType(propertyType)))
+		callSignatures := c.getSignaturesOfType(propertyType, SignatureKindCall)
+		emit(item+".call.count", len(callSignatures))
+		for callIndex, call := range callSignatures {
+			callItem := fmt.Sprintf("%s.call.%d", item, callIndex)
+			emit(callItem+".id", uint32(call.id))
+			emit(callItem+".minArgs", call.minArgumentCount)
+			emit(callItem+".typeParameterCount", len(call.TypeParameters()))
+			emit(callItem+".thisParameter", objectLiteralOracleBool(call.ThisParameter() != nil))
+			emit(callItem+".parameterCount", len(call.parameters))
+			for parameterIndex, parameter := range call.parameters {
+				emit(fmt.Sprintf("%s.parameter.%d.type", callItem, parameterIndex), objectLiteralOracleType(c.getTypeOfSymbol(parameter)))
+			}
+			emit(callItem+".return", objectLiteralOracleType(c.getReturnTypeOfSignature(call)))
+		}
 		declaration := property.ValueDeclaration()
 		if declaration == nil {
 			emit(item+".declaration", "<nil>")

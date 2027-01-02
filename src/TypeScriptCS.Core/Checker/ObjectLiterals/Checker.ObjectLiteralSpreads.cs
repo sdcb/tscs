@@ -186,7 +186,7 @@ internal partial class Checker
                 Symbol? rightProp = members.Get(leftProp.Name());
                 if (rightProp is not null)
                 {
-                    Type rightType = GetTypeOfSymbol(rightProp);
+                    Type rightType = GetTypeOfSymbolForObjectLiteral(rightProp);
                     if ((rightProp.Flags() & SymbolFlags.Optional) != 0)
                     {
                         Node[]? declarations = ConcatenateNodes(
@@ -195,7 +195,7 @@ internal partial class Checker
                         SymbolFlags flags = SymbolFlags.Property | (leftProp.Flags() & SymbolFlags.Optional);
                         Symbol result = NewSymbol(flags, leftProp.Name());
                         ValueSymbolLinks resultLinks = ValueSymbolLinks.Get(result);
-                        Type leftType = GetTypeOfSymbol(leftProp);
+                        Type leftType = GetTypeOfSymbolForObjectLiteral(leftProp);
                         Type leftTypeWithoutUndefined = RemoveMissingOrUndefinedTypeForObjectLiteral(leftType);
                         Type rightTypeWithoutUndefined = RemoveMissingOrUndefinedTypeForObjectLiteral(rightType);
                         if (ReferenceEquals(leftTypeWithoutUndefined, rightTypeWithoutUndefined))
@@ -370,7 +370,7 @@ internal partial class Checker
                 ValueSymbolLinks links = ValueSymbolLinks.Get(result);
                 links.ResolvedType = isSetOnlyAccessor
                     ? RequireInitializedType(UndefinedType, nameof(UndefinedType))
-                    : AddOptionalityEx(GetTypeOfSymbol(prop), isProperty: true, isOptional: true);
+                    : AddOptionalityEx(GetTypeOfSymbolForObjectLiteral(prop), isProperty: true, isOptional: true);
                 result.SetDeclarations(prop.Declarations());
                 links.SetNameType(this, ValueSymbolLinks.Get(prop).GetNameType());
                 MappedSymbolLinks.Get(result).SyntheticOrigin = prop;
@@ -444,7 +444,7 @@ internal partial class Checker
         ValueSymbolLinks links = ValueSymbolLinks.Get(result);
         links.ResolvedType = isSetOnlyAccessor
             ? RequireInitializedType(UndefinedType, nameof(UndefinedType))
-            : GetTypeOfSymbol(property);
+            : GetTypeOfSymbolForObjectLiteral(property);
         result.SetDeclarations(property.Declarations());
         links.SetNameType(this, ValueSymbolLinks.Get(property).GetNameType());
         MappedSymbolLinks.Get(result).SyntheticOrigin = property;

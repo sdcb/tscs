@@ -12,8 +12,9 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
 
 - `Checker.ObjectLiterals.cs` ports `checkObjectLiteral`,
   `checkPropertyAssignment`, `checkShorthandPropertyAssignment`,
-  `checkExpressionForMutableLocation`, `hasDefaultValue`, the supported
-  contextual-type element lookup, and `checkGrammarObjectLiteralExpression`.
+  `checkObjectLiteralMethod`, `checkExpressionForMutableLocation`,
+  `hasDefaultValue`, the supported contextual-type element and method lookup,
+  and `checkGrammarObjectLiteralExpression`.
   Object flags, readonly `as const` properties, computed names, optional
   defaults, property declaration copying, symbol target links, and insertion
   order follow the Go implementation. Scalar initializers run through the real
@@ -21,6 +22,30 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   arrays, omitted expressions, and const assertions. Object literals therefore
   have no local recursive dispatch path; `CheckExpressionWorker` in
   `Checker/Expressions/LiteralExpressions.cs` owns the entry point.
+- `Checker.ObjectLiteralMembers.cs` ports object-literal method and accessor
+  checking: `checkFunctionExpressionOrObjectLiteralMethod`,
+  `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`,
+  `checkFunctionExpressionOrObjectLiteralMethodDeferred`,
+  `checkAccessorDeclaration`, `getTypeOfAccessors`,
+  `getAnnotatedAccessorType`, and object-member return inference. It reuses the
+  real `FunctionExpressions` contextual-signature and parameter-assignment
+  helpers, `Signatures` declaration construction, `Grammar` member validation,
+  `Flow` return-path checks, and `Diagnostics`. Methods receive contextual
+  parameter types, explicit or inferred returns, computed property names, and
+  call signatures. Getter and setter declarations merge through the bound
+  accessor symbol, preserving explicit getter, setter, and inferred getter read
+  type precedence. Bodies are scheduled through the shared deferred diagnostic
+  callback queue because `Checker/SourceChecking` owns the deferred-node switch;
+  block and `if` traversal support return checking, while returns nested in other
+  control-flow statements fail explicitly.
+- `Checker.ObjectLiteralWidening.cs` ports `getWidenedTypeWithContext`,
+  `getWidenedTypeOfObjectLiteral`, `getWidenedProperty`,
+  `getPropertiesOfContext`, `getSiblingsOfContext`, `getUndefinedProperty`, and
+  `WideningContext`. The Symbols-owned dispatcher still rejects the
+  object-literal branch, so a Program-backed checker pre-populates the same
+  `_widenedTypes` cache when an unannotated variable declaration is about to
+  request its initializer's widened type. The cache is internal checker state
+  and preserves type and property symbol identity for that declaration path.
 - `Checker.ObjectLiteralFreshness.cs` ports `newAnonymousType`,
   `getRegularTypeOfObjectLiteral`, `transformTypeOfMembers`,
   `getObjectLiteralIndexInfo`, effective property-name resolution, and
@@ -35,7 +60,9 @@ binder symbols, `Checker/ObjectTypes`, `Checker/Expressions`, and
   `tryMergeUnionOfObjectTypeAndEmptyObject`, `isSpreadableProperty`, and
   `getSpreadSymbol`. Spread folding preserves left/right symbol links, optional
   property merging, readonly conversion, spread override diagnostics TS2783
-  with related TS2785, and index-info identity.
+  with related TS2785, and index-info identity. Freshness, spread, index-info,
+  widening, and verifier queries use `GetTypeOfSymbolForObjectLiteral` so
+  accessor properties resolved in this slice retain the real accessor symbol.
 
 The shared union builder in `Checker/Types/UnionTypes.cs` stops before subtype
 reduction. `GetSubtypeReducedUnionForObjectLiteral` applies the upstream
@@ -58,14 +85,27 @@ arrays, spreads, parentheses, and property assignments. The direct forms are
 compared with the pinned Go checker, including flow narrowing of referenced
 variables.
 
-Unported branches fail explicitly:
+Unported or cross-slice branches fail explicitly:
 
-- object-literal methods and get/set accessors require function/deferred-node
-  checking;
-- inference-mode intra-expression inference sites require an inference context;
+- general property reads of object-literal accessors still delegate through
+  `Checker/Symbols.GetTypeOfSymbol`; its current `getTypeOfAccessors` stub is
+  outside this slice, while accessor checking, body diagnostics, freshness,
+  spread, widening, and the dedicated verifier resolve through
+  `GetTypeOfSymbolForObjectLiteral`;
+- return statements nested in loops, switches, labeled statements, or `try`
+  blocks inside object-literal members require the owning `SourceChecking`
+  deferred-node dispatch;
+- inferential or `SkipGenericFunctions` single-generic-call-signature
+  instantiation and inferential contextual parameter inference for object
+  methods fail explicitly;
+- return-expression narrowing of a generic method's type-parameter value
+  requires the `Checker/Flow` constraint-substitution slice and fails
+  explicitly;
 - union contextual types require discriminant selection;
 - dynamic computed-property contextual lookup requires computed-index checking;
 - non-const type assertions require the assertion checker slice;
+- binding-pattern member parameters, accessor decorators, and late-bindable
+  computed accessor names fail explicitly;
 - destructuring assignment (`checkObjectLiteralAssignment`), rich TS2353/TS2561
   excess-property diagnostics, and deprecated-property contextual checks remain
   in their owning relation, assignment, and diagnostics slices.
@@ -79,5 +119,7 @@ wiring.
 
 `eng/verify/checkliteralobj` differentially compares this slice against the
 pinned Go checker through the normal expression worker using real parsed and
-bound source. It also asserts the core C# invariants directly so a shared setup
-mistake cannot pass silently.
+bound source. It covers methods and accessors in strict and loose null modes,
+asserts signature, flag, type, and diagnostic invariants directly, and runs real
+`SourceChecker` Program scenes for `check-smoke`-style object-method calls and
+accessor declarations.

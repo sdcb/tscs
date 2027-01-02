@@ -13,6 +13,7 @@ using TypeScriptCS.Ast;
 using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
+using TypeScriptCS.Public.Checking;
 using TypeScriptCS.TsPath;
 using CheckerType = TypeScriptCS.Checker.Type;
 using Diagnostic = TypeScriptCS.Ast.Diagnostic;
@@ -27,14 +28,16 @@ internal static class Program
         string Key,
         string Source,
         int ObjectIndex,
-        string Relation = "");
+        string Relation = "",
+        bool Deferred = false);
 
     private sealed record OracleRequest(
         string Key,
         string Source,
         int Index,
         bool Strict,
-        string Relation);
+        string Relation,
+        bool Deferred);
 
     private static readonly Fixture[] Fixtures =
     [
@@ -132,6 +135,67 @@ internal static class Program
             "const value = { a: 1, extra: \"x\" };",
             0,
             "empty"),
+        new(
+            "members.methodExplicit",
+            "const value = { add(left: number, right: number): number { return left + right; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodInferred",
+            "const value = { answer() { return 42; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodContextual",
+            "interface Target { format(value: number): string; } " +
+            "const value: Target = { format(value) { return \"ok\"; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodComputed",
+            "const value = { [\"add\"](a: number, b: number): number { return a + b; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.getterExplicit",
+            "const value = { get answer(): number { return 42; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.getterInferred",
+            "const value = { get answer() { return 42; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.accessorPair",
+            "const value = { get answer(): number { return 42; }, set answer(value: number) {} };",
+            0,
+            Deferred: true),
+        new(
+            "members.getterMissingReturn",
+            "const value = { get answer() {} };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodReturnError",
+            "const value = { answer(): number { return \"bad\"; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodIfBody",
+            "const value = { sign(input: number): number { if (input < 0) { return -1; } return 1; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.methodReturnsLiteral",
+            "const value = { make() { return { a: 1 }; } };",
+            0,
+            Deferred: true),
+        new(
+            "members.getterReturnsLiteral",
+            "const value = { get child() { return { a: 1 }; } };",
+            0,
+            Deferred: true),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -143,6 +207,7 @@ internal static class Program
             (List<string> expected, List<OracleRequest> requests) = BuildExpected();
             List<string> actual = await RunGoOracleAsync(upstreamInternal, requests);
             Compare(expected, actual);
+            int programScenes = VerifyProgramScenes();
             int unsupported = VerifyUnsupportedPaths();
 
             Console.WriteLine(
@@ -151,7 +216,8 @@ internal static class Program
                 "initialization, nested literals, const contexts, computed names and index infos, " +
                 "spread composition and overrides, contextual typing, fresh-to-regular identity, " +
                 "grammar diagnostics with UTF-8 ranges, and excess-property relation outcomes; " +
-                $"critical C# semantics are asserted directly; " +
+                $"critical C# semantics and {programScenes.ToString(CultureInfo.InvariantCulture)} " +
+                "real-Program scene outcomes are asserted directly; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unsupported paths fail explicitly.");
             return 0;
         }
@@ -183,7 +249,8 @@ internal static class Program
                     fixture.Source,
                     fixture.ObjectIndex,
                     strict,
-                    fixture.Relation));
+                    fixture.Relation,
+                    fixture.Deferred));
             }
         }
 
@@ -208,6 +275,7 @@ internal static class Program
         Checker checker = NewChecker(strict, file);
         Node node = FindObjectLiteral(file, fixture.ObjectIndex);
         CheckerType result = checker.CheckExpression(node);
+        checker.ProduceDeferredDiagnostics();
         Emit("type", DescribeType(result));
         Emit("typeCount", checker.TypeCount);
         Emit("emptyIdentity", checker.EmptyObjectType is not null);
@@ -224,9 +292,39 @@ internal static class Program
                 Emit(item + ".name", Hex(property.Name()));
                 Emit(item + ".flags", (uint)property.Flags());
                 Emit(item + ".checkFlags", (uint)property.CheckFlags());
-                CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                CheckerType propertyType = (property.Flags() & SymbolFlags.Accessor) != 0
+                    ? checker.GetTypeOfSymbolForObjectLiteral(property)
+                    : checker.GetTypeOfSymbol(property);
                 Emit(item + ".type", DescribeType(propertyType));
                 Emit(item + ".fresh", Checker.IsFreshLiteralType(propertyType));
+                Signature[]? callSignatures = checker.GetSignaturesOfType(
+                    propertyType,
+                    SignatureKind.Call);
+                Emit(item + ".call.count", callSignatures?.Length ?? 0);
+                if (callSignatures is not null)
+                {
+                    for (int callIndex = 0; callIndex < callSignatures.Length; callIndex++)
+                    {
+                        Signature call = callSignatures[callIndex];
+                        string callItem = item + ".call." + callIndex.ToString(CultureInfo.InvariantCulture);
+                        Emit(callItem + ".id", call.IdValue.Value);
+                        Emit(callItem + ".minArgs", call.MinArgumentCount());
+                        Emit(callItem + ".typeParameterCount", call.TypeParameters()?.Length ?? 0);
+                        Emit(callItem + ".thisParameter", call.ThisParameter() is not null);
+                        Symbol[] parameters = call.Parameters() ?? [];
+                        Emit(callItem + ".parameterCount", parameters.Length);
+                        for (int parameterIndex = 0; parameterIndex < parameters.Length; parameterIndex++)
+                        {
+                            Emit(
+                                callItem + ".parameter." + parameterIndex.ToString(CultureInfo.InvariantCulture) + ".type",
+                                DescribeType(checker.GetTypeOfSymbol(parameters[parameterIndex])));
+                        }
+
+                        Emit(
+                            callItem + ".return",
+                            DescribeType(checker.GetReturnTypeOfSignature(call)));
+                    }
+                }
                 Node? declaration = property.ValueDeclaration();
                 if (declaration is null)
                 {
@@ -280,7 +378,10 @@ internal static class Program
         {
             for (int index = 0; index < regularProperties.Length; index++)
             {
-                CheckerType propertyType = checker.GetTypeOfSymbol(regularProperties[index]);
+                Symbol regularProperty = regularProperties[index];
+                CheckerType propertyType = (regularProperty.Flags() & SymbolFlags.Accessor) != 0
+                    ? checker.GetTypeOfSymbolForObjectLiteral(regularProperty)
+                    : checker.GetTypeOfSymbol(regularProperty);
                 Emit("regular.property." + index.ToString(CultureInfo.InvariantCulture) + ".type", DescribeType(propertyType));
                 Emit(
                     "regular.property." + index.ToString(CultureInfo.InvariantCulture) + ".fresh",
@@ -400,6 +501,18 @@ internal static class Program
             Symbol? found = symbols?.FirstOrDefault(symbol => symbol.Name() == name);
             return found ?? throw new InvalidDataException(
                 $"Expected object literal property '{name}' was not present.");
+        }
+
+        static Signature SingleCall(Checker checker, Symbol property)
+        {
+            CheckerType propertyType = (property.Flags() & SymbolFlags.Accessor) != 0
+                ? checker.GetTypeOfSymbolForObjectLiteral(property)
+                : checker.GetTypeOfSymbol(property);
+            Signature[] calls = checker.GetSignaturesOfType(propertyType, SignatureKind.Call) ?? [];
+            return calls.Length == 1
+                ? calls[0]
+                : throw new InvalidDataException(
+                    $"Expected one call signature for '{property.Name()}', observed {calls.Length}.");
         }
 
         bool isObjectLiteral = (result.ObjectFlags() & ObjectFlags.ObjectLiteral) != 0;
@@ -612,6 +725,150 @@ internal static class Program
                 Require(properties is { Length: 1 } && properties[0].Name() == "a",
                     "duplicate name leaves one resolved property");
                 break;
+
+            case "members.methodExplicit":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "explicit object method has one property and no diagnostics");
+                Symbol method = Property(properties, "add");
+                Require(method.Flags() ==
+                        (SymbolFlags.Property | SymbolFlags.Method | SymbolFlags.Transient),
+                    "object method property preserves Property|Method|Transient flags");
+                Signature signature = SingleCall(checker, method);
+                Require(signature.MinArgumentCount() == 2 &&
+                        signature.ParametersData is { Length: 2 } parameters &&
+                        checker.GetTypeOfSymbol(parameters[0]) == checker.NumberType &&
+                        checker.GetTypeOfSymbol(parameters[1]) == checker.NumberType &&
+                        checker.GetReturnTypeOfSignature(signature) == checker.NumberType,
+                    "explicit object method retains ordered number parameters and return type");
+                break;
+            }
+
+            case "members.methodInferred":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "inferred object method has one property and no diagnostics");
+                Signature signature = SingleCall(checker, Property(properties, "answer"));
+                CheckerType inferredReturn = checker.GetReturnTypeOfSignature(signature);
+                Require(signature.MinArgumentCount() == 0 &&
+                        signature.ParametersData is null or { Length: 0 } &&
+                        inferredReturn == checker.NumberType,
+                    "inferred object method widens its return type to number");
+                break;
+            }
+
+            case "members.methodContextual":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "contextual object method has one property and no diagnostics");
+                Signature signature = SingleCall(checker, Property(properties, "format"));
+                Require(signature.ParametersData is { Length: 1 } parameters &&
+                        checker.GetTypeOfSymbol(parameters[0]) == checker.NumberType &&
+                        checker.GetReturnTypeOfSignature(signature) == checker.StringType,
+                    "contextual object method receives parameter and return types from Target");
+                break;
+            }
+
+            case "members.methodComputed":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "computed method has one property and no diagnostics");
+                Symbol method = Property(properties, "add");
+                Require((method.CheckFlags() & CheckFlags.Late) != 0 &&
+                        SingleCall(checker, method).ParametersData is { Length: 2 },
+                    "computed literal method is late-bound and retains its signature");
+                break;
+            }
+
+            case "members.getterExplicit":
+            case "members.getterInferred":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "getter literal has one property and no diagnostics");
+                Symbol getter = Property(properties, "answer");
+                CheckerType getterType = checker.GetTypeOfSymbolForObjectLiteral(getter);
+                Require(getter.Flags() == SymbolFlags.GetAccessor &&
+                        getter.CheckFlags() == CheckFlags.None &&
+                        getterType == checker.NumberType &&
+                        (checker.GetSignaturesOfType(getterType, SignatureKind.Call)?.Length ?? 0) == 0,
+                    "getter preserves accessor identity and resolves number without a call signature");
+                break;
+            }
+
+            case "members.accessorPair":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "paired accessor literal has one property and no diagnostics");
+                Symbol accessor = Property(properties, "answer");
+                Require(accessor.Flags() == (SymbolFlags.GetAccessor | SymbolFlags.SetAccessor) &&
+                        accessor.CheckFlags() == CheckFlags.None &&
+                        checker.GetTypeOfSymbolForObjectLiteral(accessor) == checker.NumberType,
+                    "getter and setter merge on one accessor symbol with number read type");
+                break;
+            }
+
+            case "members.getterMissingReturn":
+            {
+                Require(diagnostics.Length == 1 && diagnostics[0].Code() == 2378,
+                    "getter without a return reports TS2378");
+                CheckerType getterType = checker.GetTypeOfSymbolForObjectLiteral(
+                    Property(properties, "answer"));
+                Require((getterType.Flags() & TypeFlags.Void) != 0,
+                    "getter with no return value resolves to void");
+                break;
+            }
+
+            case "members.methodReturnError":
+            {
+                Require(diagnostics.Length == 1 && diagnostics[0].Code() == 2322,
+                    "object method return mismatch reports TS2322");
+                Signature signature = SingleCall(checker, Property(properties, "answer"));
+                Require(checker.GetReturnTypeOfSignature(signature) == checker.NumberType,
+                    "method return annotation remains number after body error");
+                break;
+            }
+
+            case "members.methodIfBody":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "method with if returns has one property and no diagnostics");
+                Signature signature = SingleCall(checker, Property(properties, "sign"));
+                Require(signature.ParametersData is { Length: 1 } parameters &&
+                        checker.GetTypeOfSymbol(parameters[0]) == checker.NumberType &&
+                        checker.GetReturnTypeOfSignature(signature) == checker.NumberType,
+                    "object-member if traversal aggregates both numeric return paths");
+                break;
+            }
+
+            case "members.methodReturnsLiteral":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "object-returning method has one property and no diagnostics");
+                CheckerType returned = checker.GetReturnTypeOfSignature(
+                    SingleCall(checker, Property(properties, "make")));
+                Symbol[] returnedProperties = checker.GetPropertiesOfType(returned) ?? [];
+                Require((returned.ObjectFlags() & ObjectFlags.ObjectLiteral) == 0 &&
+                        returnedProperties is { Length: 1 } &&
+                        returnedProperties[0].Name() == "a" &&
+                        checker.GetTypeOfSymbol(returnedProperties[0]) == checker.NumberType,
+                    "object-literal method return is widened through the anonymous object path");
+                break;
+            }
+
+            case "members.getterReturnsLiteral":
+            {
+                Require(properties is { Length: 1 } && diagnostics.Length == 0,
+                    "object-returning getter has one property and no diagnostics");
+                CheckerType returned = checker.GetTypeOfSymbolForObjectLiteral(
+                    Property(properties, "child"));
+                Symbol[] returnedProperties = checker.GetPropertiesOfType(returned) ?? [];
+                Require((returned.ObjectFlags() & ObjectFlags.ObjectLiteral) == 0 &&
+                        returnedProperties is { Length: 1 } &&
+                        returnedProperties[0].Name() == "a" &&
+                        checker.GetTypeOfSymbol(returnedProperties[0]) == checker.NumberType,
+                    "inferred getter return widens a returned object literal");
+                break;
+            }
         }
     }
 
@@ -821,13 +1078,15 @@ internal static class Program
     {
         (string Source, string ExpectedToken)[] cases =
         [
-            ("const value = { m() { return 1; } };", "Object-literal method"),
-            ("const value = { get x() { return 1; } };", "Object-literal accessor"),
             ("interface A { a: number } interface B { b: string } const value: A | B = { a: 1 };",
                 "Discriminated object-literal contextual types"),
             ("interface Target { [key: string]: number } let key: string = \"a\"; " +
                 "const value: Target = { [key]: 1 };", "Dynamic computed-property contextual lookup"),
             ("const value = { a: 1 as number };", "Non-const type assertions"),
+            ("const value = { m(flag: boolean): number { while (flag) { return 1; } return 0; } };",
+                "Return statements nested in control-flow"),
+            ("const value = { identity<T>(input: T): T { return input; } };",
+                "Constraint substitution for narrowing generic"),
         ];
 
         foreach ((string source, string expectedToken) in cases)
@@ -838,6 +1097,7 @@ internal static class Program
             try
             {
                 _ = checker.CheckExpression(node);
+                checker.ProduceDeferredDiagnostics();
             }
             catch (NotSupportedException exception) when (
                 exception.Message.Contains(expectedToken, StringComparison.Ordinal))
@@ -850,6 +1110,99 @@ internal static class Program
         }
 
         return cases.Length;
+    }
+
+    private static int VerifyProgramScenes()
+    {
+        (string Source, SourceCheckStatus Status, int? Code, string MessageToken)[] scenes =
+        [
+            (
+                "const box = { add(left: number, right: number): number { return left + right; } }; " +
+                "const total: number = box.add(1, 2);",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "const box = { add(left: number, right: number): number { return left + right; } }; " +
+                "const total: number = box.add(1, \"2\");",
+                SourceCheckStatus.SemanticErrors,
+                2345,
+                "Argument of type 'string'"),
+            (
+                "const box = { answer() { return 42; } }; const n: number = box.answer();",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "const box = { get answer(): number { return 42; } };",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "const box = { get answer() { return 42; } };",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "const box = { get answer() {} };",
+                SourceCheckStatus.SemanticErrors,
+                2378,
+                "A 'get' accessor must return a value"),
+            (
+                "const box = { get answer(): number { return \"bad\"; } };",
+                SourceCheckStatus.SemanticErrors,
+                2322,
+                "Type 'string' is not assignable to type 'number'"),
+            (
+                "const box = { get value(): number { return 1; }, set value(next: number) {} };",
+                SourceCheckStatus.Succeeded,
+                null,
+                ""),
+            (
+                "const box = { get value(): number { return 1; } }; const n: number = box.value;",
+                SourceCheckStatus.Unsupported,
+                null,
+                "getTypeOfAccessors"),
+        ];
+
+        for (int index = 0; index < scenes.Length; index++)
+        {
+            (string source, SourceCheckStatus status, int? code, string messageToken) = scenes[index];
+            SourceCheckResult result = SourceChecker.CheckSourceFile(
+                source,
+                "/oracle/object-literal-program-" + index.ToString(CultureInfo.InvariantCulture) + ".ts",
+                ScriptKind.TS);
+            if (result.Status != status)
+            {
+                string detail = result.Diagnostics.Count == 0
+                    ? "<no diagnostics>"
+                    : string.Join(" | ", result.Diagnostics.Select(diagnostic =>
+                        (diagnostic.Code?.ToString(CultureInfo.InvariantCulture) ?? "unsupported") + ":" +
+                        diagnostic.Message));
+                throw new InvalidDataException(
+                    $"Program scene {index} expected {status} but observed {result.Status}: {detail}");
+            }
+
+            if (code is not null)
+            {
+                SourceCheckDiagnostic? diagnostic = result.Diagnostics.FirstOrDefault(item => item.Code == code);
+                if (diagnostic is null)
+                {
+                    throw new InvalidDataException(
+                        $"Program scene {index} did not report expected diagnostic TS{code?.ToString(CultureInfo.InvariantCulture)}.");
+                }
+            }
+
+            if (messageToken.Length != 0 &&
+                !result.Diagnostics.Any(diagnostic =>
+                    diagnostic.Message.Contains(messageToken, StringComparison.Ordinal)))
+            {
+                throw new InvalidDataException(
+                    $"Program scene {index} did not contain expected diagnostic text '{messageToken}'.");
+            }
+        }
+
+        return scenes.Length;
     }
 
     private static string ResolveUpstreamInternal(string[] args)
@@ -987,6 +1340,7 @@ internal static class Program
         "    Index    int    `json:\"Index\"`",
         "    Strict   bool   `json:\"Strict\"`",
         "    Relation string `json:\"Relation\"`",
+        "    Deferred bool   `json:\"Deferred\"`",
         "}",
         "",
         "func main() {",
@@ -1000,7 +1354,7 @@ internal static class Program
         "    }",
         "    w := bufio.NewWriter(os.Stdout)",
         "    for _, req := range requests {",
-        "        for _, line := range checker.RunTSCObjectLiteralFixtureOracle(req.Key, req.Source, req.Index, req.Strict, req.Relation) {",
+        "        for _, line := range checker.RunTSCObjectLiteralFixtureOracle(req.Key, req.Source, req.Index, req.Strict, req.Relation, req.Deferred) {",
         "            if _, err := fmt.Fprintln(w, line); err != nil {",
         "                panic(err)",
         "            }",
