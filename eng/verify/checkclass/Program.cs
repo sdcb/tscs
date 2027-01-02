@@ -173,6 +173,7 @@ internal static class Program
             new("init.requiredUninitialized", "class C { x: string; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
             new("init.initialized", "class C { x: string = \"ok\"; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
             new("init.definite", "class C { x!: string; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
+            new("init.abstract", "abstract class C { abstract x: string; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
             new("init.optional", "class C { x?: string; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
             new("init.any", "class C { x: any; }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),
             new("init.constructorMissing", "class C { x: string; constructor() {} }", "class", K(Kind.ClassDeclaration), StrictNullChecks: true, StrictPropertyInitialization: true),

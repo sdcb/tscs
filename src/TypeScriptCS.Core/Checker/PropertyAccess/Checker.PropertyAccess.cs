@@ -463,9 +463,6 @@ internal partial class Checker
                NoImplicitAny;
     }
 
-    private bool IsPropertyWithoutInitializer(Node declaration) =>
-        declaration.Kind == Kind.PropertyDeclaration && NodeAccessors.Initializer(declaration) is null;
-
     private bool IsMethodAccessForCall(Node node)
     {
         while (node.Parent is { Kind: Kind.ParenthesizedExpression } parent)
