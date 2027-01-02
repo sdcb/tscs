@@ -1622,12 +1622,27 @@ internal static class Program
                 substitutionRelationBase,
                 Checker.NewSimpleTypeMapper(instC, instChecker.NumberType)),
             instChecker.StringType));
-        if (!DidPanic(() => _ = instChecker.InstantiateType(
-                instChecker.NewSubstitutionType(instA, instChecker.StringType!),
-                Checker.NewSimpleTypeMapper(instA, instB))))
-        {
-            throw new InvalidDataException("Type-variable substitution relation must fail explicitly until type-parameter relations exist.");
-        }
+        Type substitutionTypeVariable = instChecker.NewSubstitutionType(
+            instA,
+            instChecker.StringType!);
+        Type? substitutionTypeVariableResult = instChecker.InstantiateType(
+            substitutionTypeVariable,
+            Checker.NewSimpleTypeMapper(instA, instB));
+        Type directTypeVariableSubstitution = instChecker.GetSubstitutionType(
+            instB,
+            instChecker.StringType!);
+        Emit("instantiate.substitution.typeVariableIdentity", ReferenceEquals(
+            substitutionTypeVariableResult,
+            directTypeVariableSubstitution));
+        Emit("instantiate.substitution.typeVariableBase", ReferenceEquals(
+            substitutionTypeVariableResult!.AsSubstitutionType().BaseType(),
+            instB));
+        Emit("instantiate.substitution.typeVariableConstraint", ReferenceEquals(
+            substitutionTypeVariableResult.AsSubstitutionType().SubstConstraint(),
+            instChecker.StringType));
+        Emit("instantiate.substitution.typeVariableDistinct", !ReferenceEquals(
+            substitutionTypeVariableResult,
+            substitutionTypeVariable));
 
         Type indexForInstantiation = instChecker.GetIndexType(instA);
         Type indexInstantiated = instChecker.InstantiateType(

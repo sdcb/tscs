@@ -1521,6 +1521,13 @@ func runMapperInstantiationOracle() []string {
 	emit("instantiate.substitution.relationNever", inst.instantiateType(substitutionRelationNever, newSimpleTypeMapper(iC, inst.numberType)) == inst.neverType)
 	substitutionRelationBase := inst.newSubstitutionType(inst.stringType, inst.stringType)
 	emit("instantiate.substitution.relationBase", inst.instantiateType(substitutionRelationBase, newSimpleTypeMapper(iC, inst.numberType)) == inst.stringType)
+	substitutionTypeVariable := inst.newSubstitutionType(iA, inst.stringType)
+	substitutionTypeVariableResult := inst.instantiateType(substitutionTypeVariable, newSimpleTypeMapper(iA, iB))
+	directTypeVariableSubstitution := inst.getSubstitutionType(iB, inst.stringType)
+	emit("instantiate.substitution.typeVariableIdentity", substitutionTypeVariableResult == directTypeVariableSubstitution)
+	emit("instantiate.substitution.typeVariableBase", substitutionTypeVariableResult.AsSubstitutionType().BaseType() == iB)
+	emit("instantiate.substitution.typeVariableConstraint", substitutionTypeVariableResult.AsSubstitutionType().SubstConstraint() == inst.stringType)
+	emit("instantiate.substitution.typeVariableDistinct", substitutionTypeVariableResult != substitutionTypeVariable)
 
 	indexForInstantiation := inst.getIndexType(iA)
 	indexInstantiated := inst.instantiateType(indexForInstantiation, newSimpleTypeMapper(iA, inst.unknownType))

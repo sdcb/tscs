@@ -59,7 +59,8 @@ This verifier exercises the checker type contract against the real
   target, optional/rest normalization, variadic tuple distribution, and
   substitution, index, indexed-access, template-literal, and conditional
   instantiation; primitive/literal substitution assignability
-  reduction to the base type or intersection; NoInfer and generic substitution
+  and type-variable relation reduction to the base type, substitution, or
+  intersection; NoInfer and generic substitution
   caching; `CouldContainTypeVariables`; active mapper recursion caches and
   counters; permissive/restrictive instantiation caches; generic object/index
   flags.
@@ -140,8 +141,8 @@ extension points on the partial classes:
   100,000-element union cross-product diagnostic fail explicitly until their
   dependency slices exist. String-mapping instantiation remains an explicit
   failure.
-  Substitution relation reduction supports primitive/literal relations;
-  type-variable and structured-object relation fallback still fails explicitly.
+  Substitution relation reduction supports primitive/literal and type-variable
+  relations; structured-object relation fallback still fails explicitly.
   Instantiation-depth diagnostics remain explicit failures.
 - Cache key digest values use 128-bit FNV-1a rather than xxh3; logical key
   equivalence and cache identity are preserved, but raw digest words are not

@@ -159,6 +159,7 @@ internal static class Program
         new("force-tuple", StrictConfig, "const value = [1, \"s\", true];", CheckMode.ForceTuple),
         new("const-assertion-as", StrictConfig, "const value = [1, \"s\", true] as const;"),
         new("const-assertion-angle", StrictConfig, "const value = <const>[1, \"s\", true];"),
+        new("nonconst-assertion-element", StrictConfig, "const value = [[1] as number[]];"),
         new("nested-const-assertion", StrictConfig, "const value = [[1, 2], [\"a\", \"b\"]] as const;"),
         new("spread-array-element", StrictConfig, "const value = [...[1, 2], \"x\"];"),
         new("spread-const-tuple", StrictConfig, "const value = [...([1, \"s\"] as const), true];"),
@@ -338,24 +339,7 @@ internal static class Program
         ExpectBoundary(
             () => structuredChecker.CheckExpressionEx(structuredLiteral, CheckMode.Normal),
             "structured subtype-relation");
-
-        string assertionRoot = CreateFixture(
-            Path.Combine(temporaryDirectory, "boundary-nonconst-assertion"),
-            new DifferentialCase("boundary-nonconst-assertion", StrictConfig, "const value = [[1] as number[]];"));
-        RootedDirectoryPath assertionRootDirectory =
-            TsPathUtil.RootedDirectoryPathFromAbsolute(assertionRoot.Replace('\\', '/'));
-        ProgramGraph assertionGraph = ProgramGraphLoader.LoadFromConfigFile(
-            assertionRootDirectory.ResolveFile("tsconfig.json"),
-            OsVfs.FS());
-        var assertionProgram = new CheckerProgram(assertionGraph);
-        CheckerApi assertionChecker = CheckerApi.NewChecker(assertionProgram);
-        SourceFile assertionFile = assertionProgram.SourceFiles().Single(static source =>
-            source.FileName.AsString().EndsWith("/main.ts", StringComparison.Ordinal));
-        ArrayLiteralExpression assertionLiteral = FindFirstArrayLiteral(assertionFile);
-        ExpectBoundary(
-            () => assertionChecker.CheckExpression(assertionLiteral),
-            "Non-const type assertions");
-        return 3;
+        return 2;
     }
 
     private static int VerifyUnifiedObjectLiteralIntegration(string temporaryDirectory)

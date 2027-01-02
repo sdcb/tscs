@@ -11,7 +11,8 @@ library declarations, so `Array` and `ReadonlyArray` come from the bound
 when present, so both the normal worker dispatch and `CheckArrayLiteral` run.
 
 Cases cover normal and empty arrays, mixed unions, force-tuple mode, `as const`
-and `<const>` assertions, nested const propagation, array and tuple spreads,
+and `<const>` assertions, nested const propagation, a non-const `as number[]`
+assertion on an array element, array and tuple spreads,
 spread normalization inside const and tuple contexts, contextual array and tuple
 annotations, readonly selection, omitted elements with and without
 `exactOptionalPropertyTypes`, signed numeric literals, repeated-call identity,
@@ -24,11 +25,10 @@ overlay that enters the pinned Go expression worker for the same node.
 
 The verifier also checks explicit boundaries for missing real global library
 declarations and subtype reduction between structured array element types (the
-full structured subtype-relation slice), plus explicit rejection of a non-const
-type assertion inside an array. Two direct C# integration checks confirm that
-ordinary and const-asserted object-literal elements flow through the unified
-ObjectLiterals checker and preserve array-literal flags and readonly literal
-typing.
+full structured subtype-relation slice). Two direct C# integration checks
+confirm that ordinary and const-asserted object-literal elements flow through
+the unified ObjectLiterals checker and preserve array-literal flags and
+readonly literal typing.
 
 Run from the repository root:
 
