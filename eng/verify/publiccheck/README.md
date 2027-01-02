@@ -17,8 +17,11 @@ formatted message, and related information.
 Additional checks cover:
 
 - explicit `Unsupported` classification for unsupported script kinds,
-  statements, declaration forms, JSDoc, directives, and object literals, with
-  Go statuses recorded to show that these cases are preview boundaries;
+  statements, declaration forms, directives, and object literals, with Go
+  statuses recorded to show that these cases are preview boundaries;
+- Go-positive JSDoc comment, tag, and inline-link cases confirming that the
+  migrated production `Checker/JSDocChecking` path is no longer a preview
+  boundary and matches real Go Programs exactly;
 - strict `noImplicitAny` success checks for ordinary unannotated `let`/`const`
   initializers with inferred type and symbol-cache assertions, plus explicit
   `AutoType` and `AutoArrayType` boundary assertions against real Go Programs;

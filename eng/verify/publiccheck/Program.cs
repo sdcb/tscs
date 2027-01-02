@@ -278,9 +278,26 @@ internal static class Program
         new(
             "boundary-jsdoc",
             "/** docs */\nlet x: number = 1;\n",
-            SourceCheckStatus.Unsupported,
-            CompareExactly: false,
-            ExpectedGoStatus: "success"),
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
+        new(
+            "jsdoc-inline-links",
+            "/** See {@link x}, {@linkcode x}, and {@linkplain x}. */\n" +
+            "let x: number = 1;\n",
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
+        new(
+            "jsdoc-tags",
+            "/**\n" +
+            " * @type {number}\n" +
+            " * @see {@link x}\n" +
+            " */\n" +
+            "let x: number = 1;\n",
+            SourceCheckStatus.Succeeded,
+            CompareExactly: true,
+            ExpectedGoStatus: null),
         new(
             "boundary-triple-slash-reference",
             "/// <reference path=\"./missing.ts\" />\nlet x: number = 1;\n",
