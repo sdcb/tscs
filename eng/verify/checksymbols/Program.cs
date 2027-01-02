@@ -36,6 +36,7 @@ internal static class Program
         LastInterface,
         Enum,
         Module,
+        LastClass,
     }
 
     private enum ShapeKind
@@ -46,6 +47,7 @@ internal static class Program
         Module,
         AmbientModule,
         ShorthandModule,
+        Class,
     }
 
     private readonly record struct Fixture(string Key, string Source, NodeSelector Selector);
@@ -87,6 +89,7 @@ internal static class Program
             int functionInterfaceChecks = VerifyFunctionAndInterfaceResolution();
             int moduleEnumChecks = VerifyModuleAndEnumResolution();
             int classInterfaceChecks = VerifyClassAndInterfaceDeclarations();
+            int classValueChecks = VerifyClassValueSymbolResolution();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -97,7 +100,8 @@ internal static class Program
                 $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks and " +
                 $"{functionInterfaceChecks.ToString(CultureInfo.InvariantCulture)} function/interface checks and " +
                 $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks and " +
-                $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks passed.");
+                $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks and " +
+                $"{classValueChecks.ToString(CultureInfo.InvariantCulture)} class value-symbol checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -288,6 +292,26 @@ internal static class Program
             "function f(x: string): number { return 1; } namespace f { export const z: string; }",
             NodeSelector.Function,
             ShapeKind.Module),
+        new(
+            "shape.class.value",
+            "class C { static x: number; constructor(a: string); m(): void {} }",
+            NodeSelector.Class,
+            ShapeKind.Class),
+        new(
+            "shape.class.derived",
+            "class Base { static baseProp: string; constructor(input: number); } class Derived extends Base { static ownProp: number; constructor(input: number, extra: string); }",
+            NodeSelector.LastClass,
+            ShapeKind.Class),
+        new(
+            "shape.class.generic",
+            "class GenericBox<T> { static tag: string; }",
+            NodeSelector.Class,
+            ShapeKind.Class),
+        new(
+            "shape.class.staticMethod",
+            "class S { static m(x: string): number { return 1; } }",
+            NodeSelector.Class,
+            ShapeKind.Class),
     ];
 
     private static List<MultiFileShapeFixture> MultiFileShapeFixtures() =>
@@ -558,6 +582,127 @@ internal static class Program
             }
         }
 
+        void EmitClassValueShape(
+            string prefix,
+            Checker checker,
+            Symbol symbol,
+            SourceFile[] files)
+        {
+            CheckerType declared = checker.GetDeclaredTypeOfSymbol(symbol);
+            CheckerType valueType = checker.GetTypeOfSymbol(symbol);
+            Symbol[]? properties = checker.GetPropertiesOfType(valueType);
+            EmitType(prefix + ".declaredType", declared);
+            EmitType(prefix + ".type", valueType);
+            Emit(prefix + ".propertiesNull", properties is null);
+            Emit(prefix + ".propertyCount", properties?.Length ?? 0);
+            if (properties is not null)
+            {
+                for (int index = 0; index < properties.Length; index++)
+                {
+                    Symbol property = properties[index];
+                    string propertyPrefix =
+                        prefix + ".property." + index.ToString(CultureInfo.InvariantCulture);
+                    Emit(propertyPrefix + ".name", property.Name());
+                    Emit(propertyPrefix + ".flags", (uint)property.Flags());
+                    Emit(propertyPrefix + ".checkFlags", (uint)property.CheckFlags());
+                    CheckerType propertyType = checker.GetTypeOfSymbol(property);
+                    if ((property.Flags() & (SymbolFlags.Function | SymbolFlags.Method)) != 0)
+                    {
+                        Signature[]? memberSignatures =
+                            checker.GetSignaturesOfType(propertyType, SignatureKind.Call);
+                        EmitType(propertyPrefix + ".type", propertyType);
+                        Emit(propertyPrefix + ".signaturesNull", memberSignatures is null);
+                        Emit(propertyPrefix + ".signatureCount", memberSignatures?.Length ?? 0);
+                        if (memberSignatures is not null)
+                        {
+                            for (int signatureIndex = 0; signatureIndex < memberSignatures.Length; signatureIndex++)
+                            {
+                                EmitSignature(
+                                    propertyPrefix + ".signature." +
+                                        signatureIndex.ToString(CultureInfo.InvariantCulture),
+                                    checker,
+                                    memberSignatures[signatureIndex]);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        EmitType(propertyPrefix + ".type", propertyType);
+                    }
+                }
+            }
+
+            IndexInfo[]? indexInfos = checker.GetIndexInfosOfType(valueType);
+            Emit(prefix + ".indexInfosNull", indexInfos is null);
+            Emit(prefix + ".indexInfoCount", indexInfos?.Length ?? 0);
+            if (indexInfos is not null)
+            {
+                for (int index = 0; index < indexInfos.Length; index++)
+                {
+                    IndexInfo info = indexInfos[index];
+                    string infoPrefix = prefix + ".indexInfo." + index.ToString(CultureInfo.InvariantCulture);
+                    Emit(infoPrefix + ".keyTypeId", (uint)info.KeyTypeData!.Id());
+                    Emit(infoPrefix + ".keyTypeFlags", (uint)info.KeyTypeData.Flags());
+                    Emit(infoPrefix + ".valueTypeId", (uint)info.ValueTypeData!.Id());
+                    Emit(infoPrefix + ".valueTypeFlags", (uint)info.ValueTypeData.Flags());
+                    Emit(infoPrefix + ".isReadonly", info.IsReadonlyData);
+                    Emit(infoPrefix + ".declarationNull", info.DeclarationData is null);
+                }
+            }
+
+            Signature[]? callSignatures = checker.GetSignaturesOfType(valueType, SignatureKind.Call);
+            Emit(prefix + ".callSignaturesNull", callSignatures is null);
+            Emit(prefix + ".callSignatureCount", callSignatures?.Length ?? 0);
+            if (callSignatures is not null)
+            {
+                for (int index = 0; index < callSignatures.Length; index++)
+                {
+                    EmitSignature(
+                        prefix + ".callSignature." + index.ToString(CultureInfo.InvariantCulture),
+                        checker,
+                        callSignatures[index]);
+                }
+            }
+
+            Signature[]? constructSignatures = checker.GetSignaturesOfType(valueType, SignatureKind.Construct);
+            Emit(prefix + ".constructSignaturesNull", constructSignatures is null);
+            Emit(prefix + ".constructSignatureCount", constructSignatures?.Length ?? 0);
+            if (constructSignatures is not null)
+            {
+                for (int index = 0; index < constructSignatures.Length; index++)
+                {
+                    EmitSignature(
+                        prefix + ".constructSignature." + index.ToString(CultureInfo.InvariantCulture),
+                        checker,
+                        constructSignatures[index]);
+                }
+            }
+
+            CheckerType second = checker.GetTypeOfSymbol(symbol);
+            Emit(prefix + ".repeat.identity", ReferenceEquals(second, valueType));
+            if (properties is { Length: > 0 })
+            {
+                Symbol? byName = checker.GetPropertyOfType(valueType, properties[0].Name());
+                Emit(prefix + ".repeat.propertyIdentity", ReferenceEquals(byName, properties[0]));
+            }
+            else
+            {
+                Emit(prefix + ".repeat.propertyIdentity", false);
+            }
+
+            ValueSymbolLinks? links = checker.ValueSymbolLinks.TryGet(symbol);
+            Emit(prefix + ".link.identity", links is not null && ReferenceEquals(links.ResolvedType, second));
+            Emit(prefix + ".typeCount", checker.TypeCount);
+            Emit(prefix + ".signatureCountTotal", checker.SignatureCount);
+            for (int fileIndex = 0; fileIndex < files.Length; fileIndex++)
+            {
+                EmitDiagnostics(
+                    prefix + ".diag.file." + fileIndex.ToString(CultureInfo.InvariantCulture),
+                    checker,
+                    files[fileIndex]);
+            }
+        }
+
         foreach (Fixture fixture in Fixtures())
         {
             SourceFile file = ParseAndBind(fixture.Source);
@@ -806,6 +951,12 @@ internal static class Program
                         break;
                     }
 
+                    case ShapeKind.Class:
+                    {
+                        EmitClassValueShape(prefix, checker, symbol, [file]);
+                        break;
+                    }
+
                     default:
                         throw new InvalidOperationException("Unknown shape kind.");
                 }
@@ -956,11 +1107,12 @@ internal static class Program
             NodeSelector.LastInterface => Kind.InterfaceDeclaration,
             NodeSelector.Enum => Kind.EnumDeclaration,
             NodeSelector.Module => Kind.ModuleDeclaration,
+            NodeSelector.LastClass => Kind.ClassDeclaration,
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
 
         Node? found = null;
-        bool findLast = selector is NodeSelector.LastVariable or NodeSelector.LastInterface;
+        bool findLast = selector is NodeSelector.LastVariable or NodeSelector.LastInterface or NodeSelector.LastClass;
         bool Visit(Node current)
         {
             if (current.Kind == targetKind)
@@ -996,7 +1148,6 @@ internal static class Program
             ("let x;", NodeSelector.Variable, "unannotated declaration type inference"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
             ("const f = (x: string) => 1;", NodeSelector.Parameter, "isContextSensitive expression analysis"),
-            ("class C {}", NodeSelector.Class, "getTypeOfFuncClassEnumModule(class)"),
         ];
 
         foreach ((string source, NodeSelector selector, string expectedToken) in cases)
@@ -1028,7 +1179,6 @@ internal static class Program
             (SymbolFlags.Property, CheckFlags.Mapped, "getTypeOfMappedSymbol"),
             (SymbolFlags.Property, CheckFlags.ReverseMapped, "getTypeOfReverseMappedSymbol"),
             (SymbolFlags.Property | SymbolFlags.Accessor, CheckFlags.None, "getTypeOfAccessors"),
-            (SymbolFlags.Class, CheckFlags.None, "getTypeOfFuncClassEnumModule(class)"),
             (SymbolFlags.Alias, CheckFlags.None, "getTypeOfAlias"),
         ];
 
@@ -1894,6 +2044,154 @@ internal static class Program
         }
 
         return 7;
+    }
+
+    private static int VerifyClassValueSymbolResolution()
+    {
+        // Class value symbol: anonymous static object, prototype, constructor, and static method.
+        SourceFile classFile = ParseAndBind(
+            "class C { static x: number; constructor(a: string); static m(y: number): string { return \"x\"; } }");
+        Node classDeclaration = SelectDeclaration(classFile, NodeSelector.Class);
+        Symbol classSymbol = RequireSymbol(classDeclaration, "C");
+        Checker classChecker = NewChecker(Configs()[0], classFile);
+        CheckerType classDeclared = classChecker.GetDeclaredTypeOfSymbol(classSymbol);
+        CheckerType classValue = classChecker.GetTypeOfSymbol(classSymbol);
+        Symbol[]? classProperties = classChecker.GetPropertiesOfType(classValue);
+        Symbol? staticX = classChecker.GetPropertyOfType(classValue, "x");
+        Symbol? staticM = classChecker.GetPropertyOfType(classValue, "m");
+        Symbol? prototype = classChecker.GetPropertyOfType(classValue, "prototype");
+        Signature[]? constructSignatures = classChecker.GetSignaturesOfType(
+            classValue,
+            SignatureKind.Construct);
+        CheckerType staticMethodType = staticM is not null
+            ? classChecker.GetTypeOfSymbol(staticM)
+            : throw new InvalidDataException("Class static method property was not resolved.");
+        Signature[]? staticMethodSignatures = classChecker.GetSignaturesOfType(
+            staticMethodType,
+            SignatureKind.Call);
+        ValueSymbolLinks? classLinks = classChecker.ValueSymbolLinks.TryGet(classSymbol);
+        if (classValue.Kind() != TypeKind.Object ||
+            (classValue.ObjectFlags() & (ObjectFlags.Anonymous | ObjectFlags.MembersResolved)) !=
+                (ObjectFlags.Anonymous | ObjectFlags.MembersResolved) ||
+            !ReferenceEquals(classValue.Symbol(), classSymbol) ||
+            classLinks is null ||
+            !ReferenceEquals(classLinks.ResolvedType, classValue) ||
+            classProperties is not { Length: 3 } ||
+            staticX is null ||
+            !ReferenceEquals(classChecker.GetTypeOfSymbol(staticX), classChecker.NumberType) ||
+            prototype is null ||
+            !ReferenceEquals(classChecker.GetTypeOfSymbol(prototype), classDeclared) ||
+            constructSignatures is not { Length: 1 } ||
+            constructSignatures[0].Parameters() is not { Length: 1 } constructorParameters ||
+            !ReferenceEquals(classChecker.GetTypeOfParameter(constructorParameters[0]), classChecker.StringType) ||
+            !ReferenceEquals(classChecker.GetReturnTypeOfSignature(constructSignatures[0]), classDeclared) ||
+            staticMethodSignatures is not { Length: 1 } ||
+            staticMethodSignatures[0].Parameters() is not { Length: 1 } methodParameters ||
+            !ReferenceEquals(classChecker.GetTypeOfParameter(methodParameters[0]), classChecker.NumberType) ||
+            !ReferenceEquals(
+                classChecker.GetReturnTypeOfSignature(staticMethodSignatures[0]),
+                classChecker.StringType) ||
+            (classChecker.GetSignaturesOfType(classValue, SignatureKind.Call)?.Length ?? 0) != 0 ||
+            (classChecker.GetDiagnosticsForFile(classFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Class value symbol did not expose static members, prototype, or construct signatures.");
+        }
+
+        uint classTypeCount = classChecker.TypeCount;
+        uint classSignatureCount = classChecker.SignatureCount;
+        if (!ReferenceEquals(classChecker.GetTypeOfSymbol(classSymbol), classValue) ||
+            !ReferenceEquals(classChecker.GetPropertyOfType(classValue, "m"), staticM) ||
+            !ReferenceEquals(classChecker.GetSignaturesOfType(classValue, SignatureKind.Construct)![0], constructSignatures[0]) ||
+            classChecker.TypeCount != classTypeCount ||
+            classChecker.SignatureCount != classSignatureCount)
+        {
+            throw new InvalidDataException(
+                "Repeated class value symbol, member, and signature queries changed cache identity.");
+        }
+
+        // Derived class inherits static properties and resolves its explicit constructor.
+        SourceFile derivedFile = ParseAndBind(
+            "class Base { static baseProp: string; constructor(input: number); } " +
+            "class Derived extends Base { static ownProp: number; constructor(input: number, extra: string); }");
+        Node derivedDeclaration = SelectDeclaration(derivedFile, NodeSelector.LastClass);
+        Symbol derivedSymbol = RequireSymbol(derivedDeclaration, "Derived");
+        Checker derivedChecker = NewChecker(Configs()[0], derivedFile);
+        CheckerType derivedDeclared = derivedChecker.GetDeclaredTypeOfSymbol(derivedSymbol);
+        CheckerType derivedValue = derivedChecker.GetTypeOfSymbol(derivedSymbol);
+        Symbol? inheritedBaseProp = derivedChecker.GetPropertyOfType(derivedValue, "baseProp");
+        Symbol? ownProp = derivedChecker.GetPropertyOfType(derivedValue, "ownProp");
+        Signature[]? derivedConstructors = derivedChecker.GetSignaturesOfType(
+            derivedValue,
+            SignatureKind.Construct);
+        if (inheritedBaseProp is null ||
+            !ReferenceEquals(derivedChecker.GetTypeOfSymbol(inheritedBaseProp), derivedChecker.StringType) ||
+            ownProp is null ||
+            !ReferenceEquals(derivedChecker.GetTypeOfSymbol(ownProp), derivedChecker.NumberType) ||
+            derivedConstructors is not { Length: 1 } ||
+            derivedConstructors[0].Parameters() is not { Length: 2 } derivedParameters ||
+            !ReferenceEquals(
+                derivedChecker.GetTypeOfParameter(derivedParameters[0]),
+                derivedChecker.NumberType) ||
+            !ReferenceEquals(
+                derivedChecker.GetTypeOfParameter(derivedParameters[1]),
+                derivedChecker.StringType) ||
+            !ReferenceEquals(
+                derivedChecker.GetReturnTypeOfSignature(derivedConstructors[0]),
+                derivedDeclared) ||
+            (derivedChecker.GetDiagnosticsForFile(derivedFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Derived class static members or explicit constructor did not resolve through ClassChecking.");
+        }
+
+        // Generic class without constructor receives the default generic construct signature and prototype reference.
+        SourceFile genericFile = ParseAndBind("class GenericBox<T> { static tag: string; }");
+        Node genericDeclaration = SelectDeclaration(genericFile, NodeSelector.Class);
+        Symbol genericSymbol = RequireSymbol(genericDeclaration, "GenericBox");
+        Checker genericChecker = NewChecker(Configs()[0], genericFile);
+        CheckerType genericDeclared = genericChecker.GetDeclaredTypeOfSymbol(genericSymbol);
+        CheckerType genericValue = genericChecker.GetTypeOfSymbol(genericSymbol);
+        Symbol? prototypeSymbol = genericChecker.GetPropertyOfType(genericValue, "prototype");
+        CheckerType? prototypeType = prototypeSymbol is null
+            ? null
+            : genericChecker.GetTypeOfSymbol(prototypeSymbol);
+        Signature[]? genericConstructors = genericChecker.GetSignaturesOfType(
+            genericValue,
+            SignatureKind.Construct);
+        if (prototypeType is null ||
+            prototypeType.Kind() != TypeKind.TypeReference ||
+            !ReferenceEquals(prototypeType.AsTypeReference()!.TargetData, genericDeclared) ||
+            prototypeType.AsTypeReference()!.ResolvedTypeArguments is not { Length: 1 } prototypeArguments ||
+            !ReferenceEquals(prototypeArguments[0], genericChecker.AnyType) ||
+            genericConstructors is not { Length: 1 } ||
+            (genericConstructors[0].Flags() & SignatureFlags.Construct) == 0 ||
+            !ReferenceEquals(
+                genericChecker.GetReturnTypeOfSignature(genericConstructors[0]),
+                genericDeclared) ||
+            (genericChecker.GetDiagnosticsForFile(genericFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Generic class value symbol did not resolve default constructor and prototype reference.");
+        }
+
+        // typeof class resolves to the same cached static value type.
+        SourceFile typeofFile = ParseAndBind("class C { static x: number; } let y: typeof C;");
+        List<Node> typeofVariables = SelectDeclarations(typeofFile, Kind.VariableDeclaration);
+        Node typeofClassDeclaration = SelectDeclaration(typeofFile, NodeSelector.Class);
+        Symbol typeofClassSymbol = RequireSymbol(typeofClassDeclaration, "C typeof");
+        Checker typeofChecker = NewChecker(Configs()[0], typeofFile);
+        CheckerType typeofClassValue = typeofChecker.GetTypeOfSymbol(typeofClassSymbol);
+        CheckerType typeofVariableType = typeofChecker.GetTypeOfSymbol(
+            RequireSymbol(typeofVariables[0], "typeof variable"));
+        if (!ReferenceEquals(typeofVariableType, typeofClassValue) ||
+            (typeofChecker.GetDiagnosticsForFile(typeofFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "typeof class query did not reuse the cached class value symbol type.");
+        }
+
+        return 4;
     }
 
     private static string ResolveUpstreamInternal(string[] args)

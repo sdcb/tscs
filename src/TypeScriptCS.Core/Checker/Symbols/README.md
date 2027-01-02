@@ -38,9 +38,12 @@ links plus the shared readonly numeric index info; modules reuse
 function/interface/namespace symbols use the same member/export link cache.
 Numeric and string enum members return their fresh literal declared types, and
 enum `typeof` indexing uses the upstream number-to-string index rule. Class
-declared types always carry a `this` type parameter, while class value-symbol
-object types and late-bound computed/assignment export names still fail
-explicitly.
+declared types always carry a `this` type parameter. Class value symbols
+delegate to `Checker/ClassChecking` for base-constructor and mixin-type-variable
+intersections, then install static exports, inherited static properties, the
+prototype property type, index information, and explicit or default construct
+signatures on the class value object. `typeof C` reuses the same cached class
+value type; late-bound computed/assignment export names still fail explicitly.
 
 Interface declaration-type construction ports `isThislessInterface`: extends
 clauses are resolved through the shared entity-name pipeline, base interface
@@ -72,10 +75,10 @@ as transient unresolved `TypeAlias` symbols exactly as upstream, and declared
 type/type-alias caches remain the only symbol-to-type state owned here.
 
 Inference without an annotation, accessors, import/export aliases, mapped
-symbols, class value-symbol object types, class/interface base-type member
-resolution in `Checker/ObjectTypes`, generic arity diagnostic formatting,
-omitted default type arguments, control-flow/narrowing, JSDoc, and specialized
-diagnostics remain in their owning checker slices. Encountering one of those paths throws
+symbols, class/interface base-type member resolution in `Checker/ObjectTypes`,
+generic arity diagnostic formatting, omitted default type arguments,
+control-flow/narrowing, JSDoc, and specialized diagnostics remain in their
+owning checker slices. Encountering one of those paths throws
 `NotSupportedException` with the missing upstream feature name. Composite type
 nodes such as unions continue to be owned by `Checker/TypeNodes`, and their
 named child references delegate back to this shared TypeReference path. Bound

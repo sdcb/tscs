@@ -7,14 +7,16 @@
 // index info, getTypeOfVariableOrParameterOrProperty,
 // getTypeForVariableLikeDeclaration, widenTypeForVariableLikeDeclaration,
 // addOptionality, removeMissingType, type-resolution stack, and
-// context-sensitive parameter helpers), and types.go.
+// context-sensitive parameter helpers; class value symbols delegate to the
+// shared Checker/ClassChecking getTypeOfFuncClassEnumModule class branch,
+// getTypeOfPrototypeProperty, and class static member resolution), and types.go.
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated the checker symbol-to-type path to C#,
 // preserving dispatch order, check-flag precedence, value/type-node link reuse,
 // optional-type allocation order, and circular-resolution tracking. Named
 // declarations, name resolution, and diagnostics live in sibling files; unported
-// inference, accessor, mapped, class, and remaining import-alias diagnostic paths
-// fail explicitly.
+// inference, accessor, mapped, and remaining import-alias diagnostic paths fail
+// explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -153,13 +155,21 @@ internal partial class Checker
         ValueSymbolLinks links = ValueSymbolLinks.Get(symbol);
         if (links.ResolvedType is not null)
         {
+            if ((symbol.Flags() & SymbolFlags.Class) != 0)
+            {
+                ResolveClassStaticTypeMembers(links.ResolvedType);
+            }
+
             return links.ResolvedType;
         }
 
         SymbolFlags flags = symbol.Flags();
         if ((flags & SymbolFlags.Class) != 0)
         {
-            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(class)");
+            Type classValueType = GetTypeOfClass(symbol);
+            links.ResolvedType ??= classValueType;
+            ResolveClassStaticTypeMembers(links.ResolvedType);
+            return links.ResolvedType;
         }
 
         if ((flags & SymbolFlags.Module) != 0 && IsShorthandAmbientModuleSymbol(symbol))
@@ -222,7 +232,8 @@ internal partial class Checker
         Symbol symbol = GetMergedSymbol(type.SymbolValue ?? originalSymbol) ?? originalSymbol;
         if ((symbol.Flags() & SymbolFlags.Class) != 0)
         {
-            throw UnsupportedSymbolFeature("getTypeOfFuncClassEnumModule(class)");
+            EnsureClassStaticTypeMembers(type);
+            return;
         }
 
         SymbolTable? members = GetExportsOfAnonymousObjectSymbol(symbol);
@@ -289,6 +300,39 @@ internal partial class Checker
                 extra.SignaturesData = signatures;
                 extra.CallSignatureCount = signatures.Length;
             }
+        }
+    }
+
+    /// <summary>
+    /// Installs class static members and construct signatures for a class value
+    /// type or the anonymous constituents of a mixin-base intersection. Upstream
+    /// performs this lazily in resolveAnonymousTypeMembers; eager installation
+    /// keeps the shared ObjectTypes resolver off its unsupported class branch.
+    /// </summary>
+    private void ResolveClassStaticTypeMembers(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] constituents = type.Types() ?? [];
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                Type constituent = constituents[index];
+                if ((constituent.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
+                    constituent.SymbolValue is { } constituentSymbol &&
+                    (constituentSymbol.Flags() & SymbolFlags.Class) != 0)
+                {
+                    EnsureClassStaticTypeMembers(constituent);
+                }
+            }
+
+            return;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.Anonymous) != 0 &&
+            type.SymbolValue is { } symbol &&
+            (symbol.Flags() & SymbolFlags.Class) != 0)
+        {
+            EnsureClassStaticTypeMembers(type);
         }
     }
 
