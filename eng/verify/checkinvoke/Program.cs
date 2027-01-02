@@ -168,6 +168,11 @@ internal static class Program
             0,
             [2304]),
         new(
+            "untyped.unresolvedSuggestion",
+            "notDefined(1);\n",
+            0,
+            [2552]),
+        new(
             "untyped.unresolvedArguments",
             "missing(1, \"x\");\n",
             0,
@@ -187,6 +192,36 @@ internal static class Program
             "declare const f: any;\nf(missing);\n",
             0,
             [2304]),
+        new(
+            "nullable.null",
+            "declare const value: null;\nvalue();\n",
+            0,
+            [2721]),
+        new(
+            "nullable.undefined",
+            "declare const value: undefined;\nvalue();\n",
+            0,
+            [2722]),
+        new(
+            "nullable.union",
+            "declare const f: ((x: number) => string) | null;\nf(1);\n",
+            0,
+            [2721]),
+        new(
+            "nullable.unionMismatch",
+            "declare const f: ((x: number) => string) | null;\nf(\"bad\");\n",
+            0,
+            [2721, 2345]),
+        new(
+            "nullable.both",
+            "declare const f: ((x: number) => string) | null | undefined;\nf(1);\n",
+            0,
+            [2723]),
+        new(
+            "unknown.callee",
+            "declare const value: unknown;\nvalue();\n",
+            0,
+            [18046]),
         new(
             "nested.returnArgument",
             "declare function inner(x: number): string;\n" +
@@ -449,10 +484,6 @@ internal static class Program
             (
                 "non-callable",
                 "declare let x: number;\nx();\n",
-                "apparent-type"),
-            (
-                "nullable-callable",
-                "declare let f: ((x: number) => string) | null;\nf(1);\n",
                 "apparent-type"),
             (
                 "optional-call",

@@ -641,6 +641,88 @@ internal static class Program
                     "export = local;\n",
             },
             ExpectedPerFileDiagnosticCodes: [[], [2309]]),
+        new DifferentialCase(
+            "deferred-call-diagnostics",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "function double(value: number): number { return value * 2; }\n" +
+                    "const total: number = double(\"4\");\n" +
+                    "function pair(left: number, right: number): number { return left + right; }\n" +
+                    "const sum: number = pair(1);\n",
+            },
+            [2345, 2554]),
+        new DifferentialCase(
+            "deferred-undeclared-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "const first: number = notDefined(1);\n" +
+                    "const second: number = missingFunction(2);\n",
+            },
+            [2552, 2304]),
+        new DifferentialCase(
+            "deferred-null-literal-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "let value: null = null;\n" +
+                    "value();\n",
+            },
+            [2721]),
+        new DifferentialCase(
+            "deferred-undefined-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const maybe: undefined;\n" +
+                    "maybe();\n",
+            },
+            [2722]),
+        new DifferentialCase(
+            "deferred-nullable-union-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const callable: ((x: number) => string) | null;\n" +
+                    "callable(1);\n",
+            },
+            [2721]),
+        new DifferentialCase(
+            "deferred-nullable-union-argument",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const callable: ((x: number) => string) | null;\n" +
+                    "callable(\"bad\");\n",
+            },
+            [2721, 2345]),
+        new DifferentialCase(
+            "deferred-nullable-both-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const both: ((x: number) => string) | null | undefined;\n" +
+                    "both(1);\n",
+            },
+            [2723]),
+        new DifferentialCase(
+            "deferred-unknown-callee",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare const unknownValue: unknown;\n" +
+                    "unknownValue();\n",
+            },
+            [18046]),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)

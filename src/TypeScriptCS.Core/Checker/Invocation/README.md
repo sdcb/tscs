@@ -19,3 +19,11 @@ Untyped and error call targets follow the upstream `resolveUntypedCall` and
 `resolveErrorCall` paths: arguments are checked in order, unresolved identifiers
 retain their real TS2304 diagnostics, and repeated calls reuse the shared any or
 unknown signature identity.
+
+Ordinary calls also run the upstream non-null target check before signature
+resolution. This reports TS2721/TS2722/TS2723 for possibly null or undefined
+callees, strips nullable constituents from function unions, and reports
+TS18046/TS2571 for `unknown` targets. Identifier callee spelling suggestions
+report TS2552 with the same lexical lookup and edit-distance rules as Go for the
+supported branch; class-member, type-only, and JavaScript suggestion branches
+remain with their owning slices.

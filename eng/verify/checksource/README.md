@@ -36,6 +36,9 @@ namespace, default, and side-effect), missing exports and modules, named and
 star re-exports, export defaults and `export =`, and external-module export
 conflicts. Import-equals and namespace-export declarations remain explicit
 unsupported boundaries until their checker entries land.
+Deferred call-expression cases cover TS2345/TS2554 argument failures, TS2552
+spelling suggestions, TS2304 unresolved callees, TS2721/TS2722/TS2723 nullable
+callees, and TS18046 unknown callees through the real `checkDeferredNode` path.
 `Checker.GetSuggestionDiagnostics` enters
 the same source-checking path with upstream unused-check behavior; its current
 explicit `checkUnusedIdentifiers` boundary is checked separately. Failure
