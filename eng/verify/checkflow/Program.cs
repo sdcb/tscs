@@ -230,6 +230,39 @@ internal static class Program
             "const first = second;\nconst second = first;", NoImplicitAny: true, Mode: "symbol"),
         new("symbol.circular_self", true,
             "let x = x;", NoImplicitAny: true, Mode: "symbol"),
+        new("constraint_property", true,
+            "function f(x: any) { x.length; }", Mode: "constraint", ExpectedShape: "union:["),
+        new("constraint_call", true,
+            "function f(x: any) { x(); }", Mode: "constraint", ExpectedShape: "union:["),
+        new("constraint_contextual", true,
+            "function f(x: any) { const y: string = x; }", Mode: "constraint", ExpectedShape: "union:["),
+        new("constraint_plain", true,
+            "function f(x: any) { x; }", Mode: "constraint", ExpectedShape: "other"),
+        new("constraint_union_property", true,
+            "function f(x: any) { x.length; }", Mode: "constraint-union", ExpectedShape: "union:["),
+        new("constraint_inferential", true,
+            "function f(x: any) { x.length; }", Mode: "constraint-inferential", ExpectedShape: "other"),
+        new("constraint_noinfer_property", true,
+            "function f(x: any) { x.length; }", Mode: "constraint-noinfer", ExpectedShape: "union:["),
+        new("constraint_noinfer_plain", true,
+            "function f(x: any) { x; }", Mode: "constraint-noinfer", ExpectedShape: "other"),
+        new("constraint_noinfer_inferential", true,
+            "function f(x: any) { x.length; }", Mode: "constraint-noinfer-inferential", ExpectedShape: "other"),
+        new("constraint_noinfer_contextual", true,
+            "function f(x: any) { const y: string = x; }", Mode: "constraint-noinfer", ExpectedShape: "union:["),
+        new("valid-keyof-constraint", true,
+            "function f<T, K extends keyof T>(obj: T, key: K) { obj[key]; }", Mode: "constraint-keyof", ExpectedShape: "union:["),
+        new("invalid-keyof-constraint", true,
+            "function f<T extends string | undefined, K extends keyof T>(obj: T, key: K) { obj[key]; }",
+            Mode: "constraint-keyof", ExpectedShape: "union:["),
+        new("constraint_literal_index", true,
+            "function f(obj: any) { obj[\"a\"]; }", Mode: "constraint-literal-index", ExpectedShape: "union:["),
+        new("constraint_check_narrow", true,
+            "function f(x: any) { if (typeof x === \"string\") { x.length; } }",
+            Mode: "constraint-check", ExpectedShape: "intrinsic:string"),
+        new("constraint_check_noinfer_narrow", true,
+            "function f(x: any) { if (typeof x === \"string\") { x.length; } }",
+            Mode: "constraint-check-noinfer", ExpectedShape: "intrinsic:string"),
     ];
 
     private static async Task<int> Main(string[] args)
@@ -248,7 +281,7 @@ internal static class Program
                 "cover simple assignment/declaration narrowing, typeof/null/truthiness branches, logical conditions, " +
                 "compound assignment, if/else branch merging, loop-label fixed-point convergence, loop cache " +
                 "reuse/keying, array-mutation evolution, noImplicitAny auto typing, and circular inference diagnostics over real Binder " +
-                "flow nodes; " +
+                "flow nodes, plus generic/NoInfer constraint substitution and keyof-constrained index preservation; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported branches failed explicitly.");
             return 0;
         }
@@ -309,6 +342,11 @@ internal static class Program
         if (item.Mode is "flow-property" or "flow-element")
         {
             return EvaluateAccessCase(item);
+        }
+
+        if (item.Mode.StartsWith("constraint", StringComparison.Ordinal))
+        {
+            return EvaluateConstraintCase(item);
         }
 
         if (item.Mode is not ("flow" or "flow-repeat"))
@@ -431,6 +469,101 @@ internal static class Program
         {
             throw new InvalidDataException($"C# access case '{item.Name}': {exception.Message}", exception);
         }
+    }
+
+    private static string EvaluateConstraintCase(CaseSpec item)
+    {
+        try
+        {
+            (SourceFile file, Checker checker, List<Symbol> symbols) =
+                BindDeclarations(item.Source, item.Strict, item.NoImplicitAny);
+            Type nullableParameter = checker.NewTypeParameter(checker.NewSymbol(SymbolFlags.TypeParameter, "T"));
+            nullableParameter.AsTypeParameter().Constraint = checker.GetUnionType(
+                [checker.StringType!, checker.UndefinedType!]);
+            Type nonNullableParameter = checker.NewTypeParameter(checker.NewSymbol(SymbolFlags.TypeParameter, "U"));
+            nonNullableParameter.AsTypeParameter().Constraint = checker.StringType!;
+            Type genericIndex = checker.NewTypeParameter(checker.NewSymbol(SymbolFlags.TypeParameter, "K"));
+
+            bool isElement = item.Mode is "constraint-keyof" or "constraint-literal-index";
+            string referenceName = isElement ? "obj" : "x";
+            Node reference = FindLastValueReference(file, referenceName)
+                ?? throw new InvalidDataException($"Constraint fixture has no reference '{referenceName}': {item.Source}");
+            if (isElement && item.Mode == "constraint-keyof")
+            {
+                Symbol keySymbol = symbols.First(symbol => symbol.Name() == "key");
+                checker.ValueSymbolLinks.Get(keySymbol).ResolvedType = genericIndex;
+            }
+
+            if (item.Mode is "constraint-check" or "constraint-check-noinfer")
+            {
+                Type symbolType = item.Mode == "constraint-check-noinfer"
+                    ? checker.GetOrCreateSubstitutionType(
+                        nullableParameter,
+                        checker.UnknownType ?? throw new InvalidOperationException("UnknownType is not initialized."))
+                    : nullableParameter;
+                Symbol xSymbol = symbols.First(symbol => symbol.Name() == "x");
+                checker.ValueSymbolLinks.Get(xSymbol).ResolvedType = symbolType;
+                return DescribeType(checker.CheckExpression(reference));
+            }
+
+            Type type = item.Name switch
+            {
+                "constraint_union_property" =>
+                    checker.GetUnionType([nullableParameter, checker.NumberType!]),
+                "valid-keyof-constraint" or "constraint_literal_index" =>
+                    checker.GetUnionType([nonNullableParameter, nullableParameter]),
+                "invalid-keyof-constraint" => nullableParameter,
+                "constraint_noinfer_property" or "constraint_noinfer_plain" or
+                    "constraint_noinfer_inferential" or "constraint_noinfer_contextual" =>
+                    checker.GetOrCreateSubstitutionType(
+                        nullableParameter,
+                        checker.UnknownType ?? throw new InvalidOperationException("UnknownType is not initialized.")),
+                _ => nullableParameter,
+            };
+            CheckMode checkMode = item.Name is "constraint_inferential" or "constraint_noinfer_inferential"
+                ? CheckMode.Inferential
+                : CheckMode.Normal;
+            Type narrowed = checker.GetNarrowableTypeForReferenceForFlow(type, reference, checkMode);
+            Type flow = checker.GetFlowTypeOfReferenceEx(
+                reference,
+                narrowed,
+                narrowed,
+                flowContainer: null,
+                flowNode: null);
+            return DescribeType(narrowed) + "|" + DescribeType(flow);
+        }
+        catch (Exception exception) when (
+            exception is InvalidOperationException or NotSupportedException or InvalidDataException)
+        {
+            throw new InvalidDataException($"C# constraint case '{item.Name}': {exception.Message}", exception);
+        }
+    }
+
+    private static Node? FindLastValueReference(Node root, string name)
+    {
+        Node? reference = null;
+        void Visit(Node node)
+        {
+            if (node.Kind == Kind.Identifier && NodeAccessors.Text(node) == name)
+            {
+                bool isDeclarationName = node.Parent is not null &&
+                    node.Parent.Kind is Kind.VariableDeclaration or Kind.Parameter &&
+                    ReferenceEquals(NodeAccessors.Name(node.Parent), node);
+                if (!isDeclarationName)
+                {
+                    reference = node;
+                }
+            }
+
+            node.ForEachChild(child =>
+            {
+                Visit(child);
+                return false;
+            });
+        }
+
+        Visit(root);
+        return reference;
     }
 
     private static Node? FindVariableDeclaration(Node root, string name)

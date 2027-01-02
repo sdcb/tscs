@@ -411,17 +411,8 @@ internal partial class Checker
     private static bool IsStaticDeclaration(Node declaration) =>
         AstTools.HasSyntacticModifier(declaration, ModifierFlags.Static);
 
-    private Type GetNarrowableTypeForReference(Type type, Node reference, CheckMode checkMode)
-    {
-        _ = reference;
-        _ = checkMode;
-        if (IsNoInferType(type) || MaybeTypeOfKind(type, TypeFlags.Instantiable))
-        {
-            throw UnsupportedPropertyAccessFeature("generic reference constraint substitution");
-        }
-
-        return type;
-    }
+    private Type GetNarrowableTypeForReference(Type type, Node reference, CheckMode checkMode) =>
+        GetNarrowableTypeForReferenceForFlow(type, reference, checkMode);
 
     private Type GetFlowTypeOfProperty(Node reference, Symbol? prop)
     {

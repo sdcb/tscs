@@ -145,7 +145,7 @@ internal partial class Checker
             return t;
         }
 
-        t = GetNarrowableTypeForReferenceForFlow(t, node);
+        t = GetNarrowableTypeForReferenceForFlow(t, node, checkMode);
         bool isParameter = AstHelpers.GetRootDeclaration(declaration).Kind == Kind.Parameter;
         Node? declarationContainer = GetControlFlowContainer(declaration);
         Node? flowContainer = GetControlFlowContainer(node);

@@ -745,14 +745,14 @@ internal partial class Checker
     }
 
     /// <summary>Returns the contextual type for a supported expression node.</summary>
-    internal Type? GetContextualType(Node node)
+    internal Type? GetContextualType(Node node, ContextFlags contextFlags = ContextFlags.None)
     {
         if ((node.Flags & NodeFlags.InWithStatement) != 0)
         {
             return null;
         }
 
-        int index = FindContextualNode(node, includeCaches: true);
+        int index = FindContextualNode(node, includeCaches: contextFlags == ContextFlags.None);
         if (index >= 0)
         {
             return _contextualInfos[index].Type;
@@ -771,21 +771,21 @@ internal partial class Checker
             case Kind.PropertyDeclaration:
             case Kind.PropertySignature:
             case Kind.BindingElement:
-                return GetContextualTypeForInitializerExpression(node);
+                return GetContextualTypeForInitializerExpression(node, contextFlags);
             case Kind.ConditionalExpression:
-                return GetContextualTypeForConditionalOperand(node);
+                return GetContextualTypeForConditionalOperand(node, contextFlags);
             case Kind.BinaryExpression:
-                return GetContextualTypeForBinaryOperand(node);
+                return GetContextualTypeForBinaryOperand(node, contextFlags);
             case Kind.TemplateSpan:
                 return null;
             case Kind.ParenthesizedExpression:
             case Kind.NonNullExpression:
-                return GetContextualType(parent);
+                return GetContextualType(parent, contextFlags);
             case Kind.TypeAssertionExpression:
             case Kind.AsExpression:
                 if (IsConstAssertion(parent))
                 {
-                    return GetContextualType(parent);
+                    return GetContextualType(parent, contextFlags);
                 }
 
                 return NodeAccessors.Type(parent) is { } asType ? GetTypeFromTypeNode(asType) : null;
@@ -800,7 +800,9 @@ internal partial class Checker
         return null;
     }
 
-    private Type? GetContextualTypeForInitializerExpression(Node node)
+    private Type? GetContextualTypeForInitializerExpression(
+        Node node,
+        ContextFlags contextFlags = ContextFlags.None)
     {
         Node? declaration = node.Parent;
         if (declaration is null || !ReferenceEquals(NodeAccessors.Initializer(declaration), node))
@@ -809,10 +811,24 @@ internal partial class Checker
         }
 
         Node? typeNode = NodeAccessors.Type(declaration);
-        return typeNode is not null ? GetTypeFromTypeNode(typeNode) : null;
+        if (typeNode is not null)
+        {
+            return GetTypeFromTypeNode(typeNode);
+        }
+
+        Node? name = NodeAccessors.Name(declaration);
+        if ((contextFlags & ContextFlags.SkipBindingPatterns) == 0 &&
+            name is not null &&
+            AstHelpers.IsBindingPattern(name) &&
+            NodeAccessors.Elements(name) is { Length: > 0 })
+        {
+            return GetTypeFromBindingPattern(name, includePatternInType: true, reportErrors: false);
+        }
+
+        return null;
     }
 
-    private Type? GetContextualTypeForConditionalOperand(Node node)
+    private Type? GetContextualTypeForConditionalOperand(Node node, ContextFlags contextFlags)
     {
         Node? parent = node.Parent;
         if (parent is null || parent.Kind != Kind.ConditionalExpression)
@@ -823,13 +839,13 @@ internal partial class Checker
         ConditionalExpression conditional = NodeCasts.AsConditionalExpression(parent);
         if (ReferenceEquals(node, conditional.WhenTrue) || ReferenceEquals(node, conditional.WhenFalse))
         {
-            return GetContextualType(parent);
+            return GetContextualType(parent, contextFlags);
         }
 
         return null;
     }
 
-    private Type? GetContextualTypeForBinaryOperand(Node node)
+    private Type? GetContextualTypeForBinaryOperand(Node node, ContextFlags contextFlags)
     {
         Node? parent = node.Parent;
         if (parent is null || parent.Kind != Kind.BinaryExpression)
@@ -860,7 +876,7 @@ internal partial class Checker
             case Kind.BarBarToken:
             case Kind.QuestionQuestionToken:
             {
-                Type? contextualType = GetContextualType(parent);
+                Type? contextualType = GetContextualType(parent, contextFlags);
                 if (isRight && contextualType is null && binary.Left is not null)
                 {
                     return GetTypeOfExpression(binary.Left);
@@ -870,7 +886,7 @@ internal partial class Checker
             }
             case Kind.AmpersandAmpersandToken:
             case Kind.CommaToken:
-                return isRight ? GetContextualType(parent) : null;
+                return isRight ? GetContextualType(parent, contextFlags) : null;
             default:
                 return null;
         }

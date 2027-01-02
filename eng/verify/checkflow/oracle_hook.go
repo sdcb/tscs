@@ -55,6 +55,7 @@ func initializeCheckFlowOracle(c *Checker, strict bool, noImplicitAny bool) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.substitutionTypes = make(map[SubstitutionTypeKey]*Type)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
 	c.contextFreeTypes = make(map[*ast.Node]*Type)
@@ -210,6 +211,9 @@ func evaluateCheckFlowCase(item CheckFlowCase) (line string, err error) {
 	if item.Mode == "flow-property" || item.Mode == "flow-element" {
 		return evaluateCheckFlowAccessCase(item)
 	}
+	if strings.HasPrefix(item.Mode, "constraint") {
+		return evaluateCheckFlowConstraintCase(item)
+	}
 	if item.Mode != "" && item.Mode != "flow" && item.Mode != "flow-repeat" {
 		return "", fmt.Errorf("unknown checkflow case mode %q", item.Mode)
 	}
@@ -356,6 +360,121 @@ func evaluateCheckFlowAccessCase(item CheckFlowCase) (line string, err error) {
 	}
 	flowType := c.getFlowTypeOfReferenceEx(reference, propertyType, propertyType, nil, nil)
 	return item.Name + "\t" + describeCheckFlowType(flowType), nil
+}
+
+func evaluateCheckFlowConstraintCase(item CheckFlowCase) (line string, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic: %v\n%s", recovered, debug.Stack())
+		}
+	}()
+
+	logicalFileName := "/oracle/checkflow.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, item.Source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return "", fmt.Errorf("case %q has %d parse diagnostic(s)", item.Name, len(diagnostics))
+	}
+	binder.BindSourceFile(sourceFile)
+
+	c := &Checker{}
+	initializeCheckFlowOracle(c, item.Strict, item.NoImplicitAny)
+	symbols := wireCheckFlowSceneSymbols(c, sourceFile)
+	nullableParameter := c.newTypeParameter(c.newSymbol(ast.SymbolFlagsTypeParameter, "T"))
+	nullableParameter.AsTypeParameter().constraint = c.getUnionType([]*Type{c.stringType, c.undefinedType})
+	nonNullableParameter := c.newTypeParameter(c.newSymbol(ast.SymbolFlagsTypeParameter, "U"))
+	nonNullableParameter.AsTypeParameter().constraint = c.stringType
+	genericIndex := c.newTypeParameter(c.newSymbol(ast.SymbolFlagsTypeParameter, "K"))
+
+	isElement := item.Mode == "constraint-keyof" || item.Mode == "constraint-literal-index"
+	referenceName := "x"
+	if isElement {
+		referenceName = "obj"
+	}
+	reference := findLastCheckFlowValueReference(sourceFile.AsNode(), referenceName)
+	if reference == nil {
+		return "", fmt.Errorf("constraint fixture has no reference %q", referenceName)
+	}
+	if item.Mode == "constraint-keyof" {
+		var keySymbol *ast.Symbol
+		for _, symbol := range symbols {
+			if symbol.Name() == "key" {
+				keySymbol = symbol
+				break
+			}
+		}
+		if keySymbol == nil {
+			return "", fmt.Errorf("constraint fixture has no key symbol")
+		}
+		c.valueSymbolLinks.Get(keySymbol).resolvedType = genericIndex
+	}
+	if item.Mode == "constraint-check" || item.Mode == "constraint-check-noinfer" {
+		var xSymbol *ast.Symbol
+		for _, symbol := range symbols {
+			if symbol.Name() == "x" {
+				xSymbol = symbol
+				break
+			}
+		}
+		if xSymbol == nil {
+			return "", fmt.Errorf("constraint fixture has no x symbol")
+		}
+		symbolType := nullableParameter
+		if item.Mode == "constraint-check-noinfer" {
+			symbolType = c.getOrCreateSubstitutionType(nullableParameter, c.unknownType)
+		}
+		c.valueSymbolLinks.Get(xSymbol).resolvedType = symbolType
+		return item.Name + "\t" + describeCheckFlowType(c.checkExpression(reference)), nil
+	}
+
+	var t *Type
+	switch item.Name {
+	case "constraint_union_property":
+		t = c.getUnionType([]*Type{nullableParameter, c.numberType})
+	case "valid-keyof-constraint":
+		t = c.getUnionType([]*Type{nonNullableParameter, nullableParameter})
+	case "invalid-keyof-constraint":
+		t = nullableParameter
+	case "constraint_literal_index":
+		t = c.getUnionType([]*Type{nonNullableParameter, nullableParameter})
+	case "constraint_noinfer_property", "constraint_noinfer_plain",
+		"constraint_noinfer_inferential", "constraint_noinfer_contextual":
+		t = c.getOrCreateSubstitutionType(nullableParameter, c.unknownType)
+	default:
+		t = nullableParameter
+	}
+	checkMode := CheckModeNormal
+	if item.Name == "constraint_inferential" || item.Name == "constraint_noinfer_inferential" {
+		checkMode = CheckModeInferential
+	}
+	narrowed := c.getNarrowableTypeForReference(t, reference, checkMode)
+	flow := c.getFlowTypeOfReferenceEx(reference, narrowed, narrowed, nil, nil)
+	return item.Name + "\t" + describeCheckFlowType(narrowed) + "|" + describeCheckFlowType(flow), nil
+}
+
+func findLastCheckFlowValueReference(root *ast.Node, name string) *ast.Node {
+	var reference *ast.Node
+	var visit func(*ast.Node)
+	visit = func(node *ast.Node) {
+		if node.Kind == ast.KindIdentifier && node.Text() == name {
+			isDeclarationName := node.Parent != nil &&
+				(ast.IsVariableDeclaration(node.Parent) || ast.IsParameterDeclaration(node.Parent)) &&
+				node.Parent.Name() == node
+			if !isDeclarationName {
+				reference = node
+			}
+		}
+		node.ForEachChild(func(child *ast.Node) bool {
+			visit(child)
+			return false
+		})
+	}
+	visit(root)
+	return reference
 }
 
 func findCheckFlowVariableDeclaration(root *ast.Node, name string) *ast.Node {

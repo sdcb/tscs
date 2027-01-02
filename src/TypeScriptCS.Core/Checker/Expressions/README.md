@@ -50,7 +50,6 @@ implicit `any` type:
 - automatic/evolving array typing for unannotated uninitialized variables;
 - alias resolution, deprecation suggestions, linked alias reference tracking,
   and binding-element or context-sensitive parameter narrowing;
-- generic or instantiable reference-constraint substitution;
 - private-name property accesses, private-identifier membership checks, and
   private-name scope binding;
 - truthy narrowing of `unknown` into the distinct unknown-empty object identity;

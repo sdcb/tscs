@@ -31,6 +31,11 @@ Implemented paths:
   `null` equality, truthiness/falsiness, logical expressions, and parenthesized or
   non-null conditions, including up to five levels of aliased conditional identifier
   inlining for unannotated constant-variable initializers and constant references.
+- Constraint substitution for narrowing generic or `NoInfer` references through
+  `GetNarrowableTypeForReferenceForFlow`, including `NoInfer` base-type unwrapping,
+  union/nullable-constraint detection through intersections, constraint-position and
+  contextual-type checks, generic-index element-access preservation, and
+  `CheckMode.Inferential` suppression.
 - Branch-label merging with reference-identity de-duplication, declared-type
   fast paths, evolving-array element unions, primitive union construction (including
   primitive-only subtype reduction through equivalent literal reduction), and
@@ -57,8 +62,8 @@ Explicitly blocked until their owning checker slices are present:
 - Structured subtype-reduced or foreign-type branch unions; primitive-only subtype
   reduction is supported, and structured `AutoArrayType` assignment relations stop
   explicitly at the relation boundary.
-- Binding-element/destructuring, for-of iteration, generic/`NoInfer` constraint
-  substitution, structured/discriminant property flow, and declaration diagnostics.
+- Binding-element/destructuring, for-of iteration, structured/discriminant property
+  flow, and declaration diagnostics.
 - Conditions that require the expression slice to resolve non-literal identifiers
   such as `x !== undefined`; `typeof x === "undefined"` is supported instead.
 

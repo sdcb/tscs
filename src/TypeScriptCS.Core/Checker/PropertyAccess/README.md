@@ -59,6 +59,6 @@ already computed a receiver type may still use
 Private identifiers (`#`), protected/super/abstract accessibility, deprecated-
 member suggestions, alias-accessibility tracking, Promise unwrapping
 diagnostics, DOM empty-element suggestions, mapped-type indexed-access
-operations, generic reference constraint substitution, base-class property
-flow, and TypeLiteral annotations in the shared TypeNodes slice fail explicitly
+operations, base-class property flow, and TypeLiteral annotations in the shared
+TypeNodes slice fail explicitly
 with `NotSupportedException` instead of returning fabricated results.

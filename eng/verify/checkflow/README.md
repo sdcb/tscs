@@ -32,7 +32,11 @@ identifier inlining. Alias cases assert their C# result shapes independently bef
 differential comparison and cover positive, negative, and negated branches; `typeof`,
 null, literal, and truthy initializers; the five-level cap; annotated and mutable-alias
 fallbacks; assignment-marking fallback; function-local mutable references; and
-non-assigned parameters. Diagnostic code, category,
+non-assigned parameters. It also compares generic and `NoInfer` constraint
+substitution in property, call, contextual, ordinary, union, and inferential
+positions, including preservation of generic-index element accesses in the
+`valid-keyof-constraint` fixture and substitution when the constraint is nullable
+in `invalid-keyof-constraint`. Diagnostic code, category,
 UTF-8 byte range, message text, order, and count are compared for the symbol cases. It
 also asserts explicit `NotSupportedException` failures for switch-clause,
 call-condition, and property-condition flow paths.

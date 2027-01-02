@@ -7,9 +7,10 @@
 // typeof/null/truthiness conditions, branch-label and loop-label fixed-point merging
 // with flow reference cache keys, array mutation/evolving arrays, call assertion and
 // never-return effects, cross-container Start traversal, assignment-position scanning,
-// and reachability. Typed assertion-predicate narrowing, switch clauses,
+// reachability, and constraint substitution for narrowing generic or NoInfer
+// references. Typed assertion-predicate narrowing, switch clauses,
 // instanceof/optional/this call effects, structured references, and missing
-// expression/constraint slices fail explicitly instead of fabricating a result.
+// expression slices fail explicitly instead of fabricating a result.
 
 using System;
 using System.Collections.Generic;
@@ -491,18 +492,143 @@ internal partial class Checker
             "Auto-array assignment relation for structured source types requires the checker relation slice.");
     }
 
-    /// <summary>Ports upstream <c>getNarrowableTypeForReference</c> for non-generic types.</summary>
-    internal Type GetNarrowableTypeForReferenceForFlow(Type type, Node reference)
+    /// <summary>Ports upstream <c>getNarrowableTypeForReference</c> in normal check mode.</summary>
+    internal Type GetNarrowableTypeForReferenceForFlow(Type type, Node reference) =>
+        GetNarrowableTypeForReferenceForFlow(type, reference, CheckMode.Normal);
+
+    /// <summary>
+    /// Ports upstream <c>getNarrowableTypeForReference</c>. A NoInfer substitution is
+    /// unwrapped to its base type, then generic references with nullable or union
+    /// constraints substitute their base constraints in constraint positions or when
+    /// their contextual type contains no generic types.
+    /// </summary>
+    internal Type GetNarrowableTypeForReferenceForFlow(
+        Type type,
+        Node reference,
+        CheckMode checkMode)
     {
-        _ = reference;
-        if (IsNoInferType(type) || MaybeTypeOfKind(type, TypeFlags.Instantiable))
+        if (IsNoInferType(type))
         {
-            throw new NotSupportedException(
-                "Constraint substitution for narrowing generic or NoInfer references requires the checker constraint slice.");
+            type = RequireInitializedType(
+                type.AsSubstitutionType().BaseTypeData,
+                "SubstitutionType.BaseTypeData");
+        }
+
+        bool substituteConstraints =
+            (checkMode & CheckMode.Inferential) == 0 &&
+            SomeType(type, IsGenericTypeWithUnionConstraintForFlow) &&
+            (IsConstraintPositionForFlow(type, reference) ||
+             HasContextualTypeWithNoGenericTypesForFlow(reference, checkMode));
+        if (substituteConstraints)
+        {
+            return MapType(type, GetBaseConstraintOrType)
+                ?? throw new InvalidOperationException("Constraint substitution returned null.");
         }
 
         return type;
     }
+
+    /// <summary>Ports upstream <c>isConstraintPosition</c>.</summary>
+    private bool IsConstraintPositionForFlow(Type type, Node node)
+    {
+        Node? parent = node.Parent;
+        if (parent is null)
+        {
+            return false;
+        }
+
+        if (AstHelpers.IsPropertyAccessExpression(parent) || AstHelpers.IsQualifiedName(parent))
+        {
+            return true;
+        }
+
+        if ((AstHelpers.IsCallExpression(parent) || AstHelpers.IsNewExpression(parent)) &&
+            ReferenceEquals(NodeAccessors.Expression(parent), node))
+        {
+            return true;
+        }
+
+        return AstHelpers.IsElementAccessExpression(parent) &&
+            ReferenceEquals(NodeAccessors.Expression(parent), node) &&
+            !(SomeType(type, IsGenericTypeWithoutNullableConstraintForFlow) &&
+              IsGenericIndexTypeForFlow(GetElementAccessArgumentForConstraint(parent)));
+    }
+
+    private Type GetElementAccessArgumentForConstraint(Node elementAccess)
+    {
+        Node argument = NodeCasts.AsElementAccessExpression(elementAccess).ArgumentExpression
+            ?? throw new InvalidOperationException("Element access has no argument expression.");
+        return GetTypeOfExpression(argument);
+    }
+
+    /// <summary>Ports upstream <c>isGenericTypeWithUnionConstraint</c>.</summary>
+    private bool IsGenericTypeWithUnionConstraintForFlow(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (IsGenericTypeWithUnionConstraintForFlow(types[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return (type.Flags() & TypeFlags.Instantiable) != 0 &&
+            (GetBaseConstraintOrType(type).Flags() & (TypeFlags.Nullable | TypeFlags.Union)) != 0;
+    }
+
+    /// <summary>Ports upstream <c>isGenericTypeWithoutNullableConstraint</c>.</summary>
+    private bool IsGenericTypeWithoutNullableConstraintForFlow(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (IsGenericTypeWithoutNullableConstraintForFlow(types[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return (type.Flags() & TypeFlags.Instantiable) != 0 &&
+            !MaybeTypeOfKind(GetBaseConstraintOrType(type), TypeFlags.Nullable);
+    }
+
+    /// <summary>Ports upstream <c>hasContextualTypeWithNoGenericTypes</c>.</summary>
+    private bool HasContextualTypeWithNoGenericTypesForFlow(Node node, CheckMode checkMode)
+    {
+        if ((AstHelpers.IsIdentifier(node) ||
+             AstHelpers.IsPropertyAccessExpression(node) ||
+             AstHelpers.IsElementAccessExpression(node)) &&
+            !(node.Parent is { } parent &&
+              (AstHelpers.IsJsxOpeningElement(parent) || AstHelpers.IsJsxSelfClosingElement(parent)) &&
+              ReferenceEquals(NodeAccessors.TagName(parent), node)))
+        {
+            ContextFlags contextFlags = (checkMode & CheckMode.RestBindingElement) != 0
+                ? ContextFlags.SkipBindingPatterns
+                : ContextFlags.None;
+            Type? contextualType = GetContextualType(node, contextFlags);
+            if (contextualType is not null)
+            {
+                return !IsGenericType(contextualType);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Ports upstream <c>isGenericIndexType</c> over computed generic object flags.</summary>
+    private bool IsGenericIndexTypeForFlow(Type type) =>
+        (GetGenericObjectFlags(type) & ObjectFlags.IsGenericIndexType) != 0;
 
     /// <summary>Returns whether an assignment leaves an array literal empty.</summary>
     private static bool IsEmptyArrayAssignment(Node node)
