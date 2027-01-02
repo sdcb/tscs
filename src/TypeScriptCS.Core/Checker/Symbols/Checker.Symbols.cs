@@ -136,7 +136,7 @@ internal partial class Checker
 
     private Type GetTypeOfMappedSymbol(Symbol symbol)
     {
-        throw UnsupportedSymbolFeature("getTypeOfMappedSymbol");
+        return GetTypeOfMappedSymbolFromMappedTypes(symbol);
     }
 
     private Type GetTypeOfReverseMappedSymbol(Symbol symbol)

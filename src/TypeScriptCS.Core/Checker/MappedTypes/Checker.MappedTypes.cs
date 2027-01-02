@@ -905,9 +905,9 @@ internal partial class Checker
     {
         if (ExactOptionalPropertyTypes)
         {
-            return FilterType(
+            return RemoveType(
                 type,
-                (checker, constituent) => !ReferenceEquals(constituent, checker.MissingType));
+                RequireInitializedType(MissingType, nameof(MissingType)));
         }
 
         return GetTypeWithFacts(type, TypeFacts.NEUndefined);

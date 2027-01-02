@@ -48,6 +48,10 @@ resolution, and deduplicated TS2315 diagnostics.
 Class value-symbol checks verify anonymous static object identity, static
 property/method types, prototype references, derived inherited statics,
 construct signatures, and generic default constructors.
+A mapped-property fixture exercises the production mapped-symbol dispatch
+across strict, exact-optional, and loose configurations, while a synthetic
+malformed mapped symbol verifies the explicit missing-containing-type invariant
+without caching a partial result.
 
 Run it from the repository root:
 

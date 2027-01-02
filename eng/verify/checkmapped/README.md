@@ -13,8 +13,8 @@ modifies the upstream checkout.
 
 The Go oracle is an in-package overlay copied into a temporary module. It calls
 the pinned upstream mapped-type functions directly and emits deterministic
-observations. `verify.json` lists the read-only upstream inputs. Across 27 real
-source cases, the transcript currently compares 859 observations covering:
+observations. `verify.json` lists the read-only upstream inputs. Across 34 real
+source cases, the transcript currently compares 1,211 observations covering:
 
 - the `TypeNodes` mapped-type entry, `GetTypeFromMappedTypeNode` node-link
   caching, spans, type allocation flags, aliases, constraints, templates, name
@@ -23,7 +23,11 @@ source cases, the transcript currently compares 859 observations covering:
 - literal, keyof, property, and index-signature key enumeration;
 - `ResolveMappedTypeMembers`, mapped-symbol flags and check flags, name types,
   key types, containing-type identity, synthetic origins, declaration links,
-  duplicate-key merging, and typed member caching;
+  duplicate-key merging, and typed member caching through the production
+  `GetTypeOfSymbol` mapped-symbol dispatch;
+- mapped-symbol type caching, strict and non-strict optionality, exact optional
+  missing-type identity and removal, templates that already contain `void` or
+  `undefined`, and checker diagnostic count parity;
 - `Partial`, `Readonly`, `-readonly`, `-?`, `+?`, and combined optionality,
   including real `T[P]` indexed-access templates and iteration-key templates;
 - real `as` remapping, including `as keyof T`, identity `as K`, and constant
@@ -40,23 +44,20 @@ constraints through the mapped slice helpers. `Checker/IndexedAccess` owns the
 single shared keyof and literal-property implementation, including mapped-key
 enumeration. Production `GetObjectTypeInstantiation` now dispatches mapped
 targets to `InstantiateMappedType`, and `IsGenericMappedType` delegates to
-`IsGenericMappedTypeFromMappedTypes` through the owning checker. The remaining
-mainline stubs outside this slice are intentionally untouched:
-
-- `Checker/ObjectTypes/Checker.ObjectTypes.cs`: replace the mapped branch in
-  `ResolveStructuredTypeMembers` with `ResolveMappedTypeMembers(type)`, and the
-  mapped branch in `GetApparentTypeWorker` with
-  `GetApparentTypeOfMappedType(type)`.
-- `Checker/Symbols/Checker.Symbols.cs`: replace the `GetTypeOfMappedSymbol` stub
-  with `return GetTypeOfMappedSymbolFromMappedTypes(symbol);`.
+`IsGenericMappedTypeFromMappedTypes` through the owning checker.
+`Checker/ObjectTypes` dispatches mapped member resolution and apparent-type
+queries to this slice, and `Checker/Symbols` dispatches the mapped check flag to
+`GetTypeOfMappedSymbolFromMappedTypes(symbol)`.
 
 The verifier calls the production `GetObjectTypeInstantiation` for mapped
-instantiation and compares `Checker.IsGenericType` with Go `isGenericType`.
+instantiation and `GetTypeOfSymbol` for mapped properties, then compares
+`Checker.IsGenericType` with Go `isGenericType` and compares checker diagnostic
+count, code, category, range, and rendered message text.
 `InstantiateMappedSliceType` remains only as a forwarding shim for the
 remaining `Checker/IndexedAccess` caller and delegates directly to production
-`InstantiateType`. `GetTypeOfMappedSymbolFromMappedTypes` and
-`IsGenericMappedTypeFromMappedTypes` remain entry points used by the verifier
-until the ObjectTypes and Symbols stubs are replaced.
+`InstantiateType`. `GetTypeOfMappedSymbolFromMappedTypes` is the shared mapped
+implementation reached from `Checker/Symbols`, while
+`IsGenericMappedTypeFromMappedTypes` serves the mapped and ObjectTypes entries.
 
 Known integration gaps are explicit and bounded:
 

@@ -28,16 +28,18 @@ import (
 )
 
 type mappedOracleRequest struct {
-	Name        string `json:"name"`
-	Source      string `json:"source"`
-	Operation   string `json:"operation"`
-	TargetAlias string `json:"targetAlias"`
+	Name                       string `json:"name"`
+	Source                     string `json:"source"`
+	Operation                  string `json:"operation"`
+	TargetAlias                string `json:"targetAlias"`
+	StrictNullChecks           bool   `json:"strictNullChecks"`
+	ExactOptionalPropertyTypes bool   `json:"exactOptionalPropertyTypes"`
 }
 
-func mappedOracleNewChecker(file *ast.SourceFile) *Checker {
+func mappedOracleNewChecker(file *ast.SourceFile, strictNullChecks, exactOptionalPropertyTypes bool) *Checker {
 	c := &Checker{
-		strictNullChecks:           true,
-		exactOptionalPropertyTypes: false,
+		strictNullChecks:           strictNullChecks,
+		exactOptionalPropertyTypes: exactOptionalPropertyTypes,
 		compilerOptions:            &core.CompilerOptions{},
 		files:                      []*ast.SourceFile{file},
 		stringLiteralTypes:         make(map[string]*Type),
@@ -70,6 +72,9 @@ func mappedOracleNewChecker(file *ast.SourceFile) *Checker {
 	c.undefinedWideningType = c.createWideningType(c.undefinedType)
 	c.missingType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
 	c.undefinedOrMissingType = c.undefinedType
+	if exactOptionalPropertyTypes {
+		c.undefinedOrMissingType = c.missingType
+	}
 	c.optionalType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
 	c.nullType = c.newIntrinsicType(TypeFlagsNull, "null")
 	c.nullWideningType = c.createWideningType(c.nullType)
@@ -243,6 +248,8 @@ func mappedOracleDescribeType(t *Type, c *Checker, depth int) string {
 		shape = "error"
 	case t == c.wildcardType:
 		shape = "wildcard"
+	case t == c.missingType:
+		shape = "missing"
 	case flags&TypeFlagsAny != 0:
 		shape = "any"
 	case flags&TypeFlagsUnknown != 0:
@@ -394,6 +401,7 @@ func mappedOracleEmitState(lines *[]string, prefix string, c *Checker, t *Type) 
 		return
 	}
 	mappedOracleEmit(lines, prefix+".mapped", "true")
+	mappedOracleEmit(lines, prefix+".containsError", mappedOracleBool(t.AsMappedType().containsError))
 	mappedOracleEmit(lines, prefix+".constraint", mappedOracleDescribeType(c.getConstraintTypeFromMappedType(t), c, 0))
 	mappedOracleEmit(lines, prefix+".nameType", mappedOracleDescribeType(c.getNameTypeFromMappedType(t), c, 0))
 	mappedOracleEmit(lines, prefix+".template", mappedOracleDescribeType(c.getTemplateTypeFromMappedType(t), c, 0))
@@ -454,7 +462,7 @@ func mappedOracleEmitMembers(lines *[]string, prefix string, c *Checker, t *Type
 func mappedOracleExecuteResolve(request mappedOracleRequest, lines *[]string) {
 	file := mappedOracleParseAndBind(request.Source)
 	mappedNode := mappedOracleFindFirst(file.AsNode(), ast.KindMappedType)
-	c := mappedOracleNewChecker(file)
+	c := mappedOracleNewChecker(file, request.StrictNullChecks, request.ExactOptionalPropertyTypes)
 	first := c.getTypeFromTypeNode(mappedNode)
 	second := c.getTypeFromTypeNode(mappedNode)
 	mappedOracleEmit(lines, "resolve.nodeIdentity", mappedOracleBool(first == second))
@@ -463,12 +471,13 @@ func mappedOracleExecuteResolve(request mappedOracleRequest, lines *[]string) {
 	c.resolveMappedTypeMembers(first)
 	c.resolveMappedTypeMembers(first)
 	mappedOracleEmitMembers(lines, "resolve", c, first)
+	mappedOracleEmitDiagnostics(lines, "resolve", c)
 }
 
 func mappedOracleExecuteInstantiate(request mappedOracleRequest, lines *[]string) {
 	file := mappedOracleParseAndBind(request.Source)
 	mappedNode := mappedOracleFindFirst(file.AsNode(), ast.KindMappedType)
-	c := mappedOracleNewChecker(file)
+	c := mappedOracleNewChecker(file, request.StrictNullChecks, request.ExactOptionalPropertyTypes)
 	mapped := c.getTypeFromTypeNode(mappedNode)
 	targetParts := strings.Split(request.TargetAlias, "+")
 	targets := make([]*Type, len(targetParts))
@@ -485,6 +494,20 @@ func mappedOracleExecuteInstantiate(request mappedOracleRequest, lines *[]string
 		mappedOracleEmitMembers(lines, "instantiate", c, first)
 	} else {
 		mappedOracleEmit(lines, "instantiate.members.skipped", "true")
+	}
+	mappedOracleEmitDiagnostics(lines, "instantiate", c)
+}
+
+func mappedOracleEmitDiagnostics(lines *[]string, prefix string, c *Checker) {
+	diagnostics := c.diagnostics.GetDiagnostics()
+	mappedOracleEmit(lines, prefix+".diagnostics.count", strconv.Itoa(len(diagnostics)))
+	for index, diagnostic := range diagnostics {
+		p := prefix + ".diagnostic." + strconv.Itoa(index)
+		mappedOracleEmit(lines, p+".code", strconv.FormatInt(int64(diagnostic.Code()), 10))
+		mappedOracleEmit(lines, p+".category", strconv.Itoa(int(diagnostic.Category())))
+		mappedOracleEmit(lines, p+".pos", strconv.Itoa(diagnostic.Pos()))
+		mappedOracleEmit(lines, p+".end", strconv.Itoa(diagnostic.End()))
+		mappedOracleEmit(lines, p+".message", diagnostic.String())
 	}
 }
 

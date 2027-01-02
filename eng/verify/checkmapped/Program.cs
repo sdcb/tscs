@@ -3,8 +3,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline differential verifier for Checker/MappedTypes.
 // It parses and binds real TypeScript source, then compares mapped construction,
-// modifiers, members, keyof, key remapping, and homomorphic instantiation with
-// the pinned read-only Go checker.
+// symbol type dispatch, modifiers, members, diagnostics, keyof, key remapping,
+// and homomorphic instantiation with the pinned read-only Go checker.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -28,7 +28,9 @@ internal static class Program
         string Name,
         string Source,
         string Operation,
-        string TargetAlias);
+        string TargetAlias,
+        bool StrictNullChecks,
+        bool ExactOptionalPropertyTypes);
 
     private static async Task<int> Main(string[] args)
     {
@@ -43,7 +45,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS check mapped: {candidate.Count.ToString(CultureInfo.InvariantCulture)} differential observations " +
                 $"across {requests.Length.ToString(CultureInfo.InvariantCulture)} real-source cases cover mapped construction, " +
-                "keyof, Partial/Readonly modifiers, key remapping, index signatures, arrays, tuples, and instantiation identity.");
+                "keyof, symbol type resolution, optionality, key remapping, index signatures, arrays, tuples, " +
+                "diagnostics, and instantiation identity.");
             return 0;
         }
         catch (Exception exception) when (
@@ -157,13 +160,55 @@ internal static class Program
             "instantiate.partial-tuple",
             "type Partial<T> = { [P in keyof T]?: P };",
             "@tuple-opt:string,number?"),
+        Resolve(
+            "resolve.optional-undefined",
+            "type M = { [K in \"a\"]?: undefined };"),
+        Resolve(
+            "resolve.optional-void",
+            "type M = { [K in \"a\"]?: void };"),
+        Resolve(
+            "resolve.exact-optional-missing",
+            "type M = { [K in \"a\"]?: string };",
+            exactOptionalPropertyTypes: true),
+        Instantiate(
+            "instantiate.partial-void-union",
+            "type Source = { a: void; b: undefined; c: string }; " +
+            "type Partial<T> = { [P in keyof T]?: P };",
+            "Source"),
+        Instantiate(
+            "instantiate.exact-required",
+            "type Source = { readonly a?: string; b: number }; " +
+            "type RequiredExact<T> = { -readonly [P in keyof T]-?: T[P] };",
+            "Source",
+            exactOptionalPropertyTypes: true),
+        Instantiate(
+            "instantiate.exact-partial",
+            "type Source = { a?: string; b?: number }; " +
+            "type PartialExact<T> = { [P in keyof T]?: T[P] };",
+            "Source",
+            exactOptionalPropertyTypes: true),
+        Instantiate(
+            "instantiate.nonstrict-partial",
+            "type Source = { a: string; b?: number }; " +
+            "type Partial<T> = { [P in keyof T]?: T[P] };",
+            "Source",
+            strictNullChecks: false),
     ];
 
-    private static OracleRequest Resolve(string name, string source) =>
-        new(name, source, "resolve", string.Empty);
+    private static OracleRequest Resolve(
+        string name,
+        string source,
+        bool strictNullChecks = true,
+        bool exactOptionalPropertyTypes = false) =>
+        new(name, source, "resolve", string.Empty, strictNullChecks, exactOptionalPropertyTypes);
 
-    private static OracleRequest Instantiate(string name, string source, string targetAlias) =>
-        new(name, source, "instantiate", targetAlias);
+    private static OracleRequest Instantiate(
+        string name,
+        string source,
+        string targetAlias,
+        bool strictNullChecks = true,
+        bool exactOptionalPropertyTypes = false) =>
+        new(name, source, "instantiate", targetAlias, strictNullChecks, exactOptionalPropertyTypes);
 
     private static List<string> ExecuteCandidate(OracleRequest[] requests)
     {
@@ -200,7 +245,9 @@ internal static class Program
     {
         SourceFile file = ParseAndBind(request.Source);
         Node mappedNode = FindFirstNode(file, Kind.MappedType);
-        Checker checker = NewChecker();
+        Checker checker = NewChecker(
+            request.StrictNullChecks,
+            request.ExactOptionalPropertyTypes);
         CheckerType first = checker.GetTypeFromTypeNode(mappedNode);
         CheckerType second = checker.GetTypeFromTypeNode(mappedNode);
         Emit(lines, "resolve.nodeIdentity", ReferenceEquals(first, second));
@@ -210,13 +257,16 @@ internal static class Program
         checker.ResolveMappedTypeMembers(first);
         checker.ResolveMappedTypeMembers(first);
         EmitMembers(lines, "resolve", checker, first);
+        EmitDiagnostics(lines, "resolve", checker);
     }
 
     private static void ExecuteInstantiate(OracleRequest request, List<string> lines)
     {
         SourceFile file = ParseAndBind(request.Source);
         Node mappedNode = FindFirstNode(file, Kind.MappedType);
-        Checker checker = NewChecker();
+        Checker checker = NewChecker(
+            request.StrictNullChecks,
+            request.ExactOptionalPropertyTypes);
         CheckerType mapped = checker.GetTypeFromTypeNode(mappedNode);
         CheckerType[] targets = request.TargetAlias
             .Split('+')
@@ -243,6 +293,8 @@ internal static class Program
         {
             Emit(lines, "instantiate.members.skipped", true);
         }
+
+        EmitDiagnostics(lines, "instantiate", checker);
     }
 
     private static CheckerType ResolveTarget(Checker checker, SourceFile file, string target)
@@ -305,6 +357,7 @@ internal static class Program
         }
 
         Emit(lines, prefix + ".mapped", true);
+        Emit(lines, prefix + ".containsError", type.AsMappedType()!.ContainsError);
         Emit(lines, prefix + ".constraint", DescribeType(checker.GetConstraintTypeFromMappedType(type), checker));
         Emit(lines, prefix + ".nameType", DescribeType(checker.GetNameTypeFromMappedType(type), checker));
         Emit(lines, prefix + ".template", DescribeType(checker.GetTemplateTypeFromMappedType(type), checker));
@@ -331,8 +384,8 @@ internal static class Program
             string p = prefix + ".member." + prop.Name();
             ValueSymbolLinks valueLinks = checker.ValueSymbolLinks.Get(prop);
             MappedSymbolLinks mappedLinks = checker.MappedSymbolLinks.Get(prop);
-            CheckerType propType = checker.GetTypeOfMappedSymbolFromMappedTypes(prop);
-            CheckerType repeatType = checker.GetTypeOfMappedSymbolFromMappedTypes(prop);
+            CheckerType propType = checker.GetTypeOfSymbol(prop);
+            CheckerType repeatType = checker.GetTypeOfSymbol(prop);
             Emit(lines, p + ".flags", (uint)prop.Flags());
             Emit(lines, p + ".checkFlags", (uint)prop.CheckFlags());
             Emit(lines, p + ".type", DescribeType(propType, checker));
@@ -392,6 +445,10 @@ internal static class Program
         else if (ReferenceEquals(type, checker.WildcardType))
         {
             shape = "wildcard";
+        }
+        else if (ReferenceEquals(type, checker.MissingType))
+        {
+            shape = "missing";
         }
         else if ((flags & TypeFlags.Any) != 0)
         {
@@ -532,6 +589,22 @@ internal static class Program
         return shape;
     }
 
+    private static void EmitDiagnostics(List<string> lines, string prefix, Checker checker)
+    {
+        Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+        Emit(lines, prefix + ".diagnostics.count", diagnostics.Length);
+        for (int index = 0; index < diagnostics.Length; index++)
+        {
+            Diagnostic diagnostic = diagnostics[index];
+            string p = prefix + ".diagnostic." + index.ToString(CultureInfo.InvariantCulture);
+            Emit(lines, p + ".code", diagnostic.Code());
+            Emit(lines, p + ".category", (int)diagnostic.Category());
+            Emit(lines, p + ".pos", diagnostic.Pos());
+            Emit(lines, p + ".end", diagnostic.End());
+            Emit(lines, p + ".message", diagnostic.ToString());
+        }
+    }
+
     private static string DescribeTupleElementFlag(ElementFlags flags)
     {
         if ((flags & ElementFlags.Variadic) != 0)
@@ -581,12 +654,14 @@ internal static class Program
         return file;
     }
 
-    private static Checker NewChecker()
+    private static Checker NewChecker(
+        bool strictNullChecks = true,
+        bool exactOptionalPropertyTypes = false)
     {
         var checker = new Checker
         {
-            StrictNullChecks = true,
-            ExactOptionalPropertyTypes = false,
+            StrictNullChecks = strictNullChecks,
+            ExactOptionalPropertyTypes = exactOptionalPropertyTypes,
             CompilerOptions = new CompilerOptions(),
         };
         checker.InitializePrimitiveTypes();

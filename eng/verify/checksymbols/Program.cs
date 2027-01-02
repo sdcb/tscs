@@ -2,8 +2,8 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go,
 // types.go, parser/parser.go, binder/binder.go, and ast/parseoptions.go.
 // Apache-2.0 modifications: offline differential verifier for the TypeScriptCS
-// Checker/Symbols slice using real parsed and bound source files plus a
-// temporary read-only-upstream Go overlay.
+// Checker/Symbols slice using real parsed and bound source files, mapped-symbol
+// dispatch checks, plus a temporary read-only-upstream Go overlay.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -93,6 +93,7 @@ internal static class Program
             int moduleEnumChecks = VerifyModuleAndEnumResolution();
             int classInterfaceChecks = VerifyClassAndInterfaceDeclarations();
             int classValueChecks = VerifyClassValueSymbolResolution();
+            int mappedChecks = VerifyMappedSymbolResolution();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
@@ -106,6 +107,7 @@ internal static class Program
                 $"{moduleEnumChecks.ToString(CultureInfo.InvariantCulture)} module/enum checks and " +
                 $"{classInterfaceChecks.ToString(CultureInfo.InvariantCulture)} class/interface declaration checks and " +
                 $"{classValueChecks.ToString(CultureInfo.InvariantCulture)} class value-symbol checks and " +
+                $"{mappedChecks.ToString(CultureInfo.InvariantCulture)} mapped symbol checks and " +
                 $"{aliasValueChecks.ToString(CultureInfo.InvariantCulture)} alias value-type checks passed.");
             return 0;
         }
@@ -1228,7 +1230,6 @@ internal static class Program
         (SymbolFlags Flags, CheckFlags CheckFlags, string ExpectedToken)[] symbolCases =
         [
             (SymbolFlags.Property, CheckFlags.DeferredType, "getTypeOfSymbolWithDeferredType"),
-            (SymbolFlags.Property, CheckFlags.Mapped, "getTypeOfMappedSymbol"),
             (SymbolFlags.Property, CheckFlags.ReverseMapped, "getTypeOfReverseMappedSymbol"),
             (SymbolFlags.Property | SymbolFlags.Accessor, CheckFlags.None, "getTypeOfAccessors"),
         ];
@@ -1241,6 +1242,24 @@ internal static class Program
             ExpectUnsupported(() => syntheticChecker.GetTypeOfSymbol(symbol), expectedToken);
         }
 
+        Symbol incompleteMapped = Symbol.NewSymbol();
+        incompleteMapped.SetFlags(SymbolFlags.Property);
+        incompleteMapped.SetCheckFlags(CheckFlags.Mapped);
+        try
+        {
+            _ = syntheticChecker.GetTypeOfSymbol(incompleteMapped);
+            throw new InvalidDataException("Mapped symbol without a containing type unexpectedly resolved.");
+        }
+        catch (InvalidOperationException exception) when (
+            exception.Message.Contains("Mapped symbol has no containing type", StringComparison.Ordinal))
+        {
+        }
+
+        if (syntheticChecker.ValueSymbolLinks.TryGet(incompleteMapped)?.ResolvedType is not null)
+        {
+            throw new InvalidDataException("Malformed mapped symbol cached a resolved type.");
+        }
+
         Symbol typeOnly = Symbol.NewSymbol();
         typeOnly.SetFlags(SymbolFlags.Interface);
         uint beforeFallback = syntheticChecker.TypeCount;
@@ -1251,7 +1270,92 @@ internal static class Program
             throw new InvalidDataException("Unhandled symbol flags did not return the cached error type.");
         }
 
-        return cases.Length + symbolCases.Length + 1;
+        return cases.Length + symbolCases.Length + 2;
+    }
+
+    private static int VerifyMappedSymbolResolution()
+    {
+        SourceFile file = ParseAndBind("type M = { readonly [K in \"a\"]?: K }; let value: M;");
+        Node valueDeclaration = SelectDeclaration(file, NodeSelector.Variable);
+        Symbol valueSymbol = RequireSymbol(valueDeclaration, "mapped value");
+        int checks = 0;
+        foreach (CheckerConfig config in Configs())
+        {
+            Checker checker = NewChecker(config, file);
+            if (checker.EmptyObjectType is null)
+            {
+                CheckerType emptyObject = checker.NewObjectType(ObjectFlags.Anonymous, null);
+                checker.SetStructuredTypeMembers(
+                    emptyObject,
+                    SymbolTable.NewSymbolTable(),
+                    null,
+                    null,
+                    null);
+                checker.EmptyObjectType = emptyObject;
+                checker.GlobalObjectType = emptyObject;
+                checker.GlobalStringType = emptyObject;
+                checker.GlobalNumberType = emptyObject;
+                checker.GlobalBooleanType = emptyObject;
+                checker.GlobalESSymbolType = emptyObject;
+                checker.GlobalBigIntType = emptyObject;
+            }
+
+            CheckerType mappedType = checker.GetTypeOfSymbol(valueSymbol);
+            Symbol[] properties = checker.GetPropertiesOfType(mappedType) ?? [];
+            if (properties.Length != 1 ||
+                properties[0].Name() != "a" ||
+                (properties[0].CheckFlags() & (CheckFlags.Mapped | CheckFlags.Readonly)) !=
+                    (CheckFlags.Mapped | CheckFlags.Readonly) ||
+                (properties[0].Flags() & (SymbolFlags.Property | SymbolFlags.Optional)) !=
+                    (SymbolFlags.Property | SymbolFlags.Optional))
+            {
+                throw new InvalidDataException(
+                    $"Mapped symbol metadata did not resolve for configuration '{config.Suffix}'.");
+            }
+
+            Symbol property = properties[0];
+            CheckerType propertyType = checker.GetTypeOfSymbol(property);
+            CheckerType repeatType = checker.GetTypeOfSymbol(property);
+            if (!ReferenceEquals(propertyType, repeatType))
+            {
+                throw new InvalidDataException(
+                    $"Mapped symbol type identity changed for configuration '{config.Suffix}'.");
+            }
+
+            if (config.StrictNullChecks)
+            {
+                CheckerType[] constituents = propertyType.Types() ?? [];
+                CheckerType optionalMarker = config.ExactOptionalPropertyTypes
+                    ? checker.MissingType!
+                    : checker.UndefinedType!;
+                if ((propertyType.Flags() & TypeFlags.Union) == 0 ||
+                    constituents.Length != 2 ||
+                    !constituents.Any(constituent =>
+                        (constituent.Flags() & TypeFlags.StringLiteral) != 0 &&
+                        (string?)constituent.AsLiteralType().ValueData == "a") ||
+                    !constituents.Any(constituent => ReferenceEquals(constituent, optionalMarker)))
+                {
+                    throw new InvalidDataException(
+                        $"Mapped optional property did not include the expected marker for configuration '{config.Suffix}'.");
+                }
+            }
+            else if ((propertyType.Flags() & TypeFlags.StringLiteral) == 0 ||
+                     (string?)propertyType.AsLiteralType().ValueData != "a")
+            {
+                throw new InvalidDataException(
+                    "Mapped optional property type is not the key literal in loose mode.");
+            }
+
+            if ((checker.Diagnostics.GetDiagnosticsForFile(file)?.Length ?? 0) != 0)
+            {
+                throw new InvalidDataException(
+                    $"Mapped symbol resolution produced diagnostics for configuration '{config.Suffix}'.");
+            }
+
+            checks++;
+        }
+
+        return checks;
     }
 
     // Use declaration-backed aliases: upstream resolveAlias rejects synthetic symbols that have no alias declaration.
