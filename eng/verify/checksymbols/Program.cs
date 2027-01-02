@@ -13,6 +13,7 @@ using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
+using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
@@ -31,6 +32,7 @@ internal static class Program
         Interface,
         Function,
         Class,
+        LastVariable,
     }
 
     private readonly record struct Fixture(string Key, string Source, NodeSelector Selector);
@@ -52,13 +54,15 @@ internal static class Program
             Compare(expected, actual);
             int explicitFailures = VerifyUnsupportedFailures();
             int linkChecks = VerifyNonMissingType();
+            int namedTypeChecks = VerifyNamedTypeResolution();
 
             Console.WriteLine(
                 $"PASS checker symbols: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go differential observations cover real parsed/bound variables, parameters, properties, " +
                 "catch variables, explicit annotations, optionality, widening, and link caches; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported paths failed explicitly; " +
-                $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks passed.");
+                $"{linkChecks.ToString(CultureInfo.InvariantCulture)} non-missing link checks and " +
+                $"{namedTypeChecks.ToString(CultureInfo.InvariantCulture)} named-type/diagnostic checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -93,6 +97,8 @@ internal static class Program
         new("variable.negativeNumber", "let x: -42;", NodeSelector.Variable),
         new("variable.literalBoolean", "let x: true;", NodeSelector.Variable),
         new("variable.union", "let x: string | number | false;", NodeSelector.Variable),
+        new("variable.unionNamedAlias", "type A = string; let v: A | number;", NodeSelector.Variable),
+        new("variable.unionNamedInterface", "interface I {} let v: I | null;", NodeSelector.Variable),
         new("variable.intersection", "let x: string & \"a\";", NodeSelector.Variable),
         new("variable.parenthesized", "let x: (string | number);", NodeSelector.Variable),
         new("variable.initializerAnnotated", "let x: number = \"ignored\";", NodeSelector.Variable),
@@ -116,6 +122,29 @@ internal static class Program
         new("catch.disallowedString", "try {} catch (e: string) {}", NodeSelector.Catch),
         new("catch.unannotated", "try {} catch (e) {}", NodeSelector.Catch),
         new("symbol.interfaceOnly", "interface I {}", NodeSelector.Interface),
+        new("alias.primitive", "type A = string; let v: A;", NodeSelector.Variable),
+        new("alias.forward", "type A = B; type B = string; let v: A;", NodeSelector.Variable),
+        new("alias.forwardChain", "type A = B; type B = C; type C = number; let v: A;", NodeSelector.Variable),
+        new("alias.generic", "type Id<T> = T; let v: Id<string>;", NodeSelector.Variable),
+        new("alias.genericNumber", "type Id<T> = T; let v: Id<number>;", NodeSelector.Variable),
+        new("alias.exported", "export type A = string; let v: A;", NodeSelector.Variable),
+        new("alias.blockLocal", "function f() { type A = number; let v: A; }", NodeSelector.Variable),
+        new("alias.circular", "type A = A; let v: A;", NodeSelector.Variable),
+        new("alias.mutualCircular", "type A = B; type B = A; let v: A;", NodeSelector.Variable),
+        new("interface.basic", "interface I { x: string; } let v: I;", NodeSelector.Variable),
+        new("interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", NodeSelector.Variable),
+        new("interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", NodeSelector.Variable),
+        new("interface.exported", "export interface I {} let v: I;", NodeSelector.Variable),
+        new("interface.notGenericArgs", "interface I {} let v: I<string>;", NodeSelector.Variable),
+        new("named.missing", "let v: Missing;", NodeSelector.Variable),
+        new("typeof.primitive", "let x: string; let y: typeof x;", NodeSelector.LastVariable),
+        new("typeof.literal", "let x: \"a\"; let y: typeof x;", NodeSelector.LastVariable),
+        new("typeof.union", "let x: number | string; let y: typeof x;", NodeSelector.LastVariable),
+        new("typeof.missing", "let y: typeof Missing;", NodeSelector.Variable),
+        new("typeof.viaAlias", "let x: string; type A = typeof x; let y: A;", NodeSelector.LastVariable),
+        new("typeof.exported", "export let x: string; let y: typeof x;", NodeSelector.LastVariable),
+        new("typeof.local", "function f() { let x: number; let y: typeof x; }", NodeSelector.LastVariable),
+        new("typeof.selfCircular", "let x: typeof x;", NodeSelector.Variable),
     ];
 
     private static List<CheckerConfig> Configs() =>
@@ -146,6 +175,15 @@ internal static class Program
             Emit(prefix + ".flags", (uint)type.Flags());
             Emit(prefix + ".objectFlags", (uint)type.ObjectFlags());
             Emit(prefix + ".kind", (byte)type.Kind());
+            Symbol? symbol = type.Symbol();
+            Emit(prefix + ".symbolNull", symbol is null);
+            if (symbol is not null)
+            {
+                Emit(prefix + ".symbolName", symbol.Name());
+                Emit(prefix + ".symbolFlags", (uint)symbol.Flags());
+                Emit(prefix + ".symbolCheckFlags", (uint)symbol.CheckFlags());
+            }
+
             switch (type.Kind())
             {
                 case TypeKind.Intrinsic:
@@ -169,6 +207,50 @@ internal static class Program
                     break;
                 }
             }
+
+            if (type.Kind() is TypeKind.Interface or TypeKind.TypeReference)
+            {
+                TypeReference reference = type.AsTypeReference()!;
+                Emit(prefix + ".targetNull", reference.TargetData is null);
+                if (reference.TargetData is not null)
+                {
+                    Emit(prefix + ".targetId", (uint)reference.TargetData.Id());
+                }
+
+                Emit(prefix + ".typeArgsNull", reference.ResolvedTypeArguments is null);
+                CheckerType[] typeArguments = reference.ResolvedTypeArguments ?? [];
+                Emit(prefix + ".typeArgCount", typeArguments.Length);
+                for (int index = 0; index < typeArguments.Length; index++)
+                {
+                    Emit(prefix + $".typeArg.{index}.id", (uint)typeArguments[index].Id());
+                }
+
+                if (type.Kind() == TypeKind.Interface)
+                {
+                    InterfaceType interfaceType = type.AsInterfaceType()!;
+                    Emit(prefix + ".thisNull", interfaceType.ThisType() is null);
+                    Emit(prefix + ".allTypeParamCount", interfaceType.AllTypeParameters?.Length ?? 0);
+                    Emit(prefix + ".outerTypeParamCount", interfaceType.OuterTypeParameterCount);
+                    Emit(prefix + ".localTypeParamCount", interfaceType.LocalTypeParameters()?.Length ?? 0);
+                }
+            }
+        }
+
+        void EmitDiagnostics(string prefix, Checker checker, SourceFile file)
+        {
+            Diagnostic[] diagnostics = checker.GetDiagnosticsForFile(file) ?? [];
+            Emit(prefix + ".count", diagnostics.Length);
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                Diagnostic diagnostic = diagnostics[index];
+                string item = prefix + $".{index}";
+                Emit(item + ".code", diagnostic.Code());
+                Emit(item + ".category", (int)diagnostic.Category());
+                Emit(item + ".pos", diagnostic.Pos());
+                Emit(item + ".end", diagnostic.End());
+                Emit(item + ".key", diagnostic.MessageKey().ToString());
+                Emit(item + ".text", diagnostic.ToString());
+            }
         }
 
         foreach (Fixture fixture in Fixtures())
@@ -182,7 +264,7 @@ internal static class Program
             {
                 string prefix = fixture.Key + "." + config.Suffix;
 
-                Checker cold = NewChecker(config);
+                Checker cold = NewChecker(config, file);
                 Emit(prefix + ".baseCount", cold.TypeCount);
                 CheckerType first = cold.GetTypeOfSymbol(symbol);
                 Emit(prefix + ".count", cold.TypeCount);
@@ -204,14 +286,51 @@ internal static class Program
 
                 Emit(prefix + ".typeNodeLink.identity", typeNodeIdentity);
 
-                Checker warm = NewChecker(config);
+                if (typeNode is not null)
+                {
+                    Symbol? resolvedSymbol = cold.SymbolNodeLinks.TryGet(typeNode)?.ResolvedSymbol;
+                    Emit(prefix + ".resolvedSymbolNull", resolvedSymbol is null);
+                    if (resolvedSymbol is not null)
+                    {
+                        Emit(prefix + ".resolvedSymbolName", resolvedSymbol.Name());
+                        Emit(prefix + ".resolvedSymbolFlags", (uint)resolvedSymbol.Flags());
+                        Emit(prefix + ".resolvedSymbolCheckFlags", (uint)resolvedSymbol.CheckFlags());
+                        if ((resolvedSymbol.Flags() & SymbolFlags.TypeAlias) != 0)
+                        {
+                            TypeAliasLinks aliasLinks = cold.TypeAliasLinks.Get(resolvedSymbol);
+                            Emit(prefix + ".aliasDeclaredNull", aliasLinks.DeclaredType is null);
+                            if (aliasLinks.DeclaredType is not null)
+                            {
+                                Emit(prefix + ".aliasDeclaredId", (uint)aliasLinks.DeclaredType.Id());
+                            }
+
+                            Emit(prefix + ".aliasTypeParamCount", aliasLinks.TypeParameters?.Length ?? 0);
+                            Emit(prefix + ".aliasInstCount", aliasLinks.Instantiations?.Count ?? 0);
+                        }
+
+                        if ((resolvedSymbol.Flags() & SymbolFlags.Interface) != 0)
+                        {
+                            CheckerType? declared = cold.DeclaredTypeLinks.Get(resolvedSymbol).DeclaredType;
+                            Emit(prefix + ".interfaceDeclaredNull", declared is null);
+                            if (declared is not null)
+                            {
+                                Emit(prefix + ".interfaceDeclaredId", (uint)declared.Id());
+                            }
+                        }
+                    }
+                }
+
+                EmitDiagnostics(prefix + ".coldDiag", cold, file);
+
+                Checker warm = NewChecker(config, file);
                 CheckerType? direct = typeNode is not null ? warm.GetTypeFromTypeNode(typeNode) : null;
                 Emit(prefix + ".warm.directCount", warm.TypeCount);
                 CheckerType warmResult = warm.GetTypeOfSymbol(symbol);
                 Emit(prefix + ".warm.identity", direct is not null && ReferenceEquals(direct, warmResult));
                 Emit(prefix + ".warm.count", warm.TypeCount);
+                EmitDiagnostics(prefix + ".warmDiag", warm, file);
 
-                Checker preset = NewChecker(config);
+                Checker preset = NewChecker(config, file);
                 ValueSymbolLinks presetLinks = preset.ValueSymbolLinks.Get(symbol);
                 presetLinks.ResolvedType = preset.UnknownType;
                 uint presetCount = preset.TypeCount;
@@ -224,7 +343,7 @@ internal static class Program
         return lines;
     }
 
-    private static Checker NewChecker(CheckerConfig config)
+    private static Checker NewChecker(CheckerConfig config, SourceFile? file = null)
     {
         var checker = new Checker
         {
@@ -234,7 +353,37 @@ internal static class Program
             UseUnknownInCatchVariables = config.UseUnknownInCatchVariables,
         };
         checker.InitializePrimitiveTypes();
+        if (file is not null)
+        {
+            SeedGlobalSymbols(checker, file);
+        }
+
         return checker;
+    }
+
+    private static void SeedGlobalSymbols(Checker checker, SourceFile file)
+    {
+        checker.CompilerOptions ??= new CompilerOptions();
+        if (AstApi.IsExternalOrCommonJSModule(file) || file.Locals is null)
+        {
+            return;
+        }
+
+        foreach ((string name, Symbol? symbol) in file.Locals.All())
+        {
+            if (symbol is null)
+            {
+                continue;
+            }
+
+            if ((symbol.Flags() & SymbolFlags.Module) != 0 &&
+                AstApi.IsAmbientModuleSymbolName(name))
+            {
+                throw new NotSupportedException("Ambient global module registration is outside standalone seeding.");
+            }
+
+            checker.MergeGlobalSymbol(symbol);
+        }
     }
 
     private static SourceFile ParseAndBind(string source)
@@ -266,16 +415,18 @@ internal static class Program
             NodeSelector.Interface => Kind.InterfaceDeclaration,
             NodeSelector.Function => Kind.FunctionDeclaration,
             NodeSelector.Class => Kind.ClassDeclaration,
+            NodeSelector.LastVariable => Kind.VariableDeclaration,
             _ => throw new InvalidOperationException("Unknown node selector."),
         };
 
         Node? found = null;
+        bool findLast = selector == NodeSelector.LastVariable;
         bool Visit(Node current)
         {
             if (current.Kind == targetKind)
             {
                 found = current;
-                return true;
+                return !findLast;
             }
 
             return current.ForEachChild(Visit);
@@ -296,8 +447,16 @@ internal static class Program
     {
         (string Source, NodeSelector Selector, string ExpectedToken)[] cases =
         [
-            ("let x: Missing;", NodeSelector.Variable, "TypeReference"),
+            ("let x: Missing.Inner;", NodeSelector.Variable, "qualified entity-name resolution"),
             ("let x: string[];", NodeSelector.Variable, "ArrayType"),
+            ("type A = string | number; let x: A;", NodeSelector.Variable, "Bound type-alias metadata"),
+            ("interface G<T> {} let x: G;", NodeSelector.Variable, "generic interface type-argument diagnostics"),
+            ("type G<T> = T; let x: G;", NodeSelector.Variable, "generic type-alias arity diagnostics"),
+            ("type G<T = string> = T; let x: G;", NodeSelector.Variable, "Default or omitted generic type-argument filling"),
+            ("type Id<T> = T; type A = Id<string>; let x: A;", NodeSelector.Variable, "nested type-alias instantiation alias propagation"),
+            ("class C {} let x: C;", NodeSelector.Variable, "class declared type construction"),
+            ("interface B {} interface D extends B {} let x: D;", NodeSelector.Variable, "interface heritage this-type analysis"),
+            ("let a: string; let b: typeof a.member;", NodeSelector.LastVariable, "qualified type-query expression checking"),
             ("let x;", NodeSelector.Variable, "unannotated declaration type inference"),
             ("function f(x) {}", NodeSelector.Parameter, "contextual parameter type resolution"),
             ("const f = (x: string) => 1;", NodeSelector.Parameter, "isContextSensitive expression analysis"),
@@ -311,6 +470,7 @@ internal static class Program
             Node declaration = SelectDeclaration(file, selector);
             Symbol symbol = RequireSymbol(declaration, selector.ToString());
             Checker checker = NewChecker(Configs()[0]);
+            SeedGlobalSymbols(checker, file);
             ExpectUnsupported(() => checker.GetTypeOfSymbol(symbol), expectedToken);
             if (checker.ValueSymbolLinks.TryGet(symbol)?.ResolvedType is not null)
             {
@@ -318,6 +478,13 @@ internal static class Program
                     $"Unsupported symbol path cached a type for '{source}'.");
             }
         }
+
+        SourceFile retryFile = ParseAndBind("type A = string[]; let v: A;");
+        Node retryDeclaration = SelectDeclaration(retryFile, NodeSelector.Variable);
+        Symbol retrySymbol = RequireSymbol(retryDeclaration, "retry");
+        Checker retryChecker = NewChecker(Configs()[0], retryFile);
+        ExpectUnsupported(() => retryChecker.GetTypeOfSymbol(retrySymbol), "ArrayType");
+        ExpectUnsupported(() => retryChecker.GetTypeOfSymbol(retrySymbol), "ArrayType");
 
         Checker syntheticChecker = NewChecker(Configs()[0]);
         (SymbolFlags Flags, CheckFlags CheckFlags, string ExpectedToken)[] symbolCases =
@@ -349,7 +516,7 @@ internal static class Program
             throw new InvalidDataException("Unhandled symbol flags did not return the cached error type.");
         }
 
-        return cases.Length + symbolCases.Length;
+        return cases.Length + symbolCases.Length + 1;
     }
 
     private static void ExpectUnsupported(Action action, string expectedToken)
@@ -427,6 +594,205 @@ internal static class Program
         };
         checker.InitializePrimitiveTypes();
         return checker;
+    }
+
+    private static List<Node> SelectDeclarations(SourceFile file, Kind targetKind)
+    {
+        var result = new List<Node>();
+        bool Visit(Node current)
+        {
+            if (current.Kind == targetKind)
+            {
+                result.Add(current);
+            }
+
+            return current.ForEachChild(Visit);
+        }
+
+        file.AsNode().ForEachChild(Visit);
+        return result;
+    }
+
+    private static int VerifyNamedTypeResolution()
+    {
+        // Type alias declared type, type-node cache, and alias link identity.
+        SourceFile aliasFile = ParseAndBind("type A = string; let v: A;");
+        Node aliasVariable = SelectDeclaration(aliasFile, NodeSelector.Variable);
+        Symbol aliasVariableSymbol = RequireSymbol(aliasVariable, "aliasVariable");
+        Checker aliasChecker = NewChecker(Configs()[0], aliasFile);
+        CheckerType aliasType = aliasChecker.GetTypeOfSymbol(aliasVariableSymbol);
+        Node aliasTypeNode = NodeAccessors.Type(aliasVariable)
+            ?? throw new InvalidOperationException("Alias variable has no type node.");
+        Symbol aliasSymbol = aliasChecker.SymbolNodeLinks.Get(aliasTypeNode).ResolvedSymbol
+            ?? throw new InvalidDataException("Alias type reference did not cache its resolved symbol.");
+        if (!ReferenceEquals(aliasType, aliasChecker.StringType) ||
+            !ReferenceEquals(aliasChecker.GetDeclaredTypeOfSymbol(aliasSymbol), aliasType) ||
+            !ReferenceEquals(aliasChecker.TypeNodeLinks.Get(aliasTypeNode).ResolvedType, aliasType) ||
+            (aliasChecker.GetDiagnosticsForFile(aliasFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException("Explicit type-alias resolution did not preserve cached identity.");
+        }
+
+        // Generic alias instantiation cache keyed by type argument identity.
+        SourceFile genericAliasFile = ParseAndBind(
+            "type Id<T> = T; let a: Id<string>; let b: Id<number>; let c: Id<string>;");
+        List<Node> genericAliasVariables = SelectDeclarations(genericAliasFile, Kind.VariableDeclaration);
+        if (genericAliasVariables.Count != 3)
+        {
+            throw new InvalidDataException("Generic alias fixture did not produce three variables.");
+        }
+
+        Checker genericAliasChecker = NewChecker(Configs()[0], genericAliasFile);
+        CheckerType aliasString = genericAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(genericAliasVariables[0], "aliasString"));
+        CheckerType aliasNumber = genericAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(genericAliasVariables[1], "aliasNumber"));
+        uint aliasCountBeforeRepeat = genericAliasChecker.TypeCount;
+        CheckerType aliasStringAgain = genericAliasChecker.GetTypeOfSymbol(
+            RequireSymbol(genericAliasVariables[2], "aliasStringAgain"));
+        Node genericAliasTypeNode = NodeAccessors.Type(genericAliasVariables[0])
+            ?? throw new InvalidOperationException("Generic alias variable has no type node.");
+        Symbol genericAliasSymbol = genericAliasChecker.SymbolNodeLinks.Get(genericAliasTypeNode).ResolvedSymbol
+            ?? throw new InvalidDataException("Generic alias type reference did not cache its symbol.");
+        TypeAliasLinks genericAliasLinks = genericAliasChecker.TypeAliasLinks.Get(genericAliasSymbol);
+        if (!ReferenceEquals(aliasString, genericAliasChecker.StringType) ||
+            !ReferenceEquals(aliasNumber, genericAliasChecker.NumberType) ||
+            !ReferenceEquals(aliasStringAgain, aliasString) ||
+            genericAliasChecker.TypeCount != aliasCountBeforeRepeat ||
+            genericAliasLinks.TypeParameters?.Length != 1 ||
+            genericAliasLinks.Instantiations?.Count != 3 ||
+            genericAliasLinks.DeclaredType is null ||
+            (genericAliasLinks.DeclaredType.Flags() & TypeFlags.TypeParameter) == 0)
+        {
+            throw new InvalidDataException("Generic alias instantiation cache did not match upstream identity.");
+        }
+
+        // Generic interface declared type and reference instantiation cache.
+        SourceFile interfaceFile = ParseAndBind(
+            "interface Box<T> { value: T; } let a: Box<string>; let b: Box<string>; let c: Box<number>;");
+        List<Node> interfaceVariables = SelectDeclarations(interfaceFile, Kind.VariableDeclaration);
+        if (interfaceVariables.Count != 3)
+        {
+            throw new InvalidDataException("Generic interface fixture did not produce three variables.");
+        }
+
+        Checker interfaceChecker = NewChecker(Configs()[0], interfaceFile);
+        CheckerType boxString = interfaceChecker.GetTypeOfSymbol(
+            RequireSymbol(interfaceVariables[0], "boxString"));
+        CheckerType boxStringAgain = interfaceChecker.GetTypeOfSymbol(
+            RequireSymbol(interfaceVariables[1], "boxStringAgain"));
+        CheckerType boxNumber = interfaceChecker.GetTypeOfSymbol(
+            RequireSymbol(interfaceVariables[2], "boxNumber"));
+        Node boxTypeNode = NodeAccessors.Type(interfaceVariables[0])
+            ?? throw new InvalidOperationException("Generic interface variable has no type node.");
+        Symbol boxSymbol = interfaceChecker.SymbolNodeLinks.Get(boxTypeNode).ResolvedSymbol
+            ?? throw new InvalidDataException("Generic interface reference did not cache its symbol.");
+        CheckerType? declaredBox = interfaceChecker.DeclaredTypeLinks.Get(boxSymbol).DeclaredType;
+        if (boxString.Kind() != TypeKind.TypeReference ||
+            !ReferenceEquals(boxString, boxStringAgain) ||
+            ReferenceEquals(boxString, boxNumber) ||
+            declaredBox is null ||
+            !ReferenceEquals(boxString.AsTypeReference()!.TargetData, declaredBox) ||
+            !ReferenceEquals(boxNumber.AsTypeReference()!.TargetData, declaredBox) ||
+            (boxString.ObjectFlags() & (ObjectFlags.Reference | ObjectFlags.FromTypeNode)) !=
+                (ObjectFlags.Reference | ObjectFlags.FromTypeNode) ||
+            boxString.AsTypeReference()!.ResolvedTypeArguments is not { Length: 1 } stringArguments ||
+            !ReferenceEquals(stringArguments[0], interfaceChecker.StringType) ||
+            boxNumber.AsTypeReference()!.ResolvedTypeArguments is not { Length: 1 } numberArguments ||
+            !ReferenceEquals(numberArguments[0], interfaceChecker.NumberType))
+        {
+            throw new InvalidDataException("Generic interface reference cache did not match upstream identity.");
+        }
+
+        // Missing type name: one deduplicated diagnostic and one cached alias error type.
+        SourceFile missingFile = ParseAndBind("let v: Missing;");
+        Node missingVariable = SelectDeclaration(missingFile, NodeSelector.Variable);
+        Symbol missingVariableSymbol = RequireSymbol(missingVariable, "missingVariable");
+        Checker missingChecker = NewChecker(Configs()[0], missingFile);
+        CheckerType missingType = missingChecker.GetTypeOfSymbol(missingVariableSymbol);
+        Diagnostic[] missingDiagnostics = missingChecker.GetDiagnosticsForFile(missingFile) ?? [];
+        Node missingTypeName = NodeCasts.AsTypeReferenceNode(NodeAccessors.Type(missingVariable)!)
+            .TypeName ?? throw new InvalidOperationException("Missing type reference has no name.");
+        TextRange missingErrorRange = Binder.GetErrorRangeForNode(missingFile, missingTypeName);
+        _ = missingChecker.GetTypeOfSymbol(missingVariableSymbol);
+        if (missingType.AsIntrinsicType().IntrinsicName() != "error" ||
+            missingType.Alias() is null ||
+            missingDiagnostics.Length != 1 ||
+            missingDiagnostics[0].Code() != 2304 ||
+            missingDiagnostics[0].Pos() != missingErrorRange.Pos ||
+            missingDiagnostics[0].End() != missingErrorRange.End ||
+            (missingChecker.GetDiagnosticsForFile(missingFile)?.Length ?? 0) != 1)
+        {
+            throw new InvalidDataException(
+                $"Missing type-name diagnostic/cache behavior diverged: intrinsic={missingType.AsIntrinsicType().IntrinsicName()}, " +
+                $"aliasNull={missingType.Alias() is null}, count={missingDiagnostics.Length}, " +
+                $"code={(missingDiagnostics.Length > 0 ? missingDiagnostics[0].Code() : -1)}, " +
+                $"range={(missingDiagnostics.Length > 0 ? $"{missingDiagnostics[0].Pos()}-{missingDiagnostics[0].End()}" : "none")}, " +
+                $"nameRange={missingTypeName.Pos()}-{missingTypeName.End()}, " +
+                $"repeatCount={missingChecker.GetDiagnosticsForFile(missingFile)?.Length ?? 0}.");
+        }
+
+        // Circular aliases: diagnostic range and cached error type.
+        SourceFile circularFile = ParseAndBind("type A = A; let v: A;");
+        Node circularVariable = SelectDeclaration(circularFile, NodeSelector.Variable);
+        Checker circularChecker = NewChecker(Configs()[0], circularFile);
+        CheckerType circularType = circularChecker.GetTypeOfSymbol(
+            RequireSymbol(circularVariable, "circularVariable"));
+        Diagnostic[] circularDiagnostics = circularChecker.GetDiagnosticsForFile(circularFile) ?? [];
+        if (!ReferenceEquals(circularType, circularChecker.ErrorType) ||
+            circularDiagnostics.Length != 1 ||
+            circularDiagnostics[0].Code() != 2456 ||
+            !circularDiagnostics[0].ToString().Contains("'A'", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Circular type-alias diagnostic path diverged.");
+        }
+
+        SourceFile mutualFile = ParseAndBind("type A = B; type B = A; let v: A;");
+        Node mutualVariable = SelectDeclaration(mutualFile, NodeSelector.Variable);
+        Checker mutualChecker = NewChecker(Configs()[0], mutualFile);
+        CheckerType mutualType = mutualChecker.GetTypeOfSymbol(RequireSymbol(mutualVariable, "mutualVariable"));
+        Diagnostic[] mutualDiagnostics = mutualChecker.GetDiagnosticsForFile(mutualFile) ?? [];
+        if (!ReferenceEquals(mutualType, mutualChecker.ErrorType) ||
+            mutualDiagnostics.Length != 2 ||
+            mutualDiagnostics.Any(d => d.Code() != 2456))
+        {
+            throw new InvalidDataException("Mutually circular type-alias diagnostics diverged.");
+        }
+
+        // Non-generic interface with type arguments reports 2315 and returns the error type.
+        SourceFile notGenericFile = ParseAndBind("interface I {} let v: I<string>;");
+        Node notGenericVariable = SelectDeclaration(notGenericFile, NodeSelector.Variable);
+        Checker notGenericChecker = NewChecker(Configs()[0], notGenericFile);
+        CheckerType notGenericType = notGenericChecker.GetTypeOfSymbol(
+            RequireSymbol(notGenericVariable, "notGenericVariable"));
+        Diagnostic[] notGenericDiagnostics = notGenericChecker.GetDiagnosticsForFile(notGenericFile) ?? [];
+        if (!ReferenceEquals(notGenericType, notGenericChecker.ErrorType) ||
+            notGenericDiagnostics.Length != 1 ||
+            notGenericDiagnostics[0].Code() != 2315)
+        {
+            throw new InvalidDataException("Non-generic interface type-argument diagnostic diverged.");
+        }
+
+        // typeof variable reference resolves through the value symbol and cache.
+        SourceFile typeQueryFile = ParseAndBind("let x: string; let y: typeof x;");
+        List<Node> typeQueryVariables = SelectDeclarations(typeQueryFile, Kind.VariableDeclaration);
+        Checker typeQueryChecker = NewChecker(Configs()[0], typeQueryFile);
+        CheckerType typeQueryResult = typeQueryChecker.GetTypeOfSymbol(
+            RequireSymbol(typeQueryVariables[1], "typeQueryVariable"));
+        Node queryNode = NodeAccessors.Type(typeQueryVariables[1])
+            ?? throw new InvalidOperationException("Type-query variable has no type node.");
+        Node queryName = NodeCasts.AsTypeQueryNode(queryNode).ExprName
+            ?? throw new InvalidOperationException("Type query has no expression name.");
+        if (!ReferenceEquals(typeQueryResult, typeQueryChecker.StringType) ||
+            !ReferenceEquals(
+                typeQueryChecker.SymbolNodeLinks.Get(queryName).ResolvedSymbol,
+                RequireSymbol(typeQueryVariables[0], "typeQueryTarget")) ||
+            (typeQueryChecker.GetDiagnosticsForFile(typeQueryFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException("typeof variable resolution did not preserve symbol identity.");
+        }
+
+        return 10;
     }
 
     private static string ResolveUpstreamInternal(string[] args)

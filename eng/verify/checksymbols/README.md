@@ -4,7 +4,18 @@ Apache-2.0 modifications: this verifier exercises the C# symbol-to-type path
 against the pinned Go implementation. It parses and binds real TypeScript
 declarations, compares `GetTypeOfSymbol` results and type identities across
 strict-null, exact-optional, and catch-variable configurations, verifies value
-link and type-node link caching, and checks that unported paths fail explicitly.
+link, symbol-node, declared-type, type-alias, and type-node link caching, and
+checks that unported paths fail explicitly.
+
+The corpus covers explicit type aliases (forward chains, exported and block
+local aliases, eager generic instantiations, self and mutual circularity),
+interfaces (non-generic declarations, eager generic references, and type
+argument diagnostics), simple identifier `typeof` queries, missing names, and
+diagnostic deduplication. Diagnostic code, category, UTF-8 byte range, key, and
+rendered English text are compared with the pinned Go checker. Warm-cache
+observations call the shared `GetTypeFromTypeNode` entry directly, so the
+verifier covers the integrated `Checker/TypeNodes`, `Checker/Symbols`, and
+`Checker/NameResolution` path over the canonical checker diagnostics collection.
 
 Run it from the repository root:
 

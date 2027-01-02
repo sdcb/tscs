@@ -1,0 +1,22 @@
+{
+  "assemblyName": "CheckNamesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/parseoptions.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/nameresolver.go",
+    "core/compileroptions.go",
+    "core/tristate.go",
+    "diagnostics/diagnostics.go",
+    "parser/parser.go",
+    "parser/utilities.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}

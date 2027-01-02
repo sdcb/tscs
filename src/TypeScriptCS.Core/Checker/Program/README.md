@@ -28,9 +28,12 @@ current Core slices:
   precedence, and cross-file duplicate diagnostics;
 - deferred ambient modules, global-scope augmentations, undefined redeclaration
   checks, and pattern ambient modules without import attributes.
+- canonical name-resolution state consumed by `Checker/NameResolution`: compiler
+  options, global table, checker-owned special symbols, merged-symbol identity
+  storage, and diagnostics are shared without duplicate stores.
 
-This is an initialization slice rather than a full compiler entry. Full name
-resolution, alias target resolution, external module augmentations, pattern
+This is an initialization slice rather than a full compiler entry. Name lookup
+delegates to `Checker/NameResolution`; alias target resolution, external module augmentations, pattern
 ambient modules with import attributes, global built-in type loading
 (`Array`, `IArguments`, and related types), expression checking, and emit remain
 owned by later checker slices. Reaching an unported alias or external augmentation
@@ -47,3 +50,5 @@ Run the independent differential verifier with:
 The verifier uses its own `CheckProgramVerifier` assembly and an
 `InternalsVisibleTo` declaration from this directory. It compares the C# slice
 against the pinned upstream Go compiler and checker on multi-file projects.
+One fixture also resolves a type alias, an interface, and a `typeof` variable
+through the Program-created checker's shared name/type pipeline.

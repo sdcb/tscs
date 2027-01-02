@@ -16,6 +16,7 @@ using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerApi = TypeScriptCS.Checker.Checker;
 using CheckerProgram = TypeScriptCS.Checker.Program;
 using CheckerType = TypeScriptCS.Checker.Type;
+using CheckerTypeKind = TypeScriptCS.Checker.TypeKind;
 using TsPathUtil = TypeScriptCS.TsPath.TsPath;
 
 namespace TypeScriptCS.CheckProgramVerifier;
@@ -304,6 +305,29 @@ internal static class Program
                         "interface I { y: number; }\n" +
                         "var C = 1;\n",
                 }),
+            new DifferentialCase(
+                "name-type-resolution-chain",
+                """
+                {
+                  "compilerOptions": {
+                    "noLib": true,
+                    "target": "es2022",
+                    "module": "esnext",
+                    "moduleResolution": "bundler"
+                  },
+                  "files": ["src/chain.ts"]
+                }
+                """,
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["src/chain.ts"] =
+                        "type TextAlias = string;\n" +
+                        "interface Model {}\n" +
+                        "let source: number;\n" +
+                        "let declared: TextAlias;\n" +
+                        "let modeled: Model;\n" +
+                        "let fromTypeof: typeof source;\n",
+                }),
         ];
     }
 
@@ -506,6 +530,84 @@ internal static class Program
             }
         }
 
+        SourceFile? chainFile = FindChainSourceFile(files);
+        Emit("chain.present", chainFile is not null);
+        if (chainFile is not null)
+        {
+            Node aliasVar = RequireVariableDeclaration(chainFile, "declared");
+            Symbol aliasVarSymbol = NodeAccessors.DeclarationData(aliasVar)?.Symbol
+                ?? throw new InvalidOperationException("Alias variable has no bound symbol.");
+            CheckerType aliasType = checker.GetTypeOfSymbol(aliasVarSymbol);
+            Emit("chain.alias.type", ResolutionTypeSummary(aliasType));
+            Node aliasTypeNode = NodeAccessors.Type(aliasVar)!;
+            Symbol? aliasResolved = checker.SymbolNodeLinks.Get(aliasTypeNode).ResolvedSymbol;
+            Emit("chain.alias.resolved", ResolutionSymbolSummary(aliasResolved));
+            Symbol? aliasDirect = checker.ResolveName(
+                NodeCasts.AsTypeReferenceNode(aliasTypeNode).TypeName!,
+                "TextAlias",
+                SymbolFlags.Type,
+                null,
+                true,
+                false);
+            Emit("chain.alias.resolveIdentity", ReferenceEquals(aliasResolved, aliasDirect));
+            Emit(
+                "chain.alias.valueLink",
+                ReferenceEquals(checker.ValueSymbolLinks.Get(aliasVarSymbol).ResolvedType, aliasType));
+
+            Node interfaceVar = RequireVariableDeclaration(chainFile, "modeled");
+            Symbol interfaceVarSymbol = NodeAccessors.DeclarationData(interfaceVar)?.Symbol
+                ?? throw new InvalidOperationException("Interface variable has no bound symbol.");
+            CheckerType interfaceType = checker.GetTypeOfSymbol(interfaceVarSymbol);
+            Emit("chain.interface.type", ResolutionTypeSummary(interfaceType));
+            Node interfaceTypeNode = NodeAccessors.Type(interfaceVar)!;
+            Symbol? interfaceResolved = checker.SymbolNodeLinks.Get(interfaceTypeNode).ResolvedSymbol;
+            Emit("chain.interface.resolved", ResolutionSymbolSummary(interfaceResolved));
+            Symbol? interfaceDirect = checker.ResolveName(
+                NodeCasts.AsTypeReferenceNode(interfaceTypeNode).TypeName!,
+                "Model",
+                SymbolFlags.Type,
+                null,
+                true,
+                false);
+            Emit("chain.interface.resolveIdentity", ReferenceEquals(interfaceResolved, interfaceDirect));
+            Emit(
+                "chain.interface.valueLink",
+                ReferenceEquals(checker.ValueSymbolLinks.Get(interfaceVarSymbol).ResolvedType, interfaceType));
+
+            Node sourceVar = RequireVariableDeclaration(chainFile, "source");
+            Symbol sourceSymbol = NodeAccessors.DeclarationData(sourceVar)?.Symbol
+                ?? throw new InvalidOperationException("Source variable has no bound symbol.");
+            CheckerType sourceType = checker.GetTypeOfSymbol(sourceSymbol);
+            Emit("chain.source.type", ResolutionTypeSummary(sourceType));
+            Node typeOfVar = RequireVariableDeclaration(chainFile, "fromTypeof");
+            Symbol typeOfSymbol = NodeAccessors.DeclarationData(typeOfVar)?.Symbol
+                ?? throw new InvalidOperationException("Typeof variable has no bound symbol.");
+            CheckerType typeOfType = checker.GetTypeOfSymbol(typeOfSymbol);
+            Emit("chain.typeof.type", ResolutionTypeSummary(typeOfType));
+            Node typeQuery = NodeAccessors.Type(typeOfVar)!;
+            Node queryName = NodeCasts.AsTypeQueryNode(typeQuery).ExprName!;
+            Symbol? queryResolved = checker.SymbolNodeLinks.Get(queryName).ResolvedSymbol;
+            Emit("chain.typeof.resolved", ResolutionSymbolSummary(queryResolved));
+            Symbol? queryDirect = checker.ResolveName(
+                queryName,
+                "source",
+                SymbolFlags.Value | SymbolFlags.ExportValue,
+                null,
+                true,
+                false);
+            Emit("chain.typeof.resolveIdentity", ReferenceEquals(queryResolved, queryDirect));
+            Emit(
+                "chain.typeof.valueLink",
+                ReferenceEquals(checker.ValueSymbolLinks.Get(typeOfSymbol).ResolvedType, typeOfType));
+
+            Diagnostic[] chainDiagnostics = checker.Diagnostics.GetDiagnosticsForFile(chainFile) ?? [];
+            Emit("chain.diag.count", chainDiagnostics.Length);
+            for (int index = 0; index < chainDiagnostics.Length; index++)
+            {
+                Emit($"chain.diag.{index}.code", chainDiagnostics[index].Code());
+            }
+        }
+
         int diagnosticIndex = 0;
         foreach (Diagnostic diagnostic in checker.Diagnostics.GetDiagnostics())
         {
@@ -551,6 +653,73 @@ internal static class Program
             ((uint)type.Flags()).ToString(CultureInfo.InvariantCulture) + "|" +
             ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture) + "|" +
             ((byte)type.Kind()).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static SourceFile? FindChainSourceFile(SourceFile[] files)
+    {
+        for (int index = 0; index < files.Length; index++)
+        {
+            string fileName = files[index].FileName.AsString().Replace('\\', '/');
+            if (fileName.EndsWith("/src/chain.ts", StringComparison.OrdinalIgnoreCase))
+            {
+                return files[index];
+            }
+        }
+
+        return null;
+    }
+
+    private static Node RequireVariableDeclaration(SourceFile file, string name)
+    {
+        Node? found = null;
+        bool Visit(Node node)
+        {
+            if (node.Kind == Kind.VariableDeclaration &&
+                NodeAccessors.Name(node) is { Kind: Kind.Identifier } identifier &&
+                NodeAccessors.Text(identifier) == name)
+            {
+                found = node;
+                return true;
+            }
+
+            return node.ForEachChild(Visit);
+        }
+
+        file.ForEachChild(Visit);
+        return found ?? throw new InvalidOperationException(
+            $"Chain fixture variable '{name}' was not found.");
+    }
+
+    private static string ResolutionTypeSummary(CheckerType type)
+    {
+        string typeArguments = "none";
+        if (type.Kind() == CheckerTypeKind.TypeReference)
+        {
+            CheckerType[] arguments = type.AsTypeReference()!.ResolvedTypeArguments ?? [];
+            typeArguments = arguments.Length == 0
+                ? "empty"
+                : string.Join(
+                    ",",
+                    arguments.Select(static argument =>
+                        ((uint)argument.Flags()).ToString(CultureInfo.InvariantCulture)));
+        }
+
+        return ((uint)type.Flags()).ToString(CultureInfo.InvariantCulture) + "|" +
+            ((uint)type.ObjectFlags()).ToString(CultureInfo.InvariantCulture) + "|" +
+            ((byte)type.Kind()).ToString(CultureInfo.InvariantCulture) + "|" +
+            (type.Symbol()?.Name() ?? "null") + "|" + typeArguments;
+    }
+
+    private static string ResolutionSymbolSummary(Symbol? symbol)
+    {
+        if (symbol is null)
+        {
+            return "null";
+        }
+
+        return symbol.Name() + "|" +
+            ((uint)symbol.Flags()).ToString(CultureInfo.InvariantCulture) + "|" +
+            ((uint)symbol.CheckFlags()).ToString(CultureInfo.InvariantCulture);
     }
 
     private static string TypeShape(CheckerType type)

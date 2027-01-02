@@ -1,12 +1,11 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream files: internal/checker/checker.go (getDeclaredTypeOfTypeParameter,
-// getTypeFromTypeReference, getTypeFromArrayOrTupleTypeNode,
+// Upstream files: internal/checker/checker.go (getTypeFromArrayOrTupleTypeNode,
 // getArrayOrTupleTargetType, getArrayElementTypeNode, getTypeFromNamedTupleTypeNode,
 // getTypeFromRestTypeNode, getTupleElementFlags, getTupleElementInfo,
 // isDeferredTypeReferenceNode, isResolvedByTypeAlias, and mayResolveTypeAlias).
 // Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports AST tuple/array node dispatch and local
-// type-parameter references to C#. Tuple target construction, normalization,
+// Apache-2.0 modifications: ports AST tuple/array node dispatch to C#.
+// Tuple target construction, normalization,
 // symbol synthesis, and caching reuse Checker/Types/TupleTypes. Global
 // Array/ReadonlyArray targets remain externally initialized; arrays without
 // them and deferred references fail explicitly instead of fabricating types.
@@ -19,146 +18,6 @@ namespace TypeScriptCS.Checker;
 
 internal partial class Checker
 {
-    private SymbolLinkStore<DeclaredTypeLinks> _declaredTypeLinks;
-
-    /// <summary>Returns the declared type parameter associated with a symbol.</summary>
-    internal Type GetDeclaredTypeOfTypeParameter(Symbol symbol)
-    {
-        DeclaredTypeLinks links = _declaredTypeLinks.Get(symbol);
-        if (links.DeclaredType is null)
-        {
-            links.DeclaredType = NewTypeParameter(symbol);
-        }
-
-        return links.DeclaredType;
-    }
-
-    /// <summary>
-    /// Resolves a TypeReference node in the supported domain: an unqualified,
-    /// non-generic reference to a lexically visible type parameter. General
-    /// symbol, alias, class, interface, and enum references fail explicitly.
-    /// </summary>
-    private Type GetTypeFromTypeReference(Node node)
-    {
-        if (node.Kind != Kind.TypeReference)
-        {
-            throw new NotSupportedException(
-                "ExpressionWithTypeArguments resolution is outside the Checker/TypeNodes slice.");
-        }
-
-        TypeNodeLinks links = TypeNodeLinks.Get(node);
-        if (links.ResolvedType is null)
-        {
-            TypeReferenceNode referenceNode = NodeCasts.AsTypeReferenceNode(node);
-            Node? typeName = referenceNode.TypeName;
-            if (typeName is null || typeName.Kind != Kind.Identifier)
-            {
-                throw new NotSupportedException(
-                    "Qualified or missing TypeReference names are outside the Checker/TypeNodes slice.");
-            }
-
-            if (referenceNode.TypeArguments?.Nodes is { Length: > 0 })
-            {
-                throw new NotSupportedException(
-                    "Generic TypeReference arguments are outside the Checker/TypeNodes slice.");
-            }
-
-            SymbolNodeLinks symbolLinks = SymbolNodeLinks.Get(node);
-            Symbol? symbol = symbolLinks.ResolvedSymbol
-                ?? ResolveLocalTypeSymbol(typeName, NodeAccessors.Text(typeName));
-            if (symbol is null || (symbol.Flags() & SymbolFlags.TypeParameter) == 0)
-            {
-                throw new NotSupportedException(
-                    "TypeReference resolution is limited to locally bound TypeParameter symbols.");
-            }
-
-            symbolLinks.ResolvedSymbol = symbol;
-            Type declaredType = GetDeclaredTypeOfTypeParameter(symbol);
-            links.ResolvedType = GetRegularTypeOfLiteralType(declaredType)
-                ?? throw new InvalidOperationException("Regular type-parameter resolution returned null.");
-        }
-
-        return links.ResolvedType;
-    }
-
-    /// <summary>Finds a lexically visible type symbol while traversing nested locals.</summary>
-    private static Symbol? ResolveLocalTypeSymbol(Node location, string name)
-    {
-        Node? lastLocation = null;
-        for (Node? current = location; current is not null; current = current.Parent)
-        {
-            SymbolTable? locals = NodeAccessors.LocalsContainerData(current)?.Locals;
-            if (locals is not null && !AstApi.IsGlobalSourceFile(current))
-            {
-                Symbol? result = locals.Get(name);
-                if (result is not null && (result.Flags() & SymbolFlags.Type) != 0)
-                {
-                    bool useResult = true;
-                    if (AstApi.IsFunctionLikeKind(current.Kind) &&
-                        lastLocation is not null &&
-                        !ReferenceEquals(lastLocation, NodeAccessors.Body(current)) &&
-                        lastLocation.Kind != Kind.JSDoc)
-                    {
-                        // Type parameters are visible throughout a function signature;
-                        // local type declarations are visible only from the body.
-                        useResult = (result.Flags() & SymbolFlags.TypeParameter) != 0 &&
-                            ((lastLocation.Flags & NodeFlags.Synthesized) != 0 ||
-                            ReferenceEquals(lastLocation, NodeAccessors.Type(current)) ||
-                            lastLocation.Kind == Kind.Parameter ||
-                            lastLocation.Kind == Kind.JSDocParameterTag ||
-                            lastLocation.Kind == Kind.JSDocReturnTag ||
-                            lastLocation.Kind == Kind.TypeParameter);
-                    }
-
-                    if (useResult)
-                    {
-                        return result;
-                    }
-                }
-            }
-            if (current.Kind is Kind.ClassDeclaration or Kind.ClassExpression or Kind.InterfaceDeclaration)
-            {
-                Symbol? containerSymbol = NodeAccessors.DeclarationData(current)?.Symbol;
-                Symbol? result = containerSymbol?.Members()?.Get(name);
-                if (result is not null &&
-                    (result.Flags() & SymbolFlags.TypeParameter) != 0 &&
-                    IsTypeParameterSymbolDeclaredInContainer(result, current))
-                {
-                    if (lastLocation is not null && TypeScriptCS.Binder.Binder.IsStatic(lastLocation))
-                    {
-                        return null;
-                    }
-
-                    return result;
-                }
-            }
-
-            lastLocation = current;
-        }
-
-        return null;
-    }
-
-    private static bool IsTypeParameterSymbolDeclaredInContainer(Symbol symbol, Node container)
-    {
-        Node[]? declarations = symbol.Declarations();
-        if (declarations is null)
-        {
-            return false;
-        }
-
-        for (int index = 0; index < declarations.Length; index++)
-        {
-            Node declaration = declarations[index];
-            if (declaration.Kind == Kind.TypeParameter && ReferenceEquals(declaration.Parent, container))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private Type GetTypeFromArrayOrTupleTypeNode(Node node)
     {
         TypeNodeLinks links = TypeNodeLinks.Get(node);
@@ -451,19 +310,8 @@ internal partial class Checker
         {
             case Kind.TypeReference:
             {
-                TypeReferenceNode referenceNode = NodeCasts.AsTypeReferenceNode(node);
-                Node? typeName = referenceNode.TypeName;
-                if (typeName is not null && typeName.Kind == Kind.Identifier)
-                {
-                    Symbol? symbol = ResolveLocalTypeSymbol(typeName, NodeAccessors.Text(typeName));
-                    if (symbol is not null)
-                    {
-                        return (symbol.Flags() & SymbolFlags.TypeAlias) != 0;
-                    }
-                }
-
-                throw new NotSupportedException(
-                    "TypeReference resolution is limited to locally bound TypeParameter symbols.");
+                Symbol symbol = ResolveTypeReferenceName(node, SymbolFlags.Type, ignoreErrors: false);
+                return (symbol.Flags() & SymbolFlags.TypeAlias) != 0;
             }
             case Kind.TypeQuery:
                 return true;

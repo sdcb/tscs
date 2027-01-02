@@ -12,6 +12,7 @@ using TypeScriptCS.Binder;
 using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.TsPath;
+using AstApi = TypeScriptCS.Ast.Ast;
 using CheckerType = TypeScriptCS.Checker.Type;
 using InternalParser = TypeScriptCS.Parser.Parser;
 using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
@@ -46,13 +47,15 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int explicitFailures = VerifyUnsupportedFailures();
+            int sharedNamedChecks = VerifySharedNamedReferences();
 
             Console.WriteLine(
                 $"PASS checker type nodes: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "differential observations cover real ParseSourceFile spans, primitives, literals, " +
                 "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
                 "tuple targets/references, and locally bound type parameters; " +
-                $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly.");
+                $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
+                $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -507,7 +510,6 @@ internal static class Program
     {
         (string Source, string ExpectedToken)[] cases =
         [
-            ("type T = Missing;", "TypeReference"),
             ("type T = string[];", "ArrayType"),
             ("type T = [...string[]];", "ArrayType"),
             ("type T = { x: string };", "TypeLiteral"),
@@ -537,8 +539,6 @@ internal static class Program
 
         (string Source, NodeSelector Selector, string ExpectedToken)[] boundCases =
         [
-            ("function f<T>(x: T): T<string> { return x; }", NodeSelector.FunctionReturn, "Generic TypeReference"),
-            ("function f(x: I): I { return x; } interface I {}", NodeSelector.FunctionReturn, "TypeReference"),
             ("type T = [string];", NodeSelector.Root, "type-alias"),
         ];
         foreach ((string source, NodeSelector selector, string expectedToken) in boundCases)
@@ -586,6 +586,115 @@ internal static class Program
         }
 
         return cases.Length + boundCases.Length;
+    }
+
+    private static int VerifySharedNamedReferences()
+    {
+        SourceFile missingFile = ParseAndBindSource("type T = Missing;");
+        Node missingNode = SelectTypeNode(missingFile, NodeSelector.Root);
+        Node missingName = NodeCasts.AsTypeReferenceNode(missingNode).TypeName
+            ?? throw new InvalidOperationException("Missing type reference has no name.");
+        TextRange missingRange = Binder.GetErrorRangeForNode(missingFile, missingName);
+        var missingChecker = new Checker { StrictNullChecks = true };
+        missingChecker.InitializePrimitiveTypes();
+        CheckerType missingType = missingChecker.GetTypeFromTypeNode(missingNode);
+        Diagnostic[] missingDiagnostics = missingChecker.GetDiagnosticsForFile(missingFile) ?? [];
+        uint missingCount = missingChecker.TypeCount;
+        if (missingType.AsIntrinsicType().IntrinsicName() != "error" ||
+            missingType.Alias() is null ||
+            missingDiagnostics.Length != 1 ||
+            missingDiagnostics[0].Code() != 2304 ||
+            missingDiagnostics[0].Pos() != missingRange.Pos ||
+            missingDiagnostics[0].End() != missingRange.End ||
+            !ReferenceEquals(missingChecker.GetTypeFromTypeNode(missingNode), missingType) ||
+            missingChecker.TypeCount != missingCount ||
+            (missingChecker.GetDiagnosticsForFile(missingFile)?.Length ?? 0) != 1)
+        {
+            throw new InvalidDataException(
+                "Shared missing TypeReference path did not cache the error type and diagnostic.");
+        }
+
+        SourceFile genericFile = ParseAndBindSource(
+            "function f<T>(x: T): T<string> { return x; }");
+        Node genericNode = SelectTypeNode(genericFile, NodeSelector.FunctionReturn);
+        var genericChecker = new Checker { StrictNullChecks = true };
+        genericChecker.InitializePrimitiveTypes();
+        CheckerType genericType = genericChecker.GetTypeFromTypeNode(genericNode);
+        Diagnostic[] genericDiagnostics = genericChecker.GetDiagnosticsForFile(genericFile) ?? [];
+        if (!ReferenceEquals(genericType, genericChecker.ErrorType) ||
+            genericDiagnostics.Length != 1 ||
+            genericDiagnostics[0].Code() != 2315 ||
+            !genericDiagnostics[0].ToString().Contains("Type 'T' is not generic.", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                "Shared TypeReference path did not report the non-generic type-parameter diagnostic.");
+        }
+
+        SourceFile interfaceFile = ParseAndBindSource(
+            "function f(x: I): I { return x; } interface I {}");
+        Node interfaceNode = SelectTypeNode(interfaceFile, NodeSelector.FunctionReturn);
+        var interfaceChecker = new Checker { StrictNullChecks = true };
+        interfaceChecker.InitializePrimitiveTypes();
+        SeedGlobalSymbols(interfaceChecker, interfaceFile);
+        CheckerType interfaceType = interfaceChecker.GetTypeFromTypeNode(interfaceNode);
+        uint interfaceCount = interfaceChecker.TypeCount;
+        if ((interfaceType.Flags() & TypeFlags.Object) == 0 ||
+            (interfaceType.ObjectFlags() & ObjectFlags.Interface) == 0 ||
+            interfaceType.Symbol()?.Name() != "I" ||
+            !ReferenceEquals(interfaceChecker.GetTypeFromTypeNode(interfaceNode), interfaceType) ||
+            interfaceChecker.TypeCount != interfaceCount ||
+            (interfaceChecker.GetDiagnosticsForFile(interfaceFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Shared TypeReference path did not resolve the interface through global symbols.");
+        }
+
+        SourceFile compositeFile = ParseAndBindSource(
+            "type A = string; let v: A | number;");
+        Node variable = FindFirstNode(compositeFile, Kind.VariableDeclaration);
+        Node unionNode = NodeAccessors.Type(variable)
+            ?? throw new InvalidOperationException("Composite fixture variable has no type node.");
+        var compositeChecker = new Checker { StrictNullChecks = true };
+        compositeChecker.InitializePrimitiveTypes();
+        SeedGlobalSymbols(compositeChecker, compositeFile);
+        CheckerType unionType = compositeChecker.GetTypeFromTypeNode(unionNode);
+        CheckerType[] constituents = unionType.Types() ?? [];
+        if ((unionType.Flags() & TypeFlags.Union) == 0 ||
+            constituents.Length != 2 ||
+            !constituents.Any(type => ReferenceEquals(type, compositeChecker.StringType)) ||
+            !constituents.Any(type => ReferenceEquals(type, compositeChecker.NumberType)) ||
+            (compositeChecker.GetDiagnosticsForFile(compositeFile)?.Length ?? 0) != 0)
+        {
+            throw new InvalidDataException(
+                "Composite TypeNode did not resolve nested named TypeReferences through the shared path.");
+        }
+
+        return 4;
+    }
+
+    private static void SeedGlobalSymbols(Checker checker, SourceFile file)
+    {
+        checker.CompilerOptions ??= new CompilerOptions();
+        if (file.Locals is null || AstApi.IsExternalOrCommonJSModule(file))
+        {
+            return;
+        }
+
+        foreach ((string name, Symbol? symbol) in file.Locals.All())
+        {
+            if (symbol is null)
+            {
+                continue;
+            }
+
+            if ((symbol.Flags() & SymbolFlags.Module) != 0 &&
+                AstApi.IsAmbientModuleSymbolName(name))
+            {
+                throw new NotSupportedException("Ambient global module registration is outside standalone seeding.");
+            }
+
+            checker.MergeGlobalSymbol(symbol);
+        }
     }
 
     private static string ResolveUpstreamInternal(string[] args)

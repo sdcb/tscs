@@ -25,15 +25,24 @@ strict and loose null checking retain literal value and allocation-order checks.
 Tuple construction and normalization are reused from the production
 `Checker/Types/TupleTypes.cs` slice, including variadic tuple elements.
 
+The bound fixtures now exercise the same shared `GetTypeFromTypeNode` ->
+`GetTypeFromTypeReference` path used by `Checker/Symbols`. Additional local
+checks cover a missing named reference and its deduplicated `2304` diagnostic,
+a non-generic type-parameter reference and its `2315` diagnostic, and an
+interface reference resolved through initialized global symbols with cached
+type identity.
+
 The Go oracle initializes the real name resolver from the standalone checker
 state for bound type-parameter fixtures. Tuple fixtures remain parse-only so
 the C# and Go checkers execute the same eager path; the standalone oracle has no
 program globals or standard library. No replacement standard-library `Array` or
 `ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
 explicitly until the real global array targets are initialized by the checker
-program slice. Deferred alias references, generic or qualified `TypeReference`
-nodes, `ExpressionWithTypeArguments`, type literals, template literal types,
-and `keyof` also fail explicitly with `NotSupportedException`. Structured
+program slice. Deferred bound-alias metadata, qualified names, type literals,
+template literal types, and `keyof` also fail explicitly with
+`NotSupportedException`. Nested named references in
+composite nodes such as unions now reach the same shared TypeReference path.
+Structured
 variadic normalization cases owned by `TupleTypes` retain that slice's explicit
 failures.
 
@@ -46,6 +55,7 @@ pwsh eng/verify/run.ps1 -Name checktypenodes -UpstreamRoot .reference/TypeScript
 ```
 
 Only expression forms used directly as literal-type operands are handled in
-the type-node slice. General expression checking, full symbol and alias
-resolution, deferred type references, array target initialization, and the
-remaining type-node families are deferred to their owning slices.
+the type-node slice. General expression checking, deferred type references,
+array target initialization, and the remaining type-node families are deferred
+to their owning slices. Name lookup shared with `Checker/Symbols` delegates to
+the integrated `Checker/NameResolution` resolver.

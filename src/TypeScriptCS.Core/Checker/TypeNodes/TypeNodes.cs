@@ -6,9 +6,9 @@
 // Apache-2.0 modifications: ports the supported AST type-node slice to C#;
 // preserves cache placement, allocation order, literal freshness side effects,
 // reference identity, nullable unions, and conditional-flow constraints for
-// supported types. Expression checking, general TypeReference resolution, and
-// unsupported type-node families fail explicitly instead of fabricating types;
-// arrays, tuples, and locally bound type parameters live in CompositeTypeNodes.
+// supported types. Expression checking and unsupported type-node families fail
+// explicitly instead of fabricating types; arrays, tuples, named type references,
+// and type queries use the shared Checker/TypeNodes and Checker/Symbols paths.
 
 using System;
 using System.Collections.Generic;
@@ -97,6 +97,8 @@ internal partial class Checker
             case Kind.TypeReference:
             case Kind.ExpressionWithTypeArguments:
                 return GetTypeFromTypeReference(node);
+            case Kind.TypeQuery:
+                return GetTypeFromTypeQueryNode(node);
             case Kind.ArrayType:
             case Kind.TupleType:
                 return GetTypeFromArrayOrTupleTypeNode(node);

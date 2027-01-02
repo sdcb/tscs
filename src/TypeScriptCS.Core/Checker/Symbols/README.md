@@ -6,12 +6,42 @@ the pinned TypeScript v7.1.2 Go checker. It preserves the upstream
 caching, type-resolution cycle tracking, and variable-like declaration ordering.
 
 The supported path binds real parsed declarations and resolves explicit type
-annotations through the existing `GetTypeFromTypeNode` implementation. Optional
-parameters and properties reuse the existing optionality and union builders.
-Catch-clause annotations and unannotated catch variables follow the upstream
-`any`/`unknown` selection rules.
+annotations. `GetTypeFromTypeNode` dispatches named type references to the
+single `GetTypeFromTypeReference` implementation here, which covers both local
+type parameters and general symbols; `typeof` references use the same node
+entry point. Optional parameters and
+properties reuse the existing optionality and union builders. Catch-clause
+annotations and unannotated catch variables follow the upstream `any`/`unknown`
+selection rules.
 
-Inference without an annotation, accessors, aliases, mapped and instantiated
-symbols, control-flow types, and diagnostics remain in their owning checker
-slices. Encountering one of those paths throws `NotSupportedException` with the
-missing upstream feature name.
+Named resolution supports same-file lexical scopes, global script symbols,
+external-module local symbols and exports, explicit non-generic type aliases,
+forward alias chains, eager generic alias instantiations, non-generic and eager
+generic interface references, and simple identifier `typeof` queries. It reuses
+the existing type-node, value-symbol, and symbol-node link stores, and adds the
+declared-type and type-alias instantiation caches from upstream. Program-owned
+checkers receive the canonical `Globals` table from `Checker.NewChecker` and
+`InitializeGlobals`; standalone verifiers seed that same table through the
+shared `MergeGlobalSymbol` path rather than a separate initializer.
+
+Diagnostics are accumulated through the shared `DiagnosticsCollection` and use
+the upstream node error ranges and deduplication. Covered paths include missing
+type names, circular type aliases, circular variable type annotations, and type
+arguments on non-generic named types.
+
+`Checker/TypeNodes` and this package share a single resolver. `ResolveEntityName`
+and `ResolveTypeReferenceName` delegate to `Checker/NameResolution` through the
+unified `ResolveName` pipeline; there is no local lexical walk, global table,
+unknown symbol, or diagnostic collection here. Missing type names are interned
+as transient unresolved `TypeAlias` symbols exactly as upstream, and declared
+type/type-alias caches remain the only symbol-to-type state owned here.
+
+Inference without an annotation, accessors, import/export aliases, mapped and
+instantiated symbols, classes, interface heritage analysis, qualified and
+namespace names, generic arity diagnostic formatting, omitted default type
+arguments, control-flow/narrowing, JSDoc, and specialized diagnostics remain in
+their owning checker slices. Encountering one of those paths throws
+`NotSupportedException` with the missing upstream feature name. Composite type
+nodes such as unions continue to be owned by `Checker/TypeNodes`, and their
+named child references delegate back to this shared TypeReference path. Bound
+type-alias metadata and deferred alias references still fail explicitly there.

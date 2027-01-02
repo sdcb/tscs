@@ -27,6 +27,8 @@ The differential cases cover:
 - duplicate and block-scoped redeclaration diagnostics with related information;
 - deferred ambient modules, simple pattern ambient modules, `globalThis` and
   `undefined` redeclaration diagnostics, and type-only `undefined` exceptions.
+- real Program-checker name and type resolution for a type alias, interface,
+  `typeof` variable reference, link caches, and clean diagnostics.
 
 Run from the repository root with the cached offline Go 1.27.4 toolchain:
 

@@ -7,12 +7,14 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated the checker symbol-to-type path to C#,
 // preserving dispatch order, check-flag precedence, value/type-node link reuse,
-// optional-type allocation order, and circular-resolution tracking. Unported
-// inference, accessor, alias, mapped, and diagnostic paths fail explicitly.
+// optional-type allocation order, and circular-resolution tracking. Named
+// declarations, name resolution, and diagnostics live in sibling files; unported
+// inference, accessor, import-alias, mapped, and diagnostic paths fail explicitly.
 
 using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
+using TypeScriptCS.Diagnostics;
 using AstApi = TypeScriptCS.Ast.Ast;
 
 namespace TypeScriptCS.Checker;
@@ -27,9 +29,6 @@ internal partial class Checker
 
     /// <summary>Optional global SymbolConstructor symbol used by the symbol-type widening exception.</summary>
     internal Symbol? GlobalESSymbolConstructorTypeSymbol;
-
-    /// <summary>Optional CommonJS require symbol recognized by the value-declaration worker.</summary>
-    internal Symbol? RequireSymbol;
 
     private struct TypeResolution
     {
@@ -197,39 +196,50 @@ internal partial class Checker
             return ReportCircularityError(symbol);
         }
 
-        if ((symbol.Flags() & SymbolFlags.ModuleExports) != 0)
-        {
-            throw UnsupportedSymbolFeature("getTypeOfVariableOrParameterOrPropertyWorker(ModuleExports)");
-        }
-
         Type result;
-        switch (declaration.Kind)
+        bool resolutionSucceeded;
+        try
         {
-            case Kind.Parameter:
-            case Kind.PropertyDeclaration:
-            case Kind.PropertySignature:
-            case Kind.VariableDeclaration:
-            case Kind.BindingElement:
-                result = GetWidenedTypeForVariableLikeDeclaration(
-                    declaration,
-                    !IsParameterOfContextSensitiveSignature(symbol));
-                break;
-            case Kind.PropertyAssignment:
-            case Kind.ShorthandPropertyAssignment:
-            case Kind.MethodDeclaration:
-            case Kind.ExportAssignment:
-            case Kind.BinaryExpression:
-            case Kind.CallExpression:
-            case Kind.JsxAttribute:
-            case Kind.EnumMember:
-                throw UnsupportedSymbolFeature(
-                    "getTypeOfVariableOrParameterOrPropertyWorker(" + declaration.Kind + ")");
-            default:
-                throw new InvalidOperationException(
-                    "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: " + declaration.KindString());
+            if ((symbol.Flags() & SymbolFlags.ModuleExports) != 0)
+            {
+                throw UnsupportedSymbolFeature("getTypeOfVariableOrParameterOrPropertyWorker(ModuleExports)");
+            }
+
+            switch (declaration.Kind)
+            {
+                case Kind.Parameter:
+                case Kind.PropertyDeclaration:
+                case Kind.PropertySignature:
+                case Kind.VariableDeclaration:
+                case Kind.BindingElement:
+                    result = GetWidenedTypeForVariableLikeDeclaration(
+                        declaration,
+                        !IsParameterOfContextSensitiveSignature(symbol));
+                    break;
+                case Kind.PropertyAssignment:
+                case Kind.ShorthandPropertyAssignment:
+                case Kind.MethodDeclaration:
+                case Kind.ExportAssignment:
+                case Kind.BinaryExpression:
+                case Kind.CallExpression:
+                case Kind.JsxAttribute:
+                case Kind.EnumMember:
+                    throw UnsupportedSymbolFeature(
+                        "getTypeOfVariableOrParameterOrPropertyWorker(" + declaration.Kind + ")");
+                default:
+                    throw new InvalidOperationException(
+                        "Unhandled case in getTypeOfVariableOrParameterOrPropertyWorker: " + declaration.KindString());
+            }
+
+            resolutionSucceeded = PopTypeResolution();
+        }
+        catch
+        {
+            PopTypeResolutionAfterFailure(symbol, TypeSystemPropertyName.Type);
+            throw;
         }
 
-        if (!PopTypeResolution())
+        if (!resolutionSucceeded)
         {
             return ReportCircularityError(symbol);
         }
@@ -738,6 +748,20 @@ internal partial class Checker
         return result;
     }
 
+    private void PopTypeResolutionAfterFailure(object target, TypeSystemPropertyName propertyName)
+    {
+        if (_typeResolutions is not { Count: > 0 })
+        {
+            return;
+        }
+
+        TypeResolution last = _typeResolutions[^1];
+        if (ReferenceEquals(last.Target, target) && last.PropertyName == propertyName)
+        {
+            _ = PopTypeResolution();
+        }
+    }
+
     private int FindResolutionCycleStartIndex(object target, TypeSystemPropertyName propertyName)
     {
         if (_typeResolutions is null)
@@ -774,6 +798,14 @@ internal partial class Checker
                 }
 
                 return ValueSymbolLinks.Get(symbol).ResolvedType is not null;
+            case TypeSystemPropertyName.DeclaredType:
+                if (resolution.Target is not Symbol aliasSymbol)
+                {
+                    throw new InvalidOperationException(
+                        "Type-resolution target for the DeclaredType property must be a symbol.");
+                }
+
+                return TypeAliasLinks.Get(aliasSymbol).DeclaredType is not null;
             default:
                 throw UnsupportedSymbolFeature(
                     "typeResolutionHasProperty(" + resolution.PropertyName + ")");
@@ -782,7 +814,34 @@ internal partial class Checker
 
     private Type ReportCircularityError(Symbol symbol)
     {
-        throw UnsupportedSymbolFeature("circularity diagnostics");
+        Node? declaration = symbol.ValueDeclaration();
+        if (declaration is not null)
+        {
+            if (NodeAccessors.Type(declaration) is not null)
+            {
+                Error(
+                    declaration,
+                    DiagnosticMessages.X0IsReferencedDirectlyOrIndirectlyInItsOwnTypeAnnotation,
+                    SymbolToString(symbol));
+                return RequireInitializedType(ErrorType, nameof(ErrorType));
+            }
+
+            if (NoImplicitAny &&
+                (!AstApi.IsParameterDeclaration(declaration) ||
+                 NodeAccessors.Initializer(declaration) is not null))
+            {
+                Error(
+                    declaration,
+                    DiagnosticMessages.X0ImplicitlyHasTypeAnyBecauseItDoesNotHaveATypeAnnotationAndIsReferencedDirectlyOrIndirectlyInItsOwnInitializer,
+                    SymbolToString(symbol));
+            }
+        }
+        else if ((symbol.Flags() & SymbolFlags.Alias) != 0)
+        {
+            throw UnsupportedSymbolFeature("alias circular-definition diagnostics");
+        }
+
+        return RequireInitializedType(AnyType, nameof(AnyType));
     }
 
     private static NotSupportedException UnsupportedSymbolFeature(string feature)

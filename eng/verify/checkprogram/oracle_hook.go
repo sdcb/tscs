@@ -172,6 +172,74 @@ func RunTSCSCheckProgramOracle(
 		}
 	}
 
+	chainFile := findCheckProgramChainFile(files)
+	emit("chain.present", chainFile != nil)
+	if chainFile != nil {
+		aliasVar := requireCheckProgramVariable(chainFile, "declared")
+		aliasVarSymbol := aliasVar.Symbol()
+		aliasType := c1.GetTypeOfSymbol(aliasVarSymbol)
+		emit("chain.alias.type", oracleCheckProgramResolutionType(aliasType))
+		aliasTypeNode := aliasVar.Type()
+		aliasResolved := c1.symbolNodeLinks.Get(aliasTypeNode).resolvedSymbol
+		emit("chain.alias.resolved", oracleCheckProgramResolutionSymbol(aliasResolved))
+		aliasDirect := c1.resolveName(
+			aliasTypeNode.AsTypeReferenceNode().TypeName,
+			"TextAlias",
+			ast.SymbolFlagsType,
+			nil,
+			true,
+			false,
+		)
+		emit("chain.alias.resolveIdentity", aliasResolved == aliasDirect)
+		emit("chain.alias.valueLink", c1.valueSymbolLinks.Get(aliasVarSymbol).resolvedType == aliasType)
+
+		interfaceVar := requireCheckProgramVariable(chainFile, "modeled")
+		interfaceVarSymbol := interfaceVar.Symbol()
+		interfaceType := c1.GetTypeOfSymbol(interfaceVarSymbol)
+		emit("chain.interface.type", oracleCheckProgramResolutionType(interfaceType))
+		interfaceTypeNode := interfaceVar.Type()
+		interfaceResolved := c1.symbolNodeLinks.Get(interfaceTypeNode).resolvedSymbol
+		emit("chain.interface.resolved", oracleCheckProgramResolutionSymbol(interfaceResolved))
+		interfaceDirect := c1.resolveName(
+			interfaceTypeNode.AsTypeReferenceNode().TypeName,
+			"Model",
+			ast.SymbolFlagsType,
+			nil,
+			true,
+			false,
+		)
+		emit("chain.interface.resolveIdentity", interfaceResolved == interfaceDirect)
+		emit("chain.interface.valueLink", c1.valueSymbolLinks.Get(interfaceVarSymbol).resolvedType == interfaceType)
+
+		sourceVar := requireCheckProgramVariable(chainFile, "source")
+		sourceSymbol := sourceVar.Symbol()
+		sourceType := c1.GetTypeOfSymbol(sourceSymbol)
+		emit("chain.source.type", oracleCheckProgramResolutionType(sourceType))
+		typeOfVar := requireCheckProgramVariable(chainFile, "fromTypeof")
+		typeOfSymbol := typeOfVar.Symbol()
+		typeOfType := c1.GetTypeOfSymbol(typeOfSymbol)
+		emit("chain.typeof.type", oracleCheckProgramResolutionType(typeOfType))
+		queryName := typeOfVar.Type().AsTypeQueryNode().ExprName
+		queryResolved := c1.symbolNodeLinks.Get(queryName).resolvedSymbol
+		emit("chain.typeof.resolved", oracleCheckProgramResolutionSymbol(queryResolved))
+		queryDirect := c1.resolveName(
+			queryName,
+			"source",
+			ast.SymbolFlagsValue|ast.SymbolFlagsExportValue,
+			nil,
+			true,
+			false,
+		)
+		emit("chain.typeof.resolveIdentity", queryResolved == queryDirect)
+		emit("chain.typeof.valueLink", c1.valueSymbolLinks.Get(typeOfSymbol).resolvedType == typeOfType)
+
+		chainDiagnostics := c1.diagnostics.GetDiagnosticsForFile(chainFile)
+		emit("chain.diag.count", len(chainDiagnostics))
+		for index, diagnostic := range chainDiagnostics {
+			emit(fmt.Sprintf("chain.diag.%d.code", index), diagnostic.Code())
+		}
+	}
+
 	diagnosticIndex := 0
 	for _, diagnostic := range c1.diagnostics.GetDiagnostics() {
 		if diagnostic.File() == nil {
@@ -205,6 +273,73 @@ func RunTSCSCheckProgramOracle(
 
 func oracleCheckProgramType(t *Type) string {
 	return fmt.Sprintf("%d|%d|%d|%d", uint32(t.id), uint32(t.flags), uint32(t.objectFlags), uint8(t.kind))
+}
+
+func findCheckProgramChainFile(files []*ast.SourceFile) *ast.SourceFile {
+	for _, file := range files {
+		fileName := strings.ReplaceAll(file.FileName().AsString(), "\\", "/")
+		if strings.HasSuffix(strings.ToLower(fileName), "/src/chain.ts") {
+			return file
+		}
+	}
+	return nil
+}
+
+func requireCheckProgramVariable(file *ast.SourceFile, name string) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == ast.KindVariableDeclaration && node.Name() != nil && node.Name().Text() == name {
+			found = node
+			return true
+		}
+		return node.ForEachChild(visit)
+	}
+	file.AsNode().ForEachChild(visit)
+	if found == nil {
+		panic("chain fixture variable not found: " + name)
+	}
+	return found
+}
+
+func oracleCheckProgramResolutionType(t *Type) string {
+	typeArguments := "none"
+	if t.kind == typeKindTypeReference {
+		arguments := t.AsTypeReference().resolvedTypeArguments
+		if len(arguments) == 0 {
+			typeArguments = "empty"
+		} else {
+			parts := make([]string, len(arguments))
+			for index, argument := range arguments {
+				parts[index] = fmt.Sprintf("%d", uint32(argument.flags))
+			}
+			typeArguments = strings.Join(parts, ",")
+		}
+	}
+	symbolName := "null"
+	if symbol := t.Symbol(); symbol != nil {
+		symbolName = symbol.Name()
+	}
+	return fmt.Sprintf(
+		"%d|%d|%d|%s|%s",
+		uint32(t.flags),
+		uint32(t.objectFlags),
+		uint8(t.kind),
+		symbolName,
+		typeArguments,
+	)
+}
+
+func oracleCheckProgramResolutionSymbol(symbol *ast.Symbol) string {
+	if symbol == nil {
+		return "null"
+	}
+	return fmt.Sprintf(
+		"%s|%d|%d",
+		symbol.Name(),
+		uint32(symbol.Flags()),
+		uint32(symbol.CheckFlags()),
+	)
 }
 
 func oracleCheckProgramTypeShape(t *Type) string {

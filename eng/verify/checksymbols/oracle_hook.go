@@ -14,6 +14,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/diagnostics"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
 )
@@ -49,6 +50,8 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"variable.negativeNumber", "let x: -42;", "variable"},
 	{"variable.literalBoolean", "let x: true;", "variable"},
 	{"variable.union", "let x: string | number | false;", "variable"},
+	{"variable.unionNamedAlias", "type A = string; let v: A | number;", "variable"},
+	{"variable.unionNamedInterface", "interface I {} let v: I | null;", "variable"},
 	{"variable.intersection", `let x: string & "a";`, "variable"},
 	{"variable.parenthesized", "let x: (string | number);", "variable"},
 	{"variable.initializerAnnotated", `let x: number = "ignored";`, "variable"},
@@ -72,6 +75,29 @@ var symbolOracleFixtures = []symbolOracleFixture{
 	{"catch.disallowedString", "try {} catch (e: string) {}", "catch"},
 	{"catch.unannotated", "try {} catch (e) {}", "catch"},
 	{"symbol.interfaceOnly", "interface I {}", "interface"},
+	{"alias.primitive", "type A = string; let v: A;", "variable"},
+	{"alias.forward", "type A = B; type B = string; let v: A;", "variable"},
+	{"alias.forwardChain", "type A = B; type B = C; type C = number; let v: A;", "variable"},
+	{"alias.generic", "type Id<T> = T; let v: Id<string>;", "variable"},
+	{"alias.genericNumber", "type Id<T> = T; let v: Id<number>;", "variable"},
+	{"alias.exported", "export type A = string; let v: A;", "variable"},
+	{"alias.blockLocal", "function f() { type A = number; let v: A; }", "variable"},
+	{"alias.circular", "type A = A; let v: A;", "variable"},
+	{"alias.mutualCircular", "type A = B; type B = A; let v: A;", "variable"},
+	{"interface.basic", "interface I { x: string; } let v: I;", "variable"},
+	{"interface.generic", "interface Box<T> { value: T; } let v: Box<string>;", "variable"},
+	{"interface.genericNumber", "interface Box<T> { value: T; } let v: Box<number>;", "variable"},
+	{"interface.exported", "export interface I {} let v: I;", "variable"},
+	{"interface.notGenericArgs", "interface I {} let v: I<string>;", "variable"},
+	{"named.missing", "let v: Missing;", "variable"},
+	{"typeof.primitive", "let x: string; let y: typeof x;", "lastVariable"},
+	{"typeof.literal", `let x: "a"; let y: typeof x;`, "lastVariable"},
+	{"typeof.union", "let x: number | string; let y: typeof x;", "lastVariable"},
+	{"typeof.missing", "let y: typeof Missing;", "variable"},
+	{"typeof.viaAlias", "let x: string; type A = typeof x; let y: A;", "lastVariable"},
+	{"typeof.exported", "export let x: string; let y: typeof x;", "lastVariable"},
+	{"typeof.local", "function f() { let x: number; let y: typeof x; }", "lastVariable"},
+	{"typeof.selfCircular", "let x: typeof x;", "variable"},
 }
 
 var symbolOracleConfigs = []symbolOracleConfig{
@@ -134,14 +160,36 @@ func initializeSymbolPrimitiveOracle(c *Checker) {
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
 }
 
-func newSymbolOracleChecker(config symbolOracleConfig) *Checker {
+func newSymbolOracleChecker(config symbolOracleConfig, file *ast.SourceFile) *Checker {
 	c := &Checker{
 		strictNullChecks:           config.strictNullChecks,
 		exactOptionalPropertyTypes: config.exactOptional,
 		useUnknownInCatchVariables: config.useUnknownInCatch,
+		compilerOptions:            &core.CompilerOptions{},
 	}
 	c.getGlobalESSymbolConstructorTypeSymbolOrNil = func() *ast.Symbol { return nil }
 	initializeSymbolPrimitiveOracle(c)
+	c.globals = ast.NewSymbolTable()
+	c.errorTypes = make(map[CacheHashKey]*Type)
+	c.unresolvedSymbols = make(map[string]*ast.Symbol)
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.markNodeAssignments = c.markNodeAssignmentsWorker
+	resolver := c.createNameResolver()
+	resolver.OnFailedToResolveSymbol = func(location *ast.Node, name string, meaning ast.SymbolFlags, message *diagnostics.Message) {
+		_ = meaning
+		if location != nil && message != nil {
+			c.error(location, message, name)
+		}
+	}
+	resolver.OnSuccessfullyResolvedSymbol = nil
+	c.resolveName = resolver.Resolve
+	if file != nil && !ast.IsExternalOrCommonJSModule(file) && file.Locals != nil {
+		for _, symbol := range file.Locals.All() {
+			c.mergeGlobalSymbol(symbol)
+		}
+	}
 	return c
 }
 
@@ -171,10 +219,28 @@ func findSymbolOracleNode(root *ast.Node, kind ast.Kind) *ast.Node {
 	return found
 }
 
+func findLastSymbolOracleNode(root *ast.Node, kind ast.Kind) *ast.Node {
+	var found *ast.Node
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		if node.Kind == kind {
+			found = node
+		}
+		return node.ForEachChild(visit)
+	}
+	root.ForEachChild(visit)
+	if found == nil {
+		panic("symbol oracle node not found: " + kind.String())
+	}
+	return found
+}
+
 func selectSymbolOracleFixture(file *ast.SourceFile, selector string) *ast.Node {
 	switch selector {
 	case "variable", "catch":
 		return findSymbolOracleNode(file.AsNode(), ast.KindVariableDeclaration)
+	case "lastVariable":
+		return findLastSymbolOracleNode(file.AsNode(), ast.KindVariableDeclaration)
 	case "parameter":
 		return findSymbolOracleNode(file.AsNode(), ast.KindParameter)
 	case "property":
@@ -201,6 +267,13 @@ func RunTSCSCheckSymbolsOracle() []string {
 		emit(prefix+".flags", uint32(t.flags))
 		emit(prefix+".objectFlags", uint32(t.objectFlags))
 		emit(prefix+".kind", uint8(t.kind))
+		symbol := t.Symbol()
+		emit(prefix+".symbolNull", symbol == nil)
+		if symbol != nil {
+			emit(prefix+".symbolName", symbol.Name())
+			emit(prefix+".symbolFlags", uint32(symbol.Flags()))
+			emit(prefix+".symbolCheckFlags", uint32(symbol.CheckFlags()))
+		}
 		switch t.kind {
 		case typeKindIntrinsic:
 			emit(prefix+".name", t.AsIntrinsicType().IntrinsicName())
@@ -215,6 +288,38 @@ func RunTSCSCheckSymbolsOracle() []string {
 				emit(fmt.Sprintf("%s.%d.flags", prefix, index), uint32(constituent.flags))
 			}
 		}
+		if t.kind == typeKindInterface || t.kind == typeKindTypeReference {
+			ref := t.AsTypeReference()
+			emit(prefix+".targetNull", ref.target == nil)
+			if ref.target != nil {
+				emit(prefix+".targetId", uint32(ref.target.id))
+			}
+			emit(prefix+".typeArgsNull", ref.resolvedTypeArguments == nil)
+			emit(prefix+".typeArgCount", len(ref.resolvedTypeArguments))
+			for index, argument := range ref.resolvedTypeArguments {
+				emit(fmt.Sprintf("%s.typeArg.%d.id", prefix, index), uint32(argument.id))
+			}
+			if t.kind == typeKindInterface {
+				interfaceType := t.AsInterfaceType()
+				emit(prefix+".thisNull", interfaceType.thisType == nil)
+				emit(prefix+".allTypeParamCount", len(interfaceType.allTypeParameters))
+				emit(prefix+".outerTypeParamCount", interfaceType.outerTypeParameterCount)
+				emit(prefix+".localTypeParamCount", len(interfaceType.LocalTypeParameters()))
+			}
+		}
+	}
+	emitDiagnostics := func(prefix string, c *Checker, file *ast.SourceFile) {
+		diagnostics := c.diagnostics.GetDiagnosticsForFile(file)
+		emit(prefix+".count", len(diagnostics))
+		for index, diagnostic := range diagnostics {
+			item := fmt.Sprintf("%s.%d", prefix, index)
+			emit(item+".code", int32(diagnostic.Code()))
+			emit(item+".category", int(diagnostic.Category()))
+			emit(item+".pos", diagnostic.Pos())
+			emit(item+".end", diagnostic.End())
+			emit(item+".key", diagnostic.MessageKey())
+			emit(item+".text", diagnostic.String())
+		}
 	}
 
 	for _, fixture := range symbolOracleFixtures {
@@ -228,7 +333,7 @@ func RunTSCSCheckSymbolsOracle() []string {
 		for _, config := range symbolOracleConfigs {
 			prefix := fixture.key + "." + config.suffix
 
-			cold := newSymbolOracleChecker(config)
+			cold := newSymbolOracleChecker(config, file)
 			emit(prefix+".baseCount", cold.TypeCount)
 			first := cold.GetTypeOfSymbol(symbol)
 			emit(prefix+".count", cold.TypeCount)
@@ -244,8 +349,37 @@ func RunTSCSCheckSymbolsOracle() []string {
 			} else {
 				emit(prefix+".typeNodeLink.identity", false)
 			}
+			if declaration.Type() != nil {
+				var resolvedSymbol *ast.Symbol
+				if symbolLinks := cold.symbolNodeLinks.TryGet(declaration.Type()); symbolLinks != nil {
+					resolvedSymbol = symbolLinks.resolvedSymbol
+				}
+				emit(prefix+".resolvedSymbolNull", resolvedSymbol == nil)
+				if resolvedSymbol != nil {
+					emit(prefix+".resolvedSymbolName", resolvedSymbol.Name())
+					emit(prefix+".resolvedSymbolFlags", uint32(resolvedSymbol.Flags()))
+					emit(prefix+".resolvedSymbolCheckFlags", uint32(resolvedSymbol.CheckFlags()))
+					if resolvedSymbol.Flags()&ast.SymbolFlagsTypeAlias != 0 {
+						aliasLinks := cold.typeAliasLinks.Get(resolvedSymbol)
+						emit(prefix+".aliasDeclaredNull", aliasLinks.declaredType == nil)
+						if aliasLinks.declaredType != nil {
+							emit(prefix+".aliasDeclaredId", uint32(aliasLinks.declaredType.id))
+						}
+						emit(prefix+".aliasTypeParamCount", len(aliasLinks.typeParameters))
+						emit(prefix+".aliasInstCount", len(aliasLinks.instantiations))
+					}
+					if resolvedSymbol.Flags()&ast.SymbolFlagsInterface != 0 {
+						declared := cold.declaredTypeLinks.Get(resolvedSymbol).declaredType
+						emit(prefix+".interfaceDeclaredNull", declared == nil)
+						if declared != nil {
+							emit(prefix+".interfaceDeclaredId", uint32(declared.id))
+						}
+					}
+				}
+			}
+			emitDiagnostics(prefix+".coldDiag", cold, file)
 
-			warm := newSymbolOracleChecker(config)
+			warm := newSymbolOracleChecker(config, file)
 			var direct *Type
 			if declaration.Type() != nil {
 				direct = warm.getTypeFromTypeNode(declaration.Type())
@@ -254,8 +388,9 @@ func RunTSCSCheckSymbolsOracle() []string {
 			warmResult := warm.GetTypeOfSymbol(symbol)
 			emit(prefix+".warm.identity", direct != nil && direct == warmResult)
 			emit(prefix+".warm.count", warm.TypeCount)
+			emitDiagnostics(prefix+".warmDiag", warm, file)
 
-			preset := newSymbolOracleChecker(config)
+			preset := newSymbolOracleChecker(config, file)
 			presetLinks := preset.valueSymbolLinks.Get(symbol)
 			presetLinks.resolvedType = preset.unknownType
 			presetCount := preset.TypeCount
