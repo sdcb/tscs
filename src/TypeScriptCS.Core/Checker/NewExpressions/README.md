@@ -1,0 +1,53 @@
+# Checker new-expression slice
+
+Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`). The upstream reference is
+`.reference/TypeScript/tsc/internal/checker/checker.go`.
+
+Upstream v7.1.2 has no standalone `checkNewExpression`: `checkCallExpression`
+contains the `KindNewExpression` branch and delegates signature resolution to
+`getResolvedSignature`, `resolveSignature`, and `resolveNewExpression`. This
+slice mirrors those branches in this order:
+
+- `CheckNewExpression` is the production entry for parsed `NewExpression`
+  nodes. It performs type-argument grammar checking, resolves and caches the
+  signature, rejects call-signature declarations under `new` with TS7009 when
+  `NoImplicitAny` is enabled, and returns the resolved return type with the
+  same object identity as the signature return type.
+- `GetResolvedNewExpressionSignature` ports the `getResolvedSignature` cache
+  contract over the shared `SignatureLinks`, including repeated calls and
+  candidate-output reruns.
+- `ResolveNewExpression` ports `resolveNewExpression` in source order: non-null
+  target checking, apparent type, any/error target handling, construct
+  signatures, constructor accessibility, abstract checks, call-signature
+  fallback with TS2350/TS2679, and the non-constructable target diagnostic chain.
+- `ResolveNewCall`, `ChooseOverloadForNew`, `HasCorrectArityForNew`, and
+  `IsNewSignatureApplicable` apply the NewExpression branches of the shared
+  calls logic. They reuse real `Signature`, `SignatureLinks`, `ReorderCandidates`,
+  `GetCandidateForOverloadFailure`, `GetArgumentArityError`, contextual
+  expression checking, relations, and overload-fallback helpers. The
+  NewExpression-specific wrappers exist because the current shared ordinary-call
+  entry points reject non-`CallExpression` nodes.
+
+The supported domain covers ordinary non-generic constructor calls, including
+primitive, literal, union, `any`, and `unknown` parameters; required, optional,
+and fixed-tuple rest parameters; construct-signature overloads and overload
+failure chains; `new C` without parentheses; parenthesized and property-access
+targets; nullable targets; `any` and unresolved targets; abstract constructor
+types; and call-signature targets under strict and non-strict `NoImplicitAny`.
+
+Explicit boundaries throw `NotSupportedException` instead of fabricating a
+result. These include class-declaration type construction and unresolved class
+base types owned by later checker slices, generic construct candidates, explicit
+type arguments through the incomplete `SourceChecking` type-node path, spread
+arguments, non-array rest applicability, mixed union signature merging, JS
+require/await hints, contextual function-argument signature comparison,
+import-origin recovery, and deprecated-call suggestions.
+
+`Checker/Expressions` is intentionally unchanged in this slice. A later
+expression-dispatch slice can route `Kind.NewExpression` to:
+
+```csharp
+case Kind.NewExpression:
+    return CheckNewExpression(node, checkMode);
+```
