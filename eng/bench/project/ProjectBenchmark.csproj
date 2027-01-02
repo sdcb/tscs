@@ -1,0 +1,22 @@
+<!--
+  Apache-2.0 modifications: reproducible real C# project-graph and full-graph
+  binding benchmark for the locked microsoft/TypeScript v7.1.2 Go migration.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>ProjectBenchmark</AssemblyName>
+    <RootNamespace>ProjectBenchmark</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/ProjectBenchmarkFriend.targets</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

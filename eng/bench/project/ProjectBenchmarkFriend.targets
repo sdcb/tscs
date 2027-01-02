@@ -1,0 +1,10 @@
+<!--
+  Apache-2.0 modifications: grants ProjectBenchmark build-scoped access to the
+  real internal ProgramGraph, Checker.Program, and Binder contracts without
+  changing production source or project files.
+-->
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="ProjectBenchmark" />
+  </ItemGroup>
+</Project>
