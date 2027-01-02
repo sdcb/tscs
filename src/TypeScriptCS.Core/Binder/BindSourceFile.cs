@@ -841,7 +841,20 @@ internal sealed partial class Binder
         if (IsBindingPattern(declaration.Name))
         {
             var parameters = NodeAccessors.Parameters(node.Parent!);
-            var index = parameters is null ? -1 : Array.FindIndex(parameters, parameter => ReferenceEquals(parameter, node));
+            var index = -1;
+            if (parameters is not null)
+            {
+                // Match Go slices.Index: scan from index zero for the first identical node pointer.
+                for (var parameterIndex = 0; parameterIndex < parameters.Length; parameterIndex++)
+                {
+                    if (ReferenceEquals(parameters[parameterIndex], node))
+                    {
+                        index = parameterIndex;
+                        break;
+                    }
+                }
+            }
+
             BindAnonymousDeclaration(
                 node,
                 SymbolFlags.FunctionScopedVariable,

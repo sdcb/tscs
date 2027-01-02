@@ -31,6 +31,8 @@ managed memory on the binding thread. A collected weak reference to a source
 file bound through the pool confirms that reset does not retain it. Real parser
 and binder fixtures cover
 TypeScript declarations and JavaScript CommonJS binding across repeated runs.
+Parameter-index checks cover first-position, later-position, nested, missing,
+and duplicate-identity cases for Go `slices.Index` semantics.
 
 Full semantic equivalence remains enforced by the repository differentials:
 

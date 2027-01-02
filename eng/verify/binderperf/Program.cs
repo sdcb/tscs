@@ -40,6 +40,7 @@ internal static class Program
             VerifyNoSourceFileRetention(checks);
             long traversalAllocated = VerifyZeroTraversalAllocation(checks);
             VerifyRealFixtures(checks);
+            VerifyParameterIndexing(checks);
 
             Console.WriteLine(
                 $"PASS binderperf: {checks.Count} checks, {AllocationIterations} node binds allocated " +
@@ -259,6 +260,120 @@ internal static class Program
         checks.True(jsSecond.SymbolCount == jsFirst.SymbolCount, "JavaScript symbol count changed across runs");
         checks.True(Snapshot(jsFirst) == Snapshot(jsSecond), "JavaScript binding snapshot changed across runs");
         checks.True(jsFirst.Symbol is not null, "JavaScript fixture did not publish its module symbol");
+    }
+
+    private static void VerifyParameterIndexing(Checker checks)
+    {
+        const string Fixture =
+            "function outer({ a }: object, { b, c = 1 }: object, [d]: readonly number[], { e }: object, ...rest: number[]) {\n" +
+            "  function nested(x: number, { y }: { y: number }) { return x + y; }\n" +
+            "  return nested(a + b + c + d + e + rest.length, { y: 1 });\n" +
+            "}\n";
+
+        SourceFile file = ParseSource(Fixture, TypeScriptCS.Core.ScriptKind.TS);
+        Binder.BindSourceFile(file);
+        var outer = (FunctionDeclaration)file.Statements!.Nodes![0];
+        SymbolTable outerLocals = Binder.GetLocals(outer);
+        string[] expectedOuterKeys = ["a", "b", "c", "d", "e", "rest", "nested"];
+        string[] actualOuterKeys = SymbolTable.EnumerateAll(outerLocals).Select(entry => entry.Key).ToArray();
+        checks.True(
+            actualOuterKeys.SequenceEqual(expectedOuterKeys),
+            $"outer parameter symbols changed order or index names: {string.Join(",", actualOuterKeys)}");
+        Node[] outerParameters = outer.Parameters!.Nodes!;
+        checks.True(
+            ((ParameterDeclaration)outerParameters[4]).Symbol?.Name() == "rest",
+            "rest parameter did not retain its source symbol name");
+        for (int parameterIndex = 0; parameterIndex <= 3; parameterIndex++)
+        {
+            Symbol? symbol = ((ParameterDeclaration)outerParameters[parameterIndex]).Symbol;
+            string anonymousName = "__" + parameterIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            checks.True(
+                symbol is not null &&
+                    symbol.Name() == anonymousName &&
+                    symbol.Flags() == SymbolFlags.FunctionScopedVariable,
+                $"binding-pattern parameter symbol '{anonymousName}' changed name or flags");
+        }
+
+        var nested = (FunctionDeclaration)((Block)outer.Body!).Statements!.Nodes![0];
+        SymbolTable nestedLocals = Binder.GetLocals(nested);
+        string[] actualNestedKeys = SymbolTable.EnumerateAll(nestedLocals).Select(entry => entry.Key).ToArray();
+        checks.True(actualNestedKeys.SequenceEqual(new[] { "x", "y" }), "nested parameter symbols changed order");
+        Node[] nestedParameters = nested.Parameters!.Nodes!;
+        checks.True(
+            ((ParameterDeclaration)nestedParameters[0]).Symbol?.Name() == "x",
+            "nested identifier parameter changed symbol name");
+        checks.True(
+            ((ParameterDeclaration)nestedParameters[1]).Symbol?.Name() == "__1",
+            "nested binding-pattern parameter did not use its own zero-based index");
+
+        var factory = new NodeFactory();
+        Node sentinel = factory.NewIdentifier("sentinel");
+        NodeList listedParameters = factory.NewNodeList([sentinel]);
+        Node listedParent = factory.NewFunctionDeclaration(
+            null,
+            null,
+            factory.NewIdentifier("unlisted"),
+            null,
+            listedParameters,
+            null,
+            null,
+            null);
+        Node unlistedParameter = CreateSyntheticBindingParameter(factory);
+        unlistedParameter.Parent = listedParent;
+        BindStandaloneParameter(new Binder(), unlistedParameter);
+        checks.True(
+            ((ParameterDeclaration)unlistedParameter).Symbol?.Name() == "__-1",
+            "unlisted binding-pattern parameter did not use Go slices.Index -1 result");
+
+        Node nullListParent = factory.NewFunctionDeclaration(
+            null,
+            null,
+            factory.NewIdentifier("missing"),
+            null,
+            factory.NewNodeList(null),
+            null,
+            null,
+            null);
+        Node missingParameter = CreateSyntheticBindingParameter(factory);
+        missingParameter.Parent = nullListParent;
+        BindStandaloneParameter(new Binder(), missingParameter);
+        checks.True(
+            ((ParameterDeclaration)missingParameter).Symbol?.Name() == "__-1",
+            "missing parameter list did not use Go slices.Index -1 result");
+
+        Node duplicateParameter = CreateSyntheticBindingParameter(factory);
+        NodeList duplicateParameters = factory.NewNodeList([sentinel, duplicateParameter, duplicateParameter]);
+        Node duplicateParent = factory.NewFunctionDeclaration(
+            null,
+            null,
+            factory.NewIdentifier("duplicate"),
+            null,
+            duplicateParameters,
+            null,
+            null,
+            null);
+        duplicateParameter.Parent = duplicateParent;
+        BindStandaloneParameter(new Binder(), duplicateParameter);
+        checks.True(
+            ((ParameterDeclaration)duplicateParameter).Symbol?.Name() == "__1",
+            "duplicate parameter identity did not use the first matching index");
+    }
+
+    private static Node CreateSyntheticBindingParameter(NodeFactory factory)
+    {
+        Node bindingPattern = factory.NewBindingPattern(Kind.ObjectBindingPattern, null);
+        Node parameter = factory.NewParameterDeclaration(null, null, bindingPattern, null, null, null);
+        bindingPattern.Parent = parameter;
+        parameter.Flags = NodeFlags.Ambient;
+        return parameter;
+    }
+
+    private static void BindStandaloneParameter(Binder binder, Node parameter)
+    {
+        binder.File = ParseSource(string.Empty, TypeScriptCS.Core.ScriptKind.TS);
+        binder.UnreachableFlow = binder.NewFlowNode(FlowFlags.Unreachable);
+        binder.CurrentFlow = binder.NewFlowNode(FlowFlags.Start);
+        binder.Bind(parameter);
     }
 
     private static SourceFile ParseSource(string text, TypeScriptCS.Core.ScriptKind scriptKind)
