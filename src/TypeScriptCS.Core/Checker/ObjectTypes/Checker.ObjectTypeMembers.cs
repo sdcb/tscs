@@ -5,8 +5,9 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated object reference layout, member
 // instantiation, inherited-member ordering, and apparent-type caches to C#.
-// Mapped/reverse-mapped resolution and declaration-backed signatures are left
-// to their owning checker slices and fail explicitly when encountered.
+// Reverse-mapped resolution and declaration-backed signatures are left to
+// their owning checker slices and fail explicitly when encountered. Mapped
+// apparent types delegate to the shared MappedTypes implementation.
 
 using System;
 using System.Collections.Generic;
@@ -392,8 +393,7 @@ internal partial class Checker
 
         if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
         {
-            throw new NotSupportedException(
-                "Mapped apparent-type resolution requires the mapped-type checker slice.");
+            return GetApparentTypeOfMappedType(type);
         }
 
         if ((type.ObjectFlags() & ObjectFlags.Reference) != 0 &&

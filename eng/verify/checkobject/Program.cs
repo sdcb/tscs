@@ -3,8 +3,8 @@
 // types.go, utilities.go, and mapper.go.
 // Apache-2.0 modifications: offline differential verifier for object member
 // storage, lazy reference layouts, inherited and instantiated members, union
-// and intersection properties, index signatures, apparent types, and global
-// Object/Function member augmentation.
+// and intersection properties, index signatures, apparent types including
+// mapped types, and global Object/Function member augmentation.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -30,7 +30,8 @@ internal static class Program
             Console.WriteLine(
                 $"PASS check object: {expected.Count} differential observations cover ordered members, " +
                 "lazy generic references, inherited and instantiated symbols, union/intersection properties, " +
-                "index selection and merging, apparent types, signatures, and Object/Function augmentation.");
+                "index selection and merging, apparent types including mapped generic resolution and " +
+                "modifier inheritance, signatures, and Object/Function augmentation.");
             return 0;
         }
         catch (Exception exception) when (
@@ -567,6 +568,222 @@ internal static class Program
             strictChecker.GetApparentType(strictChecker.StringType!),
             strictChecker.GlobalStringType));
 
+        NodeFactory mappedFactory = new();
+        Symbol flaggedSourceProp = MakeProperty(
+            checker,
+            "flagged",
+            checker.StringType!,
+            SymbolFlags.Property | SymbolFlags.Optional,
+            CheckFlags.Readonly);
+        Symbol plainSourceProp = MakeProperty(
+            checker,
+            "plain",
+            checker.NumberType!,
+            SymbolFlags.Property,
+            CheckFlags.None);
+        Type modifierSource = MakeAnonymous(checker, "ModifierSource", flaggedSourceProp, plainSourceProp);
+
+        Type entryParameter = checker.NewTypeParameter(null);
+        Type entryMapped = MakeMappedType(
+            checker,
+            mappedFactory,
+            "EntryMapped",
+            modifierSource,
+            entryParameter,
+            entryParameter,
+            readonlyModifier: 0,
+            optionalModifier: 0);
+        Emit("mapped.resolve.before", (entryMapped.ObjectFlags() & ObjectFlags.MembersResolved) == 0);
+        StructuredType entryResolved = checker.ResolveStructuredTypeMembers(entryMapped);
+        Emit("mapped.resolve.after", (entryMapped.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+        Emit("mapped.resolve.names", Names(entryResolved.GetProperties()));
+        Emit("mapped.apparent.beforeNull", entryMapped.AsMappedType()!.ResolvedApparentType is null);
+        Type entryApparent = checker.GetApparentType(entryMapped);
+        Emit("mapped.apparent.self", ReferenceEquals(entryApparent, entryMapped));
+        Emit("mapped.apparent.cached", ReferenceEquals(
+            entryMapped.AsMappedType()!.ResolvedApparentType,
+            entryApparent));
+        Emit("mapped.apparent.repeat", ReferenceEquals(
+            checker.GetApparentType(entryMapped),
+            entryApparent));
+
+        Type innerParameter = checker.NewTypeParameter(null);
+        Type innerMapped = MakeMappedType(
+            checker,
+            mappedFactory,
+            "InnerMapped",
+            modifierSource,
+            innerParameter,
+            innerParameter,
+            readonlyModifier: 0,
+            optionalModifier: 0);
+        Type outerParameter = checker.NewTypeParameter(null);
+        Type outerMapped = MakeMappedType(
+            checker,
+            mappedFactory,
+            "OuterMapped",
+            innerMapped,
+            outerParameter,
+            outerParameter,
+            readonlyModifier: 0,
+            optionalModifier: 0);
+        Type clearedParameter = checker.NewTypeParameter(null);
+        Type clearedMapped = MakeMappedType(
+            checker,
+            mappedFactory,
+            "ClearedMapped",
+            innerMapped,
+            clearedParameter,
+            clearedParameter,
+            readonlyModifier: -1,
+            optionalModifier: -1);
+        Emit("mapped.inherit.before",
+            (outerMapped.ObjectFlags() & ObjectFlags.MembersResolved) == 0 &&
+            (innerMapped.ObjectFlags() & ObjectFlags.MembersResolved) == 0);
+        Symbol[]? outerMappedProperties = checker.GetPropertiesOfType(outerMapped);
+        Emit("mapped.inherit.resolved",
+            (outerMapped.ObjectFlags() & ObjectFlags.MembersResolved) != 0 &&
+            (innerMapped.ObjectFlags() & ObjectFlags.MembersResolved) != 0);
+        Emit("mapped.inherit.names", Names(outerMappedProperties));
+        Emit("mapped.inherit.count", outerMappedProperties?.Length ?? 0);
+        Symbol? innerFlagged = checker.GetPropertyOfType(innerMapped, "flagged");
+        Symbol? innerPlain = checker.GetPropertyOfType(innerMapped, "plain");
+        Symbol? outerFlagged = checker.GetPropertyOfType(outerMapped, "flagged");
+        Symbol? outerPlain = checker.GetPropertyOfType(outerMapped, "plain");
+        Emit("mapped.inherit.innerFlaggedOptional",
+            innerFlagged is not null && (innerFlagged.Flags() & SymbolFlags.Optional) != 0);
+        Emit("mapped.inherit.innerFlaggedReadonly",
+            innerFlagged is not null && (innerFlagged.CheckFlags() & CheckFlags.Readonly) != 0);
+        Emit("mapped.inherit.innerFlaggedMapped",
+            innerFlagged is not null && (innerFlagged.CheckFlags() & CheckFlags.Mapped) != 0);
+        Emit("mapped.inherit.innerPlainUnmodified",
+            innerPlain is not null &&
+            (innerPlain.Flags() & SymbolFlags.Optional) == 0 &&
+            (innerPlain.CheckFlags() & CheckFlags.Readonly) == 0);
+        Emit("mapped.inherit.outerFlaggedOptional",
+            outerFlagged is not null && (outerFlagged.Flags() & SymbolFlags.Optional) != 0);
+        Emit("mapped.inherit.outerFlaggedReadonly",
+            outerFlagged is not null && (outerFlagged.CheckFlags() & CheckFlags.Readonly) != 0);
+        Emit("mapped.inherit.outerFlaggedMapped",
+            outerFlagged is not null && (outerFlagged.CheckFlags() & CheckFlags.Mapped) != 0);
+        Emit("mapped.inherit.outerFlaggedOrigin",
+            outerFlagged is not null &&
+            ReferenceEquals(checker.MappedSymbolLinks.Get(outerFlagged).SyntheticOrigin, innerFlagged));
+        Emit("mapped.inherit.outerPlainUnmodified",
+            outerPlain is not null &&
+            (outerPlain.Flags() & SymbolFlags.Optional) == 0 &&
+            (outerPlain.CheckFlags() & CheckFlags.Readonly) == 0);
+
+        Symbol[]? clearedProperties = checker.GetPropertiesOfType(clearedMapped);
+        Symbol? clearedFlagged = checker.GetPropertyOfType(clearedMapped, "flagged");
+        Emit("mapped.cleared.names", Names(clearedProperties));
+        Emit("mapped.cleared.notOptional",
+            clearedFlagged is not null && (clearedFlagged.Flags() & SymbolFlags.Optional) == 0);
+        Emit("mapped.cleared.notReadonly",
+            clearedFlagged is not null && (clearedFlagged.CheckFlags() & CheckFlags.Readonly) == 0);
+        Emit("mapped.cleared.mapped",
+            clearedFlagged is not null && (clearedFlagged.CheckFlags() & CheckFlags.Mapped) != 0);
+        Emit("mapped.cleared.origin",
+            clearedFlagged is not null &&
+            ReferenceEquals(checker.MappedSymbolLinks.Get(clearedFlagged).SyntheticOrigin, innerFlagged));
+
+        Type tupleConstraint = checker.CreateTupleTypeEx(
+            [checker.NumberType!, checker.StringType!],
+            [
+                new TupleElementInfo(ElementFlags.Required),
+                new TupleElementInfo(ElementFlags.Required),
+            ],
+            isReadonly: false);
+        Type mappedConstraintParameter = checker.NewTypeParameter(null);
+        mappedConstraintParameter.AsTypeParameter().Constraint = tupleConstraint;
+        Type genericParameter = checker.NewTypeParameter(null);
+        Type genericMapped = MakeMappedType(
+            checker,
+            mappedFactory,
+            "GenericMapped",
+            mappedConstraintParameter,
+            genericParameter,
+            genericParameter,
+            readonlyModifier: 1,
+            optionalModifier: 1);
+        SetMappedOuterTypeParameters(checker, genericMapped, mappedConstraintParameter);
+        Emit("mapped.generic.beforeNull", genericMapped.AsMappedType()!.ResolvedApparentType is null);
+        Type genericApparent = checker.GetApparentType(genericMapped);
+        Emit("mapped.generic.notSelf", !ReferenceEquals(genericApparent, genericMapped));
+        Emit("mapped.generic.tuple", Checker.IsTupleType(genericApparent));
+        Emit("mapped.generic.mappedAbsent", (genericApparent.ObjectFlags() & ObjectFlags.Mapped) == 0);
+        Emit("mapped.generic.cached", ReferenceEquals(
+            genericMapped.AsMappedType()!.ResolvedApparentType,
+            genericApparent));
+        Emit("mapped.generic.repeat", ReferenceEquals(
+            checker.GetApparentType(genericMapped),
+            genericApparent));
+        TupleType? genericTupleTarget = Checker.IsTupleType(genericApparent)
+            ? genericApparent.TargetTupleType()
+            : null;
+        Emit("mapped.generic.readonly", genericTupleTarget?.Readonly == true);
+        Type[]? genericElements = checker.GetElementTypes(genericApparent);
+        Emit("mapped.generic.elementCount", genericElements?.Length ?? 0);
+        Emit("mapped.generic.element0",
+            genericElements is { Length: 2 } &&
+            ReferenceEquals(genericElements[0], checker.GetStringLiteralType("0")));
+        Emit("mapped.generic.element1",
+            genericElements is { Length: 2 } &&
+            ReferenceEquals(genericElements[1], checker.GetStringLiteralType("1")));
+        TupleElementInfo[]? genericElementInfos = genericTupleTarget?.ElementInfosData;
+        Emit("mapped.generic.element0Optional",
+            genericElementInfos is { Length: 2 } &&
+            (genericElementInfos[0].FlagsData & ElementFlags.Optional) != 0);
+        Emit("mapped.generic.element1Optional",
+            genericElementInfos is { Length: 2 } &&
+            (genericElementInfos[1].FlagsData & ElementFlags.Optional) != 0);
+
+        Type nestedModifiersParameter = checker.NewTypeParameter(null);
+        nestedModifiersParameter.AsTypeParameter().Constraint = tupleConstraint;
+        Type nestedModifiersParameterKind = checker.NewTypeParameter(null);
+        Type nestedModifiers = MakeMappedType(
+            checker,
+            mappedFactory,
+            "NestedModifiers",
+            nestedModifiersParameter,
+            nestedModifiersParameterKind,
+            nestedModifiersParameterKind,
+            readonlyModifier: 0,
+            optionalModifier: 0);
+        SetMappedOuterTypeParameters(checker, nestedModifiers, nestedModifiersParameter);
+        Type nestedGenericParameter = checker.NewTypeParameter(null);
+        Type nestedGeneric = MakeMappedType(
+            checker,
+            mappedFactory,
+            "NestedGeneric",
+            nestedModifiers,
+            nestedGenericParameter,
+            nestedGenericParameter,
+            readonlyModifier: 0,
+            optionalModifier: 0);
+        SetMappedOuterTypeParameters(checker, nestedGeneric, nestedModifiersParameter);
+        MappedType nestedGenericData = nestedGeneric.AsMappedType()!;
+        nestedGenericData.TargetData = nestedModifiers;
+        nestedGenericData.ConstraintTypeData = checker.NewIndexType(
+            nestedModifiersParameter,
+            IndexFlags.None);
+        Emit("mapped.genericRecursive.before",
+            nestedGenericData.ResolvedApparentType is null &&
+            nestedModifiers.AsMappedType()!.ResolvedApparentType is null);
+        Type nestedGenericApparent = checker.GetApparentType(nestedGeneric);
+        Emit("mapped.genericRecursive.notSelf",
+            !ReferenceEquals(nestedGenericApparent, nestedGeneric));
+        Emit("mapped.genericRecursive.tuple", Checker.IsTupleType(nestedGenericApparent));
+        Emit("mapped.genericRecursive.outerCached", ReferenceEquals(
+            nestedGenericData.ResolvedApparentType,
+            nestedGenericApparent));
+        Emit("mapped.genericRecursive.modifiersCached",
+            nestedModifiers.AsMappedType()!.ResolvedApparentType is { } nestedModifiersApparent &&
+            Checker.IsTupleType(nestedModifiersApparent));
+        Emit("mapped.genericRecursive.repeat", ReferenceEquals(
+            checker.GetApparentType(nestedGeneric),
+            nestedGenericApparent));
+
         // A class with no extends clause still enters the shared base-type
         // resolution state machine instead of the legacy unsupported object
         // branch. The declaration is enough to exercise the real ClassChecking
@@ -637,6 +854,65 @@ internal static class Program
         Symbol symbol = checker.NewSymbol(SymbolFlags.TypeLiteral, name);
         SetMembers(symbol, MakeTable(checker, properties));
         return checker.NewObjectType(ObjectFlags.Anonymous, symbol);
+    }
+
+    private static Type MakeMappedType(
+        Checker checker,
+        NodeFactory factory,
+        string name,
+        Type modifiersType,
+        Type typeParameter,
+        Type template,
+        int readonlyModifier,
+        int optionalModifier)
+    {
+        Node? readonlyToken = readonlyModifier switch
+        {
+            > 0 => factory.NewToken(Kind.ReadonlyKeyword),
+            < 0 => factory.NewToken(Kind.MinusToken),
+            _ => null,
+        };
+        Node? questionToken = optionalModifier switch
+        {
+            > 0 => factory.NewToken(Kind.QuestionToken),
+            < 0 => factory.NewToken(Kind.MinusToken),
+            _ => null,
+        };
+        Node constraint = factory.NewTypeOperatorNode(
+            Kind.KeyOfKeyword,
+            factory.NewToken(Kind.UnknownKeyword));
+        Node parameterDeclaration = factory.NewTypeParameterDeclaration(
+            null,
+            factory.NewIdentifier("P"),
+            constraint,
+            null,
+            null);
+        Node declarationNode = factory.NewMappedTypeNode(
+            readonlyToken,
+            parameterDeclaration,
+            null,
+            questionToken,
+            null,
+            null);
+        Symbol symbol = checker.NewSymbol(SymbolFlags.TypeAlias, name);
+        symbol.SetDeclarations([declarationNode]);
+        Type type = checker.NewObjectType(ObjectFlags.Mapped, symbol);
+        MappedType mapped = type.AsMappedType()!;
+        mapped.Declaration = NodeCasts.AsMappedTypeNode(declarationNode);
+        mapped.TypeParameterData = typeParameter;
+        mapped.ConstraintTypeData = checker.NewIndexType(modifiersType, IndexFlags.None);
+        mapped.TemplateTypeData = template;
+        mapped.ModifiersType = modifiersType;
+        return type;
+    }
+
+    private static void SetMappedOuterTypeParameters(
+        Checker checker,
+        Type mappedType,
+        Type typeParameter)
+    {
+        Node declaration = mappedType.SymbolValue!.Declarations()![0];
+        checker.TypeNodeLinks.Get(declaration).SetOuterTypeParameters(checker, [typeParameter]);
     }
 
     private static Type MakeInterface(

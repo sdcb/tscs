@@ -89,6 +89,7 @@ func initializeObjectPrimitiveOracle(c *Checker) {
 	c.unionTypes = make(map[CacheHashKey]*Type)
 	c.unionOfUnionTypes = make(map[UnionOfUnionKey]*Type)
 	c.intersectionTypes = make(map[CacheHashKey]*Type)
+	c.tupleTypes = make(map[CacheHashKey]*Type)
 
 	c.anyType = c.newIntrinsicType(TypeFlagsAny, "any")
 	c.autoType = c.newIntrinsicTypeEx(TypeFlagsAny, "any", ObjectFlagsNonInferrableType)
@@ -243,6 +244,50 @@ func oracleMakeTable(c *Checker, symbols ...*ast.Symbol) ast.SymbolTable {
 
 func oracleSetMembers(symbol *ast.Symbol, members ast.SymbolTable) {
 	symbol.SetMembers(members, &ast.SymbolExtraArena{})
+}
+
+func oracleMakeMappedType(
+	c *Checker,
+	factory *ast.NodeFactory,
+	name string,
+	modifiersType *Type,
+	typeParameter *Type,
+	template *Type,
+	readonlyModifier int,
+	optionalModifier int,
+) *Type {
+	var readonlyToken *ast.TokenNode
+	switch {
+	case readonlyModifier > 0:
+		readonlyToken = factory.NewToken(ast.KindReadonlyKeyword)
+	case readonlyModifier < 0:
+		readonlyToken = factory.NewToken(ast.KindMinusToken)
+	}
+	var questionToken *ast.TokenNode
+	switch {
+	case optionalModifier > 0:
+		questionToken = factory.NewToken(ast.KindQuestionToken)
+	case optionalModifier < 0:
+		questionToken = factory.NewToken(ast.KindMinusToken)
+	}
+	constraint := factory.NewTypeOperatorNode(ast.KindKeyOfKeyword, factory.NewToken(ast.KindUnknownKeyword))
+	parameterDeclaration := factory.NewTypeParameterDeclaration(nil, factory.NewIdentifier("P"), constraint, nil, nil)
+	declarationNode := factory.NewMappedTypeNode(readonlyToken, parameterDeclaration, nil, questionToken, nil, nil)
+	symbol := c.newSymbol(ast.SymbolFlagsTypeAlias, name)
+	symbol.SetDeclarations([]*ast.Node{declarationNode})
+	t := c.newObjectType(ObjectFlagsMapped, symbol)
+	mapped := t.AsMappedType()
+	mapped.declaration = declarationNode.AsMappedTypeNode()
+	mapped.typeParameter = typeParameter
+	mapped.constraintType = c.newIndexType(modifiersType, IndexFlagsNone)
+	mapped.templateType = template
+	mapped.modifiersType = modifiersType
+	return t
+}
+
+func oracleSetMappedOuterTypeParameters(c *Checker, mappedType *Type, typeParameter *Type) {
+	declaration := mappedType.Symbol().Declarations()[0]
+	c.typeNodeLinks.Get(declaration).setOuterTypeParameters(c, []*Type{typeParameter})
 }
 
 // RunTSCObjectOracle emits deterministic observations for comparison with the
@@ -525,6 +570,103 @@ func RunTSCObjectOracle() []string {
 	strictChecker := newObjectOracleChecker(true)
 	emit("apparent.strictUnknown", oracleObjectBool(strictChecker.getApparentType(strictChecker.unknownType) == strictChecker.unknownType))
 	emit("apparent.strictString", oracleObjectBool(strictChecker.getApparentType(strictChecker.stringType) == strictChecker.globalStringType))
+
+	mappedFactory := ast.NewNodeFactory(ast.NodeFactoryHooks{})
+	flaggedSourceProp := oracleMakeProperty(c, "flagged", c.stringType, ast.SymbolFlagsProperty|ast.SymbolFlagsOptional, ast.CheckFlagsReadonly)
+	plainSourceProp := oracleMakeProperty(c, "plain", c.numberType, ast.SymbolFlagsProperty, ast.CheckFlagsNone)
+	modifierSource := oracleMakeAnonymous(c, "ModifierSource", flaggedSourceProp, plainSourceProp)
+
+	entryParameter := c.newTypeParameter(nil)
+	entryMapped := oracleMakeMappedType(c, mappedFactory, "EntryMapped", modifierSource, entryParameter, entryParameter, 0, 0)
+	emit("mapped.resolve.before", oracleObjectBool(entryMapped.objectFlags&ObjectFlagsMembersResolved == 0))
+	entryResolved := c.resolveStructuredTypeMembers(entryMapped)
+	emit("mapped.resolve.after", oracleObjectBool(entryMapped.objectFlags&ObjectFlagsMembersResolved != 0))
+	emit("mapped.resolve.names", oracleObjectNames(entryResolved.getProperties()))
+	emit("mapped.apparent.beforeNull", oracleObjectBool(entryMapped.AsMappedType().resolvedApparentType == nil))
+	entryApparent := c.getApparentType(entryMapped)
+	emit("mapped.apparent.self", oracleObjectBool(entryApparent == entryMapped))
+	emit("mapped.apparent.cached", oracleObjectBool(entryMapped.AsMappedType().resolvedApparentType == entryApparent))
+	emit("mapped.apparent.repeat", oracleObjectBool(c.getApparentType(entryMapped) == entryApparent))
+
+	innerParameter := c.newTypeParameter(nil)
+	innerMapped := oracleMakeMappedType(c, mappedFactory, "InnerMapped", modifierSource, innerParameter, innerParameter, 0, 0)
+	outerParameter := c.newTypeParameter(nil)
+	outerMapped := oracleMakeMappedType(c, mappedFactory, "OuterMapped", innerMapped, outerParameter, outerParameter, 0, 0)
+	clearedParameter := c.newTypeParameter(nil)
+	clearedMapped := oracleMakeMappedType(c, mappedFactory, "ClearedMapped", innerMapped, clearedParameter, clearedParameter, -1, -1)
+	emit("mapped.inherit.before", oracleObjectBool(outerMapped.objectFlags&ObjectFlagsMembersResolved == 0 && innerMapped.objectFlags&ObjectFlagsMembersResolved == 0))
+	outerMappedProperties := c.getPropertiesOfType(outerMapped)
+	emit("mapped.inherit.resolved", oracleObjectBool(outerMapped.objectFlags&ObjectFlagsMembersResolved != 0 && innerMapped.objectFlags&ObjectFlagsMembersResolved != 0))
+	emit("mapped.inherit.names", oracleObjectNames(outerMappedProperties))
+	emit("mapped.inherit.count", len(outerMappedProperties))
+	innerFlagged := c.getPropertyOfType(innerMapped, "flagged")
+	innerPlain := c.getPropertyOfType(innerMapped, "plain")
+	outerFlagged := c.getPropertyOfType(outerMapped, "flagged")
+	outerPlain := c.getPropertyOfType(outerMapped, "plain")
+	emit("mapped.inherit.innerFlaggedOptional", oracleObjectBool(innerFlagged != nil && innerFlagged.Flags()&ast.SymbolFlagsOptional != 0))
+	emit("mapped.inherit.innerFlaggedReadonly", oracleObjectBool(innerFlagged != nil && innerFlagged.CheckFlags()&ast.CheckFlagsReadonly != 0))
+	emit("mapped.inherit.innerFlaggedMapped", oracleObjectBool(innerFlagged != nil && innerFlagged.CheckFlags()&ast.CheckFlagsMapped != 0))
+	emit("mapped.inherit.innerPlainUnmodified", oracleObjectBool(innerPlain != nil && innerPlain.Flags()&ast.SymbolFlagsOptional == 0 && innerPlain.CheckFlags()&ast.CheckFlagsReadonly == 0))
+	emit("mapped.inherit.outerFlaggedOptional", oracleObjectBool(outerFlagged != nil && outerFlagged.Flags()&ast.SymbolFlagsOptional != 0))
+	emit("mapped.inherit.outerFlaggedReadonly", oracleObjectBool(outerFlagged != nil && outerFlagged.CheckFlags()&ast.CheckFlagsReadonly != 0))
+	emit("mapped.inherit.outerFlaggedMapped", oracleObjectBool(outerFlagged != nil && outerFlagged.CheckFlags()&ast.CheckFlagsMapped != 0))
+	emit("mapped.inherit.outerFlaggedOrigin", oracleObjectBool(outerFlagged != nil && c.mappedSymbolLinks.Get(outerFlagged).syntheticOrigin == innerFlagged))
+	emit("mapped.inherit.outerPlainUnmodified", oracleObjectBool(outerPlain != nil && outerPlain.Flags()&ast.SymbolFlagsOptional == 0 && outerPlain.CheckFlags()&ast.CheckFlagsReadonly == 0))
+
+	clearedProperties := c.getPropertiesOfType(clearedMapped)
+	clearedFlagged := c.getPropertyOfType(clearedMapped, "flagged")
+	emit("mapped.cleared.names", oracleObjectNames(clearedProperties))
+	emit("mapped.cleared.notOptional", oracleObjectBool(clearedFlagged != nil && clearedFlagged.Flags()&ast.SymbolFlagsOptional == 0))
+	emit("mapped.cleared.notReadonly", oracleObjectBool(clearedFlagged != nil && clearedFlagged.CheckFlags()&ast.CheckFlagsReadonly == 0))
+	emit("mapped.cleared.mapped", oracleObjectBool(clearedFlagged != nil && clearedFlagged.CheckFlags()&ast.CheckFlagsMapped != 0))
+	emit("mapped.cleared.origin", oracleObjectBool(clearedFlagged != nil && c.mappedSymbolLinks.Get(clearedFlagged).syntheticOrigin == innerFlagged))
+
+	tupleConstraint := c.createTupleTypeEx(
+		[]*Type{c.numberType, c.stringType},
+		[]TupleElementInfo{{flags: ElementFlagsRequired}, {flags: ElementFlagsRequired}},
+		false,
+	)
+	mappedConstraintParameter := c.newTypeParameter(nil)
+	mappedConstraintParameter.AsTypeParameter().constraint = tupleConstraint
+	genericParameter := c.newTypeParameter(nil)
+	genericMapped := oracleMakeMappedType(c, mappedFactory, "GenericMapped", mappedConstraintParameter, genericParameter, genericParameter, 1, 1)
+	oracleSetMappedOuterTypeParameters(c, genericMapped, mappedConstraintParameter)
+	emit("mapped.generic.beforeNull", oracleObjectBool(genericMapped.AsMappedType().resolvedApparentType == nil))
+	genericApparent := c.getApparentType(genericMapped)
+	emit("mapped.generic.notSelf", oracleObjectBool(genericApparent != genericMapped))
+	emit("mapped.generic.tuple", oracleObjectBool(isTupleType(genericApparent)))
+	emit("mapped.generic.mappedAbsent", oracleObjectBool(genericApparent.objectFlags&ObjectFlagsMapped == 0))
+	emit("mapped.generic.cached", oracleObjectBool(genericMapped.AsMappedType().resolvedApparentType == genericApparent))
+	emit("mapped.generic.repeat", oracleObjectBool(c.getApparentType(genericMapped) == genericApparent))
+	genericTupleTarget := genericApparent.TargetTupleType()
+	emit("mapped.generic.readonly", oracleObjectBool(genericTupleTarget.IsReadonly()))
+	genericElements := c.getElementTypes(genericApparent)
+	emit("mapped.generic.elementCount", len(genericElements))
+	emit("mapped.generic.element0", oracleObjectBool(len(genericElements) == 2 && genericElements[0] == c.getStringLiteralType("0")))
+	emit("mapped.generic.element1", oracleObjectBool(len(genericElements) == 2 && genericElements[1] == c.getStringLiteralType("1")))
+	genericElementFlags := genericTupleTarget.ElementFlags()
+	emit("mapped.generic.element0Optional", oracleObjectBool(len(genericElementFlags) == 2 && genericElementFlags[0]&ElementFlagsOptional != 0))
+	emit("mapped.generic.element1Optional", oracleObjectBool(len(genericElementFlags) == 2 && genericElementFlags[1]&ElementFlagsOptional != 0))
+
+	nestedModifiersParameter := c.newTypeParameter(nil)
+	nestedModifiersParameter.AsTypeParameter().constraint = tupleConstraint
+	nestedModifiersParameterKind := c.newTypeParameter(nil)
+	nestedModifiers := oracleMakeMappedType(c, mappedFactory, "NestedModifiers", nestedModifiersParameter, nestedModifiersParameterKind, nestedModifiersParameterKind, 0, 0)
+	oracleSetMappedOuterTypeParameters(c, nestedModifiers, nestedModifiersParameter)
+	nestedGenericParameter := c.newTypeParameter(nil)
+	nestedGeneric := oracleMakeMappedType(c, mappedFactory, "NestedGeneric", nestedModifiers, nestedGenericParameter, nestedGenericParameter, 0, 0)
+	oracleSetMappedOuterTypeParameters(c, nestedGeneric, nestedModifiersParameter)
+	nestedGenericData := nestedGeneric.AsMappedType()
+	nestedGenericData.target = nestedModifiers
+	nestedGenericData.constraintType = c.newIndexType(nestedModifiersParameter, IndexFlagsNone)
+	emit("mapped.genericRecursive.before", oracleObjectBool(nestedGenericData.resolvedApparentType == nil && nestedModifiers.AsMappedType().resolvedApparentType == nil))
+	nestedGenericApparent := c.getApparentType(nestedGeneric)
+	emit("mapped.genericRecursive.notSelf", oracleObjectBool(nestedGenericApparent != nestedGeneric))
+	emit("mapped.genericRecursive.tuple", oracleObjectBool(isTupleType(nestedGenericApparent)))
+	emit("mapped.genericRecursive.outerCached", oracleObjectBool(nestedGenericData.resolvedApparentType == nestedGenericApparent))
+	nestedModifiersApparent := nestedModifiers.AsMappedType().resolvedApparentType
+	emit("mapped.genericRecursive.modifiersCached", oracleObjectBool(nestedModifiersApparent != nil && isTupleType(nestedModifiersApparent)))
+	emit("mapped.genericRecursive.repeat", oracleObjectBool(c.getApparentType(nestedGeneric) == nestedGenericApparent))
 
 	// Match the bare-class observation on the C# side: getBaseTypes must run
 	// the class path, resolve the absent constructor to undefinedType, and

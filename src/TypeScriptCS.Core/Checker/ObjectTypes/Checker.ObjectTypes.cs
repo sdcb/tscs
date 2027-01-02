@@ -8,7 +8,7 @@
 // selection to the existing C# checker models. Class base-type resolution
 // delegates to the shared Checker/ClassChecking implementation so class value
 // and member queries observe the same resolved heritage state. Unported
-// signature, mapped-type, and interface heritage branches fail explicitly.
+// signature, reverse-mapped, and interface heritage branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -551,8 +551,7 @@ internal partial class Checker
                 }
                 else if ((type.ObjectFlags() & ObjectFlags.Mapped) != 0)
                 {
-                    throw new NotSupportedException(
-                        "resolveMappedTypeMembers requires mapped-type and indexed-access services.");
+                    ResolveMappedTypeMembers(type);
                 }
                 else
                 {
