@@ -2,17 +2,19 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkCallExpression, getResolvedSignature, resolveSignature, the ordinary-call
 // diagnostic branch of resolveCall, resolveUntypedCall, resolveErrorCall,
-// checkNonNullTypeWithReporter, and reportCannotInvokePossiblyNullOrUndefinedError).
+// checkNonNullTypeWithReporter, reportCannotInvokePossiblyNullOrUndefinedError,
+// isSignatureApplicable, getSpreadArgumentType, and createSyntheticExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: connects parsed CallExpression nodes to the shared
 // symbol, signature, call-candidate, relation, and diagnostics slices, preserving
 // signature-link caching, fallback selection, any/error call resolution,
-// nullable-call reporting, return-type identity, and UTF-8 diagnostic ranges.
-// Generic inference, spread arguments, optional calls, and complete
-// non-callable-target diagnostics remain explicit boundaries.
+// nullable-call reporting, non-array rest applicability, return-type identity,
+// and UTF-8 diagnostic ranges. Generic inference, spread arguments, optional
+// calls, and complete non-callable-target diagnostics remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Diagnostics;
@@ -152,11 +154,453 @@ internal partial class Checker
         callSignatures = (functionType.Flags() & TypeFlags.Object) != 0
             ? GetSignaturesOfType(functionType, SignatureKind.Call) ?? []
             : [];
+        for (int index = 0; index < callSignatures.Length; index++)
+        {
+            if (GetNonArrayRestType(callSignatures[index]) is not null)
+            {
+                return ResolveNonArrayRestCall(
+                    node,
+                    callSignatures,
+                    candidatesOutArray,
+                    checkMode);
+            }
+        }
+
         return ResolveCallExpressionFromFunctionType(
             node,
             functionType,
             candidatesOutArray,
             checkMode);
+    }
+
+    /// <summary>
+    /// Resolves ordinary non-generic calls whose signatures take a non-array
+    /// rest parameter through the shared candidate and arity helpers while
+    /// applying <c>getSpreadArgumentType</c> semantics for the rest segment.
+    /// </summary>
+    private Signature ResolveNonArrayRestCall(
+        Node node,
+        Signature[] signatures,
+        List<Signature>? candidatesOutArray,
+        CheckMode checkMode)
+    {
+        CallExpression call = RequireInvocationCallExpression(node);
+        Node[]? typeArguments = NodeAccessors.TypeArguments(node);
+        if (typeArguments is { Length: > 0 })
+        {
+            throw new NotSupportedException(
+                "Explicit type arguments require source-element checking and generic inference outside Checker/Invocation.");
+        }
+
+        foreach (Signature signature in signatures)
+        {
+            if (signature.TypeParameters() is { Length: > 0 })
+            {
+                throw new NotSupportedException(
+                    "Generic call candidates require inference, instantiation, and type-argument checking outside Checker/Invocation.");
+            }
+
+            if ((signature.FlagsValue & SignatureFlags.Construct) != 0)
+            {
+                throw new NotSupportedException(
+                    "Construct signatures are outside the ordinary CallExpression slice.");
+            }
+        }
+
+        Signature[] candidates = ReorderCandidates(signatures, SignatureFlags.None);
+        if (candidatesOutArray is not null)
+        {
+            candidatesOutArray.Clear();
+            candidatesOutArray.AddRange(candidates);
+        }
+
+        if (candidates.Length == 0)
+        {
+            return GetUnknownCallSignature();
+        }
+
+        Node[] args = GetEffectiveCallArguments(node);
+        bool isSingleNonGenericCandidate =
+            candidates.Length == 1 &&
+            (candidates[0].TypeParameters()?.Length ?? 0) == 0;
+        CheckMode argCheckMode =
+            !isSingleNonGenericCandidate && SomeCallArgumentsContextSensitive(args)
+                ? CheckMode.SkipContextSensitive
+                : CheckMode.Normal;
+        bool signatureHelpTrailingComma =
+            (checkMode & CheckMode.IsForSignatureHelp) != 0 &&
+            call.Arguments is { } argumentList &&
+            argumentList.HasTrailingComma();
+
+        Signature? result = null;
+        if (candidates.Length > 1)
+        {
+            result = ChooseInvocationOverload(
+                node,
+                candidates,
+                args,
+                typeArguments,
+                SubtypeRelation,
+                ref argCheckMode,
+                signatureHelpTrailingComma);
+        }
+
+        if (result is null)
+        {
+            result = ChooseInvocationOverload(
+                node,
+                candidates,
+                args,
+                typeArguments,
+                AssignableRelation,
+                ref argCheckMode,
+                signatureHelpTrailingComma);
+        }
+
+        if (result is not null)
+        {
+            return result;
+        }
+
+        return GetCandidateForOverloadFailure(
+            node,
+            candidates,
+            args,
+            hasCandidatesOutArray: candidatesOutArray is not null,
+            checkMode);
+    }
+
+    private Signature? ChooseInvocationOverload(
+        Node node,
+        Signature[] candidates,
+        Node[] args,
+        Node[]? typeArguments,
+        Relation relation,
+        ref CheckMode argCheckMode,
+        bool signatureHelpTrailingComma)
+    {
+        if (candidates.Length == 1 && (candidates[0].TypeParameters()?.Length ?? 0) == 0)
+        {
+            Signature candidate = candidates[0];
+            if ((typeArguments?.Length ?? 0) != 0 ||
+                !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+            {
+                return null;
+            }
+
+            return IsInvocationSignatureApplicable(
+                node,
+                args,
+                candidate,
+                relation,
+                CheckMode.Normal,
+                reportErrors: false,
+                diagnosticOutput: null)
+                ? candidate
+                : null;
+        }
+
+        for (int candidateIndex = 0; candidateIndex < candidates.Length; candidateIndex++)
+        {
+            Signature candidate = candidates[candidateIndex];
+            if (candidate.TypeParameters() is { Length: > 0 })
+            {
+                throw new NotSupportedException(
+                    "Generic overload candidates require inference and instantiation outside Checker/Invocation.");
+            }
+
+            if (!HasCorrectTypeArgumentArity(candidate, typeArguments) ||
+                !HasCorrectArity(node, args, candidate, signatureHelpTrailingComma))
+            {
+                continue;
+            }
+
+            if (!IsInvocationSignatureApplicable(
+                    node,
+                    args,
+                    candidate,
+                    relation,
+                    argCheckMode,
+                    reportErrors: false,
+                    diagnosticOutput: null))
+            {
+                continue;
+            }
+
+            if (argCheckMode != CheckMode.Normal)
+            {
+                argCheckMode = CheckMode.Normal;
+                if (!IsInvocationSignatureApplicable(
+                        node,
+                        args,
+                        candidate,
+                        relation,
+                        argCheckMode,
+                        reportErrors: false,
+                        diagnosticOutput: null))
+                {
+                    continue;
+                }
+            }
+
+            candidates[candidateIndex] = candidate;
+            return candidate;
+        }
+
+        return null;
+    }
+
+    private bool IsInvocationSignatureApplicable(
+        Node node,
+        Node[] args,
+        Signature signature,
+        Relation relation,
+        CheckMode checkMode,
+        bool reportErrors,
+        List<Diagnostic>? diagnosticOutput)
+    {
+        Type? restType = GetNonArrayRestType(signature);
+        return restType is null
+            ? IsSignatureApplicable(
+                node,
+                args,
+                signature,
+                relation,
+                checkMode,
+                reportErrors,
+                diagnosticOutput)
+            : IsSignatureApplicableWithNonArrayRest(
+                node,
+                args,
+                signature,
+                restType,
+                relation,
+                checkMode,
+                reportErrors,
+                diagnosticOutput);
+    }
+
+    /// <summary>
+    /// Ports upstream <c>isSignatureApplicable</c> for signatures whose rest
+    /// parameter is a non-array type, including the <c>getSpreadArgumentType</c>
+    /// tuple synthesis and relation check for the remaining arguments.
+    /// </summary>
+    private bool IsSignatureApplicableWithNonArrayRest(
+        Node node,
+        Node[] args,
+        Signature signature,
+        Type restType,
+        Relation relation,
+        CheckMode checkMode,
+        bool reportErrors,
+        List<Diagnostic>? diagnosticOutput)
+    {
+        _ = RequireOrdinaryCallNode(node);
+        Type? thisType = GetThisTypeOfSignature(signature);
+        if (thisType is not null &&
+            !ReferenceEquals(thisType, RequireInitializedType(VoidType, nameof(VoidType))))
+        {
+            Node? thisArgumentNode = GetThisArgumentOfCall(node);
+            Type thisArgumentType = GetThisArgumentType(thisArgumentNode);
+            Node? thisErrorNode = reportErrors ? thisArgumentNode ?? node : null;
+            Message thisHeadMessage =
+                DiagnosticMessages.TheThisContextOfType0IsNotAssignableToMethodSThisOfType1;
+            if (!CheckTypeRelatedToEx(
+                    thisArgumentType,
+                    thisType,
+                    relation,
+                    thisErrorNode,
+                    thisHeadMessage,
+                    diagnosticOutput))
+            {
+                return false;
+            }
+        }
+
+        Message argumentHeadMessage =
+            DiagnosticMessages.ArgumentOfType0IsNotAssignableToParameterOfType1;
+        int argCount = Math.Min(GetParameterCount(signature) - 1, args.Length);
+        for (int index = 0; index < argCount; index++)
+        {
+            Node arg = args[index];
+            if (AstTools.IsOmittedExpression(arg))
+            {
+                continue;
+            }
+
+            Type paramType = GetTypeAtPosition(signature, index);
+            Type argType = CheckExpressionWithContextualType(arg, paramType, checkMode);
+            Type checkArgType = (checkMode & CheckMode.SkipContextSensitive) != 0
+                ? GetRegularTypeOfObjectLiteral(argType)
+                : argType;
+            Node effectiveCheckArgumentNode = GetEffectiveCheckNode(arg);
+            Node? errorNode = reportErrors ? effectiveCheckArgumentNode : null;
+            if (!CheckTypeRelatedToAndOptionallyElaborate(
+                    checkArgType,
+                    paramType,
+                    relation,
+                    errorNode,
+                    effectiveCheckArgumentNode,
+                    argumentHeadMessage,
+                    diagnosticOutput))
+            {
+                MaybeAddMissingAwaitInfo(
+                    errorNode,
+                    checkArgType,
+                    paramType,
+                    relation,
+                    reportErrors,
+                    diagnosticOutput);
+                return false;
+            }
+        }
+
+        Type spreadType = GetSpreadArgumentTypeForInvocation(
+            args,
+            argCount,
+            args.Length,
+            restType,
+            checkMode);
+        int restArgCount = args.Length - argCount;
+        Node? restErrorNode = null;
+        if (reportErrors)
+        {
+            switch (restArgCount)
+            {
+                case 0:
+                    restErrorNode = node;
+                    break;
+                case 1:
+                    restErrorNode = GetEffectiveCheckNode(args[argCount]);
+                    break;
+                default:
+                {
+                    Node synthetic = CreateSyntheticExpressionForInvocation(
+                        node,
+                        spreadType,
+                        isSpread: false,
+                        tupleNameSource: null);
+                    synthetic.Loc = new TypeScriptCS.Core.TextRange(
+                        args[argCount].Pos(),
+                        args[^1].End());
+                    restErrorNode = synthetic;
+                    break;
+                }
+            }
+        }
+
+        if (!CheckTypeRelatedToEx(
+                spreadType,
+                restType,
+                relation,
+                restErrorNode,
+                argumentHeadMessage,
+                diagnosticOutput))
+        {
+            MaybeAddMissingAwaitInfo(
+                restErrorNode,
+                spreadType,
+                restType,
+                relation,
+                reportErrors,
+                diagnosticOutput);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Ports the non-spread argument path of upstream <c>getSpreadArgumentType</c>.
+    /// Spread elements remain an explicit boundary because effective-call
+    /// argument expansion has not been ported.
+    /// </summary>
+    private Type GetSpreadArgumentTypeForInvocation(
+        Node[] args,
+        int index,
+        int argCount,
+        Type restType,
+        CheckMode checkMode)
+    {
+        bool inConstContext = IsConstTypeVariable(restType, 0);
+        if (argCount > 0 && index >= argCount - 1 && IsSpreadArgument(args[argCount - 1]))
+        {
+            throw new NotSupportedException(
+                "Spread tails in getSpreadArgumentType require synthetic spread typing and iterable resolution outside Checker/Invocation.");
+        }
+
+        var types = new List<Type>();
+        var infos = new List<TupleElementInfo>();
+        for (int argIndex = index; argIndex < argCount; argIndex++)
+        {
+            Node arg = args[argIndex];
+            if (IsSpreadArgument(arg))
+            {
+                throw new NotSupportedException(
+                    "Spread rest arguments require iterable typing and tuple synthesis outside Checker/Invocation.");
+            }
+
+            Type? contextualType;
+            if (IsTupleType(restType))
+            {
+                contextualType = GetContextualTypeForElementExpression(
+                    restType,
+                    argIndex - index,
+                    argCount - index,
+                    -1,
+                    -1) ?? RequireInitializedType(UnknownType, nameof(UnknownType));
+            }
+            else
+            {
+                contextualType = GetContextualTypeForRestIndexedAccessForInvocation(
+                    restType,
+                    argIndex - index);
+            }
+
+            Type argType = CheckExpressionWithContextualType(arg, contextualType, checkMode);
+            bool hasPrimitiveContextualType = inConstContext ||
+                MaybeTypeOfKind(
+                    contextualType,
+                    TypeFlags.Primitive |
+                    TypeFlags.Index |
+                    TypeFlags.TemplateLiteral |
+                    TypeFlags.StringMapping);
+            Type elementType = hasPrimitiveContextualType
+                ? GetRegularTypeOfLiteralType(argType) ?? argType
+                : GetWidenedLiteralType(argType);
+            types.Add(elementType);
+            infos.Add(new TupleElementInfo(ElementFlags.Required));
+        }
+
+        return CreateTupleTypeEx(
+            types.ToArray(),
+            infos.ToArray(),
+            inConstContext && !SomeType(restType, IsMutableArrayLikeType));
+    }
+
+    /// <summary>
+    /// Ports the contextual-indexed-access branch used by
+    /// <c>getSpreadArgumentType</c>, falling back to any when no contextual
+    /// property is available for the numeric rest index.
+    /// </summary>
+    private Type GetContextualTypeForRestIndexedAccessForInvocation(Type restType, int index)
+    {
+        string propertyName = index.ToString(CultureInfo.InvariantCulture);
+        Type? contextual = GetTypeOfPropertyOfContextualType(restType, propertyName, nameType: null);
+        return contextual ?? RequireInitializedType(AnyType, nameof(AnyType));
+    }
+
+    /// <summary>Creates an upstream-shaped synthetic expression parented to the call node.</summary>
+    private static Node CreateSyntheticExpressionForInvocation(
+        Node parent,
+        Type type,
+        bool isSpread,
+        Node? tupleNameSource)
+    {
+        Node result = new NodeFactory().NewSyntheticExpression(type, isSpread, tupleNameSource);
+        result.Loc = parent.Loc;
+        result.Parent = parent;
+        return result;
     }
 
     /// <summary>

@@ -67,7 +67,7 @@ internal partial class Checker
                 continue;
             }
 
-            if (!IsSignatureApplicable(
+            if (!IsInvocationSignatureApplicable(
                     node,
                     args,
                     candidate,
@@ -83,7 +83,7 @@ internal partial class Checker
             if (argCheckMode != CheckMode.Normal)
             {
                 argCheckMode = CheckMode.Normal;
-                if (!IsSignatureApplicable(
+                if (!IsInvocationSignatureApplicable(
                         node,
                         args,
                         candidate,
@@ -128,7 +128,7 @@ internal partial class Checker
         {
             Signature last = candidatesForArgumentError[^1];
             var diagnostics = new List<Diagnostic>();
-            _ = IsSignatureApplicable(
+            _ = IsInvocationSignatureApplicable(
                 node,
                 args,
                 last,

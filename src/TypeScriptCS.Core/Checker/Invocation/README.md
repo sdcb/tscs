@@ -20,6 +20,11 @@ Untyped and error call targets follow the upstream `resolveUntypedCall` and
 retain their real TS2304 diagnostics, and repeated calls reuse the shared any or
 unknown signature identity.
 
+Non-array rest parameters follow upstream `getSpreadArgumentType` semantics:
+remaining non-spread arguments are contextualized and combined into the tuple
+used by signature applicability, including overload selection and TS2345/TS2555
+diagnostics. Spread elements themselves remain explicit unsupported boundaries.
+
 Ordinary calls also run the upstream non-null target check before signature
 resolution. This reports TS2721/TS2722/TS2723 for possibly null or undefined
 callees, strips nullable constituents from function unions, and reports

@@ -335,6 +335,54 @@ internal static class Program
             0,
             [2554]),
         new(
+            "rest.arrayValid",
+            "declare function f(a: string, ...rest: number[]): boolean;\nf(\"x\", 1);\n",
+            0,
+            []),
+        new(
+            "rest.arrayMany",
+            "declare function f(a: string, ...rest: number[]): boolean;\nf(\"x\", 1, 2);\n",
+            0,
+            []),
+        new(
+            "rest.arrayFixedMismatch",
+            "declare function f(a: string, ...rest: number[]): boolean;\nf(1, 2);\n",
+            0,
+            [2345]),
+        new(
+            "rest.arrayTooFew",
+            "declare function f(a: string, ...rest: number[]): boolean;\nf();\n",
+            0,
+            [2555, 6210]),
+        new(
+            "rest.onlyValid",
+            "declare function f(...rest: number[]): boolean;\nf(1, 2, 3);\n",
+            0,
+            []),
+        new(
+            "rest.onlyEmpty",
+            "declare function f(...rest: number[]): boolean;\nf();\n",
+            0,
+            []),
+        new(
+            "rest.realArrayValid",
+            "interface Array<T> { [index: number]: T; length: number; }\n" +
+            "declare function f(a: string, ...rest: number[]): boolean;\nf(\"x\", 1, 2);\n",
+            0,
+            []),
+        new(
+            "rest.realArrayMismatch",
+            "interface Array<T> { [index: number]: T; length: number; }\n" +
+            "declare function f(a: string, ...rest: number[]): boolean;\nf(\"x\", 1, \"bad\");\n",
+            0,
+            [2345]),
+        new(
+            "overload.rest",
+            "declare function pick(x: string, ...rest: number[]): \"str\";\n" +
+            "declare function pick(x: number, ...rest: string[]): \"num\";\npick(\"a\", 1, 2);\n",
+            0,
+            []),
+        new(
             "overload.success",
             "declare function pick(x: string): \"str\";\n" +
             "declare function pick(x: number): \"num\";\npick(2);\n",
@@ -477,10 +525,6 @@ internal static class Program
                 "spread-argument",
                 "declare function f(...x: number[]): number;\nf(...[1]);\n",
                 "Spread arguments"),
-            (
-                "array-rest-dependency",
-                "declare function f(a: string, ...rest: number[]): boolean;\nf(\"x\", 1);\n",
-                "ArrayType target"),
             (
                 "non-callable",
                 "declare let x: number;\nx();\n",
