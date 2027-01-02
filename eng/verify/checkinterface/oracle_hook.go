@@ -99,6 +99,10 @@ var interfaceOracleFixtures = []interfaceOracleFixture{
 	{"alias.circular", "type A = A;", false},
 	{"alias.forward", "type A = B; type B = string;", false},
 	{"alias.arrayNoEagerResolution", "type A = string[];", false},
+	// Positive computed-name controls: literal and late-bound methods on a type
+	// literal resolve to matching property symbols in Go and C#.
+	{"alias.typeLiteralComputedLiteralMethod", "type T = { [\"x\"](): string; };", false},
+	{"alias.typeLiteralComputedLateBoundMethod", `declare const key: "x"; type T = { [key](): string; };`, false},
 }
 
 // interfaceOracleProgram embeds Program so the full method set is available

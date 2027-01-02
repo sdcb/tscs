@@ -25,8 +25,13 @@ diagnostics. Conditional types, including empty type literals in true branches,
 infer type parameters and supported inferred constraints, nested type-alias
 instantiation, `keyof` over interfaces/type literals, valid and invalid indexed
 accesses, and valid/invalid `unique symbol` properties are compared with Go.
-Unsupported dependency boundaries are asserted to throw explicit
-`NotSupportedException` instances whose messages identify the missing subsystem.
+Computed method signatures on type literals are compared with Go for both
+literal and late-bound identifier names, including resolved property names,
+symbol flags, check flags, and property types. Unsupported dependency
+boundaries are asserted to throw explicit `NotSupportedException` instances
+whose messages identify the missing subsystem; the original
+`interface I { ["x"]: string; }` sample explicitly checks the `computed
+interface member names` boundary.
 
 Run it from the repository root:
 

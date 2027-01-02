@@ -131,6 +131,10 @@ internal static class Program
         new("alias.circular", "type A = A;"),
         new("alias.forward", "type A = B; type B = string;"),
         new("alias.arrayNoEagerResolution", "type A = string[];"),
+        // Positive computed-name controls: literal and late-bound methods on a
+        // type literal resolve to matching property symbols in C# and Go.
+        new("alias.typeLiteralComputedLiteralMethod", "type T = { [\"x\"](): string; };"),
+        new("alias.typeLiteralComputedLateBoundMethod", "declare const key: \"x\"; type T = { [key](): string; };"),
     ];
 
     private static List<string> BuildExpected()
@@ -653,7 +657,7 @@ internal static class Program
             ("type GetX<T extends { x: string }> = T[\"x\"];", "Type flags 'Index' require checker relation support"),
             ("interface A { x: string; } interface B extends A { x: number; }", "structured object, generic, or JSX relation diagnostics"),
             ("interface I { get x(): string; }", "accessor declarations in interfaces"),
-            ("interface I { [\"x\"]: string; }", "Late-bound computed member resolution"),
+            ("interface I { [\"x\"]: string; }", "computed interface member names"),
         ];
 
         foreach ((string source, string expectedToken) in cases)
