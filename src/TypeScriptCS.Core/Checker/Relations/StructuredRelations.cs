@@ -1,17 +1,18 @@
 // Source: microsoft/TypeScript v7.1.2, commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7.
-// Upstream files: internal/checker/relater.go (property matching, excess-property and
-// weak-type helpers) and internal/checker/checker.go (structured member access,
-// symbol modifier/readonly helpers, and unmatched property discovery).
+// Upstream files: internal/checker/relater.go (property matching, excess-property,
+// inferable-index and weak-type helpers) and internal/checker/checker.go (symbol
+// modifier/readonly helpers and unmatched property discovery).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ported basic anonymous-object and tuple member resolution
-// and property helpers for TypeScriptCS. Unported signature, index-signature, class,
-// interface, mapped, and generic-reference branches fail explicitly.
+// Apache-2.0 modifications: ports relation-only structured helpers for TypeScriptCS and
+// delegates member, property, signature, and index queries to the mainline ObjectTypes
+// slice. Tuple declared-member preparation covers the shared slice's deferred tuple bases.
 
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using TypeScriptCS.Ast;
 using AstTools = TypeScriptCS.Ast.Ast;
+using JsNumber = TypeScriptCS.JsNum.Number;
 
 namespace TypeScriptCS.Checker;
 
@@ -21,63 +22,25 @@ internal partial class Checker
     internal static bool IsObjectLiteralTypeForRelation(Type type) =>
         (type.ObjectFlags() & ObjectFlags.ObjectLiteral) != 0;
 
-    /// <summary>Resolves members for supported anonymous objects and tuple references.</summary>
-    internal StructuredType ResolveStructuredTypeMembersForRelation(Type type)
+    /// <summary>Returns whether a name uses the reserved internal-symbol encoding.</summary>
+    internal static bool IsReservedMemberNameForRelation(string name) =>
+        name.Length >= 2 &&
+        name[0] == AstTools.InternalSymbolNamePrefix[0] &&
+        name[1] != '@' &&
+        name[1] != '#';
+
+    /// <summary>
+    /// Prepares declared members of a tuple reference without inherited lib Array members.
+    /// Mainline ObjectTypes owns anonymous/union/intersection resolution; tuple base-type
+    /// resolution is not yet available there.
+    /// </summary>
+    internal void PrepareTupleMembersForRelation(Type type)
     {
-        if ((type.Flags() & TypeFlags.Object) == 0)
+        if (!IsTupleType(type) || (type.ObjectFlags() & ObjectFlags.MembersResolved) != 0)
         {
-            throw UnsupportedStructured(type, "structured member resolution on a non-object type");
+            return;
         }
 
-        StructuredType data = type.AsStructuredType()!;
-        if ((type.ObjectFlags() & ObjectFlags.MembersResolved) != 0)
-        {
-            return data;
-        }
-
-        if ((type.ObjectFlags() & ObjectFlags.Anonymous) != 0)
-        {
-            ResolveAnonymousTypeMembersForRelation(type, data);
-            return data;
-        }
-
-        if ((type.ObjectFlags() & ObjectFlags.Reference) != 0 && IsTupleType(type))
-        {
-            ResolveTupleReferenceMembersForRelation(type, data);
-            return data;
-        }
-
-        throw UnsupportedStructured(type, "anonymous-object or tuple member resolution");
-    }
-
-    private void ResolveAnonymousTypeMembersForRelation(Type type, StructuredType data)
-    {
-        SymbolTable? members = data.Members;
-        Symbol? symbol = type.SymbolValue;
-        if (members is null && symbol is not null && (symbol.Flags() & SymbolFlags.TypeLiteral) != 0)
-        {
-            members = symbol.Members();
-        }
-
-        if (members is null)
-        {
-            throw UnsupportedStructured(type, "anonymous object without a type-literal member table");
-        }
-
-        if (members.Get(AstTools.InternalSymbolNameCall) is not null ||
-            members.Get(AstTools.InternalSymbolNameNew) is not null ||
-            members.Get(AstTools.InternalSymbolNameIndex) is not null)
-        {
-            throw UnsupportedStructured(type, "anonymous object call, construct, or index signature resolution");
-        }
-
-        data.Members = members;
-        data.PropertiesData = GetNamedPropertiesForRelation(members);
-        type.ObjectFlagsValue |= ObjectFlags.MembersResolved;
-    }
-
-    private void ResolveTupleReferenceMembersForRelation(Type type, StructuredType data)
-    {
         Type targetType = type.Target()!;
         InterfaceType target = targetType.AsInterfaceType()!;
         SymbolTable declaredMembers = target.DeclaredMembers ?? SymbolTable.NewSymbolTable();
@@ -114,164 +77,10 @@ internal partial class Checker
             members.Set(key, instantiated);
         }
 
-        data.Members = members;
-        data.PropertiesData = GetNamedPropertiesForRelation(members);
-        type.ObjectFlagsValue |= ObjectFlags.MembersResolved;
+        SetStructuredTypeMembers(type, members, null, null, null);
     }
 
-    private static bool IsReservedMemberNameForRelation(string name) =>
-        name.Length >= 2 &&
-        name[0] == AstTools.InternalSymbolNamePrefix[0] &&
-        name[1] != '@' &&
-        name[1] != '#';
-
-    /// <summary>Filters value members, then sorts them with the upstream symbol comparator.</summary>
-    private Symbol[] GetNamedPropertiesForRelation(SymbolTable? members)
-    {
-        if (members is null || members.Len() == 0)
-        {
-            return [];
-        }
-
-        var result = new List<Symbol>(members.Len());
-        foreach ((string key, Symbol? symbol) in members.All())
-        {
-            if (symbol is not null &&
-                !IsReservedMemberNameForRelation(key) &&
-                (symbol.Flags() & SymbolFlags.Value) != 0)
-            {
-                result.Add(symbol);
-            }
-        }
-
-        result.Sort(CompareSymbols);
-        return [.. result];
-    }
-
-    /// <summary>Returns the sorted properties of a supported object or primitive empty list.</summary>
-    internal Symbol[] GetPropertiesOfTypeForRelation(Type type)
-    {
-        if ((type.Flags() & TypeFlags.Object) != 0)
-        {
-            return ResolveStructuredTypeMembersForRelation(type).PropertiesData ?? [];
-        }
-
-        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
-        {
-            throw UnsupportedStructured(type, "union/intersection member resolution");
-        }
-
-        return [];
-    }
-
-    /// <summary>Returns object properties without apparent-type or union fallback.</summary>
-    internal Symbol[] GetPropertiesOfObjectTypeForRelation(Type type)
-    {
-        if ((type.Flags() & TypeFlags.Object) != 0)
-        {
-            return ResolveStructuredTypeMembersForRelation(type).PropertiesData ?? [];
-        }
-
-        return [];
-    }
-
-    /// <summary>Returns layout properties; supported objects expose their resolved properties.</summary>
-    internal Symbol[] GetLayoutPropertiesOfTypeForRelation(Type type) =>
-        GetPropertiesOfTypeForRelation(type);
-
-    /// <summary>Looks up a property on a resolved object or tuple type.</summary>
-    internal Symbol? GetPropertyOfObjectTypeForRelation(Type type, string name)
-    {
-        if ((type.Flags() & TypeFlags.Object) == 0)
-        {
-            return null;
-        }
-
-        StructuredType data = ResolveStructuredTypeMembersForRelation(type);
-        Symbol? symbol = data.Members?.Get(name);
-        if (symbol is not null)
-        {
-            return symbol;
-        }
-
-        Symbol[] properties = data.PropertiesData ?? [];
-        for (int index = 0; index < properties.Length; index++)
-        {
-            if (properties[index].Name() == name)
-            {
-                return properties[index];
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>Looks up a property on a supported type; unions and index signatures fail explicitly.</summary>
-    internal Symbol? GetPropertyOfTypeForRelation(Type type, string name)
-    {
-        if ((type.Flags() & TypeFlags.Object) != 0)
-        {
-            StructuredType data = ResolveStructuredTypeMembersForRelation(type);
-            if (data.GetIndexInfos() is { Length: > 0 })
-            {
-                throw UnsupportedStructured(type, "property lookup through an index signature");
-            }
-
-            return GetPropertyOfObjectTypeForRelation(type, name);
-        }
-
-        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
-        {
-            throw UnsupportedStructured(type, "union/intersection property lookup");
-        }
-
-        return null;
-    }
-
-    /// <summary>Returns the type of a property on a supported object, or null when absent.</summary>
-    internal Type? GetTypeOfPropertyOfTypeForRelation(Type type, string name)
-    {
-        Symbol? property = GetPropertyOfTypeForRelation(type, name);
-        return property is null ? null : GetTypeOfSymbol(property);
-    }
-
-    /// <summary>Returns call or construct signatures for a supported object.</summary>
-    internal Signature[] GetSignaturesOfTypeForRelation(Type type, SignatureKind kind)
-    {
-        if ((type.Flags() & TypeFlags.Object) != 0)
-        {
-            StructuredType data = ResolveStructuredTypeMembersForRelation(type);
-            Signature[]? signatures = kind == SignatureKind.Call
-                ? data.CallSignatures()
-                : data.ConstructSignatures();
-            return signatures ?? [];
-        }
-
-        if ((type.Flags() & TypeFlags.StructuredOrInstantiable) != 0)
-        {
-            throw UnsupportedStructured(type, "signature lookup on a union/intersection/instantiable type");
-        }
-
-        return [];
-    }
-
-    /// <summary>Returns index signatures for a supported object.</summary>
-    internal IndexInfo[] GetIndexInfosOfTypeForRelation(Type type)
-    {
-        if ((type.Flags() & TypeFlags.Object) != 0)
-        {
-            return ResolveStructuredTypeMembersForRelation(type).GetIndexInfos() ?? [];
-        }
-
-        if ((type.Flags() & TypeFlags.UnionOrIntersection) != 0)
-        {
-            throw UnsupportedStructured(type, "index-signature lookup on a union/intersection type");
-        }
-
-        return [];
-    }
-
-    /// <summary>Returns whether the supported object has call or construct signatures.</summary>
+    /// <summary>Returns whether a supported structured type has call or construct signatures.</summary>
     internal bool TypeHasCallOrConstructSignaturesForRelation(Type type)
     {
         if ((type.Flags() & TypeFlags.Object) == 0)
@@ -279,16 +88,18 @@ internal partial class Checker
             return false;
         }
 
-        Signature[]? signatures = ResolveStructuredTypeMembersForRelation(type).GetSignatures();
-        return signatures is { Length: > 0 };
+        PrepareTupleMembersForRelation(type);
+        return (GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) != 0 ||
+               (GetSignaturesOfType(type, SignatureKind.Construct)?.Length ?? 0) != 0;
     }
 
-    /// <summary>Returns whether a supported object has no properties, signatures, or index infos.</summary>
+    /// <summary>Returns whether a type has no apparent properties, signatures, or index infos.</summary>
     internal bool IsEmptyObjectTypeForRelation(Type type)
     {
         if ((type.Flags() & TypeFlags.Object) != 0)
         {
-            return IsEmptyResolvedTypeForRelation(ResolveStructuredTypeMembersForRelation(type));
+            PrepareTupleMembersForRelation(type);
+            return IsEmptyResolvedTypeForRelation(type);
         }
 
         if ((type.Flags() & TypeFlags.NonPrimitive) != 0)
@@ -327,12 +138,13 @@ internal partial class Checker
         return false;
     }
 
-    private static bool IsEmptyResolvedTypeForRelation(StructuredType data) =>
-        (data.PropertiesData?.Length ?? 0) == 0 &&
-        (data.GetSignatures()?.Length ?? 0) == 0 &&
-        (data.GetIndexInfos()?.Length ?? 0) == 0;
+    private bool IsEmptyResolvedTypeForRelation(Type type) =>
+        (GetPropertiesOfObjectType(type)?.Length ?? 0) == 0 &&
+        (GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) == 0 &&
+        (GetSignaturesOfType(type, SignatureKind.Construct)?.Length ?? 0) == 0 &&
+        (GetIndexInfosOfType(type)?.Length ?? 0) == 0;
 
-    /// <summary>Returns whether an anonymous object is resolved empty or has an empty type literal.</summary>
+    /// <summary>Returns whether an anonymous type has no members under upstream's dual test.</summary>
     internal bool IsEmptyAnonymousObjectTypeForRelation(Type type)
     {
         if ((type.ObjectFlags() & ObjectFlags.Anonymous) == 0)
@@ -340,15 +152,16 @@ internal partial class Checker
             return false;
         }
 
-        if ((type.ObjectFlags() & ObjectFlags.MembersResolved) != 0)
+        if ((type.ObjectFlags() & ObjectFlags.MembersResolved) != 0 &&
+            IsEmptyResolvedTypeForRelation(type))
         {
-            return IsEmptyResolvedTypeForRelation(type.AsStructuredType()!);
+            return true;
         }
 
         Symbol? symbol = type.SymbolValue;
         return symbol is not null &&
                (symbol.Flags() & SymbolFlags.TypeLiteral) != 0 &&
-               symbol.Members().Len() == 0;
+               GetMembersOfSymbol(symbol).Len() == 0;
     }
 
     /// <summary>Returns whether an array reference has an empty-array-literal element type.</summary>
@@ -365,16 +178,17 @@ internal partial class Checker
             : ReferenceEquals(elementType, UndefinedWideningType);
     }
 
-    /// <summary>Ports weak-type detection for supported objects and intersections.</summary>
+    /// <summary>Ports weak-type detection using mainline member/signature/index queries.</summary>
     internal bool IsWeakTypeForRelation(Type type)
     {
         TypeFlags flags = type.Flags();
         if ((flags & TypeFlags.Object) != 0)
         {
-            StructuredType data = ResolveStructuredTypeMembersForRelation(type);
-            Symbol[] properties = data.PropertiesData ?? [];
-            if ((data.GetSignatures()?.Length ?? 0) != 0 ||
-                (data.GetIndexInfos()?.Length ?? 0) != 0 ||
+            PrepareTupleMembersForRelation(type);
+            Symbol[] properties = GetPropertiesOfObjectType(type) ?? [];
+            if ((GetSignaturesOfType(type, SignatureKind.Call)?.Length ?? 0) != 0 ||
+                (GetSignaturesOfType(type, SignatureKind.Construct)?.Length ?? 0) != 0 ||
+                (GetIndexInfosOfType(type)?.Length ?? 0) != 0 ||
                 properties.Length == 0)
             {
                 return false;
@@ -416,10 +230,15 @@ internal partial class Checker
     /// <summary>Returns whether source and target share at least one property name.</summary>
     internal bool HasCommonPropertiesForRelation(Type source, Type target)
     {
-        Symbol[] sourceProperties = GetPropertiesOfTypeForRelation(source);
+        if (IsTupleType(source))
+        {
+            PrepareTupleMembersForRelation(source);
+        }
+
+        Symbol[] sourceProperties = GetPropertiesOfType(source) ?? [];
         for (int index = 0; index < sourceProperties.Length; index++)
         {
-            if (GetPropertyOfObjectTypeForRelation(target, sourceProperties[index].Name()) is not null)
+            if (GetPropertyOfObjectType(target, sourceProperties[index].Name()) is not null)
             {
                 return true;
             }
@@ -435,7 +254,8 @@ internal partial class Checker
         bool requireOptionalProperties,
         bool matchDiscriminantProperties)
     {
-        Symbol[] targetProperties = GetLayoutPropertiesOfTypeForRelation(target);
+        PrepareTupleMembersForRelation(target);
+        Symbol[] targetProperties = GetLayoutPropertiesOfType(target) ?? [];
         for (int index = 0; index < targetProperties.Length; index++)
         {
             Symbol targetProp = targetProperties[index];
@@ -448,10 +268,10 @@ internal partial class Checker
                 ((targetProp.Flags() & SymbolFlags.Optional) == 0 &&
                  (targetProp.CheckFlags() & CheckFlags.Partial) == 0))
             {
-                Symbol? sourceProp = GetPropertyOfTypeForRelation(source, targetProp.Name());
+                Symbol? sourceProp = GetPropertyOfType(source, targetProp.Name());
                 if (sourceProp is null || matchDiscriminantProperties)
                 {
-                    targetProp = GetPropertyOfTypeForRelation(target, targetProp.Name()) ?? targetProp;
+                    targetProp = GetPropertyOfType(target, targetProp.Name()) ?? targetProp;
                 }
 
                 if (sourceProp is null)
@@ -737,13 +557,12 @@ internal partial class Checker
     {
         if ((targetType.Flags() & TypeFlags.Object) != 0)
         {
-            StructuredType data = ResolveStructuredTypeMembersForRelation(targetType);
-            if ((data.GetIndexInfos()?.Length ?? 0) != 0)
+            if (GetPropertyOfObjectType(targetType, name) is not null)
             {
-                throw UnsupportedStructured(targetType, "index-signature excess-property lookup");
+                return true;
             }
 
-            if (GetPropertyOfObjectTypeForRelation(targetType, name) is not null)
+            if (GetApplicableIndexInfoForName(targetType, name) is not null)
             {
                 return true;
             }
@@ -765,7 +584,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Ports excess-property checks for fresh object literals against basic objects.</summary>
+    /// <summary>Ports excess-property checks for fresh object literals against supported targets.</summary>
     internal bool HasExcessPropertiesForRelation(
         Type source,
         Type target,
@@ -791,7 +610,7 @@ internal partial class Checker
             return false;
         }
 
-        Symbol[] properties = GetPropertiesOfTypeForRelation(source);
+        Symbol[] properties = GetPropertiesOfType(source) ?? [];
         for (int index = 0; index < properties.Length; index++)
         {
             Symbol property = properties[index];
@@ -800,6 +619,114 @@ internal partial class Checker
             {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns the literal key type of a supported property symbol.</summary>
+    internal Type GetLiteralTypeFromPropertyForRelation(Symbol property, TypeFlags include)
+    {
+        if ((GetDeclarationModifierFlagsFromSymbol(property) &
+             ModifierFlags.NonPublicAccessibilityModifier) != 0)
+        {
+            return NeverType!;
+        }
+
+        ValueSymbolLinks? links = ValueSymbolLinks.TryGet(property);
+        Type? type = links?.GetNameType();
+        if (type is null)
+        {
+            if (property.Name() == AstTools.InternalSymbolNameDefault)
+            {
+                type = GetStringLiteralType("default");
+            }
+            else
+            {
+                Node? declaration = property.ValueDeclaration();
+                Node? name = declaration is null ? null : NodeAccessors.Name(declaration);
+                if (name is not null)
+                {
+                    if (AstTools.IsPrivateIdentifier(name))
+                    {
+                        return NeverType!;
+                    }
+
+                    if (AstTools.IsNumericLiteral(name))
+                    {
+                        JsNumber value = JsNumber.FromString(NodeAccessors.Text(name));
+                        type = GetRegularTypeOfLiteralType(GetNumberLiteralType(value));
+                    }
+                    else if (AstTools.IsComputedPropertyName(name))
+                    {
+                        throw new NotSupportedException(
+                            "Structured relation branch 'computed property key literal' is outside the current checker relations slice.");
+                    }
+                    else
+                    {
+                        string propertyName = AstTools.GetPropertyNameForPropertyNameNode(name);
+                        if (propertyName != AstTools.InternalSymbolNameMissing)
+                        {
+                            type = GetStringLiteralType(propertyName);
+                        }
+                    }
+                }
+
+                if (type is null)
+                {
+                    string symbolName = property.Name();
+                    if (symbolName.Length >= 2 &&
+                        symbolName[0] == AstTools.InternalSymbolNamePrefix[0] &&
+                        symbolName[1] == '@')
+                    {
+                        return NeverType!;
+                    }
+
+                    type = GetStringLiteralType(symbolName);
+                }
+            }
+        }
+
+        return type is not null && (type.Flags() & include) != 0 ? type : NeverType!;
+    }
+
+    /// <summary>Returns whether source object members can provide an inferred index signature.</summary>
+    internal bool IsObjectTypeWithInferableIndexForRelation(Type type)
+    {
+        if ((type.Flags() & TypeFlags.Intersection) != 0)
+        {
+            Type[] types = type.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (!IsObjectTypeWithInferableIndexForRelation(types[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        Symbol? symbol = type.SymbolValue;
+        if (symbol is not null &&
+            (symbol.Flags() & (SymbolFlags.ObjectLiteral |
+                              SymbolFlags.TypeLiteral |
+                              SymbolFlags.Enum |
+                              SymbolFlags.ValueModule)) != 0 &&
+            (symbol.Flags() & SymbolFlags.Class) == 0 &&
+            !TypeHasCallOrConstructSignaturesForRelation(type))
+        {
+            return true;
+        }
+
+        if ((type.ObjectFlags() & (ObjectFlags.JSLiteral | ObjectFlags.ObjectRestType)) != 0)
+        {
+            return true;
+        }
+
+        if ((type.ObjectFlags() & ObjectFlags.ReverseMapped) != 0)
+        {
+            throw UnsupportedStructured(type, "reverse-mapped inferable index");
         }
 
         return false;

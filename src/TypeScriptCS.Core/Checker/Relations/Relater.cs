@@ -167,7 +167,7 @@ internal sealed partial class Relater
                 (source.Flags() & (TypeFlags.Primitive | TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
                 (target.Flags() & (TypeFlags.Object | TypeFlags.Intersection)) != 0 &&
                 Checker.IsWeakTypeForRelation(target) &&
-                (Checker.GetPropertiesOfTypeForRelation(source).Length > 0 ||
+                ((Checker.GetPropertiesOfType(source)?.Length ?? 0) > 0 ||
                  Checker.TypeHasCallOrConstructSignaturesForRelation(source));
             if (isPerformingCommonPropertyChecks &&
                 !Checker.HasCommonPropertiesForRelation(source, target))

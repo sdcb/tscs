@@ -4,8 +4,9 @@
 // indexSignaturesRelatedTo).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported structural object and tuple property relations
-// for TypeScriptCS, including optionality, readonly strict-subtype ordering, and
-// recursive property types. Signature and index comparison branches fail explicitly.
+// for TypeScriptCS, including optionality, readonly strict-subtype ordering,
+// recursive property types, and index-signature relations. Signature comparison
+// branches fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -76,6 +77,8 @@ internal sealed partial class Relater
         bool optionalsOnly,
         IntersectionState intersectionState)
     {
+        Checker.PrepareTupleMembersForRelation(source);
+        Checker.PrepareTupleMembersForRelation(target);
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
             return PropertiesIdenticalTo(source, target, excludedProperties);
@@ -249,12 +252,12 @@ internal sealed partial class Relater
         if (Checker.IsObjectLiteralTypeForRelation(target))
         {
             Symbol[] sourceProperties = ExcludeProperties(
-                Checker.GetPropertiesOfTypeForRelation(source),
+                Checker.GetPropertiesOfType(source) ?? [],
                 excludedProperties);
             for (int index = 0; index < sourceProperties.Length; index++)
             {
                 Symbol sourceProp = sourceProperties[index];
-                if (Checker.GetPropertyOfObjectTypeForRelation(target, sourceProp.Name()) is null)
+                if (Checker.GetPropertyOfObjectType(target, sourceProp.Name()) is null)
                 {
                     return Ternary.False;
                 }
@@ -262,7 +265,7 @@ internal sealed partial class Relater
         }
 
         Symbol[] properties = ExcludeProperties(
-            Checker.GetPropertiesOfTypeForRelation(target),
+            Checker.GetPropertiesOfType(target) ?? [],
             excludedProperties);
         bool numericNamesOnly = Checker.IsTupleType(source) && Checker.IsTupleType(target);
         for (int index = 0; index < properties.Length; index++)
@@ -273,7 +276,7 @@ internal sealed partial class Relater
                 (!numericNamesOnly || JsNumber.IsNumericLiteralName(name) || name == "length") &&
                 (!optionalsOnly || (targetProp.Flags() & SymbolFlags.Optional) != 0))
             {
-                Symbol? sourceProp = Checker.GetPropertyOfTypeForRelation(source, name);
+                Symbol? sourceProp = Checker.GetPropertyOfType(source, name);
                 if (sourceProp is not null && !ReferenceEquals(sourceProp, targetProp))
                 {
                     Ternary related = PropertyRelatedTo(
@@ -397,10 +400,10 @@ internal sealed partial class Relater
         }
 
         Symbol[] sourceProperties = ExcludeProperties(
-            Checker.GetPropertiesOfObjectTypeForRelation(source),
+            Checker.GetPropertiesOfObjectType(source) ?? [],
             excludedProperties);
         Symbol[] targetProperties = ExcludeProperties(
-            Checker.GetPropertiesOfObjectTypeForRelation(target),
+            Checker.GetPropertiesOfObjectType(target) ?? [],
             excludedProperties);
         if (sourceProperties.Length != targetProperties.Length)
         {
@@ -411,7 +414,7 @@ internal sealed partial class Relater
         for (int index = 0; index < sourceProperties.Length; index++)
         {
             Symbol sourceProp = sourceProperties[index];
-            Symbol? targetProp = Checker.GetPropertyOfObjectTypeForRelation(target, sourceProp.Name());
+            Symbol? targetProp = Checker.GetPropertyOfObjectType(target, sourceProp.Name());
             if (targetProp is null)
             {
                 return Ternary.False;
@@ -441,8 +444,10 @@ internal sealed partial class Relater
     {
         _ = reportErrors;
         _ = intersectionState;
-        Signature[] sourceSignatures = Checker.GetSignaturesOfTypeForRelation(source, kind);
-        Signature[] targetSignatures = Checker.GetSignaturesOfTypeForRelation(target, kind);
+        Checker.PrepareTupleMembersForRelation(source);
+        Checker.PrepareTupleMembersForRelation(target);
+        Signature[] sourceSignatures = Checker.GetSignaturesOfType(source, kind) ?? [];
+        Signature[] targetSignatures = Checker.GetSignaturesOfType(target, kind) ?? [];
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
             if (sourceSignatures.Length != targetSignatures.Length)
@@ -483,32 +488,192 @@ internal sealed partial class Relater
         bool reportErrors,
         IntersectionState intersectionState)
     {
-        _ = sourceIsPrimitive;
-        _ = reportErrors;
-        _ = intersectionState;
-        IndexInfo[] sourceInfos = Checker.GetIndexInfosOfTypeForRelation(source);
-        IndexInfo[] targetInfos = Checker.GetIndexInfosOfTypeForRelation(target);
+        Checker.PrepareTupleMembersForRelation(source);
+        Checker.PrepareTupleMembersForRelation(target);
         if (ReferenceEquals(Relation, Checker.IdentityRelation))
         {
-            if (sourceInfos.Length != targetInfos.Length)
+            return IndexSignaturesIdenticalTo(source, target);
+        }
+
+        IndexInfo[] targetInfos = Checker.GetIndexInfosOfType(target) ?? [];
+        bool targetHasStringIndex = false;
+        for (int index = 0; index < targetInfos.Length; index++)
+        {
+            if (ReferenceEquals(targetInfos[index].KeyTypeData, Checker.StringType))
+            {
+                targetHasStringIndex = true;
+                break;
+            }
+        }
+
+        Ternary result = Ternary.True;
+        for (int index = 0; index < targetInfos.Length; index++)
+        {
+            IndexInfo targetInfo = targetInfos[index];
+            Ternary related;
+            if (!ReferenceEquals(Relation, Checker.StrictSubtypeRelation) &&
+                !sourceIsPrimitive &&
+                targetHasStringIndex &&
+                (targetInfo.ValueTypeData!.Flags() & TypeFlags.Any) != 0)
+            {
+                related = Ternary.True;
+            }
+            else
+            {
+                related = TypeRelatedToIndexInfo(source, targetInfo, reportErrors, intersectionState);
+            }
+
+            if (related == Ternary.False)
             {
                 return Ternary.False;
             }
 
-            if (sourceInfos.Length == 0)
+            result &= related;
+        }
+
+        return result;
+    }
+
+    private Ternary TypeRelatedToIndexInfo(
+        Type source,
+        IndexInfo targetInfo,
+        bool reportErrors,
+        IntersectionState intersectionState)
+    {
+        IndexInfo? sourceInfo = Checker.GetApplicableIndexInfo(source, targetInfo.KeyTypeData!);
+        if (sourceInfo is not null)
+        {
+            return IndexInfoRelatedTo(sourceInfo, targetInfo, reportErrors, intersectionState);
+        }
+
+        if ((intersectionState & IntersectionState.Source) == 0 &&
+            (!ReferenceEquals(Relation, Checker.StrictSubtypeRelation) ||
+             (source.ObjectFlags() & ObjectFlags.FreshLiteral) != 0) &&
+            Checker.IsObjectTypeWithInferableIndexForRelation(source))
+        {
+            return MembersRelatedToIndexInfo(source, targetInfo, reportErrors, intersectionState);
+        }
+
+        return Ternary.False;
+    }
+
+    private Ternary MembersRelatedToIndexInfo(
+        Type source,
+        IndexInfo targetInfo,
+        bool reportErrors,
+        IntersectionState intersectionState)
+    {
+        Ternary result = Ternary.True;
+        Type keyType = targetInfo.KeyTypeData!;
+        if ((source.Flags() & TypeFlags.Intersection) != 0)
+        {
+            throw Unsupported(source, keyType, "intersection member inferred index relation");
+        }
+
+        Symbol[] properties = Checker.GetPropertiesOfObjectType(source) ?? [];
+        for (int index = 0; index < properties.Length; index++)
+        {
+            Symbol property = properties[index];
+            Type propertyKey = Checker.GetLiteralTypeFromPropertyForRelation(
+                property,
+                TypeFlags.StringOrNumberLiteralOrUnique);
+            if (!Checker.IsApplicableIndexType(propertyKey, keyType))
             {
-                return Ternary.True;
+                continue;
             }
 
-            throw Unsupported(source, target, "identical index-signature comparison");
+            Type propertyType = Checker.GetNonMissingTypeOfSymbol(property);
+            Type checkedPropertyType;
+            if (Checker.ExactOptionalPropertyTypes ||
+                (propertyType.Flags() & TypeFlags.Undefined) != 0 ||
+                ReferenceEquals(keyType, Checker.NumberType) ||
+                (property.Flags() & SymbolFlags.Optional) == 0)
+            {
+                checkedPropertyType = propertyType;
+            }
+            else
+            {
+                checkedPropertyType = Checker.GetTypeWithFacts(propertyType, TypeFacts.NEUndefined);
+            }
+
+            Ternary related = IsRelatedToEx(
+                checkedPropertyType,
+                targetInfo.ValueTypeData!,
+                RecursionFlags.Both,
+                reportErrors,
+                intersectionState);
+            if (related == Ternary.False)
+            {
+                return Ternary.False;
+            }
+
+            result &= related;
         }
 
-        if (targetInfos.Length == 0)
+        IndexInfo[] sourceInfos = Checker.GetIndexInfosOfType(source) ?? [];
+        for (int index = 0; index < sourceInfos.Length; index++)
         {
-            return Ternary.True;
+            IndexInfo sourceInfo = sourceInfos[index];
+            if (Checker.IsApplicableIndexType(sourceInfo.KeyTypeData!, keyType))
+            {
+                Ternary related = IndexInfoRelatedTo(
+                    sourceInfo,
+                    targetInfo,
+                    reportErrors,
+                    intersectionState);
+                if (related == Ternary.False)
+                {
+                    return Ternary.False;
+                }
+
+                result &= related;
+            }
         }
 
-        throw Unsupported(source, target, "related index-signature comparison");
+        return result;
+    }
+
+    private Ternary IndexInfoRelatedTo(
+        IndexInfo sourceInfo,
+        IndexInfo targetInfo,
+        bool reportErrors,
+        IntersectionState intersectionState)
+    {
+        return IsRelatedToEx(
+            sourceInfo.ValueTypeData!,
+            targetInfo.ValueTypeData!,
+            RecursionFlags.Both,
+            reportErrors,
+            intersectionState);
+    }
+
+    private Ternary IndexSignaturesIdenticalTo(Type source, Type target)
+    {
+        IndexInfo[] sourceInfos = Checker.GetIndexInfosOfType(source) ?? [];
+        IndexInfo[] targetInfos = Checker.GetIndexInfosOfType(target) ?? [];
+        if (sourceInfos.Length != targetInfos.Length)
+        {
+            return Ternary.False;
+        }
+
+        for (int index = 0; index < targetInfos.Length; index++)
+        {
+            IndexInfo targetInfo = targetInfos[index];
+            IndexInfo? sourceInfo = Checker.GetIndexInfoOfType(source, targetInfo.KeyTypeData!);
+            if (sourceInfo is null ||
+                IsRelatedToEx(
+                    sourceInfo.ValueTypeData!,
+                    targetInfo.ValueTypeData!,
+                    RecursionFlags.Both,
+                    reportErrors: false,
+                    IntersectionState.None) == Ternary.False ||
+                sourceInfo.IsReadonlyData != targetInfo.IsReadonlyData)
+            {
+                return Ternary.False;
+            }
+        }
+
+        return Ternary.True;
     }
 
     private static Symbol[] ExcludeProperties(

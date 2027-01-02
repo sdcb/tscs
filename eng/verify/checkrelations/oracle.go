@@ -14,9 +14,10 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 )
 
-func initializeRelationsOracle(c *Checker) {
+func initializeRelationsOracle(c *Checker, exactOptional bool) {
 	c.compareSymbols = c.compareSymbolsWorker
 	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.exactOptionalPropertyTypes = exactOptional
 	c.stringLiteralTypes = make(map[string]*Type)
 	c.numberLiteralTypes = make(map[jsnum.Number]*Type)
 	c.bigintLiteralTypes = make(map[jsnum.PseudoBigInt]*Type)
@@ -40,6 +41,9 @@ func initializeRelationsOracle(c *Checker) {
 	c.undefinedWideningType = c.createWideningType(c.undefinedType)
 	c.missingType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
 	c.undefinedOrMissingType = c.undefinedType
+	if exactOptional {
+		c.undefinedOrMissingType = c.missingType
+	}
 	c.optionalType = c.newIntrinsicType(TypeFlagsUndefined, "undefined")
 	c.nullType = c.newIntrinsicType(TypeFlagsNull, "null")
 	c.nullWideningType = c.createWideningType(c.nullType)
@@ -73,6 +77,7 @@ func initializeRelationsOracle(c *Checker) {
 	c.globalNumberType = c.anyType
 	c.globalBooleanType = c.anyType
 	c.globalObjectType = c.anyType
+	c.emptyObjectType = c.anyType
 	c.getGlobalESSymbolType = func() *Type { return c.anyType }
 	c.getGlobalBigIntType = func() *Type { return c.anyType }
 
@@ -245,7 +250,7 @@ func makeStructuredObject(
 		prop.SetValueDeclaration(declaration)
 		resolvedType := property.type_
 		if c.strictNullChecks && property.optional {
-			resolvedType = c.getUnionType([]*Type{resolvedType, c.undefinedType})
+			resolvedType = c.getUnionType([]*Type{resolvedType, c.undefinedOrMissingType})
 		}
 		c.valueSymbolLinks.Get(prop).resolvedType = resolvedType
 		members.Set(property.name, prop)
@@ -317,6 +322,10 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 	aStringReadonly := makeStructuredObject(c, factory, "aStringReadonly", []checkerRelationObjectProperty{
 		{name: "a", type_: c.stringType, readonly: true},
 	}, ObjectFlagsNone)
+	aPartialString := makeStructuredObject(c, factory, "aPartialString", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
+	}, ObjectFlagsNone)
+	c.getPropertyOfObjectType(aPartialString, "a").SetCheckFlags(ast.CheckFlagsSyntheticProperty | ast.CheckFlagsPartial)
 	aStringExtra := makeStructuredObject(c, factory, "aStringExtra", []checkerRelationObjectProperty{
 		{name: "a", type_: c.stringType},
 		{name: "extra", type_: c.numberType},
@@ -352,6 +361,56 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 	}, ObjectFlagsNone)
 	nestedOuterNumber := makeStructuredObject(c, factory, "nestedOuterNumber", []checkerRelationObjectProperty{
 		{name: "child", type_: innerXNumber},
+	}, ObjectFlagsNone)
+	stringOrUndefined := c.getUnionType([]*Type{c.stringType, c.undefinedType})
+	stringOrNull := c.getUnionType([]*Type{c.stringType, c.nullType})
+	aStringOrUndefined := makeStructuredObject(c, factory, "aStringOrUndefined", []checkerRelationObjectProperty{
+		{name: "a", type_: stringOrUndefined},
+	}, ObjectFlagsNone)
+	aStringOrNull := makeStructuredObject(c, factory, "aStringOrNull", []checkerRelationObjectProperty{
+		{name: "a", type_: stringOrNull},
+	}, ObjectFlagsNone)
+	stringOrNullForOptional := c.getUnionType([]*Type{c.stringType, c.nullType})
+	aOptionalStringOrNull := makeStructuredObject(c, factory, "aOptionalStringOrNull", []checkerRelationObjectProperty{
+		{name: "a", type_: stringOrNullForOptional, optional: true},
+	}, ObjectFlagsNone)
+	numberOneLiteral := c.getNumberLiteralType(1)
+	numberTwoLiteral := c.getNumberLiteralType(2)
+	numericPropertyString := makeStructuredObject(c, factory, "numericPropertyString", []checkerRelationObjectProperty{
+		{name: "0", type_: c.stringType},
+	}, ObjectFlagsNone)
+	tupleLikeString := makeStructuredObject(c, factory, "tupleLikeString", []checkerRelationObjectProperty{
+		{name: "0", type_: c.stringType},
+		{name: "length", type_: numberOneLiteral},
+	}, ObjectFlagsNone)
+	tupleLikeStringWrongLength := makeStructuredObject(c, factory, "tupleLikeStringWrongLength", []checkerRelationObjectProperty{
+		{name: "0", type_: c.stringType},
+		{name: "length", type_: numberTwoLiteral},
+	}, ObjectFlagsNone)
+
+	recursiveStringA := makeStructuredObject(c, factory, "recursiveStringA", []checkerRelationObjectProperty{
+		{name: "next", type_: c.stringType},
+	}, ObjectFlagsNone)
+	recursiveStringB := makeStructuredObject(c, factory, "recursiveStringB", []checkerRelationObjectProperty{
+		{name: "next", type_: c.stringType},
+	}, ObjectFlagsNone)
+	recursiveNumber := makeStructuredObject(c, factory, "recursiveNumber", []checkerRelationObjectProperty{
+		{name: "next", type_: c.numberType},
+	}, ObjectFlagsNone)
+	c.valueSymbolLinks.Get(c.getPropertyOfObjectType(recursiveStringA, "next")).resolvedType = recursiveStringA
+	c.valueSymbolLinks.Get(c.getPropertyOfObjectType(recursiveStringB, "next")).resolvedType = recursiveStringB
+
+	stringIndexString := makeStructuredObject(c, factory, "stringIndexString", nil, ObjectFlagsNone)
+	stringIndexNumber := makeStructuredObject(c, factory, "stringIndexNumber", nil, ObjectFlagsNone)
+	stringIndexNumberReadonly := makeStructuredObject(c, factory, "stringIndexNumberReadonly", nil, ObjectFlagsNone)
+	stringIndexAny := makeStructuredObject(c, factory, "stringIndexAny", nil, ObjectFlagsNone)
+	numberIndexNumber := makeStructuredObject(c, factory, "numberIndexNumber", nil, ObjectFlagsNone)
+	numberIndexString := makeStructuredObject(c, factory, "numberIndexString", nil, ObjectFlagsNone)
+	numberIndexAny := makeStructuredObject(c, factory, "numberIndexAny", nil, ObjectFlagsNone)
+	bothIndexStringNumber := makeStructuredObject(c, factory, "bothIndexStringNumber", nil, ObjectFlagsNone)
+	bothIndexNumberString := makeStructuredObject(c, factory, "bothIndexNumberString", nil, ObjectFlagsNone)
+	propAWithStringNumberIndex := makeStructuredObject(c, factory, "propAWithStringNumberIndex", []checkerRelationObjectProperty{
+		{name: "a", type_: c.stringType},
 	}, ObjectFlagsNone)
 
 	tupleStringNumber := makeStructuredTuple(
@@ -399,6 +458,30 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 	tupleObjectA := makeStructuredTuple(c, []*Type{innerX}, []ElementFlags{ElementFlagsRequired}, false)
 	tupleObjectClone := makeStructuredTuple(c, []*Type{innerXClone}, []ElementFlags{ElementFlagsRequired}, false)
 	tupleObjectNumber := makeStructuredTuple(c, []*Type{innerXNumber}, []ElementFlags{ElementFlagsRequired}, false)
+	tupleStringNumberNumber := makeStructuredTuple(
+		c,
+		[]*Type{c.stringType, c.numberType, c.numberType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
+	tupleRestNumberString := makeStructuredTuple(
+		c,
+		[]*Type{c.numberType, c.stringType},
+		[]ElementFlags{ElementFlagsRest, ElementFlagsRequired},
+		false,
+	)
+	tupleRestNumberStringSource := makeStructuredTuple(
+		c,
+		[]*Type{c.numberType, c.numberType, c.stringType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
+	tupleRestNumberStringMismatch := makeStructuredTuple(
+		c,
+		[]*Type{c.booleanType, c.stringType},
+		[]ElementFlags{ElementFlagsRequired, ElementFlagsRequired},
+		false,
+	)
 
 	return []checkerRelationSceneEntry{
 		{"emptyObject", emptyObject},
@@ -411,6 +494,7 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 		{"aOptionalStringB", aOptionalStringB},
 		{"aStringOptionalB", aStringOptionalB},
 		{"aStringReadonly", aStringReadonly},
+		{"aPartialString", aPartialString},
 		{"aStringExtra", aStringExtra},
 		{"aStringFresh", aStringFresh},
 		{"aStringExtraFresh", aStringExtraFresh},
@@ -422,6 +506,25 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 		{"nestedOuter", nestedOuter},
 		{"nestedOuterClone", nestedOuterClone},
 		{"nestedOuterNumber", nestedOuterNumber},
+		{"aStringOrUndefined", aStringOrUndefined},
+		{"aStringOrNull", aStringOrNull},
+		{"aOptionalStringOrNull", aOptionalStringOrNull},
+		{"numericPropertyString", numericPropertyString},
+		{"tupleLikeString", tupleLikeString},
+		{"tupleLikeStringWrongLength", tupleLikeStringWrongLength},
+		{"recursiveStringA", recursiveStringA},
+		{"recursiveStringB", recursiveStringB},
+		{"recursiveNumber", recursiveNumber},
+		{"stringIndexString", stringIndexString},
+		{"stringIndexNumber", stringIndexNumber},
+		{"stringIndexNumberReadonly", stringIndexNumberReadonly},
+		{"stringIndexAny", stringIndexAny},
+		{"numberIndexNumber", numberIndexNumber},
+		{"numberIndexString", numberIndexString},
+		{"numberIndexAny", numberIndexAny},
+		{"bothIndexStringNumber", bothIndexStringNumber},
+		{"bothIndexNumberString", bothIndexNumberString},
+		{"propAWithStringNumberIndex", propAWithStringNumberIndex},
 		{"tupleStringNumber", tupleStringNumber},
 		{"tupleStringNumberReadonly", tupleStringNumberReadonly},
 		{"tupleStringNumberOptional", tupleStringNumberOptional},
@@ -432,12 +535,16 @@ func checkerRelationsStructuredScene(c *Checker) []checkerRelationSceneEntry {
 		{"tupleObjectA", tupleObjectA},
 		{"tupleObjectClone", tupleObjectClone},
 		{"tupleObjectNumber", tupleObjectNumber},
+		{"tupleStringNumberNumber", tupleStringNumberNumber},
+		{"tupleRestNumberString", tupleRestNumberString},
+		{"tupleRestNumberStringSource", tupleRestNumberStringSource},
+		{"tupleRestNumberStringMismatch", tupleRestNumberStringMismatch},
 	}
 }
 
-func appendStructuredRelationsOracle(emit func(string, string), modeName string, strict bool) {
-	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: false}
-	initializeRelationsOracle(checker)
+func appendStructuredRelationsOracle(emit func(string, string), modeName string, strict bool, exactOptional bool) {
+	checker := &Checker{strictNullChecks: strict, exactOptionalPropertyTypes: exactOptional}
+	initializeRelationsOracle(checker, exactOptional)
 	scene := checkerRelationsStructuredScene(checker)
 	emit("structured."+modeName+".scene.typeCount", fmt.Sprintf("%d", checker.TypeCount))
 	emit("structured."+modeName+".scene.entries", fmt.Sprintf("%d", len(scene)))
@@ -451,6 +558,41 @@ func appendStructuredRelationsOracle(emit func(string, string), modeName string,
 		}
 		emit("structured."+modeName+".properties."+entry.name, strings.Join(names, ","))
 	}
+	attachIndex := func(name string, infos []*IndexInfo) {
+		byName[name].AsStructuredType().ensureExtra().indexInfos = infos
+	}
+	attachIndex("stringIndexString", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.stringType, false, nil),
+	})
+	attachIndex("stringIndexNumber", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.numberType, false, nil),
+	})
+	attachIndex("stringIndexNumberReadonly", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.numberType, true, nil),
+	})
+	attachIndex("stringIndexAny", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.anyType, false, nil),
+	})
+	attachIndex("numberIndexNumber", []*IndexInfo{
+		NewIndexInfo(checker.numberType, checker.numberType, false, nil),
+	})
+	attachIndex("numberIndexString", []*IndexInfo{
+		NewIndexInfo(checker.numberType, checker.stringType, false, nil),
+	})
+	attachIndex("numberIndexAny", []*IndexInfo{
+		NewIndexInfo(checker.numberType, checker.anyType, false, nil),
+	})
+	attachIndex("bothIndexStringNumber", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.stringType, false, nil),
+		NewIndexInfo(checker.numberType, checker.numberType, false, nil),
+	})
+	attachIndex("bothIndexNumberString", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.numberType, false, nil),
+		NewIndexInfo(checker.numberType, checker.stringType, false, nil),
+	})
+	attachIndex("propAWithStringNumberIndex", []*IndexInfo{
+		NewIndexInfo(checker.stringType, checker.numberType, false, nil),
+	})
 
 	type relationEntry struct {
 		name     string
@@ -535,7 +677,7 @@ func RunCheckerRelationsOracle() ([]string, error) {
 	}
 	for _, mode := range modes {
 		checker := &Checker{strictNullChecks: mode.strict, exactOptionalPropertyTypes: false}
-		initializeRelationsOracle(checker)
+		initializeRelationsOracle(checker, false)
 		scene := checkerRelationsScene(checker)
 		emit("relations."+mode.name+".scene.typeCount", fmt.Sprintf("%d", checker.TypeCount))
 		emit("relations."+mode.name+".scene.entries", fmt.Sprintf("%d", len(scene)))
@@ -637,8 +779,9 @@ func RunCheckerRelationsOracle() ([]string, error) {
 		reducedUnion := byName["unionWithRawIntersection"].AsUnionType()
 		emit("relations."+mode.name+".reducedUnion.computed", relationBool(reducedUnion.resolvedReducedType != nil))
 		emit("relations."+mode.name+".reducedUnion.self", relationBool(reducedUnion.resolvedReducedType == byName["unionWithRawIntersection"]))
-		appendStructuredRelationsOracle(emit, mode.name, mode.strict)
+		appendStructuredRelationsOracle(emit, mode.name, mode.strict, false)
 	}
+	appendStructuredRelationsOracle(emit, "exact", true, true)
 
 	return lines, nil
 }

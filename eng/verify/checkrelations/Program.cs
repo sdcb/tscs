@@ -31,9 +31,10 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS checker relations: {expected.Count} differential observations cover " +
-                "strict/loose primitive, literal, union, intersection, object, and tuple assignability, " +
-                "identity, subtype, strict subtype, comparability, optional/readonly property rules, " +
-                "recursive member checks, cache sizes, reliability flags, ternary wrappers, " +
+                "strict/loose/exact-optional primitive, literal, union, intersection, object, and tuple " +
+                "assignability, identity, subtype, strict subtype, comparability, index signatures, " +
+                "optional/readonly property rules, recursive member checks, cache sizes, reliability flags, " +
+                "ternary wrappers, " +
                 "and explicit unsupported-branch failures.");
             return 0;
         }
@@ -88,6 +89,7 @@ internal static class Program
         var lines = new List<string>();
         BuildMode(lines, "strict", strict: true);
         BuildMode(lines, "loose", strict: false);
+        BuildStructuredMode(lines, "exact", strict: true, exactOptional: true);
         return lines;
     }
 
@@ -99,6 +101,7 @@ internal static class Program
             ExactOptionalPropertyTypes = false,
         };
         checker.InitializePrimitiveTypes();
+        InitializeRelationApparentSentinels(checker);
         (string Name, Type Type)[] scene = BuildScene(checker);
         lines.Add($"relations.{modeName}.scene.typeCount\t{checker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
         lines.Add($"relations.{modeName}.scene.entries\t{scene.Length.ToString(CultureInfo.InvariantCulture)}");
@@ -231,7 +234,7 @@ internal static class Program
             $"relations.{modeName}.reducedUnion.self\t" +
             FormatBool(ReferenceEquals(reducedUnion.ResolvedReducedType, reducedUnion)));
 
-        BuildStructuredMode(lines, modeName, strict);
+        BuildStructuredMode(lines, modeName, strict, exactOptional: false);
     }
 
     private static (string Name, Type Type)[] BuildScene(Checker checker)
@@ -369,14 +372,19 @@ internal static class Program
         ];
     }
 
-    private static void BuildStructuredMode(List<string> lines, string modeName, bool strict)
+    private static void BuildStructuredMode(
+        List<string> lines,
+        string modeName,
+        bool strict,
+        bool exactOptional)
     {
         var checker = new Checker
         {
             StrictNullChecks = strict,
-            ExactOptionalPropertyTypes = false,
+            ExactOptionalPropertyTypes = exactOptional,
         };
         checker.InitializePrimitiveTypes();
+        InitializeRelationApparentSentinels(checker);
         (string Name, Type Type)[] scene = BuildStructuredScene(checker);
         lines.Add(
             $"structured.{modeName}.scene.typeCount\t" +
@@ -388,11 +396,14 @@ internal static class Program
         var sceneByName = scene.ToDictionary(entry => entry.Name, entry => entry.Type, StringComparer.Ordinal);
         foreach ((string name, Type type) in scene)
         {
-            Symbol[] properties = checker.GetPropertiesOfObjectTypeForRelation(type);
+            checker.PrepareTupleMembersForRelation(type);
+            Symbol[] properties = checker.GetPropertiesOfObjectType(type) ?? [];
             lines.Add(
                 $"structured.{modeName}.properties.{name}\t" +
                 string.Join(',', properties.Select(property => property.Name())));
         }
+
+        AttachStructuredIndexInfos(checker, sceneByName);
 
         (string Name, Func<Type, Type, bool> Check, Relation Relation)[] relations =
         [
@@ -538,6 +549,66 @@ internal static class Program
             "emptyObject", "aOptionalString", false);
         Expect("strict subtype tuple finite to optional", checker.IsTypeStrictSubtypeOf,
             "tupleStringNumber", "tupleStringNumberOptional", true);
+
+        Expect("inferred string index from property", checker.IsTypeAssignableToRelation,
+            "aString", "stringIndexString", true);
+        Expect("inferred string index from all properties", checker.IsTypeAssignableToRelation,
+            "aStringB", "stringIndexString", true);
+        Expect("inferred string index rejects number property", checker.IsTypeAssignableToRelation,
+            "aNumber", "stringIndexString", false);
+        Expect("explicit string index rejects mismatched value", checker.IsTypeAssignableToRelation,
+            "aString", "stringIndexNumber", false);
+        Expect("numeric string key matches number index", checker.IsTypeAssignableToRelation,
+            "numericPropertyString", "numberIndexString", true);
+        Expect("numeric string key rejects number value target", checker.IsTypeAssignableToRelation,
+            "numericPropertyString", "numberIndexNumber", false);
+        Expect("readonly index remains assignable", checker.IsTypeAssignableToRelation,
+            "stringIndexNumber", "stringIndexNumberReadonly", true);
+        Expect("index readonly differs under identity", checker.IsTypeIdenticalTo,
+            "stringIndexNumber", "stringIndexNumberReadonly", false);
+        Expect("property and explicit index both checked", checker.IsTypeAssignableToRelation,
+            "propAWithStringNumberIndex", "stringIndexString", false);
+        Expect("optional property exact index compatibility", checker.IsTypeAssignableToRelation,
+            "aOptionalString", "stringIndexString",
+            true);
+        Expect("undefined union index compatibility", checker.IsTypeAssignableToRelation,
+            "aStringOrUndefined", "stringIndexString",
+            !checker.StrictNullChecks);
+
+        Expect("required string to nullable union", checker.IsTypeAssignableToRelation,
+            "aString", "aStringOrUndefined", true);
+        Expect("undefined union to required property", checker.IsTypeAssignableToRelation,
+            "aStringOrUndefined", "aString", !checker.StrictNullChecks);
+        Expect("null union to required property", checker.IsTypeAssignableToRelation,
+            "aStringOrNull", "aString", !checker.StrictNullChecks);
+        Expect("required string to optional nullable", checker.IsTypeAssignableToRelation,
+            "aString", "aOptionalStringOrNull", true);
+        Expect("partial target adds optionality", checker.IsTypeAssignableToRelation,
+            "aStringOrUndefined", "aPartialString", true);
+        Expect("partial target rejects mismatched type", checker.IsTypeAssignableToRelation,
+            "aNumber", "aPartialString", false);
+        Expect("required nullable to optional nullable", checker.IsTypeAssignableToRelation,
+            "aStringOrNull", "aOptionalStringOrNull", true);
+        Expect("optional nullable rejects required nullable", checker.IsTypeAssignableToRelation,
+            "aOptionalStringOrNull", "aStringOrNull", false);
+
+        Expect("tuple finite values to rest", checker.IsTypeAssignableToRelation,
+            "tupleStringNumberNumber", "tupleStringNumberRest", true);
+        Expect("tuple leading rest trailing required", checker.IsTypeAssignableToRelation,
+            "tupleRestNumberStringSource", "tupleRestNumberString", true);
+        Expect("tuple leading rest mismatch", checker.IsTypeAssignableToRelation,
+            "tupleRestNumberStringMismatch", "tupleRestNumberString", false);
+        Expect("tuple-like object accepts", checker.IsTypeAssignableToRelation,
+            "tupleLikeString", "tupleString", true);
+        Expect("tuple-like object wrong length rejects", checker.IsTypeAssignableToRelation,
+            "tupleLikeStringWrongLength", "tupleString", false);
+
+        Expect("recursive object assignable", checker.IsTypeAssignableToRelation,
+            "recursiveStringA", "recursiveStringB", true);
+        Expect("recursive object identical", checker.IsTypeIdenticalTo,
+            "recursiveStringA", "recursiveStringB", true);
+        Expect("recursive object mismatch rejects", checker.IsTypeAssignableToRelation,
+            "recursiveStringA", "recursiveNumber", false);
     }
 
     private static void ExpectRelation(
@@ -615,6 +686,14 @@ internal static class Program
             arena,
             "aStringReadonly",
             [("a", checker.StringType!, false, true)]);
+        Type aPartialString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aPartialString",
+            [("a", checker.StringType!, false, false)]);
+        checker.GetPropertyOfObjectType(aPartialString, "a")!.SetCheckFlags(
+            CheckFlags.SyntheticProperty | CheckFlags.Partial);
         Type aStringExtra = MakeObject(
             checker,
             factory,
@@ -684,6 +763,86 @@ internal static class Program
             arena,
             "nestedOuterNumber",
             [("child", innerXNumber, false, false)]);
+        Type stringOrUndefined = checker.GetUnionType([checker.StringType!, checker.UndefinedType!]);
+        Type stringOrNull = checker.GetUnionType([checker.StringType!, checker.NullType!]);
+        Type aStringOrUndefined = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringOrUndefined",
+            [("a", stringOrUndefined, false, false)]);
+        Type aStringOrNull = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aStringOrNull",
+            [("a", stringOrNull, false, false)]);
+        Type stringOrNullForOptional = checker.GetUnionType([checker.StringType!, checker.NullType!]);
+        Type aOptionalStringOrNull = MakeObject(
+            checker,
+            factory,
+            arena,
+            "aOptionalStringOrNull",
+            [("a", stringOrNullForOptional, true, false)]);
+        Type numberOneLiteral = checker.GetNumberLiteralType(new Number(1));
+        Type numberTwoLiteral = checker.GetNumberLiteralType(new Number(2));
+        Type numericPropertyString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "numericPropertyString",
+            [("0", checker.StringType!, false, false)]);
+        Type tupleLikeString = MakeObject(
+            checker,
+            factory,
+            arena,
+            "tupleLikeString",
+            [("0", checker.StringType!, false, false), ("length", numberOneLiteral, false, false)]);
+        Type tupleLikeStringWrongLength = MakeObject(
+            checker,
+            factory,
+            arena,
+            "tupleLikeStringWrongLength",
+            [("0", checker.StringType!, false, false), ("length", numberTwoLiteral, false, false)]);
+
+        Type recursiveStringA = MakeObject(
+            checker,
+            factory,
+            arena,
+            "recursiveStringA",
+            [("next", checker.StringType!, false, false)]);
+        Type recursiveStringB = MakeObject(
+            checker,
+            factory,
+            arena,
+            "recursiveStringB",
+            [("next", checker.StringType!, false, false)]);
+        Type recursiveNumber = MakeObject(
+            checker,
+            factory,
+            arena,
+            "recursiveNumber",
+            [("next", checker.NumberType!, false, false)]);
+        checker.ValueSymbolLinks.Get(
+            checker.GetPropertyOfObjectType(recursiveStringA, "next")!).ResolvedType = recursiveStringA;
+        checker.ValueSymbolLinks.Get(
+            checker.GetPropertyOfObjectType(recursiveStringB, "next")!).ResolvedType = recursiveStringB;
+
+        Type stringIndexString = MakeObject(checker, factory, arena, "stringIndexString", []);
+        Type stringIndexNumber = MakeObject(checker, factory, arena, "stringIndexNumber", []);
+        Type stringIndexNumberReadonly = MakeObject(checker, factory, arena, "stringIndexNumberReadonly", []);
+        Type stringIndexAny = MakeObject(checker, factory, arena, "stringIndexAny", []);
+        Type numberIndexNumber = MakeObject(checker, factory, arena, "numberIndexNumber", []);
+        Type numberIndexString = MakeObject(checker, factory, arena, "numberIndexString", []);
+        Type numberIndexAny = MakeObject(checker, factory, arena, "numberIndexAny", []);
+        Type bothIndexStringNumber = MakeObject(checker, factory, arena, "bothIndexStringNumber", []);
+        Type bothIndexNumberString = MakeObject(checker, factory, arena, "bothIndexNumberString", []);
+        Type propAWithStringNumberIndex = MakeObject(
+            checker,
+            factory,
+            arena,
+            "propAWithStringNumberIndex",
+            [("a", checker.StringType!, false, false)]);
 
         Type tupleStringNumber = MakeTuple(
             checker,
@@ -735,6 +894,26 @@ internal static class Program
             [innerXNumber],
             [ElementFlags.Required],
             isReadonly: false);
+        Type tupleStringNumberNumber = MakeTuple(
+            checker,
+            [checker.StringType!, checker.NumberType!, checker.NumberType!],
+            [ElementFlags.Required, ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleRestNumberString = MakeTuple(
+            checker,
+            [checker.NumberType!, checker.StringType!],
+            [ElementFlags.Rest, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleRestNumberStringSource = MakeTuple(
+            checker,
+            [checker.NumberType!, checker.NumberType!, checker.StringType!],
+            [ElementFlags.Required, ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
+        Type tupleRestNumberStringMismatch = MakeTuple(
+            checker,
+            [checker.BooleanType!, checker.StringType!],
+            [ElementFlags.Required, ElementFlags.Required],
+            isReadonly: false);
 
         return
         [
@@ -748,6 +927,7 @@ internal static class Program
             ("aOptionalStringB", aOptionalStringB),
             ("aStringOptionalB", aStringOptionalB),
             ("aStringReadonly", aStringReadonly),
+            ("aPartialString", aPartialString),
             ("aStringExtra", aStringExtra),
             ("aStringFresh", aStringFresh),
             ("aStringExtraFresh", aStringExtraFresh),
@@ -759,6 +939,25 @@ internal static class Program
             ("nestedOuter", nestedOuter),
             ("nestedOuterClone", nestedOuterClone),
             ("nestedOuterNumber", nestedOuterNumber),
+            ("aStringOrUndefined", aStringOrUndefined),
+            ("aStringOrNull", aStringOrNull),
+            ("aOptionalStringOrNull", aOptionalStringOrNull),
+            ("numericPropertyString", numericPropertyString),
+            ("tupleLikeString", tupleLikeString),
+            ("tupleLikeStringWrongLength", tupleLikeStringWrongLength),
+            ("recursiveStringA", recursiveStringA),
+            ("recursiveStringB", recursiveStringB),
+            ("recursiveNumber", recursiveNumber),
+            ("stringIndexString", stringIndexString),
+            ("stringIndexNumber", stringIndexNumber),
+            ("stringIndexNumberReadonly", stringIndexNumberReadonly),
+            ("stringIndexAny", stringIndexAny),
+            ("numberIndexNumber", numberIndexNumber),
+            ("numberIndexString", numberIndexString),
+            ("numberIndexAny", numberIndexAny),
+            ("bothIndexStringNumber", bothIndexStringNumber),
+            ("bothIndexNumberString", bothIndexNumberString),
+            ("propAWithStringNumberIndex", propAWithStringNumberIndex),
             ("tupleStringNumber", tupleStringNumber),
             ("tupleStringNumberReadonly", tupleStringNumberReadonly),
             ("tupleStringNumberOptional", tupleStringNumberOptional),
@@ -769,6 +968,10 @@ internal static class Program
             ("tupleObjectA", tupleObjectA),
             ("tupleObjectClone", tupleObjectClone),
             ("tupleObjectNumber", tupleObjectNumber),
+            ("tupleStringNumberNumber", tupleStringNumberNumber),
+            ("tupleRestNumberString", tupleRestNumberString),
+            ("tupleRestNumberStringSource", tupleRestNumberStringSource),
+            ("tupleRestNumberStringMismatch", tupleRestNumberStringMismatch),
         ];
     }
 
@@ -827,7 +1030,7 @@ internal static class Program
     {
         if (checker.StrictNullChecks && optional)
         {
-            return checker.GetUnionType([baseType, checker.UndefinedType!]);
+            return checker.GetUnionType([baseType, checker.UndefinedOrMissingType!]);
         }
 
         return baseType;
@@ -848,14 +1051,52 @@ internal static class Program
         return checker.CreateTupleTypeEx(elementTypes, elementInfos, isReadonly);
     }
 
+    private static void AttachStructuredIndexInfos(Checker checker, Dictionary<string, Type> scene)
+    {
+        void Attach(string name, (Type Key, Type Value, bool IsReadonly)[] specs)
+        {
+            Type type = scene[name];
+            StructuredType data = checker.ResolveStructuredTypeMembers(type);
+            var infos = new IndexInfo[specs.Length];
+            for (int index = 0; index < specs.Length; index++)
+            {
+                infos[index] = IndexInfo.NewIndexInfo(
+                    specs[index].Key,
+                    specs[index].Value,
+                    specs[index].IsReadonly,
+                    declaration: null);
+            }
+
+            checker.SetStructuredTypeSignatures(data, null, null, infos);
+        }
+
+        Attach("stringIndexString", [(checker.StringType!, checker.StringType!, false)]);
+        Attach("stringIndexNumber", [(checker.StringType!, checker.NumberType!, false)]);
+        Attach("stringIndexNumberReadonly", [(checker.StringType!, checker.NumberType!, true)]);
+        Attach("stringIndexAny", [(checker.StringType!, checker.AnyType!, false)]);
+        Attach("numberIndexNumber", [(checker.NumberType!, checker.NumberType!, false)]);
+        Attach("numberIndexString", [(checker.NumberType!, checker.StringType!, false)]);
+        Attach("numberIndexAny", [(checker.NumberType!, checker.AnyType!, false)]);
+        Attach("bothIndexStringNumber",
+            [
+                (checker.StringType!, checker.StringType!, false),
+                (checker.NumberType!, checker.NumberType!, false),
+            ]);
+        Attach("bothIndexNumberString",
+            [
+                (checker.StringType!, checker.NumberType!, false),
+                (checker.NumberType!, checker.StringType!, false),
+            ]);
+        Attach("propAWithStringNumberIndex", [(checker.StringType!, checker.NumberType!, false)]);
+    }
+
     private static void VerifyUnsupportedBranches()
     {
         var checker = new Checker { StrictNullChecks = true, ExactOptionalPropertyTypes = false };
         checker.InitializePrimitiveTypes();
+        InitializeRelationApparentSentinels(checker);
         var factory = new NodeFactory();
         var arena = new SymbolExtraArena();
-        Type unresolvedObjectA = checker.NewObjectType(ObjectFlags.Anonymous, null);
-        Type unresolvedObjectB = checker.NewObjectType(ObjectFlags.Anonymous, null);
         Type objectWithA = MakeObject(
             checker,
             factory,
@@ -893,12 +1134,12 @@ internal static class Program
             null,
             0);
         checker.SetStructuredTypeSignatures(
-            objectWithASignature.AsStructuredType()!,
+            checker.ResolveStructuredTypeMembers(objectWithASignature),
             [firstSignature],
             null,
             null);
         checker.SetStructuredTypeSignatures(
-            objectWithBSignature.AsStructuredType()!,
+            checker.ResolveStructuredTypeMembers(objectWithBSignature),
             [secondSignature],
             null,
             null);
@@ -927,10 +1168,9 @@ internal static class Program
             arena,
             "unsupportedProtected",
             [("a", checker.StringType!, false, false)]);
-        checker.GetPropertyOfObjectTypeForRelation(protectedTarget, "a")!.SetCheckFlags(
+        checker.GetPropertyOfObjectType(protectedTarget, "a")!.SetCheckFlags(
             CheckFlags.SyntheticProperty | CheckFlags.ContainsProtected);
 
-        ExpectUnsupported("anonymous members", () => checker.IsTypeAssignableToRelation(unresolvedObjectA, unresolvedObjectB));
         ExpectUnsupported("protected property", () => checker.IsTypeAssignableToRelation(objectWithA, protectedTarget));
         ExpectUnsupported("object intersection", () => checker.IsTypeAssignableToRelation(objectIntersection, checker.StringType!));
         ExpectUnsupported("interface object", () => checker.IsTypeAssignableToRelation(interfaceObject, checker.StringType!));
@@ -958,6 +1198,18 @@ internal static class Program
     }
 
     private static string FormatBool(bool value) => value ? "true" : "false";
+
+    private static void InitializeRelationApparentSentinels(Checker checker)
+    {
+        Type sentinel = checker.AnyType!;
+        checker.GlobalObjectType = sentinel;
+        checker.GlobalStringType = sentinel;
+        checker.GlobalNumberType = sentinel;
+        checker.GlobalBigIntType = sentinel;
+        checker.GlobalBooleanType = sentinel;
+        checker.GlobalESSymbolType = sentinel;
+        checker.EmptyObjectType = sentinel;
+    }
 
     private static async Task<List<string>> RunGoOracleAsync(string upstreamInternal)
     {

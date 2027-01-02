@@ -387,6 +387,7 @@ internal partial class Checker
                 }
             }
 
+            PrepareTupleMembersForRelation(type);
             return;
         }
 

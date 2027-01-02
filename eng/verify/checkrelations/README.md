@@ -8,32 +8,35 @@ production sources under `src/TypeScriptCS.Core/Checker/Relations/` together wit
 the primitive and union/intersection factories under
 `src/TypeScriptCS.Core/Checker/Types/`.
 
-The primitive-expressions slice already declares `IsTypeAssignableTo`, so this
-slice exposes the complete upstream relation through `IsTypeRelatedTo` and the
-assignability convenience entry `IsTypeAssignableToRelation`. Wiring the older
-primitive wrapper to this relation belongs to a later integration step because
-`Checker/Expressions` is outside this slice's write scope.
+The primitive-expressions `IsTypeAssignableTo` entry delegates to the complete
+relation through `IsTypeAssignableToRelation`. The mainline `Checker/ObjectTypes`
+slice owns member, property, signature, and index lookup contracts, and the
+relations slice calls those shared methods directly. Only declared tuple-member
+preparation remains relation-local because inherited lib Array base resolution
+is not yet available in `ObjectTypes`.
 
 The verifier constructs identical primitive, literal, union, intersection,
 anonymous-object, and tuple type graphs in C# and in the pinned Go `checker`
 package through a temporary Go overlay. It compares every assignability,
-identity, subtype, strict subtype, and comparability result in strict and
-non-strict null-checking modes, plus property ordering, relation cache sizes,
-reliability flags, and sampled ternary wrapper results. Structured cases cover
-missing required properties, optional properties, declaration-based readonly
-strict-subtype ordering, weak types, fresh-object excess properties, nested
-object recursion, and fixed/optional/rest/readonly tuple relations.
+identity, subtype, strict subtype, and comparability result in strict,
+non-strict, and strict exact-optional modes, plus property ordering, relation
+cache sizes, reliability flags, and sampled ternary wrapper results. Structured
+cases cover missing required properties, optional and nullable properties,
+declaration-based readonly strict-subtype ordering, weak types, fresh-object
+excess properties, nested and cyclic object recursion, inferred and explicit
+string/number index signatures, and fixed/optional/rest/readonly tuple relations
+including leading and trailing rest elements and tuple-like object properties.
 
 Unsupported branches fail explicitly with `NotSupportedException`, including
-signature comparison, index signatures, class/interface/mapped objects, variadic
-tuples, object unions in excess-property selection, object intersections, enums,
-and instantiable types.
+signature comparison when both sides declare matching signature kinds,
+class/interface/mapped/reverse-mapped objects, variadic generic tuples, computed
+property key literals, object unions in excess-property selection, object
+intersections, enums, and instantiable types.
 
-The minimal Go checker has no lib object types, so the oracle supplies a
-property-free sentinel for absent global wrapper/object types and marks tuple
-bases resolved without inherited lib Array members. This matches the relations
-slice's declared-member subset; fixed tuple assignment and the covered primitive
-fallbacks keep their upstream results.
+The minimal C# and Go checkers have no lib object types, so both configure a
+property-free sentinel for absent global wrapper/object types and treat tuple
+bases as resolved without inherited lib Array members. Fixed tuple assignment
+and the covered primitive fallbacks keep their upstream results.
 
 Run from the repository root:
 
