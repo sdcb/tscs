@@ -1,0 +1,25 @@
+{
+  "assemblyName": "RuntimeEmitVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/utilities.go",
+    "binder/binder.go",
+    "binder/referenceresolver.go",
+    "checker/checker.go",
+    "checker/emitresolver.go",
+    "compiler/emitter.go",
+    "compiler/program.go",
+    "core/compileroptions.go",
+    "evaluator/evaluator.go",
+    "parser/parser.go",
+    "printer/printer.go",
+    "transformers/tstransforms/runtimesyntax.go",
+    "transformers/tstransforms/typeeraser.go"
+  ],
+  "needsGo": true,
+  "supportsAot": false
+}
