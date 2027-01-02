@@ -4,7 +4,7 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translated source-file parse entry points, completion, comment pragmas,
 // external-module metadata, await-reparse diagnostic retention, and explicit dependency contracts
-// to C# for TypeScriptCS.
+// to C# for TypeScriptCS. WithJSDoc reuses the scanner's UTF-8 source-byte view.
 
 using System.Text;
 using TypeScriptCS.Ast;
@@ -439,7 +439,7 @@ internal partial class Parser
             Factory,
             commentRanges: null,
             node,
-            SourceText);
+            Scanner.SourceBytes());
 
         HasDeprecatedTag = false;
         var jsdoc = new List<Node>(ranges.Count);

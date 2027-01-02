@@ -1,0 +1,27 @@
+{
+  "assemblyName": "DocRangesVerifier",
+  "needsUpstream": true,
+  "upstreamMode": "internal",
+  "upstreamFiles": [
+    "../go.mod",
+    "../go.sum",
+    "ast/ast.go",
+    "ast/ast_generated.go",
+    "ast/kind_generated.go",
+    "ast/parseoptions.go",
+    "ast/tokenflags.go",
+    "core/languagevariant.go",
+    "core/scriptkind.go",
+    "core/text.go",
+    "parser/parser.go",
+    "parser/utilities.go",
+    "scanner/scanner.go"
+  ],
+  "needsRepo": true,
+  "needsGo": true,
+  "arguments": [
+    "--oracle",
+    "{project}/upstream-oracle/main.go"
+  ],
+  "supportsAot": false
+}

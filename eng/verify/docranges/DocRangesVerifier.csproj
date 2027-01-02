@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Apache-2.0 modifications: independent verification project for the
+    ParserUtilities.GetJSDocCommentRanges string and UTF-8 byte-view overloads.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>DocRangesVerifier</AssemblyName>
+    <RootNamespace>DocRangesVerifier</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <None Include="upstream-oracle/main.go" />
+    <ProjectReference Include="../../../src/TypeScriptCS.Core/TypeScriptCS.Core.csproj">
+      <AdditionalProperties>CustomAfterMicrosoftCommonTargets=$(MSBuildProjectDirectory)/DocRangesVerifierFriend.targets</AdditionalProperties>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

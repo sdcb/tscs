@@ -1,0 +1,9 @@
+<Project>
+  <!--
+    Apache-2.0 modifications: add only the exact build-scoped friend assembly
+    needed by DocRangesVerifier to the real TypeScriptCS.Core project reference.
+  -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TypeScriptCS.Core'">
+    <InternalsVisibleTo Include="DocRangesVerifier" />
+  </ItemGroup>
+</Project>

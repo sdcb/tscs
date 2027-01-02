@@ -1,8 +1,12 @@
 // Derived from microsoft/TypeScript v7.1.2 (commit 715a8bf8d11b6ffac48be74167ea8caefa09e7a7),
 // internal/parser/utilities.go. Licensed under the Apache License, Version 2.0; modified for TypeScriptCS.
+// Apache-2.0 modifications: retain the original string overload and add an internal UTF-8
+// byte-view overload so callers can reuse encoded source bytes without changing range order
+// or byte offsets.
 
 using TypeScriptCS.Ast;
 using TypeScriptCS.Core;
+using TypeScriptCS.Scanner;
 using AstHelpers = TypeScriptCS.Ast.Ast;
 using ScannerClass = TypeScriptCS.Scanner.Scanner;
 using ScannerUTF8 = TypeScriptCS.Scanner.ScannerUTF8;
@@ -52,11 +56,38 @@ internal static class ParserUtilities
     /// Collects and filters the comment ranges that can contain JSDoc for a node.
     /// Positions in <paramref name="text"/> are UTF-8 byte offsets.
     /// </summary>
+    /// <param name="f">The node factory retained for parity with the upstream signature.</param>
+    /// <param name="commentRanges">Existing comment ranges to extend, or <see langword="null"/>.</param>
+    /// <param name="node">The node whose JSDoc comment ranges are collected.</param>
+    /// <param name="text">The source text whose encoded UTF-8 bytes are scanned.</param>
+    /// <returns>The filtered comment ranges in upstream collection order.</returns>
     internal static List<CommentRange> GetJSDocCommentRanges(
         NodeFactory f,
         List<CommentRange>? commentRanges,
         Node node,
         string text)
+    {
+        return GetJSDocCommentRanges(
+            f,
+            commentRanges,
+            node,
+            SourceTextBytes.FromString(text));
+    }
+
+    /// <summary>
+    /// Collects and filters the comment ranges that can contain JSDoc for a node.
+    /// Positions in <paramref name="text"/> are UTF-8 byte offsets.
+    /// </summary>
+    /// <param name="f">The node factory retained for parity with the upstream signature.</param>
+    /// <param name="commentRanges">Existing comment ranges to extend, or <see langword="null"/>.</param>
+    /// <param name="node">The node whose JSDoc comment ranges are collected.</param>
+    /// <param name="text">The immutable raw UTF-8 source bytes scanned without re-encoding.</param>
+    /// <returns>The filtered comment ranges in upstream collection order.</returns>
+    internal static List<CommentRange> GetJSDocCommentRanges(
+        NodeFactory f,
+        List<CommentRange>? commentRanges,
+        Node node,
+        SourceTextBytes text)
     {
         commentRanges ??= [];
 
@@ -90,9 +121,6 @@ internal static class ParserUtilities
                 break;
         }
 
-        // Go indexes the source text by UTF-8 byte offset.
-        byte[] textBytes = ScannerUTF8.Encode(text);
-
         // Keep if the comment starts with '/**' but not if it is '/**/'.
         commentRanges.RemoveAll(comment =>
         {
@@ -100,9 +128,9 @@ internal static class ParserUtilities
             int commentLen = comment.End - commentStart;
             return comment.End > node.End()
                 || commentLen < 4
-                || textBytes[commentStart + 1] != '*'
-                || textBytes[commentStart + 2] != '*'
-                || textBytes[commentStart + 3] == '/';
+                || text[commentStart + 1] != (byte)'*'
+                || text[commentStart + 2] != (byte)'*'
+                || text[commentStart + 3] == (byte)'/';
         });
 
         return commentRanges;
