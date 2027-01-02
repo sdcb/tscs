@@ -23,6 +23,9 @@
     "parser/parser.go",
     "parser/utilities.go",
     "scanner/scanner.go",
+    "scanner/regexp.go",
+    "scanner/unicodeproperties.go",
+    "scanner/utilities.go",
     "stringutil/util.go"
   ],
   "needsGo": true,

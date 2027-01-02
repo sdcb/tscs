@@ -8,9 +8,10 @@
 // isLiteralOfContextualType, checkExpressionWithContextualType, and literal widening),
 // internal/evaluator/evaluator.go (constant expression and template evaluation).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports the template-expression, constant-evaluation,
-// contextual-type stack, literal-freshness preservation, and template literal type slice
-// for primitive expressions. Symbol/entity evaluation and structured contexts fail explicitly.
+// Apache-2.0 modifications: ports the template-expression, contextual-type stack,
+// literal-freshness preservation, and template literal type slice for primitive
+// expressions, delegating constant and entity template evaluation to the shared
+// Checker.Evaluate implementation. Unsupported structured contexts fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -71,19 +72,22 @@ internal partial class Checker
             types[index] = IsTypeAssignableTo(type, TemplateConstraintType!) ? type : StringType!;
         }
 
+        object? evaluated = null;
         if (node.Parent?.Kind != Kind.TaggedTemplateExpression)
         {
-            string? evaluated = EvaluateTemplateExpression(expression);
-            if (evaluated is not null)
-            {
-                return GetFreshTypeOfLiteralType(GetStringLiteralType(evaluated));
-            }
+            evaluated = Evaluate(node, node).Value;
         }
 
-        Type? contextualType = GetContextualType(node);
+        if (evaluated is not null)
+        {
+            return GetFreshTypeOfLiteralType(GetStringLiteralType((string)evaluated));
+        }
+
         if (IsConstContext(node) ||
             IsTemplateLiteralContext(node) ||
-            (contextualType is not null && HasTemplateLiteralContextualType(contextualType)))
+            SomeType(
+                GetContextualType(node) ?? RequireInitializedType(UnknownType, nameof(UnknownType)),
+                IsTemplateLiteralContextualType))
         {
             return GetTemplateLiteralType(texts, types);
         }
@@ -117,39 +121,14 @@ internal partial class Checker
                ReferenceEquals(NodeCasts.AsElementAccessExpression(parent).ArgumentExpression, node);
     }
 
-    private bool HasTemplateLiteralContextualType(Type type)
-    {
-        if ((type.Flags() & TypeFlags.Union) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (HasTemplateLiteralContextualType(types[index]))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        return IsTemplateLiteralContextualType(type);
-    }
-
     private bool IsTemplateLiteralContextualType(Type type)
     {
-        if ((type.Flags() & (TypeFlags.StringLiteral | TypeFlags.TemplateLiteral)) != 0)
-        {
-            return true;
-        }
-
-        if ((type.Flags() & TypeFlags.InstantiableNonPrimitive) != 0)
-        {
-            throw new NotSupportedException(
-                "Template contextual types with instantiable constraints require the constraint slice.");
-        }
-
-        return false;
+        TypeFlags flags = type.Flags();
+        return (flags & (TypeFlags.StringLiteral | TypeFlags.TemplateLiteral)) != 0 ||
+               ((flags & TypeFlags.InstantiableNonPrimitive) != 0 &&
+                MaybeTypeOfKind(
+                    GetBaseConstraintOfType(type) ?? RequireInitializedType(UnknownType, nameof(UnknownType)),
+                    TypeFlags.StringLike));
     }
 
     /// <summary>Ports upstream <c>getTemplateLiteralType</c> for primitive placeholder types.</summary>
@@ -745,147 +724,8 @@ internal partial class Checker
         return false;
     }
 
-    private static string? EvaluateTemplateExpression(TemplateExpression expression)
-    {
-        Node head = expression.Head
-            ?? throw new InvalidOperationException("Template expression has no head.");
-        Node[] spans = expression.TemplateSpans?.Nodes ?? [];
-        var builder = new StringBuilder(GetTemplateLiteralText(head));
-        for (int index = 0; index < spans.Length; index++)
-        {
-            TemplateSpan span = NodeCasts.AsTemplateSpan(spans[index]);
-            Node spanExpression = span.Expression
-                ?? throw new InvalidOperationException("Template span has no expression.");
-            Node literal = span.Literal
-                ?? throw new InvalidOperationException("Template span has no literal.");
-            object? value = EvaluateConstant(spanExpression);
-            if (value is null)
-            {
-                return null;
-            }
-
-            builder.Append(TemplateValueToString(value));
-            builder.Append(GetTemplateLiteralText(literal));
-        }
-
-        return builder.ToString();
-    }
-
-    private static object? EvaluateConstant(Node node)
-    {
-        node = AstHelpers.SkipOuterExpressions(
-            node,
-            OuterExpressionKinds.Parentheses);
-        switch (node.Kind)
-        {
-            case Kind.PrefixUnaryExpression:
-            {
-                PrefixUnaryExpression prefix = NodeCasts.AsPrefixUnaryExpression(node);
-                Node operand = prefix.Operand
-                    ?? throw new InvalidOperationException("Prefix unary expression has no operand.");
-                if (EvaluateConstant(operand) is Number number)
-                {
-                    return prefix.Operator switch
-                    {
-                        Kind.PlusToken => number,
-                        Kind.MinusToken => new Number(-number.Value),
-                        Kind.TildeToken => number.BitwiseNOT(),
-                        _ => null,
-                    };
-                }
-
-                return null;
-            }
-            case Kind.BinaryExpression:
-            {
-                BinaryExpression binary = NodeCasts.AsBinaryExpression(node);
-                Node leftNode = binary.Left
-                    ?? throw new InvalidOperationException("Binary expression has no left operand.");
-                Node rightNode = binary.Right
-                    ?? throw new InvalidOperationException("Binary expression has no right operand.");
-                Node operatorToken = binary.OperatorToken
-                    ?? throw new InvalidOperationException("Binary expression has no operator token.");
-                object? leftValue = EvaluateConstant(leftNode);
-                object? rightValue = EvaluateConstant(rightNode);
-                Kind @operator = operatorToken.Kind;
-                if (leftValue is Number leftNumber && rightValue is Number rightNumber)
-                {
-                    Number? numericResult = @operator switch
-                    {
-                        Kind.BarToken => leftNumber.BitwiseOR(rightNumber),
-                        Kind.AmpersandToken => leftNumber.BitwiseAND(rightNumber),
-                        Kind.GreaterThanGreaterThanToken => leftNumber.SignedRightShift(rightNumber),
-                        Kind.GreaterThanGreaterThanGreaterThanToken => leftNumber.UnsignedRightShift(rightNumber),
-                        Kind.LessThanLessThanToken => leftNumber.LeftShift(rightNumber),
-                        Kind.CaretToken => leftNumber.BitwiseXOR(rightNumber),
-                        Kind.AsteriskToken => new Number(leftNumber.Value * rightNumber.Value),
-                        Kind.SlashToken => new Number(leftNumber.Value / rightNumber.Value),
-                        Kind.PlusToken => new Number(leftNumber.Value + rightNumber.Value),
-                        Kind.MinusToken => new Number(leftNumber.Value - rightNumber.Value),
-                        Kind.PercentToken => leftNumber.Remainder(rightNumber),
-                        Kind.AsteriskAsteriskToken => leftNumber.Exponentiate(rightNumber),
-                        _ => null,
-                    };
-                    if (numericResult is not null)
-                    {
-                        return numericResult;
-                    }
-                }
-
-                if ((leftValue is string || leftValue is Number) &&
-                    (rightValue is string || rightValue is Number) &&
-                    @operator == Kind.PlusToken)
-                {
-                    string leftText = leftValue is Number leftNumberValue
-                        ? leftNumberValue.ToString()
-                        : (string)leftValue;
-                    string rightText = rightValue is Number rightNumberValue
-                        ? rightNumberValue.ToString()
-                        : (string)rightValue;
-                    return leftText + rightText;
-                }
-
-                return null;
-            }
-            case Kind.StringLiteral:
-            case Kind.NoSubstitutionTemplateLiteral:
-                return GetLiteralText(node);
-            case Kind.TemplateExpression:
-                return EvaluateTemplateExpression(NodeCasts.AsTemplateExpression(node));
-            case Kind.NumericLiteral:
-                return Number.FromString(GetLiteralText(node));
-            default:
-                return null;
-        }
-    }
-
     /// <summary>Returns whether a node is in an upstream const-assertion context.</summary>
-    internal bool IsConstContext(Node node)
-    {
-        Node? parent = node.Parent;
-        if (parent is null)
-        {
-            return false;
-        }
-
-        if (IsConstAssertion(parent))
-        {
-            return true;
-        }
-
-        if (parent.Kind is Kind.ParenthesizedExpression)
-        {
-            return IsConstContext(parent);
-        }
-
-        if (parent.Kind is Kind.PropertyAssignment or Kind.ShorthandPropertyAssignment or Kind.TemplateSpan)
-        {
-            Node? grandParent = parent.Parent;
-            return grandParent is not null && IsConstContext(grandParent);
-        }
-
-        return false;
-    }
+    internal bool IsConstContext(Node node) => IsLiteralConstContext(node);
 
     internal static bool IsConstAssertion(Node node)
     {

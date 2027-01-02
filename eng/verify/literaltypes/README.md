@@ -22,11 +22,24 @@ Template coverage includes constant numeric/string evaluation, nested templates,
 evaluated template literals, runtime `string` fallback, template literal type creation,
 cross-product union expansion, flat placeholder normalization, const-assertion context,
 element-access template context, and string literals matched by pattern placeholders. The
+entity-backed matrix verifies that `CheckTemplateExpression` uses the shared `Checker.Evaluate`
+path for constant variables, arithmetic combinations, parenthesized initializers, and preserved
+non-evaluation of non-constant substitutions. Additional context fixtures cover parenthesized
+element-access arguments, nested array, spread, property-assignment, and `as const` propagation,
+string-literal contexts, and generated template-literal and union contextual types. The
 context matrix parses real variable declarations with literal/union/string annotations and
 checks direct versus contextual typing, branch and short-circuit propagation, assignment
 context, `as const`, template freshness regularization, and template/string-literal union
 reduction. Contextual freshness is preserved or stripped according to the upstream
 `IsLiteralOfContextualType` rules.
+
+Regular-expression coverage parses real regex literals and checks that `RegularExpressionLiteral`
+dispatch returns the checker's `GlobalRegExpType` by identity across repeated checks without
+re-running grammar diagnostics. The diagnostic matrix compares unknown, duplicate, target-gated,
+and mutually exclusive flags; pattern syntax errors; unicode-property spelling suggestions with
+related information; multiple errors at distinct starts; UTF-8 byte offsets after multibyte
+prefixes; unterminated literals; and suppression when parser diagnostics already exist. Target
+cases cover ES2017/ES2018, ES2021/ES2022, ES2023/ES2024, and pattern modifiers at ES2024/ES2025.
 
 The diagnostic matrix compares checker diagnostics and suggestions by numeric code, UTF-8 byte
 range, category, formatted message, related information, count, and sorted order for strict and
@@ -49,7 +62,7 @@ both strict and loose modes.
 The primitive-check matrix independently compares `MaybeTypeOfKind`,
 `IsTypeAssignableToKind`, `IsTypeAssignableTo`, `GetTypeFacts`, `GetUnaryResultType`,
 `GetNonNullableType`, `GetNonNullableTypeIfNeeded`, `IsNullableType`, literal/comparison base
-mapping, and definitely-falsy/truthy filtering over primitive singletons, literal types,
+mapping, definitely-falsy/truthy filtering, and base-constraint kind queries over primitive singletons, literal types,
 fresh/regular boolean literals, nullable unions, `typeof`'s eight-member union, and other
 primitive unions. It also checks the lazy `IsUnknownLikeUnionComputed` object-flag side effect
 of strict assignability.

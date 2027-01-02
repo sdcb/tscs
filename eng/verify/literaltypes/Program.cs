@@ -13,6 +13,9 @@ using TypeScriptCS.Checker;
 using TypeScriptCS.Core;
 using TypeScriptCS.JsNum;
 using TypeScriptCS.Parser;
+using TypeScriptCS.TsPath;
+using BinderApi = TypeScriptCS.Binder.Binder;
+using TsPathHelpers = TypeScriptCS.TsPath.TsPath;
 using Type = TypeScriptCS.Checker.Type;
 
 namespace LiteralTypesVerifier;
@@ -213,6 +216,68 @@ internal static class Program
         "`w${-\"x\"}` || \"wa\";",
     ];
 
+    private static readonly string[] TemplateContextSourceLines =
+    [
+        "[`arr${1!}`] as const;",
+        "[...[`spread${1!}`]] as const;",
+        "({ key: `prop${1!}` }) as const;",
+        "0[((`nested${1!}`))];",
+        "(((`plain${1!}`)));",
+        "0[(`elem${1!}`)];",
+        "const cs: string = `tag${1!}`;",
+        "const cn: number = `tag${1!}`;",
+        "const cl: \"tag1\" = `tag${1!}`;",
+        "const cast = `tag${1!}` as const;",
+        "`tag${1!}`;",
+        "`union${1!}`;",
+        "`first${1!}`;",
+    ];
+
+    private static readonly string[] RegexSourceLines =
+    [
+        "/a/;",
+        "/a/gi;",
+        "/[a/b]/;",
+        """/[a\/b]+/gi;""",
+        """/\p{Script=Greek}/u;""",
+        """/\p{Script=Greek}/v;""",
+        """/a/dgimsuy;""",
+        """/a/v;""",
+        """/(?<name>a)\k<name>/;""",
+        "/*é😀*/ /a/u;",
+        "/a/;",
+    ];
+
+    private const string TemplateEntitySource =
+        "const k = \"K\";\n" +
+        "const n = 4;\n" +
+        "const paren = (1 + 2);\n" +
+        "`x${k}y${n + 2}z${paren}w`;\n";
+
+    private static readonly RegexDiagnosticCase[] RegexDiagnosticCases =
+    [
+        new("unknown-flag", "/a/z;", ScriptTarget.Latest),
+        new("duplicate-flag", "/a/gg;", ScriptTarget.Latest),
+        new("unicode-and-sets", "/a/uv;", ScriptTarget.Latest),
+        new("flag-d-es2021", "/a/d;", ScriptTarget.ES2021),
+        new("flag-d-es2022", "/a/d;", ScriptTarget.ES2022),
+        new("flag-s-es2017", "/a/s;", ScriptTarget.ES2017),
+        new("flag-s-es2018", "/a/s;", ScriptTarget.ES2018),
+        new("flag-v-es2023", "/a/v;", ScriptTarget.ES2023),
+        new("flag-v-es2024", "/a/v;", ScriptTarget.ES2024),
+        new("pattern-modifier-es2024", "/(?i:a)/;", ScriptTarget.ES2024),
+        new("pattern-modifier-es2025", "/(?i:a)/;", ScriptTarget.ES2025),
+        new("pattern-quantifier", "/a{2,1}/;", ScriptTarget.Latest),
+        new("pattern-class-range", "/[z-a]/u;", ScriptTarget.Latest),
+        new("pattern-unicode-suggestion", """/\p{Script=Greeek}/u;""", ScriptTarget.Latest),
+        new("pattern-and-flag-errors", "/a{2,1}/z;", ScriptTarget.Latest),
+        new("utf8-offset", "/*é😀*/ /a/zz;", ScriptTarget.Latest),
+        new("unterminated", "/abc", ScriptTarget.Latest),
+        new("parse-diagnostic-suppression", "@\n/a/zz;", ScriptTarget.Latest),
+    ];
+
+    private sealed record RegexDiagnosticCase(string Name, string Source, ScriptTarget Target);
+
     private static readonly string[] DiagnosticSourceLines =
     [
         "!2;",
@@ -271,6 +336,8 @@ internal static class Program
     private static string ExpressionSource => string.Join('\n', ExpressionSourceLines) + "\n";
     private static string ContextSource => string.Join('\n', ContextSourceLines) + "\n";
     private static string DiagnosticSource => string.Join('\n', DiagnosticSourceLines) + "\n";
+    private static string TemplateContextSource => string.Join('\n', TemplateContextSourceLines) + "\n";
+    private static string RegexSource => string.Join('\n', RegexSourceLines) + "\n";
 
     private static string BoundarySource
     {
@@ -296,7 +363,8 @@ internal static class Program
 
             Console.WriteLine(
                 $"PASS literal expressions: {expected.Count} differential observations cover " +
-                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), template evaluation and literal types, " +
+                $"{ExpressionSourceLines.Length} parsed expressions (strict/loose), shared template evaluator and " +
+                "contextual propagation, regular-expression grammar diagnostics with target gating and UTF-8 ranges, " +
                 "contextual freshness, binary diagnostics with UTF-8 ranges/messages/related information and TypeOnly suppression, " +
                 "comma/nullish diagnostics, shift-simplification suggestions, " +
                 "signed literals, conditional/typeof/non-null/update/binary " +
@@ -402,6 +470,9 @@ internal static class Program
 
         BuildContextExpected(lines);
         BuildDiagnosticExpected(lines);
+        BuildTemplateContextExpected(lines);
+        BuildTemplateEntityExpected(lines);
+        BuildRegexExpected(lines);
         BuildBoundaryExpected(lines);
         return lines;
     }
@@ -646,6 +717,311 @@ internal static class Program
         }
     }
 
+    private static void BuildTemplateContextExpected(List<string> lines)
+    {
+        SourceFile sourceFile = Parser.ParseSourceFile(default, TemplateContextSource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Template-context matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        var templates = new List<TemplateExpression>();
+        CollectNodes(sourceFile, templates);
+        if (templates.Count != TemplateContextSourceLines.Length)
+        {
+            throw new InvalidDataException(
+                $"Expected {TemplateContextSourceLines.Length} template expressions, parsed {templates.Count}.");
+        }
+
+        (string ModeName, bool Strict)[] modes = [("strict", true), ("loose", false)];
+        foreach ((string modeName, bool strict) in modes)
+        {
+            Checker checker = CreateChecker(strict);
+            for (int index = 0; index < templates.Count; index++)
+            {
+                TemplateExpression template = templates[index];
+                bool isConstContext = checker.IsConstContext(template);
+                bool isLiteralContext = checker.IsTemplateLiteralContext(template);
+                Type type = checker.CheckExpression(template);
+                bool expectedConst = index is 0 or 1 or 2 or 9;
+                bool expectedLiteralContext = index is 3 or 5;
+                if (isConstContext != expectedConst || isLiteralContext != expectedLiteralContext)
+                {
+                    throw new InvalidDataException(
+                        $"Template context fixture {index} produced const={isConstContext}, literal={isLiteralContext}.");
+                }
+
+                if (index is 4 or 6 or 7 or 10 or 11 or 12 &&
+                    (type.Flags() & TypeFlags.String) == 0)
+                {
+                    throw new InvalidDataException(
+                        $"Template context fixture {index} did not fall back to string.");
+                }
+
+                if (index is 0 or 1 or 2 or 3 or 5 or 8 or 9 &&
+                    (type.Flags() & TypeFlags.StringLiteral) == 0)
+                {
+                    throw new InvalidDataException(
+                        $"Template context fixture {index} did not produce a string literal type.");
+                }
+
+                lines.Add($"template.context.{modeName}.{index:D2}.const\t{FormatBool(isConstContext)}");
+                lines.Add($"template.context.{modeName}.{index:D2}.literalContext\t{FormatBool(isLiteralContext)}");
+                lines.Add($"template.context.{modeName}.{index:D2}.type\t{DescribeType(type)}");
+            }
+
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            lines.Add($"template.context.{modeName}.diagnostics.count\t" +
+                      diagnostics.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                lines.Add($"template.context.{modeName}.diagnostics.{index:D2}\t" +
+                          DescribeDiagnostic(diagnostics[index]));
+            }
+
+            lines.Add($"template.context.{modeName}.typeCount\t" +
+                      checker.TypeCount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        Checker contextualChecker = CreateChecker(strict: true);
+        Type tagTemplate = contextualChecker.GetTemplateLiteralType(
+            ["tag", ""],
+            [contextualChecker.NumberType!]);
+        Type tagOrNull = contextualChecker.GetUnionType([tagTemplate, contextualChecker.NullType!]);
+        Type nullOrTag = contextualChecker.GetUnionType([contextualChecker.NullType!, tagTemplate]);
+        (string Name, int TemplateIndex, Type ContextType)[] contextualCases =
+        [
+            ("template", 10, tagTemplate),
+            ("union", 11, tagOrNull),
+            ("reverseUnion", 12, nullOrTag),
+        ];
+        foreach ((string name, int templateIndex, Type contextType) in contextualCases)
+        {
+            Type result = contextualChecker.CheckExpressionWithContextualType(
+                templates[templateIndex],
+                contextType,
+                CheckMode.Normal);
+            lines.Add($"template.contextual.{name}.contextualType\t{DescribeType(contextType)}");
+            lines.Add($"template.contextual.{name}.result\t{DescribeType(result)}");
+        }
+
+        lines.Add($"template.contextual.typeCount\t" +
+                  contextualChecker.TypeCount.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static void BuildTemplateEntityExpected(List<string> lines)
+    {
+        RootedFilePath filePath = TsPathHelpers.RootedFilePathFromNormalized("/oracle/template-entity.ts");
+        var parseOptions = new SourceFileParseOptions
+        {
+            FileName = filePath,
+            PathKey = CaseSensitivity.CaseSensitive.PathKey(filePath.AsPath()),
+        };
+        SourceFile sourceFile = Parser.ParseSourceFile(parseOptions, TemplateEntitySource, ScriptKind.TS);
+        if (sourceFile.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Template-entity matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        BinderApi.BindSourceFile(sourceFile);
+        var templates = new List<TemplateExpression>();
+        CollectNodes(sourceFile, templates);
+        if (templates.Count != 1)
+        {
+            throw new InvalidDataException(
+                $"Expected one entity-backed template expression, parsed {templates.Count}.");
+        }
+
+        Checker checker = CreateChecker(strict: true);
+        checker.Files = [sourceFile];
+        checker.FileIndexMap = new Dictionary<SourceFile, int>(ReferenceEqualityComparer.Instance)
+        {
+            [sourceFile] = 0,
+        };
+        checker.LanguageVersion = ScriptTarget.ESNext;
+        checker.ModuleKind = ModuleKind.ESNext;
+        checker.CompilerOptions = new CompilerOptions();
+        foreach ((_, Symbol? symbol) in sourceFile.Locals?.All() ?? [])
+        {
+            if (symbol is not null)
+            {
+                checker.MergeGlobalSymbol(symbol);
+            }
+        }
+
+        foreach (string name in new[] { "Infinity", "NaN" })
+        {
+            checker.Globals.Set(name, checker.NewSymbol(SymbolFlags.BlockScopedVariable, name));
+        }
+
+        TemplateExpression template = templates[0];
+        Type type = checker.CheckExpression(template);
+        if ((type.Flags() & TypeFlags.StringLiteral) == 0 ||
+            Checker.GetStringLiteralValue(type) != "xKy6z3w")
+        {
+            throw new InvalidDataException(
+                $"Entity-backed template did not evaluate through shared Checker.Evaluate: {DescribeType(type)}.");
+        }
+
+        lines.Add($"template.entity.type\t{DescribeType(type)}");
+        Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+        lines.Add($"template.entity.diagnostics.count\t{diagnostics.Length.ToString(CultureInfo.InvariantCulture)}");
+        for (int index = 0; index < diagnostics.Length; index++)
+        {
+            lines.Add($"template.entity.diagnostics.{index:D2}\t{DescribeDiagnostic(diagnostics[index])}");
+        }
+    }
+
+    private static void BuildRegexExpected(List<string> lines)
+    {
+        SourceFile validSource = Parser.ParseSourceFile(default, RegexSource, ScriptKind.TS);
+        if (validSource.Diagnostics() is { Length: > 0 } parseDiagnostics)
+        {
+            throw new InvalidDataException(
+                $"Regex matrix produced {parseDiagnostics.Length} unexpected parser diagnostic(s).");
+        }
+
+        var literals = new List<RegularExpressionLiteral>();
+        CollectNodes(validSource, literals);
+        if (literals.Count != RegexSourceLines.Length)
+        {
+            throw new InvalidDataException(
+                $"Expected {RegexSourceLines.Length} regular-expression literals, parsed {literals.Count}.");
+        }
+
+        (string ModeName, bool Strict)[] modes = [("strict", true), ("loose", false)];
+        foreach ((string modeName, bool strict) in modes)
+        {
+            Checker checker = CreateChecker(strict);
+            checker.GlobalRegExpType = checker.BooleanType!;
+            for (int index = 0; index < literals.Count; index++)
+            {
+                RegularExpressionLiteral literal = literals[index];
+                Type first = checker.CheckExpression(literal);
+                Type second = checker.CheckExpression(literal);
+                lines.Add($"regex.valid.{modeName}.{index:D2}.first\t{DescribeType(first)}");
+                lines.Add($"regex.valid.{modeName}.{index:D2}.firstIdentity\t" +
+                          FormatBool(ReferenceEquals(first, checker.GlobalRegExpType)));
+                lines.Add($"regex.valid.{modeName}.{index:D2}.second\t{DescribeType(second)}");
+                lines.Add($"regex.valid.{modeName}.{index:D2}.secondIdentity\t" +
+                          FormatBool(ReferenceEquals(second, checker.GlobalRegExpType)));
+            }
+
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            lines.Add($"regex.valid.{modeName}.diagnostics.count\t" +
+                      diagnostics.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                lines.Add($"regex.valid.{modeName}.diagnostics.{index:D2}\t" +
+                          DescribeDiagnostic(diagnostics[index]));
+            }
+
+            lines.Add($"regex.valid.{modeName}.typeCount\t" +
+                      checker.TypeCount.ToString(CultureInfo.InvariantCulture));
+        }
+
+        foreach (RegexDiagnosticCase item in RegexDiagnosticCases)
+        {
+            SourceFile sourceFile = Parser.ParseSourceFile(default, item.Source, ScriptKind.TS);
+            var caseLiterals = new List<RegularExpressionLiteral>();
+            CollectNodes(sourceFile, caseLiterals);
+            if (caseLiterals.Count == 0)
+            {
+                throw new InvalidDataException(
+                    $"Regex diagnostic case '{item.Name}' contained no regular-expression literal.");
+            }
+
+            string prefix = "regex.case." + item.Name;
+            Checker checker = CreateChecker(strict: true);
+            checker.LanguageVersion = item.Target;
+            checker.GlobalRegExpType = checker.BooleanType!;
+            for (int index = 0; index < caseLiterals.Count; index++)
+            {
+                RegularExpressionLiteral literal = caseLiterals[index];
+                Type first = checker.CheckExpression(literal);
+                Type second = checker.CheckExpression(literal);
+                lines.Add($"{prefix}.literal.{index:D2}.first\t{DescribeType(first)}");
+                lines.Add($"{prefix}.literal.{index:D2}.firstIdentity\t" +
+                          FormatBool(ReferenceEquals(first, checker.GlobalRegExpType)));
+                lines.Add($"{prefix}.literal.{index:D2}.secondIdentity\t" +
+                          FormatBool(ReferenceEquals(second, checker.GlobalRegExpType)));
+            }
+
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
+            int parseCount = sourceFile.Diagnostics()?.Length ?? 0;
+            bool expectParseDiagnostics = item.Name is "unterminated" or "parse-diagnostic-suppression";
+            bool expectGrammarDiagnostics = !expectParseDiagnostics &&
+                item.Name is not ("flag-d-es2022" or "flag-s-es2018" or "flag-v-es2024" or "pattern-modifier-es2025");
+            if (expectParseDiagnostics != (parseCount > 0))
+            {
+                throw new InvalidDataException(
+                    $"Regex diagnostic case '{item.Name}' produced {parseCount} parse diagnostic(s).");
+            }
+
+            if (expectParseDiagnostics)
+            {
+                if (diagnostics.Length != 0)
+                {
+                    throw new InvalidDataException(
+                        $"Regex diagnostic case '{item.Name}' reported checker diagnostics despite parse diagnostics.");
+                }
+            }
+            else if (expectGrammarDiagnostics != (diagnostics.Length > 0))
+            {
+                throw new InvalidDataException(
+                    $"Regex diagnostic case '{item.Name}' produced {diagnostics.Length} checker diagnostic(s).");
+            }
+
+            if (item.Name == "pattern-unicode-suggestion" &&
+                !diagnostics.Any(diagnostic => diagnostic.RelatedInformation() is { Length: > 0 }))
+            {
+                throw new InvalidDataException("Regex unicode-property case did not attach its spelling suggestion.");
+            }
+
+            if (item.Name == "utf8-offset" &&
+                !diagnostics.Any(diagnostic =>
+                    diagnostic.Code() == 1499 && diagnostic.Pos() == 14 && diagnostic.End() == 15))
+            {
+                throw new InvalidDataException("Regex UTF-8 diagnostic offset did not match byte position 14.");
+            }
+
+            if (item.Name == "pattern-and-flag-errors" && diagnostics.Length < 2)
+            {
+                throw new InvalidDataException(
+                    $"Regex multi-error case produced only {diagnostics.Length} diagnostic(s).");
+            }
+
+            lines.Add($"{prefix}.parseCount\t" +
+                      parseCount.ToString(CultureInfo.InvariantCulture));
+            lines.Add($"{prefix}.diagnostics.count\t" +
+                      diagnostics.Length.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < diagnostics.Length; index++)
+            {
+                lines.Add($"{prefix}.diagnostics.{index:D2}\t{DescribeDiagnostic(diagnostics[index])}");
+            }
+
+            lines.Add($"{prefix}.typeCount\t" +
+                      checker.TypeCount.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static void CollectNodes<T>(Node node, List<T> result)
+        where T : Node
+    {
+        if (node is T match)
+        {
+            result.Add(match);
+        }
+
+        node.ForEachChild(child =>
+        {
+            CollectNodes(child, result);
+            return false;
+        });
+    }
+
     private static string DescribeDiagnostic(Diagnostic diagnostic)
     {
         Diagnostic[]? related = diagnostic.RelatedInformation();
@@ -833,6 +1209,23 @@ internal static class Program
         }
 
         lines.Add($"primitive.{modeName}.typeCount\t{checker.TypeCount.ToString(CultureInfo.InvariantCulture)}");
+
+        Type symbolConstraint = checker.NewTypeParameter(null);
+        symbolConstraint.AsTypeParameter().Constraint = checker.ESSymbolType!;
+        Type stringConstraint = checker.NewTypeParameter(null);
+        stringConstraint.AsTypeParameter().Constraint = checker.StringType!;
+        lines.Add($"primitive.{modeName}.constraint.symbol.esSymbolLike\t" +
+                  FormatBool(checker.MaybeTypeOfKindConsideringBaseConstraint(
+                      symbolConstraint, TypeFlags.ESSymbolLike)));
+        lines.Add($"primitive.{modeName}.constraint.symbol.stringLike\t" +
+                  FormatBool(checker.MaybeTypeOfKindConsideringBaseConstraint(
+                      symbolConstraint, TypeFlags.StringLike)));
+        lines.Add($"primitive.{modeName}.constraint.string.esSymbolLike\t" +
+                  FormatBool(checker.MaybeTypeOfKindConsideringBaseConstraint(
+                      stringConstraint, TypeFlags.ESSymbolLike)));
+        lines.Add($"primitive.{modeName}.constraint.string.stringLike\t" +
+                  FormatBool(checker.MaybeTypeOfKindConsideringBaseConstraint(
+                      stringConstraint, TypeFlags.StringLike)));
     }
 
     private static (string Name, Type Type)[] BuildPrimitiveScene(Checker checker)
@@ -1003,6 +1396,17 @@ internal static class Program
                     source = ExpressionSource,
                     contextSource = ContextSource,
                     diagnosticSource = DiagnosticSource,
+                    templateContextSource = TemplateContextSource,
+                    templateEntitySource = TemplateEntitySource,
+                    regexSource = RegexSource,
+                    regexDiagnosticCases = Array.ConvertAll(
+                        RegexDiagnosticCases,
+                        item => new
+                        {
+                            name = item.Name,
+                            source = item.Source,
+                            target = (int)item.Target,
+                        }),
                     boundarySource = BoundarySource,
                 }));
             return output.Replace("\r\n", "\n", StringComparison.Ordinal)
@@ -1035,10 +1439,14 @@ internal static class Program
         )
 
         type request struct {
-            Source           string `json:"source"`
-            ContextSource    string `json:"contextSource"`
-            DiagnosticSource string `json:"diagnosticSource"`
-            BoundarySource   string `json:"boundarySource"`
+            Source                 string                       `json:"source"`
+            ContextSource          string                       `json:"contextSource"`
+            DiagnosticSource       string                       `json:"diagnosticSource"`
+            TemplateContextSource  string                       `json:"templateContextSource"`
+            TemplateEntitySource   string                       `json:"templateEntitySource"`
+            RegexSource            string                       `json:"regexSource"`
+            RegexDiagnosticCases   []checker.RegexDiagnosticCase `json:"regexDiagnosticCases"`
+            BoundarySource         string                       `json:"boundarySource"`
         }
 
         func main() {
@@ -1047,7 +1455,16 @@ internal static class Program
                 fmt.Fprintln(os.Stderr, "decode request:", err)
                 os.Exit(2)
             }
-            lines, err := checker.RunLiteralTypesOracle(input.Source, input.ContextSource, input.DiagnosticSource, input.BoundarySource)
+            lines, err := checker.RunLiteralTypesOracle(
+                input.Source,
+                input.ContextSource,
+                input.DiagnosticSource,
+                input.TemplateContextSource,
+                input.TemplateEntitySource,
+                input.RegexSource,
+                input.RegexDiagnosticCases,
+                input.BoundarySource,
+            )
             if err != nil {
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(2)

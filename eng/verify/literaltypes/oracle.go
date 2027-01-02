@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/binder"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/evaluator"
 	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
@@ -25,6 +26,21 @@ func literalBool(value bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// RegexDiagnosticCase describes one isolated regular-expression scanner case.
+type RegexDiagnosticCase struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Target int    `json:"target"`
+}
+
+type literalOracleProgram struct {
+	Program
+}
+
+func (p *literalOracleProgram) Options() *core.CompilerOptions {
+	return &core.CompilerOptions{}
 }
 
 func initializeLiteralOracle(c *Checker) {
@@ -222,9 +238,18 @@ func literalScene(c *Checker) []literalSceneEntry {
 	}
 }
 
-// RunLiteralTypesOracle evaluates expression and primitive-check observations against the
-// locked upstream parser and checker. The source contains one expression statement per line.
-func RunLiteralTypesOracle(source, contextSource, diagnosticSource, boundarySource string) ([]string, error) {
+// RunLiteralTypesOracle evaluates expression, template, regular-expression, and
+// primitive-check observations against the locked upstream parser and checker.
+func RunLiteralTypesOracle(
+	source,
+	contextSource,
+	diagnosticSource,
+	templateContextSource,
+	templateEntitySource,
+	regexSource string,
+	regexDiagnosticCases []RegexDiagnosticCase,
+	boundarySource string,
+) ([]string, error) {
 	logicalFileName := "/oracle/literals.ts"
 	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
 	parseOptions := ast.SourceFileParseOptions{
@@ -315,6 +340,14 @@ func RunLiteralTypesOracle(source, contextSource, diagnosticSource, boundarySour
 			emit("primitive."+mode.name+".nonnullableifneeded."+entry.name, literalDescribeType(checker.getNonNullableTypeIfNeeded(entry.type_)))
 		}
 		emit("primitive."+mode.name+".typeCount", checker.TypeCount)
+		symbolConstraint := checker.newTypeParameter(nil)
+		symbolConstraint.AsTypeParameter().constraint = checker.esSymbolType
+		stringConstraint := checker.newTypeParameter(nil)
+		stringConstraint.AsTypeParameter().constraint = checker.stringType
+		emit("primitive."+mode.name+".constraint.symbol.esSymbolLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(symbolConstraint, TypeFlagsESSymbolLike)))
+		emit("primitive."+mode.name+".constraint.symbol.stringLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(symbolConstraint, TypeFlagsStringLike)))
+		emit("primitive."+mode.name+".constraint.string.esSymbolLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(stringConstraint, TypeFlagsESSymbolLike)))
+		emit("primitive."+mode.name+".constraint.string.stringLike", literalBool(checker.maybeTypeOfKindConsideringBaseConstraint(stringConstraint, TypeFlagsStringLike)))
 	}
 
 	contextLines, err := runLiteralContextOracle(contextSource)
@@ -329,6 +362,21 @@ func RunLiteralTypesOracle(source, contextSource, diagnosticSource, boundarySour
 		}
 		lines = append(lines, diagnosticLines...)
 	}
+	templateContextLines, err := runLiteralTemplateContextOracle(templateContextSource)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, templateContextLines...)
+	templateEntityLines, err := runLiteralTemplateEntityOracle(templateEntitySource)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, templateEntityLines...)
+	regexLines, err := runLiteralRegexOracle(regexSource, regexDiagnosticCases)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, regexLines...)
 	for _, mode := range modes {
 		boundaryLines, err := runLiteralBoundaryOracle(boundarySource, mode.strict)
 		if err != nil {
@@ -543,6 +591,224 @@ func literalDescribeDiagnostic(diagnostic *ast.Diagnostic) string {
 		))
 	}
 	return builder.String()
+}
+
+func collectTemplateExpressions(node *ast.Node, result *[]*ast.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == ast.KindTemplateExpression {
+		*result = append(*result, node)
+	}
+	node.ForEachChild(func(child *ast.Node) bool {
+		collectTemplateExpressions(child, result)
+		return false
+	})
+}
+
+func collectRegularExpressionLiterals(node *ast.Node, result *[]*ast.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == ast.KindRegularExpressionLiteral {
+		*result = append(*result, node)
+	}
+	node.ForEachChild(func(child *ast.Node) bool {
+		collectRegularExpressionLiterals(child, result)
+		return false
+	})
+}
+
+func runLiteralTemplateContextOracle(source string) ([]string, error) {
+	logicalFileName := "/oracle/template-context.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("template-context oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	templates := make([]*ast.Node, 0, 16)
+	collectTemplateExpressions(sourceFile.AsNode(), &templates)
+	if len(templates) != 13 {
+		return nil, fmt.Errorf("template-context oracle expected 13 templates, got %d", len(templates))
+	}
+
+	lines := make([]string, 0, 128)
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+	modes := []struct {
+		name   string
+		strict bool
+	}{
+		{"strict", true},
+		{"loose", false},
+	}
+	for _, mode := range modes {
+		checker := &Checker{strictNullChecks: mode.strict, exactOptionalPropertyTypes: false}
+		initializeLiteralOracle(checker)
+		for index, template := range templates {
+			emit(fmt.Sprintf("template.context.%s.%02d.const", mode.name, index), literalBool(checker.isConstContext(template)))
+			emit(fmt.Sprintf("template.context.%s.%02d.literalContext", mode.name, index), literalBool(checker.isTemplateLiteralContext(template)))
+			emit(fmt.Sprintf("template.context.%s.%02d.type", mode.name, index), literalDescribeType(checker.checkExpression(template)))
+		}
+		diagnosticsPrefix := "template.context." + mode.name + ".diagnostics"
+		lines = appendLiteralDiagnosticLines(lines, diagnosticsPrefix, checker.diagnostics.GetDiagnostics())
+		emit("template.context."+mode.name+".typeCount", checker.TypeCount)
+	}
+	contextualChecker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(contextualChecker)
+	tagTemplate := contextualChecker.getTemplateLiteralType([]string{"tag", ""}, []*Type{contextualChecker.numberType})
+	tagOrNull := contextualChecker.getUnionType([]*Type{tagTemplate, contextualChecker.nullType})
+	nullOrTag := contextualChecker.getUnionType([]*Type{contextualChecker.nullType, tagTemplate})
+	contextualCases := []struct {
+		name          string
+		templateIndex int
+		contextType   *Type
+	}{
+		{"template", 10, tagTemplate},
+		{"union", 11, tagOrNull},
+		{"reverseUnion", 12, nullOrTag},
+	}
+	for _, item := range contextualCases {
+		result := contextualChecker.checkExpressionWithContextualType(templates[item.templateIndex], item.contextType, nil, CheckModeNormal)
+		emit("template.contextual."+item.name+".contextualType", literalDescribeType(item.contextType))
+		emit("template.contextual."+item.name+".result", literalDescribeType(result))
+	}
+	emit("template.contextual.typeCount", contextualChecker.TypeCount)
+	return lines, nil
+}
+
+func runLiteralTemplateEntityOracle(source string) ([]string, error) {
+	logicalFileName := "/oracle/template-entity.ts"
+	fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+	parseOptions := ast.SourceFileParseOptions{
+		FileName: fileName,
+		PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+	}
+	sourceFile := parser.ParseSourceFile(parseOptions, source, core.ScriptKindTS)
+	if diagnostics := sourceFile.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("template-entity oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	binder.BindSourceFile(sourceFile)
+	templates := make([]*ast.Node, 0, 1)
+	collectTemplateExpressions(sourceFile.AsNode(), &templates)
+	if len(templates) != 1 {
+		return nil, fmt.Errorf("template-entity oracle expected one template, got %d", len(templates))
+	}
+
+	checker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+	initializeLiteralOracle(checker)
+	files := []*ast.SourceFile{sourceFile}
+	checker.files = files
+	checker.fileIndexMap = createFileIndexMap(files)
+	checker.languageVersion = core.ScriptTargetESNext
+	checker.moduleKind = core.ModuleKindESNext
+	checker.compilerOptions = &core.CompilerOptions{}
+	checker.program = &literalOracleProgram{}
+	checker.globals = ast.NewSymbolTable()
+	for symbol := range sourceFile.Locals.Values() {
+		checker.mergeGlobalSymbol(symbol)
+	}
+	for _, name := range []string{"Infinity", "NaN"} {
+		checker.globals.Set(name, checker.newSymbol(ast.SymbolFlagsBlockScopedVariable, name))
+	}
+	checker.resolveName = checker.createNameResolver().Resolve
+	checker.resolveNameForSymbolSuggestion = checker.createNameResolverForSuggestion().Resolve
+
+	typ := checker.checkExpression(templates[0])
+	if typ.flags&TypeFlagsStringLiteral == 0 || getStringLiteralValue(typ) != "xKy6z3w" {
+		return nil, fmt.Errorf("entity-backed template did not evaluate through shared checker evaluator: %s", literalDescribeType(typ))
+	}
+	lines := make([]string, 0, 8)
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+	emit("template.entity.type", literalDescribeType(typ))
+	lines = appendLiteralDiagnosticLines(lines, "template.entity.diagnostics", checker.diagnostics.GetDiagnostics())
+	return lines, nil
+}
+
+func runLiteralRegexOracle(source string, cases []RegexDiagnosticCase) ([]string, error) {
+	parse := func(name, text string) *ast.SourceFile {
+		logicalFileName := "/oracle/" + name + ".ts"
+		fileName := tspath.RootedFilePathFromNormalized(logicalFileName)
+		parseOptions := ast.SourceFileParseOptions{
+			FileName: fileName,
+			PathKey:  tspath.CaseSensitive.PathKey(fileName.AsPath()),
+		}
+		return parser.ParseSourceFile(parseOptions, text, core.ScriptKindTS)
+	}
+
+	validSource := parse("regex-valid", source)
+	if diagnostics := validSource.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("regex oracle source has %d parse diagnostic(s)", len(diagnostics))
+	}
+	literals := make([]*ast.Node, 0, 16)
+	collectRegularExpressionLiterals(validSource.AsNode(), &literals)
+	if len(literals) != 11 {
+		return nil, fmt.Errorf("regex oracle expected 11 literals, got %d", len(literals))
+	}
+
+	lines := make([]string, 0, 1024)
+	emit := func(key string, value any) {
+		lines = append(lines, fmt.Sprintf("%s\t%v", key, value))
+	}
+	modes := []struct {
+		name   string
+		strict bool
+	}{
+		{"strict", true},
+		{"loose", false},
+	}
+	for _, mode := range modes {
+		checker := &Checker{strictNullChecks: mode.strict, exactOptionalPropertyTypes: false}
+		initializeLiteralOracle(checker)
+		checker.globalRegExpType = checker.booleanType
+		for index, literal := range literals {
+			first := checker.checkExpression(literal)
+			second := checker.checkExpression(literal)
+			emit(fmt.Sprintf("regex.valid.%s.%02d.first", mode.name, index), literalDescribeType(first))
+			emit(fmt.Sprintf("regex.valid.%s.%02d.firstIdentity", mode.name, index), literalBool(first == checker.globalRegExpType))
+			emit(fmt.Sprintf("regex.valid.%s.%02d.second", mode.name, index), literalDescribeType(second))
+			emit(fmt.Sprintf("regex.valid.%s.%02d.secondIdentity", mode.name, index), literalBool(second == checker.globalRegExpType))
+		}
+		lines = appendLiteralDiagnosticLines(
+			lines,
+			"regex.valid."+mode.name+".diagnostics",
+			checker.diagnostics.GetDiagnostics(),
+		)
+		emit("regex.valid."+mode.name+".typeCount", checker.TypeCount)
+	}
+
+	for _, item := range cases {
+		sourceFile := parse("regex-case-"+item.Name, item.Source)
+		caseLiterals := make([]*ast.Node, 0, 2)
+		collectRegularExpressionLiterals(sourceFile.AsNode(), &caseLiterals)
+		if len(caseLiterals) == 0 {
+			return nil, fmt.Errorf("regex diagnostic case %q contained no regular-expression literal", item.Name)
+		}
+
+		prefix := "regex.case." + item.Name
+		checker := &Checker{strictNullChecks: true, exactOptionalPropertyTypes: false}
+		initializeLiteralOracle(checker)
+		checker.languageVersion = core.ScriptTarget(item.Target)
+		checker.globalRegExpType = checker.booleanType
+		for index, literal := range caseLiterals {
+			first := checker.checkExpression(literal)
+			second := checker.checkExpression(literal)
+			emit(fmt.Sprintf("%s.literal.%02d.first", prefix, index), literalDescribeType(first))
+			emit(fmt.Sprintf("%s.literal.%02d.firstIdentity", prefix, index), literalBool(first == checker.globalRegExpType))
+			emit(fmt.Sprintf("%s.literal.%02d.secondIdentity", prefix, index), literalBool(second == checker.globalRegExpType))
+		}
+		emit(prefix+".parseCount", len(sourceFile.Diagnostics()))
+		lines = appendLiteralDiagnosticLines(lines, prefix+".diagnostics", checker.diagnostics.GetDiagnostics())
+		emit(prefix+".typeCount", checker.TypeCount)
+	}
+	return lines, nil
 }
 
 func runLiteralBoundaryOracle(source string, strict bool) ([]string, error) {

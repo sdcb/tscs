@@ -14,8 +14,9 @@
 // ElementAccessExpression through the shared Checker/PropertyAccess entries with
 // the same worker order, check mode, and write-only flag as Go. Also dispatches
 // NewExpression through Checker/NewExpressions with the same worker order and
-// check mode as Go, and delegates AsExpression, TypeAssertionExpression, and
-// SatisfiesExpression to Checker/Assertions with Go's worker order.
+// check mode as Go, dispatches RegularExpressionLiteral after TemplateExpression
+// to the regexp literal slice, and delegates AsExpression, TypeAssertionExpression,
+// and SatisfiesExpression to Checker/Assertions with Go's worker order.
 // Tracing, generic-call instantiation, and diagnostics outside the expression and
 // assertion slices remain in their owning slices and fail explicitly when reached.
 
@@ -193,6 +194,8 @@ internal partial class Checker
                 return CheckFunctionExpressionOrObjectLiteralMethod(node, checkMode);
             case Kind.TemplateExpression:
                 return CheckTemplateExpression(node);
+            case Kind.RegularExpressionLiteral:
+                return CheckRegularExpressionLiteral(node);
             case Kind.ArrayLiteralExpression:
                 return CheckArrayLiteral(node, checkMode);
             case Kind.ObjectLiteralExpression:

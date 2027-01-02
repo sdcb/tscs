@@ -37,10 +37,7 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>
-    /// Checks a type kind after considering its base constraint. Base-constraint resolution for
-    /// instantiable types belongs to the constraint slice and is rejected here.
-    /// </summary>
+    /// <summary>Checks a type kind, then its base constraint when the type is instantiable or composite.</summary>
     internal bool MaybeTypeOfKindConsideringBaseConstraint(Type type, TypeFlags kind)
     {
         if (MaybeTypeOfKind(type, kind))
@@ -48,35 +45,8 @@ internal partial class Checker
             return true;
         }
 
-        if (HasConstraintDependentType(type))
-        {
-            throw new NotSupportedException(
-                "Base-constraint kind checks require the checker constraint slice.");
-        }
-
-        return false;
-    }
-
-    private static bool HasConstraintDependentType(Type type)
-    {
-        if ((type.Flags() & (TypeFlags.Intersection | TypeFlags.Instantiable)) != 0)
-        {
-            return true;
-        }
-
-        if ((type.Flags() & TypeFlags.Union) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            for (int index = 0; index < types.Length; index++)
-            {
-                if (HasConstraintDependentType(types[index]))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        Type baseConstraint = GetBaseConstraintOrType(type);
+        return MaybeTypeOfKind(baseConstraint, kind);
     }
 
     /// <summary>Returns whether every source union constituent is assignable to the given kind.</summary>
