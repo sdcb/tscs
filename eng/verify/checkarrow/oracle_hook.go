@@ -5,7 +5,8 @@
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: offline oracle hook compiled only into a temporary
 // overlay of the pinned upstream checker package; it invokes the real Go
-// function-expression implementation on real ParseSourceFile inputs.
+// function-expression implementation on real ParseSourceFile inputs, including
+// generic type-parameter, diagnostic, and realistic corpus fixtures.
 
 package checker
 
@@ -74,6 +75,36 @@ var checkArrowOracleFixtures = []checkArrowOracleFixture{
 	{"worker.callback.contextual", "let expected: (x: number) => string; const callback = x => \"ok\";", "mainlineContextual", false, false, false, false},
 	{"worker.callback.function", "let expected: (x: number) => string; const callback = function (x) { return \"ok\"; };", "mainlineContextual", false, false, false, false},
 	{"worker.callback.return.mismatch", "let expected: (x: number) => string; const callback = (x: number) => 1;", "mainlineContextual", false, false, false, false},
+	{"generic.arrow.annotated", "const identity = <T>(x: T): T => x;", "mainline", false, false, false, false},
+	{"generic.arrow.inferred", "const identity = <T>(x: T) => x;", "check", true, true, false, false},
+	{"generic.function.annotated", "const identity = function <T>(x: T): T { return x; };", "mainline", false, false, false, false},
+	{"generic.function.inferred", "const identity = function <T>(x: T) { return x; };", "check", true, true, false, false},
+	{"generic.arrow.multiple", "const choose = <T, U>(first: T, second: U): T => first;", "mainline", false, false, false, false},
+	{"generic.arrow.constraint", "const label = <T extends string>(value: T): T => value;", "mainline", false, false, false, false},
+	{"generic.arrow.default", "const fallback = <T extends string = \"ok\">(value: T): T => value;", "mainline", false, false, false, false},
+	{"generic.function.constraint.default", "const select = function <T extends number = 1>(value: T): T { return value; };", "mainline", false, false, false, false},
+	{"generic.arrow.default.previous", "const first = <T, U = T>(value: T, fallback: U): T => value;", "mainline", false, false, false, false},
+	{"generic.arrow.constraint.previous", "const first = <T, U extends T>(value: T, fallback: U): T => value;", "mainline", false, false, false, false},
+	{"generic.contextual.arrow", "let identity: <T>(x: T) => T = x => x;", "mainlineContextual", false, false, false, false},
+	{"generic.contextual.function", "let identity: <T>(x: T) => T = function (x) { return x; };", "mainlineContextual", false, false, false, false},
+	{"generic.contextual.arrow.explicit", "let identity: <T>(x: T) => T = <T>(x: T): T => x;", "mainlineContextual", false, false, false, false},
+	{"generic.contextual.union", "let identity: (<T>(x: T) => T) | (<T>(x: T) => T) = x => x;", "mainlineContextual", false, false, false, false},
+	{"generic.union.constraint.mismatch", "let f: (<T extends string>(x: T) => T) | (<T extends number>(x: T) => T) = (x: any) => x;", "check", true, true, false, false},
+	{"generic.higher.order.arrow", "const memoize = <T>(transform: (value: T) => T): ((value: T) => T) => value => transform(value);", "mainline", false, false, false, false},
+	{"generic.real.comparator", "const compare = function <T extends string>(left: T, right: T): number { return left.length - right.length; };", "mainline", false, false, false, false},
+	{"generic.error.constraint.default", "const f = <T extends number = string>(x: T): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.error.required.after.optional", "const f = <T = string, U>(x: T, y: U): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.error.duplicate", "const f = <T, T>(x: T): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.error.default.forward", "const f = <T = U, U = string>(x: T, y: U): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.error.reserved.name", "const f = <string>(x: string): string => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.error.circular.constraint", "const f = <T extends T>(x: T): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.default.self", "const f = <T = T>(x: T): T => x;", "mainlineDiagnostics", false, false, false, false},
+	{"generic.real.corpus", `// 泛型工具函数 (generic helper corpus).
+const identity = <T>(value: T): T => value;
+const compose = <A, B, C>(ab: (a: A) => B, bc: (b: B) => C): ((a: A) => C) => a => bc(ab(a));
+const memoize = <T>(transform: (value: T) => T): ((value: T) => T) => value => transform(value);
+const compare = function <T extends string>(left: T, right: T): number { return left.length - right.length; };
+const choose = <T extends string = "ok">(value: T): T => value;`, "mainlineCorpus", false, false, false, false},
 }
 
 func initializeCheckArrowPrimitiveOracle(c *Checker) {
@@ -137,6 +168,9 @@ func initializeCheckArrowPrimitiveOracle(c *Checker) {
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
 	c.emptyObjectType = c.newAnonymousType(nil, nil, nil, nil, nil)
 	c.emptyTypeLiteralType = c.newAnonymousType(c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType), nil, nil, nil, nil)
+	c.noConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.circularConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
+	c.resolvingDefaultType = c.newAnonymousType(nil, nil, nil, nil, nil)
 	c.globalObjectType = c.emptyObjectType
 	c.globalFunctionType = c.emptyObjectType
 	c.globalCallableFunctionType = c.emptyObjectType
@@ -173,6 +207,13 @@ func newCheckArrowOracleChecker() *Checker {
 	c.resolveName = c.createNameResolver().Resolve
 	c.compareSymbols = c.compareSymbolsWorker
 	c.compareSymbolChains = c.compareSymbolChainsWorker
+	c.isPrimitiveOrObjectOrEmptyType = func(t *Type) bool {
+		return t.flags&(TypeFlagsPrimitive|TypeFlagsNonPrimitive) != 0 || c.IsEmptyAnonymousObjectType(t)
+	}
+	c.couldContainTypeVariables = c.couldContainTypeVariablesWorker
+	c.isStringIndexSignatureOnlyType = c.isStringIndexSignatureOnlyTypeWorker
+	c.markNodeAssignments = c.markNodeAssignmentsWorker
+	c.compareTypesAssignable = c.compareTypesAssignableWorker
 	return c
 }
 
@@ -223,16 +264,38 @@ func checkArrowSignatureSummary(c *Checker, sig *Signature) string {
 		compositeSummary = fmt.Sprintf("%s%d", kind, len(composite.signatures))
 	}
 	return fmt.Sprintf(
-		"flags=%d;pc=%d;min=%d;rest=%t;tp=%d;comp=%s;params=[%s];return=%s",
+		"flags=%d;pc=%d;min=%d;rest=%t;tp=%d%s;comp=%s;params=[%s];return=%s",
 		uint32(sig.Flags()),
 		parameterCount,
 		c.getMinArgumentCount(sig),
 		c.hasEffectiveRestParameter(sig),
 		len(sig.TypeParameters()),
+		checkArrowTypeParametersSummary(c, sig),
 		compositeSummary,
 		strings.Join(parameters, "|"),
 		checkArrowTypeSummary(c, c.getReturnTypeOfSignature(sig), 0),
 	)
+}
+
+func checkArrowTypeParametersSummary(c *Checker, sig *Signature) string {
+	typeParameters := sig.TypeParameters()
+	if len(typeParameters) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(typeParameters))
+	for _, typeParameter := range typeParameters {
+		name := ""
+		if typeParameter.Symbol() != nil {
+			name = typeParameter.Symbol().Name()
+		}
+		parts = append(parts, fmt.Sprintf(
+			"%s;c=%s;d=%s",
+			normalizeCheckArrowSymbolName(name),
+			checkArrowTypeSummary(c, c.getConstraintOfTypeParameter(typeParameter), 0),
+			checkArrowTypeSummary(c, c.getDefaultFromTypeParameter(typeParameter), 0),
+		))
+	}
+	return ";tps=[" + strings.Join(parts, "|") + "]"
 }
 
 func checkArrowTypeSummary(c *Checker, t *Type, depth int) string {
@@ -335,6 +398,24 @@ func RunTSCSCheckArrowOracle() []string {
 			}
 			emit("diagnostics.codes", strings.Join(parts, ","))
 		}
+		if fixture.mode == "mainlineCorpus" {
+			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction, ast.KindFunctionExpression)
+			index := 0
+			for _, candidate := range matches {
+				if len(candidate.TypeParameters()) == 0 {
+					continue
+				}
+				prefix := fmt.Sprintf("corpus[%d]", index)
+				emit(prefix+".pos", candidate.Pos())
+				emit(prefix+".end", candidate.End())
+				result := c.checkExpression(candidate)
+				emit(prefix+".type", checkArrowTypeSummary(c, result, 0))
+				emit(prefix+".signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
+				index++
+			}
+			emitDiagnostics()
+			continue
+		}
 		var node *ast.Node
 		switch fixture.mode {
 		case "explicit":
@@ -364,12 +445,15 @@ func RunTSCSCheckArrowOracle() []string {
 			emit("result.type", checkArrowTypeSummary(c, result, 0))
 			emit("result.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
 			continue
-		case "mainline":
+		case "mainline", "mainlineDiagnostics":
 			result := c.checkExpression(node)
 			emit("result.type", checkArrowTypeSummary(c, result, 0))
 			emit("result.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
 			if fixture.runDeferred {
 				c.checkFunctionExpressionOrObjectLiteralMethodDeferred(node)
+				emitDiagnostics()
+			}
+			if fixture.mode == "mainlineDiagnostics" {
 				emitDiagnostics()
 			}
 			continue

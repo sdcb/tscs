@@ -7,7 +7,7 @@
 # Checker/FunctionExpressions
 
 This directory ports the synchronous function-expression and arrow-function
-contextual typing and return-inference path from
+contextual typing, generic type-parameter checking, and return-inference path from
 `.reference/TypeScript/tsc/internal/checker/checker.go`,
 `.reference/TypeScript/tsc/internal/checker/relater.go`, and
 `.reference/TypeScript/tsc/internal/ast/functionflags.go` at TypeScript
@@ -34,11 +34,23 @@ methods.
 - `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`, including the
   double `ContextChecked` guard, call-signature lookup, contextual or
   non-contextual parameter assignment, and contextual return inference.
+- `checkTypeParameters`, `checkTypeParameter`, and
+  `checkTypeParametersNotReferenced` for function-expression and arrow-function
+  type parameters as `CheckFunctionExpressionTypeParameters`,
+  `CheckFunctionExpressionTypeParameter`, and
+  `CheckFunctionExpressionTypeParametersNotReferenced`. Declaration-backed
+  constraints and defaults are resolved through TypeNodes and cached on the real
+  `TypeParameter`, preserving declaration order, duplicate/required-after-default
+  diagnostics, forward-reference checks, reserved-name diagnostics, circular
+  constraint/default checks, and default-to-constraint assignability checks.
 
 `Checker.ContextualSignatures.cs` ports:
 
 - `getContextualSignature`, `getContextualCallSignature`,
   `getIntersectedSignatures`, and `compareSignaturesIdentical`.
+  Generic signature comparison maps source type parameters to target type
+  parameters, compares constraints and defaults, and erases source type
+  parameters for the parameter comparison.
 - `assignContextualParameterTypes`, `assignNonContextualParameterTypes`,
   `assignParameterType`, optional/default parameter handling, and contextual
   rest assignment.
@@ -75,6 +87,15 @@ redeclared here:
   `IsResolvingReturnTypeOfSignature`.
 - Checker/Expressions: `CheckExpression`, `GetWidenedLiteralLikeTypeForContextualType`,
   and the primitive subtype-union reducer used by composite contextual returns.
+
+Declaration-backed type-parameter constraints and defaults are resolved and
+cached on the real `TypeParameter` identities inside this slice. The shared
+`Types/TypeParameters.cs` API on this branch consumes pre-resolved fields and
+still rejects declaration-backed defaults; unsupported constraint or default
+type-node families continue to fail explicitly through TypeNodes. Upstream
+`checkNodeDeferred` for a type parameter under a function expression or arrow is
+a no-op (variance checks apply only to class, interface, and type-alias type
+parameters), so this slice does not enqueue those no-op deferred nodes.
 
 The observable implementation preserves TypeScript's fresh/regular literal
 distinction, union reduction order, signature flags, minimum argument counts,
@@ -126,10 +147,9 @@ explicit unsupported exception) rather than returning fabricated types:
   diagnostic slices. Unnamed function expressions are supported.
 - JSDoc `FullSignature` handling for function expressions and arrows.
 - Inferential `CheckMode.Inferential` parameter inference, the generic
-  `InferenceContext` stack, generic contextual-signature comparison, and
-  intersection of multiple identical generic call signatures. Direct
-  non-inferential contextual signatures and union signatures over matching
-  non-generic parameters are supported.
+  `InferenceContext` stack, and intersection of multiple identical generic call
+  signatures. Direct non-inferential contextual signatures and union signatures
+  over matching non-generic or generic parameters are supported.
 - Async functions, generators, promises, `await` unwrapping, yield inference,
   and the async/generator contextual-filter branches. These checks flow through
   the shared Functions return helpers and fail explicitly.

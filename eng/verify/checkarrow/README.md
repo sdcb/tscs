@@ -27,6 +27,18 @@ The harness parses and binds real TypeScript source files, then covers:
   return-type diagnostics;
 - mainline `CheckExpressionWithContextualType` callback typing for both arrows
   and function expressions, including inferred callback return types;
+- generic arrows and function expressions with explicit or inferred returns,
+  multiple type parameters, constraints, defaults, defaults and constraints
+  referencing earlier type parameters, generic contextual typing, generic union
+  signature comparison and mismatch, and higher-order function types that
+  reference outer type parameters;
+- generic diagnostics with code and UTF-8 byte spans for unsatisfied defaults,
+  required parameters after optional parameters, duplicate type parameters,
+  forward default references, self defaults, reserved type-parameter names, and
+  circular constraints;
+- a realistic multi-line generic helper corpus with a UTF-8 comment, checking
+  every generic arrow and function expression in source order with exact
+  node-range, type, and signature summaries;
 - cache and identity behavior for repeated signatures, result types,
   parameter types, and inferred return types;
 - six explicit unsupported boundaries (unannotated non-contextual parameters,
@@ -38,10 +50,12 @@ The harness parses and binds real TypeScript source files, then covers:
 
 The oracle is `oracle_hook.go`. It is compiled only through a temporary Go
 overlay in the system temporary directory; it never writes into the upstream
-checkout. The runner uses the cached offline Go `1.27.4` toolchain with
-`GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`. `TSCS_GO1274` can point at an
-explicit toolchain binary; otherwise the verifier locates the cached module
-toolchain under `GOMODCACHE`/`GOPATH`.
+checkout. Its minimal checker fixture initializes the same closure fields as
+upstream `initializeClosures`, so generic constraint and default instantiation
+runs through the real Go checker code. The runner uses the cached offline Go
+`1.27.4` toolchain with `GOWORK=off`, `GOPROXY=off`, and `GOSUMDB=off`.
+`TSCS_GO1274` can point at an explicit toolchain binary; otherwise the verifier
+locates the cached module toolchain under `GOMODCACHE`/`GOPATH`.
 
 Run through the unified verifier from the repository root:
 
@@ -56,11 +70,11 @@ dotnet build eng/verify/checkarrow/CheckArrowVerifier.csproj -c Release -m:1 -nr
 dotnet eng/verify/checkarrow/bin/Release/net11.0/CheckArrowVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-A successful run reports 158 legacy plus 44 mainline differential
-observations, 6 explicit slice gap checks, 1 mainline boundary check, and 2
-identity/cache checks. The temporary Go module and overlay are removed on both
-success and failure. Build outputs remain ignored by the repository and are
-not staged.
+A successful run reports 158 legacy, 44 mainline, and 165 generic differential
+observations, 6 explicit slice gap checks, 1 mainline boundary check, 2
+identity/cache checks, and 21 generic identity/diagnostic checks. The temporary
+Go module and overlay are removed on both success and failure. Build outputs
+remain ignored by the repository and are not staged.
 
 The verifier intentionally rejects unsupported branches instead of treating a
 missing implementation as success. Current gaps are listed in

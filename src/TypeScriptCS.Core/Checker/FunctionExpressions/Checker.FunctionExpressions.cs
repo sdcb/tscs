@@ -2,12 +2,15 @@
 // Upstream files: .reference/TypeScript/tsc/internal/checker/checker.go
 // (checkFunctionExpressionOrObjectLiteralMethod,
 // contextuallyCheckFunctionExpressionOrObjectLiteralMethod,
+// checkTypeParameters, checkTypeParameter, checkTypeParametersNotReferenced,
+// getConstraintFromTypeParameter, getResolvedTypeParameterDefault,
 // isContextSensitive, isContextSensitiveFunctionLikeDeclaration,
 // hasContextSensitiveReturnExpression, hasContextSensitiveYieldExpression).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the function-expression and arrow-function
-// contextual signature and return-expression entry path over the existing
-// Symbols, Functions, Signatures, Expression, Grammar, and Flow checker slices.
+// contextual signature, generic type-parameter checking, and return-expression
+// entry path over the existing Symbols, Functions, Signatures, TypeNodes,
+// Expression, Grammar, Flow, Relations, and Diagnostics checker slices.
 // CheckExpressionWorker dispatches both expression kinds here in its owning slice;
 // the general inference context and unsupported async/generator paths remain explicit boundaries.
 
@@ -15,7 +18,9 @@ using System;
 using System.Collections.Generic;
 using TypeScriptCS.Ast;
 using TypeScriptCS.Collections;
+using TypeScriptCS.Diagnostics;
 using AstTools = TypeScriptCS.Ast.Ast;
+using BinderTools = TypeScriptCS.Binder.Binder;
 
 namespace TypeScriptCS.Checker;
 
@@ -23,6 +28,12 @@ internal partial class Checker
 {
     /// <summary>Context-free return-only types cached for skipped context-sensitive functions.</summary>
     private readonly Dictionary<Node, Type> _contextFreeTypes = [];
+
+    /// <summary>Recursion sentinel used while resolving a type parameter default.</summary>
+    private Type? _functionExpressionResolvingDefaultType;
+
+    /// <summary>Sentinel cached when resolving a type parameter default is recursive.</summary>
+    private Type? _functionExpressionCircularDefaultType;
 
     /// <summary>
     /// Ports <c>isContextSensitive</c> for the function-expression and arrow-function
@@ -379,16 +390,13 @@ internal partial class Checker
     }
 
     /// <summary>
-    /// Checks the function-expression signature facts consumed by this slice. Parameter
-    /// and return annotations are resolved through TypeNodes; diagnostic traversal of
-    /// parameters and type parameters remains an explicit boundary.
+    /// Checks the function-expression signature facts consumed by this slice. Type
+    /// parameters, parameter annotations, and return annotations are checked through
+    /// TypeNodes; binding-pattern parameter diagnostics remain an explicit boundary.
     /// </summary>
     private void CheckFunctionExpressionSignatureCore(Node node)
     {
-        if (NodeAccessors.TypeParameters(node) is not null)
-        {
-            throw UnsupportedFunctionExpressionFeature("checkSignatureDeclaration type parameters");
-        }
+        CheckFunctionExpressionTypeParameters(NodeAccessors.TypeParameters(node));
 
         Node[]? parameters = NodeAccessors.Parameters(node);
         bool contextSensitive = IsContextSensitiveFunctionExpression(node);
@@ -424,7 +432,379 @@ internal partial class Checker
         {
             _ = GetTypeFromTypeNode(returnType);
         }
+
+        RegisterForUnusedIdentifiersCheck(node);
     }
+
+    /// <summary>Ports upstream <c>checkTypeParameters</c> for arrow and function expressions.</summary>
+    private void CheckFunctionExpressionTypeParameters(Node[]? typeParameterDeclarations)
+    {
+        if (typeParameterDeclarations is null)
+        {
+            return;
+        }
+
+        bool seenDefault = false;
+        for (int index = 0; index < typeParameterDeclarations.Length; index++)
+        {
+            Node node = typeParameterDeclarations[index];
+            CheckFunctionExpressionTypeParameter(node);
+            TypeParameterDeclaration declaration = NodeCasts.AsTypeParameterDeclaration(node);
+            Node? defaultTypeNode = declaration.DefaultType;
+            if (defaultTypeNode is not null)
+            {
+                seenDefault = true;
+                CheckFunctionExpressionTypeParametersNotReferenced(
+                    defaultTypeNode,
+                    typeParameterDeclarations,
+                    index);
+            }
+            else if (seenDefault)
+            {
+                _ = Error(
+                    node,
+                    DiagnosticMessages.RequiredTypeParametersMayNotFollowOptionalTypeParameters);
+            }
+
+            Symbol nodeSymbol = GetSymbolOfDeclaration(node)
+                ?? throw new InvalidOperationException("Bound type parameter has no symbol.");
+            for (int previous = 0; previous < index; previous++)
+            {
+                if (ReferenceEquals(GetSymbolOfDeclaration(typeParameterDeclarations[previous]), nodeSymbol))
+                {
+                    Node name = declaration.Name
+                        ?? throw new InvalidOperationException("TypeParameterDeclaration has no name.");
+                    _ = Error(
+                        name,
+                        DiagnosticMessages.DuplicateIdentifier0,
+                        BinderTools.DeclarationNameToString(name));
+                }
+            }
+        }
+    }
+
+    /// <summary>Ports upstream <c>checkTypeParameter</c> for this slice's supported type nodes.</summary>
+    private void CheckFunctionExpressionTypeParameter(Node node)
+    {
+        _ = CheckGrammarModifiers(node);
+        TypeParameterDeclaration declaration = NodeCasts.AsTypeParameterDeclaration(node);
+        if (declaration.Expression is not null)
+        {
+            _ = GrammarErrorOnFirstToken(declaration.Expression, DiagnosticMessages.TypeExpected);
+        }
+
+        Symbol symbol = GetSymbolOfDeclaration(node)
+            ?? throw new InvalidOperationException("Bound type parameter has no symbol.");
+        Type typeParameter = GetDeclaredTypeOfTypeParameter(symbol);
+
+        // Resolve the declared constraint through TypeNodes and store it on the real
+        // TypeParameter so shared constraint consumers observe the same identity.
+        _ = GetFunctionExpressionConstraintFromTypeParameter(typeParameter);
+        _ = GetBaseConstraintOfType(typeParameter);
+        bool circularConstraint = HasCircularFunctionExpressionConstraint(typeParameter);
+        if (circularConstraint && declaration.Constraint is not null)
+        {
+            _ = Error(
+                declaration.Constraint,
+                DiagnosticMessages.TypeParameter0HasACircularConstraint,
+                TypeToString(typeParameter));
+        }
+
+        Type? resolvedDefault = GetFunctionExpressionResolvedTypeParameterDefault(typeParameter);
+        if (ReferenceEquals(resolvedDefault, GetFunctionExpressionCircularDefaultType()))
+        {
+            _ = Error(
+                declaration.DefaultType,
+                DiagnosticMessages.TypeParameter0HasACircularDefault,
+                TypeToString(typeParameter));
+        }
+
+        Type? constraintType = circularConstraint
+            ? null
+            : GetFunctionExpressionConstraintFromTypeParameter(typeParameter);
+        Type? defaultType = GetFunctionExpressionDefaultFromTypeParameter(typeParameter);
+        if (constraintType is not null && defaultType is not null)
+        {
+            Type? instantiated = InstantiateType(
+                constraintType,
+                NewSimpleTypeMapper(typeParameter, defaultType));
+            _ = CheckTypeAssignableTo(
+                defaultType,
+                GetTypeWithThisArgument(
+                    instantiated ?? throw new InvalidOperationException("Constraint instantiation returned null."),
+                    defaultType,
+                    needApparentType: false),
+                declaration.DefaultType,
+                DiagnosticMessages.Type0DoesNotSatisfyTheConstraint1);
+        }
+
+        Node name = declaration.Name
+            ?? throw new InvalidOperationException("TypeParameterDeclaration has no name.");
+        CheckTypeNameIsReserved(name, DiagnosticMessages.TypeParameterNameCannotBe0);
+    }
+
+    /// <summary>Ports the supported checks in upstream <c>checkTypeParametersNotReferenced</c>.</summary>
+    private void CheckFunctionExpressionTypeParametersNotReferenced(
+        Node root,
+        Node[] typeParameters,
+        int index)
+    {
+        bool Visit(Node node)
+        {
+            if (AstTools.IsTypeReferenceNode(node))
+            {
+                Type type = GetTypeFromTypeReference(node);
+                if ((type.Flags() & TypeFlags.TypeParameter) != 0)
+                {
+                    for (int current = index; current < typeParameters.Length; current++)
+                    {
+                        Symbol? parameterSymbol = GetSymbolOfDeclaration(typeParameters[current]);
+                        if (ReferenceEquals(type.SymbolValue, parameterSymbol))
+                        {
+                            _ = Error(
+                                node,
+                                DiagnosticMessages.TypeParameterDefaultsCanOnlyReferencePreviouslyDeclaredTypeParameters);
+                        }
+                    }
+                }
+            }
+
+            _ = node.ForEachChild(child => Visit(child));
+            return false;
+        }
+
+        _ = Visit(root);
+    }
+
+    /// <summary>Returns the first declaration-backed type node selected from a type parameter symbol.</summary>
+    private static Node? GetFunctionExpressionTypeParameterNode(
+        Type type,
+        Func<TypeParameterDeclaration, Node?> selector)
+    {
+        Node[]? declarations = type.SymbolValue?.Declarations();
+        if (declarations is null)
+        {
+            return null;
+        }
+
+        for (int index = 0; index < declarations.Length; index++)
+        {
+            if (declarations[index] is TypeParameterDeclaration declaration &&
+                selector(declaration) is { } selected)
+            {
+                return selected;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Ports the declaration-backed branches of upstream <c>getConstraintFromTypeParameter</c>.
+    /// Existing shared TypeParameters only consumes a pre-resolved <c>Constraint</c> field.
+    /// </summary>
+    private Type? GetFunctionExpressionConstraintFromTypeParameter(Type type)
+    {
+        if ((type.Flags() & TypeFlags.TypeParameter) == 0)
+        {
+            return null;
+        }
+
+        TypeParameter typeParameter = type.AsTypeParameter();
+        if (typeParameter.Constraint is not null)
+        {
+            return typeParameter.Constraint;
+        }
+
+        if (typeParameter.TargetData is { } target)
+        {
+            Type? targetConstraint = GetFunctionExpressionConstraintOfTypeParameter(target);
+            if (targetConstraint is null)
+            {
+                return null;
+            }
+
+            Type? instantiated = InstantiateType(targetConstraint, typeParameter.Mapper);
+            if (instantiated is not null)
+            {
+                typeParameter.Constraint = instantiated;
+            }
+
+            return instantiated;
+        }
+
+        Node? constraintDeclaration = GetFunctionExpressionTypeParameterNode(
+            type,
+            declaration => declaration.Constraint);
+        if (constraintDeclaration is null)
+        {
+            return null;
+        }
+
+        Type constraint = GetTypeFromTypeNode(constraintDeclaration);
+        if ((constraint.Flags() & TypeFlags.Any) != 0 && !IsErrorType(constraint))
+        {
+            constraint = RequireInitializedType(UnknownType, nameof(UnknownType));
+        }
+
+        typeParameter.Constraint = constraint;
+        return constraint;
+    }
+
+    /// <summary>Returns the non-circular declared constraint of a type parameter, or null.</summary>
+    internal Type? GetFunctionExpressionConstraintOfTypeParameter(Type typeParameter)
+    {
+        if ((typeParameter.Flags() & TypeFlags.TypeParameter) == 0 ||
+            HasCircularFunctionExpressionConstraint(typeParameter))
+        {
+            return null;
+        }
+
+        return GetFunctionExpressionConstraintFromTypeParameter(typeParameter);
+    }
+
+    /// <summary>Returns the type-parameter constraint or unknown, matching upstream helper semantics.</summary>
+    private Type GetFunctionExpressionConstraintOrUnknown(Type typeParameter) =>
+        GetFunctionExpressionConstraintOfTypeParameter(typeParameter) ??
+        RequireInitializedType(UnknownType, nameof(UnknownType));
+
+    /// <summary>Detects cycles in the supported type-parameter constraint graph.</summary>
+    private bool HasCircularFunctionExpressionConstraint(Type typeParameter) =>
+        HasCircularFunctionExpressionConstraint(typeParameter, []);
+
+    private bool HasCircularFunctionExpressionConstraint(
+        Type typeParameter,
+        HashSet<Type> stack)
+    {
+        if (!stack.Add(typeParameter))
+        {
+            return true;
+        }
+
+        try
+        {
+            Type? constraint = GetFunctionExpressionConstraintFromTypeParameter(typeParameter);
+            return constraint is not null &&
+                   FunctionExpressionConstraintContainsCycle(constraint, stack);
+        }
+        finally
+        {
+            _ = stack.Remove(typeParameter);
+        }
+    }
+
+    private bool FunctionExpressionConstraintContainsCycle(Type type, HashSet<Type> stack)
+    {
+        TypeFlags flags = type.Flags();
+        if ((flags & TypeFlags.TypeParameter) != 0)
+        {
+            return HasCircularFunctionExpressionConstraint(type, stack);
+        }
+
+        if ((flags & TypeFlags.UnionOrIntersection) != 0)
+        {
+            Type[] constituents = type.Types() ?? [];
+            for (int index = 0; index < constituents.Length; index++)
+            {
+                if (FunctionExpressionConstraintContainsCycle(constituents[index], stack))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Ports the declaration-backed branches of upstream <c>getResolvedTypeParameterDefault</c>.
+    /// The shared implementation rejects declaration defaults before resolving them.
+    /// </summary>
+    internal Type? GetFunctionExpressionResolvedTypeParameterDefault(Type type)
+    {
+        TypeParameter typeParameter = type.AsTypeParameter();
+        if (typeParameter.ResolvedDefaultType is not null)
+        {
+            if (ReferenceEquals(typeParameter.ResolvedDefaultType, GetFunctionExpressionResolvingDefaultType()))
+            {
+                typeParameter.ResolvedDefaultType = GetFunctionExpressionCircularDefaultType();
+            }
+
+            return typeParameter.ResolvedDefaultType;
+        }
+
+        if (typeParameter.TargetData is { } target)
+        {
+            Type? targetDefault = GetFunctionExpressionResolvedTypeParameterDefault(target);
+            if (targetDefault is not null &&
+                !ReferenceEquals(targetDefault, GetFunctionExpressionCircularDefaultType()))
+            {
+                typeParameter.ResolvedDefaultType = InstantiateType(targetDefault, typeParameter.Mapper);
+            }
+
+            return typeParameter.ResolvedDefaultType;
+        }
+
+        Node? defaultDeclaration = GetFunctionExpressionTypeParameterNode(
+            type,
+            declaration => declaration.DefaultType);
+        if (defaultDeclaration is null)
+        {
+            return null;
+        }
+
+        Type resolving = GetFunctionExpressionResolvingDefaultType();
+        typeParameter.ResolvedDefaultType = resolving;
+        Type defaultType;
+        try
+        {
+            defaultType = GetTypeFromTypeNode(defaultDeclaration);
+        }
+        catch
+        {
+            if (ReferenceEquals(typeParameter.ResolvedDefaultType, resolving))
+            {
+                typeParameter.ResolvedDefaultType = null;
+            }
+
+            throw;
+        }
+
+        if (ReferenceEquals(typeParameter.ResolvedDefaultType, resolving))
+        {
+            typeParameter.ResolvedDefaultType = defaultType;
+        }
+
+        return typeParameter.ResolvedDefaultType;
+    }
+
+    /// <summary>Returns the resolved default type, filtering circular defaults as upstream does.</summary>
+    internal Type? GetFunctionExpressionDefaultFromTypeParameter(Type? type)
+    {
+        if (type is null || (type.Flags() & TypeFlags.TypeParameter) == 0)
+        {
+            return null;
+        }
+
+        Type? resolved = GetFunctionExpressionResolvedTypeParameterDefault(type);
+        return resolved is null ||
+               ReferenceEquals(resolved, GetFunctionExpressionCircularDefaultType()) ||
+               ReferenceEquals(resolved, GetFunctionExpressionResolvingDefaultType())
+            ? null
+            : resolved;
+    }
+
+    private Type GetFunctionExpressionDefaultOrUnknown(Type typeParameter) =>
+        GetFunctionExpressionDefaultFromTypeParameter(typeParameter) ??
+        RequireInitializedType(UnknownType, nameof(UnknownType));
+
+    private Type GetFunctionExpressionResolvingDefaultType() =>
+        _functionExpressionResolvingDefaultType ??=
+            NewIntrinsicType(TypeFlags.Any, "resolving");
+
+    private Type GetFunctionExpressionCircularDefaultType() =>
+        _functionExpressionCircularDefaultType ??=
+            NewIntrinsicType(TypeFlags.Any, "circular");
 
     /// <summary>
     /// Adapter used by the verifier and later Expression wiring because the existing

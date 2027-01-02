@@ -4,7 +4,8 @@
 // .reference/TypeScript/tsc/internal/ast/functionflags.go, parser/binder APIs,
 // and the pinned Go test oracle added through a temporary overlay.
 // Apache-2.0 modifications: offline differential verifier for the
-// Checker/FunctionExpressions slice using real parsed and bound source files.
+// Checker/FunctionExpressions slice using real parsed and bound source files,
+// including generic type-parameter, diagnostic, and realistic corpus coverage.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -32,7 +33,9 @@ internal static class Program
         ContextualReturn,
         ExplicitContext,
         MainlineExpression,
+        MainlineDiagnostics,
         MainlineContextual,
+        MainlineCorpus,
     }
 
     private sealed record Fixture(
@@ -56,18 +59,23 @@ internal static class Program
             int gapChecks = VerifyExplicitGaps();
             int boundaryChecks = VerifyMainlineBoundaries();
             int identityChecks = VerifyCacheAndIdentity();
+            int genericChecks = VerifyGenericIdentityAndDiagnostics();
             const int legacyObservationCount = 158;
-            int mainlineObservationCount = expected.Count - legacyObservationCount;
+            const int existingMainlineObservationCount = 44;
+            int genericObservationCount = expected.Count - legacyObservationCount - existingMainlineObservationCount;
 
             Console.WriteLine(
                 $"PASS checkarrow: {legacyObservationCount.ToString(CultureInfo.InvariantCulture)} legacy + " +
-                $"{mainlineObservationCount.ToString(CultureInfo.InvariantCulture)} mainline differential observations " +
+                $"{existingMainlineObservationCount.ToString(CultureInfo.InvariantCulture)} mainline + " +
+                $"{genericObservationCount.ToString(CultureInfo.InvariantCulture)} generic differential observations " +
                 "cover CheckExpressionWorker dispatch, contextual signatures, union signatures, " +
                 "parameter contextual typing, return-expression aggregation, literal widening, " +
-                "deferred return checks, callback typing, and return contextual types; " +
+                "deferred return checks, callback typing, generic type-parameter constraints/defaults, " +
+                "generic contextual typing, and return contextual types; " +
                 $"{gapChecks.ToString(CultureInfo.InvariantCulture)} explicit gap checks and " +
                 $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} mainline boundary checks and " +
-                $"{identityChecks.ToString(CultureInfo.InvariantCulture)} identity/cache checks passed.");
+                $"{identityChecks.ToString(CultureInfo.InvariantCulture)} identity/cache checks and " +
+                $"{genericChecks.ToString(CultureInfo.InvariantCulture)} generic identity/diagnostic checks passed.");
             return 0;
         }
         catch (Exception exception) when (
@@ -203,6 +211,113 @@ internal static class Program
             "worker.callback.return.mismatch",
             "let expected: (x: number) => string; const callback = (x: number) => 1;",
             FixtureMode.MainlineContextual),
+        new(
+            "generic.arrow.annotated",
+            "const identity = <T>(x: T): T => x;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.arrow.inferred",
+            "const identity = <T>(x: T) => x;",
+            InspectBody: true),
+        new(
+            "generic.function.annotated",
+            "const identity = function <T>(x: T): T { return x; };",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.function.inferred",
+            "const identity = function <T>(x: T) { return x; };",
+            InspectBody: true),
+        new(
+            "generic.arrow.multiple",
+            "const choose = <T, U>(first: T, second: U): T => first;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.arrow.constraint",
+            "const label = <T extends string>(value: T): T => value;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.arrow.default",
+            "const fallback = <T extends string = \"ok\">(value: T): T => value;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.function.constraint.default",
+            "const select = function <T extends number = 1>(value: T): T { return value; };",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.arrow.default.previous",
+            "const first = <T, U = T>(value: T, fallback: U): T => value;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.arrow.constraint.previous",
+            "const first = <T, U extends T>(value: T, fallback: U): T => value;",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.contextual.arrow",
+            "let identity: <T>(x: T) => T = x => x;",
+            FixtureMode.MainlineContextual),
+        new(
+            "generic.contextual.function",
+            "let identity: <T>(x: T) => T = function (x) { return x; };",
+            FixtureMode.MainlineContextual),
+        new(
+            "generic.contextual.arrow.explicit",
+            "let identity: <T>(x: T) => T = <T>(x: T): T => x;",
+            FixtureMode.MainlineContextual),
+        new(
+            "generic.contextual.union",
+            "let identity: (<T>(x: T) => T) | (<T>(x: T) => T) = x => x;",
+            FixtureMode.MainlineContextual),
+        new(
+            "generic.union.constraint.mismatch",
+            "let f: (<T extends string>(x: T) => T) | (<T extends number>(x: T) => T) = (x: any) => x;",
+            InspectBody: true),
+        new(
+            "generic.higher.order.arrow",
+            "const memoize = <T>(transform: (value: T) => T): ((value: T) => T) => value => transform(value);",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.real.comparator",
+            "const compare = function <T extends string>(left: T, right: T): number { return left.length - right.length; };",
+            FixtureMode.MainlineExpression),
+        new(
+            "generic.error.constraint.default",
+            "const f = <T extends number = string>(x: T): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.error.required.after.optional",
+            "const f = <T = string, U>(x: T, y: U): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.error.duplicate",
+            "const f = <T, T>(x: T): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.error.default.forward",
+            "const f = <T = U, U = string>(x: T, y: U): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.error.reserved.name",
+            "const f = <string>(x: string): string => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.error.circular.constraint",
+            "const f = <T extends T>(x: T): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.default.self",
+            "const f = <T = T>(x: T): T => x;",
+            FixtureMode.MainlineDiagnostics),
+        new(
+            "generic.real.corpus",
+            """
+            // 泛型工具函数 (generic helper corpus).
+            const identity = <T>(value: T): T => value;
+            const compose = <A, B, C>(ab: (a: A) => B, bc: (b: B) => C): ((a: A) => C) => a => bc(ab(a));
+            const memoize = <T>(transform: (value: T) => T): ((value: T) => T) => value => transform(value);
+            const compare = function <T extends string>(left: T, right: T): number { return left.length - right.length; };
+            const choose = <T extends string = "ok">(value: T): T => value;
+            """,
+            FixtureMode.MainlineCorpus),
     ];
 
     private static List<string> BuildExpected()
@@ -253,6 +368,27 @@ internal static class Program
                     ".." + diagnostic.Loc().End.ToString(CultureInfo.InvariantCulture))));
         }
 
+        if (fixture.Mode == FixtureMode.MainlineCorpus)
+        {
+            List<Node> genericFunctions = FindNodes(file, Kind.ArrowFunction, Kind.FunctionExpression)
+                .Where(node => NodeAccessors.TypeParameters(node) is { Length: > 0 })
+                .ToList();
+            for (int index = 0; index < genericFunctions.Count; index++)
+            {
+                Node genericNode = genericFunctions[index];
+                Emit($"corpus[{index}].pos", genericNode.Pos());
+                Emit($"corpus[{index}].end", genericNode.End());
+                CheckerType result = checker.CheckExpression(genericNode);
+                Emit($"corpus[{index}].type", TypeSummary(checker, result));
+                Emit(
+                    $"corpus[{index}].signature",
+                    SignatureSummary(checker, FirstCallSignature(checker, result)));
+            }
+
+            EmitDiagnostics();
+            return;
+        }
+
         Node node = fixture.Mode switch
         {
             FixtureMode.ExplicitContext => FindNodes(file, Kind.ArrowFunction)[^1],
@@ -297,7 +433,7 @@ internal static class Program
             return;
         }
 
-        if (fixture.Mode == FixtureMode.MainlineExpression)
+        if (fixture.Mode is FixtureMode.MainlineExpression or FixtureMode.MainlineDiagnostics)
         {
             CheckerType result = checker.CheckExpression(node);
             Emit("result.type", TypeSummary(checker, result));
@@ -305,6 +441,10 @@ internal static class Program
             if (fixture.RunDeferred)
             {
                 checker.CheckFunctionExpressionOrObjectLiteralMethodDeferred(node);
+                EmitDiagnostics();
+            }
+            else if (fixture.Mode == FixtureMode.MainlineDiagnostics)
+            {
                 EmitDiagnostics();
             }
 
@@ -458,9 +598,30 @@ internal static class Program
             ";min=" + checker.GetMinArgumentCount(signature).ToString(CultureInfo.InvariantCulture) +
             ";rest=" + (checker.HasEffectiveRestParameter(signature) ? "true" : "false") +
             ";tp=" + (signature.TypeParameters()?.Length ?? 0).ToString(CultureInfo.InvariantCulture) +
+            TypeParametersSummary(checker, signature) +
             ";comp=" + compositeSummary +
             ";params=[" + string.Join("|", parameters) + "]" +
             ";return=" + TypeSummary(checker, returnType);
+    }
+
+    private static string TypeParametersSummary(Checker checker, Signature signature)
+    {
+        CheckerType[]? typeParameters = signature.TypeParameters();
+        if (typeParameters is not { Length: > 0 })
+        {
+            return "";
+        }
+
+        var parts = new string[typeParameters.Length];
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            CheckerType typeParameter = typeParameters[index];
+            parts[index] = NormalizeSymbolName(typeParameter.SymbolValue?.Name() ?? "") +
+                ";c=" + TypeSummary(checker, checker.GetFunctionExpressionConstraintOfTypeParameter(typeParameter)) +
+                ";d=" + TypeSummary(checker, checker.GetFunctionExpressionDefaultFromTypeParameter(typeParameter));
+        }
+
+        return ";tps=[" + string.Join("|", parts) + "]";
     }
 
     private static string TypeSummary(Checker checker, CheckerType? type, int depth = 0)
@@ -629,6 +790,213 @@ internal static class Program
         }
 
         return 2;
+    }
+
+    private static int VerifyGenericIdentityAndDiagnostics()
+    {
+        int checks = 0;
+
+        void Require(bool condition, string message)
+        {
+            if (!condition)
+            {
+                throw new InvalidDataException(message);
+            }
+
+            checks++;
+        }
+
+        SourceFile explicitFile = ParseAndBindSource("const identity = <T>(x: T): T => x;");
+        Checker explicitChecker = CreateChecker();
+        Node explicitArrow = FindNodes(explicitFile, Kind.ArrowFunction)[0];
+        CheckerType explicitFirst = explicitChecker.CheckExpression(explicitArrow);
+        CheckerType explicitSecond = explicitChecker.CheckExpression(explicitArrow);
+        Signature explicitSignature = FirstCallSignature(explicitChecker, explicitFirst);
+        CheckerType[]? typeParameters = explicitSignature.TypeParameters();
+        Require(typeParameters is { Length: 1 }, "Generic arrow did not allocate one signature type parameter.");
+        CheckerType typeParameter = typeParameters![0];
+        Node typeParameterDeclaration = FindNodes(explicitFile, Kind.TypeParameter)[0];
+        Require(
+            ReferenceEquals(
+                typeParameter,
+                explicitChecker.GetDeclaredTypeOfTypeParameter(GetSymbolOfDeclaration(typeParameterDeclaration))),
+            "Generic arrow did not use the declared type-parameter identity.");
+        Require(ReferenceEquals(explicitFirst, explicitSecond), "Generic arrow result type was not cached.");
+        Require(
+            ReferenceEquals(explicitSignature, FirstCallSignature(explicitChecker, explicitSecond)),
+            "Generic arrow signature identity was not preserved.");
+        Require(
+            ReferenceEquals(explicitChecker.GetTypeAtPosition(explicitSignature, 0), typeParameter),
+            "Generic arrow parameter did not resolve to the declared type parameter.");
+        Require(
+            ReferenceEquals(explicitChecker.GetFunctionExpressionReturnTypeOfSignature(explicitSignature), typeParameter),
+            "Generic arrow return type did not resolve to the declared type parameter.");
+        Require(
+            explicitChecker.GetFunctionExpressionConstraintOfTypeParameter(typeParameter) is null,
+            "Unconstrained type parameter unexpectedly resolved a constraint.");
+        Require(
+            explicitChecker.GetFunctionExpressionDefaultFromTypeParameter(typeParameter) is null,
+            "Type parameter without a default unexpectedly resolved one.");
+
+        SourceFile boundFile = ParseAndBindSource("const fallback = <T extends string = \"ok\">(value: T): T => value;");
+        Checker boundChecker = CreateChecker();
+        Node boundArrow = FindNodes(boundFile, Kind.ArrowFunction)[0];
+        Signature boundSignature = FirstCallSignature(
+            boundChecker,
+            boundChecker.CheckExpression(boundArrow));
+        CheckerType boundTypeParameter = boundSignature.TypeParameters()![0];
+        CheckerType? constraint = boundChecker.GetFunctionExpressionConstraintOfTypeParameter(boundTypeParameter);
+        CheckerType? defaultType = boundChecker.GetFunctionExpressionDefaultFromTypeParameter(boundTypeParameter);
+        Require(ReferenceEquals(constraint, boundChecker.StringType), "Type-parameter constraint was not bound to string.");
+        Require(
+            defaultType is not null &&
+            (defaultType.Flags() & TypeFlags.StringLiteral) != 0 &&
+            defaultType.AsLiteralType().ValueData is "ok",
+            "Type-parameter default was not bound to the declared literal.");
+        Require(
+            ReferenceEquals(constraint, boundChecker.GetFunctionExpressionConstraintOfTypeParameter(boundTypeParameter)) &&
+            ReferenceEquals(defaultType, boundChecker.GetFunctionExpressionDefaultFromTypeParameter(boundTypeParameter)),
+            "Type-parameter constraint/default resolution was not cached.");
+
+        SourceFile previousDefaultFile = ParseAndBindSource(
+            "const first = <T, U = T>(value: T, fallback: U): T => value;");
+        Checker previousDefaultChecker = CreateChecker();
+        Signature previousDefaultSignature = FirstCallSignature(
+            previousDefaultChecker,
+            previousDefaultChecker.CheckExpression(FindNodes(previousDefaultFile, Kind.ArrowFunction)[0]));
+        CheckerType[] previousDefaults = previousDefaultSignature.TypeParameters()!;
+        Require(
+            ReferenceEquals(
+                previousDefaultChecker.GetFunctionExpressionDefaultFromTypeParameter(previousDefaults[1]),
+                previousDefaults[0]),
+            "Type-parameter default did not reference the previously declared type parameter.");
+
+        SourceFile previousConstraintFile = ParseAndBindSource(
+            "const first = <T, U extends T>(value: T, fallback: U): T => value;");
+        Checker previousConstraintChecker = CreateChecker();
+        Signature previousConstraintSignature = FirstCallSignature(
+            previousConstraintChecker,
+            previousConstraintChecker.CheckExpression(FindNodes(previousConstraintFile, Kind.ArrowFunction)[0]));
+        CheckerType[] previousConstraints = previousConstraintSignature.TypeParameters()!;
+        Require(
+            ReferenceEquals(
+                previousConstraintChecker.GetFunctionExpressionConstraintOfTypeParameter(previousConstraints[1]),
+                previousConstraints[0]),
+            "Type-parameter constraint did not reference the previously declared type parameter.");
+
+        SourceFile contextualFile = ParseAndBindSource("let identity: <T>(x: T) => T = x => x;");
+        Checker contextualChecker = CreateChecker();
+        Node contextualArrow = FindNodes(contextualFile, Kind.ArrowFunction)[0];
+        Node contextualDeclaration = FindNodes(contextualFile, Kind.VariableDeclaration)[0];
+        CheckerType contextualType = contextualChecker.GetTypeFromTypeNode(
+            NodeAccessors.Type(contextualDeclaration)
+            ?? throw new InvalidOperationException("Generic contextual fixture has no type annotation."));
+        Signature contextualSignature = FirstCallSignature(
+            contextualChecker,
+            contextualChecker.CheckExpressionWithContextualType(
+                contextualArrow,
+                contextualType,
+                CheckMode.Normal));
+        CheckerType contextualTypeParameter = contextualSignature.TypeParameters()![0];
+        Require(
+            ReferenceEquals(contextualChecker.GetTypeAtPosition(contextualSignature, 0), contextualTypeParameter) &&
+            ReferenceEquals(
+                contextualChecker.GetFunctionExpressionReturnTypeOfSignature(contextualSignature),
+                contextualTypeParameter),
+            "Generic contextual arrow did not share the contextual type parameter.");
+
+        CheckDiagnostic(
+            "generic.error.constraint.default",
+            "const f = <T extends number = string>(x: T): T => x;",
+            2344,
+            "string",
+            occurrence: 0);
+        CheckDiagnostic(
+            "generic.error.required.after.optional",
+            "const f = <T = string, U>(x: T, y: U): T => x;",
+            2706,
+            "U",
+            occurrence: 0);
+        CheckDiagnostic(
+            "generic.error.duplicate",
+            "const f = <T, T>(x: T): T => x;",
+            2300,
+            "T",
+            occurrence: 1);
+        CheckDiagnostic(
+            "generic.error.default.forward",
+            "const f = <T = U, U = string>(x: T, y: U): T => x;",
+            2744,
+            "U",
+            occurrence: 0);
+        CheckDiagnostic(
+            "generic.error.reserved.name",
+            "const f = <string>(x: string): string => x;",
+            2368,
+            "string",
+            occurrence: 0);
+        CheckDiagnostic(
+            "generic.error.circular.constraint",
+            "const f = <T extends T>(x: T): T => x;",
+            2313,
+            "T",
+            occurrence: 1);
+        CheckDiagnostic(
+            "generic.default.self",
+            "const f = <T = T>(x: T): T => x;",
+            2744,
+            "T",
+            occurrence: 1);
+
+        return checks;
+
+        void CheckDiagnostic(
+            string name,
+            string source,
+            int code,
+            string token,
+            int occurrence)
+        {
+            SourceFile file = ParseAndBindSource(source);
+            Checker checker = CreateChecker();
+            Node arrow = FindNodes(file, Kind.ArrowFunction)[0];
+            _ = checker.CheckExpression(arrow);
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnosticsForFile(file) ?? [];
+            int charIndex = FindTokenOccurrence(source, token, occurrence);
+            int pos = Encoding.UTF8.GetByteCount(source[..charIndex]);
+            int end = pos + Encoding.UTF8.GetByteCount(token);
+            string expected = code.ToString(CultureInfo.InvariantCulture) + "@" +
+                pos.ToString(CultureInfo.InvariantCulture) + ".." +
+                end.ToString(CultureInfo.InvariantCulture);
+            string actual = string.Join(
+                ",",
+                diagnostics.Select(diagnostic =>
+                    diagnostic.Code().ToString(CultureInfo.InvariantCulture) + "@" +
+                    diagnostic.Loc().Pos.ToString(CultureInfo.InvariantCulture) + ".." +
+                    diagnostic.Loc().End.ToString(CultureInfo.InvariantCulture)));
+            Require(
+                actual == expected,
+                $"Generic diagnostic fixture '{name}' expected '{expected}' but found '{actual}'.");
+        }
+
+        static int FindTokenOccurrence(string source, string token, int occurrence)
+        {
+            int index = -1;
+            int offset = 0;
+            for (int current = 0; current <= occurrence; current++)
+            {
+                index = source.IndexOf(token, offset, StringComparison.Ordinal);
+                if (index < 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Token '{token}' occurrence {occurrence} was not found in the fixture source.");
+                }
+
+                offset = index + token.Length;
+            }
+
+            return index;
+        }
     }
 
     private static int VerifyMainlineBoundaries()

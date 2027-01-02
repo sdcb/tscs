@@ -4,15 +4,17 @@
 // assignContextualParameterTypes, assignNonContextualParameterTypes,
 // assignParameterType, getContextualReturnType, getContextualTypeForReturnExpression,
 // and getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded),
-// .reference/TypeScript/tsc/internal/checker/relater.go (compareSignaturesIdentical), and
+// .reference/TypeScript/tsc/internal/checker/relater.go (compareSignaturesIdentical,
+// compareTypeParametersIdentical), and
 // .reference/TypeScript/tsc/internal/checker/checker.go (getReturnTypeOfSignature).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports contextual signature selection, union
-// signatures, contextual parameter assignment, return-expression contexts, and
-// body-return resolution for function expressions and arrow functions. It reuses
-// Functions.GetFunctionFlags, Signatures position/rest helpers, ObjectLiterals
-// contextual-type mapping, and ReturnTypes base resolution. The full generic
-// inference stack and unsupported async/generator paths fail explicitly.
+// signatures, generic type-parameter contextual comparison, contextual
+// parameter assignment, return-expression contexts, and body-return resolution
+// for function expressions and arrow functions. It reuses Functions.GetFunctionFlags,
+// Signatures position/rest helpers, ObjectLiterals contextual-type mapping, and
+// ReturnTypes base resolution. The full generic inference stack and unsupported
+// async/generator paths fail explicitly.
 
 using System;
 using System.Collections.Generic;
@@ -151,7 +153,7 @@ internal partial class Checker
         return combined;
     }
 
-    private static bool CompareTypeParametersIdenticalForFunctionExpressions(
+    private bool CompareTypeParametersIdenticalForFunctionExpressions(
         Type[]? sourceParameters,
         Type[]? targetParameters)
     {
@@ -161,9 +163,30 @@ internal partial class Checker
             return false;
         }
 
-        if (sourceLength != 0)
+        if (sourceLength == 0)
         {
-            throw UnsupportedFunctionExpressionFeature("generic signature type-parameter comparison");
+            return true;
+        }
+
+        TypeMapper mapper = NewTypeMapper(targetParameters, sourceParameters);
+        for (int index = 0; index < sourceLength; index++)
+        {
+            Type source = sourceParameters![index];
+            Type target = targetParameters![index];
+            if (ReferenceEquals(source, target))
+            {
+                continue;
+            }
+
+            Type sourceConstraint = GetFunctionExpressionConstraintOrUnknown(source);
+            Type targetConstraint = InstantiateType(
+                GetFunctionExpressionConstraintOrUnknown(target),
+                mapper) ?? throw new InvalidOperationException("Type-parameter constraint instantiation returned null.");
+            if (!ReferenceEquals(sourceConstraint, targetConstraint) &&
+                !IsTypeIdenticalTo(sourceConstraint, targetConstraint))
+            {
+                return false;
+            }
         }
 
         return true;
@@ -201,7 +224,40 @@ internal partial class Checker
 
         if (targetTypeParameterCount != 0)
         {
-            throw UnsupportedFunctionExpressionFeature("generic contextual signature comparison");
+            Type[] sourceTypeParameters = source.TypeParameters()!;
+            Type[] targetTypeParameters = target.TypeParameters()!;
+            TypeMapper mapper = NewTypeMapper(sourceTypeParameters, targetTypeParameters);
+            for (int index = 0; index < targetTypeParameterCount; index++)
+            {
+                Type sourceTypeParameter = sourceTypeParameters[index];
+                Type targetTypeParameter = targetTypeParameters[index];
+                if (ReferenceEquals(sourceTypeParameter, targetTypeParameter))
+                {
+                    continue;
+                }
+
+                Type sourceConstraint = InstantiateType(
+                    GetFunctionExpressionConstraintOrUnknown(sourceTypeParameter),
+                    mapper) ?? throw new InvalidOperationException("Source constraint instantiation returned null.");
+                Type targetConstraint = GetFunctionExpressionConstraintOrUnknown(targetTypeParameter);
+                if (!ReferenceEquals(sourceConstraint, targetConstraint) &&
+                    compareTypes(sourceConstraint, targetConstraint) == Ternary.False)
+                {
+                    return Ternary.False;
+                }
+
+                Type sourceDefault = InstantiateType(
+                    GetFunctionExpressionDefaultOrUnknown(sourceTypeParameter),
+                    mapper) ?? throw new InvalidOperationException("Source default instantiation returned null.");
+                Type targetDefault = GetFunctionExpressionDefaultOrUnknown(targetTypeParameter);
+                if (!ReferenceEquals(sourceDefault, targetDefault) &&
+                    compareTypes(sourceDefault, targetDefault) == Ternary.False)
+                {
+                    return Ternary.False;
+                }
+            }
+
+            source = InstantiateSignatureEx(source, mapper, eraseTypeParameters: true);
         }
 
         if (!ignoreThisTypes)
@@ -215,7 +271,9 @@ internal partial class Checker
         {
             Type sourceParameterType = GetTypeAtPosition(source, index);
             Type targetParameterType = GetTypeAtPosition(target, index);
-            Ternary related = compareTypes(targetParameterType, sourceParameterType);
+            Ternary related = ReferenceEquals(targetParameterType, sourceParameterType)
+                ? Ternary.True
+                : compareTypes(targetParameterType, sourceParameterType);
             if (related == Ternary.False)
             {
                 return Ternary.False;
@@ -585,7 +643,9 @@ internal partial class Checker
                     returnTypes[index] = GetReturnTypeOfSignature(constituentSignatures[index]);
                 }
 
-                type = GetSubtypeReducedPrimitiveUnion(returnTypes);
+                type = returnTypes.Length == 1
+                    ? returnTypes[0]
+                    : GetSubtypeReducedPrimitiveUnion(returnTypes);
                 if (signature.Mapper is not null)
                 {
                     type = InstantiateType(type, signature.Mapper)

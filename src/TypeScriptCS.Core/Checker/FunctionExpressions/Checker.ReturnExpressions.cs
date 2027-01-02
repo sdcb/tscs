@@ -3,9 +3,10 @@
 // (getReturnTypeFromBody, checkAndAggregateReturnExpressionTypes,
 // mayReturnNever, and checkFunctionExpressionOrObjectLiteralMethodDeferred).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
-// Apache-2.0 modifications: ports return-expression aggregation, literal return
-// widening, contextual return preservation, and deferred arrow/function-expression
-// checking over Functions.CheckReturnExpression, UnwrapReturnType,
+// Apache-2.0 modifications: ports return-expression aggregation, single-member
+// subtype-union preservation, literal return widening, contextual return
+// preservation, and deferred arrow/function-expression checking over
+// Functions.CheckReturnExpression, UnwrapReturnType,
 // CheckAllCodePathsInNonVoidFunctionReturnOrThrow, and FunctionHasImplicitReturn.
 // Async, generator, promise, and recursive call-return inference branches fail explicitly.
 
@@ -77,7 +78,9 @@ internal partial class Checker
             }
             else
             {
-                returnType = GetSubtypeReducedPrimitiveUnion(types);
+                returnType = types.Length == 1
+                    ? types[0]
+                    : GetSubtypeReducedPrimitiveUnion(types);
             }
         }
 
