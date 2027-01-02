@@ -261,6 +261,80 @@ internal static class Program
             [2454, 2454],
             null),
         new(
+            "source.useBeforeDeclaration",
+            "source",
+            "let copy: number = later;\nlet later: number = 1;\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.selfInitializer",
+            "source",
+            "let a: number = a;\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.blockUseBeforeDeclaration",
+            "source",
+            "{\n  let copy: number = later;\n  let later: number = 1;\n}\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.shadowedUseBeforeDeclaration",
+            "source",
+            "let value: number = 1;\n" +
+            "{\n  let result: string = value;\n  let value: string = \"inner\";\n}\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.nestedShadowDoesNotLeak",
+            "source",
+            "let value: number = 1;\n" +
+            "{\n  let copy: number = value;\n  { let value: string = \"inner\"; }\n}\n",
+            -1,
+            StrictConfig,
+            [],
+            null),
+        new(
+            "source.multipleUsesBeforeDeclaration",
+            "source",
+            "let first: number = later + later;\nlet later: number = 1;\n",
+            -1,
+            StrictConfig,
+            [2448, 2448, 2454, 2454],
+            null),
+        new(
+            "source.utf8UseBeforeDeclaration",
+            "source",
+            "// 中文😀\nlet 副本: number = 后续;\nlet 后续: number = 1;\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.sameDeclarationListUseBefore",
+            "source",
+            "let copy: number = later, later: number = 1;\n",
+            -1,
+            StrictConfig,
+            [2448, 2454],
+            null),
+        new(
+            "source.blockMissing",
+            "source",
+            "{\n  let copy: number = missing;\n}\n",
+            -1,
+            StrictConfig,
+            [2304],
+            null),
+        new(
             "expr.numberBinding",
             "expression",
             "let a: number = 1;\nconst b: number = a;\n",
@@ -506,10 +580,11 @@ internal static class Program
     private static void VerifyExpectations(DifferentialCase item, string[] lines)
     {
         string diagnosticsPrefix = item.Mode == "source" ? "file.0.first" : "diagnostics";
+        int diagnosticCodeSegmentCount = diagnosticsPrefix.Split('.').Length + 2;
         int[] actualCodes = lines
             .Select(static line => line.Split('\t', 2))
-            .Where(parts => parts.Length == 2 && parts[0].EndsWith(".code", StringComparison.Ordinal))
             .Where(parts => parts[0].StartsWith(diagnosticsPrefix + ".", StringComparison.Ordinal))
+            .Where(parts => IsTopLevelDiagnosticCodeKey(parts[0], diagnosticCodeSegmentCount))
             .Select(static parts => int.Parse(parts[1], CultureInfo.InvariantCulture))
             .OrderBy(static code => code)
             .ToArray();
@@ -531,6 +606,14 @@ internal static class Program
                     $"Case '{item.Id}' type '{typeLine}' does not contain '{item.ExpectedTypeContains}'.");
             }
         }
+    }
+
+    private static bool IsTopLevelDiagnosticCodeKey(string key, int expectedSegmentCount)
+    {
+        string[] segments = key.Split('.');
+        return segments.Length == expectedSegmentCount &&
+               segments[^1] == "code" &&
+               int.TryParse(segments[^2], NumberStyles.None, CultureInfo.InvariantCulture, out _);
     }
 
     private static int VerifyExplicitBoundaries(string fixtureContainer)

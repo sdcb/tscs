@@ -16,7 +16,9 @@ The verifier creates temporary source projects and compares the C# snapshots
 against the pinned upstream Go compiler through read-only overlay hooks. It
 checks `let a: number = 1; const b: string = a;`, valid bindings, undeclared
 identifier diagnostics (`TS2304`) including UTF-8 byte ranges, uninitialized
-variables (`TS2454`) in strict and loose null modes, readonly assignment
+variables (`TS2454`) in strict and loose null modes, block-scoped use-before-
+declaration diagnostics (`TS2448`) with declaration related information
+(`TS2728`) across blocks and shadowing scopes, readonly assignment
 diagnostics (`TS2588`), parenthesized and `typeof` identifiers, literal and
 union flow reduction, shadowed bindings, assignment and branching flow,
 `typeof` condition narrowing, and the identity of repeated identifier type

@@ -32,6 +32,10 @@ internal partial class Checker
             return RequireInitializedType(ErrorType, nameof(ErrorType));
         }
 
+        // Upstream reports block-scoped declaration order during successful name
+        // resolution, before assignment validation and control-flow analysis.
+        CheckResolvedBlockScopedVariableForIdentifier(symbol, node);
+
         if (ReferenceEquals(symbol, ArgumentsSymbol))
         {
             throw UnsupportedIdentifierFeature("the implicit arguments symbol type");
