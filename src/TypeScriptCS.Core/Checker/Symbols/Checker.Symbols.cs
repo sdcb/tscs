@@ -46,7 +46,6 @@ internal partial class Checker
 
     private List<TypeResolution>? _typeResolutions;
     private int _resolutionStart = 0;
-    private Dictionary<TypeId, Type>? _widenedTypes;
 
     /// <summary>Returns the type of a symbol through the upstream symbol dispatch path.</summary>
     internal Type GetTypeOfSymbol(Symbol symbol)
@@ -747,80 +746,6 @@ internal partial class Checker
         }
 
         return type;
-    }
-
-    private Type GetWidenedType(Type type) => GetWidenedTypeWithContext(type, null);
-
-    /// <summary>Widens types when propagating object flags require it, preserving root cache identity.</summary>
-    private Type GetWidenedTypeWithContext(Type type, object? context)
-    {
-        if ((type.ObjectFlags() & ObjectFlags.RequiresWidening) == 0)
-        {
-            return type;
-        }
-
-        if (context is null &&
-            _widenedTypes is not null &&
-            _widenedTypes.TryGetValue(type.Id(), out Type? cached))
-        {
-            return cached;
-        }
-
-        Type? result;
-        if ((type.Flags() & (TypeFlags.Any | TypeFlags.Nullable)) != 0)
-        {
-            result = RequireInitializedType(AnyType, nameof(AnyType));
-        }
-        else if ((type.ObjectFlags() & ObjectFlags.ObjectLiteral) != 0)
-        {
-            throw UnsupportedSymbolFeature("getWidenedTypeOfObjectLiteral");
-        }
-        else if ((type.Flags() & TypeFlags.Union) != 0)
-        {
-            object unionContext = context ?? new object();
-            Type[] types = type.Types() ?? [];
-            var widened = new Type[types.Length];
-            for (int index = 0; index < types.Length; index++)
-            {
-                Type constituent = types[index];
-                if ((constituent.ObjectFlags() & ObjectFlags.ObjectLiteral) != 0)
-                {
-                    throw UnsupportedSymbolFeature("empty-object widening union reduction");
-                }
-
-                widened[index] = (constituent.Flags() & TypeFlags.Nullable) != 0
-                    ? constituent
-                    : GetWidenedTypeWithContext(constituent, unionContext);
-            }
-
-            result = GetUnionTypeEx(widened, UnionReduction.Literal, alias: null, origin: null);
-        }
-        else if ((type.Flags() & TypeFlags.Intersection) != 0)
-        {
-            Type[] types = type.Types() ?? [];
-            var widened = new Type[types.Length];
-            for (int index = 0; index < types.Length; index++)
-            {
-                widened[index] = GetWidenedType(types[index]);
-            }
-
-            result = GetIntersectionType(widened);
-        }
-        else if ((type.ObjectFlags() & (ObjectFlags.Reference | ObjectFlags.Tuple)) != 0)
-        {
-            throw UnsupportedSymbolFeature("array or tuple widening");
-        }
-        else
-        {
-            result = null;
-        }
-
-        if (result is not null && context is null)
-        {
-            (_widenedTypes ??= new Dictionary<TypeId, Type>())[type.Id()] = result;
-        }
-
-        return result ?? type;
     }
 
     private void ReportErrorsFromWidening(Node declaration, Type type, WideningKind wideningKind)
