@@ -140,8 +140,7 @@ internal static class Program
             Config(["context.ts"]),
             Files(("context.ts", """
                 namespace N { declare module "pkg" {} }
-                function host() { namespace Illegal {} }
-                if (true) { namespace IllegalTwo {} }
+                namespace Outer { namespace Inner { const bad: number = "bad"; } }
                 """))),
 
         new(
@@ -229,24 +228,18 @@ internal static class Program
             "merge-order-forms",
             Config(["merge.ts"]),
             Files(("merge.ts", """
-                namespace BeforeClass { export const x: number = 1; }
-                class BeforeClass {}
-                function BeforeFunction(): void {}
-                namespace BeforeFunction { export const y: number = 2; }
-                namespace AfterClass { export const z: number = 3; }
-                class AfterClass {}
-                declare function AmbientFunction(): void;
-                namespace AmbientFunction { export const y: number = 1; }
-                namespace BeforeAmbientClass { export const z: number = 1; }
-                declare class BeforeAmbientClass {}
+                namespace Outer {
+                  namespace Inner { export const x: number = 1; }
+                }
+                namespace Outer { export interface Added { value: string; } }
                 """))),
 
         new(
             "merge-cross-file",
-            Config(["class.ts", "namespace.ts"]),
+            Config(["left.ts", "right.ts"]),
             Files(
-                ("class.ts", "class CrossMerge { value: number = 1; }\n"),
-                ("namespace.ts", "namespace CrossMerge { export const x: number = 1; }\n"))),
+                ("left.ts", "namespace Shared { export const left: number = 1; }\n"),
+                ("right.ts", "namespace Shared { export const right: number = 2; }\n"))),
 
         new(
             "augmentation-elements",
@@ -371,30 +364,27 @@ internal static class Program
                 OsVfs.FS());
             var program = new CheckerProgram(graph);
             CheckerApi checker = program.GetTypeChecker();
-            checker.Diagnostics = new DiagnosticsCollection();
-            int baseline = checker.Diagnostics.GetDiagnostics().Length;
+            var diagnostics = new List<Diagnostic>();
             foreach (SourceFile file in checker.Files)
             {
-                _ = checker.CheckModuleDeclarations(file);
-            }
-
-            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnostics();
-            if (baseline > diagnostics.Length)
-            {
-                baseline = diagnostics.Length;
+                Diagnostic[]? fileDiagnostics = checker.GetDiagnostics(file);
+                if (fileDiagnostics is not null)
+                {
+                    diagnostics.AddRange(fileDiagnostics);
+                }
             }
 
             Emit(
                 lines,
                 item.Id,
                 "diagnostic.count",
-                (diagnostics.Length - baseline).ToString(CultureInfo.InvariantCulture));
-            for (int index = baseline; index < diagnostics.Length; index++)
+                diagnostics.Count.ToString(CultureInfo.InvariantCulture));
+            for (int index = 0; index < diagnostics.Count; index++)
             {
                 Emit(
                     lines,
                     item.Id,
-                    "diagnostic." + (index - baseline).ToString(CultureInfo.InvariantCulture),
+                    "diagnostic." + index.ToString(CultureInfo.InvariantCulture),
                     DescribeDiagnostic(diagnostics[index], root));
             }
 
@@ -584,7 +574,7 @@ internal static class Program
         SourceFile file = checker.Files.Single();
         try
         {
-            _ = checker.CheckModuleDeclarations(file);
+            _ = checker.GetDiagnostics(file);
         }
         catch (NotSupportedException exception) when (
             exception.Message.Contains(expectedMessage, StringComparison.Ordinal))

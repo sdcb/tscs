@@ -33,6 +33,10 @@
 // in those block bodies use the shared return-expression checking path. Unported
 // statements, source-file ambient grammar, other deferred-node families, unused
 // checking, and reachability analysis fail explicitly.
+// Module, namespace, ambient external module, global augmentation, and module
+// augmentation declarations dispatch into Checker/ModuleDeclarations. ModuleBlock
+// bodies and import-attribute type literals traverse through checkSourceElement
+// so module bodies and nested declarations preserve the upstream source order.
 
 using System;
 using System.Collections.Generic;
@@ -270,6 +274,10 @@ internal partial class Checker
                 CheckEnumMember(node);
                 return;
 
+            case Kind.ModuleDeclaration:
+                CheckModuleDeclaration(node);
+                return;
+
             case Kind.ImportDeclaration:
             case Kind.JSImportDeclaration:
                 CheckImportDeclaration(NodeCasts.AsImportDeclaration(node));
@@ -288,7 +296,12 @@ internal partial class Checker
                 return;
 
             case Kind.Block:
+            case Kind.ModuleBlock:
                 CheckBlock(node);
+                return;
+
+            case Kind.TypeLiteral:
+                CheckTypeLiteralForVariable(node);
                 return;
 
             case Kind.IfStatement:
@@ -703,20 +716,48 @@ internal partial class Checker
         return false;
     }
 
-    /// <summary>Ports the supported <c>checkBlock</c> statement traversal.</summary>
+    /// <summary>Ports <c>checkBlock</c> for blocks and module blocks.</summary>
     internal void CheckBlock(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
-        if (node is not Block block)
+        if (node.Kind is not (Kind.Block or Kind.ModuleBlock))
         {
-            throw new ArgumentException("Expected a Block node.", nameof(node));
+            throw new ArgumentException("Expected a Block or ModuleBlock node.", nameof(node));
         }
 
-        _ = CheckGrammarStatementInAmbientContextForSlice(block);
-        CheckSourceElements(block.Statements?.Nodes);
-        // registerForUnusedIdentifiersCheck is intentionally unavailable here;
-        // CheckSourceFile rejects any non-declaration unused-identifier pass.
+        if (node.Kind == Kind.Block)
+        {
+            _ = CheckGrammarStatementInAmbientContextForSlice(node);
+        }
+
+        if (IsFunctionOrModuleBlock(node))
+        {
+            bool saveFlowAnalysisDisabled = _flowAnalysisDisabled;
+            try
+            {
+                CheckSourceElements(NodeAccessors.Statements(node));
+            }
+            finally
+            {
+                _flowAnalysisDisabled = saveFlowAnalysisDisabled;
+            }
+        }
+        else
+        {
+            CheckSourceElements(NodeAccessors.Statements(node));
+        }
+
+        if (NodeAccessors.LocalsContainerData(node)?.Locals?.Len() > 0)
+        {
+            RegisterForUnusedIdentifiersCheck(node);
+        }
     }
+
+    private static bool IsFunctionOrModuleBlock(Node node) =>
+        node.Kind is Kind.SourceFile or Kind.ModuleBlock ||
+        node.Kind == Kind.Block &&
+        node.Parent is not null &&
+        AstTools.IsFunctionLikeDeclarationKind(node.Parent.Kind);
 
     /// <summary>Ports the supported <c>checkIfStatement</c> order and empty-body diagnostic.</summary>
     internal void CheckIfStatement(Node node)

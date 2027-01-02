@@ -921,6 +921,40 @@ internal static class Program
                     "unknownValue();\n",
             },
             [18046]),
+        new DifferentialCase(
+            "namespace-body-and-keyword",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "namespace Values {\n" +
+                    "  export const answer: number = \"bad\";\n" +
+                    "  export interface Shape { value: string; }\n" +
+                    "}\n" +
+                    "module Legacy { export const value: number = 1; }\n",
+            },
+            [2322, 1540]),
+        new DifferentialCase(
+            "ambient-module-initializer",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "declare namespace Values { const answer: number; }\n" +
+                    "declare module \"pkg\" { export const value: number = 1; }\n",
+            },
+            [1039]),
+        new DifferentialCase(
+            "nested-namespace-and-ambient-module",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] =
+                    "namespace Outer.Inner { export const value: number = 1; }\n" +
+                    "namespace Outer { export interface Added { x: number; } }\n" +
+                    "namespace Scope { declare module \"pkg\" {} }\n",
+            },
+            [2435]),
     ];
 
     private static List<string> RunCSharp(OracleRequest request)

@@ -16,11 +16,13 @@ their UTF-8 byte ranges and source order.
 
 `CheckModuleDeclarations(SourceFile)` is the dedicated verifier entry. It
 invokes `CheckModuleDeclaration` for each outermost module declaration in source
-order. Module bodies are checked through `CheckModuleBlock`, which mirrors the
-upstream `ModuleBlock` branch of `checkBlock`: flow-analysis state is restored,
-nested module declarations recurse into this slice, and all other statement
-kinds delegate to `Checker/SourceChecking`. Dotted namespace declarations whose
-body is directly another module declaration are handled by the same traversal.
+order. `CheckModuleDeclaration` calls `Checker/SourceChecking`'s real
+`CheckSourceElement` path for module bodies and import-attribute type literals.
+`SourceChecking` dispatches `ModuleDeclaration` back into this slice,
+`ModuleBlock` into the shared `checkBlock` implementation, and `TypeLiteral`
+into the landed type-literal checker. Nested and dotted namespace declarations
+therefore traverse through the same source-element ordering, current-node
+state, JSDoc check, and flow-analysis restoration as top-level declarations.
 
 The slice reuses the landed shared checker behavior directly: module-element
 context and declaration-name collisions from `Checker/ModuleChecking`,
@@ -32,10 +34,8 @@ type-node resolution from `Checker/TypeNodes`. `GetTypeOfModuleImportAttributes`
 uses a reference-identity cache keyed by module symbol, matching the upstream
 map.
 
-SourceChecking wiring is intentionally unchanged in this slice. Supported
-module-body statements therefore run through the existing SourceChecking
-dispatch. A module declaration nested inside an unported statement container
-inside a module body remains an explicit boundary, as do type-literal member
-kinds outside the existing `CheckTypeLiteralForVariable` support. Unsupported
-paths throw `NotSupportedException` rather than fabricating a successful
-check.
+Module-body statements run through the existing SourceChecking dispatch. A
+module declaration nested inside an unported statement container inside a
+module body remains an explicit boundary, as do type-literal member kinds
+outside the existing `CheckTypeLiteralForVariable` support. Unsupported paths
+throw `NotSupportedException` rather than fabricating a successful check.

@@ -9,8 +9,9 @@
 // Apache-2.0 modifications: ports module, namespace, ambient external module, and
 // module augmentation checking to the shared C# Checker over the existing Program,
 // SourceChecking, ModuleChecking, ExportChecking, Symbols, Grammar, Declarations, and
-// TypeNodes slices. Module blocks are traversed with module declarations dispatched
-// back into this slice while their other statements continue through SourceChecking.
+// TypeNodes slices. Module bodies and nested declarations traverse through
+// SourceChecking's checkSourceElement dispatch; module blocks use the shared checkBlock
+// path, and import-attribute type literals use the shared type-literal source path.
 // Diagnostic order, UTF-8 byte offsets, symbol and source-file identity, module
 // instantiation state, and import-attributes type caching follow the pinned Go source.
 
@@ -107,7 +108,7 @@ internal partial class Checker
         Node? body = declaration.Body;
         if (body is not null)
         {
-            _ = CheckModuleTraversalElement(body);
+            _ = CheckSourceElement(body);
             if (!AstApi.IsGlobalScopeAugmentation(node))
             {
                 RegisterForUnusedIdentifiersCheck(node);
@@ -314,7 +315,7 @@ internal partial class Checker
     private void CheckImportAttributesType(TypeLiteralNode attributes)
     {
         _ = CheckGrammarImportAttributesType(attributes);
-        _ = CheckModuleTraversalElement(attributes);
+        _ = CheckSourceElement(attributes);
         Type importAttributesType = GetExportGlobalImportAttributesTypeChecked();
         Type moduleAttributesType = GetTypeOfModuleDeclarationImportAttributes(attributes);
         if (!ReferenceEquals(importAttributesType, GetExportEmptyObjectType()))
@@ -465,108 +466,5 @@ internal partial class Checker
                 break;
             }
         }
-    }
-
-    /// <summary>
-    /// Ports the <c>checkBlock</c> path for a <c>ModuleBlock</c>. This is the body
-    /// entry reached by <c>checkModuleDeclaration</c> before SourceChecking is wired
-    /// to dispatch module blocks.
-    /// </summary>
-    internal void CheckModuleBlock(Node node)
-    {
-        ArgumentNullException.ThrowIfNull(node);
-        if (node.Kind != Kind.ModuleBlock)
-        {
-            throw new ArgumentException("Expected a ModuleBlock node.", nameof(node));
-        }
-
-        ModuleBlock block = NodeCasts.AsModuleBlock(node);
-        bool saveFlowAnalysisDisabled = _flowAnalysisDisabled;
-        try
-        {
-            Node[]? statements = block.Statements?.Nodes;
-            if (statements is not null)
-            {
-                for (int index = 0; index < statements.Length; index++)
-                {
-                    _ = CheckModuleTraversalElement(statements[index]);
-                }
-            }
-        }
-        finally
-        {
-            _flowAnalysisDisabled = saveFlowAnalysisDisabled;
-        }
-
-        if (NodeAccessors.LocalsContainerData(block)?.Locals?.Len() > 0)
-        {
-            RegisterForUnusedIdentifiersCheck(block);
-        }
-    }
-
-    /// <summary>
-    /// Mirrors <c>checkSourceElement</c> for module blocks, nested module
-    /// declarations, and import-attribute type literals while delegating every
-    /// other source element to SourceChecking.
-    /// </summary>
-    private bool CheckModuleTraversalElement(Node? node)
-    {
-        if (node is null)
-        {
-            return false;
-        }
-
-        if (node.Kind is not (Kind.ModuleDeclaration or Kind.ModuleBlock or Kind.TypeLiteral))
-        {
-            return CheckSourceElement(node);
-        }
-
-        Node? saveCurrentNode = CurrentNode;
-        bool saveWithinUnreachableCode = _withinUnreachableCode;
-        int saveResolutionCount = _typeResolutions?.Count ?? 0;
-        int saveResolutionStart = _resolutionStart;
-        CurrentNode = node;
-        InstantiationCount = 0;
-        try
-        {
-            CheckSourceElementJSDoc(node);
-            CompilerOptions options = RequireSourceCheckingOptions();
-            if (!_withinUnreachableCode &&
-                options.AllowUnreachableCode != Tristate.TSTrue &&
-                CheckSourceElementUnreachable(node))
-            {
-                _withinUnreachableCode = true;
-            }
-
-            if (node.Kind == Kind.ModuleDeclaration)
-            {
-                CheckModuleDeclaration(node);
-            }
-            else if (node.Kind == Kind.ModuleBlock)
-            {
-                CheckModuleBlock(node);
-            }
-            else
-            {
-                CheckTypeLiteralForVariable(node);
-            }
-        }
-        catch
-        {
-            if (_typeResolutions is { } resolutions && resolutions.Count > saveResolutionCount)
-            {
-                resolutions.RemoveRange(saveResolutionCount, resolutions.Count - saveResolutionCount);
-            }
-
-            _resolutionStart = saveResolutionStart;
-            throw;
-        }
-        finally
-        {
-            CurrentNode = saveCurrentNode;
-            _withinUnreachableCode = saveWithinUnreachableCode;
-        }
-
-        return false;
     }
 }

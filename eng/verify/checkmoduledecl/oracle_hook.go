@@ -7,6 +7,7 @@
 package checker
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -77,21 +78,20 @@ func moduleHookDescribeDiagnostic(diagnostic *ast.Diagnostic, root string) strin
 	)
 }
 
-// TSCSCheckModuleDeclarationsSnapshot invokes the real upstream
-// checkModuleDeclaration on each outermost module declaration and exposes the
-// resulting diagnostics and module/import-attributes state shared with C#.
+// TSCSCheckModuleDeclarationsSnapshot traverses each Program source file
+// through the real upstream Checker.GetDiagnostics source-checking entry and
+// exposes the resulting diagnostics and module/import-attributes state shared
+// with C#.
 func TSCSCheckModuleDeclarationsSnapshot(c *Checker, files []*ast.SourceFile, normalizeRoot string) []string {
-	// Isolate diagnostics produced by this slice from checker-construction
-	// diagnostics for unavailable lib globals.
-	c.diagnostics = ast.DiagnosticsCollection{}
-	baseline := len(c.diagnostics.GetDiagnostics())
+	ctx := context.Background()
+	diagnostics := []*ast.Diagnostic{}
 	modules := []*ast.Node{}
 
 	for _, file := range files {
+		diagnostics = append(diagnostics, c.GetDiagnostics(ctx, file)...)
 		var visit func(*ast.Node)
 		visit = func(node *ast.Node) {
 			if node.Kind == ast.KindModuleDeclaration {
-				c.checkModuleDeclaration(node)
 				modules = append(modules, node)
 				return
 			}
@@ -105,16 +105,12 @@ func TSCSCheckModuleDeclarationsSnapshot(c *Checker, files []*ast.SourceFile, no
 		}
 	}
 
-	diagnostics := c.diagnostics.GetDiagnostics()
-	if baseline > len(diagnostics) {
-		baseline = len(diagnostics)
-	}
 	var lines []string
-	moduleHookEmit(&lines, "diagnostic.count", fmt.Sprintf("%d", len(diagnostics)-baseline))
-	for index := baseline; index < len(diagnostics); index++ {
+	moduleHookEmit(&lines, "diagnostic.count", fmt.Sprintf("%d", len(diagnostics)))
+	for index := 0; index < len(diagnostics); index++ {
 		moduleHookEmit(
 			&lines,
-			fmt.Sprintf("diagnostic.%d", index-baseline),
+			fmt.Sprintf("diagnostic.%d", index),
 			moduleHookDescribeDiagnostic(diagnostics[index], normalizeRoot),
 		)
 	}
