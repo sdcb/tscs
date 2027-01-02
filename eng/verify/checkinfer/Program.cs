@@ -4,7 +4,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: deterministic differential verifier for inference
 // contexts, candidate collection, priority replacement, result synthesis,
-// mapper fixing, ordinary generic calls, and explicit unsupported boundaries.
+// mapper fixing, constraints/defaults, contextual returns, contextual signature
+// instantiation, ordinary generic calls, and explicit unsupported boundaries.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -25,6 +26,7 @@ internal static class Program
 {
     private const string InferenceSource = """
         interface Box<out T> { value: T; }
+        interface Fn<A> { (y: A): number; }
         declare function identity<T>(x: T): T;
         declare function discard<T>(x: T): void;
         declare function pair<T, U>(a: T, b: U): [T, U];
@@ -32,6 +34,17 @@ internal static class Program
         declare function list<T>(x: T[]): T[];
         declare function unbox<T>(box: Box<T>): T;
         declare function badRest<T>(...args: T): void;
+        declare function constrained<T extends string>(x: T): T;
+        declare function bounded<T extends string | number>(x: T): T;
+        declare function unionParam<T>(x: T | "literal"): T;
+        declare function make<T>(): T;
+        declare function withDefault<T extends string = "fallback">(x?: T): T;
+        declare function fallbackDefault<T = boolean, U = T>(x: U): T | U;
+        declare function sourceGeneric<T>(x: T): T[];
+        declare function sourceReturn<T>(): T[];
+        declare function contextualSignature(x: string): number[];
+        declare function factory<T>(x: T): Fn<T>;
+        declare function second<T>(x: T): T;
 
         identity(42);
         identity("hello");
@@ -41,6 +54,15 @@ internal static class Program
         pick(1, 2);
         pick("x", "y");
         badRest(1);
+        constrained("ok");
+        constrained(1);
+        bounded(true);
+        unionParam("literal");
+        unionParam(42);
+        const contextual: string = make();
+        const contextualArg: string = identity(42);
+        withDefault();
+        fallbackDefault(1);
         """;
 
     private static async Task<int> Main(string[] args)
@@ -57,7 +79,8 @@ internal static class Program
                 $"PASS check inference: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
                 "Go/C# observations cover identities, multi-parameter calls, direct candidates, " +
                 "priority replacement, array references, widening, mapper fixing, cloning, " +
-                "and signature instantiation; " +
+                "signature instantiation, contextual returns, constraints/defaults, and " +
+                "contextual-signature linking; " +
                 $"{unsupported.ToString(CultureInfo.InvariantCulture)} unported branches failed explicitly.");
             return 0;
         }
@@ -113,7 +136,8 @@ internal static class Program
                 detail = "i=" + type.AsIntrinsicType().IntrinsicName();
             }
 
-            return $"f={(uint)type.Flags():X};o={(uint)type.ObjectFlags():X};d={detail}";
+            int fresh = Checker.IsFreshLiteralType(type) ? 1 : 0;
+            return $"f={(uint)type.Flags():X};o={(uint)type.ObjectFlags():X};fr={fresh};d={detail}";
         }
 
         string FormatTypes(IEnumerable<Type> types) => string.Join(",", types.Select(FormatType));
@@ -121,10 +145,10 @@ internal static class Program
         SourceFile file = ParseAndBind(InferenceSource);
         Node[] declarations = FindAll(file, Kind.FunctionDeclaration);
         Node[] calls = FindAll(file, Kind.CallExpression);
-        if (declarations.Length != 7 || calls.Length != 8)
+        if (declarations.Length != 18 || calls.Length != 17)
         {
             throw new InvalidDataException(
-                $"Expected 7 declarations and 8 calls, got {declarations.Length.ToString(CultureInfo.InvariantCulture)} and {calls.Length.ToString(CultureInfo.InvariantCulture)}.");
+                $"Expected 18 declarations and 17 calls, got {declarations.Length.ToString(CultureInfo.InvariantCulture)} and {calls.Length.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         Checker checker = CreateChecker(strictNullChecks: true);
@@ -136,8 +160,13 @@ internal static class Program
             signatures.Add(name, checker.GetSignatureFromDeclaration(declaration));
         }
 
-        for (int index = 0; index < 7; index++)
+        for (int index = 0; index < calls.Length; index++)
         {
+            if (index == 7)
+            {
+                continue;
+            }
+
             Node call = calls[index];
             string name = NodeAccessors.Text(NodeAccessors.Expression(call)!) ??
                 throw new InvalidOperationException("Call expression has no callee name.");
@@ -156,6 +185,22 @@ internal static class Program
             if (result is null)
             {
                 throw new InvalidDataException($"Generic call {index.ToString(CultureInfo.InvariantCulture)} produced no inference result.");
+            }
+
+            if (index == 13 &&
+                (result.Context.ReturnMapper is null ||
+                 result.TypeArguments[0].Flags() != TypeFlags.String))
+            {
+                throw new InvalidDataException(
+                    "Contextual return inference did not infer the contextual string type for make().");
+            }
+
+            if (index == 14 &&
+                (result.Context.ReturnMapper is null ||
+                 (result.TypeArguments[0].Flags() & TypeFlags.NumberLiteral) == 0))
+            {
+                throw new InvalidDataException(
+                    "Argument inference did not replace contextual return inference for identity(42).");
             }
 
             Emit(prefix + ".typeArgs", FormatTypes(result.TypeArguments));
@@ -188,6 +233,7 @@ internal static class Program
             Type? mapped = mapper is null ? null : checker.InstantiateType(firstParameter, mapper);
             Emit(prefix + ".mappedSame", ReferenceEquals(mapped, result.TypeArguments[0]));
             Emit(prefix + ".afterMapFirstFixed", result.Context.Inferences[0].IsFixed);
+            Emit(prefix + ".returnMapperPresent", result.Context.ReturnMapper is not null);
         }
 
         Signature identity = signatures["identity"];
@@ -215,7 +261,8 @@ internal static class Program
         Emit("direct.array.topLevel", arrayContext.Inferences[0].TopLevel);
         Emit("direct.array.result", FormatType(checker.GetInferredType(arrayContext, 0)));
 
-        Node interfaceDeclaration = FindAll(file, Kind.InterfaceDeclaration).Single();
+        Node interfaceDeclaration = FindAll(file, Kind.InterfaceDeclaration).Single(node =>
+            NodeAccessors.Text(NodeAccessors.Name(node)!) == "Box");
         Symbol boxSymbol = NodeCasts.AsInterfaceDeclaration(interfaceDeclaration).Symbol
             ?? throw new InvalidOperationException("Bound Box interface has no symbol.");
         Type declaredBox = checker.GetDeclaredTypeOfSymbol(boxSymbol);
@@ -347,6 +394,122 @@ internal static class Program
         Emit("fixing.after", fixing.Inferences[0].IsFixed);
         Emit("fixing.distinctMapper", !ReferenceEquals(fixingMapper, fixing.NonFixingMapper));
 
+        Signature constrained = signatures["constrained"];
+        Signature bounded = signatures["bounded"];
+        Signature withDefault = signatures["withDefault"];
+        Signature fallbackDefault = signatures["fallbackDefault"];
+        Signature sourceGeneric = signatures["sourceGeneric"];
+        Signature sourceReturn = signatures["sourceReturn"];
+        Signature contextualSignature = signatures["contextualSignature"];
+        Signature factory = signatures["factory"];
+        Signature second = signatures["second"];
+
+        Type constrainedT = constrained.TypeParameters()![0];
+        Type withDefaultT = withDefault.TypeParameters()![0];
+        Type? resolvedConstraint = checker.GetConstraintOfTypeParameterForInference(constrainedT);
+        Type? resolvedDefault = checker.GetDefaultFromTypeParameterForInference(withDefaultT);
+        Emit("constraint.resolved", FormatType(resolvedConstraint!));
+        Emit("constraint.bounded", FormatType(checker.GetConstraintOfTypeParameterForInference(bounded.TypeParameters()![0])!));
+        Emit("default.resolved", FormatType(resolvedDefault!));
+
+        Signature withDefaultInstantiation = checker.GetSignatureInstantiation(
+            withDefault,
+            null,
+            isJavaScript: false,
+            inferredTypeParameters: null);
+        Emit("instantiation.withDefault.param0", FormatType(
+            checker.GetTypeAtPosition(withDefaultInstantiation, 0)));
+        Emit("instantiation.withDefault.return", FormatType(
+            checker.GetReturnTypeOfSignature(withDefaultInstantiation)));
+
+        Signature fallbackInstantiation = checker.GetSignatureInstantiation(
+            fallbackDefault,
+            [checker.NumberType!],
+            isJavaScript: false,
+            inferredTypeParameters: null);
+        Emit("instantiation.fallback.param0", FormatType(
+            checker.GetTypeAtPosition(fallbackInstantiation, 0)));
+        Emit("instantiation.fallback.return", FormatType(
+            checker.GetReturnTypeOfSignature(fallbackInstantiation)));
+
+        Signature parameterContext = checker.InstantiateSignatureInContextOf(
+            sourceGeneric,
+            contextualSignature,
+            inferenceContext: null,
+            compareTypes: null);
+        Emit("contextSignature.parameter.param0", FormatType(
+            checker.GetTypeAtPosition(parameterContext, 0)));
+        Emit("contextSignature.parameter.return", FormatType(
+            checker.GetReturnTypeOfSignature(parameterContext)));
+
+        Signature returnContext = checker.InstantiateSignatureInContextOf(
+            sourceReturn,
+            contextualSignature,
+            inferenceContext: null,
+            compareTypes: null);
+        Emit("contextSignature.return.paramCount", checker.GetParameterCount(returnContext));
+        Emit("contextSignature.return.return", FormatType(
+            checker.GetReturnTypeOfSignature(returnContext)));
+
+        Node fnInterfaceDeclaration = FindAll(file, Kind.InterfaceDeclaration).Single(node =>
+            NodeAccessors.Text(NodeAccessors.Name(node)!) == "Fn");
+        Symbol fnSymbol = NodeCasts.AsInterfaceDeclaration(fnInterfaceDeclaration).Symbol
+            ?? throw new InvalidOperationException("Bound Fn interface has no symbol.");
+        Type declaredFn = checker.GetDeclaredTypeOfSymbol(fnSymbol);
+        factory.ResolvedReturnType = checker.CreateTypeReference(
+            declaredFn,
+            [factory.TypeParameters()![0]]);
+        Type inferredTypeParameter = pair.TypeParameters()![1];
+        Signature factoryInstantiation = checker.GetSignatureInstantiation(
+            factory,
+            [checker.StringType!],
+            isJavaScript: false,
+            [inferredTypeParameter]);
+        Type factoryReturn = checker.GetReturnTypeOfSignature(factoryInstantiation);
+        Signature? factoryReturnSignature = checker.GetSingleCallOrConstructSignature(factoryReturn);
+        Emit("instantiation.special.returnSignaturePresent", factoryReturnSignature is not null);
+        Type[] returnTypeParameters = factoryReturnSignature?.TypeParameters() ?? [];
+        Emit("instantiation.special.returnTypeParameterCount", returnTypeParameters.Length);
+        Emit("instantiation.special.sameInferredTypeParameter",
+            returnTypeParameters.Length == 1 && ReferenceEquals(returnTypeParameters[0], inferredTypeParameter));
+        Emit("instantiation.special.param0", FormatType(
+            checker.GetTypeAtPosition(factoryInstantiation, 0)));
+        Emit("instantiation.special.returnTypeParameter0", FormatType(
+            checker.GetTypeAtPosition(factoryReturnSignature!, 0)));
+        Emit("instantiation.special.returnReturn", FormatType(
+            checker.GetReturnTypeOfSignature(factoryReturnSignature!)));
+        Emit("instantiation.special.singleSignatureFlag",
+            (factoryReturn.ObjectFlags() & ObjectFlags.SingleSignatureType) != 0);
+        Emit("instantiation.special.objectCached",
+            ReferenceEquals(checker.GetOrCreateTypeFromSignature(factoryReturnSignature!), factoryReturn));
+
+        Signature canonical = checker.GetCanonicalSignature(identity);
+        Emit("canonical.distinct", !ReferenceEquals(canonical, identity));
+        Emit("canonical.cachedSame", ReferenceEquals(checker.GetCanonicalSignature(identity), canonical));
+        Emit("canonical.typeParameterCount", canonical.TypeParameters()?.Length ?? 0);
+        Emit("canonical.param0SameOriginal", ReferenceEquals(
+            checker.GetTypeAtPosition(canonical, 0),
+            identityT));
+        Emit("canonical.returnSameOriginal", ReferenceEquals(
+            checker.GetReturnTypeOfSignature(canonical),
+            identityT));
+
+        Type secondT = second.TypeParameters()![0];
+        InferenceContext uniqueContext = checker.NewInferenceContext([], identity, InferenceFlags.None, null);
+        uniqueContext.InferredTypeParameters = [identityT];
+        Type[] unique = checker.GetUniqueTypeParameters(uniqueContext, second.TypeParameters()!);
+        Emit("unique.typeParameterCount", unique.Length);
+        Emit("unique.name", unique[0].SymbolValue?.Name() ?? string.Empty);
+        Emit("unique.targetSame", ReferenceEquals(
+            unique[0].AsTypeParameter().TargetData,
+            secondT));
+        Emit("unique.mapperPresent", unique[0].AsTypeParameter().Mapper is not null);
+        InferenceContext noCollisionContext = checker.NewInferenceContext([], identity, InferenceFlags.None, null);
+        Type[] noCollision = checker.GetUniqueTypeParameters(
+            noCollisionContext,
+            second.TypeParameters()!);
+        Emit("unique.noCollisionSame", ReferenceEquals(noCollision[0], secondT));
+
         return lines;
     }
 
@@ -372,25 +535,6 @@ internal static class Program
                 CheckMode.Normal,
                 out _);
         }, "Non-array rest generic inference");
-        count++;
-
-        SourceFile contextualFile = ParseAndBind(
-            "declare function identity<T>(x: T): T; const result: string = identity(1);");
-        Checker contextualChecker = CreateChecker(strictNullChecks: true);
-        Signature contextualSignature = contextualChecker.GetSignatureFromDeclaration(
-            FindAll(contextualFile, Kind.FunctionDeclaration).Single());
-        Node contextualCall = FindAll(contextualFile, Kind.CallExpression).Single();
-        Node[] contextualArgs = contextualChecker.GetEffectiveCallArguments(contextualCall);
-        ExpectNotSupported(() =>
-        {
-            _ = contextualChecker.TryInferGenericCallCandidate(
-                contextualCall,
-                contextualSignature,
-                contextualArgs,
-                contextualChecker.SubtypeRelation,
-                CheckMode.Normal,
-                out _);
-        }, "Contextual return-type inference");
         count++;
 
         SourceFile explicitFile = ParseAndBind(

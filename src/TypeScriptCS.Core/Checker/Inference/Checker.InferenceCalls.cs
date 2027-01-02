@@ -3,8 +3,9 @@
 // non-spread call-argument portion of generic call candidate resolution).
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: connects inference to the existing Calls, Signatures,
-// Types, Relations, and Expressions slices for ordinary generic calls. Contextual
-// return inference, JSX/JSDoc, spread arguments, and generic overload selection fail explicitly.
+// Types, Relations, and Expressions slices for ordinary generic calls. Simple
+// contextual return inference is linked; binding-pattern contexts, JSX/JSDoc,
+// spread arguments, and generic overload selection fail explicitly.
 
 using System;
 using TypeScriptCS.Ast;
@@ -15,8 +16,8 @@ namespace TypeScriptCS.Checker;
 internal partial class Checker
 {
     /// <summary>
-    /// Ports upstream <c>inferTypeArguments</c> for ordinary calls without contextual
-    /// return inference or non-array rest/spread arguments.
+    /// Ports upstream <c>inferTypeArguments</c> for ordinary calls including
+    /// contextual return inference. Non-array rest/spread and JSX arguments fail explicitly.
     /// </summary>
     internal Type[] InferTypeArguments(
         Node node,
@@ -35,12 +36,9 @@ internal partial class Checker
                 "Explicit type-argument node resolution belongs to call instantiation and is outside Checker/Inference.");
         }
 
-        if (node.Kind is not (Kind.Decorator or Kind.BinaryExpression) &&
-            GetContextualType(node) is not null &&
-            CouldContainTypeVariables(GetReturnTypeOfSignature(signature)))
+        if (node.Kind is not (Kind.Decorator or Kind.BinaryExpression))
         {
-            throw new NotSupportedException(
-                "Contextual return-type inference requires outer return mappers and binding-pattern handling outside Checker/Inference.");
+            InferFromContextualReturnType(node, signature, context);
         }
 
         Type? restType = GetNonArrayRestType(signature);
@@ -77,9 +75,11 @@ internal partial class Checker
                 continue;
             }
 
-            Type argumentType = IsInferenceContextTypeParameter(context, parameterType)
-                ? CheckExpressionEx(argument, checkMode)
-                : CheckExpressionWithContextualType(argument, parameterType, checkMode);
+            Type argumentType = CheckExpressionWithContextualTypeForInference(
+                argument,
+                parameterType,
+                context,
+                checkMode);
             InferTypes(
                 context.Inferences,
                 argumentType,
@@ -91,17 +91,200 @@ internal partial class Checker
         return GetInferredTypes(context);
     }
 
-    private static bool IsInferenceContextTypeParameter(InferenceContext context, Type type)
+    private void InferFromContextualReturnType(
+        Node node,
+        Signature signature,
+        InferenceContext context)
     {
-        for (int index = 0; index < context.Inferences.Length; index++)
+        Type[]? signatureTypeParameters = signature.TypeParameters();
+        bool skipBindingPatterns = true;
+        if (signatureTypeParameters is not null)
         {
-            if (ReferenceEquals(context.Inferences[index].TypeParameter, type))
+            for (int index = 0; index < signatureTypeParameters.Length; index++)
+            {
+                if (GetDefaultFromTypeParameterForInference(signatureTypeParameters[index]) is null)
+                {
+                    skipBindingPatterns = false;
+                    break;
+                }
+            }
+        }
+
+        Type? contextualType = GetContextualType(node);
+        if (contextualType is null)
+        {
+            return;
+        }
+
+        Type inferenceTargetType = GetReturnTypeOfSignature(signature);
+        if (!CouldContainTypeVariables(inferenceTargetType))
+        {
+            return;
+        }
+
+        if (!skipBindingPatterns && HasBindingPatternParentForInference(node))
+        {
+            throw new NotSupportedException(
+                "Contextual return inference from binding patterns requires ContextFlags.SkipBindingPatterns separation outside Checker/Inference.");
+        }
+
+        InferenceContext? outerContext = GetInferenceContext(node);
+        InferenceContext? outerSnapshot = CloneInferenceContext(outerContext, InferenceFlags.NoDefault);
+        TypeMapper? outerMapper = GetMapperFromContext(outerSnapshot);
+        Type instantiatedType = outerMapper is null
+            ? contextualType
+            : InstantiateType(contextualType, outerMapper) ?? contextualType;
+        Signature? contextualSignature = GetSingleCallSignature(instantiatedType);
+        Type inferenceSourceType;
+        if (contextualSignature is { } genericContextualSignature &&
+            genericContextualSignature.TypeParameters() is { Length: > 0 } contextualTypeParameters)
+        {
+            Signature contextualInstantiation = GetSignatureInstantiationWithoutFillingInTypeArguments(
+                genericContextualSignature,
+                contextualTypeParameters);
+            inferenceSourceType = GetOrCreateTypeFromSignature(contextualInstantiation);
+        }
+        else
+        {
+            inferenceSourceType = instantiatedType;
+        }
+
+        InferTypes(
+            context.Inferences,
+            inferenceSourceType,
+            inferenceTargetType,
+            InferencePriority.ReturnType,
+            contravariant: false);
+
+        InferenceContext returnContext = NewInferenceContext(
+            signatureTypeParameters ?? [],
+            signature,
+            context.Flags,
+            compareTypes: null);
+        TypeMapper? outerReturnMapper = outerContext is null
+            ? null
+            : CreateOuterReturnMapper(outerContext);
+        Type returnSourceType = outerReturnMapper is null
+            ? contextualType
+            : InstantiateType(contextualType, outerReturnMapper) ?? contextualType;
+        InferTypes(
+            returnContext.Inferences,
+            returnSourceType,
+            inferenceTargetType,
+            InferencePriority.ReturnType,
+            contravariant: false);
+        bool hasCandidates = false;
+        for (int index = 0; index < returnContext.Inferences.Length; index++)
+        {
+            if (HasInferenceCandidates(returnContext.Inferences[index]))
+            {
+                hasCandidates = true;
+                break;
+            }
+        }
+
+        context.ReturnMapper = hasCandidates
+            ? GetMapperFromContext(CloneInferredPartOfContext(returnContext))
+            : null;
+    }
+
+    private static bool HasBindingPatternParentForInference(Node node)
+    {
+        for (Node? current = node.Parent; current is not null; current = current.Parent)
+        {
+            if (current.Kind is Kind.BindingElement or Kind.ObjectBindingPattern or Kind.ArrayBindingPattern)
             {
                 return true;
+            }
+
+            if (current.Kind is Kind.VariableStatement or Kind.Block or Kind.SourceFile)
+            {
+                break;
             }
         }
 
         return false;
+    }
+
+    private Type CheckExpressionWithContextualTypeForInference(
+        Node node,
+        Type contextualType,
+        InferenceContext context,
+        CheckMode checkMode)
+    {
+        PushContextualType(node, contextualType, isCache: false);
+        PushInferenceContext(node, context);
+        try
+        {
+            Type type = CheckExpressionEx(
+                node,
+                checkMode | CheckMode.Contextual | CheckMode.Inferential);
+            context.IntraExpressionInferenceSites = null;
+            if (MayBeLiteralType(type) &&
+                IsLiteralOfContextualTypeForInference(type, contextualType))
+            {
+                type = GetRegularTypeOfLiteralTypeForContext(type);
+            }
+
+            return type;
+        }
+        finally
+        {
+            PopInferenceContext();
+            PopContextualType();
+        }
+    }
+
+    private bool IsLiteralOfContextualTypeForInference(Type candidateType, Type? contextualType)
+    {
+        if (contextualType is null)
+        {
+            return false;
+        }
+
+        if ((contextualType.Flags() & TypeFlags.UnionOrIntersection) != 0)
+        {
+            Type[] types = contextualType.Types() ?? [];
+            for (int index = 0; index < types.Length; index++)
+            {
+                if (IsLiteralOfContextualTypeForInference(candidateType, types[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ((contextualType.Flags() & TypeFlags.InstantiableNonPrimitive) != 0)
+        {
+            Type constraint = GetBaseConstraintOfTypeForInference(contextualType) ??
+                RequireInitializedType(UnknownType, nameof(UnknownType));
+            return (MaybeTypeOfKind(constraint, TypeFlags.String) &&
+                    MaybeTypeOfKind(candidateType, TypeFlags.StringLiteral)) ||
+                   (MaybeTypeOfKind(constraint, TypeFlags.Number) &&
+                    MaybeTypeOfKind(candidateType, TypeFlags.NumberLiteral)) ||
+                   (MaybeTypeOfKind(constraint, TypeFlags.BigInt) &&
+                    MaybeTypeOfKind(candidateType, TypeFlags.BigIntLiteral)) ||
+                   (MaybeTypeOfKind(constraint, TypeFlags.ESSymbol) &&
+                    MaybeTypeOfKind(candidateType, TypeFlags.UniqueESSymbol)) ||
+                   IsLiteralOfContextualTypeForInference(candidateType, constraint);
+        }
+
+        TypeFlags flags = contextualType.Flags();
+        return ((flags & (TypeFlags.StringLiteral |
+                          TypeFlags.Index |
+                          TypeFlags.TemplateLiteral |
+                          TypeFlags.StringMapping)) != 0 &&
+                MaybeTypeOfKind(candidateType, TypeFlags.StringLiteral)) ||
+               ((flags & TypeFlags.NumberLiteral) != 0 &&
+                MaybeTypeOfKind(candidateType, TypeFlags.NumberLiteral)) ||
+               ((flags & TypeFlags.BigIntLiteral) != 0 &&
+                MaybeTypeOfKind(candidateType, TypeFlags.BigIntLiteral)) ||
+               ((flags & TypeFlags.BooleanLiteral) != 0 &&
+                MaybeTypeOfKind(candidateType, TypeFlags.BooleanLiteral)) ||
+               ((flags & TypeFlags.UniqueESSymbol) != 0 &&
+                MaybeTypeOfKind(candidateType, TypeFlags.UniqueESSymbol));
     }
 
     /// <summary>
@@ -133,9 +316,20 @@ internal partial class Checker
             return false;
         }
 
-        InferenceContext context = NewInferenceContext(typeParameters, signature, flags, compareTypes: null);
-        Type[] typeArguments = InferTypeArguments(node, signature, args, checkMode, context);
-        Signature instantiatedSignature = CreateSignatureInstantiation(signature, typeArguments);
+        InferenceFlags inferenceFlags = flags |
+            (AstTools.IsInJSFile(node) ? InferenceFlags.AnyDefault : InferenceFlags.None);
+        InferenceContext context = NewInferenceContext(typeParameters, signature, inferenceFlags, compareTypes: null);
+        Type[] typeArguments = InferTypeArguments(
+            node,
+            signature,
+            args,
+            checkMode | CheckMode.SkipGenericFunctions,
+            context);
+        Signature instantiatedSignature = GetSignatureInstantiation(
+            signature,
+            typeArguments,
+            signature.DeclarationValue is { } declaration && AstTools.IsInJSFile(declaration),
+            context.InferredTypeParameters);
         bool applicable = IsSignatureApplicable(
             node,
             args,

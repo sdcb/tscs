@@ -12,7 +12,12 @@ supports direct type-parameter inference, arrays, unions and intersections,
 multiple inference sites with priority replacement, literal regularization or
 widening, common supertype/subtype selection, basic object properties and
 signatures, and ordinary call candidate inference through
-`InferTypeArguments` and `TryInferGenericCallCandidate`.
+`InferTypeArguments` and `TryInferGenericCallCandidate`. It also ports simple
+contextual return inference, declaration-backed inference constraints and
+defaults, `GetSignatureInstantiation`, `InstantiateSignatureInContextOf`,
+isolated signature object types, canonical signatures, and unique inferred
+type-parameter renaming. These entry points are ready for the function-
+expression and generic call-resolution wiring in later slices.
 
 The existing `TypeMapper.Map` dispatch is outside this slice. Because its
 pre-existing `TypeMapperKind.Inference` branch explicitly throws, the context
@@ -25,6 +30,10 @@ The following upstream paths are intentionally not claimed by this slice and
 fail explicitly when reached: conditional and template-literal inference,
 homomorphic or reverse mapped types, indexed signatures and indexed-access
 simplification, tuple spreading and variadic-tuple inference, JavaScript/JSDoc
-and JSX inference, contextual return inference, implicit structural variance
-computation for generic references without explicit `in`/`out` modifiers, and
-generic overload selection or failed-call diagnostics in `Checker/Calls`.
+and JSX inference, contextual return inference through binding patterns or
+context-sensitive function arguments, implicit structural variance computation
+for generic references without explicit `in`/`out` modifiers, and generic
+overload selection or failed-call diagnostics in `Checker/Calls`. Complex
+constraint or default type nodes still depend on the supported `TypeNodes`
+domain; mapped, conditional, indexed-access, and template forms remain outside
+this slice.

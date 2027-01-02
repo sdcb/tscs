@@ -932,7 +932,7 @@ internal partial class Checker
             return ReferenceEquals(source, target);
         }
 
-        return IsTypeIdenticalTo(source, target) ||
+        return IsTypeIdenticalToForInference(source, target) ||
                ((target.Flags() & TypeFlags.String) != 0 &&
                 (source.Flags() & TypeFlags.StringLiteral) != 0) ||
                ((target.Flags() & TypeFlags.Number) != 0 &&
@@ -950,8 +950,23 @@ internal partial class Checker
                 ReferenceEquals(sourceAlias.SymbolValue, targetAlias.SymbolValue));
     }
 
-    private bool IsTypeIdenticalToForInference(Type source, Type target) =>
-        IsTypeIdenticalTo(source, target);
+    private bool IsTypeIdenticalToForInference(Type source, Type target)
+    {
+        if (ReferenceEquals(source, target))
+        {
+            return true;
+        }
+
+        // The shared Relations slice explicitly rejects instantiable operands.
+        // Identity of distinct instantiable types is false without requiring a
+        // relation-cache entry; matching unions use this only to eliminate exact hits.
+        if (((source.Flags() | target.Flags()) & TypeFlags.Instantiable) != 0)
+        {
+            return false;
+        }
+
+        return IsTypeIdenticalTo(source, target);
+    }
 
     private static bool IsLiteralTypeForInference(Type type) => IsLiteralType(type);
 
@@ -998,6 +1013,7 @@ internal partial class Checker
         for (int index = 0; index < targetLength; index++)
         {
             int sourceIndex = Math.Max(sourceLength - targetLength + index, 0);
+            PrepareInferenceSignatureMetadata(sourceSignatures[sourceIndex]);
             InferFromSignature(
                 state,
                 GetBaseSignature(sourceSignatures[sourceIndex]),

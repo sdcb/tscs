@@ -13,14 +13,20 @@ The C# transcript and an overlaid synthetic Go oracle use the same parsed and
 bound source declarations. Both exercise real type parameters from function
 declarations, identity and multi-parameter calls, candidate ordering and
 priority replacement, contravariant collection, array references, literal
-widening, common supertype or subtype selection, inference defaults, context
-cloning and merging, fixing mapper behavior, and instantiated signature types.
-Every transcript line is compared exactly.
+regularization and freshness, constraints and defaults on real declared type
+parameters, common supertype or subtype selection, inference defaults, context
+cloning and merging, fixing mapper behavior, contextual return inference,
+parameter/return candidate priority, and instantiated signature types. Direct
+checks cover `GetSignatureInstantiation` (including inferred return type
+parameters), `InstantiateSignatureInContextOf`, isolated signature object types,
+canonical signatures, and unique type-parameter renaming. Every transcript line
+is compared exactly.
 
-A separate C# negative check verifies that non-array rest inference fails with
-`NotSupportedException` until the upstream spread-argument path is ported. The
-temporary Go overlay directory is removed after execution; the pinned upstream
-tree is never modified.
+A separate C# negative check verifies that non-array rest inference, explicit
+type-argument nodes, and implicit structural variance fail with
+`NotSupportedException` until their upstream paths are ported. The temporary Go
+overlay directory is removed after execution; the pinned upstream tree is never
+modified.
 
 Run from the repository root:
 

@@ -20,6 +20,7 @@ import (
 )
 
 const tscsInferSource = `interface Box<out T> { value: T; }
+interface Fn<A> { (y: A): number; }
 declare function identity<T>(x: T): T;
 declare function discard<T>(x: T): void;
 declare function pair<T, U>(a: T, b: U): [T, U];
@@ -27,6 +28,17 @@ declare function pick<T>(a: T, b: T): T;
 declare function list<T>(x: T[]): T[];
 declare function unbox<T>(box: Box<T>): T;
 declare function badRest<T>(...args: T): void;
+declare function constrained<T extends string>(x: T): T;
+declare function bounded<T extends string | number>(x: T): T;
+declare function unionParam<T>(x: T | "literal"): T;
+declare function make<T>(): T;
+declare function withDefault<T extends string = "fallback">(x?: T): T;
+declare function fallbackDefault<T = boolean, U = T>(x: U): T | U;
+declare function sourceGeneric<T>(x: T): T[];
+declare function sourceReturn<T>(): T[];
+declare function contextualSignature(x: string): number[];
+declare function factory<T>(x: T): Fn<T>;
+declare function second<T>(x: T): T;
 
 identity(42);
 identity("hello");
@@ -36,6 +48,15 @@ pair(1, "two");
 pick(1, 2);
 pick("x", "y");
 badRest(1);
+constrained("ok");
+constrained(1);
+bounded(true);
+unionParam("literal");
+unionParam(42);
+const contextual: string = make();
+const contextualArg: string = identity(42);
+withDefault();
+fallbackDefault(1);
 `
 
 func tscsInferBool(value bool) string {
@@ -222,7 +243,11 @@ func tscsInferFormatType(t *Type) string {
 	case t.flags&TypeFlagsIntrinsic != 0:
 		detail = "i=" + t.AsIntrinsicType().intrinsicName
 	}
-	return fmt.Sprintf("f=%X;o=%X;d=%s", uint32(t.flags), uint32(t.objectFlags), detail)
+	fresh := 0
+	if isFreshLiteralType(t) {
+		fresh = 1
+	}
+	return fmt.Sprintf("f=%X;o=%X;fr=%d;d=%s", uint32(t.flags), uint32(t.objectFlags), fresh, detail)
 }
 
 func tscsInferFormatTypes(types []*Type) string {
@@ -251,9 +276,18 @@ func tscsInferTryCall(
 	if !c.hasCorrectArity(node, args, signature, false) {
 		return false, nil, nil, nil
 	}
-	context := c.newInferenceContext(signature.TypeParameters(), signature, InferenceFlagsNone, nil)
-	typeArguments := c.inferTypeArguments(node, signature, args, mode, context)
-	instantiated := c.createSignatureInstantiation(signature, typeArguments)
+	inferenceFlags := InferenceFlagsNone
+	if ast.IsInJSFile(node) {
+		inferenceFlags |= InferenceFlagsAnyDefault
+	}
+	context := c.newInferenceContext(signature.TypeParameters(), signature, inferenceFlags, nil)
+	typeArguments := c.inferTypeArguments(node, signature, args, mode|CheckModeSkipGenericFunctions, context)
+	instantiated := c.getSignatureInstantiation(
+		signature,
+		typeArguments,
+		ast.IsInJSFile(signature.declaration),
+		context.inferredTypeParameters,
+	)
 	applicable := c.isSignatureApplicable(node, args, instantiated, relation, mode, false, nil)
 	return applicable, context, typeArguments, instantiated
 }
@@ -268,8 +302,8 @@ func RunTSCSInferOracle() []string {
 	file := tscsInferParseAndBind(tscsInferSource)
 	declarations := tscsInferFindAll(file.AsNode(), ast.KindFunctionDeclaration)
 	calls := tscsInferFindAll(file.AsNode(), ast.KindCallExpression)
-	if len(declarations) != 7 || len(calls) != 8 {
-		panic(fmt.Sprintf("expected 7 declarations and 8 calls, got %d and %d", len(declarations), len(calls)))
+	if len(declarations) != 18 || len(calls) != 17 {
+		panic(fmt.Sprintf("expected 18 declarations and 17 calls, got %d and %d", len(declarations), len(calls)))
 	}
 
 	c := tscsInferInitialize()
@@ -278,7 +312,10 @@ func RunTSCSInferOracle() []string {
 		signatures[declaration.Name().Text()] = c.getSignatureFromDeclaration(declaration)
 	}
 
-	for index := 0; index < 7; index++ {
+	for index := 0; index < len(calls); index++ {
+		if index == 7 {
+			continue
+		}
 		call := calls[index]
 		name := call.Expression().Text()
 		signature := signatures[name]
@@ -327,6 +364,7 @@ func RunTSCSInferOracle() []string {
 		}
 		emit(prefix+".mappedSame", mapped == typeArguments[0])
 		emit(prefix+".afterMapFirstFixed", context.inferences[0].isFixed)
+		emit(prefix+".returnMapperPresent", context.returnMapper != nil)
 	}
 
 	identity := signatures["identity"]
@@ -345,7 +383,13 @@ func RunTSCSInferOracle() []string {
 	emit("direct.array.topLevel", arrayContext.inferences[0].topLevel)
 	emit("direct.array.result", tscsInferFormatType(c.getInferredType(arrayContext, 0)))
 
-	interfaceDeclaration := tscsInferFindAll(file.AsNode(), ast.KindInterfaceDeclaration)[0]
+	var interfaceDeclaration *ast.Node
+	for _, candidate := range tscsInferFindAll(file.AsNode(), ast.KindInterfaceDeclaration) {
+		if candidate.Name().Text() == "Box" {
+			interfaceDeclaration = candidate
+			break
+		}
+	}
 	boxSymbol := interfaceDeclaration.Symbol()
 	declaredBox := c.getDeclaredTypeOfSymbol(boxSymbol)
 	boxOfString := c.createTypeReference(declaredBox, []*Type{c.stringType})
@@ -429,6 +473,92 @@ func RunTSCSInferOracle() []string {
 	emit("fixing.same", fixedExpected == fixedActual)
 	emit("fixing.after", fixing.inferences[0].isFixed)
 	emit("fixing.distinctMapper", fixingMapper != fixing.nonFixingMapper)
+
+	constrained := signatures["constrained"]
+	bounded := signatures["bounded"]
+	withDefault := signatures["withDefault"]
+	fallbackDefault := signatures["fallbackDefault"]
+	sourceGeneric := signatures["sourceGeneric"]
+	sourceReturn := signatures["sourceReturn"]
+	contextualSignature := signatures["contextualSignature"]
+	factory := signatures["factory"]
+	second := signatures["second"]
+
+	constrainedT := constrained.TypeParameters()[0]
+	withDefaultT := withDefault.TypeParameters()[0]
+	resolvedConstraint := c.getConstraintOfTypeParameter(constrainedT)
+	resolvedDefault := c.getDefaultFromTypeParameter(withDefaultT)
+	emit("constraint.resolved", tscsInferFormatType(resolvedConstraint))
+	emit("constraint.bounded", tscsInferFormatType(c.getConstraintOfTypeParameter(bounded.TypeParameters()[0])))
+	emit("default.resolved", tscsInferFormatType(resolvedDefault))
+
+	withDefaultInstantiation := c.getSignatureInstantiation(withDefault, nil, false, nil)
+	emit("instantiation.withDefault.param0", tscsInferFormatType(c.getTypeAtPosition(withDefaultInstantiation, 0)))
+	emit("instantiation.withDefault.return", tscsInferFormatType(c.getReturnTypeOfSignature(withDefaultInstantiation)))
+
+	fallbackInstantiation := c.getSignatureInstantiation(fallbackDefault, []*Type{c.numberType}, false, nil)
+	emit("instantiation.fallback.param0", tscsInferFormatType(c.getTypeAtPosition(fallbackInstantiation, 0)))
+	emit("instantiation.fallback.return", tscsInferFormatType(c.getReturnTypeOfSignature(fallbackInstantiation)))
+
+	parameterContext := c.instantiateSignatureInContextOf(sourceGeneric, contextualSignature, nil, nil)
+	emit("contextSignature.parameter.param0", tscsInferFormatType(c.getTypeAtPosition(parameterContext, 0)))
+	emit("contextSignature.parameter.return", tscsInferFormatType(c.getReturnTypeOfSignature(parameterContext)))
+
+	returnContext := c.instantiateSignatureInContextOf(sourceReturn, contextualSignature, nil, nil)
+	emit("contextSignature.return.paramCount", c.getParameterCount(returnContext))
+	emit("contextSignature.return.return", tscsInferFormatType(c.getReturnTypeOfSignature(returnContext)))
+
+	var fnInterfaceDeclaration *ast.Node
+	for _, candidate := range tscsInferFindAll(file.AsNode(), ast.KindInterfaceDeclaration) {
+		if candidate.Name().Text() == "Fn" {
+			fnInterfaceDeclaration = candidate
+			break
+		}
+	}
+	fnSymbol := fnInterfaceDeclaration.Symbol()
+	declaredFn := c.getDeclaredTypeOfSymbol(fnSymbol)
+	factory.resolvedReturnType = c.createTypeReference(declaredFn, []*Type{factory.TypeParameters()[0]})
+	inferredTypeParameter := pair.TypeParameters()[1]
+	factoryInstantiation := c.getSignatureInstantiation(
+		factory,
+		[]*Type{c.stringType},
+		false,
+		[]*Type{inferredTypeParameter},
+	)
+	factoryReturn := c.getReturnTypeOfSignature(factoryInstantiation)
+	factoryReturnSignature := c.getSingleCallOrConstructSignature(factoryReturn)
+	emit("instantiation.special.returnSignaturePresent", factoryReturnSignature != nil)
+	var returnTypeParameters []*Type
+	if factoryReturnSignature != nil {
+		returnTypeParameters = factoryReturnSignature.TypeParameters()
+	}
+	emit("instantiation.special.returnTypeParameterCount", len(returnTypeParameters))
+	sameInferredTypeParameter := len(returnTypeParameters) == 1 && returnTypeParameters[0] == inferredTypeParameter
+	emit("instantiation.special.sameInferredTypeParameter", sameInferredTypeParameter)
+	emit("instantiation.special.param0", tscsInferFormatType(c.getTypeAtPosition(factoryInstantiation, 0)))
+	emit("instantiation.special.returnTypeParameter0", tscsInferFormatType(c.getTypeAtPosition(factoryReturnSignature, 0)))
+	emit("instantiation.special.returnReturn", tscsInferFormatType(c.getReturnTypeOfSignature(factoryReturnSignature)))
+	emit("instantiation.special.singleSignatureFlag", factoryReturn.objectFlags&ObjectFlagsSingleSignatureType != 0)
+	emit("instantiation.special.objectCached", c.getOrCreateTypeFromSignature(factoryReturnSignature) == factoryReturn)
+
+	canonical := c.getCanonicalSignature(identity)
+	emit("canonical.distinct", canonical != identity)
+	emit("canonical.cachedSame", c.getCanonicalSignature(identity) == canonical)
+	emit("canonical.typeParameterCount", len(canonical.TypeParameters()))
+	emit("canonical.param0SameOriginal", c.getTypeAtPosition(canonical, 0) == identityT)
+	emit("canonical.returnSameOriginal", c.getReturnTypeOfSignature(canonical) == identityT)
+
+	secondT := second.TypeParameters()[0]
+	uniqueContext := c.newInferenceContext([]*Type{}, identity, InferenceFlagsNone, nil)
+	uniqueContext.inferredTypeParameters = []*Type{identityT}
+	unique := c.getUniqueTypeParameters(uniqueContext, second.TypeParameters())
+	emit("unique.typeParameterCount", len(unique))
+	emit("unique.name", unique[0].symbol.Name())
+	emit("unique.targetSame", unique[0].AsTypeParameter().target == secondT)
+	emit("unique.mapperPresent", unique[0].AsTypeParameter().mapper != nil)
+	noCollisionContext := c.newInferenceContext([]*Type{}, identity, InferenceFlagsNone, nil)
+	noCollision := c.getUniqueTypeParameters(noCollisionContext, second.TypeParameters())
+	emit("unique.noCollisionSame", noCollision[0] == secondT)
 
 	return lines
 }

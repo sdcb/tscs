@@ -25,6 +25,12 @@ internal partial class Checker
         TypeComparer? compareTypes)
     {
         compareTypes ??= CompareTypesAssignableWorker;
+        for (int index = 0; index < typeParameters.Length; index++)
+        {
+            PrepareInferenceTypeParameterMetadata(typeParameters[index]);
+        }
+
+        PrepareInferenceSignatureMetadata(signature);
         var inferences = new InferenceInfo[typeParameters.Length];
         for (int index = 0; index < typeParameters.Length; index++)
         {
@@ -181,7 +187,7 @@ internal partial class Checker
                           type => IsTypeAssignableToRelation(inferredCovariantType, type)) &&
                       EveryInferenceForInference(context.Inferences, other =>
                           (!ReferenceEquals(other, inference) &&
-                           !ReferenceEquals(GetConstraintOfTypeParameter(other.TypeParameter), inference.TypeParameter)) ||
+                           !ReferenceEquals(GetConstraintOfTypeParameterForInference(other.TypeParameter), inference.TypeParameter)) ||
                           EveryInferenceCandidateForInference(other, candidate =>
                               IsTypeAssignableToRelation(candidate, inferredCovariantType)))));
 
@@ -202,7 +208,7 @@ internal partial class Checker
             }
             else
             {
-                Type? defaultType = GetDefaultFromTypeParameter(inference.TypeParameter);
+                Type? defaultType = GetDefaultFromTypeParameterForInference(inference.TypeParameter);
                 if (defaultType is not null)
                 {
                     TypeMapper mapper = MergeTypeMappers(
@@ -226,7 +232,7 @@ internal partial class Checker
                 : RequireInitializedType(UnknownType, nameof(UnknownType));
         }
 
-        Type? constraint = GetConstraintOfTypeParameter(inference.TypeParameter);
+        Type? constraint = GetConstraintOfTypeParameterForInference(inference.TypeParameter);
         if (constraint is not null)
         {
             Type instantiatedConstraint = InstantiateType(constraint, context.NonFixingMapper) ??
@@ -394,7 +400,7 @@ internal partial class Checker
     /// <summary>Returns whether a type parameter has a primitive-like constraint.</summary>
     internal bool HasPrimitiveConstraint(Type type)
     {
-        Type? constraint = GetConstraintOfTypeParameter(type);
+        Type? constraint = GetConstraintOfTypeParameterForInference(type);
         if (constraint is null)
         {
             return false;
