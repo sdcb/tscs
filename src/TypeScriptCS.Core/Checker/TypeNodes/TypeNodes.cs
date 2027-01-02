@@ -4,15 +4,18 @@
 // getESSymbolLikeTypeForNode, optionality/nullability helpers,
 // getConditionalFlowTypeOfType), internal/checker/utilities.go
 // (isValidESSymbolDeclaration), and internal/checker/checker.go
-// (getTypeFromConditionalTypeNode, getTypeFromInferTypeNode).
+// (getTypeFromConditionalTypeNode, getTypeFromInferTypeNode,
+// getTypeFromIndexedAccessTypeNode, and the keyof branch of
+// getTypeFromTypeOperatorNode).
 // Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the supported AST type-node slice to C#;
 // preserves cache placement, allocation order, literal freshness side effects,
 // reference identity, nullable unions, conditional-type dispatch, unique symbol
-// declaration eligibility, and conditional-flow constraints for supported
-// types. Expression checking and unsupported type-node families fail explicitly
-// instead of fabricating types; arrays, tuples, named type references, and type
-// queries use the shared Checker/TypeNodes and Checker/Symbols paths.
+// declaration eligibility, indexed-access/keyof dispatch, and conditional-flow
+// constraints for supported types. Expression checking and unsupported
+// type-node families fail explicitly instead of fabricating types; arrays,
+// tuples, named type references, and type queries use the shared
+// Checker/TypeNodes and Checker/Symbols paths.
 // Type literals and function/constructor types are defined in ObjectSignatureTypeNodes.
 
 using System;
@@ -104,6 +107,8 @@ internal partial class Checker
                 return GetTypeFromTypeNode(NodeCasts.AsParenthesizedTypeNode(node).Type!);
             case Kind.TypeOperator:
                 return GetTypeFromTypeOperatorNode(node);
+            case Kind.IndexedAccessType:
+                return GetTypeFromIndexedAccessTypeNode(node);
             case Kind.ConditionalType:
                 return GetTypeFromConditionalTypeNode(node);
             case Kind.InferType:
@@ -208,6 +213,8 @@ internal partial class Checker
                         : RequireInitializedType(ErrorType, nameof(ErrorType));
                     break;
                 case Kind.KeyOfKeyword:
+                    links.ResolvedType = GetTypeFromKeyOfTypeOperatorNode(node);
+                    break;
                 default:
                     throw new NotSupportedException(
                         $"Type operator '{typeOperator.Operator}' is outside the Checker/TypeNodes slice.");

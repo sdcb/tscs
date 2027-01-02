@@ -22,8 +22,12 @@ generic conditionals, infer-node resolution, and root cache identity. Unique
 symbol coverage includes eligible `const` variables (including ambient,
 exported, and parenthesized annotations), readonly interface members, static
 readonly class properties, and ineligible aliases, mutable or non-static
-declarations, `let`, non-symbol operand, and destructuring bindings. Tuple
-coverage includes empty, required, nested,
+declarations, `let`, non-symbol operand, and destructuring bindings. Indexed
+access and `keyof` coverage dispatches through the top-level type-node switch
+for literal, optional, numeric, union-key, index-signature, Unicode, generic
+deferred, any, unknown, and union cases, comparing `Index` and `IndexedAccess`
+targets, flags, constraints, aliases, allocation counts, and node-link cache
+identity. Tuple coverage includes empty, required, nested,
 composite-element, readonly, optional, rest, named, and normalized rest/optional
 shapes, with observations for target identity, instantiation caches, synthesized
 member symbols, length types, element metadata, and UTF-8 source spans. Locally
@@ -55,14 +59,15 @@ type identity.
 The Go oracle initializes the real name resolver, symbol comparator, relation
 state, cached-type maps, and permissive/restrictive mappers from the standalone
 checker state for bound fixtures, and shares the empty type-literal singleton
-setup with the C# verifier. Tuple fixtures remain parse-only so the C# and Go
+and indexed-access base sentinel setup with the C# verifier. Tuple fixtures
+remain parse-only so the C# and Go
 checkers execute the same eager path; the standalone oracle has no program
 globals or standard library. No replacement standard-library `Array` or
 `ReadonlyArray` type is constructed. Arrays and rest-only tuples therefore fail
 explicitly until the real global array targets are initialized by the checker
 program slice. Deferred bound-alias `TypeReference` creation, template literal
-types, `keyof`, mapped types, indexed-access nodes, and conditional inference
-contexts also fail explicitly with `NotSupportedException`. Nested named
+types, mapped types, and conditional inference contexts also fail explicitly
+with `NotSupportedException`. Nested named
 references in composite nodes such as unions now reach the same shared
 TypeReference path. Structured variadic normalization cases owned by
 `TupleTypes` retain that slice's explicit failures. Lazy signature return-type

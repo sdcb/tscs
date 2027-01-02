@@ -58,8 +58,8 @@ internal static class Program
                 "differential observations cover real ParseSourceFile spans, primitives, literals, " +
                 "unions, intersections, parentheses, readonly, nullable/optional types, predicates, " +
                 "tuple targets/references, type literals, call/construct signatures, index signatures, " +
-                "bound aliases, locally bound type parameters, conditional/infer entry points, and " +
-                "unique symbol declarations; " +
+                "bound aliases, locally bound type parameters, conditional/infer entry points, " +
+                "indexed-access/keyof entry points, and unique symbol declarations; " +
                 $"{explicitFailures.ToString(CultureInfo.InvariantCulture)} unsupported families failed explicitly; " +
                 $"{sharedNamedChecks.ToString(CultureInfo.InvariantCulture)} shared named-reference/diagnostic checks passed; " +
                 $"{uniqueSymbolChecks.ToString(CultureInfo.InvariantCulture)} unique-symbol formula/cache checks passed.");
@@ -205,6 +205,20 @@ internal static class Program
         new("unique.invalidClassNonStatic", "class C { readonly s: unique symbol = Symbol(); }", NodeSelector.ContainerMemberType, Bind: true),
         new("unique.invalidClassMutable", "class C { static s: unique symbol = Symbol(); }", NodeSelector.ContainerMemberType, Bind: true),
         new("unique.invalidDestructuring", "const { s }: unique symbol = { s: Symbol() };", NodeSelector.VariableType, Bind: true),
+        new("indexed.property", "type T = { a: string; b?: number }[\"a\"];", NodeSelector.Root, Bind: true),
+        new("indexed.optionalProperty", "type T = { a: string; b?: number }[\"b\"];", NodeSelector.Root, Bind: true),
+        new("indexed.numericProperty", "type T = { 0: string; \"1\": number }[0];", NodeSelector.Root, Bind: true),
+        new("indexed.unionKey", "type T = { a: string; b: number; c: boolean }[\"a\" | \"c\"];", NodeSelector.Root, Bind: true),
+        new("indexed.indexSignature", "type T = { [key: string]: number }[\"anything\"];", NodeSelector.Root, Bind: true),
+        new("indexed.unicodeProperty", "type T = { \"中\": string }[\"中\"];", NodeSelector.Root, Bind: true),
+        new("indexed.generic", "type T<U> = U[\"value\"];", NodeSelector.Root, Bind: true),
+        new("indexed.genericKey", "type T<A, K extends \"a\" | \"b\"> = A[K];", NodeSelector.Root, Bind: true),
+        new("keyof.concrete", "type T = keyof { a: string; b: number };", NodeSelector.Root, Bind: true),
+        new("keyof.indexSignature", "type T = keyof { [key: string]: number };", NodeSelector.Root, Bind: true),
+        new("keyof.any", "type T = keyof any;", NodeSelector.Root, Bind: true),
+        new("keyof.unknown", "type T = keyof unknown;", NodeSelector.Root, Bind: true),
+        new("keyof.generic", "type T<U> = keyof U;", NodeSelector.Root, Bind: true),
+        new("keyof.union", "type T = keyof ({ a: string; x: number } | { b: boolean; x: number });", NodeSelector.Root, Bind: true),
     ];
 
     private static readonly (string Key, string Source, NodeSelector Selector)[] DeclaredTypeParameterFixtures =
@@ -237,6 +251,52 @@ internal static class Program
                 _ => value?.ToString() ?? string.Empty,
             };
             lines.Add(key + "\t" + text);
+        }
+
+        void EmitIndex(string prefix, IndexType index, CheckerType type)
+        {
+            CheckerType? target = index.TargetData;
+            Emit(prefix + ".target.null", target is null);
+            if (target is not null)
+            {
+                Emit(prefix + ".target.id", (uint)target.Id());
+                Emit(prefix + ".target.flags", (uint)target.Flags());
+                Emit(prefix + ".target.kind", (byte)target.Kind());
+            }
+
+            Emit(prefix + ".indexFlags", (uint)index.IndexFlags);
+            Emit(prefix + ".aliasNull", type.Alias() is null);
+        }
+
+        void EmitIndexedAccess(string prefix, IndexedAccessType access, CheckerType type)
+        {
+            CheckerType? objectType = access.ObjectTypeData;
+            Emit(prefix + ".object.null", objectType is null);
+            if (objectType is not null)
+            {
+                Emit(prefix + ".object.id", (uint)objectType.Id());
+                Emit(prefix + ".object.flags", (uint)objectType.Flags());
+                Emit(prefix + ".object.kind", (byte)objectType.Kind());
+            }
+
+            CheckerType? indexType = access.IndexTypeData;
+            Emit(prefix + ".index.null", indexType is null);
+            if (indexType is not null)
+            {
+                Emit(prefix + ".index.id", (uint)indexType.Id());
+                Emit(prefix + ".index.flags", (uint)indexType.Flags());
+                Emit(prefix + ".index.kind", (byte)indexType.Kind());
+            }
+
+            Emit(prefix + ".accessFlags", (uint)access.AccessFlags);
+            Emit(prefix + ".resolvedConstraint.null", access.ResolvedConstraint is null);
+            if (access.ResolvedConstraint is not null)
+            {
+                Emit(prefix + ".resolvedConstraint.id", (uint)access.ResolvedConstraint.Id());
+                Emit(prefix + ".resolvedConstraint.flags", (uint)access.ResolvedConstraint.Flags());
+            }
+
+            Emit(prefix + ".aliasNull", type.Alias() is null);
         }
 
         void EmitConditional(string prefix, ConditionalType conditional, CheckerType type)
@@ -309,6 +369,12 @@ internal static class Program
                 case TypeKind.UniqueESSymbol:
                     Emit(prefix + ".name", NormalizeUniqueESSymbolName(type.AsUniqueESSymbolType().Name()));
                     EmitSymbol(prefix + ".symbol", type.Symbol());
+                    break;
+                case TypeKind.Index:
+                    EmitIndex(prefix, type.AsIndexType(), type);
+                    break;
+                case TypeKind.IndexedAccess:
+                    EmitIndexedAccess(prefix, type.AsIndexedAccessType(), type);
                     break;
                 case TypeKind.Conditional:
                     EmitConditional(prefix, type.AsConditionalType(), type);
@@ -491,6 +557,12 @@ internal static class Program
                 case TypeKind.UniqueESSymbol:
                     Emit(prefix + ".name", NormalizeUniqueESSymbolName(type.AsUniqueESSymbolType().Name()));
                     EmitSymbol(prefix + ".symbol", type.Symbol());
+                    break;
+                case TypeKind.Index:
+                    EmitIndex(prefix, type.AsIndexType(), type);
+                    break;
+                case TypeKind.IndexedAccess:
+                    EmitIndexedAccess(prefix, type.AsIndexedAccessType(), type);
                     break;
                 case TypeKind.Conditional:
                     EmitConditional(prefix, type.AsConditionalType(), type);
@@ -729,13 +801,46 @@ internal static class Program
                 };
                 checker.InitializePrimitiveTypes();
                 checker.EnsureEmptyTypeLiteralType();
+                checker.InitializeIndexedAccessTypes();
                 Emit(prefix + ".baseCount", checker.TypeCount);
 
-                CheckerType first = checker.GetTypeFromTypeNode(typeNode);
+                CheckerType first;
+                try
+                {
+                    first = checker.GetTypeFromTypeNode(typeNode);
+                }
+                catch (Exception exception) when (
+                    exception is InvalidOperationException or NotSupportedException)
+                {
+                    throw new InvalidOperationException(
+                        $"Fixture '{fixture.Key}' failed: {exception.Message}",
+                        exception);
+                }
                 Emit(prefix + ".count", checker.TypeCount);
-                EmitType(prefix + ".type", first, checker);
+                try
+                {
+                    EmitType(prefix + ".type", first, checker);
+                }
+                catch (Exception exception) when (
+                    exception is InvalidOperationException or NotSupportedException)
+                {
+                    throw new InvalidOperationException(
+                        $"Fixture '{fixture.Key}' emission failed: {exception.Message}",
+                        exception);
+                }
 
-                CheckerType second = checker.GetTypeFromTypeNode(typeNode);
+                CheckerType second;
+                try
+                {
+                    second = checker.GetTypeFromTypeNode(typeNode);
+                }
+                catch (Exception exception) when (
+                    exception is InvalidOperationException or NotSupportedException)
+                {
+                    throw new InvalidOperationException(
+                        $"Fixture '{fixture.Key}' repeat failed: {exception.Message}",
+                        exception);
+                }
                 Emit(prefix + ".repeat.identity", ReferenceEquals(first, second));
                 Emit(prefix + ".repeat.count", checker.TypeCount);
             }
@@ -758,6 +863,7 @@ internal static class Program
                 };
                 checker.InitializePrimitiveTypes();
                 checker.EnsureEmptyTypeLiteralType();
+                checker.InitializeIndexedAccessTypes();
                 Emit(prefix + ".baseCount", checker.TypeCount);
                 CheckerType first = checker.GetDeclaredTypeOfTypeParameter(symbol);
                 Emit(prefix + ".count", checker.TypeCount);
@@ -786,6 +892,7 @@ internal static class Program
                 };
                 checker.InitializePrimitiveTypes();
                 checker.EnsureEmptyTypeLiteralType();
+                checker.InitializeIndexedAccessTypes();
                 CheckerType first = checker.GetTypeFromTypeNode(firstNode);
                 int firstCount = (int)checker.TypeCount;
                 CheckerType second = checker.GetTypeFromTypeNode(secondNode);
@@ -817,6 +924,7 @@ internal static class Program
                 };
                 checker.InitializePrimitiveTypes();
                 checker.EnsureEmptyTypeLiteralType();
+                checker.InitializeIndexedAccessTypes();
                 CheckerType first = checker.GetTypeFromTypeNode(typeOperators[0]);
                 uint firstCount = checker.TypeCount;
                 CheckerType repeated = checker.GetTypeFromTypeNode(typeOperators[0]);
@@ -931,7 +1039,7 @@ internal static class Program
             ("type T = string[];", "ArrayType"),
             ("type T = [...string[]];", "ArrayType"),
             ("type T = `a${string}`;", "TemplateLiteralType"),
-            ("type T = keyof string;", "KeyOfKeyword"),
+            ("type T = { [K in \"a\"]: number };", "MappedType"),
         ];
 
         foreach ((string source, string expectedToken) in cases)

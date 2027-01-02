@@ -152,6 +152,20 @@ var typeNodeOracleFixtures = []typeNodeOracleFixture{
 	{"unique.invalidClassNonStatic", "class C { readonly s: unique symbol = Symbol(); }", "containerMemberType"},
 	{"unique.invalidClassMutable", "class C { static s: unique symbol = Symbol(); }", "containerMemberType"},
 	{"unique.invalidDestructuring", "const { s }: unique symbol = { s: Symbol() };", "variableType"},
+	{"indexed.property", `type T = { a: string; b?: number }["a"];`, "root"},
+	{"indexed.optionalProperty", `type T = { a: string; b?: number }["b"];`, "root"},
+	{"indexed.numericProperty", `type T = { 0: string; "1": number }[0];`, "root"},
+	{"indexed.unionKey", `type T = { a: string; b: number; c: boolean }["a" | "c"];`, "root"},
+	{"indexed.indexSignature", `type T = { [key: string]: number }["anything"];`, "root"},
+	{"indexed.unicodeProperty", `type T = { "中": string }["中"];`, "root"},
+	{"indexed.generic", `type T<U> = U["value"];`, "root"},
+	{"indexed.genericKey", `type T<A, K extends "a" | "b"> = A[K];`, "root"},
+	{"keyof.concrete", `type T = keyof { a: string; b: number };`, "root"},
+	{"keyof.indexSignature", `type T = keyof { [key: string]: number };`, "root"},
+	{"keyof.any", `type T = keyof any;`, "root"},
+	{"keyof.unknown", `type T = keyof unknown;`, "root"},
+	{"keyof.generic", `type T<U> = keyof U;`, "root"},
+	{"keyof.union", `type T = keyof ({ a: string; x: number } | { b: boolean; x: number });`, "root"},
 }
 
 var declaredTypeParameterOracleFixtures = []struct {
@@ -191,6 +205,8 @@ func initializeTypeNodePrimitiveOracle(c *Checker) {
 	c.tupleTypes = make(map[CacheHashKey]*Type)
 	c.templateLiteralTypes = make(map[CacheHashKey]*Type)
 	c.uniqueESSymbolTypes = make(map[*ast.Symbol]*Type)
+	c.indexedAccessTypes = make(map[CacheHashKey]*Type)
+	c.propertiesTypes = make(map[PropertiesTypesKey]*Type)
 	c.subtypeReductionCache = make(map[CacheHashKey][]*Type)
 	c.cachedTypes = make(map[CachedTypeKey]*Type)
 	c.cachedSignatures = make(map[CachedSignatureKey]*Signature)
@@ -239,6 +255,9 @@ func initializeTypeNodePrimitiveOracle(c *Checker) {
 	c.zeroType = c.getNumberLiteralType(0)
 	c.zeroBigIntType = c.getBigIntLiteralType(jsnum.PseudoBigInt{})
 	c.emptyTypeLiteralType = c.newAnonymousType(c.newSymbol(ast.SymbolFlagsTypeLiteral, ast.InternalSymbolNameType), nil, nil, nil, nil)
+	c.stringOrNumberType = c.getUnionType([]*Type{c.stringType, c.numberType})
+	c.stringNumberSymbolType = c.getUnionType([]*Type{c.stringType, c.numberType, c.esSymbolType})
+	c.noConstraintType = c.newAnonymousType(nil, nil, nil, nil, nil)
 }
 
 func shouldBindTypeNodeOracleFixture(key string) bool {
@@ -248,7 +267,9 @@ func shouldBindTypeNodeOracleFixture(key string) bool {
 		strings.HasPrefix(key, "constructortype.") ||
 		strings.HasPrefix(key, "alias.") ||
 		strings.HasPrefix(key, "conditional.") ||
-		strings.HasPrefix(key, "unique.")
+		strings.HasPrefix(key, "unique.") ||
+		strings.HasPrefix(key, "indexed.") ||
+		strings.HasPrefix(key, "keyof.")
 }
 
 func parseTypeNodeOracleSource(source string) *ast.SourceFile {
@@ -440,6 +461,45 @@ func RunTSCSCheckTypeNodesOracle() []string {
 		}
 	}
 
+	emitIndex := func(prefix string, t *Type) {
+		index := t.AsIndexType()
+		target := index.Target()
+		emit(prefix+".target.null", target == nil)
+		if target != nil {
+			emit(prefix+".target.id", uint32(target.id))
+			emit(prefix+".target.flags", uint32(target.flags))
+			emit(prefix+".target.kind", uint8(target.kind))
+		}
+		emit(prefix+".indexFlags", uint32(index.indexFlags))
+		emit(prefix+".aliasNull", t.alias == nil)
+	}
+
+	emitIndexedAccess := func(prefix string, t *Type) {
+		access := t.AsIndexedAccessType()
+		objectType := access.ObjectType()
+		emit(prefix+".object.null", objectType == nil)
+		if objectType != nil {
+			emit(prefix+".object.id", uint32(objectType.id))
+			emit(prefix+".object.flags", uint32(objectType.flags))
+			emit(prefix+".object.kind", uint8(objectType.kind))
+		}
+		indexType := access.IndexType()
+		emit(prefix+".index.null", indexType == nil)
+		if indexType != nil {
+			emit(prefix+".index.id", uint32(indexType.id))
+			emit(prefix+".index.flags", uint32(indexType.flags))
+			emit(prefix+".index.kind", uint8(indexType.kind))
+		}
+		emit(prefix+".accessFlags", uint32(access.accessFlags))
+		resolvedConstraint := access.resolvedConstraint
+		emit(prefix+".resolvedConstraint.null", resolvedConstraint == nil)
+		if resolvedConstraint != nil {
+			emit(prefix+".resolvedConstraint.id", uint32(resolvedConstraint.id))
+			emit(prefix+".resolvedConstraint.flags", uint32(resolvedConstraint.flags))
+		}
+		emit(prefix+".aliasNull", t.alias == nil)
+	}
+
 	emitTypeSummary := func(prefix string, t *Type) {
 		emit(prefix+".id", uint32(t.id))
 		emit(prefix+".flags", uint32(t.flags))
@@ -450,6 +510,10 @@ func RunTSCSCheckTypeNodesOracle() []string {
 			emit(prefix+".name", t.AsIntrinsicType().IntrinsicName())
 		case typeKindLiteral:
 			emit(prefix+".value", t.AsLiteralType().String())
+		case typeKindIndex:
+			emitIndex(prefix, t)
+		case typeKindIndexedAccess:
+			emitIndexedAccess(prefix, t)
 		case typeKindUnion, typeKindIntersection:
 			emit(prefix+".aliasNull", t.alias == nil)
 			constituents := t.Types()
@@ -662,6 +726,10 @@ func RunTSCSCheckTypeNodesOracle() []string {
 		case typeKindUniqueESSymbol:
 			emit(prefix+".name", normalizeUniqueESSymbolName(t.AsUniqueESSymbolType().Name()))
 			emitSymbol(prefix+".symbol", t.symbol)
+		case typeKindIndex:
+			emitIndex(prefix, t)
+		case typeKindIndexedAccess:
+			emitIndexedAccess(prefix, t)
 		case typeKindConditional:
 			emitConditional(prefix, t.AsConditionalType(), t)
 		case typeKindUnion, typeKindIntersection:

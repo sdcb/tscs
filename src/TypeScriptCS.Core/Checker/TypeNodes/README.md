@@ -6,6 +6,9 @@ from the pinned TypeScript v7.1.2 Go checker. `ConditionalType` and `InferType`
 nodes route into the shared `Checker/ConditionalTypes` implementation, while a
 `UniqueKeyword` operator follows the upstream declaration-eligibility check and
 uses a checker-local cache keyed by canonical declaring symbol identity.
+`IndexedAccessType` nodes and the `KeyOfKeyword` operator delegate to the
+shared `Checker/IndexedAccess` entry points, preserving their node-link cache
+and type identity.
 
 `GetTypeFromTypeNode` owns node-kind dispatch and conditional-flow wrapping.
 Named `TypeReference`, `ExpressionWithTypeArguments`, and `TypeQuery` nodes call
@@ -28,6 +31,6 @@ Unique symbol types preserve upstream allocation order and naming: an eligible
 const variable, readonly property signature, or static readonly property gets
 one cached `UniqueESSymbol` type named with the internal symbol prefix, declaring
 symbol name, and 64-bit symbol ID; other uses return the shared `symbol` type
-or `error` type exactly where the Go checker does. Mapped types, indexed-access
-type nodes, `keyof`, template literal types, and inference-context conditional
-evaluation remain explicit boundaries owned by their respective slices.
+or `error` type exactly where the Go checker does. Mapped types, template
+literal types, and inference-context conditional evaluation remain explicit
+boundaries owned by their respective slices.
