@@ -5,10 +5,11 @@ Apache-2.0 modifications of `microsoft/TypeScript` v7.1.2 (commit
 verifier for `Checker/UnusedChecking`.
 
 The verifier runs 24 cases against the pinned Go implementation. Full-program
-cases build the same real `Program`-bound checker on both sides and call the
-public diagnostic/suggestion path in repeated orders to verify option routing,
-collection placement, UTF-8 ranges, message arguments, sorting, and the
-per-file `unusedChecked` cache. Bound-only cases parse and bind real ASTs, then
+cases build the same real `Program`-bound checker on both sides and call
+`GetDiagnostics` / `GetSuggestionDiagnostics` through the wired
+`SourceChecking` path in repeated orders to verify option routing, collection
+placement, UTF-8 ranges, message arguments, sorting, and the per-file
+`unusedChecked` cache. Bound-only cases parse and bind real ASTs, then
 differentially exercise the full `checkUnusedIdentifiers` switch for branches
 whose surrounding type-checker slices are still pending: class private members,
 getter/setter pairing, `#private` names, constructor parameter properties,

@@ -14,9 +14,9 @@ import (
 
 // RunTSCSCheckSourceOracle acquires the real cached checker for the Program and
 // delegates source checking to the checker-package overlay hook.
-func RunTSCSCheckSourceOracle(program *Program, normalizeRoot string) []string {
+func RunTSCSCheckSourceOracle(program *Program, normalizeRoot string, includeSuggestions bool) []string {
 	ctx := context.Background()
 	c, release := program.GetTypeChecker(ctx)
 	defer release()
-	return checker.RunTSCSCheckSourceOracle(program, c, normalizeRoot)
+	return checker.RunTSCSCheckSourceOracle(program, c, normalizeRoot, includeSuggestions)
 }

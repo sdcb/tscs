@@ -140,7 +140,12 @@ func oracleCheckSourceEmitInferredTypes(lines *[]string, prefix string, c *Check
 
 // RunTSCSCheckSourceOracle obtains real checker diagnostics twice per Program
 // source file, preserving upstream Program ordering and per-file check state.
-func RunTSCSCheckSourceOracle(program Program, c *Checker, normalizeRoot string) []string {
+func RunTSCSCheckSourceOracle(
+	program Program,
+	c *Checker,
+	normalizeRoot string,
+	includeSuggestions bool,
+) []string {
 	ctx := context.Background()
 	var lines []string
 	files := program.SourceFiles()
@@ -156,6 +161,14 @@ func RunTSCSCheckSourceOracle(program Program, c *Checker, normalizeRoot string)
 		oracleCheckSourceEmitDiagnostics(&lines, prefix+".first", first, normalizeRoot)
 		second := c.GetDiagnostics(ctx, file)
 		oracleCheckSourceEmitDiagnostics(&lines, prefix+".second", second, normalizeRoot)
+		if includeSuggestions {
+			suggestionFirst := c.GetSuggestionDiagnostics(ctx, file)
+			oracleCheckSourceEmitDiagnostics(&lines, prefix+".suggestionsFirst", suggestionFirst, normalizeRoot)
+			suggestionSecond := c.GetSuggestionDiagnostics(ctx, file)
+			oracleCheckSourceEmitDiagnostics(&lines, prefix+".suggestionsSecond", suggestionSecond, normalizeRoot)
+			errorsAfterSuggestions := c.GetDiagnostics(ctx, file)
+			oracleCheckSourceEmitDiagnostics(&lines, prefix+".errorsAfterSuggestions", errorsAfterSuggestions, normalizeRoot)
+		}
 		oracleCheckSourceEmitInferredTypes(&lines, prefix, c, file)
 	}
 	return lines

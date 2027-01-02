@@ -21,9 +21,10 @@ import (
 )
 
 type oracleRequest struct {
-	ID     string `json:"id"`
-	Config string `json:"config"`
-	Root   string `json:"root"`
+	ID          string `json:"id"`
+	Config      string `json:"config"`
+	Root        string `json:"root"`
+	Suggestions bool   `json:"suggestions"`
 }
 
 type oracleResponse struct {
@@ -88,7 +89,7 @@ func run(request oracleRequest) (result oracleResponse) {
 		return result
 	}
 
-	result.Lines = compiler.RunTSCSCheckSourceOracle(program, rootText)
+	result.Lines = compiler.RunTSCSCheckSourceOracle(program, rootText, request.Suggestions)
 	return result
 }
 

@@ -47,7 +47,10 @@ dispatch, including function bodies.
 `CheckSourceFile`/`CheckSourceElements`/`CheckSourceElement` preserve per-file
 checked state, current-node restoration, source order, deferred diagnostic
 production, constant-branch reachability diagnostics, and the upstream
-separation between declaration checking and unused checks. Failed checks restore
+separation between declaration checking and unused checks. Once type checking
+completes, the unused phase invokes `Checker/UnusedChecking`-
+`CheckUnusedIdentifiers(links.IdentifierCheckNodes)` under the upstream
+`unusedChecked` per-file guard for non-declaration files. Failed checks restore
 the type-resolution stack to its entry depth so an explicit unsupported error
 does not poison a retry with synthetic circularity state.
 `CheckSourceFileAndGetDiagnostics` is the local companion entry because
@@ -82,6 +85,6 @@ statements supported by `Checker.StatementChecking`. It explicitly throws
   function, interface, type-alias, import, and export
   dependencies; unported class/enum dependencies such as class JSDoc,
   class type-parameter constraints/defaults, and unsupported class member
-  kinds; renamed binding elements; `checkUnusedIdentifiers`; and cancellation.
+  kinds; renamed binding elements; and cancellation.
 
 Unsupported paths never silently skip checking or return partial success.

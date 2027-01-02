@@ -706,17 +706,17 @@ internal static class Program
             Diagnostic[]? suggestionsSecond;
             if (item.SuggestionsFirst)
             {
-                suggestionsFirst = checker.CheckUnusedIdentifiersAndGetDiagnostics(file, checker.SuggestionDiagnostics);
-                errorsFirst = checker.CheckUnusedIdentifiersAndGetDiagnostics(file);
-                suggestionsSecond = checker.CheckUnusedIdentifiersAndGetDiagnostics(file, checker.SuggestionDiagnostics);
-                errorsSecond = checker.CheckUnusedIdentifiersAndGetDiagnostics(file);
+                suggestionsFirst = checker.GetSuggestionDiagnostics(file);
+                errorsFirst = checker.GetDiagnostics(file);
+                suggestionsSecond = checker.GetSuggestionDiagnostics(file);
+                errorsSecond = checker.GetDiagnostics(file);
             }
             else
             {
-                errorsFirst = checker.CheckUnusedIdentifiersAndGetDiagnostics(file);
-                suggestionsFirst = checker.CheckUnusedIdentifiersAndGetDiagnostics(file, checker.SuggestionDiagnostics);
-                errorsSecond = checker.CheckUnusedIdentifiersAndGetDiagnostics(file);
-                suggestionsSecond = checker.CheckUnusedIdentifiersAndGetDiagnostics(file, checker.SuggestionDiagnostics);
+                errorsFirst = checker.GetDiagnostics(file);
+                suggestionsFirst = checker.GetSuggestionDiagnostics(file);
+                errorsSecond = checker.GetDiagnostics(file);
+                suggestionsSecond = checker.GetSuggestionDiagnostics(file);
             }
 
             Diagnostic[]? filteredErrors = FilterUnused(errorsFirst);

@@ -31,8 +31,9 @@
 // deferred function expressions and arrow functions delegate to
 // Checker/FunctionExpressions. Return statements
 // in those block bodies use the shared return-expression checking path. Unported
-// statements, source-file ambient grammar, other deferred-node families, unused
-// checking, and reachability analysis fail explicitly.
+// statements, source-file ambient grammar, other deferred-node families, and
+// reachability analysis fail explicitly. The unused-identifier phase invokes
+// Checker/UnusedChecking at its upstream position after full type checking.
 // Module, namespace, ambient external module, global augmentation, and module
 // augmentation declarations dispatch into Checker/ModuleDeclarations. ModuleBlock
 // bodies and import-attribute type literals traverse through checkSourceElement
@@ -149,7 +150,7 @@ internal partial class Checker
         {
             if (!sourceFile.IsDeclarationFile)
             {
-                throw UnsupportedSourceChecking("checkUnusedIdentifiers");
+                CheckUnusedIdentifiers(links.IdentifierCheckNodes);
             }
 
             links.UnusedChecked = true;

@@ -22,7 +22,7 @@ using TsPathUtil = TypeScriptCS.TsPath.TsPath;
 
 namespace CheckSourceVerifier;
 
-internal sealed record OracleRequest(string Id, string Config, string Root);
+internal sealed record OracleRequest(string Id, string Config, string Root, bool Suggestions);
 
 internal sealed record OracleResponse(string Id, string Error, string[] Lines);
 
@@ -31,7 +31,9 @@ internal sealed record DifferentialCase(
     string Config,
     Dictionary<string, string> Files,
     int[]? ExpectedDiagnosticCodes = null,
-    int[][]? ExpectedPerFileDiagnosticCodes = null);
+    int[][]? ExpectedPerFileDiagnosticCodes = null,
+    bool CompareSuggestions = false,
+    int[]? ExpectedSuggestionCodes = null);
 
 internal static class Program
 {
@@ -51,6 +53,18 @@ internal static class Program
             "target": "es2022",
             "module": "esnext",
             "moduleResolution": "bundler"
+          },
+          "files": ["src/main.ts"]
+        }
+        """;
+
+    private const string NoUnusedLocalsConfig = """
+        {
+          "compilerOptions": {
+            "noLib": true,
+            "noUnusedLocals": true,
+            "strict": true,
+            "target": "es2022"
           },
           "files": ["src/main.ts"]
         }
@@ -176,7 +190,8 @@ internal static class Program
                     var request = new OracleRequest(
                         item.Id,
                         "tsconfig.json",
-                        projectRoot.Replace('\\', '/'));
+                        projectRoot.Replace('\\', '/'),
+                        item.CompareSuggestions);
                     requests.Add(request);
                     try
                     {
@@ -667,7 +682,47 @@ internal static class Program
             {
                 ["src/main.ts"] = SuggestionClassAccessorSource,
             },
+            [],
+            CompareSuggestions: true,
+            ExpectedSuggestionCodes: []),
+        new DifferentialCase(
+            "unused-check",
+            NoUnusedLocalsConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "let x: number = 1;",
+            },
             []),
+        new DifferentialCase(
+            "suggestion-unused-check",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "let x: number = 1;",
+            },
+            [],
+            CompareSuggestions: true,
+            ExpectedSuggestionCodes: []),
+        new DifferentialCase(
+            "unused-module-error",
+            NoUnusedLocalsConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "export {};\nlet x: number = 1;\n",
+            },
+            [6133],
+            CompareSuggestions: true,
+            ExpectedSuggestionCodes: []),
+        new DifferentialCase(
+            "suggestion-unused-module",
+            StrictConfig,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["src/main.ts"] = "export {};\nlet x: number = 1;\n",
+            },
+            [],
+            CompareSuggestions: true,
+            ExpectedSuggestionCodes: [6133]),
         new DifferentialCase(
             "enum-declarations",
             StrictConfig,
@@ -972,6 +1027,16 @@ internal static class Program
             EmitDiagnostics(lines, prefix + ".first", first, request.Root);
             Diagnostic[]? second = checker.GetDiagnostics(file);
             EmitDiagnostics(lines, prefix + ".second", second, request.Root);
+            if (request.Suggestions)
+            {
+                Diagnostic[]? suggestionFirst = checker.GetSuggestionDiagnostics(file);
+                EmitDiagnostics(lines, prefix + ".suggestionsFirst", suggestionFirst, request.Root);
+                Diagnostic[]? suggestionSecond = checker.GetSuggestionDiagnostics(file);
+                EmitDiagnostics(lines, prefix + ".suggestionsSecond", suggestionSecond, request.Root);
+                Diagnostic[]? errorsAfterSuggestions = checker.GetDiagnostics(file);
+                EmitDiagnostics(lines, prefix + ".errorsAfterSuggestions", errorsAfterSuggestions, request.Root);
+            }
+
             EmitInferredTypes(lines, prefix, checker, file);
         }
 
@@ -1013,31 +1078,6 @@ internal static class Program
                 null,
                 false
             ),
-            (
-                "unused-check",
-                "let x: number = 1;",
-                "checkUnusedIdentifiers",
-                """
-                {
-                  "compilerOptions": {
-                    "noLib": true,
-                    "noUnusedLocals": true,
-                    "strict": true,
-                    "target": "es2022"
-                  },
-                  "files": ["src/main.ts"]
-                }
-                """,
-                false
-            ),
-            (
-                "suggestion-class-accessor",
-                SuggestionClassAccessorSource,
-                "checkUnusedIdentifiers",
-                null,
-                true
-            ),
-            ("suggestion-unused-check", "let x: number = 1;", "checkUnusedIdentifiers", null, true),
         ];
 
         foreach ((string id, string source, string expectedToken, string? config, bool suggestion) in cases)
@@ -1049,7 +1089,7 @@ internal static class Program
                     ["tsconfig.json"] = config ?? StrictConfig,
                     ["src/main.ts"] = source,
                 });
-            var request = new OracleRequest(id, "tsconfig.json", projectRoot.Replace('\\', '/'));
+            var request = new OracleRequest(id, "tsconfig.json", projectRoot.Replace('\\', '/'), false);
             (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
             SourceFile file = program.SourceFiles().Single();
             try
@@ -1152,7 +1192,7 @@ internal static class Program
                     "let first: number = \"a\";\n" +
                     "let second: string = 1;\n",
             });
-        var request = new OracleRequest("bridge-sink", "tsconfig.json", projectRoot.Replace('\\', '/'));
+        var request = new OracleRequest("bridge-sink", "tsconfig.json", projectRoot.Replace('\\', '/'), false);
         (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
         SourceFile file = program.SourceFiles().Single();
         var failures = new List<TypeAssignabilityFailure>();
@@ -1190,7 +1230,7 @@ internal static class Program
                 ["src/a.ts"] = "import x = require(\"m\");\n",
                 ["src/b.ts"] = "let value: number = \"bad\";\n",
             });
-        var request = new OracleRequest("failure-isolation", "tsconfig.json", projectRoot.Replace('\\', '/'));
+        var request = new OracleRequest("failure-isolation", "tsconfig.json", projectRoot.Replace('\\', '/'), false);
         (CheckerProgram program, CheckerApi checker) = LoadProgram(request);
         SourceFile a = program.GetSourceFile(
             TsPathUtil.RootedDirectoryPathFromAbsolute(request.Root).ResolveFile("src/a.ts"))
@@ -1678,27 +1718,38 @@ internal static class Program
                     }
                 }
 
-                continue;
+            }
+            else if (item.ExpectedDiagnosticCodes is { } expected)
+            {
+                int[] actual = ReadGoDiagnosticCodes(goSnapshots[caseIndex].Lines, 0);
+                if (!actual.AsSpan().SequenceEqual(expected))
+                {
+                    throw new InvalidDataException(
+                        $"Go diagnostic code mismatch in case '{item.Id}': " +
+                        $"expected [{string.Join(", ", expected)}], actual [{string.Join(", ", actual)}].");
+                }
             }
 
-            if (item.ExpectedDiagnosticCodes is not { } expected)
+            if (item.ExpectedSuggestionCodes is { } expectedSuggestions)
             {
-                continue;
-            }
-
-            int[] actual = ReadGoDiagnosticCodes(goSnapshots[caseIndex].Lines, 0);
-            if (!actual.AsSpan().SequenceEqual(expected))
-            {
-                throw new InvalidDataException(
-                    $"Go diagnostic code mismatch in case '{item.Id}': " +
-                    $"expected [{string.Join(", ", expected)}], actual [{string.Join(", ", actual)}].");
+                int[] actualSuggestions = ReadGoDiagnosticCodes(
+                    goSnapshots[caseIndex].Lines,
+                    0,
+                    "suggestionsFirst");
+                if (!actualSuggestions.AsSpan().SequenceEqual(expectedSuggestions))
+                {
+                    throw new InvalidDataException(
+                        $"Go suggestion code mismatch in case '{item.Id}': " +
+                        $"expected [{string.Join(", ", expectedSuggestions)}], " +
+                        $"actual [{string.Join(", ", actualSuggestions)}].");
+                }
             }
         }
     }
 
-    private static int[] ReadGoDiagnosticCodes(string[] lines, int fileIndex)
+    private static int[] ReadGoDiagnosticCodes(string[] lines, int fileIndex, string section = "first")
     {
-        string prefix = "file." + fileIndex.ToString(CultureInfo.InvariantCulture) + ".first.";
+        string prefix = "file." + fileIndex.ToString(CultureInfo.InvariantCulture) + "." + section + ".";
         const string codeMarker = ".code\t";
         var indexedCodes = new List<(int Index, int Code)>();
         foreach (string line in lines)

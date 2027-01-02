@@ -52,15 +52,17 @@ dispatch into `Checker/ModuleDeclarations` and the shared module-block path.
 Deferred call-expression cases cover TS2345/TS2554 argument failures, TS2552
 spelling suggestions, TS2304 unresolved callees, TS2721/TS2722/TS2723 nullable
 callees, and TS18046 unknown callees through the real `checkDeferredNode` path.
-`Checker.GetSuggestionDiagnostics` enters
-the same source-checking path with upstream unused-check behavior; its current
-explicit `checkUnusedIdentifiers` boundary is checked separately. The preserved
-class-accessor suggestion sample (`class C { get x(): number { return 1; } }`
-followed by `let x: number = 1;`) also runs through the regular `GetDiagnostics`
-differential against Go, while its original `GetSuggestionDiagnostics` call
-asserts the remaining `checkUnusedIdentifiers` boundary on repeated checks. Failure
-isolation checks prove that an unsupported file does not alter diagnostics or
-check state for another file in the same Program.
+`Checker.GetSuggestionDiagnostics` enters the same source-checking path and runs
+the wired `Checker/UnusedChecking` pass when the suggestion collection or unused
+compiler options activate it. The preserved class-accessor sample (`class C {
+get x(): number { return 1; } }` followed by `let x: number = 1;`) and the
+preserved `suggestion-unused-check` sample are compared against real Go
+`GetDiagnostics`, repeated `GetSuggestionDiagnostics`, and subsequent
+`GetDiagnostics` observations. Module variants additionally assert TS6133 error
+and suggestion routing. The former `checkUnusedIdentifiers` boundary checks have
+been removed from the explicit boundary list. Failure isolation checks prove
+that an unsupported file does not alter diagnostics or check state for another
+file in the same Program.
 
 Run from the repository root:
 

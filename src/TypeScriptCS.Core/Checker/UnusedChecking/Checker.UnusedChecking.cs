@@ -13,8 +13,8 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: translates the unused-identifier pass to C# over the
 // existing checker symbol, reference-link, diagnostic, and source-file link state.
-// The independent entry runs the migrated type-check stage first without touching
-// Checker/SourceChecking, then applies the upstream unused pass and per-file guard.
+// SourceChecking invokes CheckUnusedIdentifiers at the upstream post-type-check
+// position; compatibility entries delegate through its production per-file guard.
 
 using System;
 using System.Collections.Generic;
@@ -33,42 +33,20 @@ namespace TypeScriptCS.Checker;
 internal partial class Checker
 {
     /// <summary>
-    /// Runs the unused-identifier pass after the normal type-check stage and returns
-    /// checker diagnostics for the source file. This independent entry mirrors the
-    /// upstream <c>getDiagnostics</c> ordering while leaving SourceChecking unchanged.
+    /// Runs the wired source-checking path for the error collection and returns
+    /// the diagnostics for the source file.
     /// </summary>
     internal Diagnostic[]? CheckUnusedIdentifiersAndGetDiagnostics(SourceFile sourceFile) =>
-        CheckUnusedIdentifiersAndGetDiagnostics(sourceFile, Diagnostics);
+        CheckSourceFileAndGetDiagnostics(sourceFile);
 
     /// <summary>
-    /// Runs the unused-identifier pass for either the error or suggestion collection,
-    /// including the upstream option and suggestion-collection activation condition.
+    /// Runs the wired source-checking path for either the error or suggestion
+    /// collection, including the upstream unused-check activation condition.
     /// </summary>
     internal Diagnostic[]? CheckUnusedIdentifiersAndGetDiagnostics(
         SourceFile sourceFile,
-        DiagnosticsCollection collection)
-    {
-        ArgumentNullException.ThrowIfNull(sourceFile);
-        ArgumentNullException.ThrowIfNull(collection);
-        CompilerOptions options = RequireSourceCheckingOptions();
-        bool checkUnused = options.NoUnusedLocals.IsTrue() ||
-            options.NoUnusedParameters.IsTrue() ||
-            ReferenceEquals(collection, SuggestionDiagnostics);
-
-        CheckSourceFile(sourceFile, checkUnused: false);
-        SourceFileLinks links = GetSourceFileLinks(sourceFile);
-        if (checkUnused && !links.UnusedChecked)
-        {
-            if (!sourceFile.IsDeclarationFile)
-            {
-                CheckUnusedIdentifiers(links.IdentifierCheckNodes);
-            }
-
-            links.UnusedChecked = true;
-        }
-
-        return collection.GetDiagnosticsForFile(sourceFile);
-    }
+        DiagnosticsCollection collection) =>
+        CheckSourceFileAndGetDiagnostics(sourceFile, collection);
 
     /// <summary>Ports upstream <c>checkUnusedIdentifiers</c> dispatch in registration order.</summary>
     internal void CheckUnusedIdentifiers(Node[]? potentiallyUnusedIdentifiers)
