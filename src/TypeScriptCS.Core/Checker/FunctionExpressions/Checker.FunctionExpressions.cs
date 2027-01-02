@@ -7,8 +7,9 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ports the function-expression and arrow-function
 // contextual signature and return-expression entry path over the existing
-// Symbols, Functions, Signatures, Expression, Grammar, and Flow checker slices. The general
-// inference context and Expression dispatch switch remain explicit boundaries.
+// Symbols, Functions, Signatures, Expression, Grammar, and Flow checker slices.
+// CheckExpressionWorker dispatches both expression kinds here in its owning slice;
+// the general inference context and unsupported async/generator paths remain explicit boundaries.
 
 using System;
 using System.Collections.Generic;

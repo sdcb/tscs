@@ -84,9 +84,8 @@ signature structure, inferred returns, diagnostics, and spans.
 
 ## Wiring into Checker/Expressions
 
-The existing `CheckExpressionWorker` switch is owned by
-`Checker/Expressions/LiteralExpressions.cs`, which is outside this slice. The
-following internal entry points are ready for that switch to call:
+`Checker/Expressions/LiteralExpressions.cs` now dispatches both expression
+kinds through the real worker:
 
 ```csharp
 case Kind.FunctionExpression:
@@ -94,10 +93,11 @@ case Kind.ArrowFunction:
     return CheckFunctionExpressionOrObjectLiteralMethod(node, checkMode);
 ```
 
-`CheckFunctionExpressionWithContextualType` is an internal adapter that pushes
-the real contextual-type stack and ORs `CheckMode.Contextual`, matching
-`checkExpressionWithContextualType` for the non-literal function result. It is
-used by the verifier until the Expression switch is wired.
+`CheckFunctionExpressionWithContextualType` remains an internal verification
+adapter that pushes the real contextual-type stack and ORs
+`CheckMode.Contextual`. Mainline `CheckExpressionWithContextualType` also enters
+the wired `CheckExpressionWorker` path and is exercised directly for callback
+contextual typing.
 
 When `GetContextualType` in `Checker/Expressions/TemplatesAndContext.cs` is
 extended, add the upstream parent cases:
@@ -108,7 +108,7 @@ case Kind.ReturnStatement:
     return GetContextualTypeForReturnExpression(node, contextFlags);
 ```
 
-Until then, `GetFunctionExpressionApparentTypeOfContextualType` first calls the
+As a bridge, `GetFunctionExpressionApparentTypeOfContextualType` first calls the
 shared `ObjectLiterals.GetApparentTypeOfContextualType`. Only when that returns
 null for an arrow body or return expression, it resolves the parent function's
 contextual return type, pushes it onto the real contextual-type stack, and calls
@@ -138,6 +138,12 @@ explicit unsupported exception) rather than returning fabricated types:
   real contextual-type stack. Initializer, return-expression, conditional,
   binary, assertion, satisfies, parenthesized, and explicitly pushed contexts
   use the shared ObjectLiterals and Expressions paths.
+- Complete call-expression checking with a function-typed callback argument.
+  The callback itself is contextually checked through
+  `CheckExpressionWithContextualType`, but applicability then compares two
+  function object types and reaches the explicit
+  `Relater.SignaturesRelatedTo` unsupported boundary. This verifier asserts that
+  boundary directly.
 - Binding-pattern parameters, variadic tuple rest slicing, and `AnyArrayType`
   initialization when it was never created by a surrounding checker context.
   Fixed/indexed rest positions use the shared Signatures helpers directly.
@@ -150,10 +156,11 @@ explicit unsupported exception) rather than returning fabricated types:
 - The shared `Functions.CheckAllCodePathsInNonVoidFunctionReturnOrThrow`
   explicitly rejects the `NoImplicitReturns` inferred-return branch; annotated
   returns reuse its complete supported path.
-- Return-expression checking inside block bodies through the old SourceChecking
-  slice, whose statement dispatcher does not yet handle `ReturnStatement`.
-  Block-body return inference through `GetReturnTypeFromBody` is implemented;
-  deferred expression-body assignability checks are implemented.
+- Full `CheckSourceFile` completion for function expressions. The old
+  SourceChecking `CheckDeferredNode` still rejects every queued deferred node,
+  and its statement dispatcher does not yet handle `ReturnStatement` in block
+  bodies. Mainline `CheckExpression`/`CheckExpressionWithContextualType` and
+  direct deferred return diagnostics are implemented and verified.
 - The Symbols slice's older `IsContextSensitive` placeholder remains untouched
   because of the directory write boundary. Function-expression callers use
   `IsContextSensitiveFunctionExpression`; annotated parameter symbols are

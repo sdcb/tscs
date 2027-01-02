@@ -22,11 +22,19 @@ The harness parses and binds real TypeScript source files, then covers:
 - block return aggregation, void/undefined fallbacks, strict-null unioning,
   function-expression blocks, and identifier returns;
 - deferred annotated-arrow return checks, including diagnostic code and span;
+- real mainline `CheckExpression` dispatch for annotated arrows, annotated
+  function expressions, contextual initializers, callback parameters, and
+  return-type diagnostics;
+- mainline `CheckExpressionWithContextualType` callback typing for both arrows
+  and function expressions, including inferred callback return types;
 - cache and identity behavior for repeated signatures, result types,
   parameter types, and inferred return types;
 - six explicit unsupported boundaries (unannotated non-contextual parameters,
   call-argument contexts, named collision checks, async returns, generator
   returns, and object-literal methods).
+- one mainline boundary check confirming that complete callback call
+  applicability reaches the unmigrated function-signature relation in
+  `Relater.SignaturesRelatedTo` after contextual callback typing succeeds.
 
 The oracle is `oracle_hook.go`. It is compiled only through a temporary Go
 overlay in the system temporary directory; it never writes into the upstream
@@ -48,10 +56,11 @@ dotnet build eng/verify/checkarrow/CheckArrowVerifier.csproj -c Release -m:1 -nr
 dotnet eng/verify/checkarrow/bin/Release/net11.0/CheckArrowVerifier.dll --upstream .reference/TypeScript/tsc/internal
 ```
 
-A successful run reports 158 differential observations, 6 explicit gap
-checks, and 2 identity/cache checks. The temporary Go module and overlay are
-removed on both success and failure. Build outputs remain ignored by the
-repository and are not staged.
+A successful run reports 158 legacy plus 44 mainline differential
+observations, 6 explicit slice gap checks, 1 mainline boundary check, and 2
+identity/cache checks. The temporary Go module and overlay are removed on both
+success and failure. Build outputs remain ignored by the repository and are
+not staged.
 
 The verifier intentionally rejects unsupported branches instead of treating a
 missing implementation as success. Current gaps are listed in

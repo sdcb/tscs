@@ -66,6 +66,14 @@ var checkArrowOracleFixtures = []checkArrowOracleFixture{
 	{"arrow.return.context.direct", "let f: () => \"yes\" = () => \"no\";", "returnContext", false, false, false, false},
 	{"arrow.explicit.contextual", "let g: (x: number) => number = x => x; const f = x => x;", "explicit", false, false, false, false},
 	{"arrow.nested.return", "let f: () => (x: number) => number = () => x => x;", "check", true, true, false, false},
+	{"worker.arrow.annotated", "const f = (x: number): number => x;", "mainline", false, false, false, false},
+	{"worker.arrow.contextual", "let f: (x: number) => \"ok\" = x => \"ok\";", "mainline", false, false, false, false},
+	{"worker.function.annotated", "const f = function (x: number): string { return \"ok\"; };", "mainline", false, false, false, false},
+	{"worker.return.mismatch", "const f = (): number => \"bad\";", "mainline", false, false, false, true},
+	{"worker.return.valid", "const f = (): number => 1;", "mainline", false, false, false, true},
+	{"worker.callback.contextual", "let expected: (x: number) => string; const callback = x => \"ok\";", "mainlineContextual", false, false, false, false},
+	{"worker.callback.function", "let expected: (x: number) => string; const callback = function (x) { return \"ok\"; };", "mainlineContextual", false, false, false, false},
+	{"worker.callback.return.mismatch", "let expected: (x: number) => string; const callback = (x: number) => 1;", "mainlineContextual", false, false, false, false},
 }
 
 func initializeCheckArrowPrimitiveOracle(c *Checker) {
@@ -158,6 +166,10 @@ func newCheckArrowOracleChecker() *Checker {
 	c.compilerOptions = options
 	c.program = &checkArrowOracleProgram{options: options}
 	c.globals = ast.NewSymbolTable()
+	c.argumentsSymbol = c.newSymbol(ast.SymbolFlagsProperty, "arguments")
+	c.requireSymbol = c.newSymbol(ast.SymbolFlagsProperty, "require")
+	c.unknownSymbol = c.newSymbol(ast.SymbolFlagsProperty, "unknown")
+	c.valueSymbolLinks.Get(c.unknownSymbol).resolvedType = c.errorType
 	c.resolveName = c.createNameResolver().Resolve
 	c.compareSymbols = c.compareSymbolsWorker
 	c.compareSymbolChains = c.compareSymbolChainsWorker
@@ -314,11 +326,21 @@ func RunTSCSCheckArrowOracle() []string {
 		}
 		file := parseAndBindCheckArrowOracleSource(fixture.source)
 		c := newCheckArrowOracleChecker()
+		emitDiagnostics := func() {
+			diagnostics := c.diagnostics.GetDiagnosticsForFile(file)
+			emit("diagnostics.count", len(diagnostics))
+			parts := make([]string, 0, len(diagnostics))
+			for _, diagnostic := range diagnostics {
+				parts = append(parts, fmt.Sprintf("%d@%d..%d", diagnostic.Code(), diagnostic.Loc().Pos(), diagnostic.Loc().End()))
+			}
+			emit("diagnostics.codes", strings.Join(parts, ","))
+		}
 		var node *ast.Node
-		if fixture.mode == "explicit" {
+		switch fixture.mode {
+		case "explicit":
 			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction)
 			node = matches[len(matches)-1]
-		} else {
+		default:
 			matches := findCheckArrowOracleNodes(file.AsNode(), ast.KindArrowFunction, ast.KindFunctionExpression)
 			node = matches[0]
 		}
@@ -336,6 +358,22 @@ func RunTSCSCheckArrowOracle() []string {
 			emit("returnContext", checkArrowTypeSummary(c, c.getContextualTypeForReturnExpression(body, ContextFlagsNone), 0))
 			continue
 		case "explicit":
+			variables := findCheckArrowOracleNodes(file.AsNode(), ast.KindVariableDeclaration)
+			contextualType := c.getTypeFromTypeNode(variables[0].Type())
+			result := c.checkExpressionWithContextualType(node, contextualType, nil, CheckModeNormal)
+			emit("result.type", checkArrowTypeSummary(c, result, 0))
+			emit("result.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
+			continue
+		case "mainline":
+			result := c.checkExpression(node)
+			emit("result.type", checkArrowTypeSummary(c, result, 0))
+			emit("result.signature", checkArrowSignatureSummary(c, firstCheckArrowCallSignature(c, result)))
+			if fixture.runDeferred {
+				c.checkFunctionExpressionOrObjectLiteralMethodDeferred(node)
+				emitDiagnostics()
+			}
+			continue
+		case "mainlineContextual":
 			variables := findCheckArrowOracleNodes(file.AsNode(), ast.KindVariableDeclaration)
 			contextualType := c.getTypeFromTypeNode(variables[0].Type())
 			result := c.checkExpressionWithContextualType(node, contextualType, nil, CheckModeNormal)
@@ -360,13 +398,7 @@ func RunTSCSCheckArrowOracle() []string {
 		}
 		if fixture.runDeferred {
 			c.checkFunctionExpressionOrObjectLiteralMethodDeferred(node)
-			diagnostics := c.diagnostics.GetDiagnosticsForFile(file)
-			emit("diagnostics.count", len(diagnostics))
-			parts := make([]string, 0, len(diagnostics))
-			for _, diagnostic := range diagnostics {
-				parts = append(parts, fmt.Sprintf("%d@%d..%d", diagnostic.Code(), diagnostic.Loc().Pos(), diagnostic.Loc().End()))
-			}
-			emit("diagnostics.codes", strings.Join(parts, ","))
+			emitDiagnostics()
 		}
 	}
 	return lines

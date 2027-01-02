@@ -31,6 +31,8 @@ internal static class Program
         Body,
         ContextualReturn,
         ExplicitContext,
+        MainlineExpression,
+        MainlineContextual,
     }
 
     private sealed record Fixture(
@@ -52,14 +54,19 @@ internal static class Program
             List<string> actual = await RunGoOracleAsync(upstreamInternal);
             Compare(expected, actual);
             int gapChecks = VerifyExplicitGaps();
+            int boundaryChecks = VerifyMainlineBoundaries();
             int identityChecks = VerifyCacheAndIdentity();
+            const int legacyObservationCount = 158;
+            int mainlineObservationCount = expected.Count - legacyObservationCount;
 
             Console.WriteLine(
-                $"PASS checkarrow: {expected.Count.ToString(CultureInfo.InvariantCulture)} " +
-                "differential observations cover contextual signatures, union signatures, " +
+                $"PASS checkarrow: {legacyObservationCount.ToString(CultureInfo.InvariantCulture)} legacy + " +
+                $"{mainlineObservationCount.ToString(CultureInfo.InvariantCulture)} mainline differential observations " +
+                "cover CheckExpressionWorker dispatch, contextual signatures, union signatures, " +
                 "parameter contextual typing, return-expression aggregation, literal widening, " +
-                "deferred return checks, and return contextual types; " +
+                "deferred return checks, callback typing, and return contextual types; " +
                 $"{gapChecks.ToString(CultureInfo.InvariantCulture)} explicit gap checks and " +
+                $"{boundaryChecks.ToString(CultureInfo.InvariantCulture)} mainline boundary checks and " +
                 $"{identityChecks.ToString(CultureInfo.InvariantCulture)} identity/cache checks passed.");
             return 0;
         }
@@ -162,6 +169,40 @@ internal static class Program
             "arrow.nested.return",
             "let f: () => (x: number) => number = () => x => x;",
             InspectBody: true),
+        new(
+            "worker.arrow.annotated",
+            "const f = (x: number): number => x;",
+            FixtureMode.MainlineExpression),
+        new(
+            "worker.arrow.contextual",
+            "let f: (x: number) => \"ok\" = x => \"ok\";",
+            FixtureMode.MainlineExpression),
+        new(
+            "worker.function.annotated",
+            "const f = function (x: number): string { return \"ok\"; };",
+            FixtureMode.MainlineExpression),
+        new(
+            "worker.return.mismatch",
+            "const f = (): number => \"bad\";",
+            FixtureMode.MainlineExpression,
+            RunDeferred: true),
+        new(
+            "worker.return.valid",
+            "const f = (): number => 1;",
+            FixtureMode.MainlineExpression,
+            RunDeferred: true),
+        new(
+            "worker.callback.contextual",
+            "let expected: (x: number) => string; const callback = x => \"ok\";",
+            FixtureMode.MainlineContextual),
+        new(
+            "worker.callback.function",
+            "let expected: (x: number) => string; const callback = function (x) { return \"ok\"; };",
+            FixtureMode.MainlineContextual),
+        new(
+            "worker.callback.return.mismatch",
+            "let expected: (x: number) => string; const callback = (x: number) => 1;",
+            FixtureMode.MainlineContextual),
     ];
 
     private static List<string> BuildExpected()
@@ -199,9 +240,24 @@ internal static class Program
 
         SourceFile file = ParseAndBindSource(fixture.Source);
         Checker checker = CreateChecker();
-        Node node = fixture.Mode == FixtureMode.ExplicitContext
-            ? FindNodes(file, Kind.ArrowFunction)[^1]
-            : FindNodes(file, Kind.ArrowFunction, Kind.FunctionExpression)[0];
+
+        void EmitDiagnostics()
+        {
+            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnosticsForFile(file) ?? [];
+            Emit("diagnostics.count", diagnostics.Length);
+            Emit(
+                "diagnostics.codes",
+                string.Join(",", diagnostics.Select(diagnostic =>
+                    diagnostic.Code().ToString(CultureInfo.InvariantCulture) +
+                    "@" + diagnostic.Loc().Pos.ToString(CultureInfo.InvariantCulture) +
+                    ".." + diagnostic.Loc().End.ToString(CultureInfo.InvariantCulture))));
+        }
+
+        Node node = fixture.Mode switch
+        {
+            FixtureMode.ExplicitContext => FindNodes(file, Kind.ArrowFunction)[^1],
+            _ => FindNodes(file, Kind.ArrowFunction, Kind.FunctionExpression)[0],
+        };
 
         Emit("node.kind", ((short)node.Kind).ToString(CultureInfo.InvariantCulture));
         Emit("node.pos", node.Pos());
@@ -241,6 +297,37 @@ internal static class Program
             return;
         }
 
+        if (fixture.Mode == FixtureMode.MainlineExpression)
+        {
+            CheckerType result = checker.CheckExpression(node);
+            Emit("result.type", TypeSummary(checker, result));
+            Emit("result.signature", SignatureSummary(checker, FirstCallSignature(checker, result)));
+            if (fixture.RunDeferred)
+            {
+                checker.CheckFunctionExpressionOrObjectLiteralMethodDeferred(node);
+                EmitDiagnostics();
+            }
+
+            return;
+        }
+
+        if (fixture.Mode == FixtureMode.MainlineContextual)
+        {
+            Node declaration = FindNodes(file, Kind.VariableDeclaration)[0];
+            CheckerType contextualType = checker.GetTypeFromTypeNode(
+                NodeAccessors.Type(declaration)
+                ?? throw new InvalidOperationException("Contextual fixture declaration has no type annotation."));
+            CheckerType result = checker.CheckExpressionWithContextualType(
+                node,
+                contextualType,
+                CheckMode.Normal);
+            Emit("result.type", TypeSummary(checker, result));
+            Emit(
+                "result.signature",
+                SignatureSummary(checker, FirstCallSignature(checker, result)));
+            return;
+        }
+
         Emit("isContextSensitive", checker.IsContextSensitiveFunctionExpression(node));
         if (fixture.InspectContextual)
         {
@@ -272,14 +359,7 @@ internal static class Program
         if (fixture.RunDeferred)
         {
             checker.CheckFunctionExpressionOrObjectLiteralMethodDeferred(node);
-            Diagnostic[] diagnostics = checker.Diagnostics.GetDiagnosticsForFile(file) ?? [];
-            Emit("diagnostics.count", diagnostics.Length);
-            Emit(
-                "diagnostics.codes",
-                string.Join(",", diagnostics.Select(diagnostic =>
-                    diagnostic.Code().ToString(CultureInfo.InvariantCulture) +
-                    "@" + diagnostic.Loc().Pos.ToString(CultureInfo.InvariantCulture) +
-                    ".." + diagnostic.Loc().End.ToString(CultureInfo.InvariantCulture))));
+            EmitDiagnostics();
         }
     }
 
@@ -549,6 +629,35 @@ internal static class Program
         }
 
         return 2;
+    }
+
+    private static int VerifyMainlineBoundaries()
+    {
+        SourceFile callbackFile = ParseAndBindSource(
+            "let take: (cb: (x: number) => string) => void; take(x => \"ok\");");
+        Checker callbackChecker = CreateChecker();
+        Symbol takeSymbol = callbackFile.Locals.Get("take")
+            ?? throw new InvalidOperationException("Callback fixture has no top-level take symbol.");
+        callbackChecker.Globals.Set("take", takeSymbol);
+        Node call = FindNodes(callbackFile, Kind.CallExpression)[0];
+        ExpectNotSupported(
+            "callback call signature relation",
+            () => callbackChecker.CheckExpression(call));
+        return 1;
+    }
+
+    private static void ExpectNotSupported(string name, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (NotSupportedException)
+        {
+            return;
+        }
+
+        throw new InvalidDataException($"Expected explicit mainline boundary for {name}.");
     }
 
     private static Symbol GetSymbolOfDeclaration(Node node) =>

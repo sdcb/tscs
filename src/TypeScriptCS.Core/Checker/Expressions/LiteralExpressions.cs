@@ -8,9 +8,11 @@
 // Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
 // Apache-2.0 modifications: ported the type-only literal-expression slice over the
 // existing checker types and literal caches for TypeScriptCS, and connected object,
-// array, omitted, and const-assertion expressions through the normal worker dispatch.
-// Tracing, generic-call instantiation, non-const assertions, and diagnostics outside the
-// expression slice remain in their owning slices and fail explicitly when reached.
+// array, omitted, and const-assertion expressions through the normal worker dispatch,
+// and wired the worker's FunctionExpression/ArrowFunction cases to
+// Checker/FunctionExpressions. Tracing, generic-call instantiation, non-const assertions,
+// and diagnostics outside the expression slice remain in their owning slices and fail
+// explicitly when reached.
 
 using System;
 using TypeScriptCS.Ast;
@@ -179,6 +181,9 @@ internal partial class Checker
                 return CheckBinaryExpression(node, checkMode);
             case Kind.CallExpression:
                 return CheckCallExpression(node, checkMode);
+            case Kind.FunctionExpression:
+            case Kind.ArrowFunction:
+                return CheckFunctionExpressionOrObjectLiteralMethod(node, checkMode);
             case Kind.TemplateExpression:
                 return CheckTemplateExpression(node);
             case Kind.ArrayLiteralExpression:
